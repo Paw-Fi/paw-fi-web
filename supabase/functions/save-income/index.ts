@@ -1,3 +1,4 @@
+import { buildSaveReceiptRequest, transactionSaveReceipt } from "../shared/transaction-save-receipt.ts";
 // Supabase Edge Function: save-income
 // Saves income transaction to database with privacy controls and household sharing
 // Extends unified transaction system (expenses table with type='income')
@@ -253,34 +254,6 @@ Deno.serve(withCors(async (req: Request) => {
       return errorResponse("Invalid category", 400, "VALIDATION_ERROR");
     }
 
-    if (body.categoryAlreadyResolved !== true) {
-      try {
-        const [remaps, confirmedPreferences] = await Promise.all([
-          fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
-          fetchConfirmedCategoryPreferences({ supabase, userId }),
-        ]);
-        effectiveCategory =
-          matchConfirmedCategoryPreference({
-            description: body.merchant ?? body.description ?? null,
-            transactionType: "income",
-            preferences: confirmedPreferences,
-          }) ??
-          applyCategoryRemap({
-            categoryName: resolvedCategory,
-            transactionType: "income",
-            remaps,
-          });
-      } catch (error) {
-        console.error("[save-income] Failed to apply category remaps:", error);
-        throw error;
-      }
-    }
-
-    console.log("[save-income] Effective category after remaps:", {
-      initial: resolvedCategory,
-      final: effectiveCategory,
-    });
-
     if (typeof body.amount !== "number" || !Number.isFinite(body.amount)) {
       return errorResponse("Valid amount is required", 400);
     }
@@ -318,17 +291,6 @@ Deno.serve(withCors(async (req: Request) => {
       return errorResponse("date must be a valid calendar date", 400);
     }
     body.date = normalizedDate;
-
-    const normalizedClientCreatedAt = normalizeClientCreatedAt(
-      body.clientCreatedAt,
-    );
-    if (!normalizedClientCreatedAt) {
-      return errorResponse(
-        "clientCreatedAt must be an ISO timestamp with timezone",
-        400,
-        "VALIDATION_ERROR",
-      );
-    }
 
     if (body.recurrence_rule) {
       const normalizedAnchorDate = normalizeCalendarDateString(
@@ -395,6 +357,63 @@ Deno.serve(withCors(async (req: Request) => {
 
     const isPortfolio = body.isPortfolio === true;
 
+    const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
+    if (body.householdId && !requestedHouseholdId) {
+      return errorResponse("Valid householdId is required", 400);
+    }
+
+    const receiptRequest = buildSaveReceiptRequest(userId, normalizedIdempotencyKey, {
+      kind: "income",
+      amount_cents: Math.round(normalizedAmount * 100),
+      currency,
+      date: normalizedDate,
+      household_id: requestedHouseholdId,
+    }, body);
+    if (receiptRequest) {
+      const prior = await transactionSaveReceipt(supabase, receiptRequest);
+      if (prior.response) return prior.response;
+    }
+
+    // A confirmed create can be acknowledged even when an older queue serialized a local clock.
+    const normalizedClientCreatedAt = normalizeClientCreatedAt(
+      body.clientCreatedAt,
+    );
+    if (!normalizedClientCreatedAt) {
+      return errorResponse(
+        "clientCreatedAt must be an ISO timestamp with timezone",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+
+    if (body.categoryAlreadyResolved !== true) {
+      try {
+        const [remaps, confirmedPreferences] = await Promise.all([
+          fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
+          fetchConfirmedCategoryPreferences({ supabase, userId }),
+        ]);
+        effectiveCategory =
+          matchConfirmedCategoryPreference({
+            description: body.merchant ?? body.description ?? null,
+            transactionType: "income",
+            preferences: confirmedPreferences,
+          }) ??
+          applyCategoryRemap({
+            categoryName: resolvedCategory,
+            transactionType: "income",
+            remaps,
+          });
+      } catch (error) {
+        console.error("[save-income] Failed to apply category remaps:", error);
+        throw error;
+      }
+    }
+
+    console.log("[save-income] Effective category after remaps:", {
+      initial: resolvedCategory,
+      final: effectiveCategory,
+    });
+
     // Resolve user contact
     let contactId: string | null = null;
 
@@ -432,10 +451,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
-    if (body.householdId && !requestedHouseholdId) {
-      return errorResponse("Valid householdId is required", 400);
-    }
+
 
     let resolvedHouseholdId: string | null = null;
     let warningMessage: string | null = null;
@@ -482,6 +498,8 @@ Deno.serve(withCors(async (req: Request) => {
             requestedHouseholdId,
           );
         }
+      } else if (receiptRequest) {
+        return errorResponse("Forbidden household scope", 403, "UNAUTHORIZED");
       } else {
         warningMessage = "Income saved but not shared (not a household member)";
       }
@@ -626,69 +644,15 @@ Deno.serve(withCors(async (req: Request) => {
       preparedHouseholdSplit = buildResult;
     }
 
-    // Check for duplicate (idempotency)
     // deno-lint-ignore no-explicit-any
-    let income: any = null;
-    if (normalizedIdempotencyKey) {
-      let existingIncomeQuery = supabase
-        .from("expenses")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("idempotency_key", normalizedIdempotencyKey)
-        .is("deleted_at", null)
-        .limit(1);
-
-      existingIncomeQuery = resolvedHouseholdId
-        ? existingIncomeQuery.eq("household_id", resolvedHouseholdId)
-        : existingIncomeQuery.is("household_id", null);
-
-      const { data: existingIncomeRows, error: existingIncomeError } =
-        await existingIncomeQuery;
-
-      if (existingIncomeError) {
-        console.error(
-          "[save-income] Failed to check idempotency key:",
-          existingIncomeError,
-        );
-        return errorResponse(
-          "Failed to check duplicate income",
-          500,
-          "SERVER_ERROR",
-        );
-      }
-
-      const existingIncome = existingIncomeRows?.[0] ?? null;
-      if (existingIncome) {
-        if (
-          Number(existingIncome.amount_cents) !== amountCents ||
-          String(existingIncome.currency ?? "").toUpperCase() !== currency
-        ) {
-          return errorResponse(
-            "Idempotency key was already used for a different income",
-            409,
-            "VALIDATION_ERROR",
-          );
-        }
-        console.log(
-          "[save-income] Duplicate detected (idempotency), returning existing:",
-          existingIncome.id,
-        );
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: existingIncome,
-            duplicate: true,
-            message: "Income already exists (idempotency key matched)",
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
-    }
-
-    if (!income) {
+    let income: any;
+    if (receiptRequest) {
+      const result = await transactionSaveReceipt(supabase, receiptRequest, {
+        expense: incomeRecord, split: preparedHouseholdSplit,
+      });
+      if (result.response) return result.response;
+      income = result.expense;
+    } else {
       const atomicResult =
         preparedHouseholdSplit == null
           ? null
@@ -726,17 +690,22 @@ Deno.serve(withCors(async (req: Request) => {
       body.merchantEvidenceDescriptor.trim().length > 0 &&
       income.merchant_id
     ) {
-      const { error } = await supabase.rpc(
-        "record_confirmed_merchant_descriptor",
-        {
-          p_user_id: userId,
-          p_merchant_id: income.merchant_id,
-          p_descriptor: body.merchantEvidenceDescriptor.trim(),
-          p_allow_structured_learning:
-            body.merchantEvidenceAllowStructured === true,
-        },
-      );
-      if (error) throw error;
+      // The selected merchant is already on the committed ledger row.
+      try {
+        const { error } = await supabase.rpc(
+          "record_confirmed_merchant_descriptor",
+          {
+            p_user_id: userId,
+            p_merchant_id: income.merchant_id,
+            p_descriptor: body.merchantEvidenceDescriptor.trim(),
+            p_allow_structured_learning:
+              body.merchantEvidenceAllowStructured === true,
+          },
+        );
+        if (error) throw error;
+      } catch {
+        console.error("[save-income] Failed to learn merchant descriptor after save");
+      }
     }
 
     let responseIncome = income;

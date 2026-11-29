@@ -1,0 +1,151 @@
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import { corsHeaders } from "./cors.ts";
+import type {
+  SplitGroupRecord,
+  SplitLineRecord,
+} from "./household-auto-split.ts";
+
+// Only the stable financial inputs identify a create. Foreground and outbox requests
+// can legitimately differ in receipt upload URLs, merchant enrichment and timestamps.
+export interface TransactionSaveIntent {
+  kind: "expense" | "income";
+  amount_cents: number;
+  currency: string;
+  date: string;
+  household_id: string | null;
+  account_id: string | null;
+  is_recurring: boolean;
+}
+
+interface SaveRequest {
+  actor: string;
+  key: string;
+  intent: TransactionSaveIntent;
+}
+
+export function buildSaveReceiptRequest(
+  actor: string,
+  key: string | null,
+  core: Pick<
+    TransactionSaveIntent,
+    "kind" | "amount_cents" | "currency" | "date" | "household_id"
+  >,
+  body: { accountId?: string; account_id?: unknown; isRecurring?: boolean },
+): SaveRequest | null {
+  if (!key) return null;
+  const wallet = Object.hasOwn(body, "accountId")
+    ? body.accountId
+    : body.account_id;
+  return {
+    actor,
+    key,
+    intent: {
+      ...core,
+      household_id: core.household_id?.toLowerCase() ?? null,
+      account_id: typeof wallet === "string"
+        ? wallet.trim().toLowerCase() || null
+        : null,
+      is_recurring: body.isRecurring === true,
+    },
+  };
+}
+
+interface PreparedCreate {
+  expense: Record<string, unknown>;
+  split: { group: SplitGroupRecord; lines: SplitLineRecord[] } | null;
+}
+
+function reply(status: number, body: Record<string, unknown>) {
+  return Response.json(body, { status, headers: corsHeaders });
+}
+
+export async function transactionSaveReceipt(
+  supabase: SupabaseClient,
+  request: SaveRequest,
+  create?: PreparedCreate,
+): Promise<{ expense?: Record<string, unknown>; response?: Response }> {
+  const args = {
+    p_actor: request.actor,
+    p_key: request.key,
+    p_intent: request.intent,
+  };
+  const { data, error } = create
+    ? await supabase.rpc("create_transaction_save_v1", {
+      ...args,
+      p_expense: create.expense,
+      p_group: create.split?.group ?? null,
+      p_lines: create.split?.lines ?? null,
+    })
+    : await supabase.rpc("lookup_transaction_save_v1", args);
+  if (error?.code === "42501") {
+    return {
+      response: reply(403, {
+        success: false,
+        code: "UNAUTHORIZED",
+        error: "Requested Space is unavailable",
+      }),
+    };
+  }
+  if (error) throw error;
+  switch (data?.outcome) {
+    case "missing":
+      if (!create) return {};
+      break;
+    case "created":
+      if (create && data.expense?.id) return { expense: data.expense };
+      break;
+    case "duplicate":
+      if (data.expense?.id) {
+        return {
+          response: reply(200, {
+            success: true,
+            data: data.expense,
+            duplicate: true,
+          }),
+        };
+      }
+      break;
+    case "deleted":
+      return {
+        response: reply(410, {
+          success: false,
+          code: "TRANSACTION_DELETED",
+          error: "This transaction was already saved and subsequently deleted.",
+        }),
+      };
+    case "unavailable":
+      return {
+        response: reply(403, {
+          success: false,
+          code: "UNAUTHORIZED",
+          error: "This transaction is no longer accessible.",
+        }),
+      };
+    case "unverified_legacy":
+      return {
+        response: reply(409, {
+          success: false,
+          code: "UNVERIFIED_LEGACY_SAVE",
+          error:
+            "The historical transaction cannot be verified against this save.",
+        }),
+      };
+    case "ambiguous":
+      return {
+        response: reply(409, {
+          success: false,
+          code: "AMBIGUOUS_SAVE_KEY",
+          error: "Multiple historical transactions share this save key.",
+        }),
+      };
+    case "conflict":
+      return {
+        response: reply(409, {
+          success: false,
+          code: "VALIDATION_ERROR",
+          error: "This save key was already used for a different transaction.",
+        }),
+      };
+  }
+  throw new Error("Incomplete transaction save acknowledgement");
+}

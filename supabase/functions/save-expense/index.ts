@@ -1,3 +1,4 @@
+import { buildSaveReceiptRequest, transactionSaveReceipt } from "../shared/transaction-save-receipt.ts";
 import {
   notifyHouseholdTransactionMembers,
 } from "../shared/household-expense-notifications.ts";
@@ -270,17 +271,6 @@ Deno.serve(withCors(async (req: Request) => {
       return errorResponse("Server configuration error", 500);
     }
 
-    const normalizedClientCreatedAt = normalizeClientCreatedAt(
-      body.clientCreatedAt,
-    );
-    if (!normalizedClientCreatedAt) {
-      return errorResponse(
-        "clientCreatedAt must be an ISO timestamp with timezone",
-        400,
-        "VALIDATION_ERROR",
-      );
-    }
-
     const receiptImageUrlResult = normalizeReceiptImageUrl(
       body.receiptImageUrl,
       SUPABASE_URL,
@@ -347,6 +337,9 @@ Deno.serve(withCors(async (req: Request) => {
       global: { headers: { "X-Client-Info": "moneko-save-expense" } },
     });
 
+    // A keyed guest replay must use the conversation's resolved actor.
+    const claimedGuestId = detection.isGpt && normalizedIdempotencyKey ? userId : null;
+    if (detection.isGpt && normalizedIdempotencyKey) userId = null;
     let contactId: string | null = null;
 
     if (!detection.isGpt) {
@@ -430,6 +423,9 @@ Deno.serve(withCors(async (req: Request) => {
           conversationId: detection.conversationId,
           currency,
         });
+        if (claimedGuestId && claimedGuestId.toLowerCase() !== guestIdentity.userId.toLowerCase()) {
+          return errorResponse("Guest account does not match this conversation", 403, "UNAUTHORIZED");
+        }
         userId = guestIdentity.userId;
         contactId = guestIdentity.contactId;
         console.log("[save-expense] Resolved GPT guest identity", {
@@ -452,6 +448,30 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (!userId) {
       return errorResponse("Unable to resolve user identity", 400);
+    }
+
+    const receiptRequest = buildSaveReceiptRequest(userId, normalizedIdempotencyKey, {
+      kind: "expense",
+      amount_cents: Math.round(normalizedAmount * 100),
+      currency,
+      date: normalizedDate,
+      household_id: requestedHouseholdId,
+    }, body);
+    if (receiptRequest) {
+      const prior = await transactionSaveReceipt(supabase, receiptRequest);
+      if (prior.response) return prior.response;
+    }
+
+    // A confirmed create can be acknowledged even when an older queue serialized a local clock.
+    const normalizedClientCreatedAt = normalizeClientCreatedAt(
+      body.clientCreatedAt,
+    );
+    if (!normalizedClientCreatedAt) {
+      return errorResponse(
+        "clientCreatedAt must be an ISO timestamp with timezone",
+        400,
+        "VALIDATION_ERROR",
+      );
     }
 
     if (body.categoryAlreadyResolved !== true) {
@@ -561,7 +581,7 @@ Deno.serve(withCors(async (req: Request) => {
         if (!isPortfolio) {
           resolvedSharedHouseholdId = requestedHouseholdId;
         }
-      } else if (isPortfolio) {
+      } else if (isPortfolio || receiptRequest) {
         return errorResponse("Forbidden household scope", 403, "UNAUTHORIZED");
       }
     }
@@ -669,67 +689,14 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     // deno-lint-ignore no-explicit-any
-    let expense: any = null;
-    if (normalizedIdempotencyKey) {
-      let existingExpenseQuery = supabase
-        .from("expenses")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("idempotency_key", normalizedIdempotencyKey)
-        .is("deleted_at", null)
-        .limit(1);
-
-      existingExpenseQuery = insertScopeHouseholdId
-        ? existingExpenseQuery.eq("household_id", insertScopeHouseholdId)
-        : existingExpenseQuery.is("household_id", null);
-
-      const { data: existingExpenses, error: existingExpenseError } =
-        await existingExpenseQuery;
-
-      if (existingExpenseError) {
-        console.error(
-          "[save-expense] Failed to check idempotency key:",
-          existingExpenseError,
-        );
-        return errorResponse(
-          "Failed to check duplicate expense",
-          500,
-          "SERVER_ERROR",
-        );
-      }
-
-      const existingExpense = existingExpenses?.[0] ?? null;
-      if (existingExpense) {
-        if (
-          Number(existingExpense.amount_cents) !== amountCents ||
-          String(existingExpense.currency ?? "").toUpperCase() !== currency
-        ) {
-          return errorResponse(
-            "Idempotency key was already used for a different expense",
-            409,
-            "VALIDATION_ERROR",
-          );
-        }
-        console.log(
-          "[save-expense] Duplicate detected (idempotency), returning existing:",
-          existingExpense.id,
-        );
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: existingExpense,
-            duplicate: true,
-            message: "Expense already exists (idempotency key matched)",
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
-    }
-
-    if (!expense) {
+    let expense: any;
+    if (receiptRequest) {
+      const result = await transactionSaveReceipt(supabase, receiptRequest, {
+        expense: expenseRecord, split: preparedHouseholdSplit,
+      });
+      if (result.response) return result.response;
+      expense = result.expense;
+    } else {
       const atomicResult =
         preparedHouseholdSplit == null
           ? null
@@ -766,17 +733,22 @@ Deno.serve(withCors(async (req: Request) => {
       body.merchantEvidenceDescriptor.trim().length > 0 &&
       expense.merchant_id
     ) {
-      const { error } = await supabase.rpc(
-        "record_confirmed_merchant_descriptor",
-        {
-          p_user_id: userId,
-          p_merchant_id: expense.merchant_id,
-          p_descriptor: body.merchantEvidenceDescriptor.trim(),
-          p_allow_structured_learning:
-            body.merchantEvidenceAllowStructured === true,
-        },
-      );
-      if (error) throw error;
+      // The selected merchant is already on the committed ledger row.
+      try {
+        const { error } = await supabase.rpc(
+          "record_confirmed_merchant_descriptor",
+          {
+            p_user_id: userId,
+            p_merchant_id: expense.merchant_id,
+            p_descriptor: body.merchantEvidenceDescriptor.trim(),
+            p_allow_structured_learning:
+              body.merchantEvidenceAllowStructured === true,
+          },
+        );
+        if (error) throw error;
+      } catch {
+        console.error("[save-expense] Failed to learn merchant descriptor after save");
+      }
     }
 
     // Learn/ensure custom category + preference mapping for future AI categorization
