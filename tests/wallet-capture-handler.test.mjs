@@ -386,17 +386,17 @@ test("missing original time is passed as missing instead of using replay time", 
   assert.equal(f.rpcCalls[0].args.p_notification_posted_at, null);
 });
 
-test("provider-only identity is excluded from cross-source matching", async () => {
-  const f = await fixture();
-  await f.send("ios_notification_shortcut", {
-    transaction: {
-      merchantName: "Bank A",
-      merchantEntityType: "unknown",
-      amount: 12.99,
-      currency: "MYR",
-    },
-  });
-  assert.equal(f.rpcCalls[0].args.p_cross_source_match_eligible, false);
+test("provider-only or omitted payee identity still takes part in matching", async () => {
+  for (const merchant of [
+    { merchantName: "Bank A", merchantEntityType: "unknown" },
+    { merchantName: "   ", note: "بطاقة تنتهي بـ 1476" },
+  ]) {
+    const f = await fixture();
+    await f.send("ios_notification_shortcut", {
+      transaction: { ...merchant, amount: 12.99, currency: "MYR" },
+    });
+    assert.equal(f.rpcCalls[0].args.p_cross_source_match_eligible, true);
+  }
 });
 
 test("original notification time survives replay and multilingual merchant normalization", async () => {

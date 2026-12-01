@@ -28,6 +28,7 @@ before(async () => {
     "20260623124717_android_wallet_capture_currency_dedup_v2.sql",
     "20261022090000_wallet_capture_claim_lifecycle.sql",
     "20261022091000_cross_source_wallet_capture_claim.sql",
+    "20261201130000_wallet_capture_channel_dedup.sql",
   ]) {
     if (file === "20261022090000_wallet_capture_claim_lifecycle.sql") {
       const sourceClasses = await readFile(
@@ -78,7 +79,7 @@ async function claim(key, options = {}) {
     options.wallet === undefined ? wallet : options.wallet,
     options.source ?? "android_notification_listener",
     options.package ?? "bank.example",
-    "Bank",
+    options.label === undefined ? "Bank" : options.label,
     key,
     key,
     options.merchant === undefined ? "佐藤商店" : options.merchant,
@@ -202,11 +203,8 @@ for (const [name, different] of Object.entries({
   currency: { currency: "USD" },
   direction: { type: "income" },
   amount: { amount: 1300 },
-  merchant: { merchant: "佐藤商店 駅前" },
-  "missing merchant": { merchant: null },
   "missing timestamp": { time: null },
-  "uncertain currency": { ambiguous: true },
-  "provider-only or recurring": { eligible: false },
+  "recurring template": { eligible: false },
   "outside two minutes": { time: "2026-10-21T12:02:00.001Z" },
 })) {
   test(`cross-source matching preserves separate captures with different ${name}`, async () => {
@@ -226,6 +224,156 @@ for (const source of [android, ios, apple]) {
     assert.equal((await crossClaim("second", { source })).status, "claimed");
   });
 }
+
+const iosPackage = "ios.notification.shortcut";
+const iosApp = (label, options = {}) => ({
+  source: ios,
+  package: iosPackage,
+  label,
+  ...options,
+});
+const expenseCount = async () =>
+  (await db.query("select count(*)::int n from expenses")).rows[0].n;
+
+test("two iOS notification automations reporting one payment save one expense", async () => {
+  await crossClaim(
+    "wallet-app",
+    iosApp("Wallet", {
+      merchant: "holland & barrett limited",
+      time: "2026-10-21T12:00:00Z",
+    }),
+  );
+  const id = await save("wallet-app");
+  const bank = await crossClaim(
+    "bank-app",
+    iosApp("Bank", {
+      merchant: "holland barrett limi",
+      time: "2026-10-21T12:00:20Z",
+    }),
+  );
+  assert.equal(bank.status, "duplicate");
+  assert.equal(bank.expenseId, id);
+  assert.equal(bank.reason, "cross_source_wallet_capture");
+  await assert.rejects(save("bank-app"), /claim is no longer active/);
+  assert.equal(await expenseCount(), 1);
+});
+
+const channelPairs = {
+  "Apple Pay then an iOS notification": [{ source: apple }, iosApp("Bank")],
+  "two iOS notification apps": [iosApp("Wallet"), iosApp("Bank")],
+  "an Android wallet then an Android bank": [
+    { package: "com.google.android.apps.walletnfcrel" },
+    { package: "bank.example" },
+  ],
+  "two Android bank apps": [{ package: "bank.one" }, { package: "bank.two" }],
+};
+for (const [pair, [firstChannel, secondChannel]] of Object.entries(
+  channelPairs,
+)) {
+  for (const [name, firstMerchant, secondMerchant] of [
+    [
+      "a truncated bank descriptor",
+      "holland & barrett limited",
+      "holland barrett limi",
+    ],
+    ["a branch name", "佐藤商店", "佐藤商店 駅前"],
+    ["another script", "ร้านกาแฟ", "ran kafae bangkok"],
+    ["an omitted payee", "مقهى النخيل", null],
+  ]) {
+    test(`${pair} save one expense despite ${name}`, async () => {
+      await crossClaim("first", { ...firstChannel, merchant: firstMerchant });
+      const id = await save("first");
+      const second = await crossClaim("second", {
+        ...secondChannel,
+        merchant: secondMerchant,
+      });
+      assert.equal(second.status, "duplicate");
+      assert.equal(second.expenseId, id);
+      assert.equal(await expenseCount(), 1);
+    });
+  }
+}
+
+test("a currency resolved from context matches the same explicit currency without rewriting it", async () => {
+  await crossClaim("explicit", { source: apple });
+  const id = await save("explicit");
+  const inferred = await crossClaim(
+    "inferred",
+    iosApp("Bank", { ambiguous: true }),
+  );
+  assert.equal(inferred.expenseId, id);
+  assert.equal(
+    (
+      await crossClaim(
+        "other-currency",
+        iosApp("Card", { currency: "USD", ambiguous: true }),
+      )
+    ).status,
+    "claimed",
+  );
+  assert.equal(
+    (await db.query("select currency from expenses where id = $1", [id]))
+      .rows[0].currency,
+    "MYR",
+  );
+});
+
+test("repeat purchases through one iOS app stay separate and pair with a second app", async () => {
+  await crossClaim("wallet-1", iosApp("Wallet"));
+  const first = await save("wallet-1");
+  assert.equal((await crossClaim("bank-1", iosApp("Bank"))).expenseId, first);
+  assert.equal(
+    (await crossClaim("wallet-2", iosApp("Wallet"))).status,
+    "claimed",
+  );
+  const second = await save("wallet-2");
+  assert.equal((await crossClaim("bank-2", iosApp("Bank"))).expenseId, second);
+  assert.equal(
+    (await crossClaim("bank-3", iosApp(" Bank "))).status,
+    "claimed",
+  );
+  assert.notEqual(first, second);
+});
+
+test("an iOS notification without an app label matches once per expense", async () => {
+  await crossClaim("first", iosApp(null));
+  const id = await save("first");
+  assert.equal((await crossClaim("second", iosApp("  "))).expenseId, id);
+  assert.equal((await crossClaim("third", iosApp(null))).status, "claimed");
+  assert.equal((await crossClaim("labelled", iosApp("Bank"))).expenseId, id);
+});
+
+test("a second app on the same source waits for the first app's pending save", async () => {
+  const first = await crossClaim("wallet-app", iosApp("Wallet"));
+  const pending = await crossClaim("bank-app", iosApp("Bank"));
+  assert.equal(pending.status, "processing");
+  assert.equal(pending.claimId, first.claimId);
+  const id = await save("wallet-app");
+  assert.equal((await crossClaim("bank-app", iosApp("Bank"))).expenseId, id);
+});
+
+test("a repeat through one Android app is not absorbed by another app's expense", async () => {
+  await crossClaim("bank-one", { package: "bank.one" });
+  const id = await save("bank-one");
+  assert.equal(
+    (await crossClaim("bank-two", { package: "bank.two" })).expenseId,
+    id,
+  );
+  assert.equal(
+    (await crossClaim("bank-one-again", { package: "bank.one" })).status,
+    "claimed",
+  );
+  const second = await save("bank-one-again");
+  assert.equal(
+    (await crossClaim("bank-two-again", { package: "bank.two" })).expenseId,
+    second,
+  );
+  assert.equal(
+    (await crossClaim("bank-two-third", { package: "bank.two" })).status,
+    "claimed",
+  );
+  assert.notEqual(id, second);
+});
 
 test("cross-source two-minute boundary and midnight are inclusive", async () => {
   await crossClaim("first", { source: apple, time: "2026-10-21T23:59:00Z" });
@@ -247,7 +395,7 @@ test("failed claims can be retried by another source without dropping a purchase
   assert.equal((await crossClaim("first", { source: apple })).expenseId, id);
 });
 
-test("legacy Android wallet/bank matching remains available without weakening cross-source matching", async () => {
+test("Android wallet/bank reports match without weakening wallet scoping", async () => {
   await crossClaim("bank");
   const id = await save("bank");
   const match = await crossClaim("google-wallet", {
@@ -255,7 +403,7 @@ test("legacy Android wallet/bank matching remains available without weakening cr
   });
   assert.equal(match.status, "duplicate");
   assert.equal(match.expenseId, id);
-  assert.equal(match.reason, "android_logical_duplicate_v2");
+  assert.equal(match.reason, "cross_source_wallet_capture");
   assert.equal(
     (await crossClaim("ios-other-wallet", { source: ios, wallet: other }))
       .status,

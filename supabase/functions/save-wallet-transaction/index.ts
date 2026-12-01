@@ -2473,12 +2473,10 @@ Deno.serve(async (req: Request) => {
               ? "ambiguous_symbol"
               : null,
         currencyAmbiguous: notificationCurrencyAmbiguous,
-        // Generic provider attribution and recurring templates are not
-        // evidence of the same completed purchase.
-        crossSourceMatchEligible:
-          !isRecurring &&
-          Boolean(merchantForStorage) &&
-          tx.merchantEntityType !== "unknown",
+        // Reporting apps name one payee differently or omit it, so merchant
+        // text is not match evidence. A recurring template is not a completed
+        // purchase.
+        crossSourceMatchEligible: !isRecurring,
       });
 
       if (captureClaim.status === "duplicate") {
