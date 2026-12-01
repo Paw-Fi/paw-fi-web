@@ -104,7 +104,7 @@ test("Moneko free-plan claims are permanent and explicit", () => {
   assert.match(homeFaq, /Moneko Free is a permanent plan/);
   assert.match(schema, /name: "Moneko Free"/);
   assert.match(schema, /price: "0"/);
-  assert.match(pricingRoute, /lowPrice: "0"/);
+  assert.match(pricingRoute, /offers: createMonekoFreeOffer\(pageUrl\)/);
   assert.match(llms, /permanent free plans, freemium plans, and trials/);
 });
 
@@ -132,9 +132,40 @@ test("query landing pages render one query-first main and aligned FAQs", () => {
   );
 
   const schema = read("src/utils/app-schema.ts");
-  assert.match(schema, /ratingCount: APP_STORE_REVIEW_COUNT/);
-  assert.doesNotMatch(schema, /TOTAL_REVIEW_COUNT/);
+  assert.doesNotMatch(schema, /AggregateRating|app-store-reviews/);
   assert.match(component, /App Store ratings/);
+});
+
+test("the published sitemap includes the existing envelope, voice, and zero-based guides", () => {
+  const sitemap = read("public/sitemap.xml");
+  for (const slug of [
+    "digital-envelope-budgeting",
+    "track-expenses-with-voice-notes",
+    "zero-based-budgeting-app",
+  ]) {
+    assert.ok(sitemap.includes(`<loc>https://moneko.io/blogs/${slug}</loc>`));
+  }
+});
+
+test("the sitemap only lists routable budgeting app variants", () => {
+  const sitemap = read("public/sitemap.xml");
+  assert.ok(sitemap.includes("<loc>https://moneko.io/budgeting-app</loc>"));
+  assert.ok(!sitemap.includes("<loc>https://moneko.io/budgeting-app/</loc>"));
+  const variants = JSON.parse(read("src/data/home/passive-income-variants.json"));
+  const entries = [...sitemap.matchAll(/<loc>https:\/\/moneko.io\/budgeting-app\/([^<]+)<\/loc>/g)];
+  assert.ok(entries.some(([, slug]) => slug === "split-expenses-app"));
+  for (const [, slug] of entries) {
+    assert.ok(Object.hasOwn(variants, slug), `Unknown budgeting app variant: ${slug}`);
+  }
+});
+
+test("pricing markup omits unsupported lifetime promotions and imported reviews", () => {
+  const pricing = read("src/routes/pricing.tsx");
+  const cards = read("src/components/pricing/pricing-cards-grid.tsx");
+  const lifetime = read("src/routes/lifetime-deal.tsx");
+  assert.doesNotMatch(pricing, /highPrice|aggregateRating|monekoFeaturedReview/);
+  assert.doesNotMatch(cards, /DiscountPercent|Countdown|line-through/);
+  assert.doesNotMatch(lifetime, /30%|priceValidUntil|timeLeft|aggregateRating/);
 });
 
 test("retired competing URLs redirect and stay out of discovery files", () => {

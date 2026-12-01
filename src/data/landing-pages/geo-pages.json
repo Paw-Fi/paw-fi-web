@@ -1045,7 +1045,7 @@
   },
   "ai-budgeting-app": {
     "slug": "ai-budgeting-app",
-    "sitemapLastmod": "2026-09-24",
+    "sitemapLastmod": "2026-12-01",
     "sitemapChangefreq": "weekly",
     "sitemapPriority": "0.9",
     "title": "AI Budgeting App | Moneko",
@@ -1118,8 +1118,8 @@
       {
         "title": "How does Moneko use AI for budgeting?",
         "paragraphs": [
-          "Moneko uses AI to shorten the distance between a spending event and a useful budget update. You can type a transaction, send a receipt, record a voice note, or forward a relevant spending signal, and Moneko helps extract the merchant, amount, and category before placing it in the correct pocket.",
-          "The result is a more practical AI workflow: the system does not just summarize your month after the fact. It helps keep your budget current while the month is still in progress."
+          "Say you have $200 left in a Groceries Pocket that includes the Groceries category. Record a voice note saying you spent $42 on groceries, then check the amount and category in the AI preview before saving. Once the expense is saved in that Space, the Pocket has $158 remaining, assuming there is no other new spending.",
+          "Set up the Pocket and its categories first. The AI suggests transaction details; your saved category determines which Pocket, if any, counts the expense."
         ]
       },
       {
@@ -1174,6 +1174,11 @@
         "label": "Expense tracker for couples",
         "description": "Explore how Moneko handles personal and household finance tracking for partners and families.",
         "href": "/expense-tracker-for-couples"
+      },
+      {
+        "label": "Set up envelope budgeting in Moneko",
+        "description": "Create a Pocket and choose the categories it should track.",
+        "href": "/help/envelope-budgeting-moneko"
       },
       {
         "label": "WhatsApp budgeting feature",

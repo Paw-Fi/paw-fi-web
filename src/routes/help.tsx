@@ -42,7 +42,9 @@ import { HomeHeader } from "@/components/index/header";
 
 export const Route = createFileRoute("/help")({
   component: HelpCenterPage,
-  head: () => {
+  head: ({ matches }) => {
+    if (matches.at(-1)?.routeId !== "/help") return {};
+
     const title =
       "Moneko Help Center | Guides for Budgeting, Expenses, Pockets, and AI Planning";
     const description =

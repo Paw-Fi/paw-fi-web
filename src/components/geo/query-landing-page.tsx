@@ -191,9 +191,9 @@ export function QueryLandingPage({
       <section className="py-4 pb-16">
         <div className="container mx-auto max-w-6xl px-4 md:px-6">
           <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
-            <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
+            <h2 className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
               Frequently asked questions
-            </p>
+            </h2>
             <div className="mt-6 space-y-4">
               {faqItems.map((item) => (
                 <div
@@ -216,9 +216,9 @@ export function QueryLandingPage({
       <section className="py-4 pb-20">
         <div className="container mx-auto max-w-6xl px-4 md:px-6">
           <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
-            <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
+            <h2 className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
               Keep exploring
-            </p>
+            </h2>
             <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {resourceLinks.map((item) => (
                 <a

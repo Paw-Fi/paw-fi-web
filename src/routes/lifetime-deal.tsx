@@ -22,9 +22,7 @@ import { motion, type Variants } from "framer-motion";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import {
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { DotPattern } from "@/components/ui/dot-pattern";
 import { BackgroundBeamsWithCollision } from "@/components/ui/background-beams-with-collision";
@@ -44,7 +42,6 @@ import {
   saveRegionalPricingCountry,
 } from "@/lib/regional-pricing";
 import { useAuth } from "@/contexts/auth-context";
-import { useEndOfMonthCountdown } from "@/components/pricing/countdown-timer";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/lifetime-deal")({
@@ -52,7 +49,7 @@ export const Route = createFileRoute("/lifetime-deal")({
   head: () => {
     const pageUrl = getCanonicalUrl("/lifetime-deal");
     const title =
-      "Moneko Lifetime Deal | 30% Off Limited-Time Lifetime Access";
+      "Moneko Plus Lifetime | One-Time Payment";
     const description =
       "Unlock Moneko Plus for a single one-time payment. Get unlimited AI expense capture, household budgets, scenario planning, multi-currency tools, and bank sync forever without subscriptions.";
     const keywords =
@@ -82,24 +79,6 @@ export const Route = createFileRoute("/lifetime-deal")({
           category: "FinanceApplication",
           operatingSystem: "iOS, Android, Web",
           availableLanguage: monekoAvailableLanguages,
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
-          offers: {
-            "@type": "Offer",
-            url: pageUrl,
-            priceCurrency: "USD",
-            price: "99.99",
-            priceValidUntil: new Date(
-              new Date().getFullYear(),
-              new Date().getMonth() + 1,
-              0,
-            )
-              .toISOString()
-              .split("T")[0],
-            availability: "https://schema.org/InStock",
-            category: "Digital Good",
-            itemCondition: "https://schema.org/NewCondition",
-          },
         },
         {
           "@type": "WebPage",
@@ -239,11 +218,6 @@ const faqItems = [
       "If Moneko does not save you time and transform how you manage money, simply email hello@moneko.io within 30 days of your purchase for a full refund processed directly via Stripe. Zero questions asked.",
   },
   {
-    question: "What happens when this promotional window ends?",
-    answer:
-      "This 30% discount is limited to the end of the current month. After the timer elapses, the pricing resets to the standard lifetime rate or will be closed to new entrants to preserve server and AI capacity.",
-  },
-  {
     question: "What if I already have an active monthly or yearly subscription?",
     answer:
       "If you are currently on a monthly or annual plan, purchasing Lifetime will immediately transition your account to permanent status. Contact support after checkout and we will cancel your existing recurring billing immediately.",
@@ -277,7 +251,6 @@ const itemVariants: Variants = {
 function LifetimeDealPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const timeLeft = useEndOfMonthCountdown();
   const [pricingCountry, setPricingCountry] = useState(
     DEFAULT_REGIONAL_PRICING_COUNTRY,
   );
@@ -366,16 +339,14 @@ function LifetimeDealPage() {
             animate="visible"
           >
             <div className="text-center">
-              {/* Urgency & Geo Bar */}
+              {/* Purchase type and pricing region */}
               <motion.div
                 className="mb-6 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400"
                 variants={itemVariants}
               >
                 <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1 text-amber-700 dark:text-amber-300">
                   <Flame className="h-4 w-4 fill-amber-500 text-amber-500" />
-                  <span>
-                    Limited-Time {timeLeft.monthName} Offer · Save 30% One-Time Deal
-                  </span>
+                  <span>One-time purchase</span>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
@@ -419,7 +390,7 @@ function LifetimeDealPage() {
                 className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl dark:text-slate-400"
                 variants={itemVariants}
               >
-                Most budgeting apps charge $120/year to lock your bank connections and expense history behind a recurring tax. Moneko gives you zero-based envelope budgeting, instant chat capture, and predictive AI scenarios for a single payment.
+                Get Moneko Plus with a single payment. Use envelope-style budgeting, AI expense capture, and scenario planning with lifetime access.
               </motion.p>
 
               {/* Price Presentation Card */}
@@ -433,55 +404,12 @@ function LifetimeDealPage() {
                       <span className="text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight dark:text-white">
                         {regionalPrices.lifetime}
                       </span>
-                      {regionalPrices.lifetimeOriginal && (
-                        <span className="text-xl text-slate-400 line-through font-medium dark:text-slate-500">
-                          {regionalPrices.lifetimeOriginal}
-                        </span>
-                      )}
                     </div>
                     <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
                       One payment · Lifetime ownership
                     </p>
                   </div>
 
-                  {/* Countdown display */}
-                  <div className="flex items-center gap-1.5 text-center">
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 min-w-10 dark:border-slate-700 dark:bg-slate-900/60">
-                      <span className="block font-mono text-sm font-bold text-slate-900 dark:text-white">
-                        {String(timeLeft.days).padStart(2, "0")}
-                      </span>
-                      <span className="text-[9px] uppercase text-slate-500 font-medium dark:text-slate-400">
-                        Days
-                      </span>
-                    </div>
-                    <span className="font-bold text-slate-400">:</span>
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 min-w-10 dark:border-slate-700 dark:bg-slate-900/60">
-                      <span className="block font-mono text-sm font-bold text-slate-900 dark:text-white">
-                        {String(timeLeft.hours).padStart(2, "0")}
-                      </span>
-                      <span className="text-[9px] uppercase text-slate-500 font-medium dark:text-slate-400">
-                        Hrs
-                      </span>
-                    </div>
-                    <span className="font-bold text-slate-400">:</span>
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 min-w-10 dark:border-slate-700 dark:bg-slate-900/60">
-                      <span className="block font-mono text-sm font-bold text-slate-900 dark:text-white">
-                        {String(timeLeft.minutes).padStart(2, "0")}
-                      </span>
-                      <span className="text-[9px] uppercase text-slate-500 font-medium dark:text-slate-400">
-                        Min
-                      </span>
-                    </div>
-                    <span className="font-bold text-slate-400">:</span>
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 min-w-10 dark:border-slate-700 dark:bg-slate-900/60">
-                      <span className="block font-mono text-sm font-bold text-amber-600 dark:text-amber-400">
-                        {String(timeLeft.seconds).padStart(2, "0")}
-                      </span>
-                      <span className="text-[9px] uppercase text-slate-500 font-medium dark:text-slate-400">
-                        Sec
-                      </span>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="mt-6 pt-6 border-t border-slate-200/80 dark:border-slate-700/80">
@@ -732,17 +660,11 @@ function LifetimeDealPage() {
             whileInView="visible"
             viewport={{ once: true, margin: "-50px" }}
           >
-            <Badge
-              variant="outline"
-              className="mb-4 border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold uppercase text-xs"
-            >
-              Limited Window · Ends {timeLeft.monthName}
-            </Badge>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 tracking-tight max-w-2xl mx-auto mb-4 dark:text-white">
               Take back control of your finances today.
             </h2>
             <p className="text-slate-600 text-base max-w-xl mx-auto mb-8 dark:text-slate-400">
-              Get lifetime access to Moneko Plus for {regionalPrices.lifetime} (regularly {regionalPrices.lifetimeOriginal}). One payment, zero subscriptions.
+              Get lifetime access to Moneko Plus for {regionalPrices.lifetime}. One payment, zero subscriptions.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto">
@@ -760,10 +682,6 @@ function LifetimeDealPage() {
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 30-Day Money-Back Guarantee
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                Save 30% Off
               </span>
               <span className="flex items-center gap-1.5">
                 <Lock className="h-4 w-4 text-blue-600 dark:text-blue-400" />

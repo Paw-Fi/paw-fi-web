@@ -12,9 +12,7 @@ import {
 import { motion } from "framer-motion";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
@@ -100,8 +98,6 @@ export const Route = createFileRoute("/couple-budgeting")({
           operatingSystem: "iOS, Android",
           availableLanguage: monekoAvailableLanguages,
           offers: createMonekoFreeOffer(pageUrl),
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
           description:
             "The AI-powered mobile app that helps couples budget, track shared expenses, and save for joint goals together.",
         },

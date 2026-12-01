@@ -2,10 +2,8 @@ import React from "react";
 
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAlternateNames,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
   monekoKnowsAbout,
   monekoSameAs,
 } from "@/utils/app-schema";
@@ -292,8 +290,7 @@ export function StructuredData(props: StructuredDataProps) {
                 ratingValue: props.data.aggregateRating.ratingValue,
                 ratingCount: props.data.aggregateRating.ratingCount,
               }
-            : monekoAggregateRating,
-          review: monekoFeaturedReview,
+            : undefined,
         };
 
       case "person":

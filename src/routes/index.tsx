@@ -12,10 +12,8 @@ import {
 import { getMainGeoLandingPage } from "@/lib/geo-landing-pages";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAlternateNames,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
   monekoKnowsAbout,
   monekoSameAs,
 } from "@/utils/app-schema";
@@ -95,8 +93,6 @@ export const Route = createFileRoute("/")({
           dateModified: monekoContentDates.updated,
           publisher: { "@id": "https://moneko.io/#organization" },
           offers: createMonekoFreeOffer(pageUrl),
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
         },
         {
           "@type": "ItemList",

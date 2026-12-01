@@ -63,11 +63,13 @@ export const defaultMobileAppPreviewSlides: MobileAppPreviewSlide[] = [
     src: mockupPoster3,
     videoSrc: mockupVideo3,
     title: "Split Expenses Instantly",
+    alt: "Moneko’s Settlement screen shows what members of a shared Space owe",
   },
   {
     src: mockupPoster5,
     videoSrc: mockupVideo5,
     title: "Envelope Budgeting",
+    alt: "Moneko’s Budget screen shows the monthly allocation and how much each Pocket has used",
   },
     {
     src: mockupPoster6,
@@ -208,6 +210,7 @@ export function MobileAppPreviewCarousel({
               <Iphone
                 src={slide.src}
                 showDynamicIsland={false}
+                role="img"
                 aria-label={
                   slide.alt ?? `${slide.title} in the Moneko mobile app`
                 }

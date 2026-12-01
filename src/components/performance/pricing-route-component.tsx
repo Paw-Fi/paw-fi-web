@@ -31,7 +31,6 @@ import { HomeHeader } from "@/components/index/header";
 import classNames from "classnames";
 import { FaqSection } from "@/components/ui/faq-section";
 import { PricingCardsGrid } from "@/components/pricing/pricing-cards-grid";
-import { PricingPromoBanner } from "@/components/pricing/countdown-timer";
 import { StructuredData } from "@/components/seo/structured-data";
 import { UserCommunityShowcase } from "@/components/homepage/user-community-showcase";
 import { CompareWithChatGptButton } from "@/components/homepage/compare-with-chatgpt-button";
@@ -438,7 +437,7 @@ export function PricingRouteComponent() {
             >
               <ShieldCheck className="h-4 w-4" />
               <span className="text-sm font-semibold tracking-wide">
-                30-day money-back guarantee
+                Monthly, annual, and lifetime options
               </span>
             </motion.div>
 
@@ -465,7 +464,6 @@ export function PricingRouteComponent() {
               variants={itemVariants}
               className="flex w-full flex-col items-center gap-4"
             >
-              <PricingPromoBanner />
               <BillingToggle
                 isYearly={isYearly}
                 onChange={setIsYearly}
@@ -480,21 +478,24 @@ export function PricingRouteComponent() {
                   }}
                 />
               )}
+              {!import.meta.env.DEV && (
+                <p className="text-muted-foreground text-sm" aria-live="polite">
+                  Prices shown in {regionalPrices.market.currencyCode}
+                </p>
+              )}
             </motion.div>
 
             <motion.div
               variants={itemVariants}
               className="mx-auto mt-12 w-full max-w-7xl"
             >
+              <h2 className="sr-only">Compare Moneko plans</h2>
               <PricingCardsGrid
                 isYearly={isYearly}
                 pmTier={pmTier}
                 pyTier={pyTier}
                 lifetimePrice={regionalPrices.lifetime}
-                lifetimeOriginalPrice={regionalPrices.lifetimeOriginal}
-                lifetimeDiscountPercent={regionalPrices.lifetimeDiscountPercent}
                 freePrice={formatRegionalPrice(regionalPrices.market, 0)}
-                yearlySavingsPercent={regionalPrices.yearlySavingsPercent}
                 onSubscribe={handleSubscribe}
               />
 

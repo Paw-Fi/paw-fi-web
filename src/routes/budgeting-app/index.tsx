@@ -13,7 +13,7 @@ export const Route = createFileRoute("/budgeting-app/")({
   ),
 
   head: () => {
-    const pageUrl = getCanonicalUrl("/budgeting-app/");
+    const pageUrl = getCanonicalUrl("/budgeting-app");
 
     // Create SEO metadata
     const meta = seo({

@@ -31,9 +31,7 @@ import { BentoCard } from "@/components/ui/bento-card";
 import { Helmet } from "@dr.pogodin/react-helmet";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
@@ -87,8 +85,6 @@ export function HouseholdModeRouteComponent() {
           "Collaborative financial tool for couples to manage joint expenses and shared household budgets.",
         availableLanguage: monekoAvailableLanguages,
         offers: createMonekoFreeOffer(pageUrl),
-        aggregateRating: monekoAggregateRating,
-        review: monekoFeaturedReview,
       },
       {
         "@type": "FAQPage",

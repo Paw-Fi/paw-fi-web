@@ -1,6 +1,7 @@
 import React from "react";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { FinancialQuestionPage } from "@/components/financial-questions/financial-question-page";
+import { SavingsAccountComparison } from "@/components/financial-questions/savings-account-comparison";
 import financialQuestionsData from "@/data/financial-questions.json";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
@@ -104,6 +105,10 @@ function QuestionPageComponent() {
 
   const { questionData, categoryName } = result;
   const canonicalUrl = getCanonicalUrl(`/questions/${questionSlug}`);
+
+  if (questionSlug === "high-yield-savings-vs-cd") {
+    return <SavingsAccountComparison title={questionData.question} />;
+  }
 
   return (
     <FinancialQuestionPage

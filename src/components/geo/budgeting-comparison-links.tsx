@@ -34,6 +34,12 @@ export function BudgetingComparisonLinks() {
           >
             Moneko vs Splitwise
           </a>
+          <a
+            href="/ai-budgeting-app"
+            className="border-border bg-background text-foreground rounded-full border px-5 py-3 text-sm font-semibold"
+          >
+            How Moneko’s AI budgeting works
+          </a>
         </div>
       </div>
     </section>

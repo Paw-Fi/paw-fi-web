@@ -1,16 +1,12 @@
-import { Check, Flame, Infinity, Sparkles } from "lucide-react";
+import { Check } from "lucide-react";
 import { BorderBeam } from "@/components/ui/border-beam";
-import { LifetimeCountdownCard } from "@/components/pricing/countdown-timer";
 
 export interface PricingCardsGridProps {
   isYearly: boolean;
   pmTier: any;
   pyTier: any;
   lifetimePrice: string;
-  lifetimeOriginalPrice?: string;
-  lifetimeDiscountPercent?: number;
   freePrice: string;
-  yearlySavingsPercent: number;
   onSubscribe: (
     planId: "free" | "plus_monthly" | "plus_yearly" | "plus_lifetime",
   ) => void;
@@ -21,10 +17,7 @@ export function PricingCardsGrid({
   pmTier,
   pyTier,
   lifetimePrice,
-  lifetimeOriginalPrice,
-  lifetimeDiscountPercent = 30,
   freePrice,
-  yearlySavingsPercent,
   onSubscribe,
 }: PricingCardsGridProps) {
   const freeFeatures = [
@@ -112,7 +105,7 @@ export function PricingCardsGrid({
           onClick={() => onSubscribe(isYearly ? "plus_yearly" : "plus_monthly")}
           className="bg-primary hover:bg-primary/90 text-primary-foreground mb-2 w-full rounded-xl py-3 text-sm font-semibold transition-colors dark:bg-[#E5E5E5] dark:text-black dark:hover:bg-white"
         >
-          Subscribe Special Offer
+          Subscribe to Plus
         </button>
         <p className="text-muted-foreground mb-8 text-center text-xs dark:text-white/40">
           {isYearly ? "Paid upfront · Renews yearly" : "Cancel anytime"}
@@ -131,7 +124,7 @@ export function PricingCardsGrid({
         </ul>
       </div>
 
-      {/* Lifetime Card (Promotional Hero) */}
+      {/* Lifetime Card */}
       <div className="bg-card border-orange-500/40 text-card-foreground relative flex flex-col rounded-3xl border-2 p-6 shadow-xl transition-all duration-300 hover:border-orange-500/60 hover:shadow-2xl sm:p-8 dark:border-orange-500/30 dark:bg-[#121212] dark:text-white dark:hover:border-orange-500/50 overflow-hidden">
         <BorderBeam size={220} duration={10} delay={0} colorFrom="#f97316" colorTo="#fb923c" />
 
@@ -139,20 +132,12 @@ export function PricingCardsGrid({
           <div>
             <h3 className="text-xl font-bold sm:text-2xl">Lifetime</h3>            
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-orange-500 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-xs">
-            {lifetimeDiscountPercent}% OFF
-          </span>
         </div>
 
         <div className="mb-1 flex flex-wrap items-baseline gap-2">
           <span className="text-5xl font-extrabold tracking-tight text-foreground dark:text-white">
             {lifetimePrice}
           </span>
-          {lifetimeOriginalPrice && (
-            <span className="text-muted-foreground/70 line-through text-lg font-medium dark:text-white/40">
-              {lifetimeOriginalPrice}
-            </span>
-          )}
           
         </div>
         <p className="text-muted-foreground mb-4 text-xs font-medium dark:text-white/50">
@@ -169,17 +154,7 @@ export function PricingCardsGrid({
         <p className="text-muted-foreground mb-6 text-center text-xs dark:text-white/40">
           One-time payment · 30-day money-back guarantee
         </p>
-        <LifetimeCountdownCard className="mb-5" />
-
         <ul className="flex-1 space-y-3.5">
-          <li className="flex items-center gap-3 text-sm font-medium text-foreground/95 dark:text-white">
-            <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-orange-500/15 text-orange-600 dark:bg-orange-500/20 dark:text-orange-400">
-              <Infinity className="h-3.5 w-3.5" />
-            </div>
-            <span className="font-semibold text-orange-600 dark:text-orange-400">
-              All future Plus updates included forever
-            </span>
-          </li>
           {plusFeatures.map((feature, i) => (
             <li
               key={i}

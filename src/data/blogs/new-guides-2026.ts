@@ -252,6 +252,8 @@ You don't need complicated financial software or dozens of categories to get sta
 
 Follow these five steps to build a practical system.
 
+If you already use Moneko, follow the [Pocket setup guide](/help/envelope-budgeting-moneko) alongside these steps.
+
 ### **Step 1: Calculate Your Available Money**
 
 Start with the money you can actually allocate.
@@ -767,11 +769,11 @@ There is no single best method for every purchase. Use the one that makes it pra
 
 ## **How to log an expense by voice in Moneko**
 
-Moneko supports voice expense entry in its mobile app. Its help guide describes opening the app, tapping the **\\+** button, and using a voice entry. It gives “Lunch 18 with Sarah” as an example and says Moneko uses the voice entry to understand and record the expense. Check the result and edit it if needed.
+In the Moneko mobile app, tap **+** and choose voice entry. Say the purchase and amount, such as “Lunch, 18 dollars.” Check the amount, category, and Space in the preview before saving. If you have a Pocket assigned to that category in the same Space, the saved expense counts toward it.
 
 You can also use Moneko’s text, chat-style, or receipt-photo entry, depending on what is convenient for the purchase. For shared expenses, Moneko’s guide suggests including terms such as “split” or “shared”; check that the expense appears in the intended Space and reflects the arrangement you meant. [Moneko’s expense logging guide](https://moneko.io/help/how-to-log-expense-moneko)
 
-This article covers voice entry in the Moneko app. Availability and behavior of other capture options should be checked against current product information before publication.
+See a worked example of [how AI expense capture updates a Pocket](/ai-budgeting-app).
 
 ## **Common questions about voice expense tracking**
 
@@ -1253,6 +1255,8 @@ That's one of the biggest advantages of zero-based budgeting: **you can adjust y
 ## **How to Start Zero-Based Budgeting in 5 Steps**
 
 You don't need to be a financial expert or love spreadsheets to start. A few simple habits can make the process manageable.
+
+Use the [digital envelope budgeting walkthrough](/blogs/digital-envelope-budgeting) to set up categories and see how spending affects the amount left in each one.
 
 ### **Step 1: Calculate Your Available Income**
 

@@ -4,9 +4,7 @@ import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import type { FAQItem } from "@/components/homepage/new/faq-section";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
@@ -82,8 +80,6 @@ export const Route = createFileRoute("/download")({
           operatingSystem: "iOS, Android",
           availableLanguage: monekoAvailableLanguages,
           offers: createMonekoFreeOffer(pageUrl),
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
         },
         {
           "@type": "FAQPage",

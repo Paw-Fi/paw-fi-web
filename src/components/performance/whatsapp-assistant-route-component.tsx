@@ -27,9 +27,7 @@ import { BentoCard } from "@/components/ui/bento-card";
 import { Helmet } from "@dr.pogodin/react-helmet";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
@@ -86,8 +84,6 @@ export function WhatsAppAssistantRouteComponent() {
           "An AI-powered financial assistant that allows users to track expenses and scan receipts directly within WhatsApp.",
         availableLanguage: monekoAvailableLanguages,
         offers: createMonekoFreeOffer(pageUrl),
-        aggregateRating: monekoAggregateRating,
-        review: monekoFeaturedReview,
       },
     ],
   };

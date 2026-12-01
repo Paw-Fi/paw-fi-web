@@ -105,10 +105,10 @@
     "description": "For cautious planners wanting to build solid financial foundations",
     "questions": {
       "high-yield-savings-vs-cd": {
-        "question": "High yield savings account vs CD",
-        "keywords": "high yield savings, certificate of deposit, CD vs savings, best savings rates, money market account, cash investments",
-        "title": "High Yield Savings vs CD: Which Is Better in 2025? | Moneko",
-        "description": "Compare high yield savings accounts and CDs. Learn which option gives better returns for your emergency fund and short-term savings goals.",
+        "question": "High-yield savings account vs. CD",
+        "keywords": "high yield savings account, certificate of deposit, CD vs savings, savings account vs GIC",
+        "title": "High-Yield Savings Account vs. CD: Access and Rates | Moneko",
+        "description": "Compare when you can access your money, how rates work, and what deposit insurance covers in a high-yield savings account or certificate of deposit.",
         "urgency": "medium",
         "content": {
           "problem": "Want to maximize returns on cash savings but confused about the best options available.",

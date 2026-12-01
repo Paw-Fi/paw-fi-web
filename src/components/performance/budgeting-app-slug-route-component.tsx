@@ -11,6 +11,7 @@ import {
   WalletCards,
 } from "lucide-react";
 import { HomePageRouteComponent } from "@/components/performance/home-page-route-component";
+import { SplitExpensesLandingPage } from "@/components/geo/split-expenses-landing-page";
 import {
   Accordion,
   AccordionContent,
@@ -40,6 +41,9 @@ interface CompetitorArticleSectionProps {
 
 export function BudgetingAppSlugRouteComponent() {
   const pageData = Route.useLoaderData() as any;
+  if (pageData.slug === "split-expenses-app") {
+    return <SplitExpensesLandingPage />;
+  }
   const emailLanding = pageData.landing?.type === "email-receipt-capture";
 
   return (

@@ -34,9 +34,7 @@ import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { APP_STORE_RATING, TOTAL_REVIEW_COUNT } from "@/data/app-store-reviews";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 
 import {
@@ -123,8 +121,6 @@ export const Route = createFileRoute("/early-access")({
           operatingSystem: "iOS, Android",
           availableLanguage: monekoAvailableLanguages,
           offers: createMonekoFreeOffer(pageUrl),
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
           description:
             "Moneko's AI-powered mobile budgeting and personal finance app",
         },

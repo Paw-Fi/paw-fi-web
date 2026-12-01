@@ -31,9 +31,7 @@ import { BentoCard } from "@/components/ui/bento-card";
 import { Helmet } from "@dr.pogodin/react-helmet";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
@@ -88,8 +86,6 @@ export function AIInsightsRouteComponent() {
           "An AI-powered financial clarity engine that provides multilingual natural language insights and predictive forecasting for personal finance.",
         availableLanguage: monekoAvailableLanguages,
         offers: createMonekoFreeOffer(pageUrl),
-        aggregateRating: monekoAggregateRating,
-        review: monekoFeaturedReview,
         softwareHelp: {
           "@type": "CreativeWork",
           url: "https://moneko.io/docs/ai-assistant",

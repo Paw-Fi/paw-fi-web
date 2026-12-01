@@ -14,10 +14,8 @@ import {
 } from "@/lib/geo-landing-pages";
 import {
   createMonekoFreeOffer,
-  monekoAggregateRating,
   monekoAlternateNames,
   monekoAvailableLanguages,
-  monekoFeaturedReview,
   monekoKnowsAbout,
   monekoSameAs,
 } from "@/utils/app-schema";
@@ -181,8 +179,6 @@ export const Route = createFileRoute("/$slug")({
           keywords: loaderData.keywords,
           knowsAbout: monekoKnowsAbout,
           offers: createMonekoFreeOffer("https://moneko.io/pricing"),
-          aggregateRating: monekoAggregateRating,
-          review: monekoFeaturedReview,
         },
         {
           "@type": "ItemList",

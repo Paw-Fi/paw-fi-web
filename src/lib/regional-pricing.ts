@@ -104,15 +104,12 @@ export function getRegionalPriceLabels(countryCode: string) {
   );
 
   const lifetime = formatRegionalPrice(market, market.lifetimePromo);
-  const lifetimeOriginal = formatRegionalPrice(market, market.lifetime);
 
   return {
     market,
     monthly: formatRegionalPrice(market, market.monthly),
     yearly: formatRegionalPrice(market, market.yearly),
     lifetime,
-    lifetimeOriginal,
-    lifetimeDiscountPercent: 30,
     effectiveMonthly: formatRegionalPrice(market, effectiveMonthly),
     compareAtMonthly: formatRegionalPrice(market, market.compareAtMonthly),
     compareAtYearly: formatRegionalPrice(market, market.compareAtYearly),

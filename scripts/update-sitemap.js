@@ -4,6 +4,7 @@ import fs from "fs";
 import https from "https";
 import path from "path";
 import { fileURLToPath } from "url";
+import { createServer } from "vite";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,26 +42,31 @@ async function updateSitemap() {
   try {
     console.log("🚀 Starting sitemap update process...");
 
-    const baseXml = await loadBaseSitemap();
+    const baseXml = await loadBaseSitemap(process.argv.includes("--local"));
+    const budgetingAppVariants = loadBudgetingAppVariants();
 
     const sitemapWithGeoPages = mergeGeoLandingPages(baseXml, loadGeoPages());
 
     const sitemapWithBudgetingVariants = mergeBudgetingAppVariants(
       sitemapWithGeoPages,
-      loadBudgetingAppVariants(),
+      budgetingAppVariants,
     );
-    const sitemapWithHelpArticles = mergeHelpArticlePages(
+    const sitemapWithHelpArticles = mergeRegisteredPages(
       sitemapWithBudgetingVariants,
       loadRegisteredHelpArticlePages(),
     );
+    const sitemapWithBlogs = mergeRegisteredPages(
+      sitemapWithHelpArticles,
+      await loadPublishedBlogPages(),
+    );
 
-    const cleanedSitemap = filterNonPublicUrls(sitemapWithHelpArticles);
+    const cleanedSitemap = filterNonPublicUrls(sitemapWithBlogs, budgetingAppVariants);
 
     const finalSitemap = dedupeSitemapUrls(
       mergeFixedPublicUrls(cleanedSitemap),
     );
 
-    writeFileWithBackup(OUTPUT_PATH, finalSitemap);
+    writeSitemap(OUTPUT_PATH, finalSitemap);
 
     const urlMatches = finalSitemap.match(/<url>/g);
     const urlCount = urlMatches ? urlMatches.length : 0;
@@ -70,14 +76,7 @@ async function updateSitemap() {
   } catch (error) {
     console.error("❌ Sitemap update failed:", error.message);
 
-    const backupPath = `${OUTPUT_PATH}.backup`;
-    if (fs.existsSync(backupPath)) {
-      console.log("🔄 Restoring from backup...");
-      fs.copyFileSync(backupPath, OUTPUT_PATH);
-      console.log("✅ Backup restored");
-    }
-
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
@@ -112,9 +111,33 @@ function loadRegisteredHelpArticlePages() {
     });
 }
 
-function mergeHelpArticlePages(xmlContent, pages) {
+async function loadPublishedBlogPages() {
+  const root = path.resolve(__dirname, "..");
+  const src = path.join(root, "src");
+  const vite = await createServer({
+    root,
+    configFile: false,
+    server: { middlewareMode: true, ws: false, watch: null },
+    resolve: { alias: { "@": src, "@assets": path.join(src, "assets") } },
+  });
+  try {
+    const { loadStaticBlogs } = await vite.ssrLoadModule("/src/lib/static-blogs.ts");
+    return (await loadStaticBlogs()).map(({ slug, publishedAt }) => ({
+      slug: `blogs/${slug}`,
+      lastmod: publishedAt?.slice(0, 10),
+      changefreq: "monthly",
+      priority: "0.7",
+    }));
+  } finally {
+    await vite.close();
+  }
+}
+
+function mergeRegisteredPages(xmlContent, pages) {
   const existingUrls = new Set(
-    [...xmlContent.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]),
+    [...xmlContent.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) =>
+      normalizeSitemapUrl(match[1]),
+    ),
   );
   const entries = pages
     .map((page) => ({ page, url: `https://moneko.io/${page.slug}` }))
@@ -124,12 +147,12 @@ function mergeHelpArticlePages(xmlContent, pages) {
   if (entries.length === 0) return xmlContent;
 
   console.log(
-    `➕ Adding ${entries.length} Help Centre URLs from the article registry`,
+    `➕ Adding ${entries.length} URLs from the published content registry`,
   );
   return xmlContent.replace("</urlset>", `${entries.join("\n")}</urlset>`);
 }
 
-async function loadBaseSitemap() {
+async function loadBaseSitemap(localOnly) {
   const localXml = fs.existsSync(OUTPUT_PATH)
     ? fs.readFileSync(OUTPUT_PATH, "utf8")
     : null;
@@ -137,16 +160,18 @@ async function loadBaseSitemap() {
   if (localXml) {
     validateXML(localXml);
   }
+  if (localOnly) {
+    if (!localXml) throw new Error("Local sitemap not found");
+    return localXml;
+  }
 
   try {
     const remoteXml = await fetchXML(SITEMAP_URL);
     validateXML(remoteXml);
 
-    if (localXml && getUrlCount(localXml) >= getUrlCount(remoteXml)) {
-      console.log(
-        "✅ Using local sitemap as base because it contains more URLs",
-      );
-      return localXml;
+    if (localXml) {
+      const entries = [...remoteXml.matchAll(/<url>[\s\S]*?<\/url>/g)];
+      return localXml.replace("</urlset>", `${entries.map(([entry]) => entry).join("\n")}\n</urlset>`);
     }
 
     console.log("✅ Using remote sitemap as base");
@@ -214,21 +239,16 @@ function validateXML(content) {
   return true;
 }
 
-function writeFileWithBackup(filePath, content) {
-  console.log(`💾 Writing sitemap to: ${filePath}`);
+function writeSitemap(filePath, content) {
+  if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8") === content) return;
 
-  if (fs.existsSync(filePath)) {
-    const backupPath = `${filePath}.backup`;
-    fs.copyFileSync(filePath, backupPath);
-    console.log(`📋 Created backup: ${backupPath}`);
+  const temporaryPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporaryPath, content, "utf8");
+    fs.renameSync(temporaryPath, filePath);
+  } finally {
+    fs.rmSync(temporaryPath, { force: true });
   }
-
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-
-  fs.writeFileSync(filePath, content, "utf8");
   console.log("✅ Successfully updated sitemap.xml");
 }
 
@@ -558,7 +578,10 @@ function buildUrlEntry(url, page) {
   return lines.join("\n");
 }
 
-function filterNonPublicUrls(xmlContent) {
+function filterNonPublicUrls(xmlContent, budgetingAppVariants) {
+  const registeredBudgetingPaths = new Set(
+    budgetingAppVariants.map(({ slug }) => `/budgeting-app/${slug}`),
+  );
   const nonPublicPathPatterns = [
     /^\/dashboard(?:\/|$)/,
     /^\/auth(?:\/|$)/,
@@ -583,7 +606,6 @@ function filterNonPublicUrls(xmlContent) {
     /^\/health(?:\/|$)/,
     /^\/test(?:\/|$)/,
     /^\/best-budgeting-app$/,
-    /^\/budgeting-app\/best-budgeting-app-2026$/,
   ];
 
   const urlBlocks = [...xmlContent.matchAll(/<url>[\s\S]*?<\/url>/g)].map(
@@ -605,14 +627,18 @@ function filterNonPublicUrls(xmlContent) {
 
     try {
       const url = new URL(locMatch[1]);
-      const isNonPublic = nonPublicPathPatterns.some((re) =>
-        re.test(url.pathname),
-      );
+      const pathname = url.pathname.replace(/\/+$/, "") || "/";
+      const isUnregisteredVariant =
+        /^\/budgeting-app\/[^/]+$/.test(pathname) &&
+        !registeredBudgetingPaths.has(pathname);
+      const isNonPublic =
+        isUnregisteredVariant || nonPublicPathPatterns.some((re) => re.test(pathname));
 
       if (isNonPublic) {
         removed += 1;
       } else {
-        kept.push(block);
+        const canonicalUrl = normalizeSitemapUrl(locMatch[1]);
+        kept.push(block.replace(locMatch[0], `<loc>${canonicalUrl}</loc>`));
       }
     } catch {
       // If the URL is malformed, keep it rather than producing an invalid sitemap.
@@ -662,11 +688,6 @@ function dedupeSitemapUrls(xmlContent) {
     "</urlset>",
     `${[...uniqueBlocks.values()].join("\n")}\n</urlset>`,
   );
-}
-
-function getUrlCount(xmlContent) {
-  const matches = xmlContent.match(/<url>/g);
-  return matches ? matches.length : 0;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

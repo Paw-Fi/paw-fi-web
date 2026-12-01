@@ -69,9 +69,9 @@ function EULA() {
           </p>
 
           <div className="my-8 rounded-lg border border-purple-200 bg-purple-50 p-6">
-            <h3 className="mb-3 text-lg font-semibold text-purple-900">
+            <h2 className="mb-3 text-lg font-semibold text-purple-900">
               Apple Standard EULA
-            </h3>
+            </h2>
             <p className="mb-4 text-gray-700">
               Moneko's mobile application uses the Apple Standard End User
               License Agreement (EULA) for all iOS App Store purchases and
