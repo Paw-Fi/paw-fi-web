@@ -468,14 +468,14 @@ test("an address used by another account can request account-bound verification"
   assert.equal(app.calls[0].body.p_user_id, userId);
   assert.equal(app.emails[0].to, add.email);
   const { html, text } = app.emails[0];
-  const link = html.match(/href="([^"]+)" class="button primary"/)[1];
-  const url = new URL(link);
-  assert.equal(url.origin, "https://moneko.io");
-  assert.equal(url.pathname, "/verify-email-sender");
-  assert.equal(url.search, "");
-  const token = url.hash.slice(1);
+  const appLink = html.match(/href="([^"]+)" class="button primary"/)[1];
+  const token = appLink.split("#")[1];
   assert.equal(verification.isValidSenderVerificationToken(token), true);
-  assert.ok(text.includes(link));
+  assert.equal(appLink, `moneko://verify-email-sender#${token}`);
+  const browserLink = `https://moneko.io/verify-email-sender#${token}`;
+  assert.ok(html.includes(`href="${browserLink}"`));
+  assert.ok(text.includes(appLink));
+  assert.ok(text.includes(browserLink));
   assert.equal(
     app.emails[0].idempotencyKey,
     "email-sender-verification:verification-1",

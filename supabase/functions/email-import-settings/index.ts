@@ -482,7 +482,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ) {
       const email = buildSenderVerificationEmail({
         accountEmail: authEmail,
-        verificationUrl: `moneko://verify-email-sender#${token}`,
+        token,
       });
       const sent = await sendEmail({
         to: normalizedEmail,
@@ -554,23 +554,25 @@ async function handleRequest(req: Request): Promise<Response> {
   );
 }
 
-Deno.serve(withCors(async (req: Request) => {
-  try {
-    return await handleRequest(req);
-  } catch (error) {
+Deno.serve(
+  withCors(async (req: Request) => {
     try {
-      await reportEdgeFunctionError({
-        functionName: "email-import-settings",
-        error,
-        context: { operation: "unhandled_request" },
-      });
-    } catch (_) {
-      // Reporting failure must not prevent a safe response to the user.
+      return await handleRequest(req);
+    } catch (error) {
+      try {
+        await reportEdgeFunctionError({
+          functionName: "email-import-settings",
+          error,
+          context: { operation: "unhandled_request" },
+        });
+      } catch (_) {
+        // Reporting failure must not prevent a safe response to the user.
+      }
+      return errorResponse(
+        "We couldn't complete this email import request. Please refresh your settings and try again.",
+        500,
+        "SERVER_ERROR",
+      );
     }
-    return errorResponse(
-      "We couldn't complete this email import request. Please refresh your settings and try again.",
-      500,
-      "SERVER_ERROR",
-    );
-  }
-}));
+  }),
+);

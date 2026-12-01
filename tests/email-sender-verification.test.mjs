@@ -72,22 +72,26 @@ test("sender tokens are high entropy and only their hashes are persisted", async
   assert.equal(hash, await hashSenderVerificationToken(first));
 });
 
-test("verification email uses the shared branded layout and direct app CTA", () => {
+test("verification email keeps the branded app button above a copyable browser link", () => {
   const token = createSenderVerificationToken();
+  const appLink = `moneko://verify-email-sender#${token}`;
+  const browserLink = `https://moneko.io/verify-email-sender#${token}`;
   const email = buildSenderVerificationEmail({
     accountEmail: "relay<test>@privaterelay.appleid.com",
-    verificationUrl: `moneko://verify-email-sender#${token}`,
+    token,
   });
   assert.equal(email.html.includes("relay&lt;test&gt;"), true);
-  assert.equal(
-    email.html.includes(`href="moneko://verify-email-sender#${token}"`),
-    true,
-  );
+  const appButton = email.html.indexOf(`href="${appLink}" class="button primary"`);
+  const fallback = email.html.indexOf("Not working? Copy and paste this link into your browser.");
+  assert.ok(appButton >= 0 && fallback > appButton);
+  assert.ok(email.html.slice(fallback).includes(`href="${browserLink}"`));
+  assert.ok(email.html.slice(fallback).includes(`<bdi>${browserLink}</bdi>`));
+  assert.ok(email.text.includes(browserLink));
+  assert.match(email.localize("fr").html, /Copiez et collez ce lien dans votre navigateur/);
   assert.match(email.html, /class="container"/);
   assert.match(email.html, /class="button primary"/);
   assert.match(email.html, /class="footer"/);
   assert.match(email.html, /Contact Support/);
-  assert.match(email.text, /installed/);
   assert.equal(email.text.includes("24 hours"), true);
   assert.equal(email.text.includes("every enabled account"), true);
   assert.equal(email.text.includes("If you didn't request"), true);

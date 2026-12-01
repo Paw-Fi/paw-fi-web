@@ -1835,6 +1835,23 @@
     "zh_TW": "開啟 Moneko，前往「設定」，開啟「電子郵件檔案匯入」。",
     "vi": "Mở Moneko, vào Cài đặt và bật tính năng nhập tệp qua email."
   },
+  "notWorkingCopyAndPasteThisLinkIntoYourBrowser": {
+    "en": "Not working? Copy and paste this link into your browser.",
+    "de": "Funktioniert es nicht? Kopiere diesen Link und füge ihn in deinen Browser ein.",
+    "es": "¿No funciona? Copia y pega este enlace en tu navegador.",
+    "fr": "Ça ne fonctionne pas ? Copiez et collez ce lien dans votre navigateur.",
+    "it": "Non funziona? Copia e incolla questo link nel browser.",
+    "ja": "うまくいかない場合は、このリンクをコピーしてブラウザーに貼り付けてください。",
+    "ko": "작동하지 않나요? 이 링크를 복사해 브라우저에 붙여넣으세요.",
+    "nl": "Werkt het niet? Kopieer en plak deze link in je browser.",
+    "ur": "کام نہیں کر رہا؟ یہ لنک کاپی کر کے اپنے براؤزر میں پیسٹ کریں۔",
+    "ru": "Не работает? Скопируйте эту ссылку и вставьте её в браузер.",
+    "th": "ใช้งานไม่ได้ใช่ไหม? คัดลอกลิงก์นี้ไปวางในเบราว์เซอร์ของคุณ",
+    "uk": "Не працює? Скопіюйте це посилання та вставте його у свій браузер.",
+    "zh": "无法打开？请复制此链接并粘贴到浏览器中。",
+    "zh_TW": "無法開啟？請複製此連結並貼到瀏覽器中。",
+    "vi": "Không mở được? Hãy sao chép và dán liên kết này vào trình duyệt."
+  },
   "openThisEmailOnADeviceWithMonekoInstalledIf": {
     "en": "Open this email on a device with Moneko installed. If your email app blocks the button, open the link in your browser and allow it to launch Moneko.",
     "de": "Öffne diese E-Mail auf einem Gerät, auf dem Moneko installiert ist. Falls deine E-Mail-App den Button blockiert, öffne den Link im Browser und erlaube das Öffnen von Moneko.",

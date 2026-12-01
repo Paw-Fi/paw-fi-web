@@ -69,7 +69,7 @@ const getEnvVariable = (key: string): string => {
 };
 
 // Get Supabase credentials
-const supabaseUrl = getEnvVariable("VITE_SUPABASE_URL");
+export const supabaseUrl = getEnvVariable("VITE_SUPABASE_URL");
 const supabaseAnonKey = getEnvVariable("VITE_SUPABASE_ANON_KEY");
 
 // Validate that we have the required environment variables
