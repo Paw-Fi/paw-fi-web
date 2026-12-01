@@ -49,6 +49,26 @@ type ChangelogEntry = ChangelogEntryBase &
 
 const changelogs: ChangelogEntry[] = [
   {
+    title: "More Reliable Saves & Easier Entry",
+    date: "2026-12-01",
+    version: "5.0.8",
+    tags: ["Fix", "AI", "Currency", "Accessibility", "UI"],
+    description:
+      "Moneko 5.0.8 makes AI transaction saves more reliable, simplifies manual entry, and adds support for more currencies.",
+    sections: {
+      improvements: [
+        "Add a transaction manually directly from the transaction menu",
+        "Added support for Bolivian boliviano (BOB), Kazakhstani tenge (KZT), Maldivian rufiyaa (MVR), Omani rial (OMR), and Uruguayan peso (UYU)",
+      ],
+      fixes: [
+        "AI transactions waiting to be saved are recovered more reliably when you return to the app",
+        "The bottom navigation stays visible while the transaction menu is open",
+        "Transaction summaries show clearer totals by type and are easier to read with larger text",
+        "Transaction category icons are now preserved more reliably",
+      ],
+    },
+  },
+  {
     title: "More Reliable Transactions & File Imports",
     date: "2026-11-24",
     version: "5.0.6",
