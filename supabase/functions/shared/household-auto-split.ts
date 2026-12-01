@@ -1427,15 +1427,9 @@ export async function commitRecurringTemplateSplitRecords({
   previousSplitGroupId?: string | null;
   targetAccountId?: string | null;
 }) {
-  return await supabase.rpc("households_commit_recurring_template_split_v1", {
-    ...splitCommitRpcParams({
-      actorUserId,
-      group,
-      lines,
-      expectedParent,
-      previousSplitGroupId: null,
-      targetAccountId,
-    }),
+  return await commitRecurringTemplateSplitRecordsWithPatch({
+    supabase, actorUserId, group, lines, expectedParent, targetAccountId,
+    expensePatch: {},
   });
 }
 
@@ -1461,14 +1455,18 @@ export async function commitRecurringTemplateSplitRecordsWithPatch({
 }) {
   assertSafeAtomicExpensePatch(expensePatch);
   return await supabase.rpc("households_commit_recurring_template_split_v1", {
-    ...splitCommitRpcParams({
-      actorUserId,
-      group,
-      lines,
-      expectedParent,
-      previousSplitGroupId: null,
-      targetAccountId,
-    }),
+    p_actor_user_id: actorUserId,
+    p_expense_id: group.expense_id,
+    p_split_group_id: group.id,
+    p_household_id: group.household_id,
+    p_payer_user_id: group.payer_user_id,
+    p_split_type: group.split_type,
+    p_currency: group.currency,
+    p_total_amount_cents: group.total_amount_cents,
+    p_description: group.description,
+    p_lines: lines,
+    p_expected_parent: expectedParent,
+    p_target_account_id: targetAccountId,
     p_expense_patch: expensePatch,
   });
 }

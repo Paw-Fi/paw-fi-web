@@ -552,7 +552,7 @@ Deno.serve(withCors(async (req: Request) => {
           "VALIDATION_ERROR",
         );
       }
-      if (updates.amount_cents <= 0) {
+      if (updates.amount_cents < 0) {
         return errorResponse(
           "amount_cents must be greater than 0",
           "VALIDATION_ERROR",
@@ -1001,6 +1001,20 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (!expense) {
       return errorResponse("Expense not found", "NOT_FOUND", 404);
+    }
+
+    const effectiveRule = updates.recurrence_rule === undefined
+      ? expense.recurrence_rule : updates.recurrence_rule;
+    const trackingOnly = updates.amount_cents === 0 ||
+      (updates.amount_cents === undefined && expense.amount_cents === 0 &&
+        expense.recurrence_rule?.tracking_only === true);
+    if (trackingOnly && (
+      expense.is_recurring !== true || updates.is_recurring === false ||
+      !effectiveRule?.frequency || !effectiveRule.anchor_date ||
+      (expense.type ?? "expense") !== "expense" || expense.bank_account_id ||
+      expense.provider || expense.provider_fields?.source === "plaid_recurring_template"
+    )) {
+      return errorResponse("Zero is only valid for a manual recurring expense", "VALIDATION_ERROR");
     }
 
     if (updates.category !== undefined) {
@@ -1553,7 +1567,7 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     const shouldCleanupPreviousSplitGroup =
-      !sameHouseholdScope &&
+      (!sameHouseholdScope || trackingOnly) &&
       !!expenseHouseholdId &&
       !isPortfolioHousehold &&
       !!existingSplitGroupId;
@@ -1593,7 +1607,7 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     const shouldCreateSplitGroup =
-      !!targetHouseholdId &&
+      !trackingOnly && !!targetHouseholdId &&
       !targetIsPortfolioHousehold &&
       (!existingSplitGroupId || !sameHouseholdScope) &&
       (bodyHouseholdId === targetHouseholdId || updatesHasHouseholdId);
@@ -1679,7 +1693,7 @@ Deno.serve(withCors(async (req: Request) => {
       !!splitUpdate.memberSplits &&
       splitUpdate.memberSplits.length > 0;
     if (
-      reSplitRequested &&
+      !trackingOnly && reSplitRequested &&
       targetHouseholdId &&
       sameHouseholdScope &&
       existingSplitGroupId &&
@@ -1692,7 +1706,7 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     const wantsSplitUpdate =
-      !!targetHouseholdId &&
+      !trackingOnly && !!targetHouseholdId &&
       sameHouseholdScope &&
       !targetIsPortfolioHousehold &&
       !!existingSplitGroupId &&
@@ -1992,7 +2006,7 @@ Deno.serve(withCors(async (req: Request) => {
 
     // Update payer on existing split group if requested
     const targetSplitGroupId =
-      createdSplitGroupId ?? (sameHouseholdScope ? existingSplitGroupId : null);
+      createdSplitGroupId ?? (sameHouseholdScope && !trackingOnly ? existingSplitGroupId : null);
 
     let cachedExistingGroupForPreservation: Record<string, unknown> | null =
       null;

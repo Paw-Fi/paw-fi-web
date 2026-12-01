@@ -95,7 +95,7 @@ export async function enrichVerifiedInteractiveItems(
 }
 
 // Log-only revision: independent of the public interactive API version.
-export const INTERACTIVE_ANALYSIS_REVISION = "clarification-review-3";
+export const INTERACTIVE_ANALYSIS_REVISION = "clarification-review-4";
 
 export interface InteractiveCompletion {
   (
@@ -162,6 +162,61 @@ export function interactiveAnalysisFailure(error: unknown) {
   };
 }
 
+// Only fixed validator messages may leave the analysis as diagnostics. Model
+// fields can contain arbitrary strings even when the issue itself is trusted.
+const LOGGABLE_VALIDATION_REASONS = new Set([
+  "Provide between 1 and 40 supported transactions",
+  "Missing or invalid field provenance",
+  "Unsupported instruction must be clarified, not discarded",
+  "Explicit instruction has no supported value",
+  "User-specific values require explicit source or clarification evidence",
+  "Wallet is unavailable or unauthorized",
+  "Space is unavailable or unauthorized",
+  "Selected drawer wallet is unavailable; ask for an authorized replacement rather than substituting another wallet",
+  "Changing native currency requires explicit source or clarification evidence",
+  "Unsupported native currency",
+  "Explicit wallet conflicts with transaction Space or native currency",
+  "A positive finite amount is required",
+  "Amount exceeds supported minor-unit precision",
+  "Unsupported transaction type",
+  "Category must be an allowed category for this transaction type",
+  "Invalid calendar date",
+  "Changing the caller calendar date requires explicit source or clarification evidence",
+  "Invalid normalized wall-clock time",
+  "Invalid text value",
+  "Invalid receipt line-item details",
+  "Payer must belong to the selected shared Space",
+  "This Space has auto-split disabled; preserving another payer requires an explicit allocation. Ask the user rather than silently losing the payer",
+  "An explicit split requires an authorized shared Space",
+  "Unsupported split details",
+  "Unsupported split",
+  "Unresolved or duplicate split member",
+  "Conflicting or unsupported allocation fields",
+  "Invalid allocation",
+  "Invalid shares",
+  "Invalid allocation precision",
+  "Explicit allocations do not equal the total; ask who receives the remainder or which value to correct",
+  "Explicit percentages do not total 100",
+  "Recurrence must be a boolean",
+  "A recurrence rule requires explicit recurring intent",
+  "Recurrence requires explicit source or clarification evidence",
+  "Unsupported recurrence details must be clarified, not discarded",
+  "Unsupported or incomplete recurrence rule",
+  "Recurring templates do not support a scheduled wall time; clarify whether to record a dated transaction instead",
+]);
+
+const LOGGABLE_VALIDATION_FIELDS = new Set([
+  ...INTERACTIVE_FIELDS,
+  "explicitFields",
+  "items",
+]);
+
+interface ValidationFailureDiagnostic {
+  analysisAttempt: number;
+  issueCount: number;
+  issues: Array<{ itemIndex: number; field: string; reason: string }>;
+}
+
 interface InteractiveAnalysisParams {
   source: InteractiveSource;
   request: InteractiveRequest;
@@ -169,6 +224,7 @@ interface InteractiveAnalysisParams {
   categoryContext?: CategoryContext;
   complete?: InteractiveCompletion;
   includeMerchantVerification?: boolean;
+  onValidationFailure?: (diagnostic: ValidationFailureDiagnostic) => void;
 }
 
 class InteractiveReanalysisRequired extends Error {
@@ -283,6 +339,25 @@ async function analyzeInteractiveProposal(
   }
   const validated = validateInteractiveItems(proposal.items, params.context);
   if (validated.issues.length) {
+    if (params.onValidationFailure) {
+      try {
+        params.onValidationFailure({
+          analysisAttempt: clarificationReview ? 2 : 1,
+          issueCount: validated.issues.length,
+          issues: validated.issues.slice(0, 12).map((
+            { itemIndex, field, reason },
+          ) => ({
+            itemIndex,
+            field: LOGGABLE_VALIDATION_FIELDS.has(field) ? field : "unknown",
+            reason: LOGGABLE_VALIDATION_REASONS.has(reason)
+              ? reason
+              : "Unknown validation rule",
+          })),
+        });
+      } catch {
+        /* Logging cannot fail analysis. */
+      }
+    }
     return correction(
       await complete("clarify", GEMINI_MODEL_FALLBACKS[1], {
         ...payload,

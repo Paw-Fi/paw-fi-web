@@ -1168,6 +1168,7 @@ Deno.test(
       calls[0].functionName,
       "households_commit_recurring_template_split_v1",
     );
+    assertEquals("p_previous_split_group_id" in calls[0].params, false);
     assertEquals(calls[0].params.p_expense_patch, fixture.expensePatch);
   },
 );

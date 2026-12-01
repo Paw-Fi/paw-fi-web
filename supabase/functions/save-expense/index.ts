@@ -176,7 +176,10 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     const normalizedAmount = Math.abs(body.amount);
-    if (normalizedAmount <= 0) {
+    const trackingOnly = body.amount === 0 && body.isRecurring === true &&
+      typeof body.recurrence_rule?.frequency === "string" &&
+      body.recurrence_rule.frequency.trim().length > 0;
+    if (!trackingOnly && Math.round(normalizedAmount * 100) === 0) {
       return errorResponse("Valid amount is required", 400);
     }
 
@@ -581,7 +584,7 @@ Deno.serve(withCors(async (req: Request) => {
         if (!isPortfolio) {
           resolvedSharedHouseholdId = requestedHouseholdId;
         }
-      } else if (isPortfolio || receiptRequest) {
+      } else if (isPortfolio || receiptRequest || trackingOnly) {
         return errorResponse("Forbidden household scope", 403, "UNAUTHORIZED");
       }
     }
@@ -645,7 +648,7 @@ Deno.serve(withCors(async (req: Request) => {
       group: SplitGroupRecord;
       lines: SplitLineRecord[];
     } | null = null;
-    if (resolvedSharedHouseholdId != null) {
+    if (!trackingOnly && resolvedSharedHouseholdId != null) {
       const { data: members, error: membersError } = await supabase
         .from("household_members")
         .select("user_id")
@@ -807,7 +810,7 @@ Deno.serve(withCors(async (req: Request) => {
     // If householdId provided, create household split unless this is a portfolio.
     let responseExpense = expense;
 
-    if (body.householdId && isPortfolio) {
+    if (trackingOnly || (body.householdId && isPortfolio)) {
       return new Response(
         JSON.stringify({
           success: true,

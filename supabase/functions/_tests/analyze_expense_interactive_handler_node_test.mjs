@@ -5,7 +5,12 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { createVertexGenerativeAI } from "../shared/vertex-ai-chat.ts";
 
-function fixture({ preferenceError = false, providerFailure, modelReplies } = {}) {
+function fixture({
+  preferenceError = false,
+  providerFailure,
+  modelReplies,
+  failValidationLogging = false,
+} = {}) {
   let handler;
   const requests = [];
   const loaded = [];
@@ -103,7 +108,12 @@ function fixture({ preferenceError = false, providerFailure, modelReplies } = {}
         Error,
         TypeError,
         console: {
-          log: (...args) => logs.push(args),
+          log: (...args) => {
+            logs.push(args);
+            if (failValidationLogging && args[1]?.stage === "validation_failed") {
+              throw new Error("Log sink unavailable");
+            }
+          },
           warn() {},
           error: (...args) => errors.push(args),
         },
@@ -227,7 +237,7 @@ function fixture({ preferenceError = false, providerFailure, modelReplies } = {}
 
 for (const stream of [false, true]) {
   test(`voice handler (${stream ? "SSE" : "JSON"}) needs only Vertex credentials and returns the unchanged public contract`, async () => {
-    const { handler, requests, loaded } = fixture();
+    const { handler, requests, loaded, logs } = fixture();
     const data = Buffer.from("\0\0\0\x18ftypM4A \0\0\0\0M4A isom").toString(
       "base64",
     );
@@ -258,6 +268,10 @@ for (const stream of [false, true]) {
     assert.equal(result.data.merchantVerdicts, undefined);
     assert.equal(result.data.isAnalyzed, true);
     assert.equal(requests.length, 2);
+    assert.equal(
+      logs.some(([, entry]) => entry?.stage === "validation_failed"),
+      false,
+    );
     assert.ok(
       requests.every(
         (request) =>
@@ -371,7 +385,7 @@ for (const stream of [false, true]) {
     assert.equal(JSON.stringify(logs).includes(secret), false);
     const events = logs.filter(entry => entry[0] === "[analyze-expense][interactive]").map(entry => entry[1]);
     assert.equal(new Set(events.map(entry => entry.requestId)).size, 1);
-    assert.ok(events.every(entry => entry.analysisRevision === "clarification-review-3"));
+    assert.ok(events.every(entry => entry.analysisRevision === "clarification-review-4"));
     const incoming = events.find(entry => entry.stage === "request");
     assert.equal(incoming.accountIdProvided, true);
     assert.equal(incoming.walletSelected, false);
@@ -388,5 +402,97 @@ for (const stream of [false, true]) {
     assert.equal(review.asksForDestination, "no");
     assert.equal(review.analysisAttempt, 1);
     assert.equal(events.at(-1).correction, true);
+  });
+}
+
+for (const stream of [false, true]) {
+  const transport = stream ? "SSE with a failing log sink" : "JSON";
+  test("validation failures log safe rule details for both passes over " + transport, async () => {
+    const privateText = "customer-transaction-text";
+    const privateField = "model-key-with-a-wallet-name";
+    const proposedItem = {
+      type: "expense",
+      amount: 1.234,
+      category: "customer-defined-category",
+      explicitFields: [],
+      [privateField]: "model-value-with-a-wallet-id",
+    };
+    const failedPass = [
+      { decision: "ready", items: [proposedItem] },
+      { question: "Amount for " + privateText + "?", choices: ["1.23", "1.24"] },
+      { decision: "retry", asksForDestination: false },
+    ];
+    const { handler, requests, logs, errors } = fixture({
+      modelReplies: [...failedPass, ...failedPass],
+      failValidationLogging: stream,
+    });
+    const response = await handler(
+      new Request(
+        "https://example.invalid/analyze-expense" + (stream ? "?stream=true" : ""),
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer test",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: privateText,
+            interactive: { version: 1, answers: [] },
+          }),
+        },
+      ),
+    );
+    assert.equal(response.status, stream ? 200 : 503);
+    const text = await response.text();
+    const result = stream
+      ? JSON.parse(text.split("event: error\ndata: ")[1].split("\n\n")[0])
+      : JSON.parse(text);
+    assert.equal(result.success, false);
+    assert.equal(result.code, "AI_CLARIFICATION_FAILED");
+    assert.equal(result.data, undefined);
+    assert.equal(text.includes("event: complete"), false);
+    assert.equal(requests.length, 6);
+    const clarifierPayload = JSON.parse(requests[1].contents[0].parts[0].text);
+    assert.equal(clarifierPayload.issues[0].field, privateField);
+    assert.equal(
+      clarifierPayload.issues[1].reason,
+      "Amount exceeds supported minor-unit precision",
+    );
+
+    const validationLogs = logs
+      .filter(([name, entry]) =>
+        name === "[analyze-expense][interactive]" &&
+        entry?.stage === "validation_failed"
+      )
+      .map(([, entry]) => JSON.parse(JSON.stringify(entry)));
+    const terminal = errors.find(([name]) => name.includes("analysis failed"))[1];
+    assert.deepEqual(
+      validationLogs,
+      [1, 2].map((analysisAttempt) => ({
+        requestId: terminal.requestId,
+        analysisRevision: "clarification-review-4",
+        source: "text",
+        stage: "validation_failed",
+        analysisAttempt,
+        issueCount: 3,
+        issues: [
+          {
+            itemIndex: 0,
+            field: "unknown",
+            reason: "Unsupported instruction must be clarified, not discarded",
+          },
+          {
+            itemIndex: 0,
+            field: "amount",
+            reason: "Amount exceeds supported minor-unit precision",
+          },
+          {
+            itemIndex: 0,
+            field: "category",
+            reason: "Category must be an allowed category for this transaction type",
+          },
+        ],
+      })),
+    );
   });
 }

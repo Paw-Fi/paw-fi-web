@@ -132,9 +132,17 @@ async function interactiveAnalysisResponse(
     });
     signal.throwIfAborted();
     const source = parseInteractiveSource(body);
+    const logDiagnostic = (diagnostic: object) =>
+      console.log("[analyze-expense][interactive]", {
+        ...diagnosticContext,
+        source: source.audio ? "audio" : source.image ? "image" : "text",
+        ...diagnostic,
+      });
     const result = await runInteractiveTransactionAnalysis({
       source,
       includeMerchantVerification: true,
+      onValidationFailure: (diagnostic) =>
+        logDiagnostic({ stage: "validation_failed", ...diagnostic }),
       complete: createInteractiveCompletion(
         source,
         createVertexGenerativeAI({
@@ -146,12 +154,7 @@ async function interactiveAnalysisResponse(
         {
           signal,
           deadlineAt: execution.deadlineAt,
-          onAttempt: (diagnostic) =>
-            console.log("[analyze-expense][interactive]", {
-              ...diagnosticContext,
-              source: source.audio ? "audio" : source.image ? "image" : "text",
-              ...diagnostic,
-            }),
+          onAttempt: logDiagnostic,
         },
       ),
       request,
