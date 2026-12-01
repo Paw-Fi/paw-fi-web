@@ -11,6 +11,13 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
 
   // Symbol/alias map (common OCR results and regional notations)
   const map: Record<string, string> = {
+    // Exact symbols for currencies supported by all clients.
+    "BS.": "BOB",
+    "₸": "KZT",
+    "RF": "MVR",
+    "ر.ع.": "OMR",
+    "UYU$": "UYU",
+
     // Dollar variants
     "$": "USD",
     "US$": "USD",

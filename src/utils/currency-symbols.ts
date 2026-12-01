@@ -72,6 +72,11 @@ export const CURRENCY_SYMBOLS: Record<string, string> = {
   'CRC': '₡',
   'XAF': 'FCFA',
   'MAD': 'د.م.',
+  'BOB': 'Bs.',
+  'KZT': '₸',
+  'MVR': 'Rf',
+  'OMR': 'ر.ع.',
+  'UYU': 'UYU$',
 };
 
 export function getCurrencySymbolBasedOnTimeZone(): string {
