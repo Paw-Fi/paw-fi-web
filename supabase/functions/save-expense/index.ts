@@ -1,12 +1,14 @@
-import { buildSaveReceiptRequest, transactionSaveReceipt } from "../shared/transaction-save-receipt.ts";
 import {
-  notifyHouseholdTransactionMembers,
-} from "../shared/household-expense-notifications.ts";
+  buildSaveReceiptRequest,
+  transactionSaveReceipt,
+} from "../shared/transaction-save-receipt.ts";
+import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
 // Supabase Edge Function: save-expense
 // Saves confirmed expense to database
 // Optionally creates household split if householdId provided
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import {
   merchantAutoResolutionPatch,
   merchantAutoResolutionValidationError,
@@ -95,6 +97,7 @@ interface RequestBody {
   userId?: string; // User ID (optional when request originates from GPT)
   amount: number; // Amount in major units
   category: string; // Category name
+  categoryIconKey?: string | null;
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
   currency: string; // ISO currency code
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
@@ -139,727 +142,744 @@ interface RequestBody {
   accountId?: string; // Optional financial account
 }
 
-Deno.serve(withCors(async (req: Request) => {
-  // Handle CORS preflight
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  try {
-    // Validate request method
-    if (req.method !== "POST") {
-      return errorResponse("Method not allowed. Use POST.", 405);
+Deno.serve(
+  withCors(async (req: Request) => {
+    // Handle CORS preflight
+    if (req.method === "OPTIONS") {
+      return new Response("ok", { headers: corsHeaders });
     }
 
-    // Parse request body
-    const body: RequestBody = await req.json();
-
-    const detection = detectGptRequest(req);
-
-    let userId = sanitizeUuid(body.userId ?? null);
-
-    if (body.userId && !userId) {
-      console.warn(
-        "[save-expense] Ignoring invalid userId provided in payload",
-        {
-          provided: body.userId,
-          conversationId: detection.conversationId,
-        },
-      );
-    }
-
-    // For non-GPT requests, derive user from JWT OR allow internal callers.
-    // NEVER trust userId from body unless the request is authenticated as internal.
-
-    if (typeof body.amount !== "number" || !Number.isFinite(body.amount)) {
-      return errorResponse("Valid amount is required", 400);
-    }
-
-    const normalizedAmount = Math.abs(body.amount);
-    if (normalizedAmount <= 0) {
-      return errorResponse("Valid amount is required", 400);
-    }
-
-    if (!body.category) {
-      return errorResponse("Category is required", 400);
-    }
-
-    if (!body.date) {
-      return errorResponse("Date is required", 400);
-    }
-
-    const merchantPolicyError = merchantAutoResolutionValidationError(
-      body.merchantAutoResolutionBlocked,
-    );
-    if (merchantPolicyError) return errorResponse(merchantPolicyError, 400);
-
-    if (body.merchant !== undefined && body.merchant !== null) {
-      if (typeof body.merchant !== "string") {
-        return errorResponse("merchant must be a string", 400);
-      }
-      if (body.merchant.trim().length > 255) {
-        return errorResponse("merchant must be less than 256 characters", 400);
-      }
-    }
-
-    const normalizedMerchant =
-      typeof body.merchant === "string" && body.merchant.trim().length > 0
-        ? body.merchant.trim()
-        : null;
-    const normalizedMerchantStructuredName =
-      body.merchantStructuredName === null
-        ? null
-        : typeof body.merchantStructuredName === "string" &&
-            body.merchantStructuredName.trim().length > 0
-          ? body.merchantStructuredName.trim().slice(0, 255)
-          : normalizedMerchant;
-    const normalizedIdempotencyKey = normalizeClientMutationKey(body);
-
-    const normalizedDate = normalizeCalendarDateString(body.date);
-    if (!normalizedDate) {
-      return errorResponse("date must be a valid calendar date", 400);
-    }
-    body.date = normalizedDate;
-
-    if (body.recurrence_rule) {
-      const normalizedAnchorDate = normalizeCalendarDateString(
-        body.recurrence_rule.anchor_date,
-      );
-      if (!normalizedAnchorDate) {
-        return errorResponse(
-          "recurrence_rule.anchor_date must be a valid calendar date",
-          400,
-        );
-      }
-
-      const normalizedEndDate =
-        body.recurrence_rule.end_date == null
-          ? undefined
-          : normalizeCalendarDateString(body.recurrence_rule.end_date);
-
-      if (body.recurrence_rule.end_date != null && !normalizedEndDate) {
-        return errorResponse(
-          "recurrence_rule.end_date must be a valid calendar date",
-          400,
-        );
-      }
-
-      const normalizedDueTime =
-        body.recurrence_rule.due_time === undefined
-          ? undefined
-          : normalizeRecurrenceDueTime(body.recurrence_rule.due_time);
-      if (body.recurrence_rule.due_time !== undefined && !normalizedDueTime) {
-        return errorResponse(
-          "recurrence_rule.due_time must be a valid HH:mm:ss time",
-          400,
-        );
-      }
-
-      body.recurrence_rule = {
-        ...body.recurrence_rule,
-        anchor_date: normalizedAnchorDate,
-        ...(normalizedEndDate ? { end_date: normalizedEndDate } : {}),
-        ...(normalizedDueTime ? { due_time: normalizedDueTime } : {}),
-      };
-    }
-
-    // Get environment variables
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
-    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      return errorResponse("Server configuration error", 500);
-    }
-
-    const receiptImageUrlResult = normalizeReceiptImageUrl(
-      body.receiptImageUrl,
-      SUPABASE_URL,
-      "receiptImageUrl",
-    );
-    if (!receiptImageUrlResult.ok) {
-      return errorResponse(
-        receiptImageUrlResult.error ?? "Invalid receiptImageUrl",
-        400,
-        "VALIDATION_ERROR",
-      );
-    }
-    const normalizedReceiptImageUrl = receiptImageUrlResult.value;
-
-    // Validate and normalize currency
-    const currency = validateCurrency(body.currency || "USD");
-    const resolvedUserMetadata: Record<string, unknown> = {};
-    if (detection.conversationId) {
-      resolvedUserMetadata.conversationId = detection.conversationId;
-    }
-    if (detection.ephemeralUserId) {
-      resolvedUserMetadata.ephemeralUserId = detection.ephemeralUserId;
-    }
-
-    const isPortfolio = body.isPortfolio === true;
-    const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
-    if (body.householdId && !requestedHouseholdId) {
-      return errorResponse("Valid householdId is required", 400);
-    }
-    const rawCategory = String(body.category ?? "");
-    const sanitizedCategory = sanitizeCategoryName(rawCategory);
-    if (!detection.isGpt && !sanitizedCategory) {
-      return errorResponse("Invalid category", 400, "VALIDATION_ERROR");
-    }
-    const resolvedCategory =
-      sanitizedCategory ?? normalizeCategoryForStorage(body.category);
-    let effectiveCategory = resolvedCategory;
-    if (!sanitizedCategory && rawCategory.trim().length > 0) {
-      await reportEdgeFunctionError({
-        functionName: "save-expense",
-        error: new Error("CATEGORY_SANITIZE_FALLBACK"),
-        context: {
-          rawCategory,
-          finalCategory: resolvedCategory,
-        },
-      });
-    }
-
-    console.log("[save-expense] Saving expense:", {
-      userId,
-      amount: normalizedAmount,
-      category: resolvedCategory,
-      currency,
-      householdId: requestedHouseholdId,
-      isPortfolio,
-    });
-
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-        detectSessionInUrl: false,
-      },
-      global: { headers: { "X-Client-Info": "moneko-save-expense" } },
-    });
-
-    // A keyed guest replay must use the conversation's resolved actor.
-    const claimedGuestId = detection.isGpt && normalizedIdempotencyKey ? userId : null;
-    if (detection.isGpt && normalizedIdempotencyKey) userId = null;
-    let contactId: string | null = null;
-
-    if (!detection.isGpt) {
-      const authResult = await authenticateUserOrInternalSecret(req, supabase);
-      if (!authResult.success) {
-        const internalHeaderPresent = !!req.headers.get(
-          "X-Moneko-Internal-Key",
-        );
-        const authHeaderPresent = !!req.headers.get("Authorization");
-        console.error("[save-expense] Authentication rejected", {
-          reason: authResult.error || "Unauthorized",
-          statusCode: authResult.statusCode ?? 401,
-          internalHeaderPresent,
-          authHeaderPresent,
-          hasUserIdInBody: !!userId,
-          detection: {
-            isGpt: detection.isGpt,
-            conversationId: detection.conversationId || null,
-          },
-        });
-        return errorResponse(
-          authResult.error || "Unauthorized",
-          authResult.statusCode ?? 401,
-        );
-      }
-
-      if (authResult.isInternalService) {
-        if (!userId) {
-          return errorResponse("userId is required", 400);
-        }
-      } else {
-        userId = authResult.userId ?? null;
-      }
-    }
-
-    if (userId) {
-      const { data: contact, error: contactError } = await supabase
-        .from("user_contacts")
-        .select("id, preferred_currency")
-        .eq("user_id", userId)
-        .order("id", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (contactError) {
-        console.error(
-          "[save-expense] Failed to look up user contact:",
-          contactError,
-        );
-        return errorResponse("Failed to resolve user contact", 500);
-      }
-
-      if (contact) {
-        contactId = contact.id;
-        if (!contact.preferred_currency && currency) {
-          const { error: updateCurrencyError } = await supabase
-            .from("user_contacts")
-            .update({ preferred_currency: currency })
-            .eq("id", contact.id);
-          if (updateCurrencyError) {
-            console.error(
-              "[save-expense] Failed to update contact currency:",
-              updateCurrencyError,
-            );
-          }
-        }
-      } else {
-        console.log(
-          "[save-expense] No user_contact row found for user; proceeding with null contact_id (non-WhatsApp user).",
-          {
-            userId,
-          },
-        );
-      }
-    }
-
-    if (!contactId && detection.isGpt && detection.conversationId) {
-      try {
-        const guestIdentity = await ensureGuestIdentity({
-          supabase,
-          conversationId: detection.conversationId,
-          currency,
-        });
-        if (claimedGuestId && claimedGuestId.toLowerCase() !== guestIdentity.userId.toLowerCase()) {
-          return errorResponse("Guest account does not match this conversation", 403, "UNAUTHORIZED");
-        }
-        userId = guestIdentity.userId;
-        contactId = guestIdentity.contactId;
-        console.log("[save-expense] Resolved GPT guest identity", {
-          conversationId: detection.conversationId,
-          userId,
-          contactId,
-        });
-        resolvedUserMetadata.guest = {
-          createdUser: guestIdentity.createdUser,
-          createdContact: guestIdentity.createdContact,
-        };
-      } catch (identityError) {
-        console.error(
-          "[save-expense] Failed to resolve GPT guest identity:",
-          identityError,
-        );
-        return errorResponse("Failed to prepare GPT guest user", 500);
-      }
-    }
-
-    if (!userId) {
-      return errorResponse("Unable to resolve user identity", 400);
-    }
-
-    const receiptRequest = buildSaveReceiptRequest(userId, normalizedIdempotencyKey, {
-      kind: "expense",
-      amount_cents: Math.round(normalizedAmount * 100),
-      currency,
-      date: normalizedDate,
-      household_id: requestedHouseholdId,
-    }, body);
-    if (receiptRequest) {
-      const prior = await transactionSaveReceipt(supabase, receiptRequest);
-      if (prior.response) return prior.response;
-    }
-
-    // A confirmed create can be acknowledged even when an older queue serialized a local clock.
-    const normalizedClientCreatedAt = normalizeClientCreatedAt(
-      body.clientCreatedAt,
-    );
-    if (!normalizedClientCreatedAt) {
-      return errorResponse(
-        "clientCreatedAt must be an ISO timestamp with timezone",
-        400,
-        "VALIDATION_ERROR",
-      );
-    }
-
-    if (body.categoryAlreadyResolved !== true) {
-      try {
-        const [remaps, confirmedPreferences] = await Promise.all([
-          fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
-          fetchConfirmedCategoryPreferences({ supabase, userId }),
-        ]);
-        effectiveCategory =
-          matchConfirmedCategoryPreference({
-            description: body.description ?? null,
-            transactionType: "expense",
-            preferences: confirmedPreferences,
-          }) ??
-          applyCategoryRemap({
-            categoryName: resolvedCategory,
-            transactionType: "expense",
-            remaps,
-          });
-      } catch (error) {
-        console.error("[save-expense] Failed to apply category remaps:", error);
-        throw error;
-      }
-    }
-
-    console.log("[save-expense] Effective category after remaps:", {
-      initial: resolvedCategory,
-      final: effectiveCategory,
-    });
-
-    // Convert amount to cents
-    const amountCents = Math.round(normalizedAmount * 100);
-    const bodyRecord = body as unknown as Record<string, unknown>;
-    const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
-      bodyRecord,
-      "accountId",
-    );
-    const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
-      bodyRecord,
-      "account_id",
-    );
-    const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
-    const requestedAccountIdRaw = hasCamelAccountId
-      ? bodyRecord.accountId
-      : hasSnakeAccountId
-        ? bodyRecord.account_id
-        : undefined;
-    const requestedAccountId =
-      requestedAccountIdRaw == null ||
-      String(requestedAccountIdRaw).trim().length === 0
-        ? null
-        : sanitizeUuid(String(requestedAccountIdRaw));
-
-    async function resolveScopedAccountId(
-      scopeHouseholdId: string | null,
-    ): Promise<string | null> {
-      if (hasRequestedAccountId) {
-        if (
-          requestedAccountIdRaw == null ||
-          String(requestedAccountIdRaw).trim().length === 0
-        ) {
-          return null;
-        }
-        if (!requestedAccountId) {
-          throw new Error("ACCOUNT_SCOPE_MISMATCH");
-        }
-        const isInScope = await assertAccountInScope(
-          supabase,
-          requestedAccountId,
-          {
-            userId: userId as string,
-            householdId: scopeHouseholdId,
-            currency,
-          },
-        );
-        if (!isInScope) {
-          throw new Error("ACCOUNT_SCOPE_MISMATCH");
-        }
-        return requestedAccountId;
-      }
-
-      return await resolveDefaultAccountId(supabase, {
-        userId: userId as string,
-        householdId: scopeHouseholdId,
-        currency,
-      });
-    }
-
-    let resolvedSharedHouseholdId: string | null = null;
-    if (requestedHouseholdId) {
-      const { data: membership, error: membershipError } = await supabase
-        .from("household_members")
-        .select("id")
-        .eq("household_id", requestedHouseholdId)
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (membershipError) {
-        console.error(
-          "[save-expense] Failed to verify household membership:",
-          membershipError,
-        );
-        return errorResponse("Failed to verify household membership", 500);
-      }
-
-      if (membership) {
-        if (!isPortfolio) {
-          resolvedSharedHouseholdId = requestedHouseholdId;
-        }
-      } else if (isPortfolio || receiptRequest) {
-        return errorResponse("Forbidden household scope", 403, "UNAUTHORIZED");
-      }
-    }
-
-    const insertScopeHouseholdId = isPortfolio
-      ? requestedHouseholdId
-      : resolvedSharedHouseholdId;
-
-    let preliminaryAccountId: string | null = null;
     try {
-      preliminaryAccountId = await resolveScopedAccountId(
-        insertScopeHouseholdId,
+      // Validate request method
+      if (req.method !== "POST") {
+        return errorResponse("Method not allowed. Use POST.", 405);
+      }
+
+      // Parse request body
+      const body: RequestBody = await req.json();
+
+      const detection = detectGptRequest(req);
+
+      let userId = sanitizeUuid(body.userId ?? null);
+
+      if (body.userId && !userId) {
+        console.warn(
+          "[save-expense] Ignoring invalid userId provided in payload",
+          {
+            provided: body.userId,
+            conversationId: detection.conversationId,
+          },
+        );
+      }
+
+      // For non-GPT requests, derive user from JWT OR allow internal callers.
+      // NEVER trust userId from body unless the request is authenticated as internal.
+
+      if (typeof body.amount !== "number" || !Number.isFinite(body.amount)) {
+        return errorResponse("Valid amount is required", 400);
+      }
+
+      const normalizedAmount = Math.abs(body.amount);
+      if (normalizedAmount <= 0) {
+        return errorResponse("Valid amount is required", 400);
+      }
+
+      if (!body.category) {
+        return errorResponse("Category is required", 400);
+      }
+
+      if (!body.date) {
+        return errorResponse("Date is required", 400);
+      }
+
+      const merchantPolicyError = merchantAutoResolutionValidationError(
+        body.merchantAutoResolutionBlocked,
       );
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message === "ACCOUNT_SCOPE_MISMATCH"
-      ) {
+      if (merchantPolicyError) return errorResponse(merchantPolicyError, 400);
+
+      if (body.merchant !== undefined && body.merchant !== null) {
+        if (typeof body.merchant !== "string") {
+          return errorResponse("merchant must be a string", 400);
+        }
+        if (body.merchant.trim().length > 255) {
+          return errorResponse(
+            "merchant must be less than 256 characters",
+            400,
+          );
+        }
+      }
+
+      const normalizedMerchant =
+        typeof body.merchant === "string" && body.merchant.trim().length > 0
+          ? body.merchant.trim()
+          : null;
+      const normalizedMerchantStructuredName =
+        body.merchantStructuredName === null
+          ? null
+          : typeof body.merchantStructuredName === "string" &&
+              body.merchantStructuredName.trim().length > 0
+            ? body.merchantStructuredName.trim().slice(0, 255)
+            : normalizedMerchant;
+      const normalizedIdempotencyKey = normalizeClientMutationKey(body);
+
+      const normalizedDate = normalizeCalendarDateString(body.date);
+      if (!normalizedDate) {
+        return errorResponse("date must be a valid calendar date", 400);
+      }
+      body.date = normalizedDate;
+
+      if (body.recurrence_rule) {
+        const normalizedAnchorDate = normalizeCalendarDateString(
+          body.recurrence_rule.anchor_date,
+        );
+        if (!normalizedAnchorDate) {
+          return errorResponse(
+            "recurrence_rule.anchor_date must be a valid calendar date",
+            400,
+          );
+        }
+
+        const normalizedEndDate =
+          body.recurrence_rule.end_date == null
+            ? undefined
+            : normalizeCalendarDateString(body.recurrence_rule.end_date);
+
+        if (body.recurrence_rule.end_date != null && !normalizedEndDate) {
+          return errorResponse(
+            "recurrence_rule.end_date must be a valid calendar date",
+            400,
+          );
+        }
+
+        const normalizedDueTime =
+          body.recurrence_rule.due_time === undefined
+            ? undefined
+            : normalizeRecurrenceDueTime(body.recurrence_rule.due_time);
+        if (body.recurrence_rule.due_time !== undefined && !normalizedDueTime) {
+          return errorResponse(
+            "recurrence_rule.due_time must be a valid HH:mm:ss time",
+            400,
+          );
+        }
+
+        body.recurrence_rule = {
+          ...body.recurrence_rule,
+          anchor_date: normalizedAnchorDate,
+          ...(normalizedEndDate ? { end_date: normalizedEndDate } : {}),
+          ...(normalizedDueTime ? { due_time: normalizedDueTime } : {}),
+        };
+      }
+
+      // Get environment variables
+      const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get(
+        "SUPABASE_SERVICE_ROLE_KEY",
+      );
+
+      if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+        return errorResponse("Server configuration error", 500);
+      }
+
+      const receiptImageUrlResult = normalizeReceiptImageUrl(
+        body.receiptImageUrl,
+        SUPABASE_URL,
+        "receiptImageUrl",
+      );
+      if (!receiptImageUrlResult.ok) {
         return errorResponse(
-          "Provided accountId does not belong to this scope or currency",
+          receiptImageUrlResult.error ?? "Invalid receiptImageUrl",
           400,
           "VALIDATION_ERROR",
         );
-      } else {
-        throw error;
       }
-    }
+      const normalizedReceiptImageUrl = receiptImageUrlResult.value;
 
-    console.log("[save-expense] Insert scope resolved:", {
-      requestedHouseholdId,
-      resolvedSharedHouseholdId,
-      insertScopeHouseholdId,
-      preliminaryAccountId,
-    });
+      // Validate and normalize currency
+      const currency = validateCurrency(body.currency || "USD");
+      const resolvedUserMetadata: Record<string, unknown> = {};
+      if (detection.conversationId) {
+        resolvedUserMetadata.conversationId = detection.conversationId;
+      }
+      if (detection.ephemeralUserId) {
+        resolvedUserMetadata.ephemeralUserId = detection.ephemeralUserId;
+      }
 
-    const expenseId = crypto.randomUUID();
-    const expenseRecord = {
-      id: expenseId,
-      contact_id: contactId,
-      user_id: userId,
-      amount_cents: amountCents,
-      category: effectiveCategory,
-      date: body.date,
-      raw_text: body.description || "",
-      merchant: normalizedMerchant,
-      merchant_structured_name: normalizedMerchantStructuredName,
-      merchant_id: sanitizeUuid(body.merchantId),
-      ...merchantAutoResolutionPatch(body.merchantAutoResolutionBlocked),
-      currency: currency,
-      breakdown: body.breakdown ?? null,
-      receipt_image_url: normalizedReceiptImageUrl,
-      created_at: normalizedClientCreatedAt,
-      is_recurring: body.isRecurring || false,
-      recurrence_rule: body.recurrence_rule || null,
-      household_id: insertScopeHouseholdId,
-      account_id: preliminaryAccountId,
-      idempotency_key: normalizedIdempotencyKey,
-    };
-
-    let preparedHouseholdSplit: {
-      group: SplitGroupRecord;
-      lines: SplitLineRecord[];
-    } | null = null;
-    if (resolvedSharedHouseholdId != null) {
-      const { data: members, error: membersError } = await supabase
-        .from("household_members")
-        .select("user_id")
-        .eq("household_id", resolvedSharedHouseholdId);
-      if (membersError || !members || members.length === 0) {
-        console.error("[save-expense] Unable to load household members", {
-          membersError,
-          householdId: resolvedSharedHouseholdId,
+      const isPortfolio = body.isPortfolio === true;
+      const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
+      if (body.householdId && !requestedHouseholdId) {
+        return errorResponse("Valid householdId is required", 400);
+      }
+      const rawCategory = String(body.category ?? "");
+      if (
+        body.categoryIconKey !== undefined &&
+        !isTransactionCategoryIcon(body.categoryIconKey)
+      ) {
+        return errorResponse("Invalid category icon", 400, "VALIDATION_ERROR");
+      }
+      const sanitizedCategory = sanitizeCategoryName(rawCategory);
+      if (!detection.isGpt && !sanitizedCategory) {
+        return errorResponse("Invalid category", 400, "VALIDATION_ERROR");
+      }
+      const resolvedCategory =
+        sanitizedCategory ?? normalizeCategoryForStorage(body.category);
+      let effectiveCategory = resolvedCategory;
+      if (!sanitizedCategory && rawCategory.trim().length > 0) {
+        await reportEdgeFunctionError({
+          functionName: "save-expense",
+          error: new Error("CATEGORY_SANITIZE_FALLBACK"),
+          context: {
+            rawCategory,
+            finalCategory: resolvedCategory,
+          },
         });
-        return errorResponse(
-          "Unable to load household members for split",
-          500,
-          "SERVER_ERROR",
+      }
+
+      console.log("[save-expense] Saving expense:", {
+        userId,
+        amount: normalizedAmount,
+        category: resolvedCategory,
+        currency,
+        householdId: requestedHouseholdId,
+        isPortfolio,
+      });
+
+      const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+        global: { headers: { "X-Client-Info": "moneko-save-expense" } },
+      });
+
+      // A keyed guest replay must use the conversation's resolved actor.
+      const claimedGuestId =
+        detection.isGpt && normalizedIdempotencyKey ? userId : null;
+      if (detection.isGpt && normalizedIdempotencyKey) userId = null;
+      let contactId: string | null = null;
+
+      if (!detection.isGpt) {
+        const authResult = await authenticateUserOrInternalSecret(
+          req,
+          supabase,
         );
-      }
-      const autoSplitSettings = await fetchHouseholdAutoSplitSettings(
-        supabase,
-        resolvedSharedHouseholdId,
-      );
-      const effectiveSplit = resolveEffectiveSplit(
-        body.customSplits,
-        autoSplitSettings,
-      );
-      if (effectiveSplit.kind === "customSplits") {
-        const buildResult = buildHouseholdSplitRecords({
-          householdId: resolvedSharedHouseholdId,
-          transactionId: expenseId,
-          payerUserId: sanitizeUuid(body.payerUserId ?? null) || userId,
-          amountCents,
-          currency,
-          description: body.description || null,
-          members,
-          customSplits: effectiveSplit.customSplits,
-          reconcileMemberChanges: effectiveSplit.source === "default",
-        });
-        if (!buildResult.ok) {
-          return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
+        if (!authResult.success) {
+          const internalHeaderPresent = !!req.headers.get(
+            "X-Moneko-Internal-Key",
+          );
+          const authHeaderPresent = !!req.headers.get("Authorization");
+          console.error("[save-expense] Authentication rejected", {
+            reason: authResult.error || "Unauthorized",
+            statusCode: authResult.statusCode ?? 401,
+            internalHeaderPresent,
+            authHeaderPresent,
+            hasUserIdInBody: !!userId,
+            detection: {
+              isGpt: detection.isGpt,
+              conversationId: detection.conversationId || null,
+            },
+          });
+          return errorResponse(
+            authResult.error || "Unauthorized",
+            authResult.statusCode ?? 401,
+          );
         }
-        preparedHouseholdSplit = buildResult;
+
+        if (authResult.isInternalService) {
+          if (!userId) {
+            return errorResponse("userId is required", 400);
+          }
+        } else {
+          userId = authResult.userId ?? null;
+        }
       }
-    }
 
-    // deno-lint-ignore no-explicit-any
-    let expense: any;
-    if (receiptRequest) {
-      const result = await transactionSaveReceipt(supabase, receiptRequest, {
-        expense: expenseRecord, split: preparedHouseholdSplit,
-      });
-      if (result.response) return result.response;
-      expense = result.expense;
-    } else {
-      const atomicResult =
-        preparedHouseholdSplit == null
-          ? null
-          : await createHouseholdTransactionWithSplit({
-              supabase,
-              actorUserId: userId,
-              transaction: expenseRecord,
-              group: preparedHouseholdSplit.group,
-              lines: preparedHouseholdSplit.lines,
-              targetAccountId: preliminaryAccountId,
-              isRecurringTemplate: body.isRecurring === true,
-            });
-      const { data: insertedExpense, error: expenseError } =
-        atomicResult ??
-        (await supabase
-          .from("expenses")
-          .insert(expenseRecord)
-          .select()
-          .single());
+      if (userId) {
+        const { data: contact, error: contactError } = await supabase
+          .from("user_contacts")
+          .select("id, preferred_currency")
+          .eq("user_id", userId)
+          .order("id", { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-      if (expenseError) {
-        console.error("[save-expense] Error saving expense:", expenseError);
-        return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
+        if (contactError) {
+          console.error(
+            "[save-expense] Failed to look up user contact:",
+            contactError,
+          );
+          return errorResponse("Failed to resolve user contact", 500);
+        }
+
+        if (contact) {
+          contactId = contact.id;
+          if (!contact.preferred_currency && currency) {
+            const { error: updateCurrencyError } = await supabase
+              .from("user_contacts")
+              .update({ preferred_currency: currency })
+              .eq("id", contact.id);
+            if (updateCurrencyError) {
+              console.error(
+                "[save-expense] Failed to update contact currency:",
+                updateCurrencyError,
+              );
+            }
+          }
+        } else {
+          console.log(
+            "[save-expense] No user_contact row found for user; proceeding with null contact_id (non-WhatsApp user).",
+            {
+              userId,
+            },
+          );
+        }
       }
-      expense =
-        atomicResult == null
-          ? insertedExpense
-          : (insertedExpense as Record<string, unknown>).expense;
-      console.log("[save-expense] Expense saved:", expense.id);
-    }
 
-    if (
-      typeof body.merchantEvidenceDescriptor === "string" &&
-      body.merchantEvidenceDescriptor.trim().length > 0 &&
-      expense.merchant_id
-    ) {
-      // The selected merchant is already on the committed ledger row.
-      try {
-        const { error } = await supabase.rpc(
-          "record_confirmed_merchant_descriptor",
-          {
-            p_user_id: userId,
-            p_merchant_id: expense.merchant_id,
-            p_descriptor: body.merchantEvidenceDescriptor.trim(),
-            p_allow_structured_learning:
-              body.merchantEvidenceAllowStructured === true,
-          },
-        );
-        if (error) throw error;
-      } catch {
-        console.error("[save-expense] Failed to learn merchant descriptor after save");
-      }
-    }
-
-    // Learn/ensure custom category + preference mapping for future AI categorization
-    try {
-      await ensureUserCategory({
-        supabase,
-        userId,
-        categoryName: expense.category ?? body.category,
-        transactionType: "expense",
-      });
-      await learnUserCategoryPreference({
-        supabase,
-        userId,
-        transactionType: "expense",
-        categoryName: expense.category ?? body.category,
-        descriptionText: body.description || expense.raw_text || null,
-      });
-    } catch (e) {
-      console.error(
-        "[save-expense] Failed to learn category preference (non-blocking):",
-        e,
-      );
-    }
-
-    // GPT requests do not support household functionality
-    if (detection.isGpt) {
-      console.log("[save-expense] GPT request - household features disabled");
-      return new Response(
-        JSON.stringify({
-          success: true,
-          data: expense,
-          shared: false,
-          resolvedUserId: userId,
-          meta: resolvedUserMetadata,
-        }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
-    // Resolve actor display name for notification title
-    let actorName = "Someone";
-    try {
-      const { data: appUser } = await supabase
-        .from("users")
-        .select("full_name")
-        .eq("id", userId)
-        .maybeSingle();
-      if (appUser?.full_name && String(appUser.full_name).trim().length > 0) {
-        actorName = appUser.full_name as string;
-      }
-    } catch (_) {}
-
-    // If householdId provided, create household split unless this is a portfolio.
-    let responseExpense = expense;
-
-    if (body.householdId && isPortfolio) {
-      return new Response(
-        JSON.stringify({
-          success: true,
-          data: responseExpense,
-          shared: false,
-          resolvedUserId: userId,
-          meta: resolvedUserMetadata,
-        }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
-    if (preparedHouseholdSplit != null) {
-      responseExpense = expense;
-      const { error: notifyError } = await notifyHouseholdTransactionMembers(
-        supabase,
-        {
-          p_household_id: resolvedSharedHouseholdId,
-          p_expense_id: expense.id,
-          p_actor_user_id: userId,
-          p_event_type: "expense_added",
-          p_expense_data: {
-            actor_name: actorName,
-            amount_cents: amountCents,
+      if (!contactId && detection.isGpt && detection.conversationId) {
+        try {
+          const guestIdentity = await ensureGuestIdentity({
+            supabase,
+            conversationId: detection.conversationId,
             currency,
-            category: responseExpense.category ?? effectiveCategory,
-            note: body.description || "",
-            is_recurring: body.isRecurring === true,
-          },
+          });
+          if (
+            claimedGuestId &&
+            claimedGuestId.toLowerCase() !== guestIdentity.userId.toLowerCase()
+          ) {
+            return errorResponse(
+              "Guest account does not match this conversation",
+              403,
+              "UNAUTHORIZED",
+            );
+          }
+          userId = guestIdentity.userId;
+          contactId = guestIdentity.contactId;
+          console.log("[save-expense] Resolved GPT guest identity", {
+            conversationId: detection.conversationId,
+            userId,
+            contactId,
+          });
+          resolvedUserMetadata.guest = {
+            createdUser: guestIdentity.createdUser,
+            createdContact: guestIdentity.createdContact,
+          };
+        } catch (identityError) {
+          console.error(
+            "[save-expense] Failed to resolve GPT guest identity:",
+            identityError,
+          );
+          return errorResponse("Failed to prepare GPT guest user", 500);
+        }
+      }
+
+      if (!userId) {
+        return errorResponse("Unable to resolve user identity", 400);
+      }
+
+      const receiptRequest = buildSaveReceiptRequest(
+        userId,
+        normalizedIdempotencyKey,
+        {
+          kind: "expense",
+          amount_cents: Math.round(normalizedAmount * 100),
+          currency,
+          date: normalizedDate,
+          household_id: requestedHouseholdId,
         },
+        body,
       );
-      if (notifyError) {
-        console.error(
-          "[save-expense] Error creating notifications:",
-          notifyError,
+      if (receiptRequest) {
+        const prior = await transactionSaveReceipt(supabase, receiptRequest);
+        if (prior.response) return prior.response;
+      }
+
+      // A confirmed create can be acknowledged even when an older queue serialized a local clock.
+      const normalizedClientCreatedAt = normalizeClientCreatedAt(
+        body.clientCreatedAt,
+      );
+      if (!normalizedClientCreatedAt) {
+        return errorResponse(
+          "clientCreatedAt must be an ISO timestamp with timezone",
+          400,
+          "VALIDATION_ERROR",
         );
       }
-    }
 
-    if (body.householdId && preparedHouseholdSplit == null) {
-      console.log(
-        "[save-expense] Creating household split for household:",
-        body.householdId,
+      if (body.categoryAlreadyResolved !== true) {
+        try {
+          const [remaps, confirmedPreferences] = await Promise.all([
+            fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
+            fetchConfirmedCategoryPreferences({ supabase, userId }),
+          ]);
+          effectiveCategory =
+            matchConfirmedCategoryPreference({
+              description: body.description ?? null,
+              transactionType: "expense",
+              preferences: confirmedPreferences,
+            }) ??
+            applyCategoryRemap({
+              categoryName: resolvedCategory,
+              transactionType: "expense",
+              remaps,
+            });
+        } catch (error) {
+          console.error(
+            "[save-expense] Failed to apply category remaps:",
+            error,
+          );
+          throw error;
+        }
+      }
+
+      console.log("[save-expense] Effective category after remaps:", {
+        initial: resolvedCategory,
+        final: effectiveCategory,
+      });
+
+      // Convert amount to cents
+      const amountCents = Math.round(normalizedAmount * 100);
+      const bodyRecord = body as unknown as Record<string, unknown>;
+      const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
+        bodyRecord,
+        "accountId",
       );
+      const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
+        bodyRecord,
+        "account_id",
+      );
+      const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
+      const requestedAccountIdRaw = hasCamelAccountId
+        ? bodyRecord.accountId
+        : hasSnakeAccountId
+          ? bodyRecord.account_id
+          : undefined;
+      const requestedAccountId =
+        requestedAccountIdRaw == null ||
+        String(requestedAccountIdRaw).trim().length === 0
+          ? null
+          : sanitizeUuid(String(requestedAccountIdRaw));
 
-      // The pre-insert decision is authoritative for this request. A shared
-      // transaction reaches this branch only when that decision intentionally
-      // skipped splitting; never re-evaluate settings after the parent exists.
+      async function resolveScopedAccountId(
+        scopeHouseholdId: string | null,
+      ): Promise<string | null> {
+        if (hasRequestedAccountId) {
+          if (
+            requestedAccountIdRaw == null ||
+            String(requestedAccountIdRaw).trim().length === 0
+          ) {
+            return null;
+          }
+          if (!requestedAccountId) {
+            throw new Error("ACCOUNT_SCOPE_MISMATCH");
+          }
+          const isInScope = await assertAccountInScope(
+            supabase,
+            requestedAccountId,
+            {
+              userId: userId as string,
+              householdId: scopeHouseholdId,
+              currency,
+            },
+          );
+          if (!isInScope) {
+            throw new Error("ACCOUNT_SCOPE_MISMATCH");
+          }
+          return requestedAccountId;
+        }
+
+        return await resolveDefaultAccountId(supabase, {
+          userId: userId as string,
+          householdId: scopeHouseholdId,
+          currency,
+        });
+      }
+
+      let resolvedSharedHouseholdId: string | null = null;
+      if (requestedHouseholdId) {
+        const { data: membership, error: membershipError } = await supabase
+          .from("household_members")
+          .select("id")
+          .eq("household_id", requestedHouseholdId)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (membershipError) {
+          console.error(
+            "[save-expense] Failed to verify household membership:",
+            membershipError,
+          );
+          return errorResponse("Failed to verify household membership", 500);
+        }
+
+        if (membership) {
+          if (!isPortfolio) {
+            resolvedSharedHouseholdId = requestedHouseholdId;
+          }
+        } else if (isPortfolio || receiptRequest) {
+          return errorResponse(
+            "Forbidden household scope",
+            403,
+            "UNAUTHORIZED",
+          );
+        }
+      }
+
+      const insertScopeHouseholdId = isPortfolio
+        ? requestedHouseholdId
+        : resolvedSharedHouseholdId;
+
+      let preliminaryAccountId: string | null = null;
+      try {
+        preliminaryAccountId = await resolveScopedAccountId(
+          insertScopeHouseholdId,
+        );
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === "ACCOUNT_SCOPE_MISMATCH"
+        ) {
+          return errorResponse(
+            "Provided accountId does not belong to this scope or currency",
+            400,
+            "VALIDATION_ERROR",
+          );
+        } else {
+          throw error;
+        }
+      }
+
+      console.log("[save-expense] Insert scope resolved:", {
+        requestedHouseholdId,
+        resolvedSharedHouseholdId,
+        insertScopeHouseholdId,
+        preliminaryAccountId,
+      });
+
+      const expenseId = crypto.randomUUID();
+      const merchantPatch = merchantAutoResolutionPatch(
+        body.merchantAutoResolutionBlocked,
+      );
+      const expenseRecord = {
+        id: expenseId,
+        contact_id: contactId,
+        user_id: userId,
+        amount_cents: amountCents,
+        category: effectiveCategory,
+        date: body.date,
+        raw_text: body.description || "",
+        merchant: normalizedMerchant,
+        merchant_structured_name: normalizedMerchantStructuredName,
+        merchant_id: sanitizeUuid(body.merchantId),
+        ...merchantPatch,
+        ...(body.categoryIconKey !== undefined && {
+          user_overrides: {
+            ...(merchantPatch.user_overrides as
+              | Record<string, unknown>
+              | undefined),
+            transaction_category_icon_key:
+              effectiveCategory === resolvedCategory
+                ? body.categoryIconKey
+                : null,
+          },
+        }),
+        currency: currency,
+        breakdown: body.breakdown ?? null,
+        receipt_image_url: normalizedReceiptImageUrl,
+        created_at: normalizedClientCreatedAt,
+        is_recurring: body.isRecurring || false,
+        recurrence_rule: body.recurrence_rule || null,
+        household_id: insertScopeHouseholdId,
+        account_id: preliminaryAccountId,
+        idempotency_key: normalizedIdempotencyKey,
+      };
+
+      let preparedHouseholdSplit: {
+        group: SplitGroupRecord;
+        lines: SplitLineRecord[];
+      } | null = null;
       if (resolvedSharedHouseholdId != null) {
+        const { data: members, error: membersError } = await supabase
+          .from("household_members")
+          .select("user_id")
+          .eq("household_id", resolvedSharedHouseholdId);
+        if (membersError || !members || members.length === 0) {
+          console.error("[save-expense] Unable to load household members", {
+            membersError,
+            householdId: resolvedSharedHouseholdId,
+          });
+          return errorResponse(
+            "Unable to load household members for split",
+            500,
+            "SERVER_ERROR",
+          );
+        }
+        const autoSplitSettings = await fetchHouseholdAutoSplitSettings(
+          supabase,
+          resolvedSharedHouseholdId,
+        );
+        const effectiveSplit = resolveEffectiveSplit(
+          body.customSplits,
+          autoSplitSettings,
+        );
+        if (effectiveSplit.kind === "customSplits") {
+          const buildResult = buildHouseholdSplitRecords({
+            householdId: resolvedSharedHouseholdId,
+            transactionId: expenseId,
+            payerUserId: sanitizeUuid(body.payerUserId ?? null) || userId,
+            amountCents,
+            currency,
+            description: body.description || null,
+            members,
+            customSplits: effectiveSplit.customSplits,
+            reconcileMemberChanges: effectiveSplit.source === "default",
+          });
+          if (!buildResult.ok) {
+            return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
+          }
+          preparedHouseholdSplit = buildResult;
+        }
+      }
+
+      // deno-lint-ignore no-explicit-any
+      let expense: any;
+      if (receiptRequest) {
+        const result = await transactionSaveReceipt(supabase, receiptRequest, {
+          expense: expenseRecord,
+          split: preparedHouseholdSplit,
+        });
+        if (result.response) return result.response;
+        expense = result.expense;
+      } else {
+        const atomicResult =
+          preparedHouseholdSplit == null
+            ? null
+            : await createHouseholdTransactionWithSplit({
+                supabase,
+                actorUserId: userId,
+                transaction: expenseRecord,
+                group: preparedHouseholdSplit.group,
+                lines: preparedHouseholdSplit.lines,
+                targetAccountId: preliminaryAccountId,
+                isRecurringTemplate: body.isRecurring === true,
+              });
+        const { data: insertedExpense, error: expenseError } =
+          atomicResult ??
+          (await supabase
+            .from("expenses")
+            .insert(expenseRecord)
+            .select()
+            .single());
+
+        if (expenseError) {
+          console.error("[save-expense] Error saving expense:", expenseError);
+          return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
+        }
+        expense =
+          atomicResult == null
+            ? insertedExpense
+            : (insertedExpense as Record<string, unknown>).expense;
+        console.log("[save-expense] Expense saved:", expense.id);
+      }
+
+      if (
+        typeof body.merchantEvidenceDescriptor === "string" &&
+        body.merchantEvidenceDescriptor.trim().length > 0 &&
+        expense.merchant_id
+      ) {
+        // The selected merchant is already on the committed ledger row.
+        try {
+          const { error } = await supabase.rpc(
+            "record_confirmed_merchant_descriptor",
+            {
+              p_user_id: userId,
+              p_merchant_id: expense.merchant_id,
+              p_descriptor: body.merchantEvidenceDescriptor.trim(),
+              p_allow_structured_learning:
+                body.merchantEvidenceAllowStructured === true,
+            },
+          );
+          if (error) throw error;
+        } catch {
+          console.error(
+            "[save-expense] Failed to learn merchant descriptor after save",
+          );
+        }
+      }
+
+      // Learn/ensure custom category + preference mapping for future AI categorization
+      try {
+        await ensureUserCategory({
+          supabase,
+          userId,
+          categoryName: expense.category ?? body.category,
+          transactionType: "expense",
+        });
+        await learnUserCategoryPreference({
+          supabase,
+          userId,
+          transactionType: "expense",
+          categoryName: expense.category ?? body.category,
+          descriptionText: body.description || expense.raw_text || null,
+        });
+      } catch (e) {
+        console.error(
+          "[save-expense] Failed to learn category preference (non-blocking):",
+          e,
+        );
+      }
+
+      // GPT requests do not support household functionality
+      if (detection.isGpt) {
+        console.log("[save-expense] GPT request - household features disabled");
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: expense,
+            shared: false,
+            resolvedUserId: userId,
+            meta: resolvedUserMetadata,
+          }),
+          {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      // Resolve actor display name for notification title
+      let actorName = "Someone";
+      try {
+        const { data: appUser } = await supabase
+          .from("users")
+          .select("full_name")
+          .eq("id", userId)
+          .maybeSingle();
+        if (appUser?.full_name && String(appUser.full_name).trim().length > 0) {
+          actorName = appUser.full_name as string;
+        }
+      } catch (_) {}
+
+      // If householdId provided, create household split unless this is a portfolio.
+      let responseExpense = expense;
+
+      if (body.householdId && isPortfolio) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: responseExpense,
+            shared: false,
+            resolvedUserId: userId,
+            meta: resolvedUserMetadata,
+          }),
+          {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      if (preparedHouseholdSplit != null) {
+        responseExpense = expense;
         const { error: notifyError } = await notifyHouseholdTransactionMembers(
           supabase,
           {
@@ -871,7 +891,7 @@ Deno.serve(withCors(async (req: Request) => {
               actor_name: actorName,
               amount_cents: amountCents,
               currency,
-              category: expense.category ?? effectiveCategory,
+              category: responseExpense.category ?? effectiveCategory,
               note: body.description || "",
               is_recurring: body.isRecurring === true,
             },
@@ -879,94 +899,259 @@ Deno.serve(withCors(async (req: Request) => {
         );
         if (notifyError) {
           console.error(
-            "[save-expense] Error creating notifications (auto-split skipped):",
+            "[save-expense] Error creating notifications:",
             notifyError,
           );
         }
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: expense,
-            shared: true,
-            splitSkipped: true,
-            resolvedUserId: userId,
-            meta: resolvedUserMetadata,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
       }
 
-      // Verify user is member of household
-      const { data: membership } = await supabase
-        .from("household_members")
-        .select("id, role")
-        .eq("household_id", body.householdId)
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (!membership) {
-        console.error(
-          "[save-expense] User is not a member of household:",
+      if (body.householdId && preparedHouseholdSplit == null) {
+        console.log(
+          "[save-expense] Creating household split for household:",
           body.householdId,
         );
-        // Still return success for expense, just log warning
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: expense,
-            warning: "Expense saved but not shared (not a household member)",
-            resolvedUserId: userId,
-            meta: resolvedUserMetadata,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
+
+        // The pre-insert decision is authoritative for this request. A shared
+        // transaction reaches this branch only when that decision intentionally
+        // skipped splitting; never re-evaluate settings after the parent exists.
+        if (resolvedSharedHouseholdId != null) {
+          const { error: notifyError } =
+            await notifyHouseholdTransactionMembers(supabase, {
+              p_household_id: resolvedSharedHouseholdId,
+              p_expense_id: expense.id,
+              p_actor_user_id: userId,
+              p_event_type: "expense_added",
+              p_expense_data: {
+                actor_name: actorName,
+                amount_cents: amountCents,
+                currency,
+                category: expense.category ?? effectiveCategory,
+                note: body.description || "",
+                is_recurring: body.isRecurring === true,
+              },
+            });
+          if (notifyError) {
+            console.error(
+              "[save-expense] Error creating notifications (auto-split skipped):",
+              notifyError,
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: expense,
+              shared: true,
+              splitSkipped: true,
+              resolvedUserId: userId,
+              meta: resolvedUserMetadata,
+            }),
+            {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+
+        // Verify user is member of household
+        const { data: membership } = await supabase
+          .from("household_members")
+          .select("id, role")
+          .eq("household_id", body.householdId)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!membership) {
+          console.error(
+            "[save-expense] User is not a member of household:",
+            body.householdId,
+          );
+          // Still return success for expense, just log warning
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: expense,
+              warning: "Expense saved but not shared (not a household member)",
+              resolvedUserId: userId,
+              meta: resolvedUserMetadata,
+            }),
+            {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+
+        // Get all household members
+        const { data: members } = await supabase
+          .from("household_members")
+          .select("user_id")
+          .eq("household_id", body.householdId);
+
+        if (!members || members.length === 0) {
+          console.error("[save-expense] No active members in household");
+          return errorResponse(
+            "Unable to load household members for split",
+            500,
+            "SERVER_ERROR",
+          );
+        }
+
+        // Resolve effective split configuration from explicit payload + household defaults.
+        const autoSplitSettings = await fetchHouseholdAutoSplitSettings(
+          supabase,
+          body.householdId,
         );
-      }
-
-      // Get all household members
-      const { data: members } = await supabase
-        .from("household_members")
-        .select("user_id")
-        .eq("household_id", body.householdId);
-
-      if (!members || members.length === 0) {
-        console.error("[save-expense] No active members in household");
-        return errorResponse(
-          "Unable to load household members for split",
-          500,
-          "SERVER_ERROR",
+        const effectiveSplit = resolveEffectiveSplit(
+          body.customSplits,
+          autoSplitSettings,
         );
-      }
+        console.log("[save-expense] Auto-split decision:", {
+          householdId: body.householdId,
+          autoSplitEnabled: autoSplitSettings.autoSplitEnabled,
+          hasDefaultConfig: autoSplitSettings.defaultConfig != null,
+          hasRequestCustomSplits: body.customSplits != null,
+          decision: effectiveSplit.kind,
+        });
 
-      // Resolve effective split configuration from explicit payload + household defaults.
-      const autoSplitSettings = await fetchHouseholdAutoSplitSettings(
-        supabase,
-        body.householdId,
-      );
-      const effectiveSplit = resolveEffectiveSplit(
-        body.customSplits,
-        autoSplitSettings,
-      );
-      console.log("[save-expense] Auto-split decision:", {
-        householdId: body.householdId,
-        autoSplitEnabled: autoSplitSettings.autoSplitEnabled,
-        hasDefaultConfig: autoSplitSettings.defaultConfig != null,
-        hasRequestCustomSplits: body.customSplits != null,
-        decision: effectiveSplit.kind,
-      });
+        if (effectiveSplit.kind === "skip") {
+          console.log(
+            "[save-expense] Auto-split disabled for household; logging expense without split group",
+          );
 
-      if (effectiveSplit.kind === "skip") {
+          // Still notify the household so members see the activity, even though
+          // we're intentionally not creating split records.
+          const { error: notifyError } =
+            await notifyHouseholdTransactionMembers(supabase, {
+              p_household_id: body.householdId,
+              p_expense_id: expense.id,
+              p_actor_user_id: userId,
+              p_event_type: "expense_added",
+              p_expense_data: {
+                actor_name: actorName,
+                amount_cents: amountCents,
+                currency: currency,
+                category: expense.category ?? effectiveCategory,
+                note: body.description || "",
+                is_recurring: body.isRecurring === true,
+              },
+            });
+          if (notifyError) {
+            console.error(
+              "[save-expense] Error creating notifications (auto-split skipped):",
+              notifyError,
+            );
+          }
+
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: expense,
+              shared: true,
+              splitSkipped: true,
+              resolvedUserId: userId,
+              meta: resolvedUserMetadata,
+            }),
+            {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+
+        const buildResult = buildHouseholdSplitRecords({
+          householdId: body.householdId,
+          transactionId: expense.id,
+          payerUserId: sanitizeUuid(body.payerUserId ?? null) || userId,
+          amountCents,
+          currency,
+          description: body.description || null,
+          members,
+          customSplits: effectiveSplit.customSplits,
+          reconcileMemberChanges: effectiveSplit.source === "default",
+        });
+        if (!buildResult.ok) {
+          console.error("[save-expense] Invalid household split payload:", {
+            code: buildResult.code,
+            error: buildResult.error,
+          });
+          return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
+        }
+        const splitType = buildResult.group.split_type;
+
+        let sharedScopeAccountId: string | null = hasRequestedAccountId
+          ? null
+          : await resolveDefaultAccountId(supabase, {
+              userId,
+              householdId: body.householdId,
+              currency,
+            });
+
+        if (requestedAccountId) {
+          const isInSharedScope = await assertAccountInScope(
+            supabase,
+            requestedAccountId,
+            {
+              userId,
+              householdId: body.householdId,
+              currency,
+            },
+          );
+          if (isInSharedScope) {
+            sharedScopeAccountId = requestedAccountId;
+          } else {
+            return errorResponse(
+              "Provided accountId does not belong to this scope or currency",
+              400,
+              "VALIDATION_ERROR",
+            );
+          }
+        }
+
+        const commitSplit =
+          body.isRecurring === true
+            ? commitRecurringTemplateSplitRecords
+            : commitHouseholdSplitRecords;
+        const { error: commitSplitError } = await commitSplit({
+          supabase,
+          actorUserId: userId,
+          group: buildResult.group,
+          lines: buildResult.lines,
+          expectedParent: expectedSplitParentFromTransaction(expense),
+          targetAccountId: sharedScopeAccountId,
+        });
+        if (commitSplitError) {
+          console.error(
+            "[save-expense] Error committing household split:",
+            commitSplitError,
+          );
+          return errorResponse(
+            "Failed to finalize household split",
+            500,
+            "SERVER_ERROR",
+          );
+        }
+
         console.log(
-          "[save-expense] Auto-split disabled for household; logging expense without split group",
+          "[save-expense] Split committed atomically:",
+          buildResult.group.id,
+          "with type:",
+          splitType,
+          "for",
+          members.length,
+          "members",
         );
 
-        // Still notify the household so members see the activity, even though
-        // we're intentionally not creating split records.
+        const { data: refreshedExpense, error: refreshError } = await supabase
+          .from("expenses")
+          .select("*")
+          .eq("id", expense.id)
+          .is("deleted_at", null)
+          .single();
+        if (!refreshError && refreshedExpense) {
+          responseExpense = refreshedExpense;
+        }
+
+        // Notify the other members financially involved in this expense
         const { error: notifyError } = await notifyHouseholdTransactionMembers(
           supabase,
           {
@@ -978,187 +1163,54 @@ Deno.serve(withCors(async (req: Request) => {
               actor_name: actorName,
               amount_cents: amountCents,
               currency: currency,
-              category: expense.category ?? effectiveCategory,
+              category: responseExpense.category ?? effectiveCategory,
               note: body.description || "",
               is_recurring: body.isRecurring === true,
             },
           },
         );
+
         if (notifyError) {
           console.error(
-            "[save-expense] Error creating notifications (auto-split skipped):",
+            "[save-expense] Error creating notifications:",
             notifyError,
           );
-        }
-
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: expense,
-            shared: true,
-            splitSkipped: true,
-            resolvedUserId: userId,
-            meta: resolvedUserMetadata,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
-
-      const buildResult = buildHouseholdSplitRecords({
-        householdId: body.householdId,
-        transactionId: expense.id,
-        payerUserId: sanitizeUuid(body.payerUserId ?? null) || userId,
-        amountCents,
-        currency,
-        description: body.description || null,
-        members,
-        customSplits: effectiveSplit.customSplits,
-        reconcileMemberChanges: effectiveSplit.source === "default",
-      });
-      if (!buildResult.ok) {
-        console.error("[save-expense] Invalid household split payload:", {
-          code: buildResult.code,
-          error: buildResult.error,
-        });
-        return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
-      }
-      const splitType = buildResult.group.split_type;
-
-      let sharedScopeAccountId: string | null = hasRequestedAccountId
-        ? null
-        : await resolveDefaultAccountId(supabase, {
-            userId,
-            householdId: body.householdId,
-            currency,
-          });
-
-      if (requestedAccountId) {
-        const isInSharedScope = await assertAccountInScope(
-          supabase,
-          requestedAccountId,
-          {
-            userId,
-            householdId: body.householdId,
-            currency,
-          },
-        );
-        if (isInSharedScope) {
-          sharedScopeAccountId = requestedAccountId;
+          // Don't fail the request, just log the error
         } else {
-          return errorResponse(
-            "Provided accountId does not belong to this scope or currency",
-            400,
-            "VALIDATION_ERROR",
+          console.log(
+            "[save-expense] Notifications created for household members",
           );
         }
-      }
 
-      const commitSplit =
-        body.isRecurring === true
-          ? commitRecurringTemplateSplitRecords
-          : commitHouseholdSplitRecords;
-      const { error: commitSplitError } = await commitSplit({
-        supabase,
-        actorUserId: userId,
-        group: buildResult.group,
-        lines: buildResult.lines,
-        expectedParent: expectedSplitParentFromTransaction(expense),
-        targetAccountId: sharedScopeAccountId,
-      });
-      if (commitSplitError) {
-        console.error(
-          "[save-expense] Error committing household split:",
-          commitSplitError,
-        );
-        return errorResponse(
-          "Failed to finalize household split",
-          500,
-          "SERVER_ERROR",
+        console.log(
+          "[save-expense] Household expense split created successfully",
         );
       }
 
-      console.log(
-        "[save-expense] Split committed atomically:",
-        buildResult.group.id,
-        "with type:",
-        splitType,
-        "for",
-        members.length,
-        "members",
-      );
-
-      const { data: refreshedExpense, error: refreshError } = await supabase
-        .from("expenses")
-        .select("*")
-        .eq("id", expense.id)
-        .is("deleted_at", null)
-        .single();
-      if (!refreshError && refreshedExpense) {
-        responseExpense = refreshedExpense;
-      }
-
-      // Notify the other members financially involved in this expense
-      const { error: notifyError } = await notifyHouseholdTransactionMembers(
-        supabase,
+      // Return saved expense
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: responseExpense,
+          shared: !!body.householdId,
+          resolvedUserId: userId,
+          meta: resolvedUserMetadata,
+        }),
         {
-          p_household_id: body.householdId,
-          p_expense_id: expense.id,
-          p_actor_user_id: userId,
-          p_event_type: "expense_added",
-          p_expense_data: {
-            actor_name: actorName,
-            amount_cents: amountCents,
-            currency: currency,
-            category: responseExpense.category ?? effectiveCategory,
-            note: body.description || "",
-            is_recurring: body.isRecurring === true,
-          },
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
-
-      if (notifyError) {
-        console.error(
-          "[save-expense] Error creating notifications:",
-          notifyError,
-        );
-        // Don't fail the request, just log the error
-      } else {
-        console.log(
-          "[save-expense] Notifications created for household members",
-        );
-      }
-
-      console.log(
-        "[save-expense] Household expense split created successfully",
-      );
+    } catch (error) {
+      console.error("[save-expense] Error:", error);
+      await reportEdgeFunctionError({
+        functionName: "save-expense",
+        error,
+        context: {
+          step: "unhandled",
+        },
+      });
+      return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
     }
-
-    // Return saved expense
-    return new Response(
-      JSON.stringify({
-        success: true,
-        data: responseExpense,
-        shared: !!body.householdId,
-        resolvedUserId: userId,
-        meta: resolvedUserMetadata,
-      }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
-    );
-  } catch (error) {
-    console.error("[save-expense] Error:", error);
-    await reportEdgeFunctionError({
-      functionName: "save-expense",
-      error,
-      context: {
-        step: "unhandled",
-      },
-    });
-    return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
-  }
-}));
+  }),
+);
