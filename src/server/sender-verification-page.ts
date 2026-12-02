@@ -44,6 +44,8 @@ if (/^[A-Za-z0-9_-]{43}(?![\\s\\S])/.test(token)) {
       verify.disabled = false;
     }
   });
+} else {
+  status.textContent = "This link is invalid. Open the full link in your verification email or request a new email in Moneko.";
 }
 })();`;
   const scriptHash = createHash("sha256").update(script).digest("base64");
@@ -59,14 +61,14 @@ if (/^[A-Za-z0-9_-]{43}(?![\\s\\S])/.test(token)) {
 <body>
   <main>
     <h1>Verify your receipt sender</h1>
-    <p id="status" role="status">This link is invalid. Open the link in your verification email or request a new email in Moneko.</p>
+    <p id="status" role="status">Open the full link from your verification email in a browser with JavaScript enabled.</p>
     <div id="actions" hidden>
       <p><a id="open-app">Open Moneko</a></p>
       <button id="verify" type="button">Verify in this browser</button>
     </div>
     <noscript>Enable JavaScript and reopen the link in your verification email.</noscript>
   </main>
-  <script>${script}</script>
+  <script data-cfasync="false">${script}</script>
 </body>
 </html>`,
     {
