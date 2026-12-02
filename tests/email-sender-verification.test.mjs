@@ -10,6 +10,7 @@ import {
   resolveVerifiedSenderAccountIds,
 } from "../supabase/functions/shared/email-sender-verification.ts";
 import { sanitizeUrl } from "../supabase/functions/shared/email-security.ts";
+import { emailCatalogs } from "../supabase/functions/shared/email-translations/catalogs.ts";
 
 test("sender email format rejects malformed addresses without rejecting non-English scripts", () => {
   for (const email of ["wickum@outlook.com", "wickum+receipts@outlook.com", "用户@例子.中国", "مستخدم@مثال.اختبار"]) {
@@ -88,6 +89,16 @@ test("verification email keeps the branded app button above a copyable browser l
   assert.ok(email.html.slice(fallback).includes(`<bdi>${browserLink}</bdi>`));
   assert.ok(email.text.includes(browserLink));
   assert.match(email.localize("fr").html, /Copiez et collez ce lien dans votre navigateur/);
+  for (const language of Object.keys(emailCatalogs)) {
+    const localized = email.localize(language);
+    assert.equal(
+      localized.html.includes("Authorize this mailbox for your Moneko account"),
+      false,
+      language,
+    );
+    assert.equal(localized.html.includes("{5}"), false, language);
+    assert.ok(localized.html.includes("relay&lt;test&gt;"), language);
+  }
   assert.match(email.html, /class="container"/);
   assert.match(email.html, /class="button primary"/);
   assert.match(email.html, /class="footer"/);

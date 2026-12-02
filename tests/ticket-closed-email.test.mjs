@@ -64,6 +64,28 @@ test("ticket copy lives in the existing catalog with English and 14 valid editab
   }
 });
 
+test("stored ticket translations apply to the authored update and reply paragraphs", () => {
+  const entries = [
+    ["updates", messages.ticketClosedUpdates],
+    ["update app", messages.ticketClosedUpdateApp],
+    ["reply", messages.ticketClosedReply],
+  ];
+  const email = buildTicketClosedEmail({
+    fullName: owner.full_name,
+    message,
+  });
+  for (const locale of Object.keys(emailCatalogs)) {
+    const language = locale === "zh-TW" ? "zh_TW" : locale;
+    const localized = email.localize(locale);
+    for (const [name, entry] of entries) {
+      assert.ok(
+        localized.text.includes(entry[language]),
+        `${locale} ${name} paragraph should use its stored translation`,
+      );
+    }
+  }
+});
+
 test("ticket email falls back to exact English for an empty or unsupported locale", () => {
   const saved = emailCatalogs.fr;
   emailCatalogs.fr = {};

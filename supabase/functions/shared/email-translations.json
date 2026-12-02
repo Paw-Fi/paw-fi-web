@@ -306,21 +306,21 @@
     "vi": "Xác thực thanh toán"
   },
   "authorizeThisMailboxForYourMonekoAccount": {
-    "en": "Authorize this mailbox for your Moneko account {2}.",
-    "de": "Autorisiere dieses Postfach für dein Moneko-Konto {2}.",
-    "es": "Autoriza este buzón para tu cuenta de Moneko {2}.",
-    "fr": "Autorisez cette boîte mail pour votre compte Moneko {2}.",
-    "it": "Autorizza questa casella email per il tuo account Moneko {2}.",
-    "ja": "Monekoアカウント{2}でこのメールボックスを承認してください。",
-    "ko": "Moneko 계정 {2}에서 이 메일함을 승인해 주세요.",
-    "nl": "Autoriseer deze mailbox voor je Moneko-account {2}.",
-    "ur": "اپنے Moneko اکاؤنٹ {2} کے لیے اس میل باکس کی اجازت دیں۔",
-    "ru": "Разрешите использовать этот почтовый ящик для аккаунта Moneko {2}.",
-    "th": "อนุญาตกล่องอีเมลนี้สำหรับบัญชี Moneko {2} ของคุณ",
-    "uk": "Дозвольте використання цієї поштової скриньки для акаунта Moneko {2}.",
-    "zh": "授权此邮箱用于你的 Moneko 账户 {2}。",
-    "zh_TW": "授權此信箱用於你的 Moneko 帳戶 {2}。",
-    "vi": "Cho phép dùng hộp thư này cho tài khoản Moneko {2}."
+    "en": "Authorize this mailbox for your Moneko account {5}.",
+    "de": "Autorisiere dieses Postfach für dein Moneko-Konto {5}.",
+    "es": "Autoriza este buzón para tu cuenta de Moneko {5}.",
+    "fr": "Autorisez cette boîte mail pour votre compte Moneko {5}.",
+    "it": "Autorizza questa casella email per il tuo account Moneko {5}.",
+    "ja": "Monekoアカウント{5}でこのメールボックスを承認してください。",
+    "ko": "Moneko 계정 {5}에서 이 메일함을 승인해 주세요.",
+    "nl": "Autoriseer deze mailbox voor je Moneko-account {5}.",
+    "ur": "اپنے Moneko اکاؤنٹ {5} کے لیے اس میل باکس کی اجازت دیں۔",
+    "ru": "Разрешите использовать этот почтовый ящик для аккаунта Moneko {5}.",
+    "th": "อนุญาตกล่องอีเมลนี้สำหรับบัญชี Moneko {5} ของคุณ",
+    "uk": "Дозвольте використання цієї поштової скриньки для акаунта Moneko {5}.",
+    "zh": "授权此邮箱用于你的 Moneko 账户 {5}。",
+    "zh_TW": "授權此信箱用於你的 Moneko 帳戶 {5}。",
+    "vi": "Cho phép dùng hộp thư này cho tài khoản Moneko {5}."
   },
   "bankSyncWhereSupported": {
     "en": "Bank Sync where supported",
@@ -6375,7 +6375,7 @@
     "vi": "Logo Moneko"
   },
   "ticketClosedUpdates": {
-    "en": "We've looked into it and made the necessary updates on our side.",
+    "en": "We’ve looked into it and made the necessary updates on our side.",
     "de": "Wir haben uns dein Anliegen angesehen und die nötigen Anpassungen vorgenommen.",
     "es": "Hemos revisado tu caso y realizado los cambios necesarios por nuestra parte.",
     "fr": "Nous avons examiné votre demande et effectué les modifications nécessaires de notre côté.",
@@ -6443,7 +6443,7 @@
     "vi": "Tin nhắn ban đầu của bạn:"
   },
   "ticketClosedReply": {
-    "en": "If you still notice anything unusual or have any other thoughts to share, feel free to reply to this email — we're always happy to hear from you.",
+    "en": "If you still notice anything unusual or have any other thoughts to share, feel free to reply to this email — we’re always happy to hear from you.",
     "de": "Falls dir noch etwas Ungewöhnliches auffällt oder du uns Feedback geben möchtest, antworte einfach auf diese E-Mail. Wir freuen uns, von dir zu hören!",
     "es": "Si sigues notando algo extraño o quieres compartir alguna sugerencia, responde a este correo. ¡Nos encantará saber de ti!",
     "fr": "Si vous remarquez encore quelque chose d'inhabituel ou souhaitez nous faire part de vos idées, répondez simplement à cet e-mail. Nous serons ravis d'avoir de vos nouvelles !",

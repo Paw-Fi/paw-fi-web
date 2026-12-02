@@ -565,3 +565,201 @@ test("translated email copyright renders as a symbol without double-escaped enti
     assert.ok(!email.html.includes("&amp;copy;"), language);
   }
 });
+
+const normalizeCatalogLookupKey = (value) =>
+  value.trim().replace(/\s+/g, " ");
+const emailCatalogLookupKeys = new Set(
+  Object.values(messages).map((entry) => normalizeCatalogLookupKey(entry.en)),
+);
+
+function emailTemplateSkeleton(node) {
+  if (ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (!ts.isTemplateExpression(node)) return null;
+  let output = node.head.text;
+  node.templateSpans.forEach((span, index) => {
+    output += `{${index}}` + span.literal.text;
+  });
+  return output;
+}
+
+function emailExpressionKey(node, constants) {
+  if (!node) return null;
+  if (ts.isStringLiteral(node)) return node.text;
+  if (
+    ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)
+  ) {
+    return emailTemplateSkeleton(node);
+  }
+  if (ts.isIdentifier(node)) return constants.get(node.text) ?? null;
+  if (ts.isParenthesizedExpression(node)) {
+    return emailExpressionKey(node.expression, constants);
+  }
+  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+    return emailExpressionKey(node.expression, constants);
+  }
+  return null;
+}
+
+function emailHtmlLookupKeys(skeleton, valueCount) {
+  const keys = [];
+  let nextReplacement = valueCount;
+  const blocks = skeleton.replace(
+    /<(p|li|h[1-6])\b([^>]*)>([\s\S]*?)<\/\1>/g,
+    (_match, tag, attributes, body) => {
+      const sentence = body.replace(
+        /<(strong|em|a|b|i|code|bdi)\b([^>]*)>([\s\S]*?)<\/\1>/g,
+        (_inline, _inlineTag, _inlineAttributes, label) => {
+          const index = nextReplacement++;
+          keys.push(label);
+          return `{${index}}`;
+        },
+      );
+      keys.push(sentence);
+      return `<${tag}${attributes}>${sentence}</${tag}>`;
+    },
+  );
+  blocks.replace(/(^|>)([^<]*)(?=<|$)/g, (match, _boundary, text) => {
+    if (text.trim()) keys.push(text.trim());
+    return match;
+  });
+  return keys;
+}
+
+function requiresEmailCatalogEntry(key) {
+  const withoutMarkup = key.replace(
+    /<\/?(?:strong|em|a|b|i|code|bdi|br)\b[^>]*>/g,
+    "",
+  );
+  const withoutOpaqueValues = withoutMarkup
+    .replace(/\{\d+\}/g, "")
+    .replace(/&[A-Za-z#0-9]+;/g, "")
+    .trim();
+  if (!/[A-Za-z]/.test(withoutOpaqueValues)) return false;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key.trim())) return false;
+  return !["App Store", "Google Play", "Moneko"].includes(key.trim());
+}
+
+test("every authored email copy lookup matches the translation catalog", () => {
+  const sourceFiles = [
+    ["supabase/functions/shared/email-templates.ts"],
+    ["supabase/functions/shared/email-layout.ts"],
+    ["supabase/functions/shared/email-sender-verification.ts"],
+    ["supabase/functions/shared/ticket-closed-email.ts"],
+    ["supabase/functions/resend-inbound-webhook/email-templates/import-followup-email.ts"],
+    ["supabase/functions/resend-inbound-webhook/email-templates/import-review-required-email.ts"],
+    ["supabase/functions/resend-inbound-webhook/email-templates/import-unavailable-email.ts"],
+    ["supabase/functions/households-accept-invite/index.ts"],
+    [
+      "supabase/functions/households-send-push-notification/index.ts",
+      "sendPocketsMonthReviewEmail",
+    ],
+    ["supabase/functions/send-email/index.ts"],
+    ["supabase/functions/plaid-maintenance/index.ts"],
+  ];
+  const uncovered = [];
+  let covered = 0;
+  for (
+    const key of [
+      "transaction",
+      "transactions",
+      "reason",
+      "reasons",
+      "hour",
+      "hours",
+      "day",
+      "days",
+      "Day",
+      "Days",
+    ]
+  ) {
+    assert.ok(emailCatalogLookupKeys.has(key), key);
+  }
+
+  for (const [file, withinFunction] of sourceFiles) {
+    const sourceText = readFileSync(
+      new URL(`../${file}`, import.meta.url),
+      "utf8",
+    );
+    const sourceFile = ts.createSourceFile(
+      file,
+      sourceText,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    let scope = { start: 0, end: sourceText.length };
+    if (withinFunction) {
+      let match;
+      const findFunction = (node) => {
+        if (
+          ts.isFunctionDeclaration(node) && node.name?.text === withinFunction
+        ) {
+          match = node;
+          return;
+        }
+        ts.forEachChild(node, findFunction);
+      };
+      findFunction(sourceFile);
+      assert.ok(match, `${file}: missing ${withinFunction}`);
+      scope = { start: match.getStart(), end: match.getEnd() };
+    }
+    const inScope = (node) =>
+      node.getStart() >= scope.start && node.getEnd() <= scope.end;
+    const constants = new Map();
+    const collectConstants = (node) => {
+      if (
+        inScope(node) && ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) && node.initializer
+      ) {
+        const key = emailExpressionKey(node.initializer, constants);
+        if (key !== null) constants.set(node.name.text, key);
+      }
+      ts.forEachChild(node, collectConstants);
+    };
+    collectConstants(sourceFile);
+    const record = (node, key) => {
+      if (key === null || !inScope(node)) return;
+      const normalized = normalizeCatalogLookupKey(key);
+      if (
+        emailCatalogLookupKeys.has(normalized) ||
+        !requiresEmailCatalogEntry(normalized)
+      ) {
+        covered += 1;
+        return;
+      }
+      const position = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+      uncovered.push(`${file}:${position.line + 1}: ${JSON.stringify(normalized)}`);
+    };
+    const visit = (node) => {
+      if (
+        ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
+        node.expression.text === "t"
+      ) {
+        record(node, emailExpressionKey(node.arguments[0], constants));
+      } else if (
+        ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) &&
+        node.tag.text === "t"
+      ) {
+        record(node, emailTemplateSkeleton(node.template));
+      } else if (
+        ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) &&
+        node.tag.text === "h"
+      ) {
+        const skeleton = emailTemplateSkeleton(node.template);
+        if (skeleton !== null) {
+          const valueCount = ts.isTemplateExpression(node.template)
+            ? node.template.templateSpans.length
+            : 0;
+          for (const key of emailHtmlLookupKeys(skeleton, valueCount)) {
+            record(node, key);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+
+  assert.ok(covered > 700, `expected broad coverage, got ${covered}`);
+  assert.deepEqual(uncovered, []);
+});
