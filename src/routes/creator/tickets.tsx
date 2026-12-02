@@ -593,8 +593,15 @@ function TicketDataTable({
   const table = useReactTable({
     data,
     columns,
-    onSortingChange: setSorting,
-    onColumnFiltersChange: setColumnFilters,
+    autoResetPageIndex: false,
+    onSortingChange: (updater) => {
+      setSorting(updater);
+      table.resetPageIndex();
+    },
+    onColumnFiltersChange: (updater) => {
+      setColumnFilters(updater);
+      table.resetPageIndex();
+    },
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -606,6 +613,14 @@ function TicketDataTable({
       columnVisibility,
     },
   });
+
+  const pageIndex = table.getState().pagination.pageIndex;
+  const pageCount = table.getPageCount();
+  useEffect(() => {
+    if (pageIndex >= pageCount && pageIndex > 0) {
+      table.setPageIndex(Math.max(0, pageCount - 1));
+    }
+  }, [pageCount, pageIndex, table]);
 
   const statusFilterValue =
     (table.getColumn("status")?.getFilterValue() as string) ?? "all";
