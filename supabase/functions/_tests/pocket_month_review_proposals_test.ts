@@ -393,7 +393,7 @@ Deno.test(
         {
           ...review,
           suggestions: review.suggestions.map((row, index) =>
-            index === 0 ? { ...row, categories: ["invented"] } : row,
+            index === 0 ? { ...row, categories: ["invented"] } : row
           ),
         },
         context,
@@ -442,9 +442,11 @@ Deno.test(
         project_id: "pocket-test",
         client_email: "test@pocket.invalid",
         token_uri: "https://pocket-token.invalid",
-        private_key: `-----BEGIN PRIVATE KEY-----\n${btoa(
-          String.fromCharCode(...privateKey),
-        )}\n-----END PRIVATE KEY-----`,
+        private_key: `-----BEGIN PRIVATE KEY-----\n${
+          btoa(
+            String.fromCharCode(...privateKey),
+          )
+        }\n-----END PRIVATE KEY-----`,
       }),
     );
     const actor = "00000000-0000-4000-8000-000000000001";
@@ -465,10 +467,9 @@ Deno.test(
       const url = new URL(
         request instanceof Request ? request.url : String(request),
       );
-      const method =
-        init?.method ?? (request instanceof Request ? request.method : "GET");
-      const requestBody =
-        init?.body ??
+      const method = init?.method ??
+        (request instanceof Request ? request.method : "GET");
+      const requestBody = init?.body ??
         (request instanceof Request ? await request.text() : undefined);
       if (url.hostname === "pocket-token.invalid") {
         return reply({ access_token: "test-access-token" });
@@ -478,7 +479,7 @@ Deno.test(
         const body = JSON.parse(String(requestBody));
         const prompt = body.contents
           .flatMap((content: { parts: { text?: string }[] }) =>
-            content.parts.map((part) => part.text ?? ""),
+            content.parts.map((part) => part.text ?? "")
           )
           .join("");
         suppliedPrompt = prompt;
@@ -500,15 +501,12 @@ Deno.test(
                       income_coverage_status: cashFlow.income_coverage_status,
                       month_funding_status: cashFlow.month_funding_status,
                       suggested_total_budget_cents: 35000,
-                      suggestions: (plan === "new"
-                        ? rows()
-                        : [
-                            {
-                              envelope_id: "known-pocket",
-                              suggested_amount_cents: 35000,
-                            },
-                          ]
-                      ).map((row) => ({
+                      suggestions: (plan === "new" ? rows() : [
+                        {
+                          envelope_id: "known-pocket",
+                          suggested_amount_cents: 35000,
+                        },
+                      ]).map((row) => ({
                         ...row,
                         reason: "مصروفات مسجلة",
                       })),
@@ -577,35 +575,33 @@ Deno.test(
         );
         if (url.searchParams.has("id")) return reply([]);
         const previous = url.searchParams.get("date") === "gte.2026-08-31";
-        const actuals = noEvidence
-          ? []
-          : previous
-            ? [
-                {
-                  id: "1",
-                  amount_cents: 20000,
-                  category: "سكن",
-                  date: "2026-09-01",
-                  analytics_spending_multiplier: 1,
-                },
-                {
-                  id: "2",
-                  amount_cents: 10000,
-                  category: "食料品",
-                  date: "2026-09-02",
-                  analytics_spending_multiplier: 1,
-                },
-              ]
-            : [
-                {
-                  id: "3",
-                  amount_cents: 50000,
-                  category: "income",
-                  date: "2026-10-01",
-                  analytics_spending_multiplier: 0,
-                  analytics_counts_toward_income: true,
-                },
-              ];
+        const actuals = noEvidence ? [] : previous
+          ? [
+            {
+              id: "1",
+              amount_cents: 20000,
+              category: "سكن",
+              date: "2026-09-01",
+              analytics_spending_multiplier: 1,
+            },
+            {
+              id: "2",
+              amount_cents: 10000,
+              category: "食料品",
+              date: "2026-09-02",
+              analytics_spending_multiplier: 1,
+            },
+          ]
+          : [
+            {
+              id: "3",
+              amount_cents: 50000,
+              category: "income",
+              date: "2026-10-01",
+              analytics_spending_multiplier: 0,
+              analytics_counts_toward_income: true,
+            },
+          ];
         return reply(
           actuals.map((row) => ({
             ...row,
@@ -618,7 +614,7 @@ Deno.test(
       }
       if (url.pathname.endsWith("/rpc/get_pockets_month_v3")) {
         const body = JSON.parse(String(requestBody));
-        if (body.p_budget_month === "2026-08-31" && previousRpcFails)
+        if (body.p_budget_month === "2026-08-31" && previousRpcFails) {
           return new Response(
             JSON.stringify({
               code: "08006",
@@ -626,7 +622,8 @@ Deno.test(
             }),
             { status: 500 },
           );
-        if (body.p_budget_month === "2026-08-31" && plan === "previous")
+        }
+        if (body.p_budget_month === "2026-08-31" && plan === "previous") {
           return reply({
             envelopes: [
               {
@@ -641,41 +638,37 @@ Deno.test(
               { envelope_id: "known-pocket", category: "食料品" },
             ],
           });
+        }
         if (body.p_budget_month !== "2026-09-30") return reply(null);
         return reply({
           budget: { total_budget_cents: 40000 },
-          envelopes:
-            plan === "current"
-              ? [
-                  {
-                    id: "known-pocket",
-                    name: "既存の予算",
-                    base_budget_amount_cents: 30000,
-                  },
-                ]
-              : [],
-          actual_expenses: noEvidence
-            ? []
-            : [
-                {
-                  id: "rpc-hidden",
-                  amount_cents: 1700,
-                  category: null,
-                  date: "2026-10-01",
-                  raw_text: "hidden-rpc-description",
-                  merchant: "hidden-rpc-merchant",
-                  user_id: "hidden-rpc-member",
-                },
-              ],
-          projected_recurring_expenses: noEvidence
-            ? []
-            : [
-                {
-                  category: "transport",
-                  amount_cents: 5000,
-                  date: "2026-10-04",
-                },
-              ],
+          envelopes: plan === "current"
+            ? [
+              {
+                id: "known-pocket",
+                name: "既存の予算",
+                base_budget_amount_cents: 30000,
+              },
+            ]
+            : [],
+          actual_expenses: noEvidence ? [] : [
+            {
+              id: "rpc-hidden",
+              amount_cents: 1700,
+              category: null,
+              date: "2026-10-01",
+              raw_text: "hidden-rpc-description",
+              merchant: "hidden-rpc-merchant",
+              user_id: "hidden-rpc-member",
+            },
+          ],
+          projected_recurring_expenses: noEvidence ? [] : [
+            {
+              category: "transport",
+              amount_cents: 5000,
+              date: "2026-10-04",
+            },
+          ],
         });
       }
       if (
@@ -797,7 +790,7 @@ Deno.test(
       envNames.forEach((name, index) =>
         priorEnv[index] == null
           ? Deno.env.delete(name)
-          : Deno.env.set(name, priorEnv[index]!),
+          : Deno.env.set(name, priorEnv[index]!)
       );
     }
   },
@@ -850,12 +843,14 @@ Deno.test(
 Deno.test(
   "first plan rejects invented, duplicate, or empty category assignments",
   () => {
-    for (const categories of [
-      ["invented"],
-      ["سكن"],
-      [],
-      ["transport", "transport"],
-    ]) {
+    for (
+      const categories of [
+        ["invented"],
+        ["سكن"],
+        [],
+        ["transport", "transport"],
+      ]
+    ) {
       const suggestions = rows();
       suggestions[2].categories = categories;
       assert(validate(suggestions) === null);
@@ -875,12 +870,14 @@ Deno.test(
 Deno.test(
   "first plan rejects database IDs, duplicate drafts and invalid names",
   () => {
-    for (const envelope_id of [
-      "draft-1",
-      "c9f02d77-0605-4c18-91d3-990224a7d1b4",
-      "draft-",
-      "draft-../3",
-    ]) {
+    for (
+      const envelope_id of [
+        "draft-1",
+        "c9f02d77-0605-4c18-91d3-990224a7d1b4",
+        "draft-",
+        "draft-../3",
+      ]
+    ) {
       const suggestions = rows();
       suggestions[2].envelope_id = envelope_id;
       assert(validate(suggestions) === null);
@@ -899,13 +896,15 @@ Deno.test(
     assert(validate(rows(), 35001, 0) === null);
     assert(validate(rows(), 35000, 34999) !== null);
     assert(validate(rows(), 35000, Number.MAX_SAFE_INTEGER + 1) === null);
-    for (const amount of [
-      -1,
-      0.1,
-      NaN,
-      Infinity,
-      Number.MAX_SAFE_INTEGER + 1,
-    ]) {
+    for (
+      const amount of [
+        -1,
+        0.1,
+        NaN,
+        Infinity,
+        Number.MAX_SAFE_INTEGER + 1,
+      ]
+    ) {
       const suggestions = rows();
       suggestions[0].suggested_amount_cents = amount;
       assert(validate(suggestions) === null);
@@ -1081,15 +1080,17 @@ Deno.test(
 Deno.test(
   "regional context preserves timezone hints but never guesses country",
   () => {
-    for (const timezone of [
-      "Europe/Paris",
-      "America/New_York",
-      "Asia/Kolkata",
-      "UTC",
-      "UTC+05:30",
-      null,
-      "invalid",
-    ]) {
+    for (
+      const timezone of [
+        "Europe/Paris",
+        "America/New_York",
+        "Asia/Kolkata",
+        "UTC",
+        "UTC+05:30",
+        null,
+        "invalid",
+      ]
+    ) {
       const result = pocketReviewRegionalContext(timezone);
       assert(result.country === "unknown");
       if (timezone === "Europe/Paris") assert(result.timezone === timezone);
@@ -1097,3 +1098,37 @@ Deno.test(
     }
   },
 );
+
+Deno.test("Pocket review distinguishes original carry, manual zero, and actual spending", () => {
+  const prior = endpoint.buildContext({
+    selected_currency: "EUR",
+    envelopes: [{
+      id: "food",
+      name: "食料品",
+      base_budget_amount_cents: 10000,
+      rollover_enabled: true,
+      automatic_incoming_cents: 5000,
+      rollover_from_previous_cents: -1000,
+      opening_rollover_cents: 1000,
+      effective_carry_over_cents: 0,
+      carry_override_cents: 0,
+      available_budget_cents: 10000,
+      spent_cents: 3000,
+      remaining_cents: 7000,
+    }],
+    category_links: [{ envelope_id: "food", category: "食料品" }],
+    actual_expenses: [{ category: "食料品", amount_cents: 1000 }],
+    projected_recurring_expenses: [{ category: "食料品", amount_cents: 2000 }],
+  }, "previous");
+  const carried = endpoint.withNextMonthCarry(prior).pockets[0];
+  if (
+    carried.incoming_carry_cents !== 9000 ||
+    carried.carry_override_cents !== undefined ||
+    carried.previous_cycle?.carry_override_cents !== 0 ||
+    carried.previous_cycle?.rollover_from_previous_cents !== 5000
+  ) {
+    throw new Error(
+      "Expected outgoing carry from recorded spending and preserved override lineage",
+    );
+  }
+});
