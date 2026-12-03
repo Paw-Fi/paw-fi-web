@@ -64,6 +64,7 @@ const changelogs: ChangelogEntry[] = [
       ],
       fixes: [
         "Fixed an issue where expenses you logged could disappear when you reopened the app",
+        "Fixed an issue that prevented shared Spaces from being deleted",
         "Shared expenses now update more reliably when someone in your space adds or changes a transaction",
         "Settle-up balances refresh more reliably when shared expense splits change",
         "Fixed an issue that could prevent shared expenses from loading when merchant details were unavailable",
