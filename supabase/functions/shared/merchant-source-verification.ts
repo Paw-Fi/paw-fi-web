@@ -23,6 +23,7 @@ import { blockAnalyzedMerchantIdentity } from "./merchant-auto-resolution-policy
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
+  type VertexThinkingLevelForModel,
 } from "./vertex-ai-chat.ts";
 
 export interface MerchantSourceVerdict {
@@ -140,9 +141,11 @@ async function sourceParts(
 async function completeMerchantSource(
   parts: SourcePart[],
   signal?: AbortSignal,
+  thinkingLevelForModel?: VertexThinkingLevelForModel,
 ): Promise<unknown> {
   const client = createVertexGenerativeAI({
     ...getVertexAiConfigFromEnv(),
+    thinkingLevelForModel,
   });
   const response = await client
     .getGenerativeModel({
@@ -166,6 +169,7 @@ export async function verifyMerchantSources(params: {
   items: readonly Record<string, unknown>[];
   answers?: readonly unknown[];
   complete?: MerchantSourceCompletion;
+  thinkingLevelForModel?: VertexThinkingLevelForModel;
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<Array<MerchantSourceVerdict | null>> {
@@ -196,12 +200,11 @@ export async function verifyMerchantSources(params: {
     ) {
       return denied;
     }
+    const parts = [{ text: proposalText }, ...source];
     const response = await runWithTimeout({
-      operation: (signal) =>
-        (params.complete ?? completeMerchantSource)(
-          [{ text: proposalText }, ...source],
-          signal,
-        ),
+      operation: (signal) => params.complete
+        ? params.complete(parts, signal)
+        : completeMerchantSource(parts, signal, params.thinkingLevelForModel),
       timeoutMs: params.timeoutMs ?? VERIFICATION_TIMEOUT_MS,
       signal: params.signal,
       timeoutMessage: "Merchant source verification timed out",
@@ -281,6 +284,7 @@ export async function enrichSourceVerifiedMerchantItems(params: {
   deadlineAt?: number;
   signal?: AbortSignal;
   complete?: MerchantSourceCompletion;
+  thinkingLevelForModel?: VertexThinkingLevelForModel;
 }): Promise<Record<string, unknown>[]> {
   const blocked = () => params.items.map(blockAnalyzedMerchantIdentity);
   const timeoutMs = Math.min(
@@ -300,6 +304,7 @@ export async function enrichSourceVerifiedMerchantItems(params: {
           items: params.items,
           answers: params.answers,
           complete: params.complete,
+          thinkingLevelForModel: params.thinkingLevelForModel,
           timeoutMs: Math.min(VERIFICATION_TIMEOUT_MS, timeoutMs),
           signal,
         });

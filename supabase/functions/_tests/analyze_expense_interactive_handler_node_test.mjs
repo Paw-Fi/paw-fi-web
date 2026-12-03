@@ -258,6 +258,10 @@ for (const stream of [false, true]) {
     assert.equal(result.data.merchantVerdicts, undefined);
     assert.equal(result.data.isAnalyzed, true);
     assert.equal(requests.length, 2);
+    assert.deepEqual(
+      requests.map((request) => request.generationConfig.thinkingConfig),
+      [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "MINIMAL" }],
+    );
     assert.ok(
       requests.every(
         (request) =>
@@ -368,6 +372,10 @@ for (const stream of [false, true]) {
     assert.equal(result.data.correction.question, question.question);
     assert.equal(result.data.requireCorrection, true);
     assert.equal(requests.length, 2, "diagnostics must not add model calls");
+    assert.deepEqual(
+      requests.map((request) => request.generationConfig.thinkingConfig),
+      [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "LOW" }],
+    );
     assert.equal(JSON.stringify(logs).includes(secret), false);
     const events = logs.filter(entry => entry[0] === "[analyze-expense][interactive]").map(entry => entry[1]);
     assert.equal(new Set(events.map(entry => entry.requestId)).size, 1);

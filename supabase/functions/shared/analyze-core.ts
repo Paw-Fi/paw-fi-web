@@ -117,6 +117,7 @@ import {
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
+  type VertexThinkingLevelForModel,
 } from "./vertex-ai-chat.ts";
 import { getGeminiFunctionCalls } from "./gemini-function-calls.ts";
 import {
@@ -5292,11 +5293,15 @@ async function attemptAnalysis(
   }
 }
 
+export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
+  thinkingLevelForModel?: VertexThinkingLevelForModel;
+};
+
 export async function runAnalyzeExpense(
   body: AnalyzeRequestBody,
   _geminiApiKey: string,
   onProgress?: ProgressCallback,
-  execution: AnalysisExecutionOptions = {},
+  execution: AnalyzeExpenseExecutionOptions = {},
 ): Promise<AnalyzeResult> {
   const controller = new AbortController();
   const parentSignal = execution.signal;
@@ -5316,7 +5321,7 @@ export async function runAnalyzeExpense(
       ),
     Math.max(0, deadlineAt - Date.now()),
   );
-  execution = { deadlineAt, signal: controller.signal };
+  execution = { ...execution, deadlineAt, signal: controller.signal };
   try {
     // Report started event
     if (onProgress) {

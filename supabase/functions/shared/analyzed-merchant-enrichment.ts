@@ -1,5 +1,5 @@
-import type { AnalysisExecutionOptions } from "./async-timeout.ts";
 import {
+  type AnalyzeExpenseExecutionOptions,
   type AnalyzeRequestBody,
   type ProgressCallback,
   runAnalyzeExpense,
@@ -74,7 +74,7 @@ export async function runEnrichedTransactionAnalysis(params: {
   onProgress?: ProgressCallback;
   transformItems?: (items: any[]) => any[] | Promise<any[]>;
   merchantDeadlineAt?: number;
-  execution?: AnalysisExecutionOptions;
+  execution?: AnalyzeExpenseExecutionOptions;
 }): Promise<any> {
   const execution = {
     ...params.execution,
@@ -105,6 +105,7 @@ export async function runEnrichedTransactionAnalysis(params: {
         execution.deadlineAt - 1000,
       ),
       signal: execution.signal,
+      thinkingLevelForModel: execution.thinkingLevelForModel,
     }),
   };
 }

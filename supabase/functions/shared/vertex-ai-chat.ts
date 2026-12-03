@@ -93,6 +93,10 @@ type VertexBotChatSessionOptions = {
   fetchImpl?: typeof fetch;
 };
 
+export type VertexThinkingLevelForModel = (
+  model: string,
+) => "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | undefined;
+
 type VertexGenerativeAIOptions = {
   project: string;
   location: string;
@@ -102,6 +106,7 @@ type VertexGenerativeAIOptions = {
   signal?: AbortSignal;
   deadlineAt?: number;
   requestTimeoutMs?: number;
+  thinkingLevelForModel?: VertexThinkingLevelForModel;
 };
 
 type VertexGenerativeModelOptions = {
@@ -487,6 +492,12 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
             signal?.throwIfAborted();
             const accessToken = await resolveAccessToken(options, signal);
             signal?.throwIfAborted();
+            const generationConfig = request.generationConfig as
+              | Record<string, unknown>
+              | undefined;
+            const thinkingLevel = generationConfig?.thinkingConfig == null
+              ? options.thinkingLevelForModel?.(modelOptions.model)
+              : undefined;
             const response = await fetchImpl(
               buildEndpoint(modelOptions.model, options),
               {
@@ -498,6 +509,14 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
                 },
                 body: JSON.stringify({
                   ...request,
+                  ...(thinkingLevel
+                    ? {
+                      generationConfig: {
+                        ...generationConfig,
+                        thinkingConfig: { thinkingLevel },
+                      },
+                    }
+                    : {}),
                   ...(modelOptions.systemInstruction &&
                       request.systemInstruction == null
                     ? {

@@ -11,6 +11,7 @@ import {
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
+  type VertexThinkingLevelForModel,
 } from "../shared/vertex-ai-chat.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import type {
@@ -57,6 +58,16 @@ import {
   parseAiCaptureDefaults,
 } from "../shared/ai-capture-defaults.ts";
 
+const analyzeExpenseThinkingLevel: VertexThinkingLevelForModel = (model) => {
+  switch (model) {
+    case "gemini-3.1-flash-lite":
+    case "gemini-3.5-flash-lite":
+      return "MINIMAL";
+    case "gemini-3.8-flash":
+      return "LOW";
+  }
+};
+
 // Voice/text/image requests do not initialize PDF/OCR/spreadsheet runtimes.
 async function runEnrichedTransactionAnalysis(
   params: Parameters<
@@ -64,7 +75,13 @@ async function runEnrichedTransactionAnalysis(
   >[0],
 ) {
   const legacy = await import("../shared/analyzed-merchant-enrichment.ts");
-  return legacy.runEnrichedTransactionAnalysis(params);
+  return legacy.runEnrichedTransactionAnalysis({
+    ...params,
+    execution: {
+      ...params.execution,
+      thinkingLevelForModel: analyzeExpenseThinkingLevel,
+    },
+  });
 }
 
 interface InteractiveAnalyzeBody extends AnalyzeRequestBody {
@@ -142,6 +159,7 @@ async function interactiveAnalysisResponse(
           signal,
           deadlineAt: execution.deadlineAt,
           requestTimeoutMs: 45000,
+          thinkingLevelForModel: analyzeExpenseThinkingLevel,
         }),
         {
           signal,
