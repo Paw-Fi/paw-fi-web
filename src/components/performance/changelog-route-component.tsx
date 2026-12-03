@@ -49,6 +49,44 @@ type ChangelogEntry = ChangelogEntryBase &
 
 const changelogs: ChangelogEntry[] = [
   {
+    title: "More Reliable Tracking & Everyday Fixes",
+    date: "2026-12-03",
+    version: "5.0.9",
+    tags: ["Fix", "Pockets", "Household", "AI", "Wallet"],
+    description:
+      "Moneko 5.0.9 fixes an issue where saved expenses could disappear when reopening the app, along with improvements to shared expenses, pocket budgets, and everyday reliability.",
+    sections: {
+      improvements: [
+        "AI quick logging now shows an animated receipt with clearer progress and save status",
+        "AI expense analysis has been tuned to respond faster",
+        "Adjust a pocket's carry-over amount and navigate between budget periods more easily",
+        "Ask the Telegram or WhatsApp bot for an income-versus-spending chart",
+      ],
+      fixes: [
+        "Fixed an issue where expenses you logged could disappear when you reopened the app",
+        "Shared expenses now update more reliably when someone in your space adds or changes a transaction",
+        "Settle-up balances refresh more reliably when shared expense splits change",
+        "Fixed an issue that could prevent shared expenses from loading when merchant details were unavailable",
+        "Fixed pocket carry-over calculations and month boundaries, including for custom financial months",
+        "Pocket budget insights stay visible while refreshing, and you'll see an error if a budget change cannot be saved",
+        "Fixed transaction export totals for refunds, transfers, and scheduled payments, and made exported spreadsheets easier to read",
+        "Financial reports load wallet information more reliably",
+        "Fixed a problem choosing a wallet for a recurring payment that didn't already have one, and made the confirmation screen safer to close",
+        "Changes to transaction categories now appear after closing settings",
+        "Fixed problems that could occur when rearranging pockets or choosing an action from a wallet menu as the list changes",
+        "If choosing a merchant fails, the app now shows an error instead of letting the failure interrupt your flow",
+        "App Lock recovery and the fallback from biometric unlock work more reliably",
+        "Fixed camera and file selection issues when adding transactions, and made AI follow-up questions safer to close",
+        "If you decline microphone access, the text entry screen no longer keeps asking automatically each time you open it",
+        "Android notification capture is more reliable when the app is recreated",
+        "Fixed issues with the transaction menu during navigation or sign-out, and with closing the iPhone transaction time picker",
+        "Plan selection remains usable when subscription information cannot be loaded",
+        "Telegram and WhatsApp better distinguish transfers between your own wallets from income and expenses",
+        "Email sender verification is more reliable, and account emails use your chosen language more consistently",
+      ],
+    },
+  },
+  {
     title: "More Reliable Saves & Easier Entry",
     date: "2026-12-01",
     version: "5.0.8",
