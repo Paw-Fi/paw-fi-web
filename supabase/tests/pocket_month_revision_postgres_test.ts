@@ -12,7 +12,7 @@ function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
-async function fixture() {
+async function fixture(withCarry = false) {
   const db = new PGlite();
   // Auth and household infrastructure are fixtures; the relevant Pocket DDL,
   // deletion function and both new migrations are executed from repository SQL.
@@ -70,6 +70,78 @@ async function fixture() {
     ]
   ) {
     await db.exec(await Deno.readTextFile(new URL(file, migrations)));
+  }
+  if (withCarry) {
+    await db.exec(`
+      create role service_role;
+      create function auth.role() returns text language sql stable as $$ select 'authenticated'::text $$;
+      create function public.user_financial_month_start_day(uuid) returns integer
+      language sql stable as $$ select 15 $$;
+      create function public.recurring_recipient_wall_now_v1(uuid, timestamptz)
+      returns timestamp language sql stable as $$ select timestamp '2026-12-17 00:00:00' $$;
+      create table public.expenses (
+        id uuid not null default gen_random_uuid(), amount_cents bigint,
+        analytics_spending_multiplier smallint, analytics_is_final boolean,
+        currency text, date date, deleted_at timestamptz, is_recurring boolean,
+        user_id uuid, household_id uuid, category text, privacy_scope text
+      );
+      create function public.get_pockets_month_v1(p_user_id uuid, p_scope text,
+        p_period_month date, p_household_id uuid, p_currency text,
+        p_allow_currency_fallback boolean)
+      returns jsonb language sql stable as $$
+        with selected_budget as (
+          select b.* from public.budgets b
+          where b.period_month = p_period_month and b.currency = p_currency
+            and b.household_id is not distinct from p_household_id
+            and (p_scope = 'household' or b.user_id = p_user_id)
+        )
+        select jsonb_build_object(
+          'budget', (select to_jsonb(b) from selected_budget b),
+          'selected_currency', p_currency,
+          'envelopes', coalesce((
+            select jsonb_agg(to_jsonb(e)) from public.budget_envelopes e
+            join selected_budget b on b.id = e.budget_id
+          ), '[]'::jsonb),
+          'category_links', coalesce((
+            select jsonb_agg(to_jsonb(l)) from public.envelope_category_links l
+            join public.budget_envelopes e on e.id = l.envelope_id
+            join selected_budget b on b.id = e.budget_id
+          ), '[]'::jsonb)
+        )
+      $$;
+      create function public.get_pockets_month_v2_financial_impl(p_user_id uuid,
+        p_scope text, p_period_month date, p_household_id uuid, p_currency text,
+        p_include_projected_recurring boolean, p_allow_currency_fallback boolean)
+      returns jsonb language sql stable as $$
+        select jsonb_build_object(
+          'selected_currency', p_currency,
+          'actual_expenses', coalesce((
+            select jsonb_agg(jsonb_build_object(
+              'category', case when e.user_id is distinct from p_user_id and
+                e.privacy_scope = 'balances_only' then 'uncategorized' else e.category end,
+              'amount_cents', abs(e.amount_cents) * e.analytics_spending_multiplier,
+              'date', e.date
+            ))
+            from public.expenses e where e.date >= p_period_month
+              and e.date < p_period_month + interval '1 month'
+              and e.is_recurring is not true and e.analytics_is_final
+              and e.analytics_spending_multiplier <> 0 and e.deleted_at is null
+              and e.currency = p_currency and e.household_id is not distinct from p_household_id
+              and (p_scope = 'household' or e.user_id = p_user_id)
+          ), '[]'::jsonb)
+        );
+      $$;
+    `);
+    const calendar = await Deno.readTextFile(
+      new URL("20260715120000_restore_financial_month_helpers.sql", migrations),
+    );
+    await db.exec(calendar.slice(
+      calendar.indexOf("create or replace function public.normalize_financial_month_start_day"),
+      calendar.indexOf("create or replace function public.previous_financial_cycle_start"),
+    ));
+    await db.exec(await Deno.readTextFile(new URL(
+      "20261203141500_pocket_carry_override_and_rollover_actuals.sql", migrations,
+    )));
   }
   return db;
 }
@@ -348,6 +420,117 @@ Deno.test("Shared-budget household and personal identities coexist and remain in
       }
       assert(rejected, "duplicate within one identity rejected");
     }
+  } finally {
+    await db.close();
+  }
+});
+
+Deno.test("Pocket carry correction preserves history and applies set and reset chronologically", async () => {
+  const db = await fixture(true);
+  try {
+    const months = ["2026-10-15", "2026-11-15", "2026-12-15", "2027-01-15"];
+    const create = async (index: number, extra: object = {}) => {
+      const row = { ...pocket("optimistic-food", 10000, lineage), ...extra };
+      const result = await save(db, `create-${index}`, 0, plan([row]), "household", space, months[index]);
+      return (result.canonicalPocketIds as Record<string, string>)[row.id];
+    };
+    await create(0, { rolloverCapCents: 16000, openingRolloverCents: 4000 });
+    const november = await create(1, { rolloverCapCents: 18000 });
+    const december = await create(2, { openingRolloverCents: 2000 });
+    await create(3);
+    await db.query(
+      `insert into expenses(amount_cents, analytics_spending_multiplier, analytics_is_final,
+        currency, date, is_recurring, user_id, household_id, category, privacy_scope)
+      values (5000, 1, true, 'USD', '2026-10-19', true, $1, $3, 'groceries', 'full'),
+             (3000, 1, true, 'USD', '2026-11-14', false, $2, $3, 'groceries', 'balances_only'),
+             (500, -1, true, 'USD', '2026-11-14', false, $1, $3, 'groceries', 'full'),
+             (12000, 1, true, 'EUR', '2026-11-10', false, $1, $3, 'groceries', 'full'),
+             (1250, 1, true, 'USD', '2026-11-15', false, $1, $3, 'groceries', 'full')`,
+      [actor, member, space],
+    );
+    const archived = async () => (await db.query(`
+      select row_to_json(e) as record from budget_envelopes e
+      join budgets b on b.id = e.budget_id where b.period_month < '2026-12-01'
+      order by b.period_month
+    `)).rows;
+    const history = async () => (await db.query<{ result: Record<string, number>[] }>(
+      "select get_pocket_rollover_history_v2(auth.uid(), 'household', $1, 'USD', $2, '2027-01-15', 12) result",
+      [space, lineage],
+    )).rows[0].result;
+    const month = async () => (await db.query<{ result: { envelopes: Record<string, number>[] } }>(
+      "select get_pockets_month_v4(auth.uid(), 'household', '2026-12-15', $1, 'USD', false, false) result",
+      [space],
+    )).rows[0].result.envelopes[0];
+    await db.query("update envelope_allocations set carryover_policy = 'none' where envelope_id = $1", [december]);
+    const currentRevision = (await db.query<{ revision: number }>(
+      "select revision from pocket_month_revisions where scope_kind = 'household' and scope_id = $1 and currency = 'USD' and period_month = '2026-12-01'",
+      [space],
+    )).rows[0].revision;
+    const before = JSON.stringify(await archived());
+    const automatic = await history();
+    assert(automatic[0].spent_cents === -500, "only signed actuals in actor-visible Pocket categories");
+    assert(automatic[0].carry_to_next_cents === 14500, "October uses October opening and its cycle boundary");
+    assert(automatic[1].spent_cents === 1250, "Nov 15 is in November");
+    assert(automatic[1].carry_to_next_cents === 18000, "November applies its own outgoing cap");
+    assert((await month()).effective_carry_over_cents === 20000, "automatic includes December opening");
+    const replacement = plan([{
+      ...pocket(december, 10000, lineage),
+      openingRolloverCents: 2000,
+      carryOverrideCents: 0,
+    }]);
+    const confirmed = await save(db, "set-carry", currentRevision, replacement, "household", space, months[2]);
+    assert(confirmed.revision === currentRevision + 1, "override advances revision");
+    assert((confirmed.carryOverrideChanges as object[]).length === 1, "receipt records adjustment");
+    assert(
+      JSON.stringify(await save(db, "set-carry", currentRevision, replacement, "household", space, months[2])) ===
+        JSON.stringify(confirmed),
+      "retry reuses original receipt",
+    );
+    const allocation = await db.query<{ carryover_policy: string }>(
+      "select carryover_policy from envelope_allocations where envelope_id = $1", [december],
+    );
+    assert(allocation.rows[0].carryover_policy === "none", "a carry edit preserves allocation metadata");
+    const adjusted = await history();
+    const adjustedMonth = await month();
+    assert(adjustedMonth.effective_carry_over_cents === 0, "zero replaces carry");
+    assert(adjustedMonth.automatic_incoming_cents === 18000, "source carry remains available");
+    assert(adjustedMonth.opening_rollover_cents === 2000, "opening is preserved");
+    assert(adjustedMonth.available_budget_cents === 10000, "monthly availability applies override");
+    assert(adjusted[3].automatic_incoming_cents === 10000, "January derives from adjusted December");
+    assert(JSON.stringify(adjusted.slice(0, 2)) === JSON.stringify(automatic.slice(0, 2)), "adjustment leaves past periods' derived totals intact");
+    assert(JSON.stringify(await archived()) === before, "historical source records are unchanged");
+    const legacy = await save(db, "legacy-settings", currentRevision + 1, plan([{
+      ...pocket(december, 10000, lineage),
+      openingRolloverCents: 2000,
+    }]), "household", space, months[2]);
+    assert(legacy.revision === currentRevision + 2 && (await month()).carry_override_cents === 0, "older writer preserves manual amount");
+    await save(db, "reset-carry", currentRevision + 2, plan([{
+      ...pocket(december, 10000, lineage),
+      openingRolloverCents: 2000,
+      carryOverrideCents: null,
+    }]), "household", space, months[2]);
+    assert(JSON.stringify(await history()) === JSON.stringify(automatic), "reset restores automatic chain");
+    let historicalWriteRejected = false;
+    try {
+      await save(db, "cross-cycle", 1, plan([{
+        ...pocket(november, 10000, lineage),
+        carryOverrideCents: 100,
+      }]), "household", space, months[1]);
+    } catch (error) {
+      historicalWriteRejected = (error as Error).message.includes("previous financial cycle");
+    }
+    assert(historicalWriteRejected, "an older cycle cannot receive a queued override after the financial month advances");
+    assert(JSON.stringify(await archived()) === before, "rejected older-cycle writes leave the source unchanged");
+    await db.exec("grant select, update on public.budget_envelopes to authenticated; set role authenticated;");
+    let directWriteRejected = false;
+    try {
+      await db.query("update public.budget_envelopes set carry_override_cents = 100 where id = $1", [december]);
+    } catch (error) {
+      directWriteRejected = (error as Error).message.includes("revisioned Pocket save");
+    } finally {
+      await db.exec("reset role");
+    }
+    assert(directWriteRejected, "legacy direct writes cannot bypass the receipt boundary");
   } finally {
     await db.close();
   }
