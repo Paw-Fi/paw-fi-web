@@ -2218,12 +2218,11 @@ Deno.serve(async (req: Request) => {
               });
             }
           } else if (call.name === "create_wallet_transfer") {
-            const { householdId } = resolveBotSpaceScope(call.args, spaceMap);
             const walletResult = await createBotWalletTransferFromToolCall({
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
-              householdId,
+              spaceMap,
               args: call.args || {},
               defaultDate: formatDateInTimeZone(userTimezone),
               logPrefix: "twilio-whatsapp-ai-bot",
@@ -4245,12 +4244,11 @@ Deno.serve(async (req: Request) => {
               });
             }
           } else if (call.name === "create_wallet_transfer") {
-            const { householdId } = resolveBotSpaceScope(call.args, spaceMap);
             const walletResult = await createBotWalletTransferFromToolCall({
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
-              householdId,
+              spaceMap,
               args: call.args || {},
               defaultDate: formatDateInTimeZone(userTimezone),
               logPrefix: "twilio-whatsapp-ai-bot",

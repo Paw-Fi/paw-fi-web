@@ -92,6 +92,6 @@ export function annotateUnsavedAnalysisResult<T>(result: T): T {
     ...(result as Record<string, unknown>),
     saved: false,
     next_step:
-      "Nothing has been saved yet. To record these transactions, call add_transaction (or add_transactions_batch) with the extracted details. Do not tell the user anything was saved until that call succeeds.",
+      "Nothing has been saved yet. Verify direction and ownership against the original request before saving. Only use add_transaction or add_transactions_batch for external expenses and income. For a movement between the user's own wallets, use create_wallet_transfer instead. Do not tell the user anything was saved until the corresponding write succeeds.",
   } as T;
 }

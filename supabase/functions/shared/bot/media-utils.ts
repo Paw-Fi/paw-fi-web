@@ -73,13 +73,14 @@ export function extractQuickChartUrl(text: string): {
 export function parseQuickChartConfigFromUrl(url: string): unknown | null {
   try {
     const u = new URL(url);
-    if (!/quickchart\.io$/i.test(u.hostname)) return null;
-    if (!u.pathname.startsWith("/chart")) return null;
-    if (u.pathname.startsWith("/chart/render/")) return null;
+    if (
+      u.hostname !== "quickchart.io" ||
+      (u.protocol !== "https:" && u.protocol !== "http:") ||
+      (u.pathname !== "/chart" && u.pathname !== "/chart/")
+    )
+      return null;
     const c = u.searchParams.get("c");
-    if (!c) return null;
-    const decoded = decodeURIComponent(c);
-    return JSON.parse(decoded);
+    return c ? JSON.parse(c) : null;
   } catch {
     return null;
   }
@@ -87,6 +88,7 @@ export function parseQuickChartConfigFromUrl(url: string): unknown | null {
 
 export async function createQuickChartShortUrl(
   chartConfig: unknown,
+  version?: string,
 ): Promise<string | null> {
   try {
     const res = await fetch("https://quickchart.io/chart/create", {
@@ -94,6 +96,7 @@ export async function createQuickChartShortUrl(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chart: chartConfig,
+        ...(version ? { version } : {}),
         format: "png",
         width: 720,
         height: 480,
@@ -114,13 +117,11 @@ export async function normalizeQuickChartMediaUrl(
   url: string,
 ): Promise<string> {
   const input = (url || "").trim();
-  if (!input) return input;
-  if (/^https?:\/\/quickchart\.io\/chart\/render\//i.test(input)) {
-    return input;
-  }
   const cfg = parseQuickChartConfigFromUrl(input);
   if (!cfg) return input;
-  return (await createQuickChartShortUrl(cfg)) || input;
+  const query = new URL(input).searchParams;
+  const version = query.get("version") || query.get("v") || undefined;
+  return (await createQuickChartShortUrl(cfg, version)) || input;
 }
 
 export function extractChartMediaUrlFromToolResult(

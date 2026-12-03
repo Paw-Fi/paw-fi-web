@@ -279,18 +279,22 @@ export async function executeBotFinancialInsight(params: {
       }))
         .sort((a, b) => b.amount_cents - a.amount_cents).slice(0, 5),
     };
-    const budgetCents = wallet.accountId || scope.isAggregate
-      ? null
-      : await loadBudgetCents({
-        supabase: params.supabase,
-        userId: params.userId,
-        householdId,
-        currency,
-        range,
-      });
-    const chartUrl = params.chartRequested === true
-      ? buildFinancialInsightChart(totals.categories)
-      : undefined;
+    const budgetCents =
+      wallet.accountId || scope.isAggregate
+        ? null
+        : await loadBudgetCents({
+            supabase: params.supabase,
+            userId: params.userId,
+            householdId,
+            currency,
+            range,
+          });
+    const chartUrl =
+      params.chartRequested === true
+        ? args.chart_kind === "income_vs_expenses"
+          ? buildIncomeExpenseChart(totals, currency, range)
+          : buildFinancialInsightChart(totals.categories)
+        : undefined;
     const snapshot: FinancialInsightSnapshot = {
       ...totals,
       startDate: range.startDate,
@@ -593,6 +597,44 @@ async function loadBudgetCents(params: {
   return data.total_budget_cents ?? null;
 }
 
+function buildIncomeExpenseChart(
+  totals: Pick<FinancialInsightSnapshot, "totalIncome" | "totalExpense">,
+  currency: string,
+  range: FinancialInsightDateRange,
+): string {
+  const amounts = [totals.totalIncome / 100, totals.totalExpense / 100];
+  const chartConfig = {
+    type: "bar",
+    data: {
+      labels: ["Income", "Expenses"].map((label, index) => [
+        label,
+        formatAmount(amounts[index], currency),
+      ]),
+      datasets: [
+        {
+          label: currency,
+          data: amounts,
+          backgroundColor: ["#16856C", "#C25747"],
+        },
+      ],
+    },
+    options: {
+      plugins: {
+        legend: { display: false },
+        title: {
+          display: true,
+          text: [
+            "Posted income vs. expenses",
+            `${range.startDate} – ${range.endDate} · ${currency}`,
+          ],
+        },
+      },
+      scales: { y: { beginAtZero: true } },
+    },
+  };
+  return `https://quickchart.io/chart?version=4&c=${encodeURIComponent(JSON.stringify(chartConfig))}`;
+}
+
 function buildFinancialInsightChart(
   categories: { category: string; amount_cents: number }[],
 ): string | undefined {
@@ -627,11 +669,14 @@ function buildFinancialInsightSummary(
   includesFutureRecurring: boolean,
 ): string {
   const lines = [
-    `Snapshot ${snapshot.startDate} to ${snapshot.endDate}`,
+    `Posted totals: ${snapshot.startDate} to ${snapshot.endDate} (${snapshot.currency} only)`,
     `Income: ${formatAmount(snapshot.totalIncome / 100, snapshot.currency)}`,
     `Spending: ${formatAmount(snapshot.totalExpense / 100, snapshot.currency)}`,
     `Net: ${formatAmount(snapshot.net / 100, snapshot.currency)}`,
   ];
+  if (snapshot.totalIncome === 0) {
+    lines.push(`No posted ${snapshot.currency} income in this period.`);
+  }
   if (snapshot.categories.length) {
     lines.push("", "Top categories:");
     snapshot.categories.forEach((entry, index) => {

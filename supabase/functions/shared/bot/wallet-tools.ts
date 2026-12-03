@@ -5,7 +5,12 @@ import {
   normalizeAiToolMoneyCents,
   normalizeRequiredAiToolString,
 } from "./ai-tool-validation.ts";
-import { normalizeDateInput } from "./date-utils.ts";
+import {
+  type BotSpaceMeta,
+  hasUnknownReadSpace,
+  isExplicitPersonalScope,
+  resolveBotSpaceScope,
+} from "./household-utils.ts";
 import {
   resolveWalletIdInScope,
   resolveWalletTransferCurrency,
@@ -381,12 +386,37 @@ export async function createBotWalletTransferFromToolCall(params: {
   supabase: SupabaseWalletClient;
   internalFunctionKey: string;
   userId: string;
-  householdId: string | null;
+  spaceMap: Map<string, BotSpaceMeta>;
   args?: Record<string, unknown> | null;
   defaultDate: string;
   logPrefix?: string;
 }): Promise<BotWalletToolResult> {
   const args = params.args ?? {};
+  const { householdId } = resolveBotSpaceScope(args, params.spaceMap);
+  const personal = isExplicitPersonalScope(args);
+  if (
+    hasUnknownReadSpace(args, params.spaceMap) ||
+    (personal && householdId) ||
+    ((args.space_scope != null || args.scope != null) && !personal)
+  ) {
+    return { result: { error: "Choose one known Space for both wallets." } };
+  }
+  const rawDate = args.date ?? params.defaultDate;
+  const date = typeof rawDate === "string" ? rawDate.trim() : "";
+  // The tool supplies a machine date after interpreting the user's locale.
+  // Round-trip to reject overflow (e.g. February 30) and noncanonical dates.
+  const utcMidnight = `${date}T00:00:00.000Z`;
+  const parsedDate = new Date(utcMidnight);
+  if (
+    date.length !== 10 ||
+    !Number.isFinite(parsedDate.getTime()) ||
+    parsedDate.getUTCFullYear() < 100 ||
+    parsedDate.toISOString() !== utcMidnight
+  ) {
+    return {
+      result: { error: "Specify a valid calendar date for the transfer." },
+    };
+  }
   const amountResult = normalizeAiToolAmount(args.amount);
   if (!amountResult.ok) {
     return { result: { error: amountResult.error } };
@@ -395,7 +425,7 @@ export async function createBotWalletTransferFromToolCall(params: {
   const fromWallet = await resolveWalletIdInScope(
     params.supabase,
     params.userId,
-    params.householdId,
+    householdId,
     args.from_wallet_name,
     params.logPrefix,
   );
@@ -412,7 +442,7 @@ export async function createBotWalletTransferFromToolCall(params: {
   const toWallet = await resolveWalletIdInScope(
     params.supabase,
     params.userId,
-    params.householdId,
+    householdId,
     args.to_wallet_name,
     params.logPrefix,
   );
@@ -423,6 +453,11 @@ export async function createBotWalletTransferFromToolCall(params: {
           toWallet.error ||
           "Destination wallet was not found in the selected scope.",
       },
+    };
+  }
+  if (fromWallet.accountId === toWallet.accountId) {
+    return {
+      result: { error: "Choose two distinct wallets for the transfer." },
     };
   }
 
@@ -441,7 +476,7 @@ export async function createBotWalletTransferFromToolCall(params: {
     supabase: params.supabase,
     internalFunctionKey: params.internalFunctionKey,
     userId: params.userId,
-    householdId: params.householdId,
+    householdId,
     fromAccountId: fromWallet.accountId,
     toAccountId: toWallet.accountId,
     fromWalletName: args.from_wallet_name,
@@ -449,7 +484,7 @@ export async function createBotWalletTransferFromToolCall(params: {
     amount: args.amount,
     amountCents: Math.round(amountResult.amount * 100),
     currency: currencyResult.currency,
-    date: normalizeDateInput(args.date, params.defaultDate),
+    date,
     note: args.note,
   });
 }

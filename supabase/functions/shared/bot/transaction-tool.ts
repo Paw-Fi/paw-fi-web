@@ -260,6 +260,20 @@ export function normalizeTransactionToolArgs(
     } {
   const input = args && typeof args === "object" ? args : {};
 
+  if (
+    [input.from_wallet_name, input.to_wallet_name].some(
+      (value) => value != null,
+    )
+  ) {
+    return { ok: false, error: "Wallet moves require create_wallet_transfer." };
+  }
+  if (typeof input.type !== "string" || !input.type.trim()) {
+    return {
+      ok: false,
+      error:
+        "Specify expense or income. Ask if the direction is unclear. Use create_wallet_transfer for movements between the user's own wallets.",
+    };
+  }
   const typeResult = normalizeAiToolTransactionType(input.type);
   if (!typeResult.ok) return typeResult;
 

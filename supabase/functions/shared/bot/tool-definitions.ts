@@ -264,7 +264,7 @@ export function buildAddTransactionTool(
   return {
     name: "add_transaction",
     description:
-      "Add an expense or income transaction. Use this for both personal and shared spaces.",
+      "Record an external expense or income in a personal or shared space. A friend's repayment is income. For movements between the user's own wallets, use create_wallet_transfer instead.",
     parameters: {
       type: "OBJECT",
       properties: buildTransactionProperties(options),
@@ -278,9 +278,10 @@ export function buildAddTransactionsBatchTool(
 ): BotToolDeclaration {
   return {
     name: "add_transactions_batch",
-    description: (options.descriptionMode ?? "rich") === "rich"
-      ? "Add multiple transactions at once. Use this when the user uploads a receipt/statement with multiple transactions or explicitly lists several transactions to save. More efficient than calling add_transaction multiple times."
-      : "Add multiple transactions at once.",
+    description:
+      (options.descriptionMode ?? "rich") === "rich"
+        ? "Add multiple external expenses or income entries at once, from a receipt, statement, or explicit list. Route movements between the user's own wallets separately to create_wallet_transfer."
+        : "Add external expenses or income entries only; use create_wallet_transfer for internal wallet movements.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -427,7 +428,8 @@ export function buildCreateWalletTransferTool(
   const mode = options.descriptionMode ?? "rich";
   return {
     name: "create_wallet_transfer",
-    description: "Move money between two wallets in the same scope.",
+    description:
+      "Record a movement between two distinct wallets in the same Space. The principal updates wallet balances and is neither expense nor income. Do not use for payments to or from another person.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -441,6 +443,7 @@ export function buildCreateWalletTransferTool(
         note: stringSchema,
         space_id: stringSchema,
         space_name: stringSchema,
+        space_scope: { type: "STRING", enum: ["personal", "personal_account"] },
       },
       required: ["from_wallet_name", "to_wallet_name", "amount"],
     },
@@ -756,9 +759,10 @@ export function buildFinancialInsightTool(
   const mode = options.descriptionMode ?? "rich";
   return {
     name: "financial_insight",
-    description: mode === "rich"
-      ? "Authoritative aggregate for total spending, income, net cashflow, financial health, budget status, and category breakdowns. Includes recurring occurrences based on frequency. Always use this instead of list_expenses for totals or summaries."
-      : "Authoritative recurring-aware totals and financial summary. Use for spending, income, net, budget, or financial-health aggregates; never calculate totals from list_expenses.",
+    description:
+      mode === "rich"
+        ? "Authoritative posted income, expenses, net cashflow, budget status, and category breakdowns. Scheduled recurring occurrences are separate from totals. Use this instead of list_expenses for aggregate totals."
+        : "Authoritative posted income, expenses, and net. Scheduled occurrences are separate. Never calculate totals from list_expenses.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -818,6 +822,12 @@ export function buildFinancialInsightTool(
           type: "BOOLEAN",
           description:
             "True when the user asks for a chart, graph or other visual of this summary.",
+        },
+        chart_kind: {
+          type: "STRING",
+          enum: ["income_vs_expenses", "spending_categories"],
+          description:
+            "With include_chart, choose whether to compare posted income and expenses or show top spending categories.",
         },
       },
     },
