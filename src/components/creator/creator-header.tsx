@@ -4,6 +4,7 @@ import {
   BellRing,
   MousePointerClick,
   Ticket,
+  Users,
   UserSearch,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,11 @@ export function CreatorHeader() {
   const location = useLocation();
 
   const links = [
+    {
+      href: "/creator/app-usage" as const,
+      label: "App Usage",
+      icon: <Users className="h-4 w-4" />,
+    },
     {
       href: "/creator/tickets" as const,
       label: "Tickets",
