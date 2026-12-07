@@ -11,97 +11,102 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-  if (req.method !== "POST") {
-    return json(
-      { success: false, code: "METHOD_NOT_ALLOWED", error: "Use POST." },
-      405,
-    );
-  }
+Deno.serve(
+  withCors(async (req) => {
+    if (req.method === "OPTIONS") {
+      return new Response("ok", { headers: corsHeaders });
+    }
+    if (req.method !== "POST") {
+      return json(
+        { success: false, code: "METHOD_NOT_ALLOWED", error: "Use POST." },
+        405,
+      );
+    }
 
-  const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) {
-    return json(
-      {
-        success: false,
-        code: "SERVER_ERROR",
-        error: "Server configuration error",
-      },
-      500,
-    );
-  }
-
-  try {
-    const body = await req.json();
-    const recurringId =
-      typeof body.recurringId === "string" && uuid.test(body.recurringId)
-        ? body.recurringId
-        : null;
-    if (!recurringId) {
+    const url = Deno.env.get("SUPABASE_URL");
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!url || !key) {
       return json(
         {
           success: false,
-          code: "VALIDATION_ERROR",
-          error: "Invalid recurring template",
+          code: "SERVER_ERROR",
+          error: "Server configuration error",
         },
-        400,
+        500,
       );
     }
 
-    const supabase = createClient(url, key, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-    const auth = await authenticateUserOrInternalSecret(req, supabase);
-    const actorUserId = auth.isInternalService ? body.userId : auth.userId;
-    if (
-      !auth.success ||
-      typeof actorUserId !== "string" ||
-      !uuid.test(actorUserId)
-    ) {
+    try {
+      const body = await req.json();
+      const recurringId =
+        typeof body.recurringId === "string" && uuid.test(body.recurringId)
+          ? body.recurringId
+          : null;
+      if (!recurringId) {
+        return json(
+          {
+            success: false,
+            code: "VALIDATION_ERROR",
+            error: "Invalid recurring template",
+          },
+          400,
+        );
+      }
+
+      const supabase = createClient(url, key, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const auth = await authenticateUserOrInternalSecret(req, supabase);
+      const actorUserId = auth.isInternalService ? body.userId : auth.userId;
+      if (
+        !auth.success ||
+        typeof actorUserId !== "string" ||
+        !uuid.test(actorUserId)
+      ) {
+        return json(
+          {
+            success: false,
+            code: "UNAUTHORIZED",
+            error: auth.error ?? "Authentication required",
+          },
+          auth.statusCode ?? 401,
+        );
+      }
+
+      const { data, error } = await supabase.rpc("delete_recurring_series_v1", {
+        p_actor_user_id: actorUserId,
+        p_recurring_id: recurringId,
+      });
+      if (error) throw error;
+
+      const result = data as Record<string, unknown> | null;
+      if (result?.success !== true) {
+        // Older mutation queues already recognize a 403 as a terminal rejection.
+        const code =
+          result?.code === "NOT_FOUND" ? "NOT_FOUND" : "UNAUTHORIZED";
+        return json(
+          result ?? {
+            success: false,
+            code,
+            error: "Unable to delete recurring template",
+          },
+          code === "NOT_FOUND" ? 404 : 403,
+        );
+      }
+
+      return json(result);
+    } catch (error) {
       return json(
         {
           success: false,
-          code: "UNAUTHORIZED",
-          error: auth.error ?? "Authentication required",
+          code: "DELETE_RECURRING_FAILED",
+          error:
+            error instanceof Error
+              ? error.message
+              : "Unable to delete recurring template",
         },
-        auth.statusCode ?? 401,
+        500,
       );
     }
-
-    const { data, error } = await supabase.rpc("delete_recurring_series_v1", {
-      p_actor_user_id: actorUserId,
-      p_recurring_id: recurringId,
-    });
-    if (error) throw error;
-
-    const result = data as Record<string, unknown> | null;
-    if (result?.success !== true) {
-      const code = result?.code === "NOT_FOUND" ? "NOT_FOUND" : "UNAUTHORIZED";
-      return json(
-        result ?? {
-          success: false,
-          code,
-          error: "Unable to delete recurring template",
-        },
-        code === "NOT_FOUND" ? 404 : 403,
-      );
-    }
-
-    return json(result);
-  } catch (error) {
-    return json(
-      {
-        success: false,
-        code: "DELETE_RECURRING_FAILED",
-        error: error instanceof Error
-          ? error.message
-          : "Unable to delete recurring template",
-      },
-      500,
-    );
-  }
-}));
+  }),
+);

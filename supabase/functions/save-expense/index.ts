@@ -8,6 +8,7 @@ import { notifyHouseholdTransactionMembers } from "../shared/household-expense-n
 // Optionally creates household split if householdId provided
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import {
   merchantAutoResolutionPatch,
@@ -180,7 +181,26 @@ Deno.serve(
       }
 
       const normalizedAmount = Math.abs(body.amount);
-      if (normalizedAmount <= 0) {
+      const rule = body.recurrence_rule as Record<string, unknown> | undefined;
+      const isReminder = rule?.is_reminder === true;
+      if (
+        isReminder &&
+        (Deno.env.get("RECURRING_REMINDER_WRITES") !== "true" ||
+          body.isRecurring !== true ||
+          normalizedAmount !== 0 ||
+          body.customSplits != null)
+      ) {
+        return errorResponse("Invalid or unavailable recurring reminder", 400);
+      }
+      if (isReminder) {
+        rule!.projection_enabled = false;
+        body.category = "uncategorized";
+        Object.assign(body, { accountId: null, account_id: null });
+      }
+      const amountCents = isReminder
+        ? 0
+        : positiveTransactionCents(normalizedAmount);
+      if (amountCents === null) {
         return errorResponse("Valid amount is required", 400);
       }
 
@@ -229,6 +249,16 @@ Deno.serve(
       body.date = normalizedDate;
 
       if (body.recurrence_rule) {
+        if (
+          Object.hasOwn(body.recurrence_rule, "occurrence_count") &&
+          (body.isRecurring !== true ||
+            Deno.env.get("RECURRING_LIFECYCLE_WRITES") !== "true")
+        ) {
+          return errorResponse(
+            "Count-limited recurring creation is unavailable",
+            400,
+          );
+        }
         const normalizedAnchorDate = normalizeCalendarDateString(
           body.recurrence_rule.anchor_date,
         );
@@ -481,7 +511,7 @@ Deno.serve(
         normalizedIdempotencyKey,
         {
           kind: "expense",
-          amount_cents: Math.round(normalizedAmount * 100),
+          amount_cents: amountCents,
           currency,
           date: normalizedDate,
           household_id: requestedHouseholdId,
@@ -537,7 +567,6 @@ Deno.serve(
       });
 
       // Convert amount to cents
-      const amountCents = Math.round(normalizedAmount * 100);
       const bodyRecord = body as unknown as Record<string, unknown>;
       const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
         bodyRecord,
@@ -697,7 +726,7 @@ Deno.serve(
         group: SplitGroupRecord;
         lines: SplitLineRecord[];
       } | null = null;
-      if (resolvedSharedHouseholdId != null) {
+      if (resolvedSharedHouseholdId != null && !isReminder) {
         const { data: members, error: membersError } = await supabase
           .from("household_members")
           .select("user_id")
@@ -905,7 +934,7 @@ Deno.serve(
         }
       }
 
-      if (body.householdId && preparedHouseholdSplit == null) {
+      if (body.householdId && preparedHouseholdSplit == null && !isReminder) {
         console.log(
           "[save-expense] Creating household split for household:",
           body.householdId,

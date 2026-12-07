@@ -565,7 +565,15 @@ Deno.serve(
             "VALIDATION_ERROR",
           );
         }
-        if (updates.amount_cents <= 0) {
+        if (
+          updates.amount_cents <= 0 &&
+          !(
+            updates.amount_cents === 0 &&
+            updates.is_recurring === true &&
+            updates.recurrence_rule?.is_reminder === true &&
+            Deno.env.get("RECURRING_REMINDER_WRITES") === "true"
+          )
+        ) {
           return errorResponse(
             "amount_cents must be greater than 0",
             "VALIDATION_ERROR",
@@ -991,7 +999,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -1158,6 +1166,27 @@ Deno.serve(
             403,
           );
         }
+      }
+
+      const isReminderTemplate =
+        expense.is_recurring === true &&
+        expense.recurrence_rule?.is_reminder === true;
+      if (
+        expense.is_recurring === true &&
+        expense.user_id !== userId &&
+        expense.privacy_scope !== "full"
+      ) {
+        return errorResponse(
+          "You do not have permission to edit this recurring series",
+          "UNAUTHORIZED",
+          403,
+        );
+      }
+      if (isReminderTemplate && (hasSplitPayload || rawCustomSplits != null)) {
+        return errorResponse(
+          "A reminder cannot have a split",
+          "VALIDATION_ERROR",
+        );
       }
 
       // Mapping-only mode: record an explicit category-to-category preference.
@@ -1575,6 +1604,7 @@ Deno.serve(
       }
 
       if (
+        !isReminderTemplate &&
         requestedAccountIdRaw === undefined &&
         (updatesHasHouseholdId || typeof (updates as any).currency === "string")
       ) {
@@ -1626,6 +1656,7 @@ Deno.serve(
       }
 
       const shouldCreateSplitGroup =
+        !isReminderTemplate &&
         !!targetHouseholdId &&
         !targetIsPortfolioHousehold &&
         (!existingSplitGroupId || !sameHouseholdScope) &&
