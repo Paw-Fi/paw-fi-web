@@ -116,8 +116,7 @@ function testServiceAccount(): Promise<string> {
     return JSON.stringify({
       client_email: "test@moneko-test.iam.gserviceaccount.com",
       project_id: "moneko-test",
-      private_key:
-        `-----BEGIN PRIVATE KEY-----\n${base64}\n-----END PRIVATE KEY-----\n`,
+      private_key: `-----BEGIN PRIVATE KEY-----\n${base64}\n-----END PRIVATE KEY-----\n`,
     });
   })();
   return serviceAccount;
@@ -150,8 +149,9 @@ const CONTEXT_ROW = {
   preferred_timezone: "Europe/Madrid",
   subscription_plan: "plus",
   subscription_status: "active",
-  subscription_current_period_end: new Date(Date.now() + 86_400_000 * 30)
-    .toISOString(),
+  subscription_current_period_end: new Date(
+    Date.now() + 86_400_000 * 30,
+  ).toISOString(),
   households: [],
   spaces: [],
   chat_session_id: SESSION_ID,
@@ -199,18 +199,22 @@ export async function withBotBackend(
   for (const name of unset) Deno.env.delete(name);
 
   const restRows: Record<string, () => Json[]> = {
-    subscriptions: () => [{
-      plan: "plus",
-      status: "active",
-      current_period_end: CONTEXT_ROW.subscription_current_period_end,
-    }],
-    user_contacts: () => [{
-      id: CONTACT_ID,
-      preferred_currency: "EUR",
-      preferred_language: "es",
-      preferred_timezone: "Europe/Madrid",
-      preferred_space_id: null,
-    }],
+    subscriptions: () => [
+      {
+        plan: "plus",
+        status: "active",
+        current_period_end: CONTEXT_ROW.subscription_current_period_end,
+      },
+    ],
+    user_contacts: () => [
+      {
+        id: CONTACT_ID,
+        preferred_currency: "EUR",
+        preferred_language: "es",
+        preferred_timezone: "Europe/Madrid",
+        preferred_space_id: null,
+      },
+    ],
     chat_sessions: () =>
       scenario.denySession
         ? []
@@ -226,11 +230,12 @@ export async function withBotBackend(
     const url = new URL(request ? request.url : String(input));
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     const headers = new Headers(init?.headers ?? request?.headers);
-    const rawBody = init?.body != null
-      ? String(init.body)
-      : request
-      ? await request.text()
-      : "";
+    const rawBody =
+      init?.body != null
+        ? String(init.body)
+        : request
+          ? await request.text()
+          : "";
     const body: Json = (() => {
       try {
         return rawBody ? JSON.parse(rawBody) : {};
@@ -250,7 +255,7 @@ export async function withBotBackend(
     }
     if (url.hostname === "api.twilio.com") {
       if (method === "GET") {
-        return json({ date_created: "Wed, 25 Nov 2026 00:00:00 +0000" });
+        return json({ date_created: "Tue, 08 Dec 2026 00:00:00 +0000" });
       }
       outcome.whatsappMessages.push(
         new URLSearchParams(rawBody).get("Body") ?? "",
@@ -266,17 +271,16 @@ export async function withBotBackend(
         (body.systemInstruction as { parts?: Array<{ text?: string }> })
           ?.parts?.[0]?.text ?? "",
       );
-      const contents = (body.contents ?? []) as Array<
-        { parts?: Array<{ text?: string }> }
-      >;
+      const contents = (body.contents ?? []) as Array<{
+        parts?: Array<{ text?: string }>;
+      }>;
       const lastText = String(
         contents[contents.length - 1]?.parts?.[0]?.text ?? "",
       );
       if (system.includes("independent fact-checker")) {
         outcome.verifierPrompts.push(lastText);
-        const turn = verifierQueue.length > 1
-          ? verifierQueue.shift()!
-          : verifierQueue[0];
+        const turn =
+          verifierQueue.length > 1 ? verifierQueue.shift()! : verifierQueue[0];
         if (!turn || turn.status) {
           return json(
             { error: { message: "unavailable" } },
@@ -284,19 +288,23 @@ export async function withBotBackend(
           );
         }
         return json({
-          candidates: [{
-            content: {
-              role: "model",
-              parts: [{
-                text: JSON.stringify({
-                  asserts_completed_action: turn.action === true,
-                  asserts_stored_record_state: turn.record === true,
-                  consistent_with_evidence: turn.consistent !== false,
-                  exposes_internal_details: false,
-                }),
-              }],
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      asserts_completed_action: turn.action === true,
+                      asserts_stored_record_state: turn.record === true,
+                      consistent_with_evidence: turn.consistent !== false,
+                      exposes_internal_details: false,
+                    }),
+                  },
+                ],
+              },
             },
-          }],
+          ],
         });
       }
       if (system.includes("You are Moneko")) {
@@ -304,7 +312,7 @@ export async function withBotBackend(
         const tools = Array.isArray(body.tools) ? body.tools : [];
         outcome.advertisedTools.push(
           tools.flatMap((t) =>
-            (t.functionDeclarations || []).map((d: Json) => String(d.name))
+            (t.functionDeclarations || []).map((d: Json) => String(d.name)),
           ),
         );
         const turn = modelQueue.shift();
@@ -313,14 +321,16 @@ export async function withBotBackend(
           return json({ error: { message: "unavailable" } }, turn.status);
         }
         return json({
-          candidates: [{
-            content: {
-              role: "model",
-              parts: turn.calls?.length
-                ? turn.calls.map((call) => ({ functionCall: call }))
-                : [{ text: turn.text ?? "" }],
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: turn.calls?.length
+                  ? turn.calls.map((call) => ({ functionCall: call }))
+                  : [{ text: turn.text ?? "" }],
+              },
             },
-          }],
+          ],
         });
       }
       // Optional helpers (merchant enrichment) are not under test.
@@ -329,8 +339,10 @@ export async function withBotBackend(
     if (url.hostname === "supabase.test.invalid") {
       if (url.pathname === "/functions/v1/save-expense") {
         outcome.saveCalls.push(body);
-        const reply = scenario.saveExpense ??
-          { status: 200, body: { success: true, data: SAVED_ROW } };
+        const reply = scenario.saveExpense ?? {
+          status: 200,
+          body: { success: true, data: SAVED_ROW },
+        };
         return json(reply.body, reply.status);
       }
       if (url.pathname === "/auth/v1/user") {
@@ -364,15 +376,17 @@ export async function withBotBackend(
         if (body.p_read === "projections") {
           return json({
             count: 1,
-            items: [{
-              id: "upcoming",
-              recurring_id: "rent",
-              date: "2026-11-30",
-              type: "expense",
-              category: "housing",
-              amount_cents: 50000,
-              currency: "EUR",
-            }],
+            items: [
+              {
+                id: "upcoming",
+                recurring_id: "rent",
+                date: "2026-11-30",
+                type: "expense",
+                category: "housing",
+                amount_cents: 50000,
+                currency: "EUR",
+              },
+            ],
           });
         }
         if (body.p_read === "pockets") {
@@ -384,9 +398,8 @@ export async function withBotBackend(
         if (body.p_read === "transactions") {
           return json({
             items: (scenario.expenses ?? [])
-              .filter((row) => row.household_id === body.p_space).map(
-                (row) => ({ created_at: "2026-06-16T00:00:00Z", ...row }),
-              ),
+              .filter((row) => row.household_id === body.p_space)
+              .map((row) => ({ created_at: "2026-06-16T00:00:00Z", ...row })),
             has_more: false,
             next_cursor: null,
           });
@@ -412,8 +425,8 @@ export async function withBotBackend(
               return json({ code: "XX000", message: "lookup failed" }, 500);
             }
             const after = url.searchParams.get("household_id")?.slice(3);
-            const remaining = (scenario.spaces ?? []).filter((row) =>
-              !after || row.household_id > after
+            const remaining = (scenario.spaces ?? []).filter(
+              (row) => !after || row.household_id > after,
             );
             const page = remaining.slice(
               0,
@@ -440,14 +453,17 @@ export async function withBotBackend(
             : json({ code: "PGRST116", message: "0 rows" }, 406);
         }
         if (
-          method === "POST" && table === "chat_messages" && Array.isArray(body)
+          method === "POST" &&
+          table === "chat_messages" &&
+          Array.isArray(body)
         ) {
           outcome.assistantRows.push(
             ...body.filter((row) => row.role === "assistant"),
           );
         }
         if (
-          method === "POST" && table === "chat_messages" &&
+          method === "POST" &&
+          table === "chat_messages" &&
           body.role === "assistant"
         ) {
           outcome.assistantRows.push(body);
@@ -495,8 +511,8 @@ export function groundingOf(row: Json | undefined): Json {
 }
 
 export function operationsOf(row: Json | undefined): string[] {
-  return ((groundingOf(row).operations ?? []) as Json[]).map((item) =>
-    `${item.tool}:${item.outcome}`
+  return ((groundingOf(row).operations ?? []) as Json[]).map(
+    (item) => `${item.tool}:${item.outcome}`,
   );
 }
 
@@ -519,10 +535,12 @@ export function totalReadScenario(
     userText: "¿Cuánto gasté en noviembre en mi cuenta personal?",
     model: [
       {
-        calls: [{
-          name: web ? "read_finances" : "financial_insight",
-          args: web ? { ...args, view: "summary" } : args,
-        }],
+        calls: [
+          {
+            name: web ? "read_finances" : "financial_insight",
+            args: web ? { ...args, view: "summary" } : args,
+          },
+        ],
       },
       { text: postedTotalReply },
     ],

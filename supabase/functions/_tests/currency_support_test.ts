@@ -6,6 +6,18 @@ import { validateCurrency } from "../shared/currency-validator.ts";
 import { normalizeCurrencyCode } from "../shared/currency-normalize.ts";
 import { resolveCurrencyFromOCR } from "../shared/ocr-currency-resolver.ts";
 
+Deno.test("currency support: accepts Iraqi dinar code and symbol", () => {
+  assertEquals(validateCurrency("iqd"), "IQD");
+  assertEquals(normalizeCurrencyCode("د.ع"), "IQD");
+  assertEquals(
+    resolveCurrencyFromOCR({
+      detectedCurrencyCode: "IQD",
+      userPreferredCurrency: "USD",
+    }).finalCurrencyCode,
+    "IQD",
+  );
+});
+
 Deno.test("currency support: accepts MDL and MUR", () => {
   assertEquals(validateCurrency("mdl"), "MDL");
   assertEquals(validateCurrency("mur"), "MUR");
@@ -62,10 +74,13 @@ Deno.test("currency support: does not treat Armenian prose as AMD", () => {
 Deno.test("currency support: validates five new ISO currencies", () => {
   for (const code of ["BOB", "KZT", "MVR", "OMR", "UYU"]) {
     assertEquals(validateCurrency(code.toLowerCase()), code);
-    assertEquals(resolveCurrencyFromOCR({
-      rawOcrText: code,
-      userPreferredCurrency: "EUR",
-    }).finalCurrencyCode, code);
+    assertEquals(
+      resolveCurrencyFromOCR({
+        rawOcrText: code,
+        userPreferredCurrency: "EUR",
+      }).finalCurrencyCode,
+      code,
+    );
   }
 });
 
@@ -73,9 +88,9 @@ Deno.test("currency support: normalizes explicit currency symbols", () => {
   const symbols: Record<string, string> = {
     "Bs.": "BOB",
     "₸": "KZT",
-    "Rf": "MVR",
+    Rf: "MVR",
     "ر.ع.": "OMR",
-    "UYU$": "UYU",
+    UYU$: "UYU",
   };
   for (const [symbol, code] of Object.entries(symbols)) {
     assertEquals(normalizeCurrencyCode(symbol), code);

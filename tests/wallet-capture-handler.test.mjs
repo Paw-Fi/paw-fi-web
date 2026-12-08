@@ -8,6 +8,9 @@ import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
 import * as identity from "../supabase/functions/shared/notification-capture-identity.ts";
 import * as dates from "../supabase/functions/shared/date-normalization.ts";
 import * as currencies from "../supabase/functions/shared/currency-validator.ts";
+import * as categoryColors from "../supabase/functions/shared/category-colors.ts";
+import * as userCategories from "../supabase/functions/shared/user-categories.ts";
+import { isGenericAiCategory } from "../supabase/functions/shared/ai-category-policy.ts";
 
 const user = "11111111-1111-4111-8111-111111111111";
 const wallet = "22222222-2222-4222-8222-222222222222";
@@ -42,11 +45,31 @@ async function fixture(options = {}) {
     releases = [],
     reports = [];
   let categoryReads = 0,
-    enrichments = 0;
+    enrichments = 0,
+    categoryReviews = 0;
   const client = {
     from(table) {
       let operation, value;
+      const filters = new Map();
       const result = () => {
+        if (table === "user_transaction_categories") {
+          categoryReads++;
+          return { data: [], error: null };
+        }
+        if (table === "user_hidden_transaction_categories") {
+          return { data: options.hiddenCategories ?? [], error: null };
+        }
+        if (table === "user_category_remaps" || table === "user_category_preferences") {
+          const rows = table === "user_category_remaps"
+            ? options.remaps
+            : options.preferences;
+          return {
+            data: (rows ?? []).find((row) =>
+              [...filters].every(([key, value]) => row[key] === value)
+            ) ?? null,
+            error: null,
+          };
+        }
         if (table === "user_contacts")
           return {
             data: {
@@ -82,7 +105,8 @@ async function fixture(options = {}) {
         select() {
           return query;
         },
-        eq() {
+        eq(key, value) {
+          filters.set(key, value);
           return query;
         },
         is() {
@@ -147,9 +171,12 @@ async function fixture(options = {}) {
     ...identity,
     ...dates,
     ...currencies,
+    ...categoryColors,
+    ...userCategories,
+    isGenericAiCategory,
     corsHeaders: {},
     createClient: () => client,
-    createVertexGenerativeAI: () => null,
+    createVertexGenerativeAI: () => ({}),
     getVertexAiConfigFromEnv: () => ({}),
     authenticateUserOrInternalSecret: async () => ({
       success: true,
@@ -161,17 +188,13 @@ async function fixture(options = {}) {
     assertAccountInScope: async () => options.accountValid !== false,
     getAccountOrNull: async () => ({ currency: "MYR" }),
     reportEdgeFunctionError: async (report) => reports.push(report),
-    loadCategoryContext: async () => {
-      categoryReads++;
-      return {
-        allowedExpenseSet: new Set(["food", "other"]),
-        allowedIncomeSet: new Set(["salary", "other"]),
-      };
+    reportVertexAiFailure: async () => {},
+    classifyTransactionCategories: async (params) => {
+      categoryReviews++;
+      return options.reviewUnavailable
+        ? { categories: params.initialCategories ?? [null], reviewed: [false] }
+        : { categories: [options.reviewCategory ?? "food & drinks"], reviewed: [true] };
     },
-    matchConfirmedCategoryPreference: () => "food",
-    resolveCategoryHint: () => null,
-    resolveCategory: () => "food",
-    normalizeStoredUserCategory: (value) => value,
     ensureUserCategory: async () => {},
     learnUserCategoryPreference: async () => {},
     enrichSourceVerifiedMerchantItems: async () => {
@@ -250,6 +273,9 @@ async function fixture(options = {}) {
     get enrichments() {
       return enrichments;
     },
+    get categoryReviews() {
+      return categoryReviews;
+    },
     async send(captureSource, overrides = {}) {
       const body = {
         captureSource,
@@ -277,6 +303,146 @@ async function fixture(options = {}) {
     },
   };
 }
+
+const claimed = { status: "claimed", claimId: "capture-owner" };
+const remap = (from, to, fields = {}) => ({
+  user_id: user,
+  transaction_type: "expense",
+  from_category_name: from,
+  to_category_name: to,
+  use_count: 1,
+  last_used_at: null,
+  ...fields,
+});
+
+test("an unverified hint cannot trigger a Car Repairs rule before review", async () => {
+  const f = await fixture({
+    claim: claimed,
+    reviewCategory: "groceries",
+    remaps: [remap("transfers", "car repairs")],
+  });
+  const result = await f.send("android_notification_listener", {
+    transaction: {
+      merchantName: "佐藤商店",
+      note: "牛乳と卵",
+      amount: 12.99,
+      currency: "MYR",
+      categoryHint: "transfers",
+    },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(f.inserts[0].category, "groceries");
+  assert.equal(f.categoryReviews, 1);
+});
+
+test("an unavailable review preserves a usable hint without activating its rule", async () => {
+  const f = await fixture({
+    claim: claimed,
+    reviewUnavailable: true,
+    remaps: [remap("transfers", "car repairs")],
+  });
+  const result = await f.send("ios_notification_shortcut", {
+    transaction: {
+      merchantName: "佐藤商店",
+      amount: 12.99,
+      currency: "MYR",
+      categoryHint: "transfers",
+    },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(f.inserts[0].category, "transfers");
+});
+
+for (const source of ["ios_wallet_shortcut", "android_notification_listener"]) {
+  test(`${source} applies the original-category rule once, even with old exact memory`, async () => {
+    const f = await fixture({
+      claim: claimed,
+      reviewCategory: "car repairs",
+      remaps: [
+        remap("car repairs", "groceries", { user_id: "another-user" }),
+        remap("car repairs", "household supplies", { transaction_type: "income" }),
+        remap("car repairs", "food & drinks"),
+        remap("food & drinks", "groceries"),
+      ],
+      preferences: [{
+        user_id: user,
+        transaction_type: "expense",
+        match_key: "佐藤商店",
+        category_name: "car repairs",
+        is_user_confirmed: true,
+      }],
+    });
+    const result = await f.send(source, {
+      transaction: {
+        merchantName: "佐藤商店",
+        amount: 12.99,
+        currency: "MYR",
+        ...(source === "android_notification_listener" && {
+          categoryHint: "car repairs",
+          categoryHintVerified: true,
+        }),
+      },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(f.inserts[0].category, "food & drinks");
+    assert.equal(f.categoryReviews, source === "ios_wallet_shortcut" ? 1 : 0);
+  });
+}
+
+test("wallet capture finds a saved rule regardless of its rank", async () => {
+  const f = await fixture({
+    claim: claimed,
+    reviewCategory: "car repairs",
+    remaps: [
+      ...Array.from({ length: 205 }, (_, i) => remap(`unused ${i}`, "other")),
+      remap("car repairs", "groceries"),
+    ],
+  });
+  const result = await f.send("ios_wallet_shortcut");
+  assert.equal(result.status, 200);
+  assert.equal(f.inserts[0].category, "groceries");
+});
+
+test("legacy exact memory is still a fallback and does not trigger a category rule", async () => {
+  const f = await fixture({
+    claim: claimed,
+    reviewUnavailable: true,
+    remaps: [remap("groceries", "car repairs")],
+    preferences: [{
+      user_id: user,
+      transaction_type: "expense",
+      match_key: "佐藤商店",
+      category_name: "groceries",
+      is_user_confirmed: true,
+    }],
+  });
+  const result = await f.send("ios_wallet_shortcut");
+  assert.equal(result.status, 200);
+  assert.equal(f.inserts[0].category, "groceries");
+});
+
+test("only the target of an already verified remap must still be allowed", async () => {
+  for (const hidden of ["car repairs", "groceries"]) {
+    const f = await fixture({
+      claim: claimed,
+      reviewCategory: "food & drinks",
+      remaps: [remap("car repairs", "groceries")],
+      hiddenCategories: [{ category_name: hidden, transaction_type: "expense" }],
+    });
+    const result = await f.send("android_notification_listener", {
+      transaction: {
+        merchantName: "佐藤商店",
+        amount: 12.99,
+        currency: "MYR",
+        categoryHint: "car repairs",
+        categoryHintVerified: true,
+      },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(f.inserts[0].category, hidden === "car repairs" ? "groceries" : "car repairs");
+    assert.equal(f.categoryReviews, 0);
+  }
+});
 
 for (const source of [
   "ios_wallet_shortcut",

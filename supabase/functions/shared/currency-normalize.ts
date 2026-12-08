@@ -14,21 +14,22 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
     // Exact symbols for currencies supported by all clients.
     "BS.": "BOB",
     "₸": "KZT",
-    "RF": "MVR",
+    RF: "MVR",
     "ر.ع.": "OMR",
-    "UYU$": "UYU",
+    "د.ع": "IQD",
+    UYU$: "UYU",
 
     // Dollar variants
-    "$": "USD",
-    "US$": "USD",
-    "U$": "USD",
+    $: "USD",
+    US$: "USD",
+    U$: "USD",
 
     // Rand (South Africa)
-    "R": "ZAR",
-    "RJ": "ZAR", // observed misread
+    R: "ZAR",
+    RJ: "ZAR", // observed misread
 
     // Ringgit (Malaysia)
-    "RM": "MYR",
+    RM: "MYR",
 
     // Riyal (Saudi Arabia)
     "ر.س": "SAR",
@@ -38,19 +39,19 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
 
     // Armenian dram
     "֏": "AMD",
-    "ԴՐ": "AMD",
+    ԴՐ: "AMD",
     "ԴՐ.": "AMD",
-    "ԴՐԱՄ": "AMD",
+    ԴՐԱՄ: "AMD",
     "ARMENIAN DRAM": "AMD",
 
     // Dinar (Algeria)
     "د.ج": "DZD",
-    "DA": "DZD",
+    DA: "DZD",
 
     // Dirham (Morocco)
     "د.م.": "MAD",
-    "DH": "MAD",
-    "DHS": "MAD",
+    DH: "MAD",
+    DHS: "MAD",
 
     // Honduran lempira
     "HONDURAN LEMPIRA": "HNL",
@@ -64,32 +65,32 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
     "¥": "",
 
     // Ruble aliases
-    "RUR": "RUB",
-    "РУБ": "RUB",
+    RUR: "RUB",
+    РУБ: "RUB",
     "РУБ.": "RUB",
 
     // Dollar with country letters
-    "A$": "AUD",
-    "AU$": "AUD",
-    "C$": "CAD",
-    "CA$": "CAD",
-    "S$": "SGD",
-    "HK$": "HKD",
-    "MOP$": "MOP",
-    "MO$": "MOP",
-    "NZ$": "NZD",
-    "MX$": "MXN",
-    "R$": "BRL",
+    A$: "AUD",
+    AU$: "AUD",
+    C$: "CAD",
+    CA$: "CAD",
+    S$: "SGD",
+    HK$: "HKD",
+    MOP$: "MOP",
+    MO$: "MOP",
+    NZ$: "NZD",
+    MX$: "MXN",
+    R$: "BRL",
 
     // Macanese Pataca
-    "PATACA": "MOP",
-    "PATACAS": "MOP",
+    PATACA: "MOP",
+    PATACAS: "MOP",
 
     // Jamaica Dollar
-    "J$": "JMD",
+    J$: "JMD",
 
     // Malawi Kwacha
-    "MK": "MWK",
+    MK: "MWK",
 
     // Moldovan Leu
     "MOLDOVAN LEU": "MDL",
@@ -98,11 +99,11 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
     "£S": "SYP",
 
     // Zambian Kwacha
-    "ZK": "ZMW",
+    ZK: "ZMW",
 
     // Kenya Shilling
-    "KSH": "KES",
-    "KSHS": "KES",
+    KSH: "KES",
+    KSHS: "KES",
 
     // Mauritian Rupee
     "MAURITIAN RUPEE": "MUR",

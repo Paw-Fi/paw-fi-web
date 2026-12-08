@@ -52,6 +52,7 @@ function functionsFrom(file, names) {
     console: { info() {}, log() {}, warn() {}, error() {} },
     GEMINI_CATEGORIZATION_MODELS: GEMINI_MODEL_FALLBACKS,
     WALLET_CATEGORIZATION_TIMEOUT_MS: 6000,
+    WALLET_CATEGORIZATION_HEDGE_DELAY_MS: 1500,
     reportVertexAiFailure: async () => {},
   });
 }
@@ -67,17 +68,12 @@ function provider(outputs) {
           assert.ok(outputs.length, "unexpected model call");
           const value = outputs.shift();
           if (value instanceof Error) throw value;
-          const name =
-            request.toolConfig.functionCallingConfig.allowedFunctionNames[0];
           return {
             response: {
               functionCalls: () => [
                 {
-                  name,
-                  args: {
-                    [name === "verify_categories" ? "approvals" : "categories"]:
-                      value,
-                  },
+                  name: "categorize_transactions",
+                  args: { categories: value },
                 },
               ],
             },
@@ -119,52 +115,43 @@ const walletInput = {
   ...categories,
 };
 
-for (const [name, outputs, expected] of [
+for (const [name, outputs, expected, reviewed = true] of [
   [
-    "generic result is reconsidered when independent evidence rejects it",
-    [["other"], [false], ["groceries"], [true]],
+    "generic results get a semantic recovery attempt",
+    [["other"], ["groceries"]],
     "groceries",
   ],
   [
     "unknown category is retried",
-    [["invented"], ["groceries"], [true]],
+    [["invented"], ["groceries"]],
     "groceries",
   ],
   [
     "wrong transaction type is retried",
-    [["salary"], ["groceries"], [true]],
+    [["salary"], ["groceries"]],
     "groceries",
   ],
   [
     "wrong result count is retried",
-    [["groceries", "salary"], ["restaurants"], [true]],
+    [["groceries", "salary"], ["restaurants"]],
     "restaurants",
   ],
   [
-    "allowed but wrong category requires independent approval",
-    [["restaurants"], [false], ["groceries"], [true]],
-    "groceries",
-  ],
-  [
     "allowed custom category is never alias-mapped",
-    [["cat insurance"], [true]],
+    [["cat insurance"]],
     "cat insurance",
   ],
-  ["non-Latin custom category survives", [["保育料"], [true]], "保育料"],
+  ["non-Latin custom category survives", [["保育料"]], "保育料"],
   [
     "verified insufficient evidence stays generic",
-    [["other"], [true]],
+    GEMINI_MODEL_FALLBACKS.map(() => ["other"]),
     "other",
-  ],
-  [
-    "invalid verifier output cannot approve a category",
-    [["groceries"], ["true"], ["groceries"], [true]],
-    "groceries",
   ],
   [
     "exhausted failures keep the capture fallback",
     GEMINI_MODEL_FALLBACKS.map(() => new Error("timeout")),
     "other",
+    false,
   ],
 ]) {
   test(`wallet categorization: ${name}`, async () => {
@@ -174,13 +161,16 @@ for (const [name, outputs, expected] of [
     );
     const expectedCalls = outputs.length;
     const genAI = provider([...outputs]);
-    assert.equal(await categorizeWithAI({ ...walletInput, genAI }), expected);
+    const result = await categorizeWithAI({ ...walletInput, genAI });
+    assert.equal(result.category, expected);
+    assert.equal(result.reviewed, reviewed);
     assert.equal(genAI.requests.length, expectedCalls);
     for (const entry of genAI.requests) {
       assert.ok(entry.options.signal instanceof AbortSignal);
-      const evidence = JSON.parse(entry.request.contents[0].parts[0].text)
-        .transactions[0];
-      assert.equal(evidence.sourceText, item.sourceText);
+      const { sourceTexts, transactions: [evidence] } = JSON.parse(
+        entry.request.contents[0].parts[0].text,
+      );
+      assert.equal(sourceTexts[evidence.sourceTextIndex], item.sourceText);
       assert.equal(evidence.amount, item.amount);
       assert.equal(evidence.currency, item.currency);
     }
@@ -193,16 +183,15 @@ test("notification hints are verified by a different model before reuse", async 
     ["categorizeWithAI"],
   );
   for (const owner of GEMINI_MODEL_FALLBACKS) {
-    const genAI = provider([[true]]);
-    assert.equal(
-      await categorizeWithAI({
+    const genAI = provider([["groceries"]]);
+    const result = await categorizeWithAI({
         ...walletInput,
         genAI,
         initialCategory: "groceries",
         initialCategoryModel: owner,
-      }),
-      "groceries",
-    );
+    });
+    assert.equal(result.category, "groceries");
+    assert.equal(result.reviewed, true);
     assert.equal(genAI.requests.length, 1);
     assert.notEqual(genAI.requests[0].config.model, owner);
   }
@@ -213,25 +202,17 @@ test("unproven hints and wrong hints cannot bypass classification", async () => 
     "save-wallet-transaction/index.ts",
     ["categorizeWithAI"],
   );
-  const unproven = provider([["groceries"], [true]]);
-  assert.equal(
-    await categorizeWithAI({
+  for (const initialCategoryModel of [undefined, GEMINI_MODEL_FALLBACKS[0]]) {
+    const genAI = provider([["groceries"]]);
+    const result = await categorizeWithAI({
       ...walletInput,
-      genAI: unproven,
+      genAI,
       initialCategory: "restaurants",
-    }),
-    "groceries",
-  );
-  const rejected = provider([[false], ["groceries"], [true]]);
-  assert.equal(
-    await categorizeWithAI({
-      ...walletInput,
-      genAI: rejected,
-      initialCategory: "restaurants",
-      initialCategoryModel: GEMINI_MODEL_FALLBACKS[0],
-    }),
-    "groceries",
-  );
+      initialCategoryModel,
+    });
+    assert.equal(result.category, "groceries");
+    assert.equal(result.reviewed, true);
+  }
 });
 
 test("automatic history is never a confirmed choice, including generic guesses", () => {
@@ -339,14 +320,12 @@ test("analysis retries invalid output and verifies exact custom categories", asy
   }
 });
 
-test("malformed output fails explicitly without English keyword fallback", async () => {
+test("malformed output stays unresolved without English keyword fallback", async () => {
   const { resolveCandidateCategories } = functionsFrom(
     "shared/analyze-core.ts",
     ["resolveCandidateCategories"],
   );
-  await assert.rejects(
-    () =>
-      resolveCandidateCategories(
+  const result = await resolveCandidateCategories(
         provider([[], [], []]),
         [
           {
@@ -358,17 +337,14 @@ test("malformed output fails explicitly without English keyword fallback", async
         categories.expenseCategories,
         categories.incomeCategories,
         "ar",
-      ),
-    /Invalid category response/,
   );
+  assert.deepEqual(Array.from(result), [null]);
 });
 
 test("overlapping mixed-type batches retain approved rows and retry only rejected rows", async () => {
   const genAI = provider([
-    ["groceries", "salary"],
-    [true, false],
+    ["groceries", "restaurants"],
     ["salary"],
-    [true],
   ]);
   const result = await classifyTransactionCategories({
     genAI,
@@ -378,7 +354,7 @@ test("overlapping mixed-type batches retain approved rows and retry only rejecte
   });
   assert.deepEqual(result.categories, ["groceries", "salary"]);
   const retried = JSON.parse(
-    genAI.requests[2].request.contents[0].parts[0].text,
+    genAI.requests[1].request.contents[0].parts[0].text,
   );
   assert.equal(retried.transactions.length, 1);
   assert.equal(retried.transactions[0].type, "income");
@@ -388,26 +364,12 @@ test("overlapping mixed-type batches retain approved rows and retry only rejecte
   );
 });
 
-test("verification timeout aborts work and cannot release an unverified category", async () => {
+test("review timeout aborts work and keeps the initial category marked unreviewed", async () => {
   let aborted = 0;
   const genAI = {
     getGenerativeModel: () => ({
-      generateContent: (request, { signal }) => {
-        if (
-          request.toolConfig.functionCallingConfig.allowedFunctionNames[0] ===
-          "categorize_transactions"
-        )
-          return Promise.resolve({
-            response: {
-              functionCalls: () => [
-                {
-                  name: "categorize_transactions",
-                  args: { categories: ["groceries"] },
-                },
-              ],
-            },
-          });
-        return new Promise((_, reject) =>
+      generateContent: (_request, { signal }) =>
+        new Promise((_, reject) =>
           signal.addEventListener(
             "abort",
             () => {
@@ -416,17 +378,19 @@ test("verification timeout aborts work and cannot release an unverified category
             },
             { once: true },
           ),
-        );
-      },
+        ),
     }),
   };
   const result = await classifyTransactionCategories({
     genAI,
     items: [item],
+    initialCategories: ["groceries"],
+    reviewInitialCategories: true,
     ...categories,
     budgetMs: 40,
   });
-  assert.equal(result.categories[0], null);
+  assert.equal(result.categories[0], "groceries");
+  assert.equal(result.reviewed[0], false);
   assert.ok(aborted > 0);
   assert.ok(result.attempts.every((attempt) => attempt.budgetMs <= 40));
 });
