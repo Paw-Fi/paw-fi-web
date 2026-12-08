@@ -32,6 +32,14 @@ create function public.list_recurring_series_lifecycle_context_v1(p_actor uuid, 
 returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_object_agg(e.id, jsonb_build_object(
     'has_history', public.recurring_series_has_history_v1(e.id),
+    'is_active', (not (e.recurrence_rule ? 'stopped_at')) and coalesce(
+      nullif(e.recurrence_rule ->> 'end_date', '')::date >= wall.local_now::date, true),
+    'scheduled_elapsed', case when e.recurrence_rule ? 'occurrence_count' then coalesce(
+      public.recurring_calendar_ordinal_v1((e.recurrence_rule ->> 'anchor_date')::date,
+        e.recurrence_rule ->> 'frequency', coalesce((e.recurrence_rule ->> 'interval')::integer, 1),
+        least(nullif(e.recurrence_rule ->> 'end_date', '')::date,
+          wall.local_now::date - case when wall.local_now::time <
+            coalesce(nullif(e.recurrence_rule ->> 'due_time', '')::time, time '00:00') then 1 else 0 end)), 0) end,
     'effective_terms', case when e.recurrence_rule -> 'has_dated_terms' = 'true'::jsonb then (
       select coalesce(jsonb_agg(b.old_terms || jsonb_build_object('through_date', b.through_date)
         order by b.through_date), '[]'::jsonb)
@@ -39,6 +47,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     ) end
   )), '{}'::jsonb)
     from public.expenses e
+    cross join lateral (select public.recurring_recipient_wall_now_v1(e.user_id, statement_timestamp()) as local_now) wall
     where (auth.uid() = p_actor or auth.jwt() ->> 'role' = 'service_role') and p_actor is not null
       and cardinality(p_series_ids) <= 100 and e.id = any(p_series_ids)
       and e.deleted_at is null and e.is_recurring is true
@@ -274,6 +283,10 @@ $guard$);
   if position(v_actual_copy in v_definition) = 0 then raise exception 'Unexpected financial template copy'; end if;
   v_definition := replace(v_definition, v_actual_copy,
     '(to_jsonb(public.recurring_template_for_slot_v1(v_template,p_scheduled_occurrence_date)) - ''id''');
+  v_definition := replace(v_definition, '''merchant'', nullif(btrim(p_merchant), ''''), ''raw_text''',
+    '''merchant'', case when v_template.recurrence_rule -> ''has_dated_terms'' = ''true''::jsonb then '
+    || '(public.recurring_template_for_slot_v1(v_template,p_scheduled_occurrence_date)).merchant '
+    || 'else nullif(btrim(p_merchant), '''') end, ''raw_text''');
   v_definition := replace(v_definition, 'upper(v_template.currency)',
     'upper((public.recurring_template_for_slot_v1(v_template,p_scheduled_occurrence_date)).currency)');
   execute replace(v_definition, 'if v_template.recurrence_rule -> ''is_reminder'' = ''true''::jsonb then',
@@ -330,8 +343,9 @@ begin
       or (v_series.user_id is distinct from p_actor_user_id and v_series.privacy_scope::text is distinct from 'full')))
   then raise exception 'OCCURRENCE_UNAUTHORIZED'; end if;
   v_terms := public.recurring_template_for_slot_v1(v_series,p_scheduled_occurrence_date);
-  if p_expected_terms is distinct from jsonb_build_object('amount_cents', v_terms.amount_cents,
-      'currency', upper(v_terms.currency), 'account_id', v_terms.account_id, 'category', v_terms.category)
+  -- The category comes from v_terms in the insert; clients cannot override it.
+  if (p_expected_terms - 'category') is distinct from jsonb_build_object('amount_cents', v_terms.amount_cents,
+      'currency', upper(v_terms.currency), 'account_id', v_terms.account_id)
     and not exists (select 1 from public.recurring_occurrences o where o.recurring_id = p_recurring_id
       and o.scheduled_occurrence_date = p_scheduled_occurrence_date and o.status = 'confirmed')
   then raise exception 'OCCURRENCE_HISTORICAL_TERMS_REQUIRED'; end if;
@@ -356,16 +370,21 @@ declare
   v_candidate date;
   v_pending date[] := '{}';
   v_exclusions jsonb;
+  v_oldest_stored date;
 begin
   v_template := public.recurring_read_template_v1(p_actor_user_id, p_recurring_id);
   v_latest := public.recurring_latest_actionable_occurrence_v1(p_actor_user_id, v_template.id, v_template.recurrence_rule);
   v_exclusions := coalesce(v_template.recurrence_rule -> 'excluded_dates', '[]'::jsonb);
+  select o.scheduled_occurrence_date into v_oldest_stored from public.recurring_occurrences o
+  where o.recurring_id = p_recurring_id and (p_before_scheduled_date is null or o.scheduled_occurrence_date < p_before_scheduled_date)
+  order by o.scheduled_occurrence_date desc offset v_limit limit 1;
   if v_latest is not null then
     v_candidate := public.recurring_previous_occurrence_on_or_before_v1(v_template.recurrence_rule,
       least(v_latest, p_before_scheduled_date - 1));
   end if;
   -- Seek directly to the cursor; inspect older slots only until this page is full.
-  while v_candidate is not null and cardinality(v_pending) <= v_limit loop
+  while v_candidate is not null and cardinality(v_pending) <= v_limit
+    and (v_oldest_stored is null or v_candidate > v_oldest_stored) loop
     if not (v_exclusions ? v_candidate::text) and not exists (
       select 1 from public.recurring_occurrences o
       where o.recurring_id = p_recurring_id and o.scheduled_occurrence_date = v_candidate
@@ -395,12 +414,21 @@ begin
       select v.day, v.row_data, public.recurring_template_for_slot_v1(v_template, v.day) as terms from visible v
     ) select jsonb_build_object(
       'items', coalesce((select jsonb_agg(r.row_data || jsonb_build_object(
-        'is_reminder', coalesce((r.terms).recurrence_rule -> 'is_reminder' = 'true'::jsonb, false)
-          or r.row_data ->> 'status' = 'completed_no_transaction',
+        'is_reminder', case r.row_data ->> 'status'
+          when 'confirmed' then false
+          when 'completed_no_transaction' then true
+          else coalesce((r.terms).recurrence_rule -> 'is_reminder' = 'true'::jsonb, false) end,
         'effective_account_id', (r.terms).account_id,
         'effective_category', (r.terms).category,
+        'effective_merchant', (r.terms).merchant,
         'effective_notes', to_jsonb(r.terms) -> 'raw_text',
         'effective_due_time', (r.terms).recurrence_rule ->> 'due_time',
+        'can_complete_reminder', coalesce(r.row_data ->> 'status' = 'pending'
+          and (r.terms).recurrence_rule -> 'is_reminder' = 'true'::jsonb
+          and public.recurring_occurrence_is_scheduled_v1(v_template.recurrence_rule, r.day)
+          and not (v_exclusions ? r.day::text)
+          and r.day + coalesce(nullif((r.terms).recurrence_rule ->> 'due_time','')::time, time '00:00')
+            <= public.recurring_recipient_wall_now_v1(v_template.user_id, statement_timestamp()), false),
         'amount_cents', case when r.row_data ->> 'status' = 'pending' then to_jsonb(nullif((r.terms).amount_cents,0))
           else r.row_data -> 'amount_cents' end,
         'currency', case when r.row_data ->> 'status' = 'pending' then to_jsonb(upper((r.terms).currency))

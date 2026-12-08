@@ -15,6 +15,50 @@ export function recurringLifecycleRequest(input: unknown, actor: string) {
       args: { p_actor_user_id: actor, p_recurring_id: series },
     };
   }
+  if (body.operation === "stopAndReplace") {
+    const {
+      startDate,
+      frequency,
+      interval,
+      expectedUpdatedAt,
+      idempotencyKey,
+    } = body;
+    if (
+      typeof startDate !== "string" ||
+      normalizeCalendarDateString(startDate) !== startDate ||
+      typeof frequency !== "string" ||
+      ![
+        "daily",
+        "weekly",
+        "biweekly",
+        "semi_monthly",
+        "monthly",
+        "yearly",
+      ].includes(frequency) ||
+      typeof interval !== "number" ||
+      !Number.isInteger(interval) ||
+      interval < 1 ||
+      interval > 2147483647 ||
+      typeof expectedUpdatedAt !== "string" ||
+      !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
+      typeof idempotencyKey !== "string" ||
+      !idempotencyKey.trim() ||
+      idempotencyKey.length > 128
+    )
+      return null;
+    return {
+      name: "replace_recurring_schedule_v1",
+      args: {
+        p_actor: actor,
+        p_series: series,
+        p_start: startDate,
+        p_frequency: frequency,
+        p_interval: interval,
+        p_expected_updated_at: expectedUpdatedAt,
+        p_request_id: idempotencyKey,
+      },
+    };
+  }
   if (body.operation === "convertReminder") {
     const { isReminder, amountCents, expectedUpdatedAt, idempotencyKey } = body;
     const category =

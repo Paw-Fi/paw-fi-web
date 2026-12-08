@@ -10,6 +10,7 @@ interface RequestBody {
   userId?: string;
   householdId?: string;
   currencies?: string[];
+  includeHistoricalCurrencies?: boolean;
   recurringId?: string;
   occurrenceId?: string;
   afterNextOccurrenceDate?: string;
@@ -148,7 +149,8 @@ Deno.serve(
           rpcArguments = {
             p_actor_user_id: actorUserId,
             p_household_id: householdId,
-            p_currencies: currencies,
+            p_currencies:
+              body.includeHistoricalCurrencies === true ? null : currencies,
             p_after_next_occurrence_date: afterDate,
             p_after_id: afterId,
             p_limit: limit,
@@ -203,6 +205,8 @@ Deno.serve(
             return {
               ...row,
               has_history: context.has_history,
+              is_active: context.is_active,
+              scheduled_elapsed: context.scheduled_elapsed,
               recurrence_rule: Array.isArray(context.effective_terms)
                 ? {
                     ...row.recurrence_rule,
@@ -216,7 +220,27 @@ Deno.serve(
             data:
               operation === "getSeries"
                 ? enriched[0]
-                : { ...data, items: enriched },
+                : {
+                    ...data,
+                    items:
+                      body.includeHistoricalCurrencies === true && currencies
+                        ? enriched.filter(
+                            (row: any) =>
+                              currencies.includes(
+                                String(row.currency).toUpperCase(),
+                              ) ||
+                              (Array.isArray(
+                                row.recurrence_rule?.effective_terms,
+                              ) &&
+                                row.recurrence_rule.effective_terms.some(
+                                  (term: any) =>
+                                    currencies.includes(
+                                      String(term.currency).toUpperCase(),
+                                    ),
+                                )),
+                          )
+                        : enriched,
+                  },
           });
         }
       }

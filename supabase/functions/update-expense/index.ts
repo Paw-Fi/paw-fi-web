@@ -2482,6 +2482,33 @@ Deno.serve(
           .single();
 
         if (updateError) {
+          if (
+            updateError.code === "P0001" &&
+            [
+              "OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED",
+              "OCCURRENCE_COUNT_RULE_CHANGE",
+              "RECURRING_STOPPED_RULE_CHANGE",
+            ].includes(updateError.message)
+          ) {
+            return errorResponse(
+              "This change would alter the existing schedule history or its termination limit.",
+              "VALIDATION_ERROR",
+              400,
+            );
+          }
+          if (
+            updateError.code === "P0001" &&
+            [
+              "OCCURRENCE_REMINDER_CONVERSION_UNAVAILABLE",
+              "OCCURRENCE_INVALID_REMINDER",
+            ].includes(updateError.message)
+          ) {
+            return errorResponse(
+              "Use the recurring reminder controls to make this change.",
+              "VALIDATION_ERROR",
+              400,
+            );
+          }
           console.error("[update-expense] Update error:", updateError);
           if (updateError.code === "22P02") {
             return errorResponse(
