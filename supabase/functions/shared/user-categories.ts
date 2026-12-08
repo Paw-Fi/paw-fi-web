@@ -338,6 +338,51 @@ export async function fetchUserCategoryRemaps(params: {
     );
 }
 
+export async function fetchCategoryRemapTarget(params: {
+  supabase: SupabaseClient;
+  userId: string;
+  transactionType: CategoryTransactionType;
+  category: string;
+  allowed: Set<string>;
+}): Promise<string | null> {
+  const { data, error } = await params.supabase
+    .from("user_category_remaps")
+    .select("to_category_name")
+    .eq("user_id", params.userId)
+    .eq("transaction_type", params.transactionType)
+    .eq("from_category_name", params.category)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.to_category_name) return null;
+  const target = normalizeStoredUserCategory(data.to_category_name);
+  return target !== params.category && params.allowed.has(target)
+    ? target
+    : null;
+}
+
+export async function fetchConfirmedCategoryForDescription(params: {
+  supabase: SupabaseClient;
+  userId: string;
+  transactionType: CategoryTransactionType;
+  description: string;
+  allowed: Set<string>;
+}): Promise<string | null> {
+  const key = normalizePreferenceMatchKey(params.description);
+  if (!key) return null;
+  const { data, error } = await params.supabase
+    .from("user_category_preferences")
+    .select("category_name")
+    .eq("user_id", params.userId)
+    .eq("transaction_type", params.transactionType)
+    .eq("match_key", key)
+    .eq("is_user_confirmed", true)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.category_name) return null;
+  const category = normalizeStoredUserCategory(data.category_name);
+  return params.allowed.has(category) ? category : null;
+}
+
 export async function ensureUserCategory(params: {
   supabase: SupabaseClient;
   userId: string;

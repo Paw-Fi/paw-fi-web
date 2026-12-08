@@ -18,7 +18,7 @@ import {
  *   6. Resolve merchant identity using the SAME pipeline as analyze-expense
  *   7. Save expense row
  *   8. Handle household splits when applicable
- *   9. Learn category preference for future captures
+ *   9. Apply saved category preferences to future captures
  *  10. Return saved row or duplicate result
  */
 
@@ -33,15 +33,13 @@ import { normalizeNotificationCounterparty } from "../shared/notification-captur
 import { formatMoney } from "../shared/currency-symbols.ts";
 import {
   ensureUserCategory,
-  learnUserCategoryPreference,
-  matchConfirmedCategoryPreference,
+  fetchCategoryRemapTarget,
+  fetchConfirmedCategoryForDescription,
+  fetchUserCustomCategories,
+  fetchUserHiddenCategories,
+  mergeAllowedCategories,
   normalizeStoredUserCategory,
 } from "../shared/user-categories.ts";
-import {
-  loadCategoryContext,
-  resolveCategory,
-  resolveCategoryHint,
-} from "../shared/category-resolution.ts";
 import { isGenericAiCategory } from "../shared/ai-category-policy.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { assertAccountInScope, getAccountOrNull } from "../shared/accounts.ts";
@@ -1617,7 +1615,8 @@ function requireWalletCaptureClaimId(claimId: string | null): string {
  * Use Gemini AI to categorize a single wallet transaction.
  * Uses the same classifier as text and document analysis.
  *
- * @returns The AI-suggested category (normalized for storage), or "other" on failure.
+ * Retain a usable hint on failure, but distinguish that fallback from a
+ * reviewed category which can activate a category-wide rule.
  */
 async function categorizeWithAI(params: {
   genAI?: GenerativeAIClient | null;
@@ -1634,7 +1633,7 @@ async function categorizeWithAI(params: {
   initialCategory?: string | null;
   initialCategoryModel?: string | null;
   sourceText?: string;
-}): Promise<string> {
+}): Promise<{ category: string; reviewed: boolean }> {
   const startedAt = Date.now();
   const attempts: Array<{
     model: string;
@@ -1666,10 +1665,10 @@ async function categorizeWithAI(params: {
         !isGenericAiCategory(params.initialCategory)
       ) {
         logOutcome("category_review_unavailable_preserved");
-        return params.initialCategory;
+        return { category: params.initialCategory, reviewed: false };
       }
       logOutcome("category_degraded_unconfigured");
-      return "other";
+      return { category: "other", reviewed: false };
     }
 
     const result = await classifyTransactionCategories({
@@ -1705,7 +1704,7 @@ async function categorizeWithAI(params: {
           ? "category_unresolved"
           : "categorized",
     );
-    return category;
+    return { category, reviewed: result.reviewed[0] === true };
   } catch (error) {
     console.error("[save-wallet-transaction] AI categorization failed:", error);
 
@@ -1745,7 +1744,7 @@ async function categorizeWithAI(params: {
     if (runtime?.waitUntil) runtime.waitUntil(reporting);
     else await reporting;
 
-    return "other";
+    return { category: "other", reviewed: false };
   }
 }
 
@@ -2529,92 +2528,107 @@ Deno.serve(async (req: Request) => {
     let resolvedCategory = "other";
     let categoryResolutionOrigin = "context_unavailable";
     try {
-      const ctx = await loadCategoryContext({ supabase, userId });
+      const [customCategories, hiddenCategories] = await Promise.all([
+        fetchUserCustomCategories({ supabase, userId }),
+        fetchUserHiddenCategories({ supabase, userId }),
+      ]);
+      const { allowedExpenseSet, allowedIncomeSet } = mergeAllowedCategories({
+        customCategories,
+        hiddenCategories,
+      });
 
       // Convert allowed category sets to sorted arrays for the AI prompt
-      const expenseCategoryList = Array.from(ctx.allowedExpenseSet).sort();
-      const incomeCategoryList = Array.from(ctx.allowedIncomeSet).sort();
+      const expenseCategoryList = Array.from(allowedExpenseSet).sort();
+      const incomeCategoryList = Array.from(allowedIncomeSet).sort();
 
-      // Generic/invalid hints must not bypass semantic classification. Exact
-      // confirmed corrections and explicit remaps retain their authority.
-      const confirmedCategory = matchConfirmedCategoryPreference({
-        description,
-        transactionType,
-        preferences: ctx.confirmedPreferences ?? [],
-        allowed:
-          transactionType === "income"
-            ? ctx.allowedIncomeSet
-            : ctx.allowedExpenseSet,
-      });
-      const categoryHint = resolveCategoryHint({
-        hint: tx.categoryHint,
-        transactionType,
-        ctx,
-      });
-      const explicitRemapHint = resolveCategoryHint({
-        hint: tx.categoryHint,
-        transactionType,
-        ctx,
-        explicitRemapOnly: true,
-      });
       const allowedCategories =
-        transactionType === "income"
-          ? ctx.allowedIncomeSet
-          : ctx.allowedExpenseSet;
-      const upstreamCategoryStatus =
-        typeof tx.categoryHint !== "string" || !tx.categoryHint.trim()
-          ? "missing"
-          : !allowedCategories.has(normalizeStoredUserCategory(tx.categoryHint))
-            ? "invalid"
-            : isGenericAiCategory(normalizeStoredUserCategory(tx.categoryHint))
-              ? "generic"
-              : "specific";
-      categoryResolutionOrigin =
-        confirmedCategory !== null
-          ? "confirmed_preference"
-          : explicitRemapHint !== null
-            ? "explicit_remap"
-            : categoryHint !== null && tx.categoryHintVerified === true
-              ? "upstream_specific"
-              : "semantic_recovery";
-      const aiCategory =
-        confirmedCategory ??
-        explicitRemapHint ??
-        (tx.categoryHintVerified === true ? categoryHint : null) ??
-        (await categorizeWithAI({
-          captureId: idempotencyClaimId,
-          genAI,
-          merchantName: merchantDisplay,
-          transactionType,
-          amount: tx.amount,
-          currency,
-          date: normalizedDate,
-          note: tx.note,
-          initialCategory: categoryHint,
-          initialCategoryModel: tx.categoryHintModel,
-          sourceText:
-            typeof tx.merchantSourceText === "string"
-              ? tx.merchantSourceText
-              : undefined,
-          expenseCategories: expenseCategoryList,
-          incomeCategories: incomeCategoryList,
-          redactFailureContext: isNotificationCapture,
-        }));
-
-      console.log(
-        "[save-wallet-transaction] AI categorization result:",
-        isNotificationCapture
-          ? { captureSource, aiCategory }
-          : { merchant: merchantDisplay, aiCategory },
-      );
-
-      // Step 3: Confirmed correction → one remap/preference merge → allowed set.
-      resolvedCategory = resolveCategory({
-        initialGuess: aiCategory,
-        description,
+        transactionType === "income" ? allowedIncomeSet : allowedExpenseSet;
+      const hint =
+        typeof tx.categoryHint === "string" && tx.categoryHint.trim()
+          ? normalizeStoredUserCategory(tx.categoryHint)
+          : null;
+      const categoryHint =
+        hint && allowedCategories.has(hint) && !isGenericAiCategory(hint)
+          ? hint
+          : null;
+      const upstreamCategoryStatus = !hint
+        ? "missing"
+        : !allowedCategories.has(hint)
+          ? "invalid"
+          : categoryHint
+            ? "specific"
+            : "generic";
+      const lookup = {
+        supabase,
+        userId,
         transactionType,
-        ctx,
-      });
+        allowed: allowedCategories,
+      } as const;
+      const verifiedHint = tx.categoryHintVerified === true ? hint : null;
+      // The verified source may have since been hidden; only the target has to
+      // be in the current catalog for an existing rule to apply.
+      const upstreamRemap = verifiedHint
+        ? await fetchCategoryRemapTarget({ ...lookup, category: verifiedHint })
+        : null;
+      const useVerifiedHint =
+        verifiedHint !== null &&
+        (upstreamRemap !== null || verifiedHint === categoryHint);
+      const base = useVerifiedHint
+        ? { category: verifiedHint, reviewed: true }
+        : await categorizeWithAI({
+            captureId: idempotencyClaimId,
+            genAI,
+            merchantName: merchantDisplay,
+            transactionType,
+            amount: tx.amount,
+            currency,
+            date: normalizedDate,
+            note: tx.note,
+            initialCategory: categoryHint,
+            initialCategoryModel: tx.categoryHintModel,
+            sourceText:
+              typeof tx.merchantSourceText === "string"
+                ? tx.merchantSourceText
+                : undefined,
+            expenseCategories: expenseCategoryList,
+            incomeCategories: incomeCategoryList,
+            redactFailureContext: isNotificationCapture,
+          });
+      const aiCategory = allowedCategories.has(base.category)
+        ? base.category
+        : "other";
+
+      // Category rules apply only to the original, supported category, never
+      // to another rule's result or to an unavailable review's fallback.
+      const remapped =
+        upstreamRemap ??
+        (!useVerifiedHint &&
+        base.reviewed &&
+        allowedCategories.has(base.category) &&
+        base.category !== verifiedHint
+          ? await fetchCategoryRemapTarget({
+              ...lookup,
+              category: base.category,
+            })
+          : null);
+      const confirmedCategory =
+        remapped === null
+          ? await fetchConfirmedCategoryForDescription({
+              ...lookup,
+              description,
+            })
+          : null;
+      resolvedCategory = remapped ?? confirmedCategory ?? aiCategory;
+      categoryResolutionOrigin =
+        remapped !== null
+          ? "explicit_remap"
+          : confirmedCategory !== null
+            ? "confirmed_preference"
+            : useVerifiedHint
+              ? "upstream_specific"
+              : base.reviewed
+                ? "semantic_recovery"
+                : "review_unavailable";
 
       console.log(
         "[save-wallet-transaction] Category resolution:",
@@ -2936,7 +2950,7 @@ Deno.serve(async (req: Request) => {
       elapsedMs: Date.now() - captureStartedAt,
     });
 
-    // ── Learn category preference ─────────────────────────────────────
+    // ── Ensure the category exists; predictions do not train memory ────
     try {
       await ensureUserCategory({
         supabase,
@@ -2944,17 +2958,10 @@ Deno.serve(async (req: Request) => {
         categoryName: resolvedCategory,
         transactionType,
       });
-      await learnUserCategoryPreference({
-        supabase,
-        userId,
-        transactionType,
-        categoryName: resolvedCategory,
-        descriptionText: description,
-      });
-    } catch (learnError) {
+    } catch (categoryError) {
       console.error(
-        "[save-wallet-transaction] Failed to learn category preference (non-blocking):",
-        learnError,
+        "[save-wallet-transaction] Failed to ensure category (non-blocking):",
+        categoryError,
       );
     }
 
