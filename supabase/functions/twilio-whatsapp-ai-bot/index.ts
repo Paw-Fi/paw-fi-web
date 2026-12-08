@@ -219,7 +219,7 @@ const SYSTEM_INSTRUCTION = buildBotSystemInstruction("WhatsApp");
 
 const PROCESSING_ACK_DELAY_MS = 1000;
 const IDEMPOTENCY_TTL_MINUTES = 60;
-const TWILIO_WHATSAPP_BACKLOG_CUTOFF_MS = Date.parse("2026-11-25T00:00:00Z");
+const TWILIO_WHATSAPP_BACKLOG_CUTOFF_MS = Date.parse("2026-12-08T00:00:00Z");
 const TWILIO_MESSAGE_LOOKUP_TIMEOUT_MS = 2000;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const TYPING_FOLLOW_UP_DELAY_MS = 24000;
@@ -1260,7 +1260,10 @@ Deno.serve(async (req: Request) => {
           response = grounding.response;
           functionCalls = grounding.functionCalls;
           finalResponseText = "";
-          toolIterationBudget = Math.max(toolIterationBudget, toolIterations + 1);
+          toolIterationBudget = Math.max(
+            toolIterationBudget,
+            toolIterations + 1,
+          );
           continue;
         }
         finalResponseText = grounding.text;
@@ -1283,27 +1286,29 @@ Deno.serve(async (req: Request) => {
               "get_budget",
               "list_wallets",
               "get_space_info",
-            ].includes(call.name) && hasUnknownReadSpace(call.args, spaceMap)
+            ].includes(call.name) &&
+            hasUnknownReadSpace(call.args, spaceMap)
           ) {
             toolResult = { error: "Unknown space." };
           } else if (
-            call.name === "read_finances" || call.name === "get_budget"
+            call.name === "read_finances" ||
+            call.name === "get_budget"
           ) {
             toolResult = await executeFinancialRead({
               supabase,
               userId,
               currency: userCurrency,
               timezone: userTimezone,
-              args: call.name === "get_budget"
-                ? { ...call.args, view: "pockets", include_chart: true }
-                : call.args || {},
+              args:
+                call.name === "get_budget"
+                  ? { ...call.args, view: "pockets", include_chart: true }
+                  : call.args || {},
             });
           } else if (call.name === "analyze_expense") {
-            const text = typeof call.args?.text === "string"
-              ? call.args.text.trim()
-              : "";
-            const hasMedia = !!call.args?.media &&
-              typeof call.args.media === "object";
+            const text =
+              typeof call.args?.text === "string" ? call.args.text.trim() : "";
+            const hasMedia =
+              !!call.args?.media && typeof call.args.media === "object";
 
             if (hasMedia) {
               toolResult = {
@@ -1422,13 +1427,17 @@ Deno.serve(async (req: Request) => {
                 memoryItems,
                 spaceMap,
               );
-              const isTruncated = memoryItems.length > safeExpenses.length ||
-                hasMore;
+              const isTruncated =
+                memoryItems.length > safeExpenses.length || hasMore;
               toolResult = {
                 expenses: safeExpenses,
                 returned_count: safeExpenses.length,
                 truncated: isTruncated,
-                ...(isTruncated ? { note: "This list is incomplete. Narrow start_date and end_date before concluding that a transaction is missing, and never compute totals from it." } : {}),
+                ...(isTruncated
+                  ? {
+                      note: "This list is incomplete. Narrow start_date and end_date before concluding that a transaction is missing, and never compute totals from it.",
+                    }
+                  : {}),
                 chart_url: chartUrl,
                 has_selection_memory: true,
               };
@@ -1990,7 +1999,9 @@ Deno.serve(async (req: Request) => {
             toolResult =
               !error && data?.success === true
                 ? { success: true, data: data?.data ?? data }
-                : { error: error ?? data?.error ?? "Failed to save transaction" };
+                : {
+                    error: error ?? data?.error ?? "Failed to save transaction",
+                  };
           } else if (call.name === "add_transactions_batch") {
             // Batch save for multiple transactions
             const rawTransactions = Array.isArray(call.args.transactions)
@@ -2264,9 +2275,10 @@ Deno.serve(async (req: Request) => {
               userId,
               currency: userCurrency,
               timezone: userTimezone,
-              args: call.name === "list_expenses"
-                ? buildFinancialInsightArgs(call.args)
-                : call.args || {},
+              args:
+                call.name === "list_expenses"
+                  ? buildFinancialInsightArgs(call.args)
+                  : call.args || {},
               spaceMap: await loadFinanceSpaces(supabase, userId),
               logPrefix: "twilio-whatsapp-ai-bot",
               chartRequested: isFinancialInsightChartRequested(call.args),
@@ -3030,14 +3042,15 @@ Deno.serve(async (req: Request) => {
     const spaces = contextData?.spaces || contextData?.households || [];
     debugLog(WHATSAPP_DEBUG, "spaces", { spaces });
 
-    const householdContext = spaces
-      ?.map(
-        (h: any) =>
-          `${h.name || "Space"}${
-            h.is_portfolio ? " (private space)" : " (shared space)"
-          }`,
-      )
-      .join("; ") || "None";
+    const householdContext =
+      spaces
+        ?.map(
+          (h: any) =>
+            `${h.name || "Space"}${
+              h.is_portfolio ? " (private space)" : " (shared space)"
+            }`,
+        )
+        .join("; ") || "None";
 
     const spaceMap = new Map<
       string,
@@ -3506,7 +3519,10 @@ Deno.serve(async (req: Request) => {
           response = grounding.response;
           functionCalls = grounding.functionCalls;
           finalResponseText = "";
-          toolIterationBudget = Math.max(toolIterationBudget, toolIterations + 1);
+          toolIterationBudget = Math.max(
+            toolIterationBudget,
+            toolIterations + 1,
+          );
           continue;
         }
         finalResponseText = grounding.text;
@@ -3533,25 +3549,27 @@ Deno.serve(async (req: Request) => {
               "get_budget",
               "list_wallets",
               "get_space_info",
-            ].includes(call.name) && hasUnknownReadSpace(call.args, spaceMap)
+            ].includes(call.name) &&
+            hasUnknownReadSpace(call.args, spaceMap)
           ) {
             toolResult = { error: "Unknown space." };
           } else if (
-            call.name === "read_finances" || call.name === "get_budget"
+            call.name === "read_finances" ||
+            call.name === "get_budget"
           ) {
             toolResult = await executeFinancialRead({
               supabase,
               userId,
               currency: userCurrency,
               timezone: userTimezone,
-              args: call.name === "get_budget"
-                ? { ...call.args, view: "pockets", include_chart: true }
-                : call.args || {},
+              args:
+                call.name === "get_budget"
+                  ? { ...call.args, view: "pockets", include_chart: true }
+                  : call.args || {},
             });
           } else if (call.name === "analyze_expense") {
-            const text = typeof call.args?.text === "string"
-              ? call.args.text.trim()
-              : "";
+            const text =
+              typeof call.args?.text === "string" ? call.args.text.trim() : "";
             const media =
               call.args?.media && typeof call.args.media === "object"
                 ? call.args.media
@@ -4788,13 +4806,17 @@ Deno.serve(async (req: Request) => {
                 memoryItems,
                 spaceMap,
               );
-              const isTruncated = memoryItems.length > safeExpenses.length ||
-                hasMore;
+              const isTruncated =
+                memoryItems.length > safeExpenses.length || hasMore;
               toolResult = {
                 expenses: safeExpenses,
                 returned_count: safeExpenses.length,
                 truncated: isTruncated,
-                ...(isTruncated ? { note: "This list is incomplete. Narrow start_date and end_date before concluding that a transaction is missing, and never compute totals from it." } : {}),
+                ...(isTruncated
+                  ? {
+                      note: "This list is incomplete. Narrow start_date and end_date before concluding that a transaction is missing, and never compute totals from it.",
+                    }
+                  : {}),
                 chart_url: chartUrl,
                 has_selection_memory: true,
               };
@@ -5115,9 +5137,10 @@ Deno.serve(async (req: Request) => {
               userId,
               currency: userCurrency,
               timezone: userTimezone,
-              args: call.name === "list_expenses"
-                ? buildFinancialInsightArgs(call.args)
-                : call.args || {},
+              args:
+                call.name === "list_expenses"
+                  ? buildFinancialInsightArgs(call.args)
+                  : call.args || {},
               spaceMap: await loadFinanceSpaces(supabase, userId),
               logPrefix: "twilio-whatsapp-ai-bot",
               chartRequested: isFinancialInsightChartRequested(call.args),
