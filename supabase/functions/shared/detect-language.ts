@@ -60,6 +60,7 @@ const CURRENCY_LANGUAGE_FALLBACKS: Record<string, string> = {
   IDR: "en",
   ILS: "he",
   INR: "en",
+  IQD: "en",
   JMD: "en",
   JOD: "en",
   JPY: "ja",
