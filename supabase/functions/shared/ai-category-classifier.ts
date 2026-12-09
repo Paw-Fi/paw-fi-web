@@ -37,6 +37,14 @@ export interface CategoryAttempt {
   totalTokens?: number;
 }
 
+/** Inference settings, exported so evaluation reports can record them. */
+export const CATEGORY_CLASSIFIER_TEMPERATURE = 0;
+export function categoryClassifierThinkingLevel(
+  model: string,
+): "LOW" | "MINIMAL" {
+  return model === "gemini-3.8-flash" ? "LOW" : "MINIMAL";
+}
+
 /** Copy provider-reported token counts onto an attempt for cost measurement. */
 function recordTokenUsage(attempt: CategoryAttempt, response: unknown): void {
   const usage = (
@@ -201,14 +209,13 @@ export async function classifyTransactionCategories(params: {
                 },
               },
               generationConfig: {
-                temperature: 0,
+                temperature: CATEGORY_CLASSIFIER_TEMPERATURE,
                 maxOutputTokens: Math.min(
                   8192,
                   Math.max(256, pending.length * 128),
                 ),
                 thinkingConfig: {
-                  thinkingLevel:
-                    models[index] === "gemini-3.8-flash" ? "LOW" : "MINIMAL",
+                  thinkingLevel: categoryClassifierThinkingLevel(models[index]),
                 },
               },
             },

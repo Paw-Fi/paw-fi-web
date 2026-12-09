@@ -4,7 +4,11 @@ import {
   classifyTransactionCategories,
   type CategoryEvidence,
   type CategoryAttempt,
+  CATEGORY_CLASSIFIER_TEMPERATURE,
+  categoryClassifierThinkingLevel,
 } from "../shared/ai-category-classifier.ts";
+import { AI_CATEGORY_POLICY } from "../shared/ai-category-policy.ts";
+import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
@@ -205,6 +209,50 @@ function scoreBy(
   return slices;
 }
 
+const EVALUATION_BUDGET_MS = 30000;
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/**
+ * Everything that must be identical for two runs to be comparable. Two reports
+ * are comparable only when this block matches apart from pipeline and label.
+ */
+async function describeConfiguration(cases: QualityCase[], label: string) {
+  return {
+    pipeline: "classifier_only",
+    label,
+    models: [...GEMINI_MODEL_FALLBACKS],
+    temperature: CATEGORY_CLASSIFIER_TEMPERATURE,
+    thinkingLevels: Object.fromEntries(
+      GEMINI_MODEL_FALLBACKS.map((model) => [
+        model,
+        categoryClassifierThinkingLevel(model),
+      ]),
+    ),
+    budgetMs: EVALUATION_BUDGET_MS,
+    hedgeDelayMs: null,
+    policySha256: await sha256(AI_CATEGORY_POLICY),
+    expenseCategories: {
+      count: getExpenseCategories().length,
+      sha256: await sha256(JSON.stringify(getExpenseCategories())),
+    },
+    incomeCategories: {
+      count: getIncomeCategories().length,
+      sha256: await sha256(JSON.stringify(getIncomeCategories())),
+    },
+    cases: { count: cases.length, sha256: await sha256(JSON.stringify(cases)) },
+    fixedInputs: { amount: 123.45, currency: "EUR", date: "2026-10-13" },
+  };
+}
+
 function percentile(sorted: number[], fraction: number): number | null {
   if (sorted.length === 0) return null;
   return sorted[
@@ -231,7 +279,7 @@ export async function evaluateQualityCases(
     const result = await classifyTransactionCategories({
       genAI,
       items: [item],
-      budgetMs: 30000,
+      budgetMs: EVALUATION_BUDGET_MS,
       expenseCategories: [
         ...getExpenseCategories(),
         ...(item.type === "expense" ? (row.customCategories ?? []) : []),
@@ -332,8 +380,16 @@ export async function loadQualityCases(): Promise<QualityCase[]> {
 if (Deno.mainModule === import.meta.url) {
   try {
     const outArg = Deno.args.find((arg) => arg.startsWith("--out="));
-    if (Deno.args.some((arg) => arg !== "--check-fixtures" && arg !== outArg))
-      throw new Error("Supported options: --check-fixtures, --out=<file>");
+    const labelArg = Deno.args.find((arg) => arg.startsWith("--label="));
+    if (
+      Deno.args.some(
+        (arg) =>
+          arg !== "--check-fixtures" && arg !== outArg && arg !== labelArg,
+      )
+    )
+      throw new Error(
+        "Supported options: --check-fixtures, --out=<file>, --label=<text>",
+      );
     const cases = await loadQualityCases();
     if (Deno.args.includes("--check-fixtures")) {
       const count = (key: (row: QualityCase) => string) => {
@@ -354,10 +410,17 @@ if (Deno.mainModule === import.meta.url) {
       );
     } else {
       const config = getVertexAiConfigFromEnv();
-      const result = await evaluateQualityCases(
-        cases,
-        createVertexGenerativeAI(config),
-      );
+      const result = {
+        configuration: await describeConfiguration(
+          cases,
+          labelArg?.slice("--label=".length) ?? "",
+        ),
+        startedAt: new Date().toISOString(),
+        ...(await evaluateQualityCases(
+          cases,
+          createVertexGenerativeAI(config),
+        )),
+      };
       const report = JSON.stringify(result, null, 2);
       if (outArg)
         await Deno.writeTextFile(outArg.slice("--out=".length), report);

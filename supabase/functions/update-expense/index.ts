@@ -11,6 +11,11 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
+import {
+  isCategoryChoiceRecordingEnabled,
+  isExplicitUserCategoryCorrection,
+  recordUserCategoryChoice,
+} from "../shared/category-choices.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -357,6 +362,8 @@ Deno.serve(
       const conversationId = detection.conversationId ?? null;
 
       let userId: string | null = null;
+      // True only when the caller proved their own identity with a session.
+      let isAuthenticatedUserRequest = false;
 
       let resolvedIdentityMeta: Record<string, unknown> | undefined;
 
@@ -445,6 +452,7 @@ Deno.serve(
         userId = authResult.isInternalService
           ? requestedUserId
           : (authResult.userId ?? null);
+        isAuthenticatedUserRequest = !authResult.isInternalService;
 
         if (
           authResult.isInternalService &&
@@ -2546,6 +2554,37 @@ Deno.serve(
           "[update-expense] Failed to learn category preference (non-blocking):",
           e,
         );
+      }
+
+      // Record-only evidence of the user's own choice. It runs off the
+      // response path and can never fail or delay the update.
+      if (
+        isCategoryChoiceRecordingEnabled() &&
+        isExplicitUserCategoryCorrection({
+          isAuthenticatedUser: isAuthenticatedUserRequest,
+          isAssistantRequest: detection.isGpt,
+          requestedCategory: updates.category,
+          previousCategory: expense.category,
+          updatedCategory: (updatedExpense as any)?.category,
+        })
+      ) {
+        const recording = recordUserCategoryChoice({
+          supabase,
+          userId: userId!,
+          expenseId: normalizedExpenseId,
+          previousCategory:
+            typeof expense.category === "string" ? expense.category : null,
+          merchant: (updatedExpense as any)?.merchant ?? null,
+          description: (updatedExpense as any)?.raw_text ?? null,
+          source: "correction",
+        });
+        const runtime = (
+          globalThis as {
+            EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
+          }
+        ).EdgeRuntime;
+        if (runtime?.waitUntil) runtime.waitUntil(recording);
+        else await recording;
       }
 
       // For non-GPT requests, notify household members if this was a shared expense
