@@ -18,13 +18,17 @@ export function buildRecurringReminderNotification(
   const { t } = createNotificationTranslator(language);
   const expenseId = String(payload.expense_id || "");
   const occurrenceDate = String(payload.occurrence_date || "");
-  const deepLink = `moneko://recurring/${expenseId}?occurrence_date=${encodeURIComponent(
-    occurrenceDate,
-  )}`;
+  const deepLink = `moneko://recurring/${expenseId}?occurrence_date=${
+    encodeURIComponent(occurrenceDate)
+  }`;
 
   if (payload.is_reminder === true) {
+    // A nonfinancial reminder: its own description is the clearest title.
+    const label = typeof payload.reminder_label === "string"
+      ? payload.reminder_label.trim().slice(0, 120)
+      : "";
     return {
-      title: t("Recurring reminder"),
+      title: label || t("Recurring reminder"),
       body: t("Open Moneko to check off your reminder."),
       data: {
         expense_id: expenseId,
@@ -51,28 +55,29 @@ export function buildRecurringReminderNotification(
   const transactionType = payload.type === "income" ? "income" : "expense";
   const category = String(payload.category || "");
   const cents = Number(payload.amount_cents ?? 0);
-  const amount = `${getCurrencySymbol(
-    typeof payload.currency === "string" ? payload.currency : undefined,
-  )}${(cents / 100).toFixed(2)}`;
+  const amount = `${
+    getCurrencySymbol(
+      typeof payload.currency === "string" ? payload.currency : undefined,
+    )
+  }${(cents / 100).toFixed(2)}`;
   const occurrence = new Date(`${occurrenceDate}T00:00:00Z`);
   const daysUntil = Number.isNaN(occurrence.getTime())
     ? null
     : Math.ceil((occurrence.getTime() - now.getTime()) / 86_400_000);
-  const timeframe =
-    daysUntil === 0
-      ? t("today")
-      : daysUntil === 1
-        ? t("tomorrow")
-        : daysUntil != null && daysUntil > 1
-          ? t`in ${daysUntil} days`
-          : t("soon");
+  const timeframe = daysUntil === 0
+    ? t("today")
+    : daysUntil === 1
+    ? t("tomorrow")
+    : daysUntil != null && daysUntil > 1
+    ? t`in ${daysUntil} days`
+    : t("soon");
   const isIncome = transactionType === "income";
   const displayCategory = category
-    ? (localizeNotificationCategory(category, language) ??
-      category.charAt(0).toUpperCase() + category.slice(1))
+    ? localizeNotificationCategory(category, language) ??
+      (category.charAt(0).toUpperCase() + category.slice(1))
     : isIncome
-      ? t("Income")
-      : t("Expense");
+    ? t("Income")
+    : t("Expense");
 
   return {
     title: isIncome ? t("💰 Incoming Payment") : t("🔔 Upcoming Expense"),

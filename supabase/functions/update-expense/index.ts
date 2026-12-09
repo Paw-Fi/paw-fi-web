@@ -8,6 +8,8 @@ import {
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
+import { withRecurringLifecycleContext } from "../shared/recurring-lifecycle-context.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
@@ -132,6 +134,8 @@ interface ErrorResponse {
   success: false;
   error: string;
   code: "VALIDATION_ERROR" | "NOT_FOUND" | "UNAUTHORIZED" | "SERVER_ERROR";
+  // Specific recurring-series rule that rejected the write, for new clients.
+  reason?: string;
 }
 
 interface SuccessResponse {
@@ -565,15 +569,8 @@ Deno.serve(
             "VALIDATION_ERROR",
           );
         }
-        if (
-          updates.amount_cents <= 0 &&
-          !(
-            updates.amount_cents === 0 &&
-            updates.is_recurring === true &&
-            updates.recurrence_rule?.is_reminder === true &&
-            Deno.env.get("RECURRING_REMINDER_WRITES") === "true"
-          )
-        ) {
+        // Zero is checked once the series' reminder state is known.
+        if (updates.amount_cents < 0) {
           return errorResponse(
             "amount_cents must be greater than 0",
             "VALIDATION_ERROR",
@@ -1168,9 +1165,25 @@ Deno.serve(
         }
       }
 
+      // The reminder state after this edit. An omitted is_reminder keeps the
+      // stored value (older clients); an explicit value converts the series.
+      const requestedRule = updates.recurrence_rule as
+        | Record<string, unknown>
+        | null
+        | undefined;
       const isReminderTemplate =
         expense.is_recurring === true &&
-        expense.recurrence_rule?.is_reminder === true;
+        (requestedRule != null && Object.hasOwn(requestedRule, "is_reminder")
+          ? requestedRule.is_reminder === true
+          : expense.recurrence_rule?.is_reminder === true);
+      // Recurring reminders are nonfinancial and always carry zero; every other
+      // row needs a positive amount. The database guard enforces the rest.
+      if (updates.amount_cents === 0 && !isReminderTemplate) {
+        return errorResponse(
+          "amount_cents must be greater than 0",
+          "VALIDATION_ERROR",
+        );
+      }
       if (
         expense.is_recurring === true &&
         expense.user_id !== userId &&
@@ -2482,31 +2495,16 @@ Deno.serve(
           .single();
 
         if (updateError) {
-          if (
-            updateError.code === "P0001" &&
-            [
-              "OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED",
-              "OCCURRENCE_COUNT_RULE_CHANGE",
-              "RECURRING_STOPPED_RULE_CHANGE",
-            ].includes(updateError.message)
-          ) {
-            return errorResponse(
-              "This change would alter the existing schedule history or its termination limit.",
-              "VALIDATION_ERROR",
-              400,
-            );
-          }
-          if (
-            updateError.code === "P0001" &&
-            [
-              "OCCURRENCE_REMINDER_CONVERSION_UNAVAILABLE",
-              "OCCURRENCE_INVALID_REMINDER",
-            ].includes(updateError.message)
-          ) {
-            return errorResponse(
-              "Use the recurring reminder controls to make this change.",
-              "VALIDATION_ERROR",
-              400,
+          const guardFailure = recurringSeriesGuardFailure(updateError);
+          if (guardFailure) {
+            return jsonResponse(
+              {
+                success: false,
+                code: "VALIDATION_ERROR",
+                reason: guardFailure.reason,
+                error: guardFailure.message,
+              },
+              guardFailure.status,
             );
           }
           console.error("[update-expense] Update error:", updateError);
@@ -2733,6 +2731,19 @@ Deno.serve(
       } else {
         (updatedExpense as any).merchant_domain = null;
         (updatedExpense as any).merchant_logo_url = null;
+      }
+
+      // A recurring series returns the same lifecycle context as recurring-read,
+      // so the client's reconciled row keeps its historical terms, history and
+      // progress. The write is committed; without context the row is returned
+      // as stored and the client's next read fills it in.
+      if ((updatedExpense as any)?.is_recurring === true) {
+        const [enriched] = (await withRecurringLifecycleContext(
+          supabase,
+          userId,
+          [updatedExpense as Record<string, unknown>],
+        )) ?? [];
+        if (enriched) updatedExpense = enriched;
       }
 
       const responseData: any = {

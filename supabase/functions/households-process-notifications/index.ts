@@ -197,18 +197,12 @@ async function sendFCMv1Notification(
       message: {
         token: deviceToken,
         ...buildFcmDeliveryContent(
-          title,
-          body,
-          { ...data, deep_link: deepLink },
-          isWeb,
-          imageUrl,
+          title, body, { ...data, deep_link: deepLink }, isWeb, imageUrl,
         ),
         android: {
           priority: "high",
           notification: {
-            ...(data.event_type === "file_import_status"
-              ? { tag: data.event_id }
-              : {}),
+            ...(data.event_type === "file_import_status" ? { tag: data.event_id } : {}),
             channel_id: androidNotificationChannelId,
             click_action: androidNotificationClickAction,
             notification_priority: "PRIORITY_HIGH",
@@ -218,9 +212,7 @@ async function sendFCMv1Notification(
         },
         apns: {
           headers: {
-            ...(data.event_type === "file_import_status"
-              ? { "apns-collapse-id": data.event_id }
-              : {}),
+            ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.event_id } : {}),
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
             "apns-priority": "10",
@@ -576,21 +568,40 @@ serve(async (req) => {
           continue;
         }
 
+        if (event.event_type === "recurring_reminder") {
+          // Resolved, stopped, unscheduled or no-longer-authorized occurrences
+          // are not delivered; the database owns that decision.
+          const { data: deliverable, error: deliverableError } = await supabase
+            .rpc("is_recurring_reminder_deliverable_v1", {
+              p_event_id: event.id,
+            });
+          if (deliverableError) throw deliverableError;
+          if (deliverable !== true) {
+            await supabase
+              .from("notification_events")
+              .update({
+                is_sent: true,
+                sent_at: new Date().toISOString(),
+                processing_started_at: null,
+                error_message: "Recurring occurrence already resolved",
+              })
+              .eq("id", event.id);
+            continue;
+          }
+        }
+
         // Determine notification content based on event type
 
         const targetUserId: string | null = event.user_id;
         const messageNow = new Date();
         const { data: messageData } = buildQueuedNotificationMessage(
-          event,
-          "en",
-          messageNow,
+          event, "en", messageNow,
         );
 
         if (event.event_type === "pockets_month_review") {
-          const expiresAt =
-            typeof event.payload?.expires_at === "string"
-              ? Date.parse(event.payload.expires_at)
-              : Number.NaN;
+          const expiresAt = typeof event.payload?.expires_at === "string"
+            ? Date.parse(event.payload.expires_at)
+            : Number.NaN;
           if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
             await supabase
               .from("notification_events")
@@ -660,7 +671,8 @@ serve(async (req) => {
                 is_sent: true,
                 sent_at: new Date().toISOString(),
                 processing_started_at: null,
-                error_message: `Unsupported push event type: ${event.event_type}`,
+                error_message:
+                  `Unsupported push event type: ${event.event_type}`,
               })
               .eq("id", event.id);
             continue;
@@ -723,8 +735,7 @@ serve(async (req) => {
         if (event.event_type === "file_import_status") {
           preferencesQuery = preferencesQuery.is("household_id", null);
         }
-        const { data: preferences, error: preferenceError } =
-          await preferencesQuery;
+        const { data: preferences, error: preferenceError } = await preferencesQuery;
         if (preferenceError && event.event_type === "file_import_status") {
           throw new Error("Import notification preferences unavailable");
         }
@@ -768,8 +779,8 @@ serve(async (req) => {
           if (!isImmediateTransactionEvent) {
             if (isLogExpenseReminder) {
               const quietStart = Number.isFinite(
-                Number(event.payload?.quiet_start),
-              )
+                  Number(event.payload?.quiet_start),
+                )
                 ? Number(event.payload.quiet_start)
                 : 22;
               const quietEnd = Number.isFinite(Number(event.payload?.quiet_end))
@@ -834,8 +845,7 @@ serve(async (req) => {
           // Treat NULL as active for legacy rows to avoid dropping deliveries.
           .or("is_active.is.true,is_active.is.null");
 
-        if (devicesError && event.event_type === "file_import_status")
-          throw devicesError;
+        if (devicesError && event.event_type === "file_import_status") throw devicesError;
         if (!devices || devices.length === 0) {
           // Mark as sent (but no devices)
           await supabase
@@ -872,52 +882,31 @@ serve(async (req) => {
         let eventSentCount = 0;
         let eventFailedCount = 0;
 
-        const payloadData =
-          event.payload &&
-          typeof event.payload === "object" &&
-          !Array.isArray(event.payload)
-            ? Object.fromEntries(
-                Object.entries(event.payload).map(([k, v]) => [
-                  k,
-                  v != null && typeof v === "object"
-                    ? JSON.stringify(v)
-                    : String(v),
-                ]),
-              )
-            : {};
+        const payloadData = event.payload &&
+            typeof event.payload === "object" &&
+            !Array.isArray(event.payload)
+          ? Object.fromEntries(
+            Object.entries(event.payload).map(([k, v]) => [
+              k,
+              v != null && typeof v === "object"
+                ? JSON.stringify(v)
+                : String(v),
+            ]),
+          )
+          : {};
         const normalizedPayloadData = normalizeNotificationPayloadData(
           payloadData,
           messageData,
         );
         const mergedData = {
           ...normalizedPayloadData,
-          deep_link:
-            payloadData.deep_link ||
+          deep_link: payloadData.deep_link ||
             messageData.deep_link ||
             buildDeepLink(event.event_type, {
               ...normalizedPayloadData,
             }),
         };
 
-        if (event.event_type === "recurring_reminder") {
-          const { data: deliverable, error } = await supabase.rpc(
-            "is_recurring_reminder_deliverable_v1",
-            { p_event_id: event.id },
-          );
-          if (error) throw error;
-          if (deliverable !== true) {
-            await supabase
-              .from("notification_events")
-              .update({
-                is_sent: true,
-                sent_at: new Date().toISOString(),
-                processing_started_at: null,
-                error_message: "Recurring occurrence no longer deliverable",
-              })
-              .eq("id", event.id);
-            continue;
-          }
-        }
         const pushPromises = devices.map(async (device) => {
           const { title, body } = buildQueuedNotificationMessage(
             event,
@@ -925,27 +914,25 @@ serve(async (req) => {
               ?.preferred_language,
             messageNow,
           );
-          const send = () =>
-            sendFCMv1Notification(
-              device.push_token,
-              title,
-              body,
-              {
-                event_type: event.event_type,
-                household_id: event.household_id || "",
-                event_id: event.id,
-                ...mergedData,
-              },
-              accessToken,
-              imageUrl,
-              device.platform,
-              device.user_id,
-            );
+          const send = () => sendFCMv1Notification(
+            device.push_token,
+            title,
+            body,
+            {
+              event_type: event.event_type,
+              household_id: event.household_id || "",
+              event_id: event.id,
+              ...mergedData,
+            },
+            accessToken,
+            imageUrl,
+            device.platform,
+            device.user_id,
+          );
 
-          const success =
-            event.event_type === "file_import_status"
-              ? await deliverFileImportPush(supabase, event.id, device.id, send)
-              : await send();
+          const success = event.event_type === "file_import_status"
+            ? await deliverFileImportPush(supabase, event.id, device.id, send)
+            : await send();
 
           return { device, success };
         });
@@ -960,9 +947,7 @@ serve(async (req) => {
           }
         }
 
-        const delivered =
-          eventSentCount > 0 &&
-          (event.event_type !== "file_import_status" || eventFailedCount === 0);
+        const delivered = eventSentCount > 0 && (event.event_type !== "file_import_status" || eventFailedCount === 0);
         // Update event as sent
         await supabase
           .from("notification_events")
@@ -970,10 +955,9 @@ serve(async (req) => {
             is_sent: delivered,
             sent_at: delivered ? new Date().toISOString() : null,
             processing_started_at: null,
-            error_message:
-              eventFailedCount > 0
-                ? `Failed to send to ${eventFailedCount} devices`
-                : null,
+            error_message: eventFailedCount > 0
+              ? `Failed to send to ${eventFailedCount} devices`
+              : null,
             payload: {
               ...event.payload,
               sent_count: eventSentCount,
@@ -1002,8 +986,9 @@ serve(async (req) => {
           },
         });
         failedCount++;
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
+        const errorMessage = error instanceof Error
+          ? error.message
+          : String(error);
         errors.push(`Event ${event.id}: ${errorMessage}`);
 
         // Update event with error
@@ -1069,14 +1054,12 @@ function buildQueuedNotificationMessage(
   let title = "";
   let body = "";
   let messageData: Record<string, string> = {};
-  const payloadExpenseData =
-    event.payload?.expense_data &&
-    typeof event.payload.expense_data === "object" &&
-    !Array.isArray(event.payload.expense_data)
-      ? event.payload.expense_data
-      : {};
-  const isRecurringEvent =
-    event.payload?.is_recurring === true ||
+  const payloadExpenseData = event.payload?.expense_data &&
+      typeof event.payload.expense_data === "object" &&
+      !Array.isArray(event.payload.expense_data)
+    ? event.payload.expense_data
+    : {};
+  const isRecurringEvent = event.payload?.is_recurring === true ||
     payloadExpenseData.is_recurring === true;
   switch (event.event_type) {
     case "file_import_status": {
@@ -1085,7 +1068,8 @@ function buildQueuedNotificationMessage(
     }
     case "invite_accepted":
     case "member_joined": {
-      const memberName = (event.payload?.member_name || t("Someone")) as string;
+      const memberName = (event.payload?.member_name ||
+        t("Someone")) as string;
       title = t("🎉 New Member!");
       body = t`${memberName} just joined your household "${
         event.payload.household_name || t("household")
@@ -1111,10 +1095,9 @@ function buildQueuedNotificationMessage(
       const customMessage = (event.payload?.message || "") as string;
 
       title = t("🔔 Household Reminder");
-      body =
-        customMessage.trim().length > 0
-          ? t`${senderName} reminded you in "${householdName}": ${customMessage.trim()}`
-          : t`${senderName} reminded you about "${householdName}"`;
+      body = customMessage.trim().length > 0
+        ? t`${senderName} reminded you in "${householdName}": ${customMessage.trim()}`
+        : t`${senderName} reminded you about "${householdName}"`;
       break;
     }
     case "split_created":
@@ -1126,9 +1109,7 @@ function buildQueuedNotificationMessage(
     case "capture_plus_required":
     case "settlement_completed":
       return buildSpecialNotificationMessage(
-        event.event_type,
-        event.payload,
-        language,
+        event.event_type, event.payload, language,
       );
     case "split_settled":
       title = t("✅ Split Settled");
@@ -1137,17 +1118,19 @@ function buildQueuedNotificationMessage(
     case "expense_added":
       {
         const batchCount = Number(event.payload?.batch_count ?? 0);
-        const recurringCount = Number(event.payload?.recurring_count ?? 0);
+        const recurringCount = Number(
+          event.payload?.recurring_count ?? 0,
+        );
         const isRecurring = isRecurringEvent;
         if (batchCount > 1) {
           title = t("💸 Expenses Added");
-          const recurringSuffix =
-            recurringCount > 0
-              ? recurringCount === batchCount
-                ? t(" (all recurring)")
-                : t` (${recurringCount} recurring)`
-              : "";
-          body = t`${batchCount} expenses were added in your household${recurringSuffix}`;
+          const recurringSuffix = recurringCount > 0
+            ? recurringCount === batchCount
+              ? t(" (all recurring)")
+              : t` (${recurringCount} recurring)`
+            : "";
+          body =
+            t`${batchCount} expenses were added in your household${recurringSuffix}`;
         } else {
           title = isRecurring
             ? t("🔁 New Recurring Expense Added")
@@ -1170,17 +1153,19 @@ function buildQueuedNotificationMessage(
     case "expense_deleted":
       {
         const batchCount = Number(event.payload?.batch_count ?? 0);
-        const recurringCount = Number(event.payload?.recurring_count ?? 0);
+        const recurringCount = Number(
+          event.payload?.recurring_count ?? 0,
+        );
         const isRecurring = isRecurringEvent;
         if (batchCount > 1) {
           title = t("🗑️ Expenses Deleted");
-          const recurringSuffix =
-            recurringCount > 0
-              ? recurringCount === batchCount
-                ? t(" (all recurring)")
-                : t` (${recurringCount} recurring)`
-              : "";
-          body = t`${batchCount} expenses were deleted in your household${recurringSuffix}`;
+          const recurringSuffix = recurringCount > 0
+            ? recurringCount === batchCount
+              ? t(" (all recurring)")
+              : t` (${recurringCount} recurring)`
+            : "";
+          body =
+            t`${batchCount} expenses were deleted in your household${recurringSuffix}`;
         } else {
           title = isRecurring
             ? t("🔁 Recurring Expense Deleted")
@@ -1197,13 +1182,13 @@ function buildQueuedNotificationMessage(
       const isRecurring = isRecurringEvent;
       if (batchCount > 1) {
         title = t("💰 Income Added");
-        const recurringSuffix =
-          recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-        body = t`${batchCount} income entries were added in your household${recurringSuffix}`;
+        const recurringSuffix = recurringCount > 0
+          ? recurringCount === batchCount
+            ? t(" (all recurring)")
+            : t` (${recurringCount} recurring)`
+          : "";
+        body =
+          t`${batchCount} income entries were added in your household${recurringSuffix}`;
       } else {
         title = isRecurring
           ? t("🔁 Recurring Income Added")
@@ -1233,8 +1218,7 @@ function buildQueuedNotificationMessage(
       const cents = Number(payloadExpenseData.amount_cents ?? 0);
       const amount = `${symbol}${(cents / 100).toFixed(2)}`;
       const rawCategory = String(payloadExpenseData.category || t("income"));
-      const category =
-        localizeNotificationCategory(rawCategory, language) ?? rawCategory;
+      const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
       title = acknowledgerName;
       body = t`acknowledged your ${amount} ${category} income`;
       break;
@@ -1299,22 +1283,28 @@ function buildQueuedNotificationMessage(
     case "budget_warn":
     case "budget_alert": {
       const percentage = Number(event.payload?.percentage_used ?? 0);
-      title =
-        event.event_type === "budget_alert"
-          ? t("Purr-suasive Nudge! 😸")
-          : t("Budget Boop! 🐾");
-      body =
-        event.event_type === "budget_alert"
-          ? t`Your ${String(
-              event.payload?.currency || "",
-            )} budget has reached ${percentage.toFixed(
-              0,
-            )}%. Time to pause and review!`
-          : t`Your ${String(
-              event.payload?.currency || "",
-            )} budget has used ${percentage.toFixed(
-              0,
-            )}%. Keep an eye on spending!`;
+      title = event.event_type === "budget_alert"
+        ? t("Purr-suasive Nudge! 😸")
+        : t("Budget Boop! 🐾");
+      body = event.event_type === "budget_alert"
+        ? t`Your ${
+          String(
+            event.payload?.currency || "",
+          )
+        } budget has reached ${
+          percentage.toFixed(
+            0,
+          )
+        }%. Time to pause and review!`
+        : t`Your ${
+          String(
+            event.payload?.currency || "",
+          )
+        } budget has used ${
+          percentage.toFixed(
+            0,
+          )
+        }%. Keep an eye on spending!`;
       break;
     }
   }

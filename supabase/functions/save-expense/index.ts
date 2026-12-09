@@ -9,6 +9,7 @@ import { notifyHouseholdTransactionMembers } from "../shared/household-expense-n
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import {
   merchantAutoResolutionPatch,
@@ -185,8 +186,7 @@ Deno.serve(
       const isReminder = rule?.is_reminder === true;
       if (
         isReminder &&
-        (Deno.env.get("RECURRING_REMINDER_WRITES") !== "true" ||
-          body.isRecurring !== true ||
+        (body.isRecurring !== true ||
           normalizedAmount !== 0 ||
           body.customSplits != null)
       ) {
@@ -251,11 +251,10 @@ Deno.serve(
       if (body.recurrence_rule) {
         if (
           Object.hasOwn(body.recurrence_rule, "occurrence_count") &&
-          (body.isRecurring !== true ||
-            Deno.env.get("RECURRING_LIFECYCLE_WRITES") !== "true")
+          body.isRecurring !== true
         ) {
           return errorResponse(
-            "Count-limited recurring creation is unavailable",
+            "An occurrence limit requires a recurring schedule",
             400,
           );
         }
@@ -800,6 +799,10 @@ Deno.serve(
             .single());
 
         if (expenseError) {
+          const guardFailure = recurringSeriesGuardFailure(expenseError);
+          if (guardFailure) {
+            return errorResponse(guardFailure.message, 400, "VALIDATION_ERROR");
+          }
           console.error("[save-expense] Error saving expense:", expenseError);
           return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
         }

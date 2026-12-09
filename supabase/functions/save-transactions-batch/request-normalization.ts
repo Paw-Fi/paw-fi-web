@@ -4,7 +4,6 @@ import {
   resolveCategory,
 } from "../shared/category-resolution.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
-import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
 
 export type BatchTransactionType = "expense" | "income";
 
@@ -24,7 +23,7 @@ export function normalizeBatchTransactionInput(input: {
   amount?: unknown;
 }): NormalizedBatchTransactionInput {
   const amount = normalizeAmount(input.amount);
-  if (amount == null || positiveTransactionCents(Math.abs(amount)) === null) {
+  if (amount == null || amount === 0) {
     return { ok: false, error: "Invalid amount" };
   }
 

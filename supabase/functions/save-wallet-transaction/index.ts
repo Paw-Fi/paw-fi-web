@@ -1,5 +1,6 @@
-import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
-import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
+import {
+  notifyHouseholdTransactionMembers,
+} from "../shared/household-expense-notifications.ts";
 /**
  * Supabase Edge Function: save-wallet-transaction
  *
@@ -740,36 +741,32 @@ async function buildWalletPocketInsight(params: {
 
   // Read recorded spending even when no budget or pockets exist. Keyset paging
   // avoids reporting a full budget from an API-capped or failed expense read.
-  const expenseRows = await readWalletLedgerPages<WalletNotificationExpense>(
-    (afterId) => {
-      let query = supabase
-        .from("expenses")
-        .select(
-          "id,user_id,privacy_scope,amount_cents,category,analytics_is_final,analytics_spending_multiplier",
-        )
-        .eq("currency", currency)
-        .eq("analytics_is_final", true)
-        .or("is_recurring.eq.false,is_recurring.is.null")
-        .is("deleted_at", null)
-        .gte("date", monthStart)
-        .lt("date", monthEndExclusive)
-        .order("id", { ascending: true })
-        .limit(1000);
-      query = applyWalletScopeFilter({ query, scope, userId, householdId });
-      if (afterId !== null) query = query.gt("id", afterId);
-      return query;
-    },
-  );
+  const expenseRows = await readWalletLedgerPages<WalletNotificationExpense>((afterId) => {
+    let query = supabase
+      .from("expenses")
+      .select(
+        "id,user_id,privacy_scope,amount_cents,category,analytics_is_final,analytics_spending_multiplier",
+      )
+      .eq("currency", currency)
+      .eq("analytics_is_final", true)
+      .or("is_recurring.eq.false,is_recurring.is.null")
+      .is("deleted_at", null)
+      .gte("date", monthStart)
+      .lt("date", monthEndExclusive)
+      .order("id", { ascending: true })
+      .limit(1000);
+    query = applyWalletScopeFilter({ query, scope, userId, householdId });
+    if (afterId !== null) query = query.gt("id", afterId);
+    return query;
+  });
   let monthTotalSpentCents = 0;
   const spendByCategory = new Map<string, number>();
   for (const row of expenseRows) {
     const isOtherMember = scope === "household" && row.user_id !== userId;
     if (
-      isOtherMember &&
-      row.privacy_scope !== "full" &&
+      isOtherMember && row.privacy_scope !== "full" &&
       row.privacy_scope !== "balances_only"
-    )
-      continue;
+    ) continue;
     const spentCents = requireWalletNotificationCents(
       householdSpendingEffectCents(row),
     );
@@ -800,8 +797,8 @@ async function buildWalletPocketInsight(params: {
     householdId,
   });
 
-  const { data: matchedBudget, error: matchedBudgetError } =
-    await budgetQuery.maybeSingle();
+  const { data: matchedBudget, error: matchedBudgetError } = await budgetQuery
+    .maybeSingle();
   if (matchedBudgetError) throw matchedBudgetError;
 
   const budget = matchedBudget;
@@ -870,8 +867,9 @@ async function buildWalletPocketInsight(params: {
   const allocationRows = allocationRowsData as Array<any>;
   const allocationByEnvelopeId = new Map<string, number>();
   for (const row of allocationRows) {
-    const envelopeId =
-      typeof row?.envelope_id === "string" ? row.envelope_id : "";
+    const envelopeId = typeof row?.envelope_id === "string"
+      ? row.envelope_id
+      : "";
     if (!envelopeId) continue;
     const amountCents = requireWalletNotificationCents(row?.amount_cents);
     allocationByEnvelopeId.set(envelopeId, amountCents);
@@ -888,8 +886,9 @@ async function buildWalletPocketInsight(params: {
   const categoryLinks = categoryLinksData as Array<any>;
   const categoriesByEnvelopeId = new Map<string, string[]>();
   for (const row of categoryLinks) {
-    const envelopeId =
-      typeof row?.envelope_id === "string" ? row.envelope_id : "";
+    const envelopeId = typeof row?.envelope_id === "string"
+      ? row.envelope_id
+      : "";
     const linkedCategory = normalizePocketCategory(row?.category);
     if (!envelopeId || !linkedCategory) continue;
     const current = categoriesByEnvelopeId.get(envelopeId) ?? [];
@@ -902,17 +901,14 @@ async function buildWalletPocketInsight(params: {
     const id = String(row.id);
     const linkedCategories = categoriesByEnvelopeId.get(id) ?? [];
     if (!linkedCategories.includes(normalizedCategory)) continue;
-    const spentCents = requireWalletNotificationCents(
-      linkedCategories.reduce(
-        (sum, linked) => sum + (spendByCategory.get(linked) ?? 0),
-        0,
-      ),
-    );
+    const spentCents = requireWalletNotificationCents(linkedCategories.reduce(
+      (sum, linked) => sum + (spendByCategory.get(linked) ?? 0),
+      0,
+    ));
     const baseLimit = requireWalletNotificationCents(
-      allocationByEnvelopeId.get(id) ??
-        row.budget_amount_cents ??
+      allocationByEnvelopeId.get(id) ?? row.budget_amount_cents ??
         Math.round(
-          (Number(row.budget_percentage ?? 0) / 100) * monthTotalBudgetCents,
+          Number(row.budget_percentage ?? 0) / 100 * monthTotalBudgetCents,
         ),
     );
     let incomingRolloverCents = 0;
@@ -935,8 +931,7 @@ async function buildWalletPocketInsight(params: {
       incomingRolloverCents = requireWalletNotificationCents(data);
     }
     const limitCents = requireWalletNotificationCents(
-      baseLimit +
-        incomingRolloverCents +
+      baseLimit + incomingRolloverCents +
         (rolloverEnabled
           ? requireWalletNotificationCents(row.opening_rollover_cents)
           : 0),
@@ -960,11 +955,9 @@ async function buildWalletPocketInsight(params: {
     };
   }
 
-  linkedPocketSummaries.sort(
-    (a, b) =>
-      Number(b.hasLimit && Boolean(b.name)) -
-        Number(a.hasLimit && Boolean(a.name)) ||
-      a.remainingCents - b.remainingCents,
+  linkedPocketSummaries.sort((a, b) =>
+    Number(b.hasLimit && Boolean(b.name)) - Number(a.hasLimit && Boolean(a.name)) ||
+    a.remainingCents - b.remainingCents
   );
   return {
     scenario: "linked",
@@ -1128,8 +1121,7 @@ async function sendWalletPocketNotificationBestEffort(params: {
       .order("id", { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (contactError)
-      throw new Error("Wallet notification language lookup failed");
+    if (contactError) throw new Error("Wallet notification language lookup failed");
     const language = contact?.preferred_language;
 
     const accessToken = await getFcmAccessToken();
@@ -1830,8 +1822,12 @@ Deno.serve(async (req: Request) => {
       return errorResponse("transaction object is required", 400);
     }
 
-    const amountCents = positiveTransactionCents(tx.amount);
-    if (amountCents === null) {
+    // Amount
+    if (
+      typeof tx.amount !== "number" ||
+      !Number.isFinite(tx.amount) ||
+      tx.amount <= 0
+    ) {
       logWalletCaptureValidationFailure("invalid_amount", requestDebugContext, {
         amount: tx.amount ?? null,
       });
@@ -1993,6 +1989,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // ── Normalize inputs ──────────────────────────────────────────────
+    const amountCents = Math.round(tx.amount * 100);
     const isPortfolio = body.isPortfolio === true;
     const householdId = sanitizeUuid(body.householdId);
     const bodyRecord = body as unknown as Record<string, unknown>;

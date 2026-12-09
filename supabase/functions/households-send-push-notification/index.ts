@@ -255,6 +255,7 @@ function getSettlementAmountCents(payload: Record<string, any>): number | null {
   return normalized > 0 ? normalized : null;
 }
 
+
 async function resolveUserDisplayName(userId?: string): Promise<string | null> {
   if (!userId || userId.trim().length === 0) return null;
   try {
@@ -525,9 +526,7 @@ async function sendFCMv1Notification(
           notification: {
             sound: "default",
             // Brand accent color (affects small icon/accents on many Android versions)
-            ...(data.event_type === "file_import_status"
-              ? { tag: data.notification_id }
-              : {}),
+            ...(data.event_type === "file_import_status" ? { tag: data.notification_id } : {}),
             color: "#7458FF",
             // Android: click_action triggers intent filter in AndroidManifest
             click_action: "FLUTTER_NOTIFICATION_CLICK",
@@ -537,9 +536,7 @@ async function sendFCMv1Notification(
         },
         apns: {
           headers: {
-            ...(data.event_type === "file_import_status"
-              ? { "apns-collapse-id": data.notification_id }
-              : {}),
+            ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.notification_id } : {}),
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
             "apns-priority": "10",
@@ -1130,8 +1127,7 @@ serve(async (req: Request) => {
     // Build notification message based on event type (with per-recipient split context)
     let recipientSplit: RecipientSplitContext | undefined = undefined;
     const capturedSplit = payload.recipient_split;
-    const hasCapturedSplit =
-      capturedSplit?.version === 1 &&
+    const hasCapturedSplit = capturedSplit?.version === 1 &&
       capturedSplit.recipient_user_id === user_id &&
       typeof capturedSplit.has_split === "boolean" &&
       Number.isSafeInteger(capturedSplit.share_cents) &&
@@ -1142,8 +1138,9 @@ serve(async (req: Request) => {
           isSplitForRecipient: capturedSplit.share_cents > 0,
           // A zero-share payer is financially involved. The activity message
           // describes the expense total rather than claiming they owe zero.
-          shareCents:
-            capturedSplit.share_cents > 0 ? capturedSplit.share_cents : null,
+          shareCents: capturedSplit.share_cents > 0
+            ? capturedSplit.share_cents
+            : null,
           totalCents: capturedSplit.total_cents,
           currency: capturedSplit.currency,
         };
@@ -1167,16 +1164,14 @@ serve(async (req: Request) => {
       contact?.preferred_language,
     );
 
-    // Send push notification to all active devices using FCM V1 API
-    let sentCount = 0;
-    let failedCount = 0;
-
     if (event_type === "recurring_reminder") {
-      const { data: deliverable, error } = await supabase.rpc(
-        "is_recurring_reminder_deliverable_v1",
-        { p_event_id: notification_event_id },
-      );
-      if (error) throw error;
+      // Resolved, stopped, unscheduled or no-longer-authorized occurrences are
+      // not delivered; the database owns that decision.
+      const { data: deliverable, error: deliverableError } = await supabase
+        .rpc("is_recurring_reminder_deliverable_v1", {
+          p_event_id: notification_event_id,
+        });
+      if (deliverableError) throw deliverableError;
       if (deliverable !== true) {
         await supabase
           .from("notification_events")
@@ -1199,33 +1194,31 @@ serve(async (req: Request) => {
         );
       }
     }
-    for (const device of devices) {
-      const send = () =>
-        sendFCMv1Notification(
-          device.push_token,
-          notificationMessage.title,
-          notificationMessage.body,
-          {
-            event_type,
-            household_id: household_id || "",
-            notification_id: notification_event_id,
-            ...notificationMessage.data,
-          },
-          accessToken,
-          imageUrl,
-          device.platform,
-          user_id,
-        );
 
-      const success =
-        event_type === "file_import_status"
-          ? await deliverFileImportPush(
-              supabase,
-              notification_event_id,
-              device.id,
-              send,
-            )
-          : await send();
+    // Send push notification to all active devices using FCM V1 API
+    let sentCount = 0;
+    let failedCount = 0;
+
+    for (const device of devices) {
+      const send = () => sendFCMv1Notification(
+        device.push_token,
+        notificationMessage.title,
+        notificationMessage.body,
+        {
+          event_type,
+          household_id: household_id || "",
+          notification_id: notification_event_id,
+          ...notificationMessage.data,
+        },
+        accessToken,
+        imageUrl,
+        device.platform,
+        user_id,
+      );
+
+      const success = event_type === "file_import_status"
+        ? await deliverFileImportPush(supabase, notification_event_id, device.id, send)
+        : await send();
 
       if (success) {
         sentCount++;
@@ -1234,9 +1227,7 @@ serve(async (req: Request) => {
       }
     }
 
-    const delivered =
-      sentCount > 0 &&
-      (event_type !== "file_import_status" || failedCount === 0);
+    const delivered = sentCount > 0 && (event_type !== "file_import_status" || failedCount === 0);
     // Update notification event status
     await supabase
       .from("notification_events")
@@ -1330,18 +1321,14 @@ function buildNotificationMessage(
   const actor = (expenseData.actor_name ||
     payload.actor_name ||
     t("Someone")) as string;
-  const householdName = (payload.household_name ||
-    t("your household")) as string;
+  const householdName = (payload.household_name || t("your household")) as string;
   const isRecurring =
     payload.is_recurring === true || expenseData.is_recurring === true;
   const recurringLabel = isRecurring ? t("recurring ") : "";
 
   switch (eventType) {
     case "file_import_status":
-      return {
-        ...fileImportMessage(payload, language),
-        data: { deep_link: "moneko://import" },
-      };
+      return { ...fileImportMessage(payload, language), data: { deep_link: "moneko://import" } };
     case "expense_added": {
       const batchCount = Number(payload.batch_count ?? payload.count ?? 0);
       const recurringCount = Number(payload.recurring_count ?? 0);
@@ -1408,8 +1395,8 @@ function buildNotificationMessage(
           )} to ${symbol}${(newC / 100).toFixed(2)}`;
         } else if (fields.indexOf("category") !== -1) {
           const rawCategory = String(expenseData.new_category ?? "");
-          const newCat =
-            localizeNotificationCategory(rawCategory, language) ?? rawCategory;
+          const newCat = localizeNotificationCategory(rawCategory, language) ??
+            rawCategory;
           body = t`changed expense category to ${newCat}`;
         } else if (fields.indexOf("currency") !== -1) {
           const newCur = String(expenseData.new_currency ?? "");
@@ -1562,17 +1549,14 @@ function buildNotificationMessage(
 
     case "income_acknowledged": {
       const acknowledgerName = String(
-        expenseData.acknowledger_name ||
-          payload.acknowledger_name ||
-          t("Someone"),
+        expenseData.acknowledger_name || payload.acknowledger_name || t("Someone"),
       );
       const code = expenseData.currency as string | undefined;
       const symbol = getCurrencySymbol(code);
       const cents = Number(expenseData.amount_cents ?? 0);
       const amount = `${symbol}${(cents / 100).toFixed(2)}`;
       const rawCategory = String(expenseData.category || t("income"));
-      const category =
-        localizeNotificationCategory(rawCategory, language) ?? rawCategory;
+      const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
       return {
         title: acknowledgerName,
         body: t`acknowledged your ${amount} ${category} income`,
@@ -1639,8 +1623,8 @@ function buildNotificationMessage(
           )} to ${symbol}${(newC / 100).toFixed(2)}`;
         } else if (fields.indexOf("category") !== -1) {
           const rawCategory = String(expenseData.new_category ?? "");
-          const newCat =
-            localizeNotificationCategory(rawCategory, language) ?? rawCategory;
+          const newCat = localizeNotificationCategory(rawCategory, language) ??
+            rawCategory;
           body = t`changed income category to ${newCat}`;
         } else if (fields.indexOf("currency") !== -1) {
           const newCur = String(expenseData.new_currency ?? "");
@@ -1650,9 +1634,7 @@ function buildNotificationMessage(
           body = t`changed income date to ${newDate}`;
         } else if (fields.indexOf("raw_text") !== -1) {
           const newN = String(expenseData.new_note ?? "").trim();
-          body = newN
-            ? t`updated income note: ${newN}`
-            : t`removed income note`;
+          body = newN ? t`updated income note: ${newN}` : t`removed income note`;
         } else if (fields.indexOf("source") !== -1) {
           const newSource = String(expenseData.source ?? "").trim();
           body = newSource
@@ -1701,9 +1683,7 @@ function buildNotificationMessage(
     }
 
     case "pockets_month_review": {
-      const cycleLabel = String(
-        payload.financial_cycle_label || t("this cycle"),
-      );
+      const cycleLabel = String(payload.financial_cycle_label || t("this cycle"));
       return {
         title: t`Review your ${cycleLabel} plan`,
         body: t("Review and update your pockets whenever you are ready."),
