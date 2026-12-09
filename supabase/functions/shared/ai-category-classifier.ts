@@ -31,6 +31,30 @@ export interface CategoryAttempt {
     | "cancelled"
     | "timed_out";
   itemCount: number;
+  /** Provider-reported usage; absent when the provider omits it. */
+  promptTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
+/** Copy provider-reported token counts onto an attempt for cost measurement. */
+function recordTokenUsage(attempt: CategoryAttempt, response: unknown): void {
+  const usage = (
+    response as {
+      response?: { raw?: { usageMetadata?: Record<string, unknown> } };
+    } | null
+  )?.response?.raw?.usageMetadata;
+  if (!usage || typeof usage !== "object") return;
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.trunc(value)
+      : undefined;
+  const prompt = count(usage.promptTokenCount);
+  const output = count(usage.candidatesTokenCount);
+  const total = count(usage.totalTokenCount);
+  if (prompt !== undefined) attempt.promptTokens = prompt;
+  if (output !== undefined) attempt.outputTokens = output;
+  if (total !== undefined) attempt.totalTokens = total;
 }
 
 /** Preserve valid specific labels. Spend the bounded inference budget on
@@ -191,6 +215,7 @@ export async function classifyTransactionCategories(params: {
             { signal },
           ),
       });
+      recordTokenUsage(attempt, response);
       if (stop.signal.aborted) {
         attempt.outcome = "cancelled";
         return;

@@ -408,3 +408,48 @@ test("authentication errors do not waste the deadline on other models", async ()
   assert.equal(result.categories[0], null);
   assert.equal(genAI.requests.length, 1);
 });
+
+test("classifier attempts record provider token usage only when it is reported", async () => {
+  const metered = await classifyTransactionCategories({
+    genAI: {
+      getGenerativeModel: () => ({
+        generateContent: async () => ({
+          response: {
+            functionCalls: () => [
+              {
+                name: "categorize_transactions",
+                args: { categories: ["groceries"] },
+              },
+            ],
+            raw: {
+              usageMetadata: {
+                promptTokenCount: 321,
+                candidatesTokenCount: 9,
+                totalTokenCount: 338,
+                thoughtsTokenCount: "not a number",
+              },
+            },
+          },
+        }),
+      }),
+    },
+    items: [item],
+    ...categories,
+    budgetMs: 6000,
+  });
+  assert.equal(metered.categories[0], "groceries");
+  const { promptTokens, outputTokens, totalTokens } = metered.attempts[0];
+  assert.deepEqual(
+    { promptTokens, outputTokens, totalTokens },
+    { promptTokens: 321, outputTokens: 9, totalTokens: 338 },
+  );
+
+  const unmetered = await classifyTransactionCategories({
+    genAI: provider([["groceries"]]),
+    items: [item],
+    ...categories,
+    budgetMs: 6000,
+  });
+  assert.equal(unmetered.categories[0], "groceries");
+  assert.equal("totalTokens" in unmetered.attempts[0], false);
+});
