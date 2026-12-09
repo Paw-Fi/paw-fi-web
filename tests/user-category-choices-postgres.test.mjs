@@ -19,16 +19,18 @@ async function database() {
     create table auth.users (id uuid primary key);
     create table public.households (id uuid primary key);
     create table public.household_members (household_id uuid, user_id uuid);
+    -- The real column is this enum; a text column would hide type errors.
+    create type public.transaction_type as enum ('expense', 'income');
     create table public.expenses (
       id uuid primary key, user_id uuid, household_id uuid, category text,
-      type text, merchant_id uuid, deleted_at timestamptz
+      type public.transaction_type, merchant_id uuid, deleted_at timestamptz
     );
     insert into auth.users values ('${owner}'), ('${member}'), ('${stranger}');
     insert into public.households values ('${household}');
     insert into public.household_members values ('${household}', '${owner}'), ('${household}', '${member}');
     insert into public.expenses values
       ('${personalExpense}', '${owner}', null, 'groceries', 'expense', null, null),
-      ('${sharedExpense}', '${owner}', '${household}', 'salary', 'INCOME', '00000000-0000-0000-0000-0000000000d1', null),
+      ('${sharedExpense}', '${owner}', '${household}', 'salary', 'income', '00000000-0000-0000-0000-0000000000d1', null),
       ('${deletedExpense}', '${owner}', null, 'rent', 'expense', null, now());
   `);
   await db.exec(

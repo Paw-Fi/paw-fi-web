@@ -1,7 +1,10 @@
 import {
+  AI_CATEGORY_PAST_CHOICES_POLICY,
   AI_CATEGORY_POLICY,
   buildCategoryAssignmentTools,
   isGenericAiCategory,
+  type PastCategoryChoice,
+  preparePastCategoryChoices,
   readCategoryAssignments,
 } from "./ai-category-policy.ts";
 import { runWithTimeout } from "./async-timeout.ts";
@@ -78,6 +81,12 @@ export async function classifyTransactionCategories(params: {
   initialCategories?: Array<string | null>;
   initialModel?: string;
   reviewInitialCategories?: boolean;
+  /**
+   * The user's own earlier category choices per item, in the same order as
+   * `items`. Sent as structured data beside that transaction; an item without
+   * choices leaves the request exactly as it is without this field.
+   */
+  userChoices?: Array<PastCategoryChoice[] | undefined>;
   sourceParts?: Array<Record<string, unknown>>;
   budgetMs: number;
   deadlineAt?: number;
@@ -110,6 +119,9 @@ export async function classifyTransactionCategories(params: {
       ? initial
       : null;
   });
+  const pastChoices = params.items.map((_, index) =>
+    preparePastCategoryChoices(params.userChoices?.[index], allowed[index]),
+  );
   const attempts: CategoryAttempt[] = [];
   const reviewed = params.items.map(() => !params.reviewInitialCategories);
   let lastError: unknown;
@@ -165,7 +177,11 @@ export async function classifyTransactionCategories(params: {
       ];
       const model = params.genAI.getGenerativeModel({
         model: models[index],
-        systemInstruction: `${AI_CATEGORY_POLICY}\nReturn one exact allowed category per input in the same order by calling categorize_transactions. This is a focused category recovery pass: an earlier generic answer is not evidence that no category fits. Reconsider the actual purchase or income source against the ENTIRE allowed catalog, including broad supported categories and custom categories. Use the original notification/source evidence instead of relying solely on the bank, processor or a short generated description. A transaction sourceTextIndex points to sourceTexts at that index; original image/audio parts are shared source evidence. Match the source evidence to each transaction rather than borrowing another transaction's purchase purpose. Return a generic category only when no more informative allowed category is supported; do not fabricate missing purchase details.`,
+        systemInstruction: `${AI_CATEGORY_POLICY}${
+          pending.some((i) => pastChoices[i].length)
+            ? `\n${AI_CATEGORY_PAST_CHOICES_POLICY}`
+            : ""
+        }\nReturn one exact allowed category per input in the same order by calling categorize_transactions. This is a focused category recovery pass: an earlier generic answer is not evidence that no category fits. Reconsider the actual purchase or income source against the ENTIRE allowed catalog, including broad supported categories and custom categories. Use the original notification/source evidence instead of relying solely on the bank, processor or a short generated description. A transaction sourceTextIndex points to sourceTexts at that index; original image/audio parts are shared source evidence. Match the source evidence to each transaction rather than borrowing another transaction's purchase purpose. Return a generic category only when no more informative allowed category is supported; do not fabricate missing purchase details.`,
         tools: buildCategoryAssignmentTools(pending.length),
       });
       const response = await runWithTimeout({
@@ -193,6 +209,9 @@ export async function classifyTransactionCategories(params: {
                                   sourceTextIndex:
                                     sourceTexts.indexOf(sourceText),
                                 }
+                              : {}),
+                            ...(pastChoices[i].length
+                              ? { pastChoices: pastChoices[i] }
                               : {}),
                           };
                         }),

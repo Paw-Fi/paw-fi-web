@@ -763,6 +763,34 @@ export function coerceCategoryToAllowed(
   return "other";
 }
 
+/**
+ * Mechanical match key for learned preferences and evidence. Letters, their
+ * combining marks and digits are kept; every other run becomes one space.
+ * Keeping marks matters: without them words in scripts that write vowels as
+ * marks (Devanagari, Thai, Arabic, Hebrew and others) collapse into each
+ * other. No language, merchant or country is interpreted.
+ */
+export function normalizeCategoryMatchKey(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .toString()
+    .normalize("NFKC")
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!cleaned) return null;
+  return Array.from(cleaned).slice(0, 80).join("");
+}
+
+/**
+ * Key of the older remembered descriptions (`user_category_preferences`).
+ * Existing rows were stored with it, so it must not change; new stores use
+ * normalizeCategoryMatchKey.
+ */
 export function normalizePreferenceMatchKey(
   raw: string | null | undefined,
 ): string | null {

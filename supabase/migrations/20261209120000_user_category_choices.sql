@@ -93,7 +93,7 @@ begin
     p_user_id,
     p_expense_id,
     v_expense.household_id,
-    case when lower(v_expense.type) = 'income' then 'income' else 'expense' end,
+    case when lower(v_expense.type::text) = 'income' then 'income' else 'expense' end,
     v_expense.category,
     nullif(left(btrim(p_previous_category), 96), ''),
     v_expense.merchant_id,

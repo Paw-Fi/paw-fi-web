@@ -57,3 +57,20 @@ test("moving the detailed table out of the general normaliser did not change it"
   assert.equal(normalizeCategory("groceries"), "groceries");
   assert.equal(normalizeCategory(null), "other");
 });
+
+test("the learning match key keeps combining marks so distinct words stay distinct", async () => {
+  const { normalizeCategoryMatchKey, normalizePreferenceMatchKey } = await import(
+    "../supabase/functions/shared/category-colors.ts"
+  );
+  // Words that differ only by a vowel mark must not share a key.
+  for (const [first, second] of [["दिन", "दान"], ["ร้าน", "ราน"], ["كَتَبَ", "كُتِبَ"], ["שָׁלוֹם", "שלם"]])
+    assert.notEqual(normalizeCategoryMatchKey(first), normalizeCategoryMatchKey(second));
+  assert.equal(normalizeCategoryMatchKey("  शर्मा   किराना-स्टोर। "), "शर्मा किराना स्टोर");
+  assert.equal(normalizeCategoryMatchKey("ร้านกาแฟ สมชาย!"), "ร้านกาแฟ สมชาย");
+  assert.equal(normalizeCategoryMatchKey("佐藤商店　本店"), "佐藤商店 本店");
+  assert.equal(normalizeCategoryMatchKey("Café Zoë #12"), "café zoë 12");
+  assert.equal(normalizeCategoryMatchKey(" – "), null);
+  assert.equal(Array.from(normalizeCategoryMatchKey("ก".repeat(200))).length, 80);
+  // The older key is frozen: existing remembered descriptions were stored with it.
+  assert.equal(normalizePreferenceMatchKey("दिन"), "द न");
+});

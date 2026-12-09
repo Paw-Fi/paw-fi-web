@@ -7,7 +7,11 @@ import {
   CATEGORY_CLASSIFIER_TEMPERATURE,
   categoryClassifierThinkingLevel,
 } from "../shared/ai-category-classifier.ts";
-import { AI_CATEGORY_POLICY } from "../shared/ai-category-policy.ts";
+import {
+  AI_CATEGORY_PAST_CHOICES_POLICY,
+  AI_CATEGORY_POLICY,
+  type PastCategoryChoice,
+} from "../shared/ai-category-policy.ts";
 import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
 import {
   createVertexGenerativeAI,
@@ -60,6 +64,8 @@ interface QualityResult {
   matched: boolean;
   /** Present only for cases with history. */
   matchedWithHistory?: boolean;
+  /** Whether the classifier was shown this case's history. */
+  historySupplied: boolean;
   elapsedMs: number;
   calls: number;
   totalTokens: number | null;
@@ -210,6 +216,25 @@ function scoreBy(
 }
 
 const EVALUATION_BUDGET_MS = 30000;
+const FIXED_INPUTS = { amount: 123.45, currency: "EUR", date: "2026-10-13" };
+
+/** A case's history as past choices, dated back from the fixed evaluation date. */
+export function historyAsPastChoices(
+  history: QualityHistoryEntry[],
+): PastCategoryChoice[] {
+  return history.map((entry) => {
+    const date = new Date(`${FIXED_INPUTS.date}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - (entry.daysAgo ?? 0));
+    return {
+      category: entry.category,
+      merchant: entry.merchant,
+      description: entry.description,
+      ...(entry.daysAgo == null
+        ? {}
+        : { date: date.toISOString().slice(0, 10) }),
+    };
+  });
+}
 
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -225,9 +250,13 @@ async function sha256(text: string): Promise<string> {
  * Everything that must be identical for two runs to be comparable. Two reports
  * are comparable only when this block matches apart from pipeline and label.
  */
-async function describeConfiguration(cases: QualityCase[], label: string) {
+async function describeConfiguration(
+  cases: QualityCase[],
+  label: string,
+  withHistory: boolean,
+) {
   return {
-    pipeline: "classifier_only",
+    pipeline: withHistory ? "classifier_with_history" : "classifier_only",
     label,
     models: [...GEMINI_MODEL_FALLBACKS],
     temperature: CATEGORY_CLASSIFIER_TEMPERATURE,
@@ -240,6 +269,9 @@ async function describeConfiguration(cases: QualityCase[], label: string) {
     budgetMs: EVALUATION_BUDGET_MS,
     hedgeDelayMs: null,
     policySha256: await sha256(AI_CATEGORY_POLICY),
+    // Used only when history is supplied; recorded in both modes so the two
+    // configurations stay identical apart from the pipeline.
+    pastChoicesPolicySha256: await sha256(AI_CATEGORY_PAST_CHOICES_POLICY),
     expenseCategories: {
       count: getExpenseCategories().length,
       sha256: await sha256(JSON.stringify(getExpenseCategories())),
@@ -249,7 +281,7 @@ async function describeConfiguration(cases: QualityCase[], label: string) {
       sha256: await sha256(JSON.stringify(getIncomeCategories())),
     },
     cases: { count: cases.length, sha256: await sha256(JSON.stringify(cases)) },
-    fixedInputs: { amount: 123.45, currency: "EUR", date: "2026-10-13" },
+    fixedInputs: FIXED_INPUTS,
   };
 }
 
@@ -263,6 +295,7 @@ function percentile(sorted: number[], fraction: number): number | null {
 export async function evaluateQualityCases(
   cases: QualityCase[],
   genAI: ReturnType<typeof createVertexGenerativeAI>,
+  options: { withHistory?: boolean } = {},
 ) {
   const results: QualityResult[] = [];
   for (const row of cases) {
@@ -271,10 +304,9 @@ export async function evaluateQualityCases(
       description: row.description,
       merchant: row.merchant,
       sourceText: row.sourceText,
-      amount: 123.45,
-      currency: "EUR",
-      date: "2026-10-13",
+      ...FIXED_INPUTS,
     };
+    const historySupplied = Boolean(options.withHistory && row.history?.length);
     const startedAt = Date.now();
     const result = await classifyTransactionCategories({
       genAI,
@@ -288,6 +320,10 @@ export async function evaluateQualityCases(
         ...getIncomeCategories(),
         ...(item.type === "income" ? (row.customCategories ?? []) : []),
       ],
+      // Absent in classifier-only mode, so that request is unchanged.
+      ...(historySupplied
+        ? { userChoices: [historyAsPastChoices(row.history!)] }
+        : {}),
     });
     const actual = result.categories[0];
     const tokens = result.attempts.map((attempt) => attempt.totalTokens);
@@ -312,6 +348,7 @@ export async function evaluateQualityCases(
               ].includes(actual),
           }
         : {}),
+      historySupplied,
       elapsedMs: Date.now() - startedAt,
       calls: result.attempts.length,
       totalTokens: tokens.some((count) => count === undefined)
@@ -321,6 +358,11 @@ export async function evaluateQualityCases(
     });
   }
   const matched = results.filter((row) => row.matched).length;
+  // Correct for what the classifier was shown: the with-history label where
+  // history was supplied, the transaction-alone label everywhere else.
+  const matchedForPipeline = results.filter((row) =>
+    row.historySupplied ? row.matchedWithHistory : row.matched,
+  ).length;
   const withHistory = results.filter(
     (row) => row.matchedWithHistory !== undefined,
   );
@@ -332,6 +374,10 @@ export async function evaluateQualityCases(
     matched,
     unresolved: results.filter((row) => row.actual === null).length,
     accuracy: matched / results.length,
+    forPipeline: {
+      matched: matchedForPipeline,
+      accuracy: matchedForPipeline / results.length,
+    },
     byGroup: scoreBy(results, (row) => row.group),
     byScript: scoreBy(results, (row) => row.script),
     byLanguage: scoreBy(results, (row) => row.language),
@@ -340,6 +386,8 @@ export async function evaluateQualityCases(
     historyCases: {
       evaluated: withHistory.length,
       matched: withHistory.filter((row) => row.matchedWithHistory).length,
+      // Cases where the classifier was actually shown the history.
+      supplied: results.filter((row) => row.historySupplied).length,
     },
     latencyMs: {
       p50: percentile(latency, 0.5),
@@ -381,14 +429,18 @@ if (Deno.mainModule === import.meta.url) {
   try {
     const outArg = Deno.args.find((arg) => arg.startsWith("--out="));
     const labelArg = Deno.args.find((arg) => arg.startsWith("--label="));
+    const withHistory = Deno.args.includes("--with-history");
     if (
       Deno.args.some(
         (arg) =>
-          arg !== "--check-fixtures" && arg !== outArg && arg !== labelArg,
+          arg !== "--check-fixtures" &&
+          arg !== "--with-history" &&
+          arg !== outArg &&
+          arg !== labelArg,
       )
     )
       throw new Error(
-        "Supported options: --check-fixtures, --out=<file>, --label=<text>",
+        "Supported options: --check-fixtures, --with-history, --out=<file>, --label=<text>",
       );
     const cases = await loadQualityCases();
     if (Deno.args.includes("--check-fixtures")) {
@@ -414,11 +466,13 @@ if (Deno.mainModule === import.meta.url) {
         configuration: await describeConfiguration(
           cases,
           labelArg?.slice("--label=".length) ?? "",
+          withHistory,
         ),
         startedAt: new Date().toISOString(),
         ...(await evaluateQualityCases(
           cases,
           createVertexGenerativeAI(config),
+          { withHistory },
         )),
       };
       const report = JSON.stringify(result, null, 2);

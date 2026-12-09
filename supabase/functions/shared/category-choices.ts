@@ -1,4 +1,4 @@
-import { normalizePreferenceMatchKey } from "./category-colors.ts";
+import { normalizeCategoryMatchKey } from "./category-colors.ts";
 import {
   fetchUserCustomCategories,
   fetchUserHiddenCategories,
@@ -87,8 +87,8 @@ export async function recordUserCategoryChoice(params: {
       p_expense_id: params.expenseId,
       p_category: category,
       p_previous_category: params.previousCategory,
-      p_merchant_key: normalizePreferenceMatchKey(params.merchant),
-      p_description_key: normalizePreferenceMatchKey(params.description),
+      p_merchant_key: normalizeCategoryMatchKey(params.merchant),
+      p_description_key: normalizeCategoryMatchKey(params.description),
       p_source: params.source,
     });
     const { error } = await (typeof call?.abortSignal === "function"
