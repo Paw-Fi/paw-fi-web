@@ -40,8 +40,16 @@ import {
   mergeAllowedCategories,
   normalizeStoredUserCategory,
 } from "../shared/user-categories.ts";
-import { isGenericAiCategory } from "../shared/ai-category-policy.ts";
+import {
+  isGenericAiCategory,
+  type PastCategoryChoice,
+} from "../shared/ai-category-policy.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
+import { sanitizeCategoryName } from "../shared/category-colors.ts";
+import {
+  isCategoryResolverEnabledFor,
+  resolveTransactionCategory,
+} from "../shared/category-resolver.ts";
 import { assertAccountInScope, getAccountOrNull } from "../shared/accounts.ts";
 import {
   buildHouseholdSplitRecords,
@@ -1633,6 +1641,8 @@ async function categorizeWithAI(params: {
   initialCategory?: string | null;
   initialCategoryModel?: string | null;
   sourceText?: string;
+  /** The user's matching past choices. Omitted: the request is as today. */
+  userChoices?: PastCategoryChoice[];
 }): Promise<{ category: string; reviewed: boolean }> {
   const startedAt = Date.now();
   const attempts: Array<{
@@ -1693,6 +1703,9 @@ async function categorizeWithAI(params: {
         : undefined,
       initialModel: params.initialCategoryModel ?? undefined,
       reviewInitialCategories: true,
+      ...(params.userChoices?.length
+        ? { userChoices: [params.userChoices] }
+        : {}),
       onAttempt: (attempt) => attempts.push(attempt),
     });
     const category = result.categories[0];
@@ -2528,10 +2541,14 @@ Deno.serve(async (req: Request) => {
     let resolvedCategory = "other";
     let categoryResolutionOrigin = "context_unavailable";
     try {
-      const [customCategories, hiddenCategories] = await Promise.all([
-        fetchUserCustomCategories({ supabase, userId }),
-        fetchUserHiddenCategories({ supabase, userId }),
-      ]);
+      // The resolver switch is read with the catalogue, never as an extra
+      // round trip. It cannot throw; any error means off.
+      const [customCategories, hiddenCategories, categoryResolverEnabled] =
+        await Promise.all([
+          fetchUserCustomCategories({ supabase, userId }),
+          fetchUserHiddenCategories({ supabase, userId }),
+          isCategoryResolverEnabledFor({ supabase, userId }),
+        ]);
       const { allowedExpenseSet, allowedIncomeSet } = mergeAllowedCategories({
         customCategories,
         hiddenCategories,
@@ -2543,113 +2560,193 @@ Deno.serve(async (req: Request) => {
 
       const allowedCategories =
         transactionType === "income" ? allowedIncomeSet : allowedExpenseSet;
-      const hint =
-        typeof tx.categoryHint === "string" && tx.categoryHint.trim()
-          ? normalizeStoredUserCategory(tx.categoryHint)
-          : null;
-      const categoryHint =
-        hint && allowedCategories.has(hint) && !isGenericAiCategory(hint)
-          ? hint
-          : null;
-      const upstreamCategoryStatus = !hint
-        ? "missing"
-        : !allowedCategories.has(hint)
-          ? "invalid"
-          : categoryHint
-            ? "specific"
-            : "generic";
-      const lookup = {
-        supabase,
-        userId,
-        transactionType,
-        allowed: allowedCategories,
-      } as const;
-      const verifiedHint = tx.categoryHintVerified === true ? hint : null;
-      // The verified source may have since been hidden; only the target has to
-      // be in the current catalog for an existing rule to apply.
-      const upstreamRemap = verifiedHint
-        ? await fetchCategoryRemapTarget({ ...lookup, category: verifiedHint })
-        : null;
-      const useVerifiedHint =
-        verifiedHint !== null &&
-        (upstreamRemap !== null || verifiedHint === categoryHint);
-      const base = useVerifiedHint
-        ? { category: verifiedHint, reviewed: true }
-        : await categorizeWithAI({
-            captureId: idempotencyClaimId,
-            genAI,
-            merchantName: merchantDisplay,
-            transactionType,
+      // Only the internal service (classify-notification-capture) can vouch
+      // that an upstream review confirmed the hint. A signed-in client's claim
+      // is ignored, so its hint is reviewed like any other.
+      const categoryHintVerified =
+        authResult.isInternalService === true &&
+        tx.categoryHintVerified === true;
+      if (tx.categoryHintVerified === true && !categoryHintVerified) {
+        console.warn(
+          "[save-wallet-transaction] Ignored a client's categoryHintVerified",
+          { captureId: idempotencyClaimId, captureSource },
+        );
+      }
+      if (categoryResolverEnabled) {
+        const hinted =
+          typeof tx.categoryHint === "string"
+            ? sanitizeCategoryName(tx.categoryHint)
+            : null;
+        const resolution = await resolveTransactionCategory({
+          supabase,
+          userId,
+          // Membership of this space was verified above, before any claim.
+          householdId,
+          transactionType,
+          allowed: allowedCategories,
+          // Anchors come from the values stored on the row.
+          transaction: {
+            merchant: merchantForStorage,
+            description,
             amount: tx.amount,
             currency,
             date: normalizedDate,
-            note: tx.note,
-            initialCategory: categoryHint,
-            initialCategoryModel: tx.categoryHintModel,
-            sourceText:
-              typeof tx.merchantSourceText === "string"
-                ? tx.merchantSourceText
-                : undefined,
-            expenseCategories: expenseCategoryList,
-            incomeCategories: incomeCategoryList,
-            redactFailureContext: isNotificationCapture,
-          });
-      const aiCategory = allowedCategories.has(base.category)
-        ? base.category
-        : "other";
-
-      // Category rules apply only to the original, supported category, never
-      // to another rule's result or to an unavailable review's fallback.
-      const remapped =
-        upstreamRemap ??
-        (!useVerifiedHint &&
-        base.reviewed &&
-        allowedCategories.has(base.category) &&
-        base.category !== verifiedHint
+          },
+          hint: { category: tx.categoryHint, verified: categoryHintVerified },
+          classify: (pastChoices) =>
+            categorizeWithAI({
+              captureId: idempotencyClaimId,
+              genAI,
+              merchantName: merchantDisplay,
+              transactionType,
+              amount: tx.amount,
+              currency,
+              date: normalizedDate,
+              note: tx.note,
+              initialCategory:
+                hinted &&
+                allowedCategories.has(hinted) &&
+                !isGenericAiCategory(hinted)
+                  ? hinted
+                  : null,
+              initialCategoryModel: tx.categoryHintModel,
+              sourceText:
+                typeof tx.merchantSourceText === "string"
+                  ? tx.merchantSourceText
+                  : undefined,
+              expenseCategories: expenseCategoryList,
+              incomeCategories: incomeCategoryList,
+              redactFailureContext: isNotificationCapture,
+              userChoices: pastChoices,
+            }),
+        });
+        resolvedCategory = resolution.category;
+        categoryResolutionOrigin = resolution.origin;
+        // Ids, counts and codes only: never the transaction or its category.
+        console.log("[save-wallet-transaction] Category resolution:", {
+          captureId: idempotencyClaimId,
+          captureSource,
+          categoryResolutionOrigin,
+          preferenceId: resolution.log.preferenceId,
+          evidenceCount: resolution.log.evidenceCount,
+          classifyCalled: resolution.log.classifyCalled,
+          degraded: resolution.log.degraded,
+          expenseCategoryCount: expenseCategoryList.length,
+          incomeCategoryCount: incomeCategoryList.length,
+        });
+      } else {
+        const hint =
+          typeof tx.categoryHint === "string" && tx.categoryHint.trim()
+            ? normalizeStoredUserCategory(tx.categoryHint)
+            : null;
+        const categoryHint =
+          hint && allowedCategories.has(hint) && !isGenericAiCategory(hint)
+            ? hint
+            : null;
+        const upstreamCategoryStatus = !hint
+          ? "missing"
+          : !allowedCategories.has(hint)
+            ? "invalid"
+            : categoryHint
+              ? "specific"
+              : "generic";
+        const lookup = {
+          supabase,
+          userId,
+          transactionType,
+          allowed: allowedCategories,
+        } as const;
+        const verifiedHint = categoryHintVerified ? hint : null;
+        // The verified source may have since been hidden; only the target has
+        // to be in the current catalog for an existing rule to apply.
+        const upstreamRemap = verifiedHint
           ? await fetchCategoryRemapTarget({
               ...lookup,
-              category: base.category,
-            })
-          : null);
-      const confirmedCategory =
-        remapped === null
-          ? await fetchConfirmedCategoryForDescription({
-              ...lookup,
-              description,
+              category: verifiedHint,
             })
           : null;
-      resolvedCategory = remapped ?? confirmedCategory ?? aiCategory;
-      categoryResolutionOrigin =
-        remapped !== null
-          ? "explicit_remap"
-          : confirmedCategory !== null
-            ? "confirmed_preference"
-            : useVerifiedHint
-              ? "upstream_specific"
-              : base.reviewed
-                ? "semantic_recovery"
-                : "review_unavailable";
-
-      console.log(
-        "[save-wallet-transaction] Category resolution:",
-        isNotificationCapture
-          ? {
+        const useVerifiedHint =
+          verifiedHint !== null &&
+          (upstreamRemap !== null || verifiedHint === categoryHint);
+        const base = useVerifiedHint
+          ? { category: verifiedHint, reviewed: true }
+          : await categorizeWithAI({
               captureId: idempotencyClaimId,
-              captureSource,
-              categoryResolutionOrigin,
-              upstreamCategoryStatus,
-              aiCategory,
-              resolved: resolvedCategory,
-              changedByUserRuleOrAllowedSet: resolvedCategory !== aiCategory,
-              expenseCategoryCount: expenseCategoryList.length,
-              incomeCategoryCount: incomeCategoryList.length,
-            }
-          : {
-              merchant: merchantDisplay,
-              aiCategory,
-              resolved: resolvedCategory,
-            },
-      );
+              genAI,
+              merchantName: merchantDisplay,
+              transactionType,
+              amount: tx.amount,
+              currency,
+              date: normalizedDate,
+              note: tx.note,
+              initialCategory: categoryHint,
+              initialCategoryModel: tx.categoryHintModel,
+              sourceText:
+                typeof tx.merchantSourceText === "string"
+                  ? tx.merchantSourceText
+                  : undefined,
+              expenseCategories: expenseCategoryList,
+              incomeCategories: incomeCategoryList,
+              redactFailureContext: isNotificationCapture,
+            });
+        const aiCategory = allowedCategories.has(base.category)
+          ? base.category
+          : "other";
+
+        // Category rules apply only to the original, supported category,
+        // never to another rule's result or an unavailable review's fallback.
+        const remapped =
+          upstreamRemap ??
+          (!useVerifiedHint &&
+          base.reviewed &&
+          allowedCategories.has(base.category) &&
+          base.category !== verifiedHint
+            ? await fetchCategoryRemapTarget({
+                ...lookup,
+                category: base.category,
+              })
+            : null);
+        const confirmedCategory =
+          remapped === null
+            ? await fetchConfirmedCategoryForDescription({
+                ...lookup,
+                description,
+              })
+            : null;
+        resolvedCategory = remapped ?? confirmedCategory ?? aiCategory;
+        categoryResolutionOrigin =
+          remapped !== null
+            ? "explicit_remap"
+            : confirmedCategory !== null
+              ? "confirmed_preference"
+              : useVerifiedHint
+                ? "upstream_specific"
+                : base.reviewed
+                  ? "semantic_recovery"
+                  : "review_unavailable";
+
+        console.log(
+          "[save-wallet-transaction] Category resolution:",
+          isNotificationCapture
+            ? {
+                captureId: idempotencyClaimId,
+                captureSource,
+                categoryResolutionOrigin,
+                upstreamCategoryStatus,
+                aiCategory,
+                resolved: resolvedCategory,
+                changedByUserRuleOrAllowedSet:
+                  resolvedCategory !== aiCategory,
+                expenseCategoryCount: expenseCategoryList.length,
+                incomeCategoryCount: incomeCategoryList.length,
+              }
+            : {
+                merchant: merchantDisplay,
+                aiCategory,
+                resolved: resolvedCategory,
+              },
+        );
+      }
     } catch (catError) {
       console.error(
         "[save-wallet-transaction] Category resolution failed:",

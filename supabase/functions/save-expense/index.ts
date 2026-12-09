@@ -33,6 +33,10 @@ import {
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
+  isUserCategorySource,
+  scheduleManualCategoryChoiceRecording,
+} from "../shared/manual-category-choice.ts";
+import {
   assertAccountInScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
@@ -99,6 +103,7 @@ interface RequestBody {
   category: string; // Category name
   categoryIconKey?: string | null;
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
+  categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
@@ -357,6 +362,7 @@ Deno.serve(
         detection.isGpt && normalizedIdempotencyKey ? userId : null;
       if (detection.isGpt && normalizedIdempotencyKey) userId = null;
       let contactId: string | null = null;
+      let isAuthenticatedUserRequest = false;
 
       if (!detection.isGpt) {
         const authResult = await authenticateUserOrInternalSecret(
@@ -385,6 +391,7 @@ Deno.serve(
           );
         }
 
+        isAuthenticatedUserRequest = !authResult.isInternalService;
         if (authResult.isInternalService) {
           if (!userId) {
             return errorResponse("userId is required", 400);
@@ -505,7 +512,12 @@ Deno.serve(
         );
       }
 
-      if (body.categoryAlreadyResolved !== true) {
+      // A category the user picked themselves is stored as chosen: no
+      // remembered description or category rule replaces it.
+      if (
+        body.categoryAlreadyResolved !== true &&
+        !isUserCategorySource(body.categorySource)
+      ) {
         try {
           const [remaps, confirmedPreferences] = await Promise.all([
             fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
@@ -827,6 +839,25 @@ Deno.serve(
           e,
         );
       }
+
+      // Record-only evidence of a category the user picked themselves. It
+      // runs off the response path and can never fail or delay the save.
+      const categoryChoiceRecording = scheduleManualCategoryChoiceRecording({
+        supabase,
+        categorySource: body.categorySource,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: detection.isGpt,
+        userId,
+        transactionType: "expense",
+        savedTransaction: expense as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
+      if (
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // GPT requests do not support household functionality
       if (detection.isGpt) {

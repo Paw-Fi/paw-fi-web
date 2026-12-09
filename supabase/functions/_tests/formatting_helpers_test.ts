@@ -35,13 +35,16 @@ Deno.test(
 );
 
 Deno.test(
-  "formatting helpers: buildCategoryGuide keeps canonical mapping behavior",
+  "formatting helpers: buildCategoryGuide lists a custom name as stored, never as a built-in alias",
   () => {
     const guide = buildCategoryGuide(["restaurant", "unknown"]);
 
-    assert(guide.includes("restaurants ("));
-    assert(!guide.includes("restaurant ("));
+    // "restaurant" is the user's own category, distinct from "restaurants".
+    assert(guide.includes("restaurant ("));
+    assert(!guide.includes("restaurants ("));
+    // A reserved placeholder is still read as other.
     assert(guide.includes("other ("));
+    assert(!guide.includes("unknown ("));
   },
 );
 

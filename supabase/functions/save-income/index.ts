@@ -31,6 +31,10 @@ import {
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
+  isUserCategorySource,
+  scheduleManualCategoryChoiceRecording,
+} from "../shared/manual-category-choice.ts";
+import {
   assertAccountInScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
@@ -93,6 +97,7 @@ interface RequestBody {
   category: string; // Category name (required, e.g., 'income:salary')
   categoryIconKey?: string | null;
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
+  categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code (required)
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
@@ -259,6 +264,7 @@ Deno.serve(
       const userId = authResult.isInternalService
         ? sanitizeUuid(body.userId)
         : authResult.userId;
+      const isAuthenticatedUserRequest = !authResult.isInternalService;
 
       if (!userId) {
         return errorResponse("Valid userId is required", 400);
@@ -408,7 +414,12 @@ Deno.serve(
         );
       }
 
-      if (body.categoryAlreadyResolved !== true) {
+      // A category the user picked themselves is stored as chosen: no
+      // remembered description or category rule replaces it.
+      if (
+        body.categoryAlreadyResolved !== true &&
+        !isUserCategorySource(body.categorySource)
+      ) {
         try {
           const [remaps, confirmedPreferences] = await Promise.all([
             fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
@@ -789,6 +800,25 @@ Deno.serve(
           e,
         );
       }
+
+      // Record-only evidence of a category the user picked themselves. It
+      // runs off the response path and can never fail or delay the save.
+      const categoryChoiceRecording = scheduleManualCategoryChoiceRecording({
+        supabase,
+        categorySource: body.categorySource,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: false,
+        userId,
+        transactionType: "income",
+        savedTransaction: responseIncome as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
+      if (
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // If household income, create notification for household members (portfolio skips sharing/notifications)
       if (resolvedHouseholdId && !isPortfolio) {
