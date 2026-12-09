@@ -1,11 +1,19 @@
 import { normalizePreferenceMatchKey } from "./category-colors.ts";
+import {
+  fetchUserCustomCategories,
+  fetchUserHiddenCategories,
+  mergeAllowedCategories,
+  normalizeStoredUserCategory,
+} from "./user-categories.ts";
 
-interface RpcClient {
-  rpc: (
-    fn: string,
-    args: Record<string, unknown>,
-  ) => PromiseLike<{ error: { code?: string } | null }>;
-}
+// deno-lint-ignore no-explicit-any
+type ServiceClient = {
+  from: (table: string) => any;
+  rpc: (...args: any[]) => any;
+};
+
+/** Upper bound for the background write, so it can never hold a worker open. */
+const RECORD_TIMEOUT_MS = 5000;
 
 /** Off unless explicitly enabled, so deploying the code changes nothing. */
 export function isCategoryChoiceRecordingEnabled(): boolean {
@@ -37,29 +45,55 @@ export function isExplicitUserCategoryCorrection(params: {
 }
 
 /**
- * Record the category now stored on a transaction as the user's own choice.
- * The database reads the category, type, space and merchant identity from the
- * transaction row and checks the actor may act on it. Never throws: evidence
- * must not affect the save it follows. Logs carry no transaction content.
+ * Record a user's own category choice for a transaction as evidence.
+ *
+ * The category must be in the user's current list for that transaction type;
+ * anything else is not evidence. The database then reads type, space and
+ * merchant identity from the transaction row, checks the actor may act on it,
+ * and stores the choice only while the row still holds this category.
+ *
+ * Never throws: evidence must not affect the save it follows. Logs carry an
+ * error code only, never transaction content.
  */
 export async function recordUserCategoryChoice(params: {
-  supabase: RpcClient;
+  supabase: ServiceClient;
   userId: string;
   expenseId: string;
+  transactionType: "expense" | "income";
+  category: string;
   previousCategory: string | null;
   merchant: string | null;
   description: string | null;
   source: "correction" | "manual_entry";
 }): Promise<void> {
   try {
-    const { error } = await params.supabase.rpc("record_user_category_choice", {
+    const category = normalizeStoredUserCategory(params.category);
+    const [customCategories, hiddenCategories] = await Promise.all([
+      fetchUserCustomCategories(params),
+      fetchUserHiddenCategories(params),
+    ]);
+    const allowed = mergeAllowedCategories({
+      customCategories,
+      hiddenCategories,
+    });
+    const allowedForType =
+      params.transactionType === "income"
+        ? allowed.allowedIncomeSet
+        : allowed.allowedExpenseSet;
+    if (!allowedForType.has(category)) return;
+
+    const call = params.supabase.rpc("record_user_category_choice", {
       p_user_id: params.userId,
       p_expense_id: params.expenseId,
+      p_category: category,
       p_previous_category: params.previousCategory,
       p_merchant_key: normalizePreferenceMatchKey(params.merchant),
       p_description_key: normalizePreferenceMatchKey(params.description),
       p_source: params.source,
     });
+    const { error } = await (typeof call?.abortSignal === "function"
+      ? call.abortSignal(AbortSignal.timeout(RECORD_TIMEOUT_MS))
+      : call);
     if (error)
       console.warn("[category-choices] record failed", {
         code: error.code ?? "unknown",
@@ -67,4 +101,55 @@ export async function recordUserCategoryChoice(params: {
   } catch {
     console.warn("[category-choices] record failed", { code: "exception" });
   }
+}
+
+/**
+ * Run evidence recording after a successful category edit without delaying or
+ * failing the response. Returns the task so a caller or test can await it.
+ */
+export function scheduleCategoryCorrectionRecording(params: {
+  supabase: ServiceClient;
+  isAuthenticatedUser: boolean;
+  isAssistantRequest: boolean;
+  userId: string | null;
+  expenseId: string;
+  requestedCategory: unknown;
+  previousCategory: unknown;
+  updatedExpense: Record<string, unknown> | null | undefined;
+}): Promise<void> | null {
+  const updated = params.updatedExpense;
+  if (
+    !params.userId ||
+    !updated ||
+    !isCategoryChoiceRecordingEnabled() ||
+    !isExplicitUserCategoryCorrection({
+      isAuthenticatedUser: params.isAuthenticatedUser,
+      isAssistantRequest: params.isAssistantRequest,
+      requestedCategory: params.requestedCategory,
+      previousCategory: params.previousCategory,
+      updatedCategory: updated.category,
+    })
+  )
+    return null;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const task = recordUserCategoryChoice({
+    supabase: params.supabase,
+    userId: params.userId,
+    expenseId: params.expenseId,
+    transactionType:
+      text(updated.type)?.toLowerCase() === "income" ? "income" : "expense",
+    category: updated.category as string,
+    previousCategory: text(params.previousCategory),
+    merchant: text(updated.merchant),
+    description: text(updated.raw_text),
+    source: "correction",
+  });
+  // Keep the worker alive for the write when the platform supports it. The
+  // task never rejects, so an unawaited run cannot surface as an error.
+  (
+    globalThis as {
+      EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
+    }
+  ).EdgeRuntime?.waitUntil?.(task);
+  return task;
 }

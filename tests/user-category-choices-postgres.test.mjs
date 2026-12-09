@@ -43,10 +43,11 @@ async function database() {
   return db;
 }
 
-const record = (db, user, expense, previous = "other", merchant = "佐藤商店", description = "牛乳と卵") =>
+// By default the actor's chosen category is whatever the row currently holds.
+const record = async (db, user, expense, previous = "other", merchant = "佐藤商店", description = "牛乳と卵", category) =>
   db.query(
-    "select public.record_user_category_choice($1, $2, $3, $4, $5, 'correction')",
-    [user, expense, previous, merchant, description],
+    "select public.record_user_category_choice($1, $2, coalesce($6, (select category from public.expenses where id = $2), 'missing'), $3, $4, $5, 'correction')",
+    [user, expense, previous, merchant, description, category ?? null],
   );
 const rows = async (db) =>
   (await db.query("select * from public.user_category_choices order by created_at, id")).rows;
@@ -90,11 +91,39 @@ test("recording is idempotent under retries, replays and concurrent requests", a
     // assigned; a stale replay then records the row's current value, not its own.
     await db.query("update public.expenses set category = 'snacks' where id = $1", [personalExpense]);
     await record(db, owner, personalExpense, "groceries");
-    await record(db, owner, personalExpense, "stale replay");
+    // A stale replay of the earlier choice no longer matches the row.
+    await record(db, owner, personalExpense, "stale replay", "m", "d", "groceries");
     const [row] = await rows(db);
     assert.equal((await rows(db)).length, 1);
     assert.equal(row.category_name, "snacks");
     assert.equal(row.previous_category, "other");
+    assert.equal(row.merchant_key, "佐藤商店");
+  } finally {
+    await db.close();
+  }
+});
+
+test("a choice overtaken by another member's edit is not attributed to the first actor", async () => {
+  const db = await database();
+  try {
+    // The owner chose "bonus", but the member's edit to "salary" landed last.
+    await record(db, owner, sharedExpense, "income", null, null, "bonus");
+    assert.deepEqual(await rows(db), []);
+    await record(db, member, sharedExpense, "income", null, null, " Salary ");
+    assert.deepEqual((await rows(db)).map((row) => [row.user_id, row.category_name]), [[member, "salary"]]);
+  } finally {
+    await db.close();
+  }
+});
+
+test("evidence of a transaction the user later deleted is cleaned up", async () => {
+  const db = await database();
+  try {
+    await record(db, owner, personalExpense);
+    await db.query("update public.expenses set deleted_at = now() where id = $1", [personalExpense]);
+    await db.query("insert into public.expenses (id, user_id, category, type) values ('00000000-0000-0000-0000-0000000000c5', $1, 'rent', 'expense')", [owner]);
+    await record(db, owner, "00000000-0000-0000-0000-0000000000c5");
+    assert.deepEqual((await rows(db)).map((row) => row.category_name), ["rent"]);
   } finally {
     await db.close();
   }

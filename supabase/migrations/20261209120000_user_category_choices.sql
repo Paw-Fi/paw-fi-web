@@ -2,7 +2,7 @@
 -- Record-only: nothing reads this table yet, so classification is unchanged.
 --
 -- Rollback (no other object depends on these):
---   drop function if exists public.record_user_category_choice(uuid, uuid, text, text, text, text);
+--   drop function if exists public.record_user_category_choice(uuid, uuid, text, text, text, text, text);
 --   drop table if exists public.user_category_choices;
 
 create table public.user_category_choices (
@@ -39,13 +39,15 @@ alter table public.user_category_choices enable row level security;
 revoke all on public.user_category_choices from public, anon, authenticated;
 grant select, insert, update, delete on public.user_category_choices to service_role;
 
--- Records the category currently stored on the transaction as the actor's
--- choice. Space, type, category and merchant identity are read from the
--- transaction row, so a late or replayed request can never record a value the
--- transaction does not hold, or place it in another space.
+-- Records the actor's category choice for a transaction. Space, type and
+-- merchant identity are read from the transaction row, and the choice is
+-- stored only while the row still holds the category the actor picked. A late
+-- or replayed request, or one overtaken by another member's edit, therefore
+-- records nothing instead of attributing someone else's category to the actor.
 create function public.record_user_category_choice(
   p_user_id uuid,
   p_expense_id uuid,
+  p_category text,
   p_previous_category text,
   p_merchant_key text,
   p_description_key text,
@@ -70,6 +72,7 @@ begin
   if not found
     or v_expense.category is null
     or char_length(v_expense.category) not between 1 and 96
+    or lower(btrim(v_expense.category)) is distinct from lower(btrim(p_category))
   then
     return;
   end if;
@@ -113,6 +116,11 @@ begin
     and c.household_id is not distinct from v_expense.household_id
     and (
       c.chosen_at < now() - c_keep_for
+      -- A transaction the user has since deleted keeps no evidence.
+      or exists (
+        select 1 from public.expenses e
+        where e.id = c.expense_id and e.deleted_at is not null
+      )
       or c.id in (
         select k.id
         from public.user_category_choices k
@@ -125,7 +133,7 @@ begin
 end;
 $$;
 
-revoke all on function public.record_user_category_choice(uuid, uuid, text, text, text, text)
+revoke all on function public.record_user_category_choice(uuid, uuid, text, text, text, text, text)
   from public, anon, authenticated;
-grant execute on function public.record_user_category_choice(uuid, uuid, text, text, text, text)
+grant execute on function public.record_user_category_choice(uuid, uuid, text, text, text, text, text)
   to service_role;

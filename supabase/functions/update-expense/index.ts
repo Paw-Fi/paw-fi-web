@@ -11,11 +11,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import {
-  isCategoryChoiceRecordingEnabled,
-  isExplicitUserCategoryCorrection,
-  recordUserCategoryChoice,
-} from "../shared/category-choices.ts";
+import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -2558,34 +2554,23 @@ Deno.serve(
 
       // Record-only evidence of the user's own choice. It runs off the
       // response path and can never fail or delay the update.
+      const categoryChoiceRecording = scheduleCategoryCorrectionRecording({
+        supabase,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: detection.isGpt,
+        userId,
+        expenseId: normalizedExpenseId,
+        requestedCategory: updates.category,
+        previousCategory: expense.category,
+        updatedExpense: updatedExpense as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
       if (
-        isCategoryChoiceRecordingEnabled() &&
-        isExplicitUserCategoryCorrection({
-          isAuthenticatedUser: isAuthenticatedUserRequest,
-          isAssistantRequest: detection.isGpt,
-          requestedCategory: updates.category,
-          previousCategory: expense.category,
-          updatedCategory: (updatedExpense as any)?.category,
-        })
-      ) {
-        const recording = recordUserCategoryChoice({
-          supabase,
-          userId: userId!,
-          expenseId: normalizedExpenseId,
-          previousCategory:
-            typeof expense.category === "string" ? expense.category : null,
-          merchant: (updatedExpense as any)?.merchant ?? null,
-          description: (updatedExpense as any)?.raw_text ?? null,
-          source: "correction",
-        });
-        const runtime = (
-          globalThis as {
-            EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
-          }
-        ).EdgeRuntime;
-        if (runtime?.waitUntil) runtime.waitUntil(recording);
-        else await recording;
-      }
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // For non-GPT requests, notify household members if this was a shared expense
       if (!detection.isGpt && expense.household_id && !isPortfolioHousehold) {
