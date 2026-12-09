@@ -16,6 +16,7 @@ import {
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
+import { separateAssistantActorClaim } from "../shared/assistant-actor.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -357,10 +358,15 @@ Deno.serve(
         global: { headers: { "X-Client-Info": "moneko-save-expense" } },
       });
 
-      // A keyed guest replay must use the conversation's resolved actor.
-      const claimedGuestId =
-        detection.isGpt && normalizedIdempotencyKey ? userId : null;
-      if (detection.isGpt && normalizedIdempotencyKey) userId = null;
+      // An assistant request is not authenticated, so it can never name its
+      // own actor. The actor comes from the conversation below, with or
+      // without an idempotency key; a body userId must match that account.
+      const assistantActor = separateAssistantActorClaim(
+        detection.isGpt,
+        userId,
+      );
+      const claimedGuestId = assistantActor.claimedUserId;
+      userId = assistantActor.actorUserId;
       let contactId: string | null = null;
       let isAuthenticatedUserRequest = false;
 
