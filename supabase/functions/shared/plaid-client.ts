@@ -1,4 +1,4 @@
-import { normalizeCategory } from "./category-colors.ts";
+import { mapPlaidPersonalFinanceCategory } from "./category-colors.ts";
 import {
   classifyPlaidTransaction,
   derivePlaidClassificationReview,
@@ -574,12 +574,9 @@ export function mapPlaidTransactionToExpense(
   params: MapPlaidTransactionInput,
 ): ExpenseUpsertInput {
   const txn = params.transaction;
-  const categoryName = txn.personal_finance_category?.detailed ||
-    txn.personal_finance_category?.primary ||
-    null;
-  const normalizedCategory = categoryName
-    ? normalizeCategory(categoryName)
-    : null;
+  const normalizedCategory = mapPlaidPersonalFinanceCategory(
+    txn.personal_finance_category,
+  );
   const currency = txn.iso_currency_code ||
     txn.unofficial_currency_code ||
     params.defaultCurrency ||

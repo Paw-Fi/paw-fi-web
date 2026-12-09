@@ -1,4 +1,4 @@
-import { normalizeCategory } from "./category-colors.ts";
+import { mapPlaidPersonalFinanceCategory } from "./category-colors.ts";
 import { withTransientBankReadRetry } from "./bank-retry.ts";
 import {
   type LinkedWalletRecord,
@@ -435,8 +435,6 @@ function providerStreamCandidate(params: {
   if (!anchorDate) return null;
   const linkedWallet = params.linkedWalletsByBankAccountId.get(account.id);
   const label = stream.merchant_name || stream.description || null;
-  const categoryName =
-    stream.personal_finance_category?.detailed || primary || null;
   const type =
     params.type === "income" && account.type === "credit"
       ? "expense"
@@ -459,7 +457,10 @@ function providerStreamCandidate(params: {
     currency,
     date: anchorDate.slice(0, 10),
     type,
-    category: categoryName ? normalizeCategory(categoryName) : null,
+    category: mapPlaidPersonalFinanceCategory({
+      detailed: stream.personal_finance_category?.detailed,
+      primary: stream.personal_finance_category?.primary,
+    }),
     rawText: label,
     merchant: stream.merchant_name ?? null,
     structuredMerchant: stream.merchant_name?.trim() || null,

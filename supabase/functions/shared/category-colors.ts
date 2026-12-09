@@ -251,6 +251,187 @@ export function resolveCategoryColor(category: string): string {
   return CATEGORY_COLOR_MAP[key] ?? FALLBACK_COLOR;
 }
 
+// Plaid detailed category codes mapping to our plain-language categories.
+const PLAID_DETAILED_MAPPINGS: Record<string, string> = {
+  // Income
+  income_dividends: "investments",
+  income_interest_earned: "interest income",
+  income_retirement_pension: "pension",
+  income_tax_refund: "refunds",
+  income_unemployment: "income",
+  income_wages: "salary",
+  income_other_income: "income",
+
+  // Transfers
+  transfer_in_cash_advances_and_loans: "loan payments",
+  transfer_in_deposit: "transfers",
+  transfer_in_investment_and_retirement_funds: "investments",
+  transfer_in_savings: "savings",
+  transfer_in_account_transfer: "transfers",
+  transfer_in_other_transfer_in: "transfers",
+  transfer_out_investment_and_retirement_funds: "investments",
+  transfer_out_savings: "savings",
+  transfer_out_withdrawal: "transfers",
+  transfer_out_account_transfer: "transfers",
+  transfer_out_other_transfer_out: "transfers",
+
+  // Loan payments
+  loan_payments_car_payment: "loan payments",
+  loan_payments_credit_card_payment: "debt payments",
+  loan_payments_personal_loan_payment: "loan payments",
+  loan_payments_mortgage_payment: "mortgage",
+  loan_payments_student_loan_payment: "loan payments",
+  loan_payments_other_payment: "loan payments",
+
+  // Bank fees
+  bank_fees_atm_fees: "bank fees",
+  bank_fees_foreign_transaction_fees: "bank fees",
+  bank_fees_insufficient_funds: "bank fees",
+  bank_fees_interest_charge: "bank fees",
+  bank_fees_overdraft_fees: "bank fees",
+  bank_fees_other_bank_fees: "bank fees",
+
+  // Entertainment & fun
+  entertainment_casinos_and_gambling: "games & apps",
+  entertainment_music_and_audio: "music & streaming",
+  entertainment_sporting_events_amusement_parks_and_museums:
+    "concerts & events",
+  entertainment_tv_and_movies: "movies & shows",
+  entertainment_video_games: "games & apps",
+  entertainment_other_entertainment: "hobbies",
+
+  // Food & drink
+  food_and_drink_beer_wine_and_liquor: "bars & drinks",
+  food_and_drink_coffee: "coffee & tea",
+  food_and_drink_fast_food: "takeout & delivery",
+  food_and_drink_groceries: "groceries",
+  food_and_drink_restaurant: "restaurants",
+  food_and_drink_vending_machines: "snacks",
+  food_and_drink_other_food_and_drink: "food & drinks",
+
+  // General merchandise / shopping
+  general_merchandise_bookstores_and_newsstands: "books & study materials",
+  general_merchandise_clothing_and_accessories: "clothing & shoes",
+  general_merchandise_convenience_stores: "snacks",
+  general_merchandise_department_stores: "miscellaneous",
+  general_merchandise_discount_stores: "miscellaneous",
+  general_merchandise_electronics: "appliances",
+  general_merchandise_gifts_and_novelties: "gifts",
+  general_merchandise_office_supplies: "work supplies",
+  general_merchandise_online_marketplaces: "miscellaneous",
+  general_merchandise_pet_supplies: "pet supplies",
+  general_merchandise_sporting_goods: "sports & exercise",
+  general_merchandise_superstores: "miscellaneous",
+  general_merchandise_tobacco_and_vape: "miscellaneous",
+  general_merchandise_other_general_merchandise: "miscellaneous",
+
+  // Home improvement
+  home_improvement_furniture: "furniture",
+  home_improvement_hardware: "home repairs",
+  home_improvement_repair_and_maintenance: "home repairs",
+  home_improvement_security: "home security",
+  home_improvement_other_home_improvement: "home services",
+
+  // Medical & wellness
+  medical_dental_care: "dental care",
+  medical_eye_care: "eye care",
+  medical_nursing_care: "medical care",
+  medical_pharmacies_and_supplements: "pharmacy",
+  medical_primary_care: "medical care",
+  medical_veterinary_services: "vet visits",
+  medical_other_medical: "medical care",
+
+  // Personal care
+  personal_care_gyms_and_fitness_centers: "fitness & gym",
+  personal_care_hair_and_beauty: "beauty & cosmetics",
+  personal_care_laundry_and_dry_cleaning: "laundry / dry cleaning",
+  personal_care_other_personal_care: "personal care",
+
+  // General services
+  general_services_accounting_and_financial_planning: "professional services",
+  general_services_automotive: "car repairs",
+  general_services_childcare: "childcare",
+  general_services_consulting_and_legal: "professional services",
+  general_services_education: "courses & classes",
+  general_services_insurance: "insurance",
+  general_services_postage_and_shipping: "post & delivery",
+  general_services_storage: "storage",
+  general_services_other_general_services: "professional services",
+
+  // Government & non-profit
+  government_and_non_profit_donations: "charity",
+  government_and_non_profit_government_departments_and_agencies:
+    "government services",
+  government_and_non_profit_tax_payment: "taxes",
+  government_and_non_profit_other_government_and_non_profit:
+    "government services",
+
+  // Transportation
+  transportation_bikes_and_scooters: "bike / scooter",
+  transportation_gas: "fuel / gas",
+  transportation_parking: "parking",
+  transportation_public_transit: "public transport",
+  transportation_taxis_and_ride_shares: "taxi & ride apps",
+  transportation_tolls: "tolls",
+  transportation_other_transportation: "travel",
+
+  // Travel
+  travel_flights: "flights",
+  travel_lodging: "hotels",
+  travel_rental_cars: "car rental",
+  travel_other_travel: "travel",
+
+  // Rent & utilities
+  rent_and_utilities_gas_and_electricity: "heating & gas",
+  rent_and_utilities_internet_and_cable: "internet",
+  rent_and_utilities_rent: "rent",
+  rent_and_utilities_sewage_and_waste_management: "trash & recycling",
+  rent_and_utilities_telephone: "phone bill",
+  rent_and_utilities_water: "water",
+  rent_and_utilities_other_utilities: "electricity",
+};
+
+// Plaid top-level codes, used when the detailed code is missing or unknown.
+// Both tables are exact lookups on machine identifiers, never text matching.
+const PLAID_PRIMARY_MAPPINGS: Record<string, string> = {
+  income: "income",
+  transfer_in: "transfers",
+  transfer_out: "transfers",
+  loan_payments: "loan payments",
+  loan_disbursements: "loan payments",
+  bank_fees: "bank fees",
+  entertainment: "hobbies",
+  food_and_drink: "food & drinks",
+  general_merchandise: "miscellaneous",
+  home_improvement: "home services",
+  medical: "medical care",
+  personal_care: "personal care",
+  general_services: "professional services",
+  government_and_non_profit: "government services",
+  transportation: "travel",
+  travel: "travel",
+  rent_and_utilities: "rent",
+  other: "other",
+};
+
+/**
+ * Map a bank provider category to a Moneko category by exact code only.
+ * An unknown code becomes "other"; it is never guessed from its spelling.
+ * Returns null when the provider sent no category at all.
+ */
+export function mapPlaidPersonalFinanceCategory(
+  category: { detailed?: string | null; primary?: string | null } | null | undefined,
+): string | null {
+  const code = (value: string | null | undefined) =>
+    typeof value === "string" ? value.trim().toLowerCase() : "";
+  const detailed = code(category?.detailed);
+  const primary = code(category?.primary);
+  if (!detailed && !primary) return null;
+  return (
+    PLAID_DETAILED_MAPPINGS[detailed] ?? PLAID_PRIMARY_MAPPINGS[primary] ?? "other"
+  );
+}
+
 /**
  * Smart category normalization with robust fallback handling
  * Maps various category inputs to standardized categories with intelligent matching
@@ -273,148 +454,8 @@ export function normalizeCategory(raw: string | null): string {
   // console.log(`[normalizeCategory] Checking: "${normalized}" (original: "${raw}")`);
   // console.log(`[normalizeCategory] ALLOWED_CATEGORIES size: ${ALLOWED_CATEGORIES.size}`);
 
-  // Plaid detailed category codes mapping to our plain-language categories
-  const plaidMappings: Record<string, string> = {
-    // Income
-    income_dividends: "investments",
-    income_interest_earned: "interest income",
-    income_retirement_pension: "pension",
-    income_tax_refund: "refunds",
-    income_unemployment: "income",
-    income_wages: "salary",
-    income_other_income: "income",
-
-    // Transfers
-    transfer_in_cash_advances_and_loans: "loan payments",
-    transfer_in_deposit: "transfers",
-    transfer_in_investment_and_retirement_funds: "investments",
-    transfer_in_savings: "savings",
-    transfer_in_account_transfer: "transfers",
-    transfer_in_other_transfer_in: "transfers",
-    transfer_out_investment_and_retirement_funds: "investments",
-    transfer_out_savings: "savings",
-    transfer_out_withdrawal: "transfers",
-    transfer_out_account_transfer: "transfers",
-    transfer_out_other_transfer_out: "transfers",
-
-    // Loan payments
-    loan_payments_car_payment: "loan payments",
-    loan_payments_credit_card_payment: "debt payments",
-    loan_payments_personal_loan_payment: "loan payments",
-    loan_payments_mortgage_payment: "mortgage",
-    loan_payments_student_loan_payment: "loan payments",
-    loan_payments_other_payment: "loan payments",
-
-    // Bank fees
-    bank_fees_atm_fees: "bank fees",
-    bank_fees_foreign_transaction_fees: "bank fees",
-    bank_fees_insufficient_funds: "bank fees",
-    bank_fees_interest_charge: "bank fees",
-    bank_fees_overdraft_fees: "bank fees",
-    bank_fees_other_bank_fees: "bank fees",
-
-    // Entertainment & fun
-    entertainment_casinos_and_gambling: "games & apps",
-    entertainment_music_and_audio: "music & streaming",
-    entertainment_sporting_events_amusement_parks_and_museums:
-      "concerts & events",
-    entertainment_tv_and_movies: "movies & shows",
-    entertainment_video_games: "games & apps",
-    entertainment_other_entertainment: "hobbies",
-
-    // Food & drink
-    food_and_drink_beer_wine_and_liquor: "bars & drinks",
-    food_and_drink_coffee: "coffee & tea",
-    food_and_drink_fast_food: "takeout & delivery",
-    food_and_drink_groceries: "groceries",
-    food_and_drink_restaurant: "restaurants",
-    food_and_drink_vending_machines: "snacks",
-    food_and_drink_other_food_and_drink: "food & drinks",
-
-    // General merchandise / shopping
-    general_merchandise_bookstores_and_newsstands: "books & study materials",
-    general_merchandise_clothing_and_accessories: "clothing & shoes",
-    general_merchandise_convenience_stores: "snacks",
-    general_merchandise_department_stores: "miscellaneous",
-    general_merchandise_discount_stores: "miscellaneous",
-    general_merchandise_electronics: "appliances",
-    general_merchandise_gifts_and_novelties: "gifts",
-    general_merchandise_office_supplies: "work supplies",
-    general_merchandise_online_marketplaces: "miscellaneous",
-    general_merchandise_pet_supplies: "pet supplies",
-    general_merchandise_sporting_goods: "sports & exercise",
-    general_merchandise_superstores: "miscellaneous",
-    general_merchandise_tobacco_and_vape: "miscellaneous",
-    general_merchandise_other_general_merchandise: "miscellaneous",
-
-    // Home improvement
-    home_improvement_furniture: "furniture",
-    home_improvement_hardware: "home repairs",
-    home_improvement_repair_and_maintenance: "home repairs",
-    home_improvement_security: "home security",
-    home_improvement_other_home_improvement: "home services",
-
-    // Medical & wellness
-    medical_dental_care: "dental care",
-    medical_eye_care: "eye care",
-    medical_nursing_care: "medical care",
-    medical_pharmacies_and_supplements: "pharmacy",
-    medical_primary_care: "medical care",
-    medical_veterinary_services: "vet visits",
-    medical_other_medical: "medical care",
-
-    // Personal care
-    personal_care_gyms_and_fitness_centers: "fitness & gym",
-    personal_care_hair_and_beauty: "beauty & cosmetics",
-    personal_care_laundry_and_dry_cleaning: "laundry / dry cleaning",
-    personal_care_other_personal_care: "personal care",
-
-    // General services
-    general_services_accounting_and_financial_planning: "professional services",
-    general_services_automotive: "car repairs",
-    general_services_childcare: "childcare",
-    general_services_consulting_and_legal: "professional services",
-    general_services_education: "courses & classes",
-    general_services_insurance: "insurance",
-    general_services_postage_and_shipping: "post & delivery",
-    general_services_storage: "storage",
-    general_services_other_general_services: "professional services",
-
-    // Government & non-profit
-    government_and_non_profit_donations: "charity",
-    government_and_non_profit_government_departments_and_agencies:
-      "government services",
-    government_and_non_profit_tax_payment: "taxes",
-    government_and_non_profit_other_government_and_non_profit:
-      "government services",
-
-    // Transportation
-    transportation_bikes_and_scooters: "bike / scooter",
-    transportation_gas: "fuel / gas",
-    transportation_parking: "parking",
-    transportation_public_transit: "public transport",
-    transportation_taxis_and_ride_shares: "taxi & ride apps",
-    transportation_tolls: "tolls",
-    transportation_other_transportation: "travel",
-
-    // Travel
-    travel_flights: "flights",
-    travel_lodging: "hotels",
-    travel_rental_cars: "car rental",
-    travel_other_travel: "travel",
-
-    // Rent & utilities
-    rent_and_utilities_gas_and_electricity: "heating & gas",
-    rent_and_utilities_internet_and_cable: "internet",
-    rent_and_utilities_rent: "rent",
-    rent_and_utilities_sewage_and_waste_management: "trash & recycling",
-    rent_and_utilities_telephone: "phone bill",
-    rent_and_utilities_water: "water",
-    rent_and_utilities_other_utilities: "electricity",
-  };
-
-  if (plaidMappings[normalized]) {
-    return plaidMappings[normalized];
+  if (PLAID_DETAILED_MAPPINGS[normalized]) {
+    return PLAID_DETAILED_MAPPINGS[normalized];
   }
 
   const categoryMappings: Record<string, string> = {
