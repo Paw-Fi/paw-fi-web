@@ -23,12 +23,15 @@ import {
 } from "../shared/user-categories.ts";
 import {
   type CategoryContext,
+  type CategoryResolverSession,
   loadCategoryContext,
+  openCategoryResolverSession,
 } from "../shared/category-resolution.ts";
 import {
   normalizeBatchDateInput,
   normalizeBatchTransactionInput,
   resolveBatchCategoryForStorage,
+  resolveBatchCategoryWithResolver,
 } from "./request-normalization.ts";
 import {
   assertAccountInScope,
@@ -529,11 +532,15 @@ export async function saveTransactionsBatchInternal(
   const validationErrors: { index: number; error: string }[] = [];
 
   let categoryContext = createFallbackCategoryContext();
+  // Null unless the category resolver is switched on for this user.
+  let categoryResolver: CategoryResolverSession | null = null;
+  const categoryOrigins: Record<string, number> = {};
   try {
     categoryContext = await loadCategoryContext({
       supabase,
       userId,
     });
+    categoryResolver = await openCategoryResolverSession({ supabase, userId });
   } catch (error) {
     console.error(
       "[save-transactions-batch] Failed to load category context:",
@@ -639,14 +646,29 @@ export async function saveTransactionsBatchInternal(
     const currency = validateCurrency(tx.currency || "USD");
     const amountCents = Math.round(tx.amount * 100);
     const rawCategory = String(tx.category ?? "");
-    const resolvedCategory = resolveBatchCategoryForStorage({
+    const categoryInput = {
       rawCategory: tx.category,
       description: tx.description,
       merchant: tx.merchant,
       transactionType: tx.type === "income" ? "income" : "expense",
       ctx: categoryContext,
       categoryAlreadyResolved: tx.categoryAlreadyResolved === true,
-    });
+    } as const;
+    let resolvedCategory: { category: string; usedFallback: boolean };
+    if (categoryResolver) {
+      const resolution = await resolveBatchCategoryWithResolver({
+        ...categoryInput,
+        merchantId: sanitizeUuid(tx.merchantId),
+        session: categoryResolver,
+        // Membership of this space was verified above.
+        householdId: scopeHouseholdId,
+      });
+      categoryOrigins[resolution.origin] =
+        (categoryOrigins[resolution.origin] ?? 0) + 1;
+      resolvedCategory = resolution;
+    } else {
+      resolvedCategory = resolveBatchCategoryForStorage(categoryInput);
+    }
     const effectiveCategory = resolvedCategory.category;
     if (resolvedCategory.usedFallback && rawCategory.trim().length > 0) {
       void reportEdgeFunctionError({
@@ -805,6 +827,14 @@ export async function saveTransactionsBatchInternal(
     if (shouldEmitValidationProgress(i, body.transactions.length)) {
       emitProgress("validating", "Checking transactions...", i + 1);
     }
+  }
+  if (categoryResolver) {
+    // Counts and codes only; never transaction content.
+    console.info("[save-transactions-batch] category resolver", {
+      rowCount: body.transactions.length,
+      origins: categoryOrigins,
+      lookups: categoryResolver.lookups,
+    });
   }
 
   console.log("[save-transactions-batch] Scope summary:", {
