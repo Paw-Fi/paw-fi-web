@@ -29,6 +29,11 @@ function normalizeId(value: string | null): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** The phone identifier of a conversation's guest contact. */
+export function guestPhoneForConversation(conversationId: string): string {
+  return `${GPT_PHONE_PREFIX}${conversationId}`;
+}
+
 export function detectGptRequest(req: Request): GptDetectionResult {
   const headers = req.headers;
 
@@ -57,7 +62,7 @@ export async function ensureGuestIdentity(
 ): Promise<EnsureGuestIdentityResult> {
   const { supabase, conversationId } = options;
   const currency = options.currency?.toUpperCase?.() ?? null;
-  const guestPhone = `${GPT_PHONE_PREFIX}${conversationId}`;
+  const guestPhone = guestPhoneForConversation(conversationId);
   const guestEmail = `gpt-${conversationId}@${GPT_EMAIL_DOMAIN}`;
   let createdUser = false;
   let createdContact = false;

@@ -5,7 +5,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
-import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
+import {
+  detectGptRequest,
+  ensureGuestIdentity,
+  guestPhoneForConversation,
+} from "../shared/gpt-guests.ts";
+import {
+  assistantClaimMatches,
+  resolveBodyNamedCaller,
+} from "../shared/body-named-caller.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 
 // Types
@@ -93,12 +101,29 @@ Deno.serve(async (req: Request) => {
     global: { headers: { "X-Client-Info": "moneko-set-budget" } },
   });
 
+  // A body userId or phone is never trusted on its own: a signed-in caller
+  // acts as themselves, only the internal service may name a user (by id or
+  // phone), and an assistant request acts only as its conversation's guest.
+  const caller = await resolveBodyNamedCaller(req, supabase, {
+    isAssistantRequest: detection.isGpt,
+    bodyUserId: userId?.trim() || null,
+  });
+  if (!caller.ok) return errorResponse(caller.error, caller.status);
+  if (
+    caller.kind === "assistant" &&
+    phone &&
+    phone !== guestPhoneForConversation(conversationId ?? "")
+  ) {
+    return errorResponse("Guest account does not match this conversation", 403);
+  }
+  const lookupPhone = caller.kind === "internal" ? phone : undefined;
+
   let identityMeta: Record<string, unknown> = {};
-  let resolvedUserId = userId?.trim() || null;
+  let resolvedUserId: string | null = caller.userId;
   let contactId: string | null = null;
   let contact: any = null;
 
-  if (detection.isGpt && !phone && !resolvedUserId) {
+  if (caller.kind === "assistant") {
     if (!conversationId) {
       return errorResponse("Unable to resolve session identity", 400);
     }
@@ -108,6 +133,12 @@ Deno.serve(async (req: Request) => {
         conversationId,
         currency: providedCurrency,
       });
+      if (!assistantClaimMatches(caller.claimedUserId, identity.userId)) {
+        return errorResponse(
+          "Guest account does not match this conversation",
+          403,
+        );
+      }
       resolvedUserId = identity.userId;
       contactId = identity.contactId;
       identityMeta = {
@@ -137,12 +168,12 @@ Deno.serve(async (req: Request) => {
   // Find or create contact - search by phone if provided, otherwise by userId
   let contactErr: any = null;
 
-  if (!contactId && phone) {
+  if (!contactId && lookupPhone) {
     // Search by phone number (handle duplicates by getting most recent)
     const result = await supabase
       .from("user_contacts")
       .select("id, user_id, preferred_currency")
-      .eq("phone_e164", phone)
+      .eq("phone_e164", lookupPhone)
       .order("id", { ascending: false })
       .limit(1);
     contact = result.data?.[0] ?? null;
@@ -220,13 +251,13 @@ Deno.serve(async (req: Request) => {
 
   if (!contactId) {
     // Create new contact using UPSERT to prevent duplicates
-    if (phone) {
+    if (lookupPhone) {
       // If phone provided, upsert contact with phone (prevents duplicates on phone_e164)
       const { data: upserted, error: upsertErr } = await supabase
         .from("user_contacts")
         .upsert(
           {
-            phone_e164: phone,
+            phone_e164: lookupPhone,
             user_id: resolvedUserId || null,
             preferred_currency: budgetCurrency,
             updated_at: new Date().toISOString(),

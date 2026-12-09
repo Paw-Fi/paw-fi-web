@@ -8,6 +8,7 @@ import { parse } from "https://esm.sh/partial-json@0.1.7";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import { normalizeCurrencyCode } from "../shared/currency-normalize.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
 
 // Types
 interface UpdateRequest {
@@ -153,8 +154,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const {
-    phone,
-    userId,
+    phone: requestedPhone,
+    userId: requestedUserId,
     text,
     date: inputDate,
     currency: inputCurrency,
@@ -162,16 +163,16 @@ Deno.serve(async (req: Request) => {
   } = payload || {};
 
   // Validate: either phone or userId must be provided
-  if ((!phone && !userId) || !text || typeof text !== "string") {
+  if ((!requestedPhone && !requestedUserId) || !text || typeof text !== "string") {
     return errorResponse(
       "'text' is required, and either 'phone' or 'userId' must be provided",
       400,
     );
   }
-  if (phone && typeof phone !== "string") {
+  if (requestedPhone && typeof requestedPhone !== "string") {
     return errorResponse("'phone' must be a string", 400);
   }
-  if (userId && typeof userId !== "string") {
+  if (requestedUserId && typeof requestedUserId !== "string") {
     return errorResponse("'userId' must be a string", 400);
   }
 
@@ -202,6 +203,16 @@ Deno.serve(async (req: Request) => {
     },
     global: { headers: { "X-Client-Info": "moneko-finance-update" } },
   });
+
+  // Only the internal service may name the user it writes for, by id or by
+  // phone. A signed-in caller writes only into their own account.
+  const caller = await resolveBodyNamedCaller(req, supabase, {
+    isAssistantRequest: false,
+    bodyUserId: requestedUserId?.trim() || null,
+  });
+  if (!caller.ok) return errorResponse(caller.error, caller.status);
+  const userId = caller.userId;
+  const phone = caller.kind === "internal" ? requestedPhone : undefined;
 
   // Find or create contact - search by phone if provided, otherwise by userId
   let contact: any = null;

@@ -4,6 +4,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { uploadReceiptImage } from "./storage-helper.ts";
 import { getCurrencySymbol } from "./currency-symbols.ts";
 import { normalizeCurrencyCode } from "./currency-normalize.ts";
+import {
+  buildInternalInvokeHeaders,
+  resolveAnyInternalFunctionKey,
+} from "./auth.ts";
 
 // Retry helper for critical operations
 async function retryOperation<T>(
@@ -226,6 +230,7 @@ export async function processFreeFormTextExpense(params: {
       const { data, error } = await supabase.functions.invoke(
         "finance-update",
         {
+          headers: financeUpdateHeaders(),
           body: { userId, phone, text: `/setBudget ${amount}`, date, currency },
         },
       );
@@ -272,6 +277,7 @@ export async function processFreeFormTextExpense(params: {
         const result = await retryOperation(
           async () => {
             const response = await supabase.functions.invoke("finance-update", {
+              headers: financeUpdateHeaders(),
               body: {
                 userId,
                 phone,
@@ -335,6 +341,7 @@ export async function processFreeFormTextExpense(params: {
 
   // Fallback to finance-update
   const { data, error } = await supabase.functions.invoke("finance-update", {
+    headers: financeUpdateHeaders(),
     body: { userId, phone, text, currency: callerCurrency },
   });
 
@@ -548,6 +555,7 @@ Use the add_expenses tool with a single item containing:
       const { data, error } = await supabase.functions.invoke(
         "finance-update",
         {
+          headers: financeUpdateHeaders(),
           body: { userId, phone, text: `/setBudget ${amount}`, date, currency },
         },
       );
@@ -631,6 +639,7 @@ Use the add_expenses tool with a single item containing:
         const result = await retryOperation(
           async () => {
             const response = await supabase.functions.invoke("finance-update", {
+              headers: financeUpdateHeaders(),
               body: {
                 userId,
                 phone,
@@ -712,6 +721,7 @@ Use the add_expenses tool with a single item containing:
 
   console.log("[receipt-textOut] finance-update(receipt) textOut:", textOut);
   const { data, error } = await supabase.functions.invoke("finance-update", {
+    headers: financeUpdateHeaders(),
     body: {
       userId,
       phone,
@@ -727,4 +737,13 @@ Use the add_expenses tool with a single item containing:
   }
 
   return { type: "fallback", reply: data?.reply || "Receipt processed." };
+}
+
+/**
+ * finance-update writes into the account it is given, so only the internal
+ * service may call it. The caller of these processors has already resolved
+ * which user (or, for the WhatsApp path, which verified phone) it acts for.
+ */
+function financeUpdateHeaders(): Record<string, string> {
+  return buildInternalInvokeHeaders(resolveAnyInternalFunctionKey());
 }

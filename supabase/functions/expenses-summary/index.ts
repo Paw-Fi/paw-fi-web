@@ -7,6 +7,10 @@
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
+import {
+  assistantClaimMatches,
+  resolveBodyNamedCaller,
+} from "../shared/body-named-caller.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import {
   ALLOWED_CATEGORIES,
@@ -433,7 +437,20 @@ Deno.serve(withCors(async (req) => {
       global: { headers: { "X-Client-Info": "moneko-expenses-summary" } },
     });
 
-    let resolvedUserId = userId;
+    // A body userId is never trusted on its own: a signed-in caller reads only
+    // their own data, the internal service names its user, and an assistant
+    // request reads only its conversation's guest.
+    const caller = await resolveBodyNamedCaller(req, supabase, {
+      isAssistantRequest: detection.isGpt,
+      bodyUserId: userId,
+    });
+    if (!caller.ok) {
+      return new Response(JSON.stringify({ error: caller.error }), {
+        status: caller.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    let resolvedUserId = caller.userId;
     const identityMeta: Record<string, unknown> = {};
 
     if (!resolvedUserId && detection.isGpt) {
@@ -455,6 +472,17 @@ Deno.serve(withCors(async (req) => {
           conversationId,
           currency: currencyFilter,
         });
+        if (!assistantClaimMatches(caller.claimedUserId, identity.userId)) {
+          return new Response(
+            JSON.stringify({
+              error: "Guest account does not match this conversation",
+            }),
+            {
+              status: 403,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
         resolvedUserId = identity.userId;
         identityMeta.conversationId = conversationId;
         if (detection.ephemeralUserId)

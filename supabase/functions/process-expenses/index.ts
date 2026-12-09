@@ -10,6 +10,7 @@ import {
 } from "../shared/expense-processors.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
 
 interface RequestBody {
   userId?: string; // User ID (from mobile app)
@@ -92,6 +93,32 @@ Deno.serve(async (req: Request) => {
         },
       );
     }
+
+    // Only the internal service may name the user (by id or phone) that the
+    // expenses are written for. A signed-in caller writes only for themselves.
+    const caller = await resolveBodyNamedCaller(
+      req,
+      createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+      }),
+      {
+        isAssistantRequest: false,
+        bodyUserId:
+          typeof body.userId === "string" ? body.userId.trim() || null : null,
+      },
+    );
+    if (!caller.ok) {
+      return new Response(JSON.stringify({ error: caller.error }), {
+        status: caller.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    body.userId = caller.userId ?? undefined;
+    if (caller.kind !== "internal") body.phone = undefined;
 
     // Set defaults with validation
     const callerDate = body.date || new Date().toISOString().slice(0, 10);

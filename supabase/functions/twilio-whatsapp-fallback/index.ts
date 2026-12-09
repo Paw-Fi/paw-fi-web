@@ -1,10 +1,14 @@
 // Supabase Edge Function: twilio-whatsapp-fallback
 // Purpose: Fallback webhook for Twilio WhatsApp if the primary Request URL fails.
 // Behavior: Similar to the primary webhook; attempts to process the message and reply with TwiML.
-// Notes: Signature validation is attempted when TWILIO_AUTH_TOKEN is present; can be relaxed via TWILIO_SKIP_SIGNATURE.
+// Notes: A valid Twilio signature is required (TWILIO_AUTH_TOKEN must be set); TWILIO_SKIP_SIGNATURE=true disables the check.
 
 import { corsHeaders } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import {
+  buildInternalInvokeHeaders,
+  resolveAnyInternalFunctionKey,
+} from "../shared/auth.ts";
 
 function xmlResponse(xml: string, status = 200) {
   return new Response(xml, { status, headers: { 'Content-Type': 'text/xml' } });
@@ -82,44 +86,43 @@ Deno.serve(async (req: Request) => {
     Deno.env.get("TWILIO_WEBHOOK_URL") ||
     req.url;
 
-  // Attempt to validate Twilio signature if configured
-  try {
-    if (!TWILIO_SKIP_SIGNATURE && TWILIO_AUTH_TOKEN) {
-      const legacyHeader = req.headers.get("X-Twilio-Signature") || req.headers.get("x-twilio-signature");
-      const sha256Header =
-        req.headers.get("X-Twilio-Webhook-SHA256") ||
-        req.headers.get("x-twilio-webhook-sha256") ||
-        req.headers.get("X-Twilio-Webhook-Signature") ||
-        req.headers.get("x-twilio-webhook-signature");
+  // The sender's phone decides whose account is written, so only a request
+  // signed by Twilio is processed (unless verification is explicitly skipped).
+  if (!TWILIO_SKIP_SIGNATURE) {
+    let isSignatureValid = false;
+    try {
+      if (TWILIO_AUTH_TOKEN) {
+        const legacyHeader = req.headers.get("X-Twilio-Signature") || req.headers.get("x-twilio-signature");
+        const sha256Header =
+          req.headers.get("X-Twilio-Webhook-SHA256") ||
+          req.headers.get("x-twilio-webhook-sha256") ||
+          req.headers.get("X-Twilio-Webhook-Signature") ||
+          req.headers.get("x-twilio-webhook-signature");
 
-      const urlUsedByTwilio = fallbackUrl;
+        const urlUsedByTwilio = fallbackUrl;
 
-      if (sha256Header) {
-        // 2025 docs: SHA-256 signature uses raw body concatenated with URL.
-        const shaBase = urlUsedByTwilio + rawBody;
-        const computed = await hmacSha256Base64(TWILIO_AUTH_TOKEN, shaBase);
-        if (computed !== sha256Header) {
-          console.warn('Fallback invalid SHA-256 signature', {
-            url: urlUsedByTwilio,
-          });
+        if (sha256Header) {
+          // 2025 docs: SHA-256 signature uses raw body concatenated with URL.
+          const shaBase = urlUsedByTwilio + rawBody;
+          const computed = await hmacSha256Base64(TWILIO_AUTH_TOKEN, shaBase);
+          isSignatureValid = computed === sha256Header;
+        } else if (legacyHeader) {
+          const baseString = buildSignatureBaseString(urlUsedByTwilio, params);
+          const computedSignature = await hmacSha1Base64(TWILIO_AUTH_TOKEN, baseString);
+          isSignatureValid = computedSignature === legacyHeader;
         }
-      } else if (legacyHeader) {
-        const baseString = buildSignatureBaseString(urlUsedByTwilio, params);
-        const computedSignature = await hmacSha1Base64(TWILIO_AUTH_TOKEN, baseString);
-        if (computedSignature !== legacyHeader) {
-          console.warn('Fallback invalid SHA-1 signature', {
-            url: urlUsedByTwilio,
-          });
-        }
-      } else {
-        console.warn('Fallback error callback missing Twilio signature headers', {
-          url: urlUsedByTwilio,
-        });
       }
+    } catch (e) {
+      console.warn('Fallback signature check issue:', e);
     }
-  } catch (e) {
-    // On fallback, signature errors should not prevent a user response (optional relax)
-    console.warn('Fallback signature check issue:', e);
+    if (!isSignatureValid) {
+      console.warn('Fallback rejected request without a valid Twilio signature', {
+        url: fallbackUrl,
+        hasAuthToken: !!TWILIO_AUTH_TOKEN,
+        isErrorCallback,
+      });
+      return jsonResponse({ error: 'Invalid signature' }, 403);
+    }
   }
 
   const from = normalizePhone(params.get('From'));
@@ -140,7 +143,10 @@ Deno.serve(async (req: Request) => {
       `[Fallback] Our WhatsApp assistant is briefly restarting, so I'm using the backup recorder. ` +
       `${preview ? `I captured your note: “${preview}”. ` : ""}I'll process it as soon as the assistant is back online.`;
     try {
+      // The phone is Twilio-verified above; finance-update trusts it only
+      // from the internal service.
       const { data, error } = await supabase.functions.invoke('finance-update', {
+        headers: buildInternalInvokeHeaders(resolveAnyInternalFunctionKey()),
         body: { phone: from, text: body },
       });
       if (error) {
