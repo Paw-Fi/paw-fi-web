@@ -2567,7 +2567,12 @@ Deno.serve(async (req: Request) => {
         isCategoryResolverEnabledFor({ supabase, userId }),
         runWithTimeout({
           operation: (signal) =>
-            fetchUserCategoryRemaps({ supabase, userId, signal }),
+            fetchUserCategoryRemaps({
+              supabase,
+              userId,
+              signal,
+              legacySourcesFor: transactionType,
+            }),
           timeoutMs: 2000,
           timeoutMessage: "Category rules lookup timed out",
         }),

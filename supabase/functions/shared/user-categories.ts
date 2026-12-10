@@ -352,16 +352,36 @@ export async function fetchUserCategoryRemaps(params: {
   userId: string;
   limit?: number;
   signal?: AbortSignal;
+  legacySourcesFor?: CategoryTransactionType;
 }): Promise<UserCategoryRemapRow[]> {
-  const limit = Math.max(0, Math.min(200, Math.trunc(params.limit ?? 80)));
-
-  const query = params.supabase
+  let query = params.supabase
     .from("user_category_remaps")
     .select("*")
-    .eq("user_id", params.userId)
-    .order("use_count", { ascending: false })
-    .order("last_used_at", { ascending: false })
-    .limit(limit);
+    .eq("user_id", params.userId);
+
+  if (params.legacySourcesFor) {
+    const isIncome = params.legacySourcesFor === "income";
+    const defaults = new Set(
+      isIncome ? getIncomeCategories() : getExpenseCategories(),
+    );
+    const supported = isIncome
+      ? getSupportedIncomeCategories()
+      : getSupportedExpenseCategories();
+    const legacySources = supported.filter((category) => !defaults.has(category));
+    if (legacySources.length === 0) return [];
+
+    // Source and transaction type are unique per user. Filter first so newer
+    // custom rules cannot displace the retired sources needed by the model.
+    query = query
+      .eq("transaction_type", params.legacySourcesFor)
+      .in("from_category_name", legacySources);
+  } else {
+    const limit = Math.max(0, Math.min(200, Math.trunc(params.limit ?? 80)));
+    query = query
+      .order("use_count", { ascending: false })
+      .order("last_used_at", { ascending: false })
+      .limit(limit);
+  }
   const { data, error } = await withOptionalAbortSignal(query, params.signal);
 
   if (error) throw error;

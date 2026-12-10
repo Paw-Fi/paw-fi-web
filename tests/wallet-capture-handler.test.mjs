@@ -87,8 +87,7 @@ async function fixture(options = {}) {
     categoryReviews = 0;
   const client = {
     from(table) {
-      let operation, value;
-      const filters = new Map();
+      let operation, value, rowLimit;
       // Every filter the handler sends, for tables whose rows are scoped.
       const scope = [];
       const result = (single = false) => {
@@ -123,9 +122,10 @@ async function fixture(options = {}) {
             ? options.remaps
             : options.preferences;
           const matches = (rows ?? []).filter((row) =>
-            [...filters].every(([key, value]) => row[key] === value)
+            scope.every((match) => match(row))
           );
-          return { data: single ? (matches[0] ?? null) : matches, error: null };
+          const limited = rowLimit === undefined ? matches : matches.slice(0, rowLimit);
+          return { data: single ? (limited[0] ?? null) : limited, error: null };
         }
         if (table === "user_contacts")
           return {
@@ -163,7 +163,6 @@ async function fixture(options = {}) {
           return query;
         },
         eq(key, value) {
-          filters.set(key, value);
           scope.push((row) => row[key] === value);
           return query;
         },
@@ -181,7 +180,8 @@ async function fixture(options = {}) {
         order() {
           return query;
         },
-        limit() {
+        limit(size) {
+          rowLimit = size;
           return query;
         },
         insert(row) {
