@@ -178,6 +178,9 @@ interface PocketContext {
   rollover_from_previous_cents: number;
   carry_override_cents?: number;
   rollover_group_id?: string;
+  /** Pockets V2: authoritative membership aggregates (explicit assignments,
+   * multi-currency conversion). Present only for V2 Pockets. */
+  v2_activity?: PocketV2Activity;
   history_analysis?: PocketHistoryAnalysis;
   previous_cycle?: {
     added_cents: number;
@@ -190,6 +193,30 @@ interface PocketContext {
     remaining_cents: number;
     actual_spend_cents: number;
     projected_recurring_cents: number;
+  };
+}
+
+interface PocketV2Activity {
+  actual_spend_cents: number;
+  projected_recurring_cents: number;
+  actual_transaction_count: number;
+  projected_recurring_count: number;
+  largest_actual_transaction_cents: number;
+  actual_gross_spend_cents: number;
+}
+
+/** Reads the V2 aggregates the month RPC returns for V2 Pockets. */
+export function pocketV2Activity(
+  row: Record<string, unknown>,
+): PocketV2Activity | undefined {
+  if (row.calculation_mode !== "v2") return undefined;
+  return {
+    actual_spend_cents: Number(row.v2_actual_spent_cents ?? 0),
+    projected_recurring_cents: Number(row.v2_projected_spent_cents ?? 0),
+    actual_transaction_count: Number(row.v2_actual_member_count ?? 0),
+    projected_recurring_count: Number(row.v2_projected_member_count ?? 0),
+    largest_actual_transaction_cents: Number(row.v2_largest_actual_cents ?? 0),
+    actual_gross_spend_cents: Number(row.v2_actual_gross_cents ?? 0),
   };
 }
 
@@ -402,6 +429,7 @@ export function buildContext(
     const incomingCarry = Number(
       row.effective_carry_over_cents ?? (priorCarry + openingCarry),
     );
+    const v2Activity = pocketV2Activity(row);
     return [
       {
         id: row.id,
@@ -414,11 +442,14 @@ export function buildContext(
         available_cents: Number(row.available_budget_cents ?? 0),
         spent_cents: Number(row.spent_cents ?? 0),
         remaining_cents: Number(row.remaining_cents ?? 0),
-        actual_spend_cents: sumCategories(categories, actualByCategory),
-        projected_recurring_cents: sumCategories(
-          categories,
-          projectedByCategory,
-        ),
+        actual_spend_cents: v2Activity?.actual_spend_cents ??
+          sumCategories(categories, actualByCategory),
+        projected_recurring_cents: v2Activity?.projected_recurring_cents ??
+          sumCategories(
+            categories,
+            projectedByCategory,
+          ),
+        ...(v2Activity ? { v2_activity: v2Activity } : {}),
         rollover_enabled: row.rollover_enabled === true,
         rollover_negative: row.rollover_negative === true,
         rollover_cap_cents: typeof row.rollover_cap_cents === "number"
@@ -455,6 +486,25 @@ export function buildContext(
   const linkedCategories = new Set(
     pockets.flatMap((pocket) => pocket.categories),
   );
+  // Pockets V2: membership is no longer a pure category relation. The month
+  // RPC's unassigned list is authoritative for which categories still hold
+  // spending that belongs to no Pocket.
+  const serverUnassigned = pockets.some((pocket) => pocket.v2_activity)
+    ? new Set(
+      (Array.isArray(month.uncategorized_totals)
+        ? month.uncategorized_totals
+        : [])
+        .flatMap((value) =>
+          value && typeof value === "object" &&
+            typeof (value as Record<string, unknown>).category === "string"
+            ? [
+              String((value as Record<string, unknown>).category).trim()
+                .toLowerCase(),
+            ]
+            : []
+        ),
+    )
+    : undefined;
   return {
     suggestion_source: source,
     currency: typeof month.selected_currency === "string"
@@ -473,7 +523,11 @@ export function buildContext(
     actual_spend_cents: actualSpendCents,
     projected_recurring_cents: projectedRecurringCents,
     unassigned_spending: categorySpending
-      .filter((item) => !linkedCategories.has(item.category))
+      .filter((item) =>
+        serverUnassigned
+          ? serverUnassigned.has(item.category)
+          : !linkedCategories.has(item.category)
+      )
       .slice(0, 10),
     category_spending: categorySpending,
     pockets,
@@ -503,6 +557,28 @@ function pocketActivity(
       0,
     );
     const historicalPocket = matchingHistoricalPocket(pocket, cycle.pockets);
+    const v2 = historicalPocket?.v2_activity;
+    if (v2) {
+      return {
+        pocket_id: pocket.id,
+        pocket_name: pocket.name,
+        actual_spend_cents: v2.actual_spend_cents,
+        actual_gross_spend_cents: v2.actual_gross_spend_cents,
+        actual_transaction_count: v2.actual_transaction_count,
+        largest_actual_transaction_cents: v2.largest_actual_transaction_cents,
+        largest_actual_transaction_share_bps: v2.actual_gross_spend_cents > 0
+          ? Math.round(
+            (v2.largest_actual_transaction_cents * 10000) /
+              v2.actual_gross_spend_cents,
+          )
+          : 0,
+        projected_recurring_cents: v2.projected_recurring_cents,
+        projected_recurring_count: v2.projected_recurring_count,
+        added_cents: historicalPocket.current_added_cents,
+        available_cents: historicalPocket.available_cents,
+        remaining_cents: historicalPocket.remaining_cents,
+      };
+    }
     return {
       pocket_id: pocket.id,
       pocket_name: pocket.name,

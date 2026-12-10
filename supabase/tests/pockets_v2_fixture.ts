@@ -317,5 +317,11 @@ const V2_KEYS = new Set([
   "fx_estimated_count",
   "fx_provisional_count",
   "manual_member_count",
+  "v2_actual_spent_cents",
+  "v2_projected_spent_cents",
+  "v2_actual_member_count",
+  "v2_projected_member_count",
+  "v2_largest_actual_cents",
+  "v2_actual_gross_cents",
   "server_revision",
 ]);

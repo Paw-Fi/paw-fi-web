@@ -552,7 +552,20 @@ begin
         count(*) filter (where m ->> 'fx_status' = 'missing') as fx_missing,
         count(*) filter (where m ->> 'fx_status' = 'estimated') as fx_estimated,
         count(*) filter (where m ->> 'fx_status' = 'provisional') as fx_provisional,
-        count(*) filter (where m ->> 'membership' = 'manual') as manual_count
+        count(*) filter (where m ->> 'membership' = 'manual') as manual_count,
+        -- Actual/forecast split and concentration for consumers that used
+        -- to re-derive them from category links (AI review).
+        coalesce(sum((m ->> 'contribution_cents')::bigint)
+          filter (where (m ->> 'is_projected')::boolean is not true), 0)::bigint as actual_spent,
+        coalesce(sum((m ->> 'contribution_cents')::bigint)
+          filter (where (m ->> 'is_projected')::boolean), 0)::bigint as projected_spent,
+        count(*) filter (where (m ->> 'is_projected')::boolean is not true) as actual_count,
+        count(*) filter (where (m ->> 'is_projected')::boolean) as projected_count,
+        coalesce(max((m ->> 'contribution_cents')::bigint)
+          filter (where (m ->> 'is_projected')::boolean is not true), 0)::bigint as largest_actual,
+        coalesce(sum((m ->> 'contribution_cents')::bigint)
+          filter (where (m ->> 'is_projected')::boolean is not true
+            and (m ->> 'contribution_cents')::bigint > 0), 0)::bigint as gross_actual
       from jsonb_array_elements(v_members) m
       group by 1
     ),
@@ -567,7 +580,13 @@ begin
             'manual_member_count', coalesce(a.manual_count, 0),
             'fx_missing_count', coalesce(a.fx_missing, 0),
             'fx_estimated_count', coalesce(a.fx_estimated, 0),
-            'fx_provisional_count', coalesce(a.fx_provisional, 0)
+            'fx_provisional_count', coalesce(a.fx_provisional, 0),
+            'v2_actual_spent_cents', coalesce(a.actual_spent, 0),
+            'v2_projected_spent_cents', coalesce(a.projected_spent, 0),
+            'v2_actual_member_count', coalesce(a.actual_count, 0),
+            'v2_projected_member_count', coalesce(a.projected_count, 0),
+            'v2_largest_actual_cents', greatest(coalesce(a.largest_actual, 0), 0),
+            'v2_actual_gross_cents', coalesce(a.gross_actual, 0)
           )
         else env.value end
         order by env.ordinality
