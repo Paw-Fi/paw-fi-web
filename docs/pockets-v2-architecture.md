@@ -67,3 +67,27 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 ## Vault notes to update at merge
 
 `moneko-obsidian-vault/architecture/recurring-and-pockets.md` (Tab 2: Pockets, Mutation Model, Pocket Carry-over), `synchronization-and-mutation-reliability.md` (new outbox operation and assignment delta), index scope guardrail entry.
+
+## Consumer coverage
+
+| Consumer | Status |
+|---|---|
+| `get_pockets_month_v2/v3/v4` (all clients, bots via `read_chat_finance_v1`, Android widget worker) | V2-aware (legacy Pockets byte-identical). Read-only callers skip continuation safely. |
+| Rollover history/breakdown/carry (`get_pocket_rollover_cycles_v2`) | V2-aware; reduces exactly to the previous predicate for legacy Pockets. |
+| Pocket details (`get_pocket_period_members_v1`) | New authoritative member list (mobile + Desktop). |
+| AI review (`generate-pocket-month-review`) | Uses V2 activity aggregates and the server unassigned list for V2 Pockets. |
+| Siri status / bot Pocket tools (`getBudgetStatusDirect`) | V2 Pockets use `pocket_envelope_members_v1`; legacy unchanged. |
+| Mobile Pockets page, Home ring/companion, widgets | Use `PocketsState` (V2 path for V2 Pockets). |
+| Mobile monthly report drill-down | V2 membership for V2 Pockets. |
+| Desktop month/detail projections, editor, transaction details, unassigned dialog | Shared TS predicate (legacy mode = previous matching). |
+| Wallet-capture push insight (`save-wallet-transaction`) | **Deferred**: being moved to `shared/wallet-pocket-notification.ts` in uncommitted work on the main checkout; integrate after that lands (use `loadPocketV2SpentCents`). |
+| `premium-dashboard-summary`, Desktop Insights "unbudgeted" | **Unchanged**: pre-existing Pocket-name matching bug; separate correction. |
+
+## Known limitations
+
+- Released clients recompute Pocket cards locally by category and native currency; they cannot show assignments or conversions. Server admission requires every Space member to register a capable client before V2 state is written in shared Spaces, but an old device of a capable user still shows legacy values → enforce a minimum app version before broad activation.
+- Mobile shows pending local changes in Pocket spending immediately, but the unassigned list follows the server and updates after sync.
+- Multi-currency Pockets in a mobile single-currency view only see foreign rows that are loaded; their server value is authoritative and local edits to foreign rows show after sync.
+- Transaction-date rates start at the first captured `currency_rate_daily` row; earlier transactions are converted at the earliest capture and flagged `estimated`.
+- Assignment delta sync is cursor-based on `updated_at`; clients should keep an overlap window (commit order can differ from timestamp order). The month read also returns the cycle's assignments.
+- Mobile on legacy Pockets excludes server forecasts from locally recomputed Pocket totals when actual rows exist (pre-existing: client projection is inert); V2 Pockets include server forecasts. Fixing the legacy path changes current numbers and needs separate approval.
