@@ -8,6 +8,8 @@ import {
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
+import { withRecurringLifecycleContext } from "../shared/recurring-lifecycle-context.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
@@ -138,6 +140,8 @@ interface ErrorResponse {
   success: false;
   error: string;
   code: "VALIDATION_ERROR" | "NOT_FOUND" | "UNAUTHORIZED" | "SERVER_ERROR";
+  // Specific recurring-series rule that rejected the write, for new clients.
+  reason?: string;
 }
 
 interface SuccessResponse {
@@ -582,7 +586,8 @@ Deno.serve(
             "VALIDATION_ERROR",
           );
         }
-        if (updates.amount_cents <= 0) {
+        // Zero is checked once the series' reminder state is known.
+        if (updates.amount_cents < 0) {
           return errorResponse(
             "amount_cents must be greater than 0",
             "VALIDATION_ERROR",
@@ -1008,7 +1013,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -1175,6 +1180,43 @@ Deno.serve(
             403,
           );
         }
+      }
+
+      // The reminder state after this edit. An omitted is_reminder keeps the
+      // stored value (older clients); an explicit value converts the series.
+      const requestedRule = updates.recurrence_rule as
+        | Record<string, unknown>
+        | null
+        | undefined;
+      const isReminderTemplate =
+        expense.is_recurring === true &&
+        (requestedRule != null && Object.hasOwn(requestedRule, "is_reminder")
+          ? requestedRule.is_reminder === true
+          : expense.recurrence_rule?.is_reminder === true);
+      // Recurring reminders are nonfinancial and always carry zero; every other
+      // row needs a positive amount. The database guard enforces the rest.
+      if (updates.amount_cents === 0 && !isReminderTemplate) {
+        return errorResponse(
+          "amount_cents must be greater than 0",
+          "VALIDATION_ERROR",
+        );
+      }
+      if (
+        expense.is_recurring === true &&
+        expense.user_id !== userId &&
+        expense.privacy_scope !== "full"
+      ) {
+        return errorResponse(
+          "You do not have permission to edit this recurring series",
+          "UNAUTHORIZED",
+          403,
+        );
+      }
+      if (isReminderTemplate && (hasSplitPayload || rawCustomSplits != null)) {
+        return errorResponse(
+          "A reminder cannot have a split",
+          "VALIDATION_ERROR",
+        );
       }
 
       // Mapping-only mode: record an explicit category-to-category preference.
@@ -1592,6 +1634,7 @@ Deno.serve(
       }
 
       if (
+        !isReminderTemplate &&
         requestedAccountIdRaw === undefined &&
         (updatesHasHouseholdId || typeof (updates as any).currency === "string")
       ) {
@@ -1643,6 +1686,7 @@ Deno.serve(
       }
 
       const shouldCreateSplitGroup =
+        !isReminderTemplate &&
         !!targetHouseholdId &&
         !targetIsPortfolioHousehold &&
         (!existingSplitGroupId || !sameHouseholdScope) &&
@@ -2479,6 +2523,18 @@ Deno.serve(
           .single();
 
         if (updateError) {
+          const guardFailure = recurringSeriesGuardFailure(updateError);
+          if (guardFailure) {
+            return jsonResponse(
+              {
+                success: false,
+                code: "VALIDATION_ERROR",
+                reason: guardFailure.reason,
+                error: guardFailure.message,
+              },
+              guardFailure.status,
+            );
+          }
           console.error("[update-expense] Update error:", updateError);
           if (updateError.code === "22P02") {
             return errorResponse(
@@ -2723,6 +2779,19 @@ Deno.serve(
       } else {
         (updatedExpense as any).merchant_domain = null;
         (updatedExpense as any).merchant_logo_url = null;
+      }
+
+      // A recurring series returns the same lifecycle context as recurring-read,
+      // so the client's reconciled row keeps its historical terms, history and
+      // progress. The write is committed; without context the row is returned
+      // as stored and the client's next read fills it in.
+      if ((updatedExpense as any)?.is_recurring === true) {
+        const [enriched] = (await withRecurringLifecycleContext(
+          supabase,
+          userId,
+          [updatedExpense as Record<string, unknown>],
+        )) ?? [];
+        if (enriched) updatedExpense = enriched;
       }
 
       const responseData: any = {

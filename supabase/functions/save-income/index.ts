@@ -7,6 +7,8 @@ import {
 // Extends unified transaction system (expenses table with type='income')
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import {
   merchantAutoResolutionPatch,
@@ -272,7 +274,12 @@ Deno.serve(
         return errorResponse("Valid userId is required", 400);
       }
 
-      if (!authResult.isInternalService && !sanitizedCategory) {
+      if (
+        !authResult.isInternalService &&
+        !sanitizedCategory &&
+        (body.recurrence_rule as Record<string, unknown> | undefined)
+          ?.is_reminder !== true
+      ) {
         return errorResponse("Invalid category", 400, "VALIDATION_ERROR");
       }
 
@@ -281,7 +288,24 @@ Deno.serve(
       }
 
       const normalizedAmount = Math.abs(body.amount);
-      if (normalizedAmount <= 0) {
+      const rule = body.recurrence_rule as Record<string, unknown> | undefined;
+      const isReminder = rule?.is_reminder === true;
+      if (
+        isReminder &&
+        (body.isRecurring !== true ||
+          normalizedAmount !== 0 ||
+          body.customSplits != null)
+      ) {
+        return errorResponse("Invalid or unavailable recurring reminder", 400);
+      }
+      if (isReminder) {
+        rule!.projection_enabled = false;
+        Object.assign(body, { accountId: null, account_id: null });
+      }
+      const amountCents = isReminder
+        ? 0
+        : positiveTransactionCents(normalizedAmount);
+      if (amountCents === null) {
         return errorResponse("Valid amount is required", 400);
       }
 
@@ -318,6 +342,15 @@ Deno.serve(
       body.date = normalizedDate;
 
       if (body.recurrence_rule) {
+        if (
+          Object.hasOwn(body.recurrence_rule, "occurrence_count") &&
+          body.isRecurring !== true
+        ) {
+          return errorResponse(
+            "An occurrence limit requires a recurring schedule",
+            400,
+          );
+        }
         const normalizedAnchorDate = normalizeCalendarDateString(
           body.recurrence_rule.anchor_date,
         );
@@ -392,7 +425,7 @@ Deno.serve(
         normalizedIdempotencyKey,
         {
           kind: "income",
-          amount_cents: Math.round(normalizedAmount * 100),
+          amount_cents: amountCents,
           currency,
           date: normalizedDate,
           household_id: requestedHouseholdId,
@@ -579,7 +612,6 @@ Deno.serve(
       }
 
       // Convert amount to cents
-      const amountCents = Math.round(normalizedAmount * 100);
 
       let accountId: string | null = null;
       const bodyRecord = body as unknown as Record<string, unknown>;
@@ -690,6 +722,7 @@ Deno.serve(
       }
 
       const shouldFinalizeHouseholdSplit =
+        !isReminder &&
         resolvedHouseholdId != null &&
         !isPortfolio &&
         resolveEffectiveSplit(body.customSplits, householdAutoSplitSettings)
@@ -762,6 +795,10 @@ Deno.serve(
             .single());
 
         if (incomeError) {
+          const guardFailure = recurringSeriesGuardFailure(incomeError);
+          if (guardFailure) {
+            return errorResponse(guardFailure.message, 400, "VALIDATION_ERROR");
+          }
           console.error("[save-income] Error saving income:", incomeError);
           return errorResponse("Failed to save income", 500, "SERVER_ERROR");
         }

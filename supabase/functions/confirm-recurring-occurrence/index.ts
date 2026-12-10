@@ -14,6 +14,8 @@ interface RequestBody {
   scheduledOccurrenceDate?: string;
   paidDate?: string;
   amount?: number;
+  // Terms the client displayed for a slot that predates a conversion.
+  expectedTerms?: unknown;
   accountId?: string | null;
   merchant?: string;
   description?: string;
@@ -96,7 +98,8 @@ Deno.serve(withCors(async (req) => {
       !paidDate ||
       !Number.isFinite(body.amount) ||
       (body.amount ?? 0) <= 0 ||
-      (body.clientRecordId != null && !clientRecordId)
+      (body.clientRecordId != null && !clientRecordId) ||
+      (body.expectedTerms !== undefined && !validExpectedTerms(body.expectedTerms))
     ) {
       return response(
         {
@@ -189,6 +192,9 @@ Deno.serve(withCors(async (req) => {
         p_client_record_id: clientRecordId,
         p_idempotency_key: body.idempotencyKey?.trim() ||
           body.clientMutationId?.trim() || null,
+        ...(body.expectedTerms === undefined
+          ? {}
+          : { p_expected_terms: body.expectedTerms }),
       },
     );
     if (error) {
@@ -207,3 +213,15 @@ Deno.serve(withCors(async (req) => {
     );
   }
 }));
+
+function validExpectedTerms(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const terms = value as Record<string, unknown>;
+  return Number.isSafeInteger(terms.amount_cents) &&
+    Number(terms.amount_cents) > 0 &&
+    typeof terms.currency === "string" &&
+    terms.currency.length === 3 &&
+    (terms.account_id == null ||
+      (typeof terms.account_id === "string" &&
+        validUuid(terms.account_id) !== null));
+}

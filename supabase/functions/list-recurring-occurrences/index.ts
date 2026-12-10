@@ -2,12 +2,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import { legacyReminderOccurrence } from "../shared/recurring-lifecycle-context.ts";
 
 interface RequestBody {
   userId?: string;
   recurringId?: string;
   beforeScheduledDate?: string;
   limit?: number;
+  reminderHistoryVersion?: number;
 }
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -103,6 +105,16 @@ Deno.serve(withCors(async (req) => {
         { success: false, code, error: error.message },
         code === "OCCURRENCE_UNAUTHORIZED" ? 403 : 400,
       );
+    }
+    // Released clients predate reminders: show reminder slots as resolved,
+    // nonfinancial rows so they never offer a financial confirmation.
+    if (body.reminderHistoryVersion !== 1 && Array.isArray(data?.items)) {
+      const items = data.items.map((row: Record<string, unknown>) => {
+        return row.status !== "completed_no_transaction" && row.is_reminder !== true
+          ? row
+          : legacyReminderOccurrence(row);
+      });
+      return json({ success: true, data: { ...data, items } });
     }
     return json({ success: true, data });
   } catch (error) {

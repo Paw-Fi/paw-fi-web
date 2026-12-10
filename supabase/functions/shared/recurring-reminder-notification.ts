@@ -22,6 +22,21 @@ export function buildRecurringReminderNotification(
     encodeURIComponent(occurrenceDate)
   }`;
 
+  if (payload.is_reminder === true) {
+    // A nonfinancial reminder: its own description is the clearest title.
+    const label = typeof payload.reminder_label === "string"
+      ? payload.reminder_label.trim().slice(0, 120)
+      : "";
+    return {
+      title: label || t("Recurring reminder"),
+      body: t("Open Moneko to check off your reminder."),
+      data: {
+        expense_id: expenseId,
+        occurrence_date: occurrenceDate,
+        deep_link: deepLink,
+      },
+    };
+  }
   if (payload.phase === "overdue") {
     return {
       title: t("A quick recurring check-in"),

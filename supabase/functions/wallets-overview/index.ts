@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
+import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -636,7 +637,7 @@ Deno.serve(withCors(async (req: Request) => {
     const selectedCurrency = `${body.selectedCurrency ?? ""}`
       .trim()
       .toUpperCase();
-    if (!selectedCurrency) {
+    if (!VALID_CURRENCIES.includes(selectedCurrency)) {
       return jsonResponse(
         { success: false, error: "selectedCurrency is required" },
         400,
@@ -887,7 +888,11 @@ Deno.serve(withCors(async (req: Request) => {
         "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, recurrence_rule, type",
       )
       .eq("is_recurring", true)
-      .eq("currency", selectedCurrency)
+      // A series converted between reminder and transaction may have
+      // historical terms in this currency; the projection RPC resolves them.
+      .or(
+        `currency.eq.${selectedCurrency},recurrence_rule->>has_dated_terms.eq.true`,
+      )
       .is("deleted_at", null);
 
     if (householdId) {
@@ -902,6 +907,14 @@ Deno.serve(withCors(async (req: Request) => {
     if (recurringError) {
       throw recurringError;
     }
+    const datedIds = new Set(
+      ((recurringRows ?? []) as Array<Record<string, unknown>>).flatMap((row) =>
+        (row.recurrence_rule as Record<string, unknown> | null)
+            ?.has_dated_terms === true
+          ? [`${row.id}`]
+          : []
+      ),
+    );
 
     const recurringTransactions: RecurringTransaction[] = (
       (recurringRows ?? []) as Array<Record<string, unknown>>
@@ -928,17 +941,56 @@ Deno.serve(withCors(async (req: Request) => {
     );
     const projectedTransactions = dedupeProjectedRecurringTransactions(
       projectRecurringTransactions(
-        recurringTransactions,
+        recurringTransactions.filter((row) => !datedIds.has(row.id)),
         projectionRangeStart,
         now,
         selectedCurrency,
       ),
       actualTransactions,
     );
+    const datedProjections: WalletTransaction[] = [];
+    if (datedIds.size > 0) {
+      const { data: projected, error: projectedError } = await supabase.rpc(
+        "get_projected_scoped_recurring_expenses_v1",
+        {
+          p_user_id: userId,
+          p_scope: householdId ? "household" : "personal",
+          p_household_id: householdId,
+          p_currency: selectedCurrency,
+          p_range_start: formatDateOnly(projectionRangeStart),
+          p_range_end: formatDateOnly(now),
+        },
+      );
+      if (projectedError) throw projectedError;
+      for (const row of (projected ?? []) as Array<Record<string, unknown>>) {
+        const date = parseDateOnly(row.date);
+        if (!date || !datedIds.has(`${row.recurring_id}`)) continue;
+        const income = row.type === "income";
+        datedProjections.push({
+          id: `${row.id}`,
+          userId: row.user_id == null ? null : `${row.user_id}`,
+          householdId: row.household_id == null ? null : `${row.household_id}`,
+          date,
+          amountCents: toNumber(row.amount_cents),
+          currency: `${row.currency}`,
+          category: row.category == null ? null : `${row.category}`,
+          rawText: row.raw_text == null ? null : `${row.raw_text}`,
+          splitGroupId: row.split_group_id == null
+            ? null
+            : `${row.split_group_id}`,
+          walletId: row.account_id == null ? null : `${row.account_id}`,
+          type: `${row.type ?? "expense"}`,
+          analyticsIsFinal: true,
+          analyticsSpendingMultiplier: income ? 0 : 1,
+          analyticsCountsTowardIncome: income,
+        });
+      }
+    }
 
     const recurringAwareTransactions = [
       ...actualTransactions,
       ...projectedTransactions,
+      ...datedProjections,
     ];
     const availableMonths = buildWalletAvailableMonths(
       now,

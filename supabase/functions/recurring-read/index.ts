@@ -2,8 +2,17 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import {
+  legacyReminderOccurrence,
+  withRecurringLifecycleContext,
+} from "../shared/recurring-lifecycle-context.ts";
 
-type Operation = "badge" | "listSeries" | "getSeries" | "getOccurrence";
+type Operation =
+  | "badge"
+  | "listSeries"
+  | "getSeries"
+  | "getOccurrence"
+  | "getReplacementBudget";
 
 interface RequestBody {
   operation?: Operation;
@@ -15,6 +24,11 @@ interface RequestBody {
   afterNextOccurrenceDate?: string;
   afterId?: string;
   limit?: number;
+  // Also return series whose historical terms (before a conversion) used a
+  // selected currency, for aggregate projections.
+  includeHistoricalCurrencies?: boolean;
+  // Clients that understand recurring reminders send 1.
+  reminderHistoryVersion?: number;
 }
 
 const uuid =
@@ -25,6 +39,7 @@ const operations = new Set<Operation>([
   "listSeries",
   "getSeries",
   "getOccurrence",
+  "getReplacementBudget",
 ]);
 const validUuid = (value?: string) =>
   value && uuid.test(value.trim()) ? value.trim() : null;
@@ -99,7 +114,8 @@ Deno.serve(withCors(async (req) => {
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
       limit > 100 ||
-      (operation === "getSeries" && !recurringId) ||
+      ((operation === "getSeries" || operation === "getReplacementBudget") &&
+        !recurringId) ||
       (operation === "getOccurrence" && !occurrenceId)
     ) {
       return json(
@@ -130,6 +146,9 @@ Deno.serve(withCors(async (req) => {
       );
     }
 
+    // Released clients cannot complete reminders, so reminders are never
+    // actionable for them and completed ones read as resolved.
+    const legacyClient = body.reminderHistoryVersion !== 1;
     let rpcName: string;
     let rpcArguments: Record<string, unknown>;
     switch (operation) {
@@ -139,6 +158,7 @@ Deno.serve(withCors(async (req) => {
           p_actor_user_id: actorUserId,
           p_household_id: householdId,
           p_currencies: currencies,
+          p_include_reminders: !legacyClient,
         };
         break;
       case "listSeries":
@@ -146,7 +166,9 @@ Deno.serve(withCors(async (req) => {
         rpcArguments = {
           p_actor_user_id: actorUserId,
           p_household_id: householdId,
-          p_currencies: currencies,
+          p_currencies: body.includeHistoricalCurrencies === true
+            ? null
+            : currencies,
           p_after_next_occurrence_date: afterDate,
           p_after_id: afterId,
           p_limit: limit,
@@ -166,6 +188,13 @@ Deno.serve(withCors(async (req) => {
           p_occurrence_id: occurrenceId,
         };
         break;
+      case "getReplacementBudget":
+        rpcName = "get_recurring_replacement_budget_v1";
+        rpcArguments = {
+          p_actor_user_id: actorUserId,
+          p_recurring_id: recurringId,
+        };
+        break;
     }
 
     const { data, error } = await supabase.rpc(rpcName, rpcArguments);
@@ -183,6 +212,43 @@ Deno.serve(withCors(async (req) => {
       );
     }
 
+    if (operation === "getSeries" || operation === "listSeries") {
+      const enriched = await withRecurringLifecycleContext(
+        supabase,
+        actorUserId,
+        operation === "getSeries" ? [data] : (data?.items ?? []),
+      );
+      if (!enriched) {
+        return json({ success: false, code: "SERVER_ERROR" }, 503);
+      }
+      const filtered = operation === "listSeries" &&
+          body.includeHistoricalCurrencies === true && currencies
+        ? enriched.filter((row) =>
+          seriesUsesCurrency(row, new Set(currencies.map((c) => c.toUpperCase())))
+        )
+        : enriched;
+      const items = legacyClient
+        ? filtered.map((row) =>
+          (row.recurrence_rule as Record<string, unknown> | null)?.is_reminder === true
+            ? { ...row, actionable_count: 0, latest_actionable_occurrence_date: null }
+            : row
+        )
+        : filtered;
+      return json({
+        success: true,
+        data: operation === "getSeries" ? items[0] : { ...data, items },
+      });
+    }
+
+    if (
+      operation === "getOccurrence" && legacyClient &&
+      data?.occurrence?.status === "completed_no_transaction"
+    ) {
+      return json({
+        success: true,
+        data: { ...data, occurrence: legacyReminderOccurrence(data.occurrence) },
+      });
+    }
     return json({ success: true, data });
   } catch (error) {
     return json(
@@ -195,3 +261,16 @@ Deno.serve(withCors(async (req) => {
     );
   }
 }));
+
+function seriesUsesCurrency(
+  row: Record<string, unknown>,
+  currencies: Set<string>,
+): boolean {
+  if (currencies.has(String(row.currency ?? "").toUpperCase())) return true;
+  const terms = (row.recurrence_rule as Record<string, unknown> | null)
+    ?.effective_terms;
+  return Array.isArray(terms) &&
+    terms.some((term) =>
+      currencies.has(String((term as Record<string, unknown>)?.currency ?? "").toUpperCase())
+    );
+}

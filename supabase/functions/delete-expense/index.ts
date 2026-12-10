@@ -448,6 +448,17 @@ Deno.serve(withCors(async (req: Request) => {
       .in("id", allowedExpenseIds);
 
     if (softDeleteError) {
+      // Established recurring series are stopped, not deleted.
+      if (
+        softDeleteError.code === "P0001" &&
+        softDeleteError.message === "RECURRING_HAS_HISTORY"
+      ) {
+        return errorResponse(
+          "A recurring series with history cannot be deleted. Stop it instead.",
+          403,
+          "RECURRING_HAS_HISTORY",
+        );
+      }
       return errorResponse("Failed to delete expense", 500);
     }
 

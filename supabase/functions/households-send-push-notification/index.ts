@@ -1164,6 +1164,37 @@ serve(async (req: Request) => {
       contact?.preferred_language,
     );
 
+    if (event_type === "recurring_reminder") {
+      // Resolved, stopped, unscheduled or no-longer-authorized occurrences are
+      // not delivered; the database owns that decision.
+      const { data: deliverable, error: deliverableError } = await supabase
+        .rpc("is_recurring_reminder_deliverable_v1", {
+          p_event_id: notification_event_id,
+        });
+      if (deliverableError) throw deliverableError;
+      if (deliverable !== true) {
+        await supabase
+          .from("notification_events")
+          .update({
+            is_sent: true,
+            sent_at: new Date().toISOString(),
+            processing_started_at: null,
+            delivery_error: "Recurring occurrence no longer deliverable",
+          })
+          .eq("id", notification_event_id);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            skipped: "recurring_no_longer_deliverable",
+          }),
+          {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+    }
+
     // Send push notification to all active devices using FCM V1 API
     let sentCount = 0;
     let failedCount = 0;

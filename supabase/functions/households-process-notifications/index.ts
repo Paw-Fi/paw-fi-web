@@ -569,33 +569,24 @@ serve(async (req) => {
         }
 
         if (event.event_type === "recurring_reminder") {
-          const recurringId = event.payload?.expense_id;
-          const occurrenceDate = event.payload?.occurrence_date;
-          if (
-            typeof recurringId === "string" &&
-            typeof occurrenceDate === "string"
-          ) {
-            const { data: occurrence } = await supabase
-              .from("recurring_occurrences")
-              .select("status")
-              .eq("recurring_id", recurringId)
-              .eq("scheduled_occurrence_date", occurrenceDate)
-              .maybeSingle();
-            if (
-              occurrence?.status === "confirmed" ||
-              occurrence?.status === "skipped"
-            ) {
-              await supabase
-                .from("notification_events")
-                .update({
-                  is_sent: true,
-                  sent_at: new Date().toISOString(),
-                  processing_started_at: null,
-                  error_message: "Recurring occurrence already resolved",
-                })
-                .eq("id", event.id);
-              continue;
-            }
+          // Resolved, stopped, unscheduled or no-longer-authorized occurrences
+          // are not delivered; the database owns that decision.
+          const { data: deliverable, error: deliverableError } = await supabase
+            .rpc("is_recurring_reminder_deliverable_v1", {
+              p_event_id: event.id,
+            });
+          if (deliverableError) throw deliverableError;
+          if (deliverable !== true) {
+            await supabase
+              .from("notification_events")
+              .update({
+                is_sent: true,
+                sent_at: new Date().toISOString(),
+                processing_started_at: null,
+                error_message: "Recurring occurrence already resolved",
+              })
+              .eq("id", event.id);
+            continue;
           }
         }
 
