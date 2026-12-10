@@ -544,7 +544,7 @@ class TransactionSaveTests(unittest.TestCase):
         )
         self.sql(
             (
-                MIGRATIONS / "20261210120000_transaction_save_key_read_payloads.sql"
+                MIGRATIONS / "20261210130000_transaction_save_key_read_payloads.sql"
             ).read_text()
         )
         reads = {
