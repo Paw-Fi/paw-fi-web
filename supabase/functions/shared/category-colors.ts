@@ -786,6 +786,25 @@ export function normalizeCategoryMatchKey(
   return Array.from(cleaned).slice(0, 80).join("");
 }
 
+/** Stored as the description of a wallet capture with no merchant and no note. */
+export const WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION = "Wallet auto capture";
+
+/**
+ * Whether a description is that system placeholder rather than text about the
+ * transaction. Unrelated transactions share it, so it must never anchor a
+ * learned preference or key evidence. Compared by match key, which is what an
+ * anchor is.
+ */
+export function isPlaceholderDescription(
+  raw: string | null | undefined,
+): boolean {
+  const key = normalizeCategoryMatchKey(raw);
+  return (
+    key !== null &&
+    key === normalizeCategoryMatchKey(WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION)
+  );
+}
+
 /**
  * Key of the older remembered descriptions (`user_category_preferences`).
  * Existing rows were stored with it, so it must not change; new stores use

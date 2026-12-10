@@ -1601,6 +1601,7 @@ Deno.serve(async (req: Request) => {
                     {
                       preferredTimezone: userTimezone,
                       merchantEnrichment: { supabase },
+                      categorySpaceId: preferredSpaceId,
                     },
                   );
                 } else {
@@ -1667,6 +1668,7 @@ Deno.serve(async (req: Request) => {
                           {
                             preferredTimezone: userTimezone,
                             merchantEnrichment: { supabase },
+                            categorySpaceId: preferredSpaceId,
                           },
                         );
                       } else if (kind === "audio") {
@@ -1690,6 +1692,7 @@ Deno.serve(async (req: Request) => {
                           {
                             preferredTimezone: userTimezone,
                             merchantEnrichment: { supabase },
+                            categorySpaceId: preferredSpaceId,
                           },
                         );
                       } else {
@@ -1715,6 +1718,7 @@ Deno.serve(async (req: Request) => {
                           {
                             preferredTimezone: userTimezone,
                             merchantEnrichment: { supabase },
+                            categorySpaceId: preferredSpaceId,
                           },
                         );
                       }

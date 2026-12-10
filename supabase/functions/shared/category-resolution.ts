@@ -26,7 +26,10 @@ import {
   applyPreferencesToItems,
   normalizeStoredUserCategory,
 } from "./user-categories.ts";
-import { coerceCategoryToAllowed } from "./category-colors.ts";
+import {
+  coerceCategoryToAllowed,
+  sanitizeCategoryName,
+} from "./category-colors.ts";
 import { isGenericAiCategory } from "./ai-category-policy.ts";
 import {
   type CategoryResolution,
@@ -404,6 +407,55 @@ export async function openCategoryResolverSession(params: {
       });
     },
   };
+}
+
+/**
+ * The stored category of a single save whose category a model chose (a bot
+ * through the internal service, or an assistant), with the category resolver
+ * on. The same tiers and the same validation as a batch row, and no model
+ * call: a learned preference in the verified space, a remembered description,
+ * one rule for the supplied label, then the label itself when it is in the
+ * user's current list for the type, otherwise `other`. An already resolved
+ * label skips the tiers only while it is in that list.
+ *
+ * Throws when the user's categories, remembered descriptions or rules cannot
+ * be read, as these saves do today.
+ */
+export async function resolveModelChosenCategory(params: {
+  supabase: LookupClient;
+  userId: string;
+  /** The space the save was verified for; null is personal. */
+  householdId: string | null;
+  transactionType: "expense" | "income";
+  /** The model's label; null when it could not be sanitised. */
+  category: string | null;
+  categoryAlreadyResolved?: boolean;
+  transaction: ResolveTransactionCategoryParams["transaction"];
+}): Promise<{ category: string; origin: string }> {
+  const { supabase, userId, transactionType } = params;
+  const [customCategories, hiddenCategories] = await Promise.all([
+    fetchUserCustomCategories({ supabase, userId }),
+    fetchUserHiddenCategories({ supabase, userId }),
+  ]);
+  const merged = mergeAllowedCategories({ customCategories, hiddenCategories });
+  const allowed =
+    transactionType === "income"
+      ? merged.allowedIncomeSet
+      : merged.allowedExpenseSet;
+  const supplied = sanitizeCategoryName(params.category);
+  if (params.categoryAlreadyResolved && supplied && allowed.has(supplied)) {
+    return { category: supplied, origin: "already_resolved" };
+  }
+  const resolution = await resolveTransactionCategory({
+    supabase,
+    userId,
+    householdId: params.householdId,
+    transactionType,
+    allowed,
+    transaction: params.transaction,
+    hint: { category: supplied, verified: true },
+  });
+  return { category: resolution.category, origin: resolution.origin };
 }
 
 /**

@@ -37,6 +37,8 @@ import {
   isUserCategorySource,
   scheduleManualCategoryChoiceRecording,
 } from "../shared/manual-category-choice.ts";
+import { isCategoryResolverEnabledFor } from "../shared/category-resolver.ts";
+import { resolveModelChosenCategory } from "../shared/category-resolution.ts";
 import {
   assertAccountInScope,
   resolveDefaultAccountId,
@@ -518,9 +520,18 @@ Deno.serve(
         );
       }
 
+      // A bot or an assistant sends a category its model chose. With the
+      // category resolver on it is resolved once the space is verified below.
+      // A signed-in user's own request never takes this path.
+      const resolveModelCategory =
+        !isAuthenticatedUserRequest &&
+        !isUserCategorySource(body.categorySource) &&
+        (await isCategoryResolverEnabledFor({ supabase, userId }));
+
       // A category the user picked themselves is stored as chosen: no
       // remembered description or category rule replaces it.
       if (
+        !resolveModelCategory &&
         body.categoryAlreadyResolved !== true &&
         !isUserCategorySource(body.categorySource)
       ) {
@@ -645,6 +656,28 @@ Deno.serve(
       const insertScopeHouseholdId = isPortfolio
         ? requestedHouseholdId
         : resolvedSharedHouseholdId;
+
+      if (resolveModelCategory) {
+        const resolution = await resolveModelChosenCategory({
+          supabase,
+          userId,
+          // Membership of this space was verified above; null is personal.
+          householdId: insertScopeHouseholdId,
+          transactionType: "expense",
+          category: sanitizedCategory,
+          categoryAlreadyResolved: body.categoryAlreadyResolved === true,
+          transaction: {
+            merchant: normalizedMerchant,
+            merchantId: sanitizeUuid(body.merchantId),
+            description: body.description ?? null,
+          },
+        });
+        effectiveCategory = resolution.category;
+        // A code only; never the transaction or its category.
+        console.log("[save-expense] Category resolver:", {
+          origin: resolution.origin,
+        });
+      }
 
       let preliminaryAccountId: string | null = null;
       try {
@@ -826,12 +859,15 @@ Deno.serve(
 
       // Learn/ensure custom category + preference mapping for future AI categorization
       try {
-        await ensureUserCategory({
-          supabase,
-          userId,
-          categoryName: expense.category ?? body.category,
-          transactionType: "expense",
-        });
+        // A resolved model label is already in the user's list; a model's
+        // label is never what creates a category.
+        if (!resolveModelCategory)
+          await ensureUserCategory({
+            supabase,
+            userId,
+            categoryName: expense.category ?? body.category,
+            transactionType: "expense",
+          });
         await learnUserCategoryPreference({
           supabase,
           userId,

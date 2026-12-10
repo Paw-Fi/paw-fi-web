@@ -1131,7 +1131,8 @@ test("resolver on: a personal capture never uses another space's or another user
     p_merchant_id: null,
     p_merchant_key: matchKey(MERCHANT),
     p_description_key: matchKey(DESCRIPTION),
-    p_limit: 6,
+    // Read wider than the six sent, so hidden categories use no places.
+    p_limit: 24,
   });
   // The forged body user of a client request is never the scope.
   assert.equal(JSON.stringify(f.rpcCalls).includes("untrusted-body-user"), false);

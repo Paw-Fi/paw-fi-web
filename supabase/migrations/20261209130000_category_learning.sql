@@ -181,6 +181,9 @@ create index user_category_choices_match_idx
 -- Nothing else makes a choice relevant, and nothing is returned when no signal
 -- matches. Text and amounts come from the transaction, which must still exist,
 -- not be deleted, and still be in the space the choice was made in.
+-- At most 6 choices are ever shown to the model. A caller may read up to 24,
+-- so that it can drop choices whose category the user has since hidden or
+-- deleted and still fill those 6 places; the default stays 6.
 create function public.match_user_category_choices(
   p_user_id uuid,
   p_household_id uuid,
@@ -237,7 +240,7 @@ as $$
     and e.household_id is not distinct from m.household_id
   where m.signal is not null
   order by m.signal, m.chosen_at desc, m.id
-  limit least(greatest(coalesce(p_limit, 6), 0), 6);
+  limit least(greatest(coalesce(p_limit, 6), 0), 24);
 $$;
 
 -- A renamed category keeps what the user taught it, in every space.

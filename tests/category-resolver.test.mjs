@@ -553,7 +553,8 @@ test("evidence reaches the model only when the match returns rows", async () => 
         p_merchant_id: MERCHANT_ID,
         p_merchant_key: "corner shop",
         p_description_key: "corner shop weekly",
-        p_limit: 6,
+        // Read wider than the six sent, so hidden categories use no places.
+        p_limit: 24,
       },
     },
   ]);

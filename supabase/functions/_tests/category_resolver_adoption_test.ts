@@ -1208,10 +1208,14 @@ async function batchRow(
     type?: "expense" | "income";
     alreadyResolved?: boolean;
     householdId?: string | null;
+    userChose?: boolean;
+    fileImport?: boolean;
   },
   ctx: Partial<CategoryContext> = {},
 ) {
   return await resolveBatchCategoryWithResolver({
+    userChoseCategory: row.userChose,
+    keepUnlistedCategory: row.fileImport,
     rawCategory: row.category,
     description: row.description,
     merchant: row.merchant,
@@ -1310,7 +1314,7 @@ test("batch on: preference, then remembered description, then one rule for the s
   assertEquals(db.evidenceCalls().length, 0);
 });
 
-test("batch on: no alias or substring coercion; a specific supplied category is still kept", async () => {
+test("batch on: no alias or substring coercion; an unlisted label is kept only when it is the user's own", async () => {
   const session = await openSession(fakeDb());
   const off = (category: unknown, type: "expense" | "income" = "expense") =>
     resolveBatchCategoryForStorage({
@@ -1330,14 +1334,34 @@ test("batch on: no alias or substring coercion; a specific supplied category is 
         type,
       })
     ).category;
-  // Today an English alias rewrites the label; the resolver does not.
+  // Today an English alias rewrites the label. The resolver never maps by
+  // alias: a model's label outside the user's list is stored as "other" and
+  // never becomes a new category, while the user's own label is kept as is.
   assertEquals(off("Dining"), "restaurants");
-  assertEquals(await on("Dining"), "dining");
-  // Unchanged: allowed labels, custom labels, unknown labels and fallbacks.
+  assertEquals(await on("Dining"), "other");
+  assertEquals(await on("Haustier"), "other");
+  for (const owner of [{ userChose: true }, { fileImport: true }]) {
+    for (const [label, expected] of [
+      ["Dining", "dining"],
+      ["Haustier", "haustier"],
+      ["家族の食費", "家族の食費"],
+    ]) {
+      assertEquals(
+        (
+          await batchRow(session, {
+            category: label,
+            description: "Cafe Bloom lunch",
+            ...owner,
+          })
+        ).category,
+        expected,
+      );
+    }
+  }
+  // Unchanged: allowed labels, custom labels in the list, and fallbacks.
   for (const [category, type] of [
     ["restaurants", "expense"],
     ["保育料", "expense"],
-    ["Haustier", "expense"],
     ["", "expense"],
     [null, "expense"],
     ["", "income"],
@@ -1439,9 +1463,15 @@ for (const [script, merchant, description] of [
         .category,
       "保育料",
     );
-    // A localized label that is not in the user's list is kept, not mapped.
+    // A localized label outside the user's list is never mapped by alias:
+    // from a model it becomes "other", from the user's own file it is kept.
     assertEquals(
       (await batchRow(session, { category: description }, ctx)).category,
+      "other",
+    );
+    assertEquals(
+      (await batchRow(session, { category: description, fileImport: true }, ctx))
+        .category,
       description.toLowerCase(),
     );
   });

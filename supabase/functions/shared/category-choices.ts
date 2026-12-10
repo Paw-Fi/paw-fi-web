@@ -1,4 +1,7 @@
-import { normalizeCategoryMatchKey } from "./category-colors.ts";
+import {
+  isPlaceholderDescription,
+  normalizeCategoryMatchKey,
+} from "./category-colors.ts";
 import {
   fetchUserCustomCategories,
   fetchUserHiddenCategories,
@@ -88,7 +91,10 @@ export async function recordUserCategoryChoice(params: {
       p_category: category,
       p_previous_category: params.previousCategory,
       p_merchant_key: normalizeCategoryMatchKey(params.merchant),
-      p_description_key: normalizeCategoryMatchKey(params.description),
+      // A system placeholder is not text about this transaction.
+      p_description_key: isPlaceholderDescription(params.description)
+        ? null
+        : normalizeCategoryMatchKey(params.description),
       p_source: params.source,
     });
     const { error } = await (typeof call?.abortSignal === "function"

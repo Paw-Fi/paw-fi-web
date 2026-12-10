@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import {
+  isPlaceholderDescription,
   normalizeCategoryMatchKey,
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
@@ -577,7 +578,10 @@ Deno.serve(withCors(async (req: Request) => {
           p_expense_id: expenseId,
           p_category: category,
           p_merchant_key: normalizeCategoryMatchKey(expense.merchant),
-          p_description_key: normalizeCategoryMatchKey(expense.raw_text),
+          // A system placeholder cannot anchor a preference.
+          p_description_key: isPlaceholderDescription(expense.raw_text)
+            ? null
+            : normalizeCategoryMatchKey(expense.raw_text),
         },
       );
       if (error) throw stepFailure("preference save", error);

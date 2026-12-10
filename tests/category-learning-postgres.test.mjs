@@ -450,7 +450,7 @@ test("containment matches whole word sequences only", () =>
     assert.deepEqual(await raw(" star ", null), ["star"]);
   }));
 
-test("ties are ordered by recency and the result is limited to six", () =>
+test("ties are ordered by recency and the result is limited to six by default", () =>
   withDatabase(async (db) => {
     for (let day = 1; day <= 8; day++)
       await choice(db, {
@@ -460,13 +460,39 @@ test("ties are ordered by recency and the result is limited to six", () =>
       });
     await choice(db, { category: "old-but-stronger", merchantId, chosenAt: "2025-01-01T00:00:00Z" });
     const query = { merchantId, merchant: "Blue Bottle" };
-    assert.deepEqual(await matched(db, { ...query, limit: 50 }), [
+    const strongestFirst = [
       "1:old-but-stronger", "2:day-8", "2:day-7", "2:day-6", "2:day-5", "2:day-4",
+    ];
+    assert.deepEqual(await matched(db, { ...query, limit: 6 }), strongestFirst);
+    assert.deepEqual(await matched(db, query), strongestFirst);
+    // A wider read continues the same order; it never reorders the first six.
+    assert.deepEqual(await matched(db, { ...query, limit: 50 }), [
+      ...strongestFirst, "2:day-3", "2:day-2", "2:day-1",
     ]);
     assert.deepEqual(await matched(db, { ...query, limit: 2 }), ["1:old-but-stronger", "2:day-8"]);
     assert.equal((await matched(db, { ...query, limit: null })).length, 6);
     assert.deepEqual(await matched(db, { ...query, limit: 0 }), []);
     assert.deepEqual(await matched(db, { ...query, limit: -3 }), []);
+  }));
+
+test("a caller may read up to 24 matches, never more, to filter before sending six", () =>
+  withDatabase(async (db) => {
+    for (let index = 0; index < 30; index++)
+      await choice(db, {
+        category: `choice-${String(index).padStart(2, "0")}`,
+        merchant: "Blue Bottle",
+        chosenAt: new Date(Date.UTC(2026, 9, 1 + index)).toISOString(),
+      });
+    const query = { merchant: "Blue Bottle" };
+    const newestFirst = Array.from(
+      { length: 30 },
+      (_, index) => `2:choice-${String(29 - index).padStart(2, "0")}`,
+    );
+    assert.deepEqual(await matched(db, { ...query, limit: 24 }), newestFirst.slice(0, 24));
+    assert.deepEqual(await matched(db, { ...query, limit: 25 }), newestFirst.slice(0, 24));
+    assert.deepEqual(await matched(db, { ...query, limit: 1000 }), newestFirst.slice(0, 24));
+    assert.deepEqual(await matched(db, { ...query, limit: 7 }), newestFirst.slice(0, 7));
+    assert.deepEqual(await matched(db, { ...query, limit: null }), newestFirst.slice(0, 6));
   }));
 
 test("a match carries the transaction's own text, amount, currency and date", () =>

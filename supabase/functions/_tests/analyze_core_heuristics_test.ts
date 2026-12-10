@@ -13,7 +13,6 @@ import {
   buildMerchantRegionalContext,
   buildRegionalMerchantGuidance,
   extractExplicitTransactionTime,
-  extractLabeledTransactionFallback,
   inferAttachmentFallbackCurrency,
   inferPayerFromText,
   inferSplitAmountsFromText,
@@ -490,21 +489,6 @@ Deno.test(
         },
       }),
       { grounded: true, reasons: [] },
-    );
-    assertEquals(
-      extractLabeledTransactionFallback({
-        sourceText,
-        receivedDate: "2025-07-26T09:00:00.000Z",
-      }),
-      {
-        type: "expense",
-        amount: 2.2,
-        currency: "SGD",
-        date: "2025-07-26",
-        description: "SUNRIC SHOPPING PTE. LTD.",
-        merchant: "SUNRIC SHOPPING PTE. LTD.",
-        transactionTime: "16:35:00",
-      },
     );
   },
 );

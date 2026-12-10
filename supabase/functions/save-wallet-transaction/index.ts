@@ -45,7 +45,10 @@ import {
   type PastCategoryChoice,
 } from "../shared/ai-category-policy.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
-import { sanitizeCategoryName } from "../shared/category-colors.ts";
+import {
+  sanitizeCategoryName,
+  WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION,
+} from "../shared/category-colors.ts";
 import {
   isCategoryResolverEnabledFor,
   resolveTransactionCategory,
@@ -426,7 +429,7 @@ function buildDescription(tx: TransactionPayload): string {
 
   if (tx.note && tx.note.trim()) parts.push(tx.note.trim());
 
-  if (parts.length === 0) return "Wallet auto capture";
+  if (parts.length === 0) return WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION;
   return parts.join(" – ");
 }
 

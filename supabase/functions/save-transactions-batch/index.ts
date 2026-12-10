@@ -81,6 +81,9 @@ interface TransactionItem {
   amount: number;
   category: string;
   categoryAlreadyResolved?: boolean;
+  // "user" when the user picked this row's category themselves. Optional;
+  // read only with the category resolver on, and only from a signed-in user.
+  categorySource?: string;
   currency: string;
   date: string;
   clientCreatedAt?: string;
@@ -535,6 +538,18 @@ export async function saveTransactionsBatchInternal(
   // Null unless the category resolver is switched on for this user.
   let categoryResolver: CategoryResolverSession | null = null;
   const categoryOrigins: Record<string, number> = {};
+  // Names the user chose themselves, the only ones saved as new categories
+  // when the resolver is on.
+  const userChosenCategories = {
+    expense: new Set<string>(),
+    income: new Set<string>(),
+  };
+  // A file import is the user's own data: from the signed-in user, or from the
+  // import worker holding that user's job lease. Every other internal caller
+  // (bots, email import) sends categories a model chose.
+  const isUserFileImport =
+    body.manualImportMode === true &&
+    (!authResult.isInternalService || fileImportLease !== null);
   try {
     categoryContext = await loadCategoryContext({
       supabase,
@@ -659,12 +674,21 @@ export async function saveTransactionsBatchInternal(
       const resolution = await resolveBatchCategoryWithResolver({
         ...categoryInput,
         merchantId: sanitizeUuid(tx.merchantId),
+        // Only the user's own app can say the user picked the category.
+        userChoseCategory:
+          !authResult.isInternalService && tx.categorySource === "user",
+        keepUnlistedCategory: isUserFileImport,
         session: categoryResolver,
         // Membership of this space was verified above.
         householdId: scopeHouseholdId,
       });
       categoryOrigins[resolution.origin] =
         (categoryOrigins[resolution.origin] ?? 0) + 1;
+      if (resolution.origin === "explicit") {
+        userChosenCategories[categoryInput.transactionType].add(
+          resolution.category,
+        );
+      }
       resolvedCategory = resolution;
     } else {
       resolvedCategory = resolveBatchCategoryForStorage(categoryInput);
@@ -1289,16 +1313,21 @@ export async function saveTransactionsBatchInternal(
         processedCount,
       );
 
+      // With the resolver on, every stored category is already in the user's
+      // list unless the user chose it themselves, so only those names can be
+      // new. A model's label is never what creates a category.
+      const mayEnsure = (type: "expense" | "income", category: string) =>
+        !categoryResolver || userChosenCategories[type].has(category);
       const uniqueExpense = [
         ...new Set<string>(
           expenseRecords.map((r: any) => r.category).filter(Boolean),
         ),
-      ];
+      ].filter((category) => mayEnsure("expense", category));
       const uniqueIncome = [
         ...new Set<string>(
           incomeRecords.map((r: any) => r.category).filter(Boolean),
         ),
-      ];
+      ].filter((category) => mayEnsure("income", category));
 
       await Promise.all([
         runWithConcurrencyLimit(uniqueExpense, 12, async (categoryName) => {

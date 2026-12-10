@@ -715,57 +715,6 @@ function extractCurrencyCodesFromText(text: string): string[] {
   return codes;
 }
 
-export interface LabeledTransactionFallback {
-  type: "expense" | "income";
-  amount: number;
-  currency: string;
-  date: string;
-  description: string;
-  merchant?: string;
-  transactionTime?: string;
-}
-
-export function extractLabeledTransactionFallback(params: {
-  sourceText: string;
-  receivedDate: string;
-}): LabeledTransactionFallback | null {
-  const amountMatch = params.sourceText.match(
-    /^\s*amount\s*:\s*([A-Z]{3})\s*([0-9][0-9.,]*)\s*$/im,
-  );
-  const currency = amountMatch ? normalizeCurrencyCode(amountMatch[1]) : null;
-  const amount = amountMatch ? normalizeAmountString(amountMatch[2]) : null;
-  if (!currency || amount == null || amount <= 0) return null;
-
-  const rawDate = params.sourceText
-    .match(/^\s*date(?:\s*&\s*time)?\s*:\s*([^\n(]+)(?:\([^)]*\))?\s*$/im)?.[1]
-    ?.trim();
-  const from =
-    params.sourceText.match(/^\s*from\s*:\s*(.+)$/im)?.[1]?.trim() || "";
-  const to = params.sourceText.match(/^\s*to\s*:\s*(.+)$/im)?.[1]?.trim() || "";
-  const isIncome =
-    /\b(my|your)\s+(account|a\/c)\b/i.test(to) &&
-    !/\b(my|your)\s+(account|a\/c)\b/i.test(from);
-  const merchant = (isIncome ? from : to)
-    .replace(/\s*\([^)]*(?:ending|uen)[^)]*\)\s*$/i, "")
-    .trim();
-  const normalized = normalizeTransactionDateAndDescription(
-    rawDate,
-    merchant || (isIncome ? "Incoming payment" : "Payment"),
-    params.receivedDate.slice(0, 10),
-  );
-  const transactionTime = extractGroundedTransactionTimes(rawDate || "")[0];
-
-  return {
-    type: isIncome ? "income" : "expense",
-    amount,
-    currency,
-    date: normalized.date,
-    description: normalized.description,
-    ...(merchant ? { merchant } : {}),
-    ...(transactionTime ? { transactionTime } : {}),
-  };
-}
-
 export function validateTransactionSourceGrounding(params: {
   sourceText: string;
   item: Record<string, unknown>;

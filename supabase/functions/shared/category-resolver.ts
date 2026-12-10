@@ -28,6 +28,7 @@ import {
   PAST_CHOICE_LIMIT,
 } from "./ai-category-policy.ts";
 import {
+  isPlaceholderDescription,
   normalizeCategoryMatchKey,
   sanitizeCategoryName,
 } from "./category-colors.ts";
@@ -100,6 +101,12 @@ export interface CategoryResolution {
   };
 }
 
+/**
+ * Rows read for evidence. More than are sent, so that choices whose category
+ * is no longer allowed do not use up the PAST_CHOICE_LIMIT places. Must not
+ * exceed the ceiling of `match_user_category_choices`.
+ */
+const EVIDENCE_READ_LIMIT = PAST_CHOICE_LIMIT * 4;
 /** Upper bound for each new lookup, so it can never hold a save open. */
 const NEW_LOOKUP_TIMEOUT_MS = 2000;
 const FEATURE_FLAG_KEY = "category_resolver";
@@ -182,7 +189,10 @@ export async function resolveTransactionCategory(
         ? transaction.merchantId
         : null,
     merchantKey: normalizeCategoryMatchKey(transaction.merchant),
-    descriptionKey: normalizeCategoryMatchKey(transaction.description),
+    // A system placeholder is shared by unrelated transactions: no anchor.
+    descriptionKey: isPlaceholderDescription(transaction.description)
+      ? null
+      : normalizeCategoryMatchKey(transaction.description),
     allowed,
     degraded: log.degraded,
   };
@@ -367,7 +377,7 @@ async function findEvidence(anchor: Anchor): Promise<PastCategoryChoice[]> {
       p_merchant_id: anchor.merchantId,
       p_merchant_key: anchor.merchantKey,
       p_description_key: anchor.descriptionKey,
-      p_limit: PAST_CHOICE_LIMIT,
+      p_limit: EVIDENCE_READ_LIMIT,
     }),
   );
   const text = (value: unknown) =>
