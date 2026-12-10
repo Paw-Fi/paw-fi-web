@@ -80,7 +80,7 @@ Removing a row from a Pocket: `category` member â†’ `exclude`; `manual` member â
 | Mobile Pockets page, Home ring/companion, widgets | Use `PocketsState` (V2 path for V2 Pockets). |
 | Mobile monthly report drill-down | V2 membership for V2 Pockets. |
 | Desktop month/detail projections, editor, transaction details, unassigned dialog | Shared TS predicate (legacy mode = previous matching). |
-| Wallet-capture push insight (`save-wallet-transaction`) | **Deferred**: being moved to `shared/wallet-pocket-notification.ts` in uncommitted work on the main checkout; integrate after that lands (use `loadPocketV2SpentCents`). |
+| Wallet-capture push insight (`shared/wallet-pocket-notification.ts`) | V2 Pockets use `loadPocketV2SpentCents` (authoritative members); legacy Pockets keep the category sum. Only Pockets whose base currency equals the transaction currency are considered (unchanged lookup). |
 | `premium-dashboard-summary`, Desktop Insights "unbudgeted" | **Unchanged**: pre-existing Pocket-name matching bug; separate correction. |
 
 ## Known limitations
