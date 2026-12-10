@@ -1987,6 +1987,7 @@ Deno.serve(async (req: Request) => {
                 ownerType: call.args.owner_type,
                 privacyScope: call.args.privacy_scope,
                 preferredTimezone: userTimezone,
+                notifyActor: true,
               },
             );
             console.log(
@@ -2154,6 +2155,7 @@ Deno.serve(async (req: Request) => {
                     householdId,
                     isPortfolio,
                     transactions: batchTransactions,
+                    actorNotification: { version: 1 },
                   },
                   headers: internalKey
                     ? buildInternalInvokeHeaders(internalKey)
@@ -3934,6 +3936,7 @@ Deno.serve(async (req: Request) => {
                 ownerType: call.args.owner_type,
                 privacyScope: call.args.privacy_scope,
                 preferredTimezone: userTimezone,
+                notifyActor: true,
               },
             );
             const success = !error && data?.success === true;
@@ -4149,6 +4152,7 @@ Deno.serve(async (req: Request) => {
               householdId,
               isPortfolio,
               transactions: batchTransactions,
+              actorNotification: { version: 1 },
             };
 
             console.log(

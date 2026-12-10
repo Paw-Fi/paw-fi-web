@@ -12,6 +12,9 @@ const classificationSource = await Deno.readTextFile(
 const walletCaptureSource = await Deno.readTextFile(
   new URL("../save-wallet-transaction/index.ts", import.meta.url),
 );
+const walletPocketNotificationSource = await Deno.readTextFile(
+  new URL("../shared/wallet-pocket-notification.ts", import.meta.url),
+);
 
 Deno.test(
   "Android notification classification has no push-delivery capability",
@@ -79,6 +82,10 @@ Deno.test("notification capture saves emit one post-save wallet push", () => {
   );
   assertStringIncludes(
     walletCaptureSource,
+    'import { sendWalletPocketNotificationBestEffort } from "../shared/wallet-pocket-notification.ts";',
+  );
+  assertStringIncludes(
+    walletPocketNotificationSource,
     '.or("is_active.is.true,is_active.is.null")',
   );
   assertEquals(

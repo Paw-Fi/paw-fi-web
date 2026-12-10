@@ -89,6 +89,8 @@ e2e(
     assertEquals(outcome.saveCalls.length, 1);
     assertEquals(outcome.saveCalls[0].userId, USER_ID);
     assertEquals(outcome.saveCalls[0].date, "2026-11-17");
+    // Only the person chatting receives the stored-transaction push.
+    assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     assertEquals(outcome.sent.length, 1);
     assert(outcome.sent[0].startsWith(SPANISH_SAVE_CLAIM));
     assert(outcome.sent[0].includes("🧾"));

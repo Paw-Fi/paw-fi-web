@@ -2,6 +2,12 @@ import {
   buildSaveReceiptRequest,
   transactionSaveReceipt,
 } from "../shared/transaction-save-receipt.ts";
+import {
+  actorNotificationTransactionFromRow,
+  notifyActorAfterSave,
+  parseActorNotificationRequest,
+  scheduleActorNotification,
+} from "../shared/actor-transaction-notification.ts";
 // Supabase Edge Function: save-income
 // Saves income transaction to database with privacy controls and household sharing
 // Extends unified transaction system (expenses table with type='income')
@@ -170,6 +176,9 @@ interface RequestBody {
       unit: "days" | "hours";
     };
   };
+  // Push confirmation for the saving user ({ version: 1 }, optionally with the
+  // save keys of every ordinary item from the same receipt).
+  actorNotification?: unknown;
 }
 
 Deno.serve(
@@ -947,6 +956,26 @@ Deno.serve(
           );
         }
       }
+
+      // Only the person who saved receives this push. Space members keep their
+      // existing notifications. A replayed save returned above, so it never
+      // confirms twice.
+      const pendingActorNotification = scheduleActorNotification(
+        notifyActorAfterSave({
+          supabase,
+          userId,
+          request: parseActorNotificationRequest(
+            body.actorNotification,
+            normalizedIdempotencyKey,
+          ),
+          isRecurring: body.isRecurring === true,
+          transaction: actorNotificationTransactionFromRow(
+            responseIncome,
+            isPortfolio,
+          ),
+        }),
+      );
+      if (pendingActorNotification) await pendingActorNotification;
 
       // Return saved income
       return new Response(

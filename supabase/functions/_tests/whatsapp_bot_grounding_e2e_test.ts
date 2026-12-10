@@ -103,6 +103,8 @@ e2e(
     assertEquals(outcome.status, 200);
     assertEquals(outcome.saveCalls.length, 1);
     assertEquals(outcome.saveCalls[0].userId, USER_ID);
+    // Only the person chatting receives the stored-transaction push.
+    assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     const text = String(outcome.reply.text);
     assert(text.startsWith(SPANISH_SAVE_CLAIM));
     assert(text.includes("🧾"));
@@ -175,6 +177,7 @@ e2e(
       verifier: [{ action: true }],
     });
     assertEquals(outcome.saveCalls.length, 1);
+    assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     assertEquals(outcome.whatsappMessages.length, 1);
     assert(outcome.whatsappMessages[0].startsWith(SPANISH_SAVE_CLAIM));
     assert(outcome.whatsappMessages[0].includes("🧾"));

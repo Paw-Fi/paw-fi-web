@@ -3,6 +3,12 @@ import {
   transactionSaveReceipt,
 } from "../shared/transaction-save-receipt.ts";
 import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
+import {
+  actorNotificationTransactionFromRow,
+  notifyActorAfterSave,
+  parseActorNotificationRequest,
+  scheduleActorNotification,
+} from "../shared/actor-transaction-notification.ts";
 // Supabase Edge Function: save-expense
 // Saves confirmed expense to database
 // Optionally creates household split if householdId provided
@@ -150,6 +156,9 @@ interface RequestBody {
   };
   payerUserId?: string; // Optional explicit payer for household split
   accountId?: string; // Optional financial account
+  // Push confirmation for the saving user ({ version: 1 }, optionally with the
+  // save keys of every ordinary item from the same receipt).
+  actorNotification?: unknown;
 }
 
 Deno.serve(
@@ -864,6 +873,39 @@ Deno.serve(
         console.log("[save-expense] Expense saved:", expense.id);
       }
 
+      // Only the person who saved receives this push. Space members keep their
+      // existing notifications. A replayed save returned above, so it never
+      // confirms twice.
+      const savingUserId: string = userId;
+      const actorNotification = detection.isGpt
+        ? null
+        : parseActorNotificationRequest(
+            body.actorNotification,
+            normalizedIdempotencyKey,
+          );
+      const respondSaved = async (
+        payload: Record<string, unknown>,
+        savedExpense: unknown = expense,
+      ): Promise<Response> => {
+        const pending = scheduleActorNotification(
+          notifyActorAfterSave({
+            supabase,
+            userId: savingUserId,
+            request: actorNotification,
+            isRecurring: body.isRecurring === true,
+            transaction: actorNotificationTransactionFromRow(
+              savedExpense,
+              isPortfolio,
+            ),
+          }),
+        );
+        if (pending) await pending;
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      };
+
       if (
         typeof body.merchantEvidenceDescriptor === "string" &&
         body.merchantEvidenceDescriptor.trim().length > 0 &&
@@ -968,19 +1010,13 @@ Deno.serve(
       let responseExpense = expense;
 
       if (body.householdId && isPortfolio) {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: responseExpense,
-            shared: false,
-            resolvedUserId: userId,
-            meta: resolvedUserMetadata,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
+        return await respondSaved({
+          success: true,
+          data: responseExpense,
+          shared: false,
+          resolvedUserId: userId,
+          meta: resolvedUserMetadata,
+        });
       }
 
       if (preparedHouseholdSplit != null) {
@@ -1041,20 +1077,14 @@ Deno.serve(
               notifyError,
             );
           }
-          return new Response(
-            JSON.stringify({
-              success: true,
-              data: expense,
-              shared: true,
-              splitSkipped: true,
-              resolvedUserId: userId,
-              meta: resolvedUserMetadata,
-            }),
-            {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
+          return await respondSaved({
+            success: true,
+            data: expense,
+            shared: true,
+            splitSkipped: true,
+            resolvedUserId: userId,
+            meta: resolvedUserMetadata,
+          });
         }
 
         // Verify user is member of household
@@ -1071,19 +1101,13 @@ Deno.serve(
             body.householdId,
           );
           // Still return success for expense, just log warning
-          return new Response(
-            JSON.stringify({
-              success: true,
-              data: expense,
-              warning: "Expense saved but not shared (not a household member)",
-              resolvedUserId: userId,
-              meta: resolvedUserMetadata,
-            }),
-            {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
+          return await respondSaved({
+            success: true,
+            data: expense,
+            warning: "Expense saved but not shared (not a household member)",
+            resolvedUserId: userId,
+            meta: resolvedUserMetadata,
+          });
         }
 
         // Get all household members
@@ -1147,20 +1171,14 @@ Deno.serve(
             );
           }
 
-          return new Response(
-            JSON.stringify({
-              success: true,
-              data: expense,
-              shared: true,
-              splitSkipped: true,
-              resolvedUserId: userId,
-              meta: resolvedUserMetadata,
-            }),
-            {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
+          return await respondSaved({
+            success: true,
+            data: expense,
+            shared: true,
+            splitSkipped: true,
+            resolvedUserId: userId,
+            meta: resolvedUserMetadata,
+          });
         }
 
         const buildResult = buildHouseholdSplitRecords({
@@ -1293,18 +1311,15 @@ Deno.serve(
       }
 
       // Return saved expense
-      return new Response(
-        JSON.stringify({
+      return await respondSaved(
+        {
           success: true,
           data: responseExpense,
           shared: !!body.householdId,
           resolvedUserId: userId,
           meta: resolvedUserMetadata,
-        }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
+        responseExpense,
       );
     } catch (error) {
       console.error("[save-expense] Error:", error);

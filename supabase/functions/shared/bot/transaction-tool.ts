@@ -66,6 +66,8 @@ export type TransactionSaveParams = {
   privacyScope?: string;
   accountId?: string;
   preferredTimezone?: string;
+  // Push a stored-transaction confirmation to this user only.
+  notifyActor?: boolean;
 };
 
 type MerchantIdentityResolver = (
@@ -476,6 +478,9 @@ export async function invokeTransactionSave(
     recurrence_rule:
       params.isRecurring === true ? params.recurrence_rule || null : undefined,
     clientCreatedAt: new Date().toISOString(),
+    ...(params.notifyActor === true && params.isRecurring !== true
+      ? { actorNotification: { version: 1 } }
+      : {}),
   };
 
   const body =

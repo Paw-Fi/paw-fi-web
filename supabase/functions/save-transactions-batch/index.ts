@@ -2,6 +2,13 @@ import {
   notifyHouseholdTransactionMembers,
   notifyHouseholdExpenseBatch,
 } from "../shared/household-expense-notifications.ts";
+import {
+  type ActorNotificationTransaction,
+  actorNotificationTransactionFromRow,
+  parseActorNotificationRequest,
+  scheduleActorNotification,
+  sendActorTransactionSummaryBestEffort,
+} from "../shared/actor-transaction-notification.ts";
 // Supabase Edge Function: save-transactions-batch
 // Saves multiple transactions (expenses/income) in a single database transaction
 // Designed for AI-extracted bulk imports (PDFs, bank statements, etc.)
@@ -129,6 +136,8 @@ interface RequestBody {
   progressTotal?: number;
   skipSemanticDuplicates?: boolean;
   transactions: TransactionItem[];
+  // One push confirmation for the saving user ({ version: 1 }).
+  actorNotification?: unknown;
 }
 
 interface SavedTransaction {
@@ -1406,6 +1415,35 @@ export async function saveTransactionsBatchInternal(
 
   // Sort results by original index
   results.sort((a, b) => a.index - b.index);
+
+  // One push to the saving user summarizing the new ordinary rows of this
+  // request. Space members keep their existing notifications.
+  const actorNotificationRequest = parseActorNotificationRequest(
+    body.actorNotification,
+    null,
+  );
+  if (actorNotificationRequest) {
+    const transactions = results
+      .filter(
+        (result) =>
+          result.success === true && result.data?.is_recurring !== true,
+      )
+      .map((result) =>
+        actorNotificationTransactionFromRow(result.data, isPortfolio)
+      )
+      .filter(
+        (transaction): transaction is ActorNotificationTransaction =>
+          transaction !== null,
+      );
+    const pendingActorNotification = scheduleActorNotification(
+      sendActorTransactionSummaryBestEffort({
+        supabase,
+        userId: resolvedUserId,
+        transactions,
+      }),
+    );
+    if (pendingActorNotification) await pendingActorNotification;
+  }
 
   const successCount = results.filter((r) => r.success).length;
   const failureCount = results.filter(
