@@ -11,6 +11,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
 import { withRecurringLifecycleContext } from "../shared/recurring-lifecycle-context.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
+import { isUnchangedReplay } from "./replay-detection.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
@@ -1433,6 +1434,19 @@ Deno.serve(
       const oldCategory: string | null = (expense as any)?.category ?? null;
       const oldDate: string | null = (expense as any)?.date ?? null;
       const oldCreatedAt: string | null = (expense as any)?.created_at ?? null;
+      // A retried request whose original commit was not acknowledged would
+      // otherwise notify the Space about the same edit twice.
+      const isReplayOfAppliedEdit = isUnchangedReplay({
+        updates: updates as Record<string, unknown>,
+        stored: expense as Record<string, unknown>,
+        hasStructuralIntent:
+          hasSplitPayload ||
+          rawSplitUpdate != null ||
+          parsedReSplitRequest.value === true ||
+          normalizedPayerUserId != null ||
+          (body as any).payerUserId != null ||
+          hasCategoryRemap,
+      });
 
       // Optionally create initial household split group when requested and none exists yet
       const expenseHouseholdId: string | null = expenseHouseholdIdRaw;
@@ -2653,7 +2667,12 @@ Deno.serve(
         await categoryChoiceRecording;
 
       // For non-GPT requests, notify household members if this was a shared expense
-      if (!detection.isGpt && expense.household_id && !isPortfolioHousehold) {
+      if (
+        !detection.isGpt &&
+        expense.household_id &&
+        !isPortfolioHousehold &&
+        !isReplayOfAppliedEdit
+      ) {
         console.log(
           `[update-expense] Notifying household members about edit for household ${expense.household_id}`,
         );
