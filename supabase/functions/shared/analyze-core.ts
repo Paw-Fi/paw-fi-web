@@ -1730,6 +1730,9 @@ export async function refineAmbiguousTextCategories(params: {
         candidate.type === "income"
           ? new Set(params.incomeCategories)
           : new Set(params.expenseCategories);
+      for (const choice of params.userChoices?.get(candidate.itemIndex) ?? []) {
+        allowed.add(choice.category);
+      }
       const resolved = coerceCategoryToAllowed(
         resolvedCategories[index],
         allowed,
@@ -2098,6 +2101,9 @@ export interface AnalyzeRequestBody {
   // Optional: caller-provided allowed categories (defaults + user custom merged upstream)
   allowedExpenseCategories?: string[];
   allowedIncomeCategories?: string[];
+  // Server-loaded registry entries for saved choices and rules only.
+  supportedExpenseCategories?: string[];
+  supportedIncomeCategories?: string[];
 
   // Optional: learned user preferences for category assignment
   categoryPreferences?: UserCategoryPreferenceRow[];
@@ -5441,6 +5447,8 @@ export async function finalizeAnalyzedCategories(params: {
   incomeCategories: string[];
   allowedExpenseSet: Set<string>;
   allowedIncomeSet: Set<string>;
+  supportedExpenseSet?: Set<string>;
+  supportedIncomeSet?: Set<string>;
   language: string;
   preferences: UserCategoryPreferenceRow[];
   confirmedPreferences: UserCategoryPreferenceRow[];
@@ -5455,6 +5463,8 @@ export async function finalizeAnalyzedCategories(params: {
     incomeCategories,
     allowedExpenseSet,
     allowedIncomeSet,
+    supportedExpenseSet = allowedExpenseSet,
+    supportedIncomeSet = allowedIncomeSet,
     language,
     preferences,
     confirmedPreferences,
@@ -5462,19 +5472,22 @@ export async function finalizeAnalyzedCategories(params: {
     onProgress,
     execution,
   } = params;
+  const ctx: CategoryContext = {
+    allowedExpenseSet,
+    allowedIncomeSet,
+    supportedExpenseSet,
+    supportedIncomeSet,
+    preferences,
+    confirmedPreferences,
+    remaps,
+  };
   const categorySourceText = params.sourceText;
   let items = params.items;
   if (execution.categoryResolver) {
     return await resolveAnalyzedCategories({
       resolver: execution.categoryResolver,
       items,
-      ctx: {
-        allowedExpenseSet,
-        allowedIncomeSet,
-        preferences,
-        confirmedPreferences,
-        remaps,
-      },
+      ctx,
       sourceText: categorySourceText,
       hasMediaSource: Boolean(sourceParts?.length),
       recheck: (input) =>
@@ -5502,7 +5515,7 @@ export async function finalizeAnalyzedCategories(params: {
         description: item.description ?? null,
         transactionType: item.type,
         preferences: confirmedPreferences,
-        allowed: item.type === "income" ? allowedIncomeSet : allowedExpenseSet,
+        allowed: item.type === "income" ? supportedIncomeSet : supportedExpenseSet,
       })
     ) {
       explicitlyRemappedItemIndexes.add(index);
@@ -5513,8 +5526,8 @@ export async function finalizeAnalyzedCategories(params: {
       categoryName: item.category,
       transactionType: item.type,
       remaps,
-      allowedExpenseCategories: allowedExpenseSet,
-      allowedIncomeCategories: allowedIncomeSet,
+      allowedExpenseCategories: supportedExpenseSet,
+      allowedIncomeCategories: supportedIncomeSet,
     });
     if (remapped !== normalizedSource) {
       explicitlyRemappedItemIndexes.add(index);
@@ -5561,13 +5574,7 @@ export async function finalizeAnalyzedCategories(params: {
         initialGuess: it.category,
         description: it.description ?? null,
         transactionType: it.type,
-        ctx: {
-          allowedExpenseSet,
-          allowedIncomeSet,
-          preferences,
-          confirmedPreferences,
-          remaps,
-        },
+        ctx,
       }),
     }));
   }
@@ -6687,6 +6694,12 @@ export async function runAnalyzeExpense(
       incomeCategories,
       allowedExpenseSet,
       allowedIncomeSet,
+      supportedExpenseSet: body.supportedExpenseCategories
+        ? new Set(body.supportedExpenseCategories)
+        : undefined,
+      supportedIncomeSet: body.supportedIncomeCategories
+        ? new Set(body.supportedIncomeCategories)
+        : undefined,
       language,
       preferences: Array.isArray(body.categoryPreferences)
         ? body.categoryPreferences
