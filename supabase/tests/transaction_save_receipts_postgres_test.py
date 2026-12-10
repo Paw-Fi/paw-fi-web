@@ -427,6 +427,163 @@ class TransactionSaveTests(unittest.TestCase):
             "created",
         )
 
+    def replay_while_held(self, change, key, commit, **kwargs):
+        # One session holds an uncommitted change; a second replays the save and
+        # must be seen waiting on its lock before the change is released.
+        with subprocess.Popen(
+            self.connect, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as holder:
+            holder.stdin.write("begin;\n" + change + "\nselect 'held';\n")
+            holder.stdin.flush()
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            app = "replay-" + uuid.uuid4().hex[:12]
+            with subprocess.Popen(
+                self.connect + ["-c", self.request(key, **kwargs)],
+                text=True,
+                stdout=subprocess.PIPE,
+                env={**os.environ, "PGAPPNAME": app},
+            ) as waiter:
+                try:
+                    deadline = time.monotonic() + 8
+                    while (
+                        self.sql(
+                            f"select count(*) from pg_stat_activity where application_name='{app}' and wait_event_type='Lock'"
+                        )
+                        != "1"
+                    ):
+                        self.assertLess(
+                            time.monotonic(), deadline, "replay never waited"
+                        )
+                        time.sleep(0.02)
+                finally:
+                    holder.stdin.write(
+                        ("commit;" if commit else "rollback;") + "\n\\q\n"
+                    )
+                    holder.stdin.flush()
+                return json.loads(waiter.communicate(timeout=10)[0])
+
+    def test_replay_waits_for_concurrent_edit_delete_and_space_change(self):
+        expected = {
+            ("edit", True): "duplicate",
+            ("edit", False): "duplicate",
+            ("delete", True): "deleted",
+            ("delete", False): "duplicate",
+            ("member removal", True): "unavailable",
+            ("member removal", False): "duplicate",
+        }
+        for (name, commit), outcome in expected.items():
+            with self.subTest(change=name, commit=commit):
+                key = f"held-{name.replace(' ', '-')}-{commit}"
+                shared = name == "member removal"
+                options = (
+                    {"scope": SPACE, "lines": [{"cents": 14600}]} if shared else {}
+                )
+                first = self.save(key, **options)
+                self.assertEqual(first["outcome"], "created")
+                expense_id = first["expense"]["id"]
+                change = {
+                    "edit": f"update public.expenses set amount_cents = 17500 where id = '{expense_id}';",
+                    "delete": f"update public.expenses set deleted_at = now() where id = '{expense_id}';",
+                    "member removal": f"delete from public.household_members where household_id = '{SPACE}' and user_id = '{OWNER}';",
+                }[name]
+                try:
+                    second = self.replay_while_held(change, key, commit, **options)
+                finally:
+                    if shared and commit:
+                        self.sql(
+                            f"insert into public.household_members(household_id,user_id) values ('{SPACE}','{OWNER}')"
+                        )
+                self.assertEqual(second["outcome"], outcome)
+                if outcome == "duplicate":
+                    self.assertEqual(second["expense"]["id"], expense_id)
+                    self.assertEqual(
+                        second["expense"]["amount_cents"],
+                        17500 if name == "edit" and commit else 14600,
+                    )
+                self.assertEqual(
+                    self.sql(
+                        f"select count(*) from public.expenses where idempotency_key = '{key}'"
+                    ),
+                    "1",
+                )
+
+    def test_read_payloads_carry_only_the_callers_save_keys(self):
+        own = self.save("read-own")["expense"]["id"]
+        other = self.save("read-other", actor=OTHER)["expense"]["id"]
+        unkeyed = self.sql(
+            f"insert into public.expenses(user_id,amount_cents,currency) values ('{OWNER}',100,'INR') returning id"
+        )
+        transfer = f"transfer:{uuid.uuid4()}:in"
+        items = json.dumps(
+            [
+                {"id": own},
+                {"id": other, "idempotency_key": "must-not-leak"},
+                {"id": unkeyed},
+                {"id": transfer},
+            ]
+        )
+        # The reduced fixture has no feed functions; stand-ins return the items.
+        self.sql(
+            f"""
+            create or replace function public.enrich_merchant_identity_items(p jsonb)
+              returns jsonb language sql as $$ select p $$;
+            create or replace function public.enrich_wallet_transfer_time_items(p jsonb)
+              returns jsonb language sql as $$ select p $$;
+            create or replace function public.get_mobile_delta_v5(uuid, timestamptz, uuid, integer)
+              returns jsonb language sql as $$
+              select jsonb_build_object('transactions', {literal(items)}::jsonb, 'next_cursor', 'c') $$;
+            create or replace function public.get_user_transactions_page_v5(
+              uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
+              date, date, integer, date, timestamptz, text)
+              returns jsonb language sql as $$
+              select jsonb_build_object('items', {literal(items)}::jsonb, 'has_more', false) $$;
+            create or replace function public.get_user_analytics(uuid)
+              returns json language sql as $$
+              select json_build_object('expenses', {literal(items)}::json, 'total', 1) $$;
+            """
+        )
+        self.sql(
+            (
+                MIGRATIONS / "20261210120000_transaction_save_key_read_payloads.sql"
+            ).read_text()
+        )
+        reads = {
+            "delta": (f"select public.get_mobile_delta_v6('{OWNER}')", "transactions"),
+            "feed": (
+                f"select public.get_user_transactions_page_v6('{OWNER}')",
+                "items",
+            ),
+            "analytics": (
+                f"select public.get_user_analytics_v2('{OWNER}')",
+                "expenses",
+            ),
+        }
+        for name, (query, field) in reads.items():
+            with self.subTest(read=name):
+                payload = json.loads(self.sql(query))
+                rows = payload[field]
+                self.assertEqual(
+                    [row["id"] for row in rows], [own, other, unkeyed, transfer]
+                )
+                self.assertEqual(rows[0]["idempotency_key"], "read-own")
+                for row in rows[1:]:
+                    self.assertNotIn("idempotency_key", row)
+                self.assertEqual(len(payload), 2)
+        for role in ["anon", "authenticated"]:
+            self.assertIn(
+                "permission denied",
+                self.sql(
+                    f"set role {role};select public.enrich_transaction_save_key_items('[]','{OWNER}')",
+                    check=False,
+                ).stderr,
+            )
+        self.assertEqual(
+            self.sql(
+                f"select public.enrich_transaction_save_key_items(null,'{OWNER}')"
+            ),
+            "[]",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

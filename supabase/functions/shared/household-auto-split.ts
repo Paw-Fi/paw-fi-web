@@ -1147,6 +1147,34 @@ function splitCommitRpcParams({
   };
 }
 
+// households_commit_recurring_template_split_v1 (20260724170000) has no
+// previous-split argument; PostgREST matches by argument names, so sending
+// one fails with PGRST202.
+function recurringTemplateSplitRpcParams({
+  actorUserId,
+  group,
+  lines,
+  expectedParent,
+  targetAccountId,
+}: {
+  actorUserId: string;
+  group: SplitGroupRecord;
+  lines: SplitLineRecord[];
+  expectedParent: ExpectedSplitParent;
+  targetAccountId: string | null;
+}): Record<string, unknown> {
+  const { p_previous_split_group_id: _unsupported, ...params } =
+    splitCommitRpcParams({
+      actorUserId,
+      group,
+      lines,
+      expectedParent,
+      previousSplitGroupId: null,
+      targetAccountId,
+    });
+  return params;
+}
+
 export function isMissingSettlementRpcError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = (error as { code?: unknown }).code;
@@ -1427,16 +1455,16 @@ export async function commitRecurringTemplateSplitRecords({
   previousSplitGroupId?: string | null;
   targetAccountId?: string | null;
 }) {
-  return await supabase.rpc("households_commit_recurring_template_split_v1", {
-    ...splitCommitRpcParams({
+  return await supabase.rpc(
+    "households_commit_recurring_template_split_v1",
+    recurringTemplateSplitRpcParams({
       actorUserId,
       group,
       lines,
       expectedParent,
-      previousSplitGroupId: null,
       targetAccountId,
     }),
-  });
+  );
 }
 
 export async function commitRecurringTemplateSplitRecordsWithPatch({
@@ -1461,12 +1489,11 @@ export async function commitRecurringTemplateSplitRecordsWithPatch({
 }) {
   assertSafeAtomicExpensePatch(expensePatch);
   return await supabase.rpc("households_commit_recurring_template_split_v1", {
-    ...splitCommitRpcParams({
+    ...recurringTemplateSplitRpcParams({
       actorUserId,
       group,
       lines,
       expectedParent,
-      previousSplitGroupId: null,
       targetAccountId,
     }),
     p_expense_patch: expensePatch,

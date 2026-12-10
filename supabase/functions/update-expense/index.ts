@@ -16,6 +16,11 @@ import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markServerErrorReported,
+  recordServerErrorResponse,
+  withServerErrorReporting,
+} from "./server-error-reporting.ts";
 import { computeBankExpenseUserOverrides } from "../shared/bank-expense-projection.ts";
 import { classifyUserCategoryOverride } from "../shared/plaid-transaction-classification.ts";
 import {
@@ -145,10 +150,17 @@ interface SuccessResponse {
 type ApiResponse = ErrorResponse | SuccessResponse;
 
 function jsonResponse(body: ApiResponse, status: number) {
-  return new Response(JSON.stringify(body), {
+  const response = new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+  if (status >= 500 && body.success === false) {
+    recordServerErrorResponse(response, {
+      message: body.error,
+      code: body.code ?? null,
+    });
+  }
+  return response;
 }
 
 function errorResponse(
@@ -310,7 +322,8 @@ function buildProviderFieldsFromExpenseRow(
 }
 
 Deno.serve(
-  withCors(async (req: Request) => {
+  withCors(
+    withServerErrorReporting(async (req: Request) => {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
@@ -2410,10 +2423,21 @@ Deno.serve(
             "[update-expense] Failed to commit split write:",
             commitSplitError,
           );
-          return errorResponse(
-            "Failed to finalize expense splits",
-            "SERVER_ERROR",
-            500,
+          await reportEdgeFunctionError({
+            functionName: "update-expense",
+            error: commitSplitError,
+            context: {
+              phase: "commit_split_write",
+              isRecurringTemplate,
+              hasPreviousSplitGroup: splitCommit.previousSplitGroupId != null,
+            },
+          });
+          return markServerErrorReported(
+            errorResponse(
+              "Failed to finalize expense splits",
+              "SERVER_ERROR",
+              500,
+            ),
           );
         }
       } else if (shouldCleanupPreviousSplitGroup && existingSplitGroupId) {
@@ -2737,7 +2761,10 @@ Deno.serve(
           step: "unhandled",
         },
       });
-      return errorResponse("An unexpected error occurred", "SERVER_ERROR", 500);
+      return markServerErrorReported(
+        errorResponse("An unexpected error occurred", "SERVER_ERROR", 500),
+      );
     }
-  }),
+  }, reportEdgeFunctionError),
+  ),
 );

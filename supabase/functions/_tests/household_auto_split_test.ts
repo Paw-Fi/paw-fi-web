@@ -11,6 +11,7 @@ import {
   buildPreservedHistoricalSplitRecords,
   commitHouseholdSplitRecords,
   commitHouseholdSplitRecordsWithPatch,
+  commitRecurringTemplateSplitRecords,
   commitRecurringTemplateSplitRecordsWithPatch,
   createHouseholdAutoSplitForTransaction,
   createHouseholdTransactionWithSplit,
@@ -1169,6 +1170,171 @@ Deno.test(
       "households_commit_recurring_template_split_v1",
     );
     assertEquals(calls[0].params.p_expense_patch, fixture.expensePatch);
+  },
+);
+
+// Exact named-argument set of households_commit_recurring_template_split_v1
+// (20260724170000). PostgREST resolves functions by argument names, so any
+// extra key returns PGRST202 in production.
+const RECURRING_TEMPLATE_SPLIT_RPC_ARGS = [
+  "p_actor_user_id",
+  "p_currency",
+  "p_description",
+  "p_expected_parent",
+  "p_expense_id",
+  "p_household_id",
+  "p_lines",
+  "p_payer_user_id",
+  "p_split_group_id",
+  "p_split_type",
+  "p_target_account_id",
+  "p_total_amount_cents",
+];
+
+Deno.test(
+  "recurring template split commit sends only the deployed RPC arguments",
+  async () => {
+    const fixture = splitCommitFixture();
+    const calls: Array<{
+      functionName: string;
+      params: Record<string, unknown>;
+    }> = [];
+    const supabase = {
+      rpc(functionName: string, params: Record<string, unknown>) {
+        calls.push({ functionName, params });
+        return { data: { committed: true }, error: null };
+      },
+    };
+
+    const result = await commitRecurringTemplateSplitRecords({
+      supabase,
+      actorUserId: members[0].user_id,
+      group: fixture.group,
+      lines: fixture.lines,
+      expectedParent: fixture.expectedParent,
+      previousSplitGroupId: fixture.group.id,
+      targetAccountId: fixture.expectedParent.account_id,
+    });
+
+    assertEquals(result.error, null);
+    assertEquals(calls.length, 1);
+    assertEquals(
+      calls[0].functionName,
+      "households_commit_recurring_template_split_v1",
+    );
+    assertEquals(
+      Object.keys(calls[0].params).sort(),
+      RECURRING_TEMPLATE_SPLIT_RPC_ARGS,
+    );
+    assertEquals(calls[0].params.p_split_group_id, fixture.group.id);
+    assertEquals(calls[0].params.p_expected_parent, fixture.expectedParent);
+    assertEquals(
+      calls[0].params.p_target_account_id,
+      fixture.expectedParent.account_id,
+    );
+  },
+);
+
+Deno.test(
+  "recurring template split patch sends only the deployed RPC arguments",
+  async () => {
+    const fixture = splitCommitFixture();
+    const calls: Array<{
+      functionName: string;
+      params: Record<string, unknown>;
+    }> = [];
+    const supabase = {
+      rpc(functionName: string, params: Record<string, unknown>) {
+        calls.push({ functionName, params });
+        return { data: { committed: true }, error: null };
+      },
+    };
+
+    await commitRecurringTemplateSplitRecordsWithPatch({
+      supabase,
+      actorUserId: members[0].user_id,
+      ...fixture,
+      previousSplitGroupId: fixture.group.id,
+      targetAccountId: fixture.expectedParent.account_id,
+    });
+
+    assertEquals(calls.length, 1);
+    assertEquals(
+      Object.keys(calls[0].params).sort(),
+      [...RECURRING_TEMPLATE_SPLIT_RPC_ARGS, "p_expense_patch"].sort(),
+    );
+    assertEquals(calls[0].params.p_expense_patch, fixture.expensePatch);
+  },
+);
+
+Deno.test(
+  "recurring template auto-split create sends only the deployed RPC arguments",
+  async () => {
+    const calls: Array<{
+      functionName: string;
+      params: Record<string, unknown>;
+    }> = [];
+    const supabase = {
+      rpc(functionName: string, params: Record<string, unknown>) {
+        calls.push({ functionName, params });
+        return { data: { committed: true }, error: null };
+      },
+    };
+
+    const result = await createHouseholdAutoSplitForTransaction({
+      supabase,
+      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      transaction: {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        household_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        amount_cents: 3000,
+        currency: "EUR",
+        split_group_id: null,
+        account_id: null,
+        raw_text: "Rent",
+      },
+      actorUserId: members[0].user_id,
+      members,
+      settings: { autoSplitEnabled: true, defaultConfig: null },
+      isRecurringTemplate: true,
+    });
+
+    assertEquals(result.kind, "created");
+    assertEquals(calls.length, 1);
+    assertEquals(
+      calls[0].functionName,
+      "households_commit_recurring_template_split_v1",
+    );
+    assertEquals(
+      Object.keys(calls[0].params).sort(),
+      RECURRING_TEMPLATE_SPLIT_RPC_ARGS,
+    );
+  },
+);
+
+Deno.test(
+  "ordinary split patch RPC retains the previous split group argument",
+  async () => {
+    const fixture = splitCommitFixture();
+    const calls: Array<Record<string, unknown>> = [];
+    const supabase = {
+      rpc(_functionName: string, params: Record<string, unknown>) {
+        calls.push(params);
+        return { data: { committed: true }, error: null };
+      },
+    };
+
+    await commitHouseholdSplitRecordsWithPatch({
+      supabase,
+      actorUserId: members[0].user_id,
+      ...fixture,
+      previousSplitGroupId: "99999999-9999-4999-8999-999999999999",
+    });
+
+    assertEquals(
+      calls[0].p_previous_split_group_id,
+      "99999999-9999-4999-8999-999999999999",
+    );
   },
 );
 
