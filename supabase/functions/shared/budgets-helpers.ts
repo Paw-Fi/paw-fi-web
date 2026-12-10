@@ -1057,6 +1057,21 @@ export async function getBudgetStatusDirect(
     }
   });
 
+  // Pockets V2: Pockets with explicit transaction decisions or all-currency
+  // tracking use the authoritative server membership; legacy Pockets keep
+  // the calculation above unchanged.
+  const v2Spent = await loadPocketV2SpentCents(supabase, {
+    userId,
+    scope: householdId ? (isPortfolio ? "portfolio" : "household") : "personal",
+    householdId,
+    envelopeIds: envIds,
+    rangeStart: monthStartStr,
+    rangeEnd: nextMonthStr,
+  });
+  for (const [envelopeId, cents] of v2Spent) {
+    spentMap[envelopeId] = cents;
+  }
+
   const allocMap: Record<string, number> = {};
   for (const a of allocs || []) {
     const envId = String((a as any).envelope_id || "");
@@ -1236,4 +1251,75 @@ export function buildBudgetGauge(
   const qs = encodeURIComponent(JSON.stringify(chartConfig));
   // Force gauge plugin (Chart.js 2 gauge)
   return `https://quickchart.io/chart?c=${qs}&chartjs=2.9.4&devicePixelRatio=2`;
+}
+
+/**
+ * Spending of Pockets V2 instances (explicit assignments or all-currency
+ * tracking) from `pocket_envelope_members_v1`. Returns an empty map for
+ * legacy Pockets or when the V2 schema is not deployed, so callers keep their
+ * existing behaviour.
+ */
+export async function loadPocketV2SpentCents(
+  supabase: SupabaseClient,
+  options: {
+    userId: string;
+    scope: "personal" | "portfolio" | "household";
+    householdId: string | null;
+    envelopeIds: string[];
+    rangeStart: string;
+    rangeEnd: string;
+  },
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  if (options.envelopeIds.length === 0) return result;
+  const { data: envelopes, error: envelopeError } = await supabase
+    .from("budget_envelopes")
+    .select("id, rollover_group_id, currency_tracking")
+    .in("id", options.envelopeIds);
+  if (envelopeError || !envelopes?.length) return result;
+  const lineages = envelopes
+    .map((row: Record<string, unknown>) => String(row.rollover_group_id ?? ""))
+    .filter((id: string) => id.length > 0);
+  const { data: decisions, error: decisionError } = lineages.length
+    ? await supabase
+      .from("pocket_transaction_assignments")
+      .select("pocket_id")
+      .in("pocket_id", lineages)
+      .neq("state", "automatic")
+      .limit(1000)
+    : { data: [], error: null };
+  if (decisionError) return result;
+  const decided = new Set(
+    (decisions ?? []).map((row: Record<string, unknown>) =>
+      String(row.pocket_id ?? "")
+    ),
+  );
+  const v2Ids = envelopes
+    .filter((row: Record<string, unknown>) =>
+      row.currency_tracking === "all" ||
+      decided.has(String(row.rollover_group_id ?? ""))
+    )
+    .map((row: Record<string, unknown>) => String(row.id));
+  if (v2Ids.length === 0) return result;
+  const { data: members, error: memberError } = await supabase.rpc(
+    "pocket_envelope_members_v1",
+    {
+      p_user_id: options.userId,
+      p_scope: options.scope,
+      p_household_id: options.householdId,
+      p_envelope_ids: v2Ids,
+      p_range_start: options.rangeStart,
+      p_range_end: options.rangeEnd,
+      p_include_projected: false,
+    },
+  );
+  if (memberError) return result;
+  for (const id of v2Ids) result.set(id, 0);
+  for (const member of (members ?? []) as Record<string, unknown>[]) {
+    const envelopeId = String(member.envelope_id ?? "");
+    const contribution = member.contribution_cents;
+    if (!result.has(envelopeId) || typeof contribution !== "number") continue;
+    result.set(envelopeId, (result.get(envelopeId) ?? 0) + contribution);
+  }
+  return result;
 }
