@@ -18,6 +18,25 @@ type ServiceClient = {
 /** Upper bound for the background write, so it can never hold a worker open. */
 const RECORD_TIMEOUT_MS = 5000;
 
+/** Rejects when the signal aborts, even if the work itself never settles. */
+function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("timeout"));
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Off unless explicitly enabled, so deploying the code changes nothing. */
 export function isCategoryChoiceRecordingEnabled(): boolean {
   const env = (
@@ -69,12 +88,18 @@ export async function recordUserCategoryChoice(params: {
   description: string | null;
   source: "correction" | "manual_entry";
 }): Promise<void> {
+  // One limit for the whole recording, reads included, so a stalled
+  // database call can never keep the background task alive.
+  const deadline = AbortSignal.timeout(RECORD_TIMEOUT_MS);
   try {
     const category = normalizeStoredUserCategory(params.category);
-    const [customCategories, hiddenCategories] = await Promise.all([
-      fetchUserCustomCategories(params),
-      fetchUserHiddenCategories(params),
-    ]);
+    const [customCategories, hiddenCategories] = await settleBy(
+      Promise.all([
+        fetchUserCustomCategories({ ...params, signal: deadline }),
+        fetchUserHiddenCategories({ ...params, signal: deadline }),
+      ]),
+      deadline,
+    );
     const allowed = mergeAllowedCategories({
       customCategories,
       hiddenCategories,
@@ -98,7 +123,7 @@ export async function recordUserCategoryChoice(params: {
       p_source: params.source,
     });
     const { error } = await (typeof call?.abortSignal === "function"
-      ? call.abortSignal(AbortSignal.timeout(RECORD_TIMEOUT_MS))
+      ? call.abortSignal(deadline)
       : call);
     if (error)
       console.warn("[category-choices] record failed", {

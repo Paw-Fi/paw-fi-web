@@ -403,24 +403,19 @@ test("(d) rename: completes when the learning functions exist", async () => {
     });
 });
 
-test("(d) rename before migration 20261209130000: answered 500 after the transactions were already moved (half-applied)", async (t) => {
+test("(d) rename before migration 20261209130000 still completes the user's rename", async (t) => {
   if (PRODUCTION) return t.skip("production makes no learning call");
-  const f = await manageCategories({ learningFunctions: false });
-  const result = await f.send(RENAME);
-  // The user is told the rename failed ...
-  assert.equal(result.status, 500);
-  assert.deepEqual(result.body, { success: false, error: "Error: learning rename failed (PGRST202)" });
-  // ... but the new category row exists and every transaction already carries
-  // the new name. Nothing after the failed call ran: remembered descriptions,
-  // rules, hidden state and budget links still name the old category, and the
-  // old category row is still there.
-  assert.deepEqual(f.statements(), [...RENAME_BEFORE_LEARNING, "rpc rename_user_category_learning"]);
-  // A retry once the migration is applied starts from the top and completes:
-  // the old row was not deleted, so the first read still finds it.
-  const retried = await manageCategories({ learningFunctions: true });
-  assert.equal((await retried.send(RENAME)).status, 200);
-  // The log names the step and the database code only.
-  assert.ok(!f.logText().includes("コーヒー") && !f.logText().includes("café"));
+  // Deployed before the migration, the learning function does not exist yet.
+  // There is no learning data to rename, so the rename must run to the end
+  // exactly as it does once the migration is applied, not half-apply.
+  const missing = await manageCategories({ learningFunctions: false });
+  const installed = await manageCategories({ learningFunctions: true });
+  const withoutMigration = await missing.send(RENAME);
+  const withMigration = await installed.send(RENAME);
+  assert.equal(withoutMigration.status, 200);
+  assert.deepEqual(withoutMigration, withMigration);
+  assert.deepEqual(missing.statements(), installed.statements());
+  assert.ok(!missing.logText().includes("コーヒー") && !missing.logText().includes("café"));
 });
 
 test("(d) rename of the type only, with the same name, makes no learning call", async () => {
@@ -466,25 +461,20 @@ test("(d) delete: completes when the learning functions exist, and removes inste
   );
 });
 
-test("(d) delete before migration 20261209130000: answered 500 after transactions were moved and remembered descriptions removed (half-applied)", async (t) => {
+test("(d) delete before migration 20261209130000 still completes the user's delete", async (t) => {
   if (PRODUCTION) return t.skip("production makes no learning call");
-  const f = await manageCategories({ learningFunctions: false });
-  const result = await f.send(DELETE);
-  assert.equal(result.status, 500);
-  assert.deepEqual(result.body, { success: false, error: "Error: learning delete failed (PGRST202)" });
-  // The transactions are already in the fallback category and the remembered
-  // descriptions for the category are gone. The category itself, its rules,
-  // its hidden state and its budget links are untouched: the user still sees
-  // a category they asked to delete, now empty.
-  assert.deepEqual(f.statements(), [
+  const missing = await manageCategories({ learningFunctions: false });
+  const result = await missing.send(DELETE);
+  assert.deepEqual(result, { status: 200, body: { success: true } });
+  // Every step runs: the category, its rules, hidden state and budget links
+  // are removed, as they are once the migration is applied.
+  assert.deepEqual(missing.statements(), [
     ...DELETE_MOVES,
     "delete user_category_preferences where transaction_type,category_name",
     "rpc delete_user_category_learning",
+    "delete user_category_remaps where transaction_type,to_category_name",
+    ...DELETE_REST,
   ]);
-  assert.equal(
-    f.db.requests.find((request) => request.name === "expenses").value.category,
-    "other",
-  );
 });
 
 // ── (e) categorySource on manual saves, recording off ───────────────────────

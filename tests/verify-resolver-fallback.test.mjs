@@ -362,22 +362,17 @@ test("worst case measured: stalled flag lookup, then stalled preference and evid
   t.diagnostic(`resolver off, model silent: ${off.elapsed}ms`);
   t.diagnostic(`flag lookup stalled, model silent: ${flagStalled.elapsed}ms`);
   t.diagnostic(`flag answered, preference and evidence stalled, model silent: ${worst.elapsed}ms`);
-  // What the code does today, pinned so a change is noticed.
+  // Resolver lookups, including a stalled flag lookup, come out of the
+  // unchanged 6 second budget instead of extending it.
   assert.equal(off.elapsed, 6000);
-  assert.equal(flagStalled.elapsed, 8000);
-  assert.equal(worst.elapsed, 8000);
+  assert.equal(flagStalled.elapsed, 6000);
+  assert.equal(worst.elapsed, 6000);
   // Well inside the 25 seconds the native capture request allows.
   assert.ok(worst.elapsed <= 25_000);
 });
 
 test(
   "category resolution stays inside the existing 6 second categorisation budget when a resolver lookup stalls",
-  {
-    todo:
-      "FINDING: a stalled resolver lookup adds its own 2 s limit (NEW_LOOKUP_TIMEOUT_MS in shared/category-resolver.ts) in front of " +
-      "the unchanged 6 s model budget (WALLET_CATEGORIZATION_TIMEOUT_MS in save-wallet-transaction/index.ts), so category " +
-      "resolution can take 8 s instead of 6 s; the merchant-enrichment deadline (enrichmentDeadlineAt) set before it is then already spent",
-  },
   async () => {
     const worst = await timedCapture({
       model: () => never(),

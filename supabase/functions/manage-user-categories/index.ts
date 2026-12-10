@@ -59,6 +59,16 @@ function stepFailure(step: string, error: { code?: string } | null): Error {
   return new Error(`${step} failed (${error?.code ?? "unknown"})`);
 }
 
+/**
+ * True when the learning functions are not installed yet, because this
+ * function was deployed before migration 20261209130000 or that migration was
+ * rolled back. There is then no learning data to rename or delete, so the
+ * user's category change must still complete rather than half-apply.
+ */
+function isMissingLearningFunction(error: { code?: string } | null): boolean {
+  return error?.code === "PGRST202" || error?.code === "42883";
+}
+
 function preferenceResponse(row: any) {
   return {
     id: row.id,
@@ -310,7 +320,8 @@ Deno.serve(withCors(async (req: Request) => {
             p_new: newName,
           },
         );
-        if (learningError) throw stepFailure("learning rename", learningError);
+        if (learningError && !isMissingLearningFunction(learningError))
+          throw stepFailure("learning rename", learningError);
       }
 
       await supabase
@@ -469,7 +480,8 @@ Deno.serve(withCors(async (req: Request) => {
         "delete_user_category_learning",
         { p_user_id: userId, p_transaction_type: type, p_name: name },
       );
-      if (learningError) throw stepFailure("learning delete", learningError);
+      if (learningError && !isMissingLearningFunction(learningError))
+        throw stepFailure("learning delete", learningError);
 
       // A rule that pointed at the deleted category is removed. Repointing it
       // to the fallback would silently send a whole category to "other".
@@ -618,9 +630,13 @@ Deno.serve(withCors(async (req: Request) => {
         .limit(1000);
       if (error) throw stepFailure("preference list", error);
 
+      // The shared reader throws the raw database error, which can carry
+      // database text; report its code only, like every other step here.
       const remembered = await fetchConfirmedCategoryPreferences({
         supabase,
         userId,
+      }).catch((readError: { code?: string } | null) => {
+        throw stepFailure("remembered description list", readError);
       });
       return json({
         success: true,

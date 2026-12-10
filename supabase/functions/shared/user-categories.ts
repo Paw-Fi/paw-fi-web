@@ -146,15 +146,27 @@ export function mergeAllowedCategories(params: {
   };
 }
 
+// deno-lint-ignore no-explicit-any
+function withOptionalAbortSignal(query: any, signal?: AbortSignal): any {
+  return signal && typeof query?.abortSignal === "function"
+    ? query.abortSignal(signal)
+    : query;
+}
+
 export async function fetchUserCustomCategories(params: {
   supabase: SupabaseClient;
   userId: string;
+  /** Optional limit for callers that must not wait indefinitely. */
+  signal?: AbortSignal;
 }): Promise<UserCategoryRow[]> {
-  const { data, error } = await params.supabase
-    .from("user_transaction_categories")
-    .select("name, transaction_type")
-    .eq("user_id", params.userId)
-    .order("updated_at", { ascending: false });
+  const { data, error } = await withOptionalAbortSignal(
+    params.supabase
+      .from("user_transaction_categories")
+      .select("name, transaction_type")
+      .eq("user_id", params.userId)
+      .order("updated_at", { ascending: false }),
+    params.signal,
+  );
 
   if (error || !Array.isArray(data)) {
     throw new Error("Failed to load the custom category catalog");
@@ -178,12 +190,17 @@ export async function fetchUserCustomCategories(params: {
 export async function fetchUserHiddenCategories(params: {
   supabase: SupabaseClient;
   userId: string;
+  /** Optional limit for callers that must not wait indefinitely. */
+  signal?: AbortSignal;
 }): Promise<UserHiddenCategoryRow[]> {
-  const { data, error } = await params.supabase
-    .from("user_hidden_transaction_categories")
-    .select("category_name, transaction_type")
-    .eq("user_id", params.userId)
-    .order("updated_at", { ascending: false });
+  const { data, error } = await withOptionalAbortSignal(
+    params.supabase
+      .from("user_hidden_transaction_categories")
+      .select("category_name, transaction_type")
+      .eq("user_id", params.userId)
+      .order("updated_at", { ascending: false }),
+    params.signal,
+  );
 
   if (error || !Array.isArray(data)) {
     throw new Error("Failed to load the hidden category catalog");

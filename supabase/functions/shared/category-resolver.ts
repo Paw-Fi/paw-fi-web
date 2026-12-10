@@ -112,6 +112,19 @@ const NEW_LOOKUP_TIMEOUT_MS = 2000;
 const FEATURE_FLAG_KEY = "category_resolver";
 
 /**
+ * Whether CATEGORY_RESOLVER_MODE is set to `on` or `flag` at all, whatever the
+ * answer for a given user. Unset or `off` keeps every path exactly as before.
+ */
+export function isCategoryResolverConfigured(): boolean {
+  const mode = (
+    globalThis as {
+      Deno?: { env?: { get: (key: string) => string | undefined } };
+    }
+  ).Deno?.env?.get("CATEGORY_RESOLVER_MODE");
+  return mode === "on" || mode === "flag";
+}
+
+/**
  * Whether the resolver is switched on for this user. Off unless
  * CATEGORY_RESOLVER_MODE is exactly `on`, or `flag` with the
  * `category_resolver` feature flag enabled for the user. Never throws; any

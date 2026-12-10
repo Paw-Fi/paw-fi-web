@@ -50,6 +50,7 @@ import {
   WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION,
 } from "../shared/category-colors.ts";
 import {
+  isCategoryResolverConfigured,
   isCategoryResolverEnabledFor,
   resolveTransactionCategory,
 } from "../shared/category-resolver.ts";
@@ -1646,6 +1647,11 @@ async function categorizeWithAI(params: {
   sourceText?: string;
   /** The user's matching past choices. Omitted: the request is as today. */
   userChoices?: PastCategoryChoice[];
+  /**
+   * End of the whole categorisation step. Lookups that ran before the model
+   * call come out of the same budget instead of extending it.
+   */
+  deadlineAt?: number;
 }): Promise<{ category: string; reviewed: boolean }> {
   const startedAt = Date.now();
   const attempts: Array<{
@@ -1708,6 +1714,9 @@ async function categorizeWithAI(params: {
       reviewInitialCategories: true,
       ...(params.userChoices?.length
         ? { userChoices: [params.userChoices] }
+        : {}),
+      ...(params.deadlineAt !== undefined
+        ? { deadlineAt: params.deadlineAt }
         : {}),
       onAttempt: (attempt) => attempts.push(attempt),
     });
@@ -2621,6 +2630,8 @@ Deno.serve(async (req: Request) => {
               incomeCategories: incomeCategoryList,
               redactFailureContext: isNotificationCapture,
               userChoices: pastChoices,
+              // The resolver's lookups and the model share today's budget.
+              deadlineAt: enrichmentDeadlineAt,
             }),
         });
         resolvedCategory = resolution.category;
@@ -2691,6 +2702,11 @@ Deno.serve(async (req: Request) => {
               expenseCategories: expenseCategoryList,
               incomeCategories: incomeCategoryList,
               redactFailureContext: isNotificationCapture,
+              // With the resolver configured, a slow feature-flag lookup
+              // comes out of the same budget. Unset keeps today's timing.
+              ...(isCategoryResolverConfigured()
+                ? { deadlineAt: enrichmentDeadlineAt }
+                : {}),
             });
         const aiCategory = allowedCategories.has(base.category)
           ? base.category

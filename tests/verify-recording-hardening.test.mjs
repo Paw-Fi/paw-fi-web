@@ -350,41 +350,28 @@ test("the same cut-off with the platform's own AbortSignal.timeout, in real time
 for (const table of ["user_transaction_categories", "user_hidden_transaction_categories"]) {
   test(
     `a stalled ${table} read before the recorder call is cut off too`,
-    {
-      todo:
-        "DEFECT: recordUserCategoryChoice (shared/category-choices.ts) bounds only the rpc with RECORD_TIMEOUT_MS; " +
-        "the fetchUserCustomCategories / fetchUserHiddenCategories reads before it carry no abort signal, " +
-        "so a stalled read keeps the task pending forever",
-    },
     async () => {
       mock.timers.enable({ apis: ["setTimeout"] });
       try {
         const f = await stalledRecorder(table);
         await flush();
-        mock.timers.tick(60_000);
+        // One limit covers the whole recording, and the reads carry it.
+        assert.deepEqual(f.module.timeoutRequests, [5000]);
+        assert.ok(f.db.requests.every((request) => request.bounded));
+        mock.timers.tick(4999);
         await flush();
-        assert.equal(f.isSettled(), true, "still pending 60 seconds later");
+        assert.equal(f.isSettled(), false, "still waiting before the limit");
+        mock.timers.tick(1);
+        await flush();
+        assert.equal(f.isSettled(), true, "settled at the limit");
+        // Nothing was recorded for a choice that could not be validated.
+        assert.ok(!f.db.requests.some((request) => describeTrip(request).startsWith("rpc")));
       } finally {
         mock.timers.reset();
       }
     },
   );
 }
-
-test("what the stalled catalogue read does today: the task outlives a minute and no limit was requested", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const f = await stalledRecorder("user_transaction_categories");
-    await flush();
-    mock.timers.tick(60_000);
-    await flush();
-    assert.equal(f.isSettled(), false);
-    assert.deepEqual(f.module.timeoutRequests, []);
-    assert.ok(f.db.requests.every((request) => !request.bounded));
-  } finally {
-    mock.timers.reset();
-  }
-});
 
 // ── Nothing from a transaction reaches a log ────────────────────────────────
 
@@ -672,12 +659,6 @@ test("a failing step of a new manage-user-categories action never leaves the req
 
 test(
   "the new manage-user-categories actions log no transaction content when a step fails",
-  {
-    todo:
-      "DEFECT: list_preferences reads the remembered descriptions through fetchConfirmedCategoryPreferences, " +
-      "which rethrows the raw database error (shared/user-categories.ts, `if (error) throw error`); the handler's " +
-      "final catch then logs that object whole (manage-user-categories/index.ts, console.error) instead of a step name and code",
-  },
   async () => {
     await eachActionFailure(async (f, label) => assertNoContent(f.logs, label));
   },
