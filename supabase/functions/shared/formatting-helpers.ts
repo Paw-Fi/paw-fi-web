@@ -1,7 +1,7 @@
 import {
   CATEGORY_COLOR_MAP,
-  normalizeCategoryForStorage,
   resolveCategoryColor,
+  sanitizeCategoryName,
 } from "./category-colors.ts";
 import { getCurrencySymbol } from "./currency-symbols.ts";
 
@@ -452,6 +452,13 @@ export function formatExpensesSummary(
   return lines.join("\n");
 }
 
+/**
+ * The categories the bot may use, as "name (colour)" entries.
+ *
+ * Every name is listed exactly as it is stored (sanitised). A user's own
+ * category is never rewritten to a built-in by alias or substring matching:
+ * the model has to see, and send back, the name the user actually has.
+ */
 export function buildCategoryGuide(categories?: string[] | null): string {
   const source = Array.isArray(categories)
     ? categories
@@ -459,34 +466,16 @@ export function buildCategoryGuide(categories?: string[] | null): string {
 
   const set = new Set<string>();
   for (const entry of source) {
-    const raw = typeof entry === "string" ? entry : null;
-    const normalized = normalizeCategoryForGuide(raw);
-    if (!normalized) continue;
-    set.add(normalized);
+    const name = typeof entry === "string" ? sanitizeCategoryName(entry) : null;
+    if (!name) continue;
+    // Reserved placeholders are never categories of their own.
+    set.add(name === "default" || name === "unknown" ? "other" : name);
   }
 
   return Array.from(set)
     .sort()
     .map((name) => `${name} (${resolveCategoryColor(name)})`)
     .join("; ");
-}
-
-function normalizeCategoryForGuide(raw: string | null): string {
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    const firstArg = args[0];
-    const firstText = typeof firstArg === "string" ? firstArg : "";
-    if (firstText.includes("[normalizeCategory] Unknown category")) {
-      return;
-    }
-    originalWarn(...args);
-  };
-
-  try {
-    return normalizeCategoryForStorage(raw);
-  } finally {
-    console.warn = originalWarn;
-  }
 }
 
 export const CATEGORY_GUIDE = buildCategoryGuide();

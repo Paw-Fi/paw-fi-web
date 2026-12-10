@@ -11,6 +11,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
+import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -357,6 +358,8 @@ Deno.serve(
       const conversationId = detection.conversationId ?? null;
 
       let userId: string | null = null;
+      // True only when the caller proved their own identity with a session.
+      let isAuthenticatedUserRequest = false;
 
       let resolvedIdentityMeta: Record<string, unknown> | undefined;
 
@@ -445,6 +448,7 @@ Deno.serve(
         userId = authResult.isInternalService
           ? requestedUserId
           : (authResult.userId ?? null);
+        isAuthenticatedUserRequest = !authResult.isInternalService;
 
         if (
           authResult.isInternalService &&
@@ -2547,6 +2551,26 @@ Deno.serve(
           e,
         );
       }
+
+      // Record-only evidence of the user's own choice. It runs off the
+      // response path and can never fail or delay the update.
+      const categoryChoiceRecording = scheduleCategoryCorrectionRecording({
+        supabase,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: detection.isGpt,
+        userId,
+        expenseId: normalizedExpenseId,
+        requestedCategory: updates.category,
+        previousCategory: expense.category,
+        updatedExpense: updatedExpense as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
+      if (
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // For non-GPT requests, notify household members if this was a shared expense
       if (!detection.isGpt && expense.household_id && !isPortfolioHousehold) {

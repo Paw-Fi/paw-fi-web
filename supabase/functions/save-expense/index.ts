@@ -16,6 +16,7 @@ import {
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
+import { separateAssistantActorClaim } from "../shared/assistant-actor.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -32,6 +33,12 @@ import {
   matchConfirmedCategoryPreference,
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
+import {
+  isUserCategorySource,
+  scheduleManualCategoryChoiceRecording,
+} from "../shared/manual-category-choice.ts";
+import { isCategoryResolverEnabledFor } from "../shared/category-resolver.ts";
+import { resolveModelChosenCategory } from "../shared/category-resolution.ts";
 import {
   assertAccountInScope,
   resolveDefaultAccountId,
@@ -99,6 +106,7 @@ interface RequestBody {
   category: string; // Category name
   categoryIconKey?: string | null;
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
+  categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
@@ -352,11 +360,17 @@ Deno.serve(
         global: { headers: { "X-Client-Info": "moneko-save-expense" } },
       });
 
-      // A keyed guest replay must use the conversation's resolved actor.
-      const claimedGuestId =
-        detection.isGpt && normalizedIdempotencyKey ? userId : null;
-      if (detection.isGpt && normalizedIdempotencyKey) userId = null;
+      // An assistant request is not authenticated, so it can never name its
+      // own actor. The actor comes from the conversation below, with or
+      // without an idempotency key; a body userId must match that account.
+      const assistantActor = separateAssistantActorClaim(
+        detection.isGpt,
+        userId,
+      );
+      const claimedGuestId = assistantActor.claimedUserId;
+      userId = assistantActor.actorUserId;
       let contactId: string | null = null;
+      let isAuthenticatedUserRequest = false;
 
       if (!detection.isGpt) {
         const authResult = await authenticateUserOrInternalSecret(
@@ -385,6 +399,7 @@ Deno.serve(
           );
         }
 
+        isAuthenticatedUserRequest = !authResult.isInternalService;
         if (authResult.isInternalService) {
           if (!userId) {
             return errorResponse("userId is required", 400);
@@ -505,7 +520,21 @@ Deno.serve(
         );
       }
 
-      if (body.categoryAlreadyResolved !== true) {
+      // A bot or an assistant sends a category its model chose. With the
+      // category resolver on it is resolved once the space is verified below.
+      // A signed-in user's own request never takes this path.
+      const resolveModelCategory =
+        !isAuthenticatedUserRequest &&
+        !isUserCategorySource(body.categorySource) &&
+        (await isCategoryResolverEnabledFor({ supabase, userId }));
+
+      // A category the user picked themselves is stored as chosen: no
+      // remembered description or category rule replaces it.
+      if (
+        !resolveModelCategory &&
+        body.categoryAlreadyResolved !== true &&
+        !isUserCategorySource(body.categorySource)
+      ) {
         try {
           const [remaps, confirmedPreferences] = await Promise.all([
             fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
@@ -627,6 +656,28 @@ Deno.serve(
       const insertScopeHouseholdId = isPortfolio
         ? requestedHouseholdId
         : resolvedSharedHouseholdId;
+
+      if (resolveModelCategory) {
+        const resolution = await resolveModelChosenCategory({
+          supabase,
+          userId,
+          // Membership of this space was verified above; null is personal.
+          householdId: insertScopeHouseholdId,
+          transactionType: "expense",
+          category: sanitizedCategory,
+          categoryAlreadyResolved: body.categoryAlreadyResolved === true,
+          transaction: {
+            merchant: normalizedMerchant,
+            merchantId: sanitizeUuid(body.merchantId),
+            description: body.description ?? null,
+          },
+        });
+        effectiveCategory = resolution.category;
+        // A code only; never the transaction or its category.
+        console.log("[save-expense] Category resolver:", {
+          origin: resolution.origin,
+        });
+      }
 
       let preliminaryAccountId: string | null = null;
       try {
@@ -808,12 +859,15 @@ Deno.serve(
 
       // Learn/ensure custom category + preference mapping for future AI categorization
       try {
-        await ensureUserCategory({
-          supabase,
-          userId,
-          categoryName: expense.category ?? body.category,
-          transactionType: "expense",
-        });
+        // A resolved model label is already in the user's list; a model's
+        // label is never what creates a category.
+        if (!resolveModelCategory)
+          await ensureUserCategory({
+            supabase,
+            userId,
+            categoryName: expense.category ?? body.category,
+            transactionType: "expense",
+          });
         await learnUserCategoryPreference({
           supabase,
           userId,
@@ -827,6 +881,25 @@ Deno.serve(
           e,
         );
       }
+
+      // Record-only evidence of a category the user picked themselves. It
+      // runs off the response path and can never fail or delay the save.
+      const categoryChoiceRecording = scheduleManualCategoryChoiceRecording({
+        supabase,
+        categorySource: body.categorySource,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: detection.isGpt,
+        userId,
+        transactionType: "expense",
+        savedTransaction: expense as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
+      if (
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // GPT requests do not support household functionality
       if (detection.isGpt) {

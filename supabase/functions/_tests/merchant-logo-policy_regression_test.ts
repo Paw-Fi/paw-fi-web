@@ -79,13 +79,21 @@ Deno.test("background transaction paths cannot call Logo.dev Search", () => {
 
 Deno.test("stream and non-stream Analyze share merchant enrichment", () => {
   assertStringIncludes(analyze, "runEnrichedTransactionAnalysis");
+  // Enrichment now runs behind source verification, which both paths share.
   assertStringIncludes(
     analyzedMerchantEnrichment,
+    "await enrichSourceVerifiedMerchantItems",
+  );
+  assertStringIncludes(
+    Deno.readTextFileSync(
+      new URL("../shared/merchant-source-verification.ts", import.meta.url),
+    ),
     "await enrichAnalyzedMerchantItems",
   );
   assert(!analyze.includes("async function enrichAnalyzedMerchantItems"));
   assertStringIncludes(analyze, 'from("user_contacts")');
-  assertStringIncludes(analyze, '.select("preferred_timezone")');
+  // The same read now also fetches the preferred language.
+  assert(/\.select\("preferred_timezone[",]/.test(analyze));
   assertStringIncludes(analyze, "body.preferredTimezone");
   assertStringIncludes(merchantAnalysis, "merchantDomain: evidencedDomain");
   assertStringIncludes(
@@ -358,8 +366,12 @@ Deno.test(
 Deno.test(
   "headless email attachment and body analysis resolve Logo.dev candidates",
   () => {
+    // Counted where analysis is configured; a diagnostic log line that
+    // repeats the setting is not an analysis call.
     assertEquals(
-      resendInbound.match(/autoResolveCandidates: true/g)?.length ?? 0,
+      resendInbound.match(
+        /merchantContext: \{[^}]*autoResolveCandidates: true/g,
+      )?.length ?? 0,
       2,
     );
   },

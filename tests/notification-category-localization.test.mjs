@@ -105,7 +105,8 @@ test("category labels do not overwrite ordinary messages with the same English t
 
 const mobileRoot = new URL("../../moneko-mobile/", import.meta.url);
 const registryPath = new URL(
-  "lib/features/home/presentation/constants/category_constants.dart",
+  // The category translation map moved here from category_constants.dart.
+  "lib/features/home/presentation/constants/category_names.dart",
   mobileRoot,
 );
 

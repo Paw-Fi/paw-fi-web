@@ -3,6 +3,7 @@
 import {
   assertEquals,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 import {
@@ -12,7 +13,6 @@ import {
   buildMerchantRegionalContext,
   buildRegionalMerchantGuidance,
   extractExplicitTransactionTime,
-  extractLabeledTransactionFallback,
   inferAttachmentFallbackCurrency,
   inferPayerFromText,
   inferSplitAmountsFromText,
@@ -109,11 +109,7 @@ Deno.test(
                   {
                     name: (request as any).toolConfig.functionCallingConfig
                       .allowedFunctionNames[0],
-                    args:
-                      (request as any).toolConfig.functionCallingConfig
-                        .allowedFunctionNames[0] === "verify_categories"
-                        ? { approvals: [true] }
-                        : { categories: ["restaurants"] },
+                    args: { categories: ["restaurants"] },
                   },
                 ],
               },
@@ -144,10 +140,14 @@ Deno.test(
     const requestText = String(
       (requests[0] as any).contents?.[0]?.parts?.[0]?.text ?? "",
     );
-    const evidence = JSON.parse(requestText).transactions[0];
+    const payload = JSON.parse(requestText);
+    const evidence = payload.transactions[0];
     assertEquals(evidence.merchant, "KFC");
-    assertEquals(evidence.sourceText, "٣٥ لمطعم KFC");
-    assertEquals(requests.length, 2);
+    // The original text is sent once; each transaction points at it.
+    assertEquals(payload.sourceTexts[evidence.sourceTextIndex], "٣٥ لمطعم KFC");
+    // The shared classifier is one categorize_transactions call. A separate
+    // verify_categories call never existed in the committed classifier.
+    assertEquals(requests.length, 1);
   },
 );
 
@@ -335,31 +335,35 @@ Deno.test("analyze-core: payer + split pronoun heuristic", () => {
   assertEquals(byUserId[callerId], 5);
 });
 
-Deno.test("analyze-core: description date becomes transaction date", () => {
-  const normalized = normalizeTransactionDateAndDescription(
-    undefined,
-    "burger on 12/3/26",
-    "2026-03-18",
+// Since 7a32335c the model supplies the canonical date (the caller date when
+// the source has none). Code no longer reads a date out of prose or guesses a
+// regional numeric order, in any language.
+Deno.test(
+  "analyze-core: the model's canonical date is kept and the description is not reinterpreted",
+  () => {
+    const normalized = normalizeTransactionDateAndDescription(
+      "2026-03-12",
+      "burger on 12/3/26",
+      "2026-03-18",
+    );
+
+    assertEquals(normalized.date, "2026-03-12");
+    assertEquals(normalized.description, "burger on 12/3/26");
+  },
+);
+
+Deno.test("analyze-core: a regional numeric raw date is rejected, not guessed", () => {
+  assertThrows(
+    () =>
+      normalizeTransactionDateAndDescription("12/3/26", "burger", "2026-03-18"),
+    Error,
+    "INVALID_TRANSACTION_DATE",
   );
-
-  assertEquals(normalized.date, "2026-03-12");
-  assertEquals(normalized.description, "burger");
-});
-
-Deno.test("analyze-core: raw date is normalized before storage", () => {
-  const normalized = normalizeTransactionDateAndDescription(
-    "12/3/26",
-    "burger",
-    "2026-03-18",
-  );
-
-  assertEquals(normalized.date, "2026-03-12");
-  assertEquals(normalized.description, "burger");
 });
 
 Deno.test("analyze-core: unmarked numeric text does not override date", () => {
   const normalized = normalizeTransactionDateAndDescription(
-    undefined,
+    "2026-03-18",
     "burger ref 12/3/26",
     "2026-03-18",
   );
@@ -368,16 +372,19 @@ Deno.test("analyze-core: unmarked numeric text does not override date", () => {
   assertEquals(normalized.description, "burger ref 12/3/26");
 });
 
-Deno.test("analyze-core: invalid raw date falls back to caller date", () => {
-  const normalized = normalizeTransactionDateAndDescription(
-    "tomorrow-ish",
-    "burger",
-    "2026-03-18",
-  );
-
-  assertEquals(normalized.date, "2026-03-18");
-  assertEquals(normalized.description, "burger");
-});
+Deno.test(
+  "analyze-core: a missing or invalid raw date is rejected instead of defaulting",
+  () => {
+    for (const rawDate of [undefined, "tomorrow-ish", "2026-02-30", "٢٠٢٦-٠٣-١٨"]) {
+      assertThrows(
+        () =>
+          normalizeTransactionDateAndDescription(rawDate, "burger", "2026-03-18"),
+        Error,
+        "INVALID_TRANSACTION_DATE",
+      );
+    }
+  },
+);
 
 Deno.test("analyze-core: transaction JSON fallback preserves merchant", () => {
   const [item] = parseTransactionsJsonToItems(
@@ -482,21 +489,6 @@ Deno.test(
         },
       }),
       { grounded: true, reasons: [] },
-    );
-    assertEquals(
-      extractLabeledTransactionFallback({
-        sourceText,
-        receivedDate: "2025-07-26T09:00:00.000Z",
-      }),
-      {
-        type: "expense",
-        amount: 2.2,
-        currency: "SGD",
-        date: "2025-07-26",
-        description: "SUNRIC SHOPPING PTE. LTD.",
-        merchant: "SUNRIC SHOPPING PTE. LTD.",
-        transactionTime: "16:35:00",
-      },
     );
   },
 );
@@ -630,12 +622,9 @@ Deno.test(
 Deno.test(
   "analyze-core: specific legacy guesses are independently reclassified without changing native fields",
   async () => {
-    const responses: unknown[][] = [
-      ["restaurants"],
-      [false],
-      ["groceries"],
-      [true],
-    ];
+    // One categorize_transactions call: the legacy guess is not sent as an
+    // answer to confirm, so the classifier decides from the evidence alone.
+    const responses: unknown[][] = [["groceries"]];
     const original = {
       type: "expense" as const,
       amount: 1234.5,
@@ -658,11 +647,7 @@ Deno.test(
                 functionCalls: () => [
                   {
                     name,
-                    args: {
-                      [name === "verify_categories"
-                        ? "approvals"
-                        : "categories"]: responses.shift(),
-                    },
+                    args: { categories: responses.shift() },
                   },
                 ],
               },
@@ -721,8 +706,11 @@ Deno.test(
       excludedItemIndexes: new Set([1]),
     });
     assertEquals(result.length, 2);
-    assertEquals(result[0].category, "other");
+    // A usable label is kept and flagged, not discarded, when no model can
+    // review it (see the header of shared/ai-category-classifier.ts).
+    assertEquals(result[0].category, original.category);
     assertEquals(result[0].needsReview, true);
+    assertEquals(result[0].categoryReasonCodes, ["category_review_unavailable"]);
     assertEquals(result[0].amount, original.amount);
     assertEquals(result[0].currency, original.currency);
     assertEquals(result[0].merchant, original.merchant);

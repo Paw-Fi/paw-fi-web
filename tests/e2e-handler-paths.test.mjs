@@ -1,0 +1,587 @@
+// Handler-level integration: who may teach Moneko, in which space, on which
+// paths, and what happens under retries, replays and concurrent edits.
+//
+// Every request runs through the real handler (update-expense,
+// manage-user-categories, save-expense, save-transactions-batch,
+// confirm-recurring-occurrence, save-recurring-occurrence-override) against
+// the hybrid database of e2e-harness.mjs. The bank sync projection is the
+// real shared module (shared/bank-expense-projection.ts) fed the row read back
+// from PGlite: the sync function around it needs Plaid and is not driven here.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  ALICE,
+  BOB,
+  CAROL,
+  HOME,
+  ON,
+  PORTFOLIO,
+  choiceRows,
+  edit,
+  expenseRow,
+  insertExpense,
+  internalHeaders,
+  learningDatabase,
+  loadE2EHandler,
+  manage,
+  manualSave,
+  preferenceRows,
+  rows,
+  runOnPostgres,
+  seedPeople,
+  session,
+  standardScript,
+} from "./e2e-harness.mjs";
+import { deferred, loadModule, settle } from "./verify-harness.mjs";
+
+const OFF = {};
+
+async function withDatabase(run) {
+  const pg = await learningDatabase();
+  await seedPeople(pg);
+  try {
+    await run(pg);
+  } finally {
+    await pg.close();
+  }
+}
+
+const summary = (row) => [row.user_id, row.household_id, row.transaction_type, row.category_name, row.source];
+const learningTables = async (pg) => ({
+  choices: (await choiceRows(pg)).length,
+  preferences: (await preferenceRows(pg)).length,
+});
+
+// ── 1. Household edit ────────────────────────────────────────────────────────
+
+async function householdEdits(pg, env) {
+  const id = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "satay" });
+  const member = await edit(pg, id, { category: "snacks" }, { token: "bob", env });
+  const outsider = await edit(pg, id, { category: "groceries" }, { token: "carol", env });
+  return { id, member, outsider, handlers: [member.f, outsider.f] };
+}
+
+test("1. a member's edit of another member's shared expense is the editor's evidence, in that space only", () =>
+  withDatabase(async (pg) => {
+    const { id, member, outsider } = await householdEdits(pg, ON);
+    assert.equal(member.result.status, 200, JSON.stringify(member.result.body));
+    assert.equal(member.result.body.shared, true);
+    assert.equal((await expenseRow(pg, id)).user_id, ALICE, "the author is unchanged");
+    assert.deepEqual((await choiceRows(pg)).map(summary), [[BOB, HOME, "expense", "snacks", "correction"]]);
+    assert.equal((await choiceRows(pg))[0].expense_id, id);
+
+    // A non-member is refused, the row keeps the member's category, and
+    // nothing is recorded for anyone.
+    assert.equal(outsider.result.status, 403);
+    assert.equal((await expenseRow(pg, id)).category, "snacks");
+    assert.deepEqual(outsider.f.db.learningTrips(), []);
+    assert.deepEqual((await choiceRows(pg)).map(summary), [[BOB, HOME, "expense", "snacks", "correction"]]);
+  }));
+
+// ── 2. Private space ─────────────────────────────────────────────────────────
+
+test("2. a private space: the owner's edit is recorded there; another user, even a member, is refused", () =>
+  withDatabase(async (pg) => {
+    // Make the refusal meaningful: Bob is a member of the private space too.
+    await pg.query("insert into public.household_members (household_id, user_id) values ($1, $2)", [PORTFOLIO, BOB]);
+    const id = await insertExpense(pg, { household: PORTFOLIO, merchant: "Kedai Buku", description: "novel" });
+    const owner = await edit(pg, id, { category: "books & study materials" });
+    assert.equal(owner.result.status, 200, JSON.stringify(owner.result.body));
+    assert.equal(owner.result.body.shared, false);
+    assert.deepEqual((await choiceRows(pg)).map(summary), [
+      [ALICE, PORTFOLIO, "expense", "books & study materials", "correction"],
+    ]);
+    for (const token of ["bob", "carol"]) {
+      const other = await edit(pg, id, { category: "gifts" }, { token });
+      assert.equal(other.result.status, 403, token);
+      assert.deepEqual(other.f.db.learningTrips(), [], token);
+    }
+    assert.equal((await expenseRow(pg, id)).category, "books & study materials");
+    assert.equal((await choiceRows(pg)).length, 1);
+  }));
+
+// ── 3. Bank-managed edit ─────────────────────────────────────────────────────
+
+const BANK_ROW = {
+  merchant: "セブンイレブン",
+  description: "セブンイレブン 渋谷店",
+  category: "shopping",
+  provider: "plaid",
+  providerTransactionId: "plaid-txn-1",
+  bankAccountId: "ba000000-0000-4000-8000-000000000001",
+  providerFields: {
+    amount_cents: 1299,
+    currency: "MYR",
+    date: "2026-10-21",
+    type: "expense",
+    category: "shopping",
+    raw_text: "セブンイレブン 渋谷店",
+    merchant: "セブンイレブン",
+    source: null,
+    is_recurring: false,
+    recurrence_rule: null,
+    household_id: null,
+    account_id: null,
+  },
+};
+
+test("3. a bank-managed edit records evidence, writes overrides as before, and survives the next sync projection", async () => {
+  const stored = {};
+  for (const [mode, env] of [["on", ON], ["off", OFF]]) {
+    const pg = await learningDatabase();
+    await seedPeople(pg);
+    try {
+      const id = await insertExpense(pg, BANK_ROW);
+      const { result } = await edit(pg, id, { category: "groceries" }, { env });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const row = await expenseRow(pg, id);
+      stored[mode] = {
+        category: row.category,
+        user_overrides: row.user_overrides,
+        classification_source: row.classification_source,
+        analytics_class: row.analytics_class,
+      };
+      stored[`${mode}Choices`] = (await choiceRows(pg)).map(summary);
+      if (mode !== "on") continue;
+
+      // The next provider sync for the same transaction, which still says
+      // "shopping", is planned by the real projection from the stored row.
+      const projection = await loadModule("shared/bank-expense-projection.ts");
+      const plan = projection.exports.buildBankExpenseMutationPlan({
+        records: [
+          {
+            ...BANK_ROW.providerFields,
+            provider_transaction_id: BANK_ROW.providerTransactionId,
+            bank_account_id: BANK_ROW.bankAccountId,
+            user_id: ALICE,
+            contact_id: null,
+          },
+        ],
+        transactions: [],
+        existingRows: [row],
+        providerPendingTransactionIds: new Map(),
+        cursorGeneration: 2,
+      });
+      assert.equal(plan.inserts.length, 0);
+      assert.equal(plan.updates.length, 1);
+      assert.equal(plan.updates[0].id, id);
+      assert.equal(plan.updates[0].category, "groceries", "the sync keeps the user's category");
+      assert.equal(plan.updates[0].user_overrides.classification_source, "user_override");
+      // Apply the planned visible category; the evidence still stands and is
+      // still offered for this merchant.
+      await pg.query("update public.expenses set category = $1 where id = $2", [plan.updates[0].category, id]);
+      const matched = await runOnPostgres(pg, {
+        kind: "rpc",
+        name: "match_user_category_choices",
+        args: {
+          p_user_id: ALICE,
+          p_household_id: null,
+          p_transaction_type: "expense",
+          p_merchant_id: null,
+          p_merchant_key: "セブンイレブン",
+          p_description_key: null,
+          p_limit: 6,
+        },
+        filters: [],
+        headers: {},
+      });
+      assert.deepEqual(matched.data.map((entry) => entry.category_name), ["groceries"]);
+    } finally {
+      await pg.close();
+    }
+  }
+  assert.deepEqual(stored.onChoices, [[ALICE, null, "expense", "groceries", "correction"]]);
+  assert.deepEqual(stored.offChoices, []);
+  // The existing override behaviour is the same with recording on and off.
+  assert.deepEqual(stored.on, stored.off);
+  assert.equal(stored.on.category, "groceries");
+  assert.equal(stored.on.classification_source, "user_override");
+  assert.equal(stored.on.user_overrides.category, "groceries");
+});
+
+// ── 4. Recurring ─────────────────────────────────────────────────────────────
+
+test("4. recurring: a series edit is evidence; confirming never re-classifies; an override is sanitised and not learned", () =>
+  withDatabase(async (pg) => {
+    const series = await insertExpense(pg, {
+      merchant: "Spotify",
+      description: "family plan",
+      isRecurring: true,
+      recurrenceRule: { frequency: "monthly", anchor_date: "2026-10-01" },
+    });
+    const seriesEdit = await edit(pg, series, { category: "music & streaming" });
+    assert.equal(seriesEdit.result.status, 200, JSON.stringify(seriesEdit.result.body));
+    assert.deepEqual((await choiceRows(pg)).map(summary), [[ALICE, null, "expense", "music & streaming", "correction"]]);
+
+    // The occurrence functions write the row in the database; here they copy
+    // what the request says onto a new row, with the series category unless
+    // the request names one.
+    const occurrence = (request, category) =>
+      runOnPostgres(pg, {
+        kind: "table",
+        name: "expenses",
+        operation: "insert",
+        value: {
+          user_id: request.args.p_actor_user_id,
+          date: request.args.p_paid_date,
+          amount_cents: request.args.p_amount_cents,
+          currency: "MYR",
+          category,
+          merchant: request.args.p_merchant,
+          raw_text: request.args.p_description,
+          type: "expense",
+        },
+        filters: [],
+        returning: true,
+        single: "single",
+        headers: {},
+      });
+    const calls = [];
+    const script = standardScript(pg, async (request) => {
+      if (request.kind !== "rpc") return undefined;
+      if (request.name === "confirm_recurring_occurrence_v1") {
+        calls.push(request);
+        const seriesRow = await expenseRow(pg, request.args.p_recurring_id);
+        const saved = await occurrence(request, seriesRow.category);
+        return { data: { expense: saved.data }, error: null };
+      }
+      if (request.name === "save_recurring_occurrence_override_v1") {
+        calls.push(request);
+        const saved = await occurrence(request, request.args.p_category);
+        return { data: { expense: saved.data }, error: null };
+      }
+      return undefined;
+    });
+    const base = {
+      recurringId: series,
+      scheduledOccurrenceDate: "2026-11-01",
+      paidDate: "2026-11-01",
+      amount: 12.99,
+      merchant: "Spotify",
+      description: "family plan",
+    };
+    const before = await learningTables(pg);
+
+    const confirm = await loadE2EHandler("confirm-recurring-occurrence/index.ts", pg, { env: ON, script });
+    const confirmed = await confirm.send({ ...base, idempotencyKey: "confirm-1" }, session("alice"));
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal("p_category" in calls[0].args, false, "confirming never sends a category");
+    assert.equal(confirm.model.calls.length, 0);
+    assert.deepEqual(confirm.db.learningTrips(), []);
+    assert.equal((await expenseRow(pg, confirmed.body.data.expense.id)).category, "music & streaming");
+
+    const override = await loadE2EHandler("save-recurring-occurrence-override/index.ts", pg, { env: ON, script });
+    const overridden = await override.send(
+      { ...base, scheduledOccurrenceDate: "2026-12-01", paidDate: "2026-12-02", category: "  Movies & SHOWS  ", idempotencyKey: "override-1" },
+      session("alice"),
+    );
+    assert.equal(overridden.status, 200, JSON.stringify(overridden.body));
+    assert.equal(calls[1].args.p_category, "movies & shows");
+    assert.equal((await expenseRow(pg, overridden.body.data.expense.id)).category, "movies & shows");
+    assert.equal(override.model.calls.length, 0);
+    assert.deepEqual(override.db.learningTrips(), []);
+    assert.deepEqual(await learningTables(pg), before, "neither occurrence path learns anything");
+  }));
+
+// ── 5. Batch save ────────────────────────────────────────────────────────────
+
+const batchRow = (category, extra = {}) => ({
+  amount: 12.99,
+  currency: "MYR",
+  date: "2026-10-21",
+  category,
+  description: "牛乳と卵",
+  merchant: "佐藤商店",
+  type: "expense",
+  ...extra,
+});
+const BATCHES = {
+  "signed-in app review": {
+    body: { transactions: [batchRow("groceries", { categorySource: "user" }), batchRow("Coffee & Tea"), batchRow("artisanal widgets")] },
+    headers: session("alice"),
+    on: ["groceries", "coffee & tea", "other"],
+    off: ["groceries", "coffee & tea", "artisanal widgets"],
+  },
+  "file import with its own non-Latin category names": {
+    body: {
+      manualImportMode: true,
+      transactions: [batchRow("家族の食費"), batchRow("किराने का सामान", { date: "2026-10-22" }), batchRow("مصاريف المنزل", { date: "2026-10-23" })],
+    },
+    headers: session("alice"),
+    on: ["家族の食費", "किराने का सामान", "مصاريف المنزل"],
+    off: ["家族の食費", "किराने का सामान", "مصاريف المنزل"],
+  },
+  "bot batch through the internal key, unlisted model label": {
+    body: { userId: ALICE, transactions: [batchRow("artisanal widgets"), batchRow("groceries", { date: "2026-10-22" })] },
+    headers: internalHeaders,
+    on: ["other", "groceries"],
+    off: ["artisanal widgets", "groceries"],
+  },
+  "email import batch": {
+    body: {
+      userId: ALICE,
+      manualImportMode: true,
+      skipSemanticDuplicates: true,
+      debugTraceId: "email-review:e2e",
+      transactions: [batchRow("artisanal widgets"), batchRow("restaurants", { date: "2026-10-22" })],
+    },
+    headers: internalHeaders,
+    on: ["other", "restaurants"],
+    off: ["artisanal widgets", "restaurants"],
+  },
+};
+
+async function runBatch(pg, batch, env) {
+  const f = await loadE2EHandler("save-transactions-batch/index.ts", pg, { env, main: true });
+  const result = await f.send(structuredClone(batch.body), batch.headers);
+  return { f, result };
+}
+
+for (const [name, batch] of Object.entries(BATCHES))
+  test(`5. batch save, ${name}: rows inserted as the contract says, no model call`, async () => {
+    for (const [mode, env] of [["on", ON], ["off", OFF]]) {
+      const pg = await learningDatabase();
+      await seedPeople(pg);
+      try {
+        const { f, result } = await runBatch(pg, batch, env);
+        assert.equal(result.status, 200, `${mode}: ${JSON.stringify(result.body)}`);
+        assert.equal(result.body.success, true, mode);
+        const saved = await rows(pg, "select user_id, household_id, category from public.expenses order by date, created_at");
+        assert.deepEqual(saved.map((row) => row.category), batch[mode], mode);
+        assert.ok(saved.every((row) => row.user_id === ALICE && row.household_id === null), mode);
+        assert.equal(f.model.calls.length, 0, `${mode}: a batch never calls the model`);
+        assert.deepEqual(await learningTables(pg), { choices: 0, preferences: 0 }, mode);
+        assert.deepEqual(f.db.unscripted, [], mode);
+      } finally {
+        await pg.close();
+      }
+    }
+  });
+
+// ── 6. Retries and replays ───────────────────────────────────────────────────
+
+/** The save-receipt functions of save-expense, kept in memory like the database keeps them. */
+function receiptScript(pg) {
+  const receipts = new Map();
+  const duplicate = async (pending) => ({
+    data: { outcome: "duplicate", expense: await expenseRow(pg, await pending) },
+    error: null,
+  });
+  return standardScript(pg, async (request) => {
+    if (request.kind !== "rpc") return undefined;
+    const key = `${request.args?.p_actor}|${request.args?.p_key}`;
+    if (request.name === "lookup_transaction_save_v1")
+      return receipts.has(key) ? duplicate(receipts.get(key)) : { data: { outcome: "missing" }, error: null };
+    if (request.name === "create_transaction_save_v1") {
+      if (receipts.has(key)) return duplicate(receipts.get(key));
+      const created = deferred();
+      receipts.set(key, created.promise);
+      const saved = await runOnPostgres(pg, {
+        kind: "table",
+        name: "expenses",
+        operation: "insert",
+        value: request.args.p_expense,
+        filters: [],
+        returning: true,
+        single: "single",
+        headers: {},
+      });
+      created.resolve(saved.data.id);
+      return { data: { outcome: "created", expense: saved.data }, error: null };
+    }
+    return undefined;
+  });
+}
+
+const PICKED = { category: "Snacks", categorySource: "user", merchant: "Kedai Runcit", description: "keropok" };
+
+async function manualRetries(pg, env) {
+  const script = receiptScript(pg);
+  const sequential = [];
+  for (let attempt = 0; attempt < 2; attempt++)
+    sequential.push(await manualSave(pg, { ...PICKED, idempotencyKey: "manual-1" }, { env, script }));
+  const concurrent = await Promise.all(
+    [0, 1].map(() => manualSave(pg, { ...PICKED, idempotencyKey: "manual-2" }, { env, script })),
+  );
+  return { sequential, concurrent, handlers: [...sequential, ...concurrent].map((run) => run.f) };
+}
+
+test("6a. the same manual save sent twice, and twice at once, stores one transaction and one evidence row", () =>
+  withDatabase(async (pg) => {
+    const { sequential, concurrent } = await manualRetries(pg, ON);
+    for (const run of [...sequential, ...concurrent]) assert.equal(run.result.status, 200, JSON.stringify(run.result.body));
+    assert.deepEqual(sequential.map((run) => run.result.body.duplicate === true), [false, true]);
+    assert.deepEqual(concurrent.map((run) => run.result.body.duplicate === true).sort(), [false, true]);
+    const saved = await rows(pg, "select id, idempotency_key, category from public.expenses order by idempotency_key");
+    assert.deepEqual(saved.map((row) => [row.idempotency_key, row.category]), [
+      ["manual-1", "snacks"],
+      ["manual-2", "snacks"],
+    ]);
+    assert.deepEqual(
+      (await choiceRows(pg)).map((row) => [row.expense_id, row.category_name, row.source]).sort(),
+      saved.map((row) => [row.id, "snacks", "manual_entry"]).sort(),
+    );
+  }));
+
+test("6b. an edit's recording that lands after a newer edit never records the stale category", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    // The first edit's update lands; its recording is held until a newer edit
+    // of the same row has fully completed.
+    const held = deferred();
+    const first = await loadE2EHandler("update-expense/index.ts", pg, {
+      env: ON,
+      script: standardScript(pg, async (request) => {
+        if (request.kind === "rpc" && request.name === "record_user_category_choice") await held.promise;
+        return undefined;
+      }),
+    });
+    const stale = first.send({ expenseId: id, updates: { category: "groceries" }, clientMutationId: "m1" }, session("alice"));
+    for (let i = 0; i < 50 && !first.db.requests.some((request) => request.name === "record_user_category_choice"); i++)
+      await settle(2);
+    assert.ok(first.db.requests.some((request) => request.name === "record_user_category_choice"));
+    const newer = await edit(pg, id, { category: "snacks" }, { extra: { clientMutationId: "m2" } });
+    assert.equal(newer.result.status, 200);
+    held.resolve();
+    assert.equal((await stale).status, 200);
+    assert.equal((await expenseRow(pg, id)).category, "snacks");
+    assert.deepEqual((await choiceRows(pg)).map((row) => row.category_name), ["snacks"]);
+  }));
+
+test(
+  "6c. an outbox replay of an older edit, after a newer edit, never records the stale category",
+  {
+    todo:
+      "PRE-EXISTING (identical on production): update-expense has no replay or version check " +
+      "(clientMutationId is only echoed back), so an older edit that arrives after a newer one wins. " +
+      "One device's serial outbox cannot reorder its own edits; this needs a revision check across " +
+      "clients. The recorder follows the row, so evidence matches what the transaction finally holds.",
+  },
+  () =>
+    withDatabase(async (pg) => {
+      const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+      const older = { category: "groceries" };
+      assert.equal((await edit(pg, id, older, { extra: { clientMutationId: "m1" } })).result.status, 200);
+      assert.equal((await edit(pg, id, { category: "snacks" }, { extra: { clientMutationId: "m2" } })).result.status, 200);
+      // The outbox sends m1 again (for example after a lost acknowledgement).
+      await edit(pg, id, older, { extra: { clientMutationId: "m1" } });
+      assert.deepEqual((await choiceRows(pg)).map((row) => row.category_name), ["snacks"]);
+      assert.equal((await expenseRow(pg, id)).category, "snacks");
+    }),
+);
+
+test("6d. set_preference replayed twice, and twice at once, leaves one preference", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    assert.equal((await edit(pg, id, { category: "snacks" })).result.status, 200);
+    const body = { action: "set_preference", expenseId: id, category: "snacks" };
+    const replies = [await manage(pg, body), await manage(pg, body), ...(await Promise.all([manage(pg, body), manage(pg, body)]))];
+    for (const reply of replies) assert.equal(reply.result.status, 200, JSON.stringify(reply.result.body));
+    assert.equal(new Set(replies.map((reply) => reply.result.body.preference.id)).size, 1);
+    assert.deepEqual(await preferenceRows(pg), [
+      {
+        user_id: ALICE,
+        household_id: null,
+        transaction_type: "expense",
+        anchor_kind: "merchant",
+        anchor_key: "kedai runcit",
+        label: "Kedai Runcit",
+        category_name: "snacks",
+      },
+    ]);
+  }));
+
+// ── 7. Concurrent edits by two members ───────────────────────────────────────
+
+for (const [firstUpdate, secondUpdate] of [
+  ["alice", "bob"],
+  ["bob", "alice"],
+])
+  test(`7. concurrent member edits, ${firstUpdate}'s update lands first: evidence only for the final category's editor`, () =>
+    withDatabase(async (pg) => {
+      const id = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "satay" });
+      const picks = { alice: "snacks", bob: "restaurants" };
+      const users = { alice: ALICE, bob: BOB };
+      const landed = { alice: deferred(), bob: deferred() };
+      const recordingsMayRun = deferred();
+      const order = { [firstUpdate]: Promise.resolve(), [secondUpdate]: landed[firstUpdate].promise };
+      const load = (token) =>
+        loadE2EHandler("update-expense/index.ts", pg, {
+          env: ON,
+          script: standardScript(pg, async (request) => {
+            if (request.kind === "table" && request.name === "expenses" && request.operation === "update") {
+              await order[token];
+              const result = await runOnPostgres(pg, request);
+              landed[token].resolve();
+              return result;
+            }
+            if (request.kind === "rpc" && request.name === "record_user_category_choice") await recordingsMayRun.promise;
+            return undefined;
+          }),
+        });
+      const handlers = { alice: await load("alice"), bob: await load("bob") };
+      const sent = ["alice", "bob"].map((token) =>
+        handlers[token].send({ expenseId: id, updates: { category: picks[token] } }, session(token)),
+      );
+      await Promise.all([landed.alice.promise, landed.bob.promise]);
+      recordingsMayRun.resolve();
+      for (const result of await Promise.all(sent)) assert.equal(result.status, 200, JSON.stringify(result.body));
+
+      const finalCategory = (await expenseRow(pg, id)).category;
+      assert.equal(finalCategory, picks[secondUpdate]);
+      assert.deepEqual((await choiceRows(pg)).map(summary), [
+        [users[secondUpdate], HOME, "expense", picks[secondUpdate], "correction"],
+      ]);
+      // Both recordings were attempted; the database kept only the one the row holds.
+      for (const token of ["alice", "bob"])
+        assert.equal(
+          handlers[token].db.requests.filter((request) => request.name === "record_user_category_choice").length,
+          1,
+          token,
+        );
+    }));
+
+// ── 8. Both switches unset ───────────────────────────────────────────────────
+
+test("8. with both switches unset, items 1, 5 and 6 write no learning row and touch no new table or function", () =>
+  withDatabase(async (pg) => {
+    const handlers = [];
+    const household = await householdEdits(pg, OFF);
+    assert.equal(household.member.result.status, 200);
+    assert.equal(household.outsider.result.status, 403);
+    handlers.push(...household.handlers);
+
+    for (const batch of Object.values(BATCHES)) {
+      const { f, result } = await runBatch(pg, batch, OFF);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      handlers.push(f);
+    }
+
+    const manual = await manualRetries(pg, OFF);
+    for (const run of [...manual.sequential, ...manual.concurrent]) assert.equal(run.result.status, 200);
+    handlers.push(...manual.handlers);
+    // The manual save stores the user's pick as today, with no override read.
+    assert.deepEqual(
+      (await rows(pg, "select category from public.expenses where idempotency_key is not null")).map((row) => row.category),
+      ["snacks", "snacks"],
+    );
+    const replayed = await loadE2EHandler("update-expense/index.ts", pg, { env: OFF });
+    const target = household.id;
+    for (const category of ["groceries", "snacks", "groceries"]) {
+      const result = await replayed.send({ expenseId: target, updates: { category }, clientMutationId: "m" }, session("alice"));
+      assert.equal(result.status, 200);
+    }
+    handlers.push(replayed);
+
+    assert.deepEqual(await learningTables(pg), { choices: 0, preferences: 0 });
+    assert.deepEqual(handlers.flatMap((f) => f.db.learningTrips()), []);
+    // The handlers did reach the database (the comparison is not vacuous).
+    // A manual save with an idempotency key writes through the save-receipt
+    // function, which is scripted, so only the edit and batch handlers are
+    // required to have reached a routed table.
+    assert.ok(handlers.every((f) => f.db.requests.length > 0));
+    for (const f of [...household.handlers.slice(0, 1), replayed, ...handlers.slice(2, 2 + Object.keys(BATCHES).length)])
+      assert.ok(f.db.routed.length > 0);
+    assert.ok(handlers.flatMap((f) => f.db.routed).some((request) => request.name === "expenses" && request.operation === "update"));
+    assert.ok(handlers.flatMap((f) => f.db.routed).some((request) => request.name === "user_category_remaps"));
+  }));

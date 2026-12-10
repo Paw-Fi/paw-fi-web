@@ -77,10 +77,15 @@ import {
   matchConfirmedCategoryPreference,
   normalizeStoredUserCategory,
 } from "./user-categories.ts";
-import { resolveCategory } from "./category-resolution.ts";
+import {
+  type CategoryContext,
+  type CategoryResolverSession,
+  resolveCategory,
+} from "./category-resolution.ts";
 import {
   AI_CATEGORY_POLICY,
   isGenericAiCategory,
+  type PastCategoryChoice,
 } from "./ai-category-policy.ts";
 import { classifyTransactionCategories } from "./ai-category-classifier.ts";
 import type {
@@ -708,57 +713,6 @@ function extractCurrencyCodesFromText(text: string): string[] {
   }
 
   return codes;
-}
-
-export interface LabeledTransactionFallback {
-  type: "expense" | "income";
-  amount: number;
-  currency: string;
-  date: string;
-  description: string;
-  merchant?: string;
-  transactionTime?: string;
-}
-
-export function extractLabeledTransactionFallback(params: {
-  sourceText: string;
-  receivedDate: string;
-}): LabeledTransactionFallback | null {
-  const amountMatch = params.sourceText.match(
-    /^\s*amount\s*:\s*([A-Z]{3})\s*([0-9][0-9.,]*)\s*$/im,
-  );
-  const currency = amountMatch ? normalizeCurrencyCode(amountMatch[1]) : null;
-  const amount = amountMatch ? normalizeAmountString(amountMatch[2]) : null;
-  if (!currency || amount == null || amount <= 0) return null;
-
-  const rawDate = params.sourceText
-    .match(/^\s*date(?:\s*&\s*time)?\s*:\s*([^\n(]+)(?:\([^)]*\))?\s*$/im)?.[1]
-    ?.trim();
-  const from =
-    params.sourceText.match(/^\s*from\s*:\s*(.+)$/im)?.[1]?.trim() || "";
-  const to = params.sourceText.match(/^\s*to\s*:\s*(.+)$/im)?.[1]?.trim() || "";
-  const isIncome =
-    /\b(my|your)\s+(account|a\/c)\b/i.test(to) &&
-    !/\b(my|your)\s+(account|a\/c)\b/i.test(from);
-  const merchant = (isIncome ? from : to)
-    .replace(/\s*\([^)]*(?:ending|uen)[^)]*\)\s*$/i, "")
-    .trim();
-  const normalized = normalizeTransactionDateAndDescription(
-    rawDate,
-    merchant || (isIncome ? "Incoming payment" : "Payment"),
-    params.receivedDate.slice(0, 10),
-  );
-  const transactionTime = extractGroundedTransactionTimes(rawDate || "")[0];
-
-  return {
-    type: isIncome ? "income" : "expense",
-    amount,
-    currency,
-    date: normalized.date,
-    description: normalized.description,
-    ...(merchant ? { merchant } : {}),
-    ...(transactionTime ? { transactionTime } : {}),
-  };
 }
 
 export function validateTransactionSourceGrounding(params: {
@@ -1620,6 +1574,7 @@ async function resolveCandidateCategories(
   onProgress?: ProgressCallback,
   sourceParts?: Array<Record<string, unknown>>,
   execution: AnalysisExecutionOptions = {},
+  userChoices?: Array<PastCategoryChoice[] | undefined>,
 ): Promise<Array<string | null>> {
   onProgress?.({
     type: "analyzing_chunk",
@@ -1634,6 +1589,7 @@ async function resolveCandidateCategories(
     deadlineAt: execution.deadlineAt,
     signal: execution.signal,
     sourceParts,
+    ...(userChoices?.some((choices) => choices?.length) ? { userChoices } : {}),
   });
   console.info("[analyze-expense] categorization outcome", {
     attempts: result.attempts,
@@ -1717,6 +1673,10 @@ export async function refineAmbiguousTextCategories(params: {
   verifySpecificCategories?: boolean;
   sourceParts?: Array<Record<string, unknown>>;
   execution?: AnalysisExecutionOptions;
+  /** The user's own matching past choices, by item index, sent as data. */
+  userChoices?: ReadonlyMap<number, PastCategoryChoice[]>;
+  /** Filled with the index of every item the classifier answered. */
+  reviewedItemIndexes?: Set<number>;
 }): Promise<ExpenseItem[]> {
   const candidates = buildAmbiguousCategoryRefinementCandidates(
     params.items,
@@ -1738,10 +1698,11 @@ export async function refineAmbiguousTextCategories(params: {
     for (let offset = 0; offset < candidates.length; offset += 32) {
       if (Date.now() >= reviewDeadlineAt || params.execution?.signal?.aborted)
         break;
+      const batch = candidates.slice(offset, offset + 32);
       resolvedCategories.push(
         ...(await resolveCandidateCategories(
           params.genAI,
-          candidates.slice(offset, offset + 32),
+          batch,
           params.expenseCategories,
           params.incomeCategories,
           params.language,
@@ -1750,6 +1711,10 @@ export async function refineAmbiguousTextCategories(params: {
           params.onProgress,
           params.sourceParts,
           { ...params.execution, deadlineAt: reviewDeadlineAt },
+          params.userChoices &&
+            batch.map((candidate) =>
+              params.userChoices!.get(candidate.itemIndex),
+            ),
         )),
       );
     }
@@ -1770,6 +1735,7 @@ export async function refineAmbiguousTextCategories(params: {
         allowed,
       );
       replacements.set(candidate.itemIndex, resolved);
+      params.reviewedItemIndexes?.add(candidate.itemIndex);
     });
 
     return params.items.map((item, index) => {
@@ -5295,7 +5261,318 @@ async function attemptAnalysis(
 
 export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
   thinkingLevelForModel?: VertexThinkingLevelForModel;
+  /**
+   * Set only by a server entry point that found the category resolver switched
+   * on for the caller; never read from a request body. `householdId` is the
+   * space the server verified (null is personal); undefined means it was not
+   * verified, so no learned preference or evidence is read.
+   */
+  categoryResolver?: {
+    session: CategoryResolverSession;
+    householdId: string | null | undefined;
+  };
 };
+
+/**
+ * Category precedence for analyzed items when the category resolver is on:
+ * a learned preference, then a remembered description, then the existing
+ * category re-check with each item's matching past choices beside it, then
+ * one rule. Precedence itself lives in ./category-resolver.ts. The re-check
+ * covers a subset of the items it covers when the resolver is off, so no
+ * model call or batch is added.
+ */
+async function resolveAnalyzedCategories(params: {
+  resolver: NonNullable<AnalyzeExpenseExecutionOptions["categoryResolver"]>;
+  items: ExpenseItem[];
+  ctx: CategoryContext;
+  sourceText: string;
+  hasMediaSource: boolean;
+  recheck: (input: {
+    items: ExpenseItem[];
+    excludedItemIndexes: ReadonlySet<number>;
+    userChoices: ReadonlyMap<number, PastCategoryChoice[]>;
+    reviewedItemIndexes: Set<number>;
+  }) => Promise<ExpenseItem[]>;
+}): Promise<ExpenseItem[]> {
+  const { session, householdId } = params.resolver;
+  type Answer = { category: string | null; reviewed: boolean };
+  const resolve = (
+    item: ExpenseItem,
+    verified: boolean,
+    classify?: (choices: PastCategoryChoice[] | undefined) => Promise<Answer>,
+  ) =>
+    session.resolve({
+      ctx: params.ctx,
+      householdId,
+      transactionType: item.type,
+      transaction: {
+        merchant: item.merchant,
+        description: item.description,
+        amount: item.amount,
+        currency: item.currency,
+        date: item.date,
+      },
+      hint: { category: item.category, verified },
+      classify,
+    });
+
+  // What needs no model: a learned preference, a remembered description or,
+  // as before, a rule for the label extraction produced.
+  const settled = await Promise.all(
+    params.items.map((item) => resolve(item, true)),
+  );
+  const decided = new Set<number>();
+  settled.forEach((resolution, index) => {
+    if (resolution.origin !== "ai" && resolution.origin !== "fallback")
+      decided.add(index);
+  });
+  // A label outside the user's list is not mapped to a different meaning.
+  let items = params.items.map((item, index) =>
+    decided.has(index) ||
+    (item.type === "income"
+      ? params.ctx.allowedIncomeSet
+      : params.ctx.allowedExpenseSet
+    ).has(item.category)
+      ? item
+      : { ...item, category: "other" },
+  );
+
+  // The remaining items the re-check covers today each ask the resolver for
+  // their category. Every question is held until all of them have arrived, so
+  // they are answered by the same batched model calls as before.
+  const candidates = buildAmbiguousCategoryRefinementCandidates(
+    items,
+    params.sourceText,
+    decided,
+    true,
+    params.hasMediaSource,
+  ).map((candidate) => candidate.itemIndex);
+  const asked = new Map<
+    number,
+    { choices?: PastCategoryChoice[]; answer: (answer: Answer) => void }
+  >();
+  let arrived = 0;
+  let allArrived = () => {};
+  const arrival = new Promise<void>((done) => (allArrived = done));
+  const arrive = () => {
+    if (++arrived === candidates.length) allArrived();
+  };
+  const rechecked = candidates.map((index) => {
+    let waiting = false;
+    const resolution = resolve(
+      items[index],
+      false,
+      (choices) =>
+        new Promise<Answer>((answer) => {
+          waiting = true;
+          asked.set(index, { choices, answer });
+          arrive();
+        }),
+    );
+    const settle = () => {
+      if (!waiting) arrive();
+    };
+    resolution.then(settle, settle);
+    return resolution;
+  });
+  const userChoices = new Map<number, PastCategoryChoice[]>();
+  if (candidates.length) {
+    await arrival;
+    const reviewed = new Set<number>();
+    try {
+      if (asked.size) {
+        for (const [index, { choices }] of asked)
+          if (choices?.length) userChoices.set(index, choices);
+        items = await params.recheck({
+          items,
+          excludedItemIndexes: new Set(
+            items.map((_, index) => index).filter((index) => !asked.has(index)),
+          ),
+          userChoices,
+          reviewedItemIndexes: reviewed,
+        });
+      }
+    } finally {
+      for (const [index, { answer }] of asked)
+        answer(
+          reviewed.has(index)
+            ? { category: items[index].category, reviewed: true }
+            : { category: null, reviewed: false },
+        );
+    }
+  }
+  const outcomes = await Promise.allSettled(rechecked);
+  const resolutions = [...settled];
+  outcomes.forEach((outcome, position) => {
+    if (outcome.status === "rejected") throw outcome.reason;
+    resolutions[candidates[position]] = outcome.value;
+  });
+
+  const origins: Record<string, number> = {};
+  for (const { origin } of resolutions)
+    origins[origin] = (origins[origin] ?? 0) + 1;
+  // Counts and codes only; never transaction content.
+  console.info("[analyze-expense] category resolver", {
+    itemCount: items.length,
+    origins,
+    recheckedCount: asked.size,
+    itemsWithPastChoices: userChoices.size,
+    spaceVerified: householdId !== undefined,
+    lookups: session.lookups,
+  });
+  return items.map((item, index) => ({
+    ...item,
+    category: resolutions[index].category,
+  }));
+}
+
+/**
+ * The stored category of every analyzed item. With the category resolver off
+ * (no `execution.categoryResolver`) this is the long-standing order: a
+ * remembered description or a rule for the extracted label decides, anything
+ * else is re-checked by the shared classifier and then resolved once.
+ */
+export async function finalizeAnalyzedCategories(params: {
+  genAI: GenerativeAIClient;
+  items: ExpenseItem[];
+  sourceText: string;
+  sourceParts?: Array<Record<string, unknown>>;
+  expenseCategories: string[];
+  incomeCategories: string[];
+  allowedExpenseSet: Set<string>;
+  allowedIncomeSet: Set<string>;
+  language: string;
+  preferences: UserCategoryPreferenceRow[];
+  confirmedPreferences: UserCategoryPreferenceRow[];
+  remaps: UserCategoryRemapRow[];
+  onProgress?: ProgressCallback;
+  execution: AnalyzeExpenseExecutionOptions;
+}): Promise<ExpenseItem[]> {
+  const {
+    genAI,
+    sourceParts,
+    expenseCategories,
+    incomeCategories,
+    allowedExpenseSet,
+    allowedIncomeSet,
+    language,
+    preferences,
+    confirmedPreferences,
+    remaps,
+    onProgress,
+    execution,
+  } = params;
+  const categorySourceText = params.sourceText;
+  let items = params.items;
+  if (execution.categoryResolver) {
+    return await resolveAnalyzedCategories({
+      resolver: execution.categoryResolver,
+      items,
+      ctx: {
+        allowedExpenseSet,
+        allowedIncomeSet,
+        preferences,
+        confirmedPreferences,
+        remaps,
+      },
+      sourceText: categorySourceText,
+      hasMediaSource: Boolean(sourceParts?.length),
+      recheck: (input) =>
+        refineAmbiguousTextCategories({
+          genAI,
+          sourceText: categorySourceText,
+          sourceParts,
+          expenseCategories,
+          incomeCategories,
+          language,
+          categoryPreferences: preferences,
+          categoryRemaps: remaps,
+          onProgress,
+          verifySpecificCategories: true,
+          execution,
+          ...input,
+        }),
+    });
+  }
+  const explicitlyRemappedItemIndexes = new Set<number>();
+
+  items.forEach((item, index) => {
+    if (
+      matchConfirmedCategoryPreference({
+        description: item.description ?? null,
+        transactionType: item.type,
+        preferences: confirmedPreferences,
+        allowed: item.type === "income" ? allowedIncomeSet : allowedExpenseSet,
+      })
+    ) {
+      explicitlyRemappedItemIndexes.add(index);
+      return;
+    }
+    const normalizedSource = normalizeStoredUserCategory(item.category);
+    const remapped = applyCategoryRemap({
+      categoryName: item.category,
+      transactionType: item.type,
+      remaps,
+      allowedExpenseCategories: allowedExpenseSet,
+      allowedIncomeCategories: allowedIncomeSet,
+    });
+    if (remapped !== normalizedSource) {
+      explicitlyRemappedItemIndexes.add(index);
+    }
+  });
+
+  // Validate model labels before refinement. Do not fuzzy-map an invalid
+  // label into a different financial meaning, or erase custom labels.
+  items = items.map((item, index) =>
+    explicitlyRemappedItemIndexes.has(index)
+      ? item
+      : {
+          ...item,
+          category: (item.type === "income"
+            ? allowedIncomeSet
+            : allowedExpenseSet
+          ).has(item.category)
+            ? item.category
+            : "other",
+        },
+  );
+  if (items.length > 0) {
+    items = await refineAmbiguousTextCategories({
+      genAI,
+      items,
+      sourceText: categorySourceText,
+      sourceParts,
+      expenseCategories,
+      incomeCategories,
+      language,
+      categoryPreferences: preferences,
+      categoryRemaps: remaps,
+      onProgress,
+      excludedItemIndexes: explicitlyRemappedItemIndexes,
+      verifySpecificCategories: true,
+      execution,
+    });
+  }
+
+  if (items.length > 0) {
+    items = items.map((it) => ({
+      ...it,
+      category: resolveCategory({
+        initialGuess: it.category,
+        description: it.description ?? null,
+        transactionType: it.type,
+        ctx: {
+          allowedExpenseSet,
+          allowedIncomeSet,
+          preferences,
+          confirmedPreferences,
+          remaps,
+        },
+      }),
+    }));
+  }
+  return items;
+}
 
 export async function runAnalyzeExpense(
   body: AnalyzeRequestBody,
@@ -6391,107 +6668,36 @@ export async function runAnalyzeExpense(
       });
     }
 
-    const preferences: UserCategoryPreferenceRow[] = Array.isArray(
-      body.categoryPreferences,
-    )
-      ? body.categoryPreferences
-      : [];
-    const confirmedPreferences: UserCategoryPreferenceRow[] = Array.isArray(
-      body.confirmedCategoryPreferences,
-    )
-      ? body.confirmedCategoryPreferences
-      : [];
-    const remaps: UserCategoryRemapRow[] = Array.isArray(body.categoryRemaps)
-      ? body.categoryRemaps
-      : [];
-    const explicitlyRemappedItemIndexes = new Set<number>();
-
-    items.forEach((item, index) => {
-      if (
-        matchConfirmedCategoryPreference({
-          description: item.description ?? null,
-          transactionType: item.type,
-          preferences: confirmedPreferences,
-          allowed:
-            item.type === "income" ? allowedIncomeSet : allowedExpenseSet,
-        })
-      ) {
-        explicitlyRemappedItemIndexes.add(index);
-        return;
-      }
-      const normalizedSource = normalizeStoredUserCategory(item.category);
-      const remapped = applyCategoryRemap({
-        categoryName: item.category,
-        transactionType: item.type,
-        remaps,
-        allowedExpenseCategories: allowedExpenseSet,
-        allowedIncomeCategories: allowedIncomeSet,
-      });
-      if (remapped !== normalizedSource) {
-        explicitlyRemappedItemIndexes.add(index);
-      }
-    });
-
-    // Validate model labels before refinement. Do not fuzzy-map an invalid
-    // label into a different financial meaning, or erase custom labels.
-    items = items.map((item, index) =>
-      explicitlyRemappedItemIndexes.has(index)
-        ? item
-        : {
-            ...item,
-            category: (item.type === "income"
-              ? allowedIncomeSet
-              : allowedExpenseSet
-            ).has(item.category)
-              ? item.category
-              : "other",
-          },
-    );
-    if (items.length > 0) {
-      items = await refineAmbiguousTextCategories({
-        genAI,
-        items,
-        sourceText: categorySourceText,
-        sourceParts:
-          splitVerificationSource?.kind === "media"
-            ? [
-                {
-                  inlineData: {
-                    mimeType: splitVerificationSource.mimeType,
-                    data: splitVerificationSource.data,
-                  },
+    items = await finalizeAnalyzedCategories({
+      genAI,
+      items,
+      sourceText: categorySourceText,
+      sourceParts:
+        splitVerificationSource?.kind === "media"
+          ? [
+              {
+                inlineData: {
+                  mimeType: splitVerificationSource.mimeType,
+                  data: splitVerificationSource.data,
                 },
-              ]
-            : undefined,
-        expenseCategories,
-        incomeCategories,
-        language,
-        categoryPreferences: preferences,
-        categoryRemaps: remaps,
-        onProgress,
-        excludedItemIndexes: explicitlyRemappedItemIndexes,
-        verifySpecificCategories: true,
-        execution,
-      });
-    }
-
-    if (items.length > 0) {
-      items = items.map((it) => ({
-        ...it,
-        category: resolveCategory({
-          initialGuess: it.category,
-          description: it.description ?? null,
-          transactionType: it.type,
-          ctx: {
-            allowedExpenseSet,
-            allowedIncomeSet,
-            preferences,
-            confirmedPreferences,
-            remaps,
-          },
-        }),
-      }));
-    }
+              },
+            ]
+          : undefined,
+      expenseCategories,
+      incomeCategories,
+      allowedExpenseSet,
+      allowedIncomeSet,
+      language,
+      preferences: Array.isArray(body.categoryPreferences)
+        ? body.categoryPreferences
+        : [],
+      confirmedPreferences: Array.isArray(body.confirmedCategoryPreferences)
+        ? body.confirmedCategoryPreferences
+        : [],
+      remaps: Array.isArray(body.categoryRemaps) ? body.categoryRemaps : [],
+      onProgress,
+      execution,
+    });
 
     return {
       success: true,

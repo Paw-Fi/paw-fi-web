@@ -1,7 +1,10 @@
 import {
+  AI_CATEGORY_PAST_CHOICES_POLICY,
   AI_CATEGORY_POLICY,
   buildCategoryAssignmentTools,
   isGenericAiCategory,
+  type PastCategoryChoice,
+  preparePastCategoryChoices,
   readCategoryAssignments,
 } from "./ai-category-policy.ts";
 import { runWithTimeout } from "./async-timeout.ts";
@@ -31,6 +34,38 @@ export interface CategoryAttempt {
     | "cancelled"
     | "timed_out";
   itemCount: number;
+  /** Provider-reported usage; absent when the provider omits it. */
+  promptTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
+/** Inference settings, exported so evaluation reports can record them. */
+export const CATEGORY_CLASSIFIER_TEMPERATURE = 0;
+export function categoryClassifierThinkingLevel(
+  model: string,
+): "LOW" | "MINIMAL" {
+  return model === "gemini-3.8-flash" ? "LOW" : "MINIMAL";
+}
+
+/** Copy provider-reported token counts onto an attempt for cost measurement. */
+function recordTokenUsage(attempt: CategoryAttempt, response: unknown): void {
+  const usage = (
+    response as {
+      response?: { raw?: { usageMetadata?: Record<string, unknown> } };
+    } | null
+  )?.response?.raw?.usageMetadata;
+  if (!usage || typeof usage !== "object") return;
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.trunc(value)
+      : undefined;
+  const prompt = count(usage.promptTokenCount);
+  const output = count(usage.candidatesTokenCount);
+  const total = count(usage.totalTokenCount);
+  if (prompt !== undefined) attempt.promptTokens = prompt;
+  if (output !== undefined) attempt.outputTokens = output;
+  if (total !== undefined) attempt.totalTokens = total;
 }
 
 /** Preserve valid specific labels. Spend the bounded inference budget on
@@ -46,6 +81,12 @@ export async function classifyTransactionCategories(params: {
   initialCategories?: Array<string | null>;
   initialModel?: string;
   reviewInitialCategories?: boolean;
+  /**
+   * The user's own earlier category choices per item, in the same order as
+   * `items`. Sent as structured data beside that transaction; an item without
+   * choices leaves the request exactly as it is without this field.
+   */
+  userChoices?: Array<PastCategoryChoice[] | undefined>;
   sourceParts?: Array<Record<string, unknown>>;
   budgetMs: number;
   deadlineAt?: number;
@@ -78,6 +119,9 @@ export async function classifyTransactionCategories(params: {
       ? initial
       : null;
   });
+  const pastChoices = params.items.map((_, index) =>
+    preparePastCategoryChoices(params.userChoices?.[index], allowed[index]),
+  );
   const attempts: CategoryAttempt[] = [];
   const reviewed = params.items.map(() => !params.reviewInitialCategories);
   let lastError: unknown;
@@ -133,7 +177,11 @@ export async function classifyTransactionCategories(params: {
       ];
       const model = params.genAI.getGenerativeModel({
         model: models[index],
-        systemInstruction: `${AI_CATEGORY_POLICY}\nReturn one exact allowed category per input in the same order by calling categorize_transactions. This is a focused category recovery pass: an earlier generic answer is not evidence that no category fits. Reconsider the actual purchase or income source against the ENTIRE allowed catalog, including broad supported categories and custom categories. Use the original notification/source evidence instead of relying solely on the bank, processor or a short generated description. A transaction sourceTextIndex points to sourceTexts at that index; original image/audio parts are shared source evidence. Match the source evidence to each transaction rather than borrowing another transaction's purchase purpose. Return a generic category only when no more informative allowed category is supported; do not fabricate missing purchase details.`,
+        systemInstruction: `${AI_CATEGORY_POLICY}${
+          pending.some((i) => pastChoices[i].length)
+            ? `\n${AI_CATEGORY_PAST_CHOICES_POLICY}`
+            : ""
+        }\nReturn one exact allowed category per input in the same order by calling categorize_transactions. This is a focused category recovery pass: an earlier generic answer is not evidence that no category fits. Reconsider the actual purchase or income source against the ENTIRE allowed catalog, including broad supported categories and custom categories. Use the original notification/source evidence instead of relying solely on the bank, processor or a short generated description. A transaction sourceTextIndex points to sourceTexts at that index; original image/audio parts are shared source evidence. Match the source evidence to each transaction rather than borrowing another transaction's purchase purpose. Return a generic category only when no more informative allowed category is supported; do not fabricate missing purchase details.`,
         tools: buildCategoryAssignmentTools(pending.length),
       });
       const response = await runWithTimeout({
@@ -162,6 +210,9 @@ export async function classifyTransactionCategories(params: {
                                     sourceTexts.indexOf(sourceText),
                                 }
                               : {}),
+                            ...(pastChoices[i].length
+                              ? { pastChoices: pastChoices[i] }
+                              : {}),
                           };
                         }),
                       }),
@@ -177,20 +228,20 @@ export async function classifyTransactionCategories(params: {
                 },
               },
               generationConfig: {
-                temperature: 0,
+                temperature: CATEGORY_CLASSIFIER_TEMPERATURE,
                 maxOutputTokens: Math.min(
                   8192,
                   Math.max(256, pending.length * 128),
                 ),
                 thinkingConfig: {
-                  thinkingLevel:
-                    models[index] === "gemini-3.8-flash" ? "LOW" : "MINIMAL",
+                  thinkingLevel: categoryClassifierThinkingLevel(models[index]),
                 },
               },
             },
             { signal },
           ),
       });
+      recordTokenUsage(attempt, response);
       if (stop.signal.aborted) {
         attempt.outcome = "cancelled";
         return;

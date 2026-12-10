@@ -5,6 +5,10 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import {
+  assistantClaimMatches,
+  resolveBodyNamedCaller,
+} from "../shared/body-named-caller.ts";
+import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
@@ -128,6 +132,21 @@ Deno.serve(withCors(async (req: Request) => {
       global: { headers: { "X-Client-Info": "moneko-list-expenses" } },
     });
 
+    // A body userId is never trusted on its own: a signed-in caller reads only
+    // their own data, the internal service names its user, and an assistant
+    // request reads only its conversation's guest.
+    const caller = await resolveBodyNamedCaller(req, supabase, {
+      isAssistantRequest: detection.isGpt,
+      bodyUserId: userId,
+    });
+    if (!caller.ok) {
+      return new Response(JSON.stringify({ error: caller.error }), {
+        status: caller.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    userId = caller.userId;
+
     if (!userId && detection.isGpt) {
       if (!detection.conversationId) {
         return new Response(
@@ -143,6 +162,17 @@ Deno.serve(withCors(async (req: Request) => {
           supabase,
           conversationId: detection.conversationId,
         });
+        if (!assistantClaimMatches(caller.claimedUserId, guestIdentity.userId)) {
+          return new Response(
+            JSON.stringify({
+              error: "Guest account does not match this conversation",
+            }),
+            {
+              status: 403,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
         userId = guestIdentity.userId;
         console.log("[list-expenses] Resolved GPT guest identity", {
           conversationId: detection.conversationId,
@@ -223,19 +253,23 @@ Deno.serve(withCors(async (req: Request) => {
         .map((h: any) => h?.id),
     );
 
+    // A space is read only when the caller owns it or is a member of it.
+    if (
+      safeHouseholdId &&
+      portfolioSpaceIds.indexOf(safeHouseholdId) === -1 &&
+      nonPortfolioSpaceIds.indexOf(safeHouseholdId) === -1
+    ) {
+      return new Response(
+        JSON.stringify({ error: "householdId not found" }),
+        {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     if (safeHouseholdId && typeof body.isPortfolio === "boolean") {
       const isInPortfolio = portfolioSpaceIds.indexOf(safeHouseholdId) !== -1;
-      const isInNonPortfolio =
-        nonPortfolioSpaceIds.indexOf(safeHouseholdId) !== -1;
-      if (!isInPortfolio && !isInNonPortfolio) {
-        return new Response(
-          JSON.stringify({ error: "householdId not found" }),
-          {
-            status: 404,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
       if (body.isPortfolio === true && !isInPortfolio) {
         return new Response(
           JSON.stringify({ error: "householdId is not a portfolio space" }),

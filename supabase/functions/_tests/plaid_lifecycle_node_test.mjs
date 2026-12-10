@@ -17,7 +17,7 @@ async function handler(endpoint, client, overrides = {}) {
   let serve;
   const exportsByFile = {
     "automated-email-localization.ts": emailLocalization,
-    "cors.ts": { corsHeaders: {}, getCorsHeaders: () => ({}) },
+    "cors.ts": { corsHeaders: {}, getCorsHeaders: () => ({}), withCors: (handler) => handler },
     "auth.ts": { authenticateUser: async () => ({ success: true, userId: user }) },
     "edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
     "plaid-access.ts": {

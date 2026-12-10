@@ -31,6 +31,12 @@ import {
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
+  isUserCategorySource,
+  scheduleManualCategoryChoiceRecording,
+} from "../shared/manual-category-choice.ts";
+import { isCategoryResolverEnabledFor } from "../shared/category-resolver.ts";
+import { resolveModelChosenCategory } from "../shared/category-resolution.ts";
+import {
   assertAccountInScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
@@ -93,6 +99,7 @@ interface RequestBody {
   category: string; // Category name (required, e.g., 'income:salary')
   categoryIconKey?: string | null;
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
+  categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code (required)
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
@@ -259,6 +266,7 @@ Deno.serve(
       const userId = authResult.isInternalService
         ? sanitizeUuid(body.userId)
         : authResult.userId;
+      const isAuthenticatedUserRequest = !authResult.isInternalService;
 
       if (!userId) {
         return errorResponse("Valid userId is required", 400);
@@ -408,7 +416,21 @@ Deno.serve(
         );
       }
 
-      if (body.categoryAlreadyResolved !== true) {
+      // A bot sends a category its model chose. With the category resolver
+      // on it is resolved once the space is verified below. A signed-in
+      // user's own request never takes this path.
+      const resolveModelCategory =
+        !isAuthenticatedUserRequest &&
+        !isUserCategorySource(body.categorySource) &&
+        (await isCategoryResolverEnabledFor({ supabase, userId }));
+
+      // A category the user picked themselves is stored as chosen: no
+      // remembered description or category rule replaces it.
+      if (
+        !resolveModelCategory &&
+        body.categoryAlreadyResolved !== true &&
+        !isUserCategorySource(body.categorySource)
+      ) {
         try {
           const [remaps, confirmedPreferences] = await Promise.all([
             fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
@@ -531,6 +553,29 @@ Deno.serve(
           warningMessage =
             "Income saved but not shared (not a household member)";
         }
+      }
+
+      if (resolveModelCategory) {
+        const resolution = await resolveModelChosenCategory({
+          supabase,
+          userId,
+          // Membership of this space was verified above; null is personal.
+          householdId: resolvedHouseholdId,
+          transactionType: "income",
+          category: sanitizedCategory,
+          categoryAlreadyResolved: body.categoryAlreadyResolved === true,
+          transaction: {
+            merchant: normalizedMerchant,
+            merchantId: sanitizeUuid(body.merchantId),
+            // The text this path already uses to match a remembered description.
+            description: body.merchant ?? body.description ?? null,
+          },
+        });
+        effectiveCategory = resolution.category;
+        // A code only; never the transaction or its category.
+        console.log("[save-income] Category resolver:", {
+          origin: resolution.origin,
+        });
       }
 
       // Convert amount to cents
@@ -769,12 +814,15 @@ Deno.serve(
 
       // Learn/ensure custom category + preference mapping for future AI categorization
       try {
-        await ensureUserCategory({
-          supabase,
-          userId,
-          categoryName: responseIncome.category ?? body.category,
-          transactionType: "income",
-        });
+        // A resolved model label is already in the user's list; a model's
+        // label is never what creates a category.
+        if (!resolveModelCategory)
+          await ensureUserCategory({
+            supabase,
+            userId,
+            categoryName: responseIncome.category ?? body.category,
+            transactionType: "income",
+          });
         await learnUserCategoryPreference({
           supabase,
           userId,
@@ -789,6 +837,25 @@ Deno.serve(
           e,
         );
       }
+
+      // Record-only evidence of a category the user picked themselves. It
+      // runs off the response path and can never fail or delay the save.
+      const categoryChoiceRecording = scheduleManualCategoryChoiceRecording({
+        supabase,
+        categorySource: body.categorySource,
+        isAuthenticatedUser: isAuthenticatedUserRequest,
+        isAssistantRequest: false,
+        userId,
+        transactionType: "income",
+        savedTransaction: responseIncome as Record<string, unknown> | null,
+      });
+      // Without a background runtime the write would be cut off, so wait.
+      if (
+        categoryChoiceRecording &&
+        !(globalThis as { EdgeRuntime?: { waitUntil?: unknown } }).EdgeRuntime
+          ?.waitUntil
+      )
+        await categoryChoiceRecording;
 
       // If household income, create notification for household members (portfolio skips sharing/notifications)
       if (resolvedHouseholdId && !isPortfolio) {

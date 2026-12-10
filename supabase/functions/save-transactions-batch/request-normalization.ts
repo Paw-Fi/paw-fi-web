@@ -1,6 +1,7 @@
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import {
   type CategoryContext,
+  type CategoryResolverSession,
   resolveCategory,
 } from "../shared/category-resolution.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
@@ -96,6 +97,97 @@ export function resolveBatchCategoryForStorage(input: {
   return {
     category: resolvedCategory,
     usedFallback: normalizedCategory.usedFallback,
+  };
+}
+
+/**
+ * The same decision with the category resolver switched on. Only the tiers
+ * that need no model apply: a learned preference in the verified space, a
+ * remembered description, then one rule for the supplied category, which is
+ * where this path applies a rule today. No alias or substring matching is
+ * used.
+ *
+ * What may be stored is one rule for every caller:
+ *  - a category in the user's current list for the type is stored;
+ *  - a category outside the list is stored only when it is the user's own:
+ *    `userChoseCategory` (the user picked it for this row; stored as chosen,
+ *    before any tier) or `keepUnlistedCategory` (a column of the user's own
+ *    imported file; kept when no tier decides otherwise). Such a name is kept
+ *    exactly as sanitised, in any language or script;
+ *  - any other category outside the list was chosen by a model and is stored
+ *    as `other`, which every type allows. It is never kept as a new name.
+ */
+export async function resolveBatchCategoryWithResolver(input: {
+  rawCategory: unknown;
+  description?: unknown;
+  merchant?: unknown;
+  merchantId?: string | null;
+  transactionType: BatchTransactionType;
+  ctx: CategoryContext;
+  categoryAlreadyResolved?: boolean;
+  /** The user picked this row's category themselves. Never set for a model. */
+  userChoseCategory?: boolean;
+  /** The rows are the user's own imported file. Never set for a model. */
+  keepUnlistedCategory?: boolean;
+  session: CategoryResolverSession;
+  /** The space this batch was verified for; null is personal. */
+  householdId: string | null;
+}): Promise<{
+  category: string;
+  usedFallback: boolean;
+  origin: string;
+}> {
+  const normalizedCategory = normalizeBatchCategory(input.rawCategory);
+  const supplied = normalizedCategory.usedFallback
+    ? null
+    : normalizedCategory.category;
+  if (supplied !== null && input.userChoseCategory === true) {
+    return { category: supplied, usedFallback: false, origin: "explicit" };
+  }
+  const allowed =
+    input.transactionType === "income"
+      ? input.ctx.allowedIncomeSet
+      : input.ctx.allowedExpenseSet;
+  const mayStoreSupplied =
+    supplied !== null &&
+    (allowed.has(supplied) || input.keepUnlistedCategory === true);
+  // An already resolved category skips the tiers, as before, while it may be
+  // stored; one that is no longer in the list is resolved like any other.
+  if (input.categoryAlreadyResolved && mayStoreSupplied) {
+    return { ...normalizedCategory, origin: "already_resolved" };
+  }
+  const resolution = await input.session.resolve({
+    ctx: input.ctx,
+    householdId: input.householdId,
+    transactionType: input.transactionType,
+    transaction: {
+      merchant: normalizeOptionalText(input.merchant),
+      merchantId: input.merchantId ?? null,
+      // The text this path already uses to match a remembered description.
+      description: resolvePreferenceSourceText(input),
+    },
+    hint: { category: normalizedCategory.category, verified: true },
+  });
+
+  if (
+    mayStoreSupplied &&
+    !isGenericBatchCategory(normalizedCategory.category) &&
+    isGenericBatchCategory(resolution.category)
+  ) {
+    return {
+      category: normalizedCategory.category,
+      usedFallback: false,
+      origin: "supplied",
+    };
+  }
+
+  return {
+    category: resolution.category,
+    usedFallback: normalizedCategory.usedFallback,
+    origin:
+      supplied !== null && !mayStoreSupplied && resolution.origin === "fallback"
+        ? "unlisted"
+        : resolution.origin,
   };
 }
 

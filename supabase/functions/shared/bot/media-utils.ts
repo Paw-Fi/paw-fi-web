@@ -1,8 +1,11 @@
 /// <reference lib="deno.ns" />
 
 import { runEnrichedTransactionAnalysis } from "../analyzed-merchant-enrichment.ts";
+import { openCategoryResolverSession } from "../category-resolution.ts";
 import { reportEdgeFunctionError } from "../edge-error-alert.ts";
+import { fetchConfirmedCategoryPreferences } from "../user-categories.ts";
 import { botMessage } from "./bot-messages.ts";
+import { ensureHouseholdMember } from "./household-utils.ts";
 
 export function buildGeminiHighDemandMessage(language?: string | null): string {
   return botMessage("highDemand", language);
@@ -147,6 +150,36 @@ export function extractChartMediaUrlFromToolResult(
   return null;
 }
 
+/**
+ * What a bot's analysis needs to use the category resolver exactly as the
+ * app's analysis does, or null when the resolver is off for this user (then
+ * nothing is read and the analysis runs as before).
+ *
+ * `spaceId` is the space the bot saves to by default: the user's preferred
+ * space, or null for personal. A space is used only once this call has proved
+ * the user is a member; otherwise, and when no space was given at all, the
+ * space is unknown and neither learned preferences nor evidence are read.
+ */
+async function openBotAnalysisCategoryResolver(params: {
+  supabase: any;
+  userId: string;
+  spaceId: string | null | undefined;
+}) {
+  const { supabase, userId, spaceId } = params;
+  const session = await openCategoryResolverSession({ supabase, userId });
+  if (!session) return null;
+  const [isMember, confirmedCategoryPreferences] = await Promise.all([
+    typeof spaceId === "string" && spaceId
+      ? ensureHouseholdMember(supabase, spaceId, userId)
+      : false,
+    // The remembered descriptions the app's analysis is given.
+    fetchConfirmedCategoryPreferences({ supabase, userId }),
+  ]);
+  const householdId: string | null | undefined =
+    spaceId === null ? null : isMember ? spaceId : undefined;
+  return { session, householdId, confirmedCategoryPreferences };
+}
+
 export async function runAnalyzeExpenseWithTimeout(
   payload: any,
   apiKey: string | undefined,
@@ -156,24 +189,56 @@ export async function runAnalyzeExpenseWithTimeout(
     logPrefix?: string;
     preferredTimezone?: string;
     merchantEnrichment?: { supabase: any };
+    /**
+     * The space the bot saves to by default (null is personal), for the
+     * category resolver only. Omitted means unknown.
+     */
+    categorySpaceId?: string | null;
+    /** Replaced in tests only. */
+    analyze?: typeof runEnrichedTransactionAnalysis;
   } = {},
 ): Promise<any> {
   const logPrefix = options.logPrefix ?? "ai-bot";
   try {
+    const enrichment = options.merchantEnrichment;
     const analysisPromise =
-      options.merchantEnrichment?.supabase &&
-      typeof payload?.userId === "string"
-        ? runEnrichedTransactionAnalysis({
-            body: payload,
-            apiKey: apiKey || "",
-            merchantDeadlineAt: Date.now() + Math.max(0, timeoutMs - 1000),
-            merchantContext: {
-              supabase: options.merchantEnrichment.supabase,
+      enrichment?.supabase && typeof payload?.userId === "string"
+        ? (async () => {
+            const resolver = await openBotAnalysisCategoryResolver({
+              supabase: enrichment.supabase,
               userId: payload.userId,
-              logoDevSecretKey: Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "",
-              preferredTimezone: options.preferredTimezone,
-            },
-          })
+              spaceId: options.categorySpaceId,
+            });
+            return await (options.analyze ?? runEnrichedTransactionAnalysis)({
+              body: resolver
+                ? {
+                    ...payload,
+                    confirmedCategoryPreferences:
+                      resolver.confirmedCategoryPreferences,
+                  }
+                : payload,
+              apiKey: apiKey || "",
+              merchantDeadlineAt: Date.now() + Math.max(0, timeoutMs - 1000),
+              merchantContext: {
+                supabase: enrichment.supabase,
+                userId: payload.userId,
+                logoDevSecretKey: Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "",
+                preferredTimezone: options.preferredTimezone,
+              },
+              // The same model calls as before; only the resolver's lookups
+              // are added, and only when it is on for this user.
+              ...(resolver
+                ? {
+                    execution: {
+                      categoryResolver: {
+                        session: resolver.session,
+                        householdId: resolver.householdId,
+                      },
+                    },
+                  }
+                : {}),
+            });
+          })()
         : Promise.resolve({
             success: false,
             error: "Merchant enrichment context is required.",

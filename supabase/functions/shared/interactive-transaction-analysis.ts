@@ -13,6 +13,7 @@ import {
 } from "./merchant-source-contract.ts";
 import {
   type CategoryContext,
+  type CategoryResolverSession,
   resolveCategory,
 } from "./category-resolution.ts";
 import {
@@ -167,6 +168,8 @@ interface InteractiveAnalysisParams {
   request: InteractiveRequest;
   context: InteractiveContext;
   categoryContext?: CategoryContext;
+  /** Present only when the category resolver is switched on for the user. */
+  categoryResolver?: CategoryResolverSession | null;
   complete?: InteractiveCompletion;
   includeMerchantVerification?: boolean;
 }
@@ -293,18 +296,26 @@ async function analyzeInteractiveProposal(
   }
   // Apply only server-loaded user choices, once, before independent verification.
   // Automatic history is deliberately not an authority in this source-verified path.
-  const items = validated.items.map((item) => {
-    if (!params.categoryContext || item.explicitFields.includes("category"))
-      return item;
-    const category = resolveCategory({
-      initialGuess: item.category,
-      description:
-        typeof item.description === "string" ? item.description : null,
-      transactionType: item.type,
-      ctx: { ...params.categoryContext, preferences: [] },
-    });
-    return { ...item, category };
-  });
+  const { categoryContext, categoryResolver } = params;
+  const items =
+    categoryContext && categoryResolver
+      ? await resolveInteractiveCategories(
+          validated.items,
+          categoryContext,
+          categoryResolver,
+        )
+      : validated.items.map((item) => {
+          if (!categoryContext || item.explicitFields.includes("category"))
+            return item;
+          const category = resolveCategory({
+            initialGuess: item.category,
+            description:
+              typeof item.description === "string" ? item.description : null,
+            transactionType: item.type,
+            ctx: { ...categoryContext, preferences: [] },
+          });
+          return { ...item, category };
+        });
   const categoryOverrides = items.flatMap((item, itemIndex) =>
     item.category !== validated.items[itemIndex].category
       ? [{ itemIndex, category: item.category }]
@@ -352,6 +363,50 @@ async function analyzeInteractiveProposal(
         }
       : {}),
   };
+}
+
+/**
+ * Resolver-on precedence for extracted items. A category the user stated is
+ * left alone, as before. Otherwise a learned preference in the item's own
+ * server-resolved Space, then a remembered description, decides; failing
+ * those, one rule applies to the label extraction produced, as before. This
+ * step makes no model call, so no past choices are read for it.
+ */
+async function resolveInteractiveCategories(
+  items: InteractiveItem[],
+  ctx: CategoryContext,
+  session: CategoryResolverSession,
+): Promise<InteractiveItem[]> {
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const origins: Record<string, number> = {};
+  const resolved = await Promise.all(
+    items.map(async (item) => {
+      if (item.explicitFields.includes("category")) return item;
+      const { category, origin } = await session.resolve({
+        ctx,
+        // Validation resolved this against the caller's authorized Spaces.
+        householdId: item.destination.householdId,
+        transactionType: item.type,
+        transaction: {
+          merchant: text(item.merchant),
+          description: text(item.description),
+          amount: item.amount,
+          currency: item.currency,
+          date: item.date,
+        },
+        hint: { category: item.category, verified: true },
+      });
+      origins[origin] = (origins[origin] ?? 0) + 1;
+      return { ...item, category };
+    }),
+  );
+  // Counts and codes only; never transaction content.
+  console.log("[analyze-expense][interactive] category resolver", {
+    itemCount: items.length,
+    origins,
+    lookups: session.lookups,
+  });
+  return resolved;
 }
 
 export const INTERACTIVE_ANALYSIS_INSTRUCTIONS = `You extract transactions for an interactive finance entry workflow, not a chat assistant.

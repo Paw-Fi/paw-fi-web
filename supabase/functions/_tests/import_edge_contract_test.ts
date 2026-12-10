@@ -187,7 +187,13 @@ Deno.test(
         import.meta.url,
       ),
     );
-    assertStringIncludes(source, ".map(renderTransactionLine)");
+    // Each line is rendered in the recipient's language since the email
+    // catalogs were added; the cap and the ellipsis are unchanged.
+    assertEquals(
+      /\.slice\(0, 30\)\.map\(\(item\) =>\s*renderTransactionLine\(item, language\)\s*\)/
+        .test(source),
+      true,
+    );
     assertStringIncludes(source, ".slice(0, 30)");
     assertStringIncludes(source, "transactions.length <= 30");
     assertStringIncludes(source, "<li>...</li>");
@@ -382,9 +388,11 @@ Deno.test(
     assertStringIncludes(removeSource, "cleanupRemovedPlaidConnection");
     assertStringIncludes(removeSource, "markPlaidConnectionRemovalPending");
     assertStringIncludes(removeSource, 'item_status: "pending_removal"');
-    assertStringIncludes(
-      cleanupSource,
-      "import { cleanupRemovedPlaidConnection }",
+    // Imported together with other names from the same module.
+    assertEquals(
+      /import \{[^}]*\bcleanupRemovedPlaidConnection\b[^}]*\} from "\.\.\/shared\/plaid-remove\.ts"/
+        .test(cleanupSource),
+      true,
     );
     assertStringIncludes(cleanupSource, "cleanupRemovedPlaidConnection({");
     assertStringIncludes(cleanupSource, 'status: "completed"');
@@ -399,7 +407,13 @@ Deno.test(
     );
 
     assertStringIncludes(source, "isPlaidSyncTerminalHandoffError");
-    assertStringIncludes(source, 'errorCode === "ITEM_LOGIN_REQUIRED"');
+    // The relink codes, ITEM_LOGIN_REQUIRED among them, now live in one
+    // shared list that the processor consults.
+    assertStringIncludes(source, "requiresPlaidRelinkForError(errorCode)");
     assertStringIncludes(source, 'errorCode === "INVALID_CURSOR"');
+    const { requiresPlaidRelinkForError } = await import(
+      "../shared/plaid-update-mode.ts"
+    );
+    assertEquals(requiresPlaidRelinkForError("ITEM_LOGIN_REQUIRED"), true);
   },
 );

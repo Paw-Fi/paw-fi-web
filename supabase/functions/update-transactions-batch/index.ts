@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { sanitizeCategoryName } from "../shared/category-colors.ts";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -135,6 +136,15 @@ Deno.serve(
     }
     delete updates.householdId;
     delete updates.accountId;
+    if (updates.category !== undefined) {
+      // Stored like every other path stores a category.
+      const category =
+        typeof updates.category === "string"
+          ? sanitizeCategoryName(updates.category)
+          : null;
+      if (!category) return json({ error: "Invalid category" }, 400);
+      updates.category = category;
+    }
     const descriptors =
       body?.descriptorsById && typeof body.descriptorsById === "object"
         ? body.descriptorsById

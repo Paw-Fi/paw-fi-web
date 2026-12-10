@@ -6,6 +6,7 @@ import {
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import { sanitizeCategoryName } from "../shared/category-colors.ts";
 
 interface RequestBody {
   userId?: string;
@@ -89,6 +90,10 @@ Deno.serve(withCors(async (req) => {
     const amountCents = Math.round((body.amount ?? 0) * 100);
     const idempotencyKey = body.idempotencyKey?.trim() ||
       body.clientMutationId?.trim() || null;
+    // Stored like every other path stores a category. No category means the
+    // occurrence keeps the series category; it is never classified here.
+    const hasCategory = Boolean(body.category?.trim());
+    const category = hasCategory ? sanitizeCategoryName(body.category) : null;
     if (
       !recurringId ||
       !scheduledDate ||
@@ -97,7 +102,8 @@ Deno.serve(withCors(async (req) => {
       (body.payerUserId != null && !payerUserId) ||
       !Number.isSafeInteger(amountCents) ||
       amountCents <= 0 ||
-      !idempotencyKey
+      !idempotencyKey ||
+      (hasCategory && !category)
     ) {
       return response(
         {
@@ -141,7 +147,7 @@ Deno.serve(withCors(async (req) => {
         p_payer_user_id: payerUserId,
         p_update_future_amount: body.updateFutureAmount === true,
         p_idempotency_key: idempotencyKey,
-        p_category: body.category?.trim() || null,
+        p_category: category,
         p_currency: body.currency?.trim().toUpperCase() || null,
       },
     );

@@ -15,6 +15,7 @@ import {
 } from "../shared/vertex-ai-chat.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import type {
+  AnalyzeExpenseExecutionOptions,
   AnalyzeRequestBody,
   ProgressCallback,
   ProgressEvent,
@@ -34,6 +35,10 @@ import {
   UserCategoryRemapRow,
 } from "../shared/user-categories.ts";
 import { loadLatestUserPreferredCurrency } from "../shared/user-preferred-currency.ts";
+import {
+  type CategoryResolverSession,
+  openCategoryResolverSession,
+} from "../shared/category-resolution.ts";
 import {
   type InteractiveRequest,
   parseInteractiveRequest,
@@ -100,6 +105,7 @@ async function interactiveAnalysisResponse(
   defaultCurrency: string | undefined,
   stream: boolean,
   execution: AnalysisExecutionOptions & { deadlineAt: number },
+  categoryResolver: CategoryResolverSession | null,
 ): Promise<Response> {
   const streamAbort = new AbortController();
   const parentSignal = execution.signal
@@ -174,6 +180,7 @@ async function interactiveAnalysisResponse(
       ),
       request,
       context,
+      categoryResolver,
       categoryContext: {
         allowedExpenseSet: new Set(body.allowedExpenseCategories),
         allowedIncomeSet: new Set(body.allowedIncomeCategories),
@@ -540,7 +547,7 @@ function createSSEStream(
   body: AnalyzeRequestBody,
   geminiApiKey: string,
   merchantContext: MerchantAnalysisContext,
-  execution: AnalysisExecutionOptions & { deadlineAt: number },
+  execution: AnalyzeExpenseExecutionOptions & { deadlineAt: number },
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const streamAbort = new AbortController();
@@ -564,7 +571,11 @@ function createSSEStream(
         const result = await awaitWithHardTimeout(
           (signal) =>
             runEnrichedTransactionAnalysis({
-              execution: { deadlineAt: execution.deadlineAt, signal },
+              execution: {
+                deadlineAt: execution.deadlineAt,
+                signal,
+                categoryResolver: execution.categoryResolver,
+              },
               body,
               apiKey: geminiApiKey,
               merchantContext,
@@ -799,6 +810,12 @@ Deno.serve(withCors(async (req: Request) => {
                   supabase: supabaseAuthed,
                   userId: callerId,
                 }),
+                // Null, without reading anything, unless the category
+                // resolver is switched on for this user.
+                openCategoryResolverSession({
+                  supabase: preferredCurrencyReader,
+                  userId: callerId,
+                }),
               ]),
             ] as const,
           ),
@@ -845,8 +862,13 @@ Deno.serve(withCors(async (req: Request) => {
         "CATEGORY_CONTEXT_UNAVAILABLE",
       );
     }
-    const [merged, preferences, remaps, confirmedPreferences] =
-      categoryRead.value;
+    const [
+      merged,
+      preferences,
+      remaps,
+      confirmedPreferences,
+      categoryResolver,
+    ] = categoryRead.value;
     body.allowedExpenseCategories = merged.expenseCategories;
     body.allowedIncomeCategories = merged.incomeCategories;
     body.categoryPreferences = preferences;
@@ -868,8 +890,17 @@ Deno.serve(withCors(async (req: Request) => {
         interactiveDefaultCurrency,
         isStreamMode,
         { deadlineAt: requestStartedAt + 140000, signal: req.signal },
+        categoryResolver,
       );
     }
+
+    // Learned preferences and past choices belong to one space. The requested
+    // household is used for them only once this request has proved the caller
+    // is a member; until then the space is unknown (undefined).
+    let verifiedHouseholdId: string | null | undefined = body.householdId
+      ? undefined
+      : null;
+    let membershipChecked = false;
 
     // In household mode, provide the household member list to the model so it can
     // reliably resolve payer/splits by userId (without exposing IDs to end users).
@@ -885,8 +916,12 @@ Deno.serve(withCors(async (req: Request) => {
         .eq("household_id", body.householdId)
         .eq("user_id", callerId)
         .maybeSingle();
+      membershipChecked = true;
 
       if (!membershipError && membership?.id) {
+        if (typeof body.householdId === "string") {
+          verifiedHouseholdId = body.householdId;
+        }
         const canAdminRead = !!SUPABASE_SERVICE_ROLE_KEY;
         const reader = canAdminRead
           ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY!, {
@@ -916,6 +951,33 @@ Deno.serve(withCors(async (req: Request) => {
       }
     }
 
+    if (
+      categoryResolver &&
+      !membershipChecked &&
+      typeof body.householdId === "string" &&
+      body.householdId
+    ) {
+      // The check above is skipped for portfolio spaces and client-supplied
+      // member lists; the resolver still needs the space verified.
+      const { data: membership, error: membershipError } = await supabaseAuthed
+        .from("household_members")
+        .select("id")
+        .eq("household_id", body.householdId)
+        .eq("user_id", callerId)
+        .maybeSingle();
+      if (!membershipError && membership?.id) {
+        verifiedHouseholdId = body.householdId;
+      }
+    }
+    const categoryResolverExecution = categoryResolver
+      ? {
+        categoryResolver: {
+          session: categoryResolver,
+          householdId: verifiedHouseholdId,
+        },
+      }
+      : {};
+
     if (isStreamMode) {
       console.log("[analyze-expense] Starting SSE streaming mode");
 
@@ -928,7 +990,11 @@ Deno.serve(withCors(async (req: Request) => {
           logoDevSecretKey,
           preferredTimezone: body.preferredTimezone,
         },
-        { deadlineAt: analysisDeadlineAt, signal: req.signal },
+        {
+          deadlineAt: analysisDeadlineAt,
+          signal: req.signal,
+          ...categoryResolverExecution,
+        },
       );
       return new Response(stream, {
         status: 200,
@@ -948,7 +1014,11 @@ Deno.serve(withCors(async (req: Request) => {
           runEnrichedTransactionAnalysis({
             body,
             apiKey: GEMINI_API_KEY!,
-            execution: { deadlineAt: analysisDeadlineAt, signal },
+            execution: {
+              deadlineAt: analysisDeadlineAt,
+              signal,
+              ...categoryResolverExecution,
+            },
             merchantDeadlineAt: analysisDeadlineAt - 1000,
             merchantContext: {
               supabase: preferredCurrencyReader,
