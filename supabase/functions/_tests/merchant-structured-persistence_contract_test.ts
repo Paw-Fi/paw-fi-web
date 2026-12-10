@@ -1,6 +1,9 @@
 /// <reference lib="deno.ns" />
 
-import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  assertEquals,
+  assertStringIncludes,
+} from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 const read = (path: string) =>
   Deno.readTextFile(new URL(path, import.meta.url));
@@ -65,9 +68,11 @@ Deno.test(
       bankProjection,
       "merchant_structured_name: record.merchant_structured_name ?? null",
     );
-    assertStringIncludes(
-      wallet,
-      'const structuredMerchantForStorage = typeof tx.merchantName === "string"',
+    // The same statement, however the formatter wraps it.
+    assertEquals(
+      /const structuredMerchantForStorage =\s*typeof tx\.merchantName === "string"/
+        .test(wallet),
+      true,
     );
     assertStringIncludes(bank, "record.merchant_structured_name ?? null");
     assertStringIncludes(

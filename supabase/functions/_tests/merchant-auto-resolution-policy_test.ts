@@ -91,10 +91,21 @@ Deno.test(
       );
       assertStringIncludes(source, "merchantAutoResolutionBlocked?: boolean;");
       assertStringIncludes(source, "merchantAutoResolutionValidationError(");
-      assertStringIncludes(source, "...merchantAutoResolutionPatch(");
+      // A writer either spreads the patch directly or computes it once (to
+      // merge its user_overrides) and spreads that. Either way it must come
+      // after the canonical defaults.
+      const spread = source.includes("...merchantAutoResolutionPatch(")
+        ? "...merchantAutoResolutionPatch("
+        : "...merchantPatch,";
+      if (spread === "...merchantPatch,") {
+        assertStringIncludes(
+          source,
+          "const merchantPatch = merchantAutoResolutionPatch(",
+        );
+      }
+      assertStringIncludes(source, spread);
       assertEquals(
-        source.indexOf("...merchantAutoResolutionPatch(") >
-          source.indexOf("merchant_id: sanitizeUuid("),
+        source.indexOf(spread) > source.indexOf("merchant_id: sanitizeUuid("),
         true,
       );
     }

@@ -48,7 +48,7 @@ async function loadHandler(endpoint, existing = null) {
   const module = new SourceTextModule(stripTypeScriptTypes(source), { context });
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase") ? { createClient: () => client }
-      : specifier.endsWith("cors.ts") ? { corsHeaders: {} }
+      : specifier.endsWith("cors.ts") ? { corsHeaders: {}, withCors: (handler) => handler }
       : specifier.endsWith("auth.ts") ? {
         authenticateUserOrInternalSecret: async () => ({ success: true, userId: "user" }),
       }

@@ -24,7 +24,7 @@ async function load({ auth = { success: true, userId: actor }, error = null, thr
   const module = new SourceTextModule(stripTypeScriptTypes(source), { context });
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase") ? { createClient: () => client }
-      : specifier.endsWith("cors.ts") ? { corsHeaders: {} }
+      : specifier.endsWith("cors.ts") ? { corsHeaders: {}, withCors: (handler) => handler }
       : { authenticateUser: async () => auth };
     return new SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
