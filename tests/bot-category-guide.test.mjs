@@ -6,7 +6,6 @@ import {
 } from "../supabase/functions/shared/formatting-helpers.ts";
 import { loadBotCategoryContext } from "../supabase/functions/shared/bot/conversation-context.ts";
 import {
-  CATEGORY_COLOR_MAP,
   getExpenseCategories,
   getIncomeCategories,
   resolveCategoryColor,
@@ -112,8 +111,9 @@ test("built-in categories are listed as they are, each exactly once with its col
   assert.equal(guide, [...BUILT_INS].sort().map(entry).join("; "));
 });
 
-test("the default guide is the built-in catalogue, unchanged", () => {
-  const builtIn = Object.keys(CATEGORY_COLOR_MAP).sort();
+test("the default guide offers the 39 defaults and no retired category", () => {
+  const builtIn = [...BUILT_INS].sort();
+  assert.equal(builtIn.length, 39);
   assert.equal(CATEGORY_GUIDE, builtIn.map(entry).join("; "));
   assert.equal(buildCategoryGuide(), CATEGORY_GUIDE);
   assert.equal(buildCategoryGuide(null), CATEGORY_GUIDE);
@@ -190,5 +190,6 @@ test("the bot's guide lists exactly the categories the user may save under", asy
     assert.ok(listed.includes(custom), custom);
   // The user hid the built-in; their own category must not bring it back.
   assert.equal(listed.includes("insurance"), false);
-  assert.ok(listed.includes("restaurants"));
+  assert.ok(listed.includes("dining out"));
+  assert.equal(listed.includes("restaurants"), false);
 });

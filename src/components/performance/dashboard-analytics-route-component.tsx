@@ -3,12 +3,14 @@ import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/auth-context'
+import { categoryOptionLabel, transactionCategoryOptions } from '@/lib/transaction-category-options'
 import { addDays, eachDayOfInterval, format, parseISO, subDays, differenceInCalendarDays } from 'date-fns'
 
 // shadcn/ui
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -39,7 +41,7 @@ import { HelpCircle, Plus, Settings, Search, Filter, Edit2, Trash2, Tag, ArrowRi
 import { Link } from '@tanstack/react-router'
 
 interface ContactRow { id: string; user_id: string | null; phone_e164: string; verified: boolean; preferred_currency: string | null }
-interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; created_at: string; raw_text?: string | null }
+interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; type: 'expense' | 'income' | null; created_at: string; raw_text?: string | null }
 
 // ---- Helpers ----
 function exportCsvExpenses(rows: ExpenseRow[]) {
@@ -84,7 +86,7 @@ function canAffordScenario(amountMajor: number, targetDateIso: string, projectio
   const running = projection[idx].projected_running
   return running - amountCents >= 0
 }
-interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; created_at: string }
+interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; type: 'expense' | 'income' | null; created_at: string }
 interface DailyBudgetRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null }
 interface GoalRow {
   id: string
@@ -212,7 +214,7 @@ export function DashboardAnalyticsRouteComponent() {
     queryFn: async (): Promise<ExpenseRow[]> => {
       const { data, error } = await supabase
         .from('expenses')
-        .select('id,contact_id,date,amount_cents,currency,category,created_at,raw_text')
+        .select('id,contact_id,date,amount_cents,currency,category,type,created_at,raw_text')
         .eq('contact_id', contactId)
         .gte('date', from)
         .lte('date', to)
@@ -321,6 +323,17 @@ export function DashboardAnalyticsRouteComponent() {
     for (const e of expensesQ.data || []) set.add((e.category || 'uncategorized').toLowerCase())
     return ['all', ...Array.from(set).sort()]
   }, [expensesQ.data])
+
+  const categoryFilterOptions = transactionCategoryOptions('all', [...allCategories, categoryFilter])
+  const activeTransactionType = editingExpense?.type === 'income' ? 'income' : 'expense'
+  const categoryNamesForType = (type: 'expense' | 'income') =>
+    (expensesQ.data ?? [])
+      .filter(row => (row.type === 'income' ? 'income' : 'expense') === type)
+      .map(row => row.category?.trim().toLowerCase() || '')
+  const editOptions = transactionCategoryOptions(activeTransactionType, [
+    ...categoryNamesForType(activeTransactionType),
+    editCategory,
+  ])
 
   // filter expenses by category
   const filteredExpenses = useMemo(() => {
@@ -708,7 +721,7 @@ export function DashboardAnalyticsRouteComponent() {
                                     className="flex items-center justify-between p-3 rounded-xl bg-card-bg border border-subtle-border hover:border-primary/50 transition-colors cursor-pointer"
                                     onClick={() => {
                                       setEditingExpense(exp)
-                                      setEditCategory(exp.category || 'uncategorized')
+                                      setEditCategory(exp.category?.trim().toLowerCase() || (exp.type === 'income' ? 'income' : 'uncategorized'))
                                       setEditExpenseOpen(true)
                                     }}
                                   >
@@ -773,8 +786,10 @@ export function DashboardAnalyticsRouteComponent() {
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                   <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {allCategories.map(c => (
-                      <SelectItem key={c} value={c} className="capitalize">{c}</SelectItem>
+                    {['all', ...categoryFilterOptions].map(c => (
+                      <SelectItem key={c} value={c} className="capitalize">
+                        {c === 'all' ? 'All categories' : categoryOptionLabel(c)}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1220,8 +1235,8 @@ export function DashboardAnalyticsRouteComponent() {
                                 <SelectValue placeholder="Select category" />
                               </SelectTrigger>
                               <SelectContent>
-                                {allCategories.filter(c => c !== 'all').map(cat => (
-                                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                                {transactionCategoryOptions('expense', categoryNamesForType('expense')).map(cat => (
+                                  <SelectItem key={cat} value={cat}>{categoryOptionLabel(cat)}</SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
@@ -1374,8 +1389,8 @@ export function DashboardAnalyticsRouteComponent() {
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
                     <SelectContent>
-                      {allCategories.filter(c => c !== 'all').map(cat => (
-                        <SelectItem key={cat} value={cat} className="capitalize">{cat}</SelectItem>
+                      {editOptions.map(cat => (
+                        <SelectItem key={cat} value={cat} className="capitalize">{categoryOptionLabel(cat)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

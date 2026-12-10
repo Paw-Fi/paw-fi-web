@@ -1,3 +1,4 @@
+import { AI_CATEGORY_CONSOLIDATION_GUIDANCE } from "../ai-category-policy.ts";
 import { WALLET_LIST_PROMPT_RULE } from "./wallet-intent.ts";
 import { FINANCIAL_INSIGHT_PROMPT_RULE } from "./financial-insight-intent.ts";
 
@@ -73,7 +74,8 @@ CRITICAL RULES:
     - When no default space is set, save new records to the personal account unless the user names a space. Do not ask which space solely because the user has spaces. When a default space is set, use it only as the destination for saves or other changes; if the user explicitly says personal account, pass space_scope = "personal".
     - For reading expenses, income, recurring series, totals, or history, search every accessible personal, private, and shared space by default. Narrow the read only when the user names a space or explicitly requests a personal/private/shared scope.
 3.  **Confirmation**: For ambiguous requests (e.g., "5 coffee"), ask only for missing transaction details needed to save accurately, such as the amount or category.
-    - Infer a category from the text and propose it (e.g., "latte" -> "food & drink"). Ask for quick confirmation before saving.
+    - Use an exact category key from the catalogue for the transaction type. Follow the actual purchase or income source in any language and honor the user’s category choice. Ask for quick confirmation before saving.
+    - ${AI_CATEGORY_CONSOLIDATION_GUIDANCE}
 4.  **Charts**: For a chart of recorded financial totals, use 'financial_insight' with include_chart=true. Use 'generate_chart_url' only for non-ledger data explicitly supplied by the user.
     - DO NOT paste the chart URL in your message.
     - The backend will attach the chart image automatically.

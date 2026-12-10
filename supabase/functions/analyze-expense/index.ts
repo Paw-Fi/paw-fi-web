@@ -32,6 +32,8 @@ import {
   fetchUserHiddenCategories,
   mergeAllowedCategories,
   UserCategoryPreferenceRow,
+  type UserCategoryRow,
+  type UserHiddenCategoryRow,
   UserCategoryRemapRow,
 } from "../shared/user-categories.ts";
 import { loadLatestUserPreferredCurrency } from "../shared/user-preferred-currency.ts";
@@ -184,6 +186,8 @@ async function interactiveAnalysisResponse(
       categoryContext: {
         allowedExpenseSet: new Set(body.allowedExpenseCategories),
         allowedIncomeSet: new Set(body.allowedIncomeCategories),
+        supportedExpenseSet: new Set(body.supportedExpenseCategories),
+        supportedIncomeSet: new Set(body.supportedIncomeCategories),
         preferences: [],
         confirmedPreferences: body.confirmedCategoryPreferences ?? [],
         remaps: body.categoryRemaps ?? [],
@@ -317,8 +321,8 @@ const PREFERENCE_CACHE_TTL_MS = 60 * 1000;
 const allowedCategoriesCache = new Map<
   string,
   {
-    expenseCategories: string[];
-    incomeCategories: string[];
+    customCategories: UserCategoryRow[];
+    hiddenCategories: UserHiddenCategoryRow[];
     expiresAt: number;
   }
 >();
@@ -465,18 +469,13 @@ async function awaitWithHardTimeout<T>(
   return await runWithTimeout({ operation, timeoutMs, timeoutMessage, signal });
 }
 
-async function getAllowedCategoriesCached(params: {
+async function getCategoryRowsCached(params: {
   supabase: any;
   userId: string;
-}): Promise<{ expenseCategories: string[]; incomeCategories: string[] }> {
+}): Promise<{ customCategories: UserCategoryRow[]; hiddenCategories: UserHiddenCategoryRow[] }> {
   const now = Date.now();
   const cached = allowedCategoriesCache.get(params.userId);
-  if (cached && cached.expiresAt > now) {
-    return {
-      expenseCategories: [...cached.expenseCategories],
-      incomeCategories: [...cached.incomeCategories],
-    };
-  }
+  if (cached && cached.expiresAt > now) return cached;
 
   const [customCategories, hiddenCategories] = await Promise.all([
     fetchUserCustomCategories({
@@ -488,21 +487,13 @@ async function getAllowedCategoriesCached(params: {
       userId: params.userId,
     }),
   ]);
-  const merged = mergeAllowedCategories({
+  const result = {
     customCategories,
     hiddenCategories,
-  });
-
-  allowedCategoriesCache.set(params.userId, {
-    expenseCategories: merged.expenseCategories,
-    incomeCategories: merged.incomeCategories,
     expiresAt: now + CATEGORY_CACHE_TTL_MS,
-  });
-
-  return {
-    expenseCategories: [...merged.expenseCategories],
-    incomeCategories: [...merged.incomeCategories],
   };
+  allowedCategoriesCache.set(params.userId, result);
+  return result;
 }
 
 async function getCategoryPreferencesCached(params: {
@@ -792,7 +783,7 @@ Deno.serve(withCors(async (req: Request) => {
                 .limit(1)
                 .maybeSingle(),
               Promise.all([
-                getAllowedCategoriesCached({
+                getCategoryRowsCached({
                   supabase: supabaseAuthed,
                   userId: callerId,
                 }),
@@ -863,14 +854,17 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
     const [
-      merged,
+      categoryRows,
       preferences,
       remaps,
       confirmedPreferences,
       categoryResolver,
     ] = categoryRead.value;
+    const merged = mergeAllowedCategories({ ...categoryRows, remaps });
     body.allowedExpenseCategories = merged.expenseCategories;
     body.allowedIncomeCategories = merged.incomeCategories;
+    body.supportedExpenseCategories = [...merged.supportedExpenseSet];
+    body.supportedIncomeCategories = [...merged.supportedIncomeSet];
     body.categoryPreferences = preferences;
     body.categoryRemaps = remaps;
     body.confirmedCategoryPreferences = confirmedPreferences;

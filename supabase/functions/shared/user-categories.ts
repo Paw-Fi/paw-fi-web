@@ -1,6 +1,9 @@
 import {
   getExpenseCategories,
   getIncomeCategories,
+  getSupportedExpenseCategories,
+  getSupportedIncomeCategories,
+  isCategoryAllowed,
   normalizeCategoryForStorage,
   normalizePreferenceMatchKey,
   sanitizeCategoryName,
@@ -30,6 +33,7 @@ export interface UserCategoryRemapRow {
   transaction_type: "expense" | "income";
   from_category_name: string;
   to_category_name: string;
+  held?: boolean;
   use_count: number;
   last_used_at: string | null;
 }
@@ -56,17 +60,26 @@ export function normalizeStoredUserCategory(
 export function mergeAllowedCategories(params: {
   customCategories: Array<UserCategoryRow>;
   hiddenCategories?: Array<UserHiddenCategoryRow>;
+  includeLegacyCategories?: boolean;
+  remaps?: Array<UserCategoryRemapRow>;
 }): {
   expenseCategories: string[];
   incomeCategories: string[];
   allowedExpenseSet: Set<string>;
   allowedIncomeSet: Set<string>;
+  supportedExpenseSet: Set<string>;
+  supportedIncomeSet: Set<string>;
 } {
-  const baseExpense = getExpenseCategories();
-  const baseIncome = getIncomeCategories();
-
-  const expenseSet = new Set<string>(baseExpense);
-  const incomeSet = new Set<string>(baseIncome);
+  const supportedExpenseSet = new Set(getSupportedExpenseCategories());
+  const supportedIncomeSet = new Set(getSupportedIncomeCategories());
+  const expenseSet = new Set(
+    params.includeLegacyCategories
+      ? supportedExpenseSet
+      : getExpenseCategories(),
+  );
+  const incomeSet = new Set(
+    params.includeLegacyCategories ? supportedIncomeSet : getIncomeCategories(),
+  );
   const customExpenseOrder: string[] = [];
   const customIncomeOrder: string[] = [];
 
@@ -80,12 +93,14 @@ export function mergeAllowedCategories(params: {
 
     if (row.transaction_type === "expense") {
       expenseSet.add(name);
+      supportedExpenseSet.add(name);
       customExpenseOrder.push(name);
       continue;
     }
 
     if (row.transaction_type === "income") {
       incomeSet.add(name);
+      supportedIncomeSet.add(name);
       customIncomeOrder.push(name);
       continue;
     }
@@ -101,19 +116,39 @@ export function mergeAllowedCategories(params: {
 
     if (row.transaction_type === "expense") {
       expenseSet.delete(name);
+      supportedExpenseSet.delete(name);
       continue;
     }
 
     if (row.transaction_type === "income") {
       incomeSet.delete(name);
+      supportedIncomeSet.delete(name);
       continue;
     }
   }
 
-  // Always keep safe fallbacks.
+  // A retired rule source is still useful for this user, provided its target
+  // is available. The model needs the source to distinguish, for example,
+  // Restaurants from the other purchases that now default to Dining Out.
+  for (const rule of params.remaps ?? []) {
+    if (rule.held === true) continue;
+    const set = rule.transaction_type === "income" ? incomeSet : expenseSet;
+    const supported = rule.transaction_type === "income"
+      ? supportedIncomeSet
+      : supportedExpenseSet;
+    const source = normalizeStoredUserCategory(rule.from_category_name);
+    const target = normalizeStoredUserCategory(rule.to_category_name);
+    if (source !== target && supported.has(source) && supported.has(target)) {
+      set.add(source);
+    }
+  }
+
+  // Older saves and fallback responses may still carry "other" as income.
+  // The model's income catalogue offers "income" (Other Income) instead.
+  supportedIncomeSet.add("other");
+  if (params.includeLegacyCategories) incomeSet.add("other");
   expenseSet.add("other");
   expenseSet.add("uncategorized");
-  incomeSet.add("other");
 
   const orderWithCustomPriority = (
     categorySet: Set<string>,
@@ -143,6 +178,8 @@ export function mergeAllowedCategories(params: {
     incomeCategories,
     allowedExpenseSet: new Set(expenseCategories),
     allowedIncomeSet: new Set(incomeCategories),
+    supportedExpenseSet,
+    supportedIncomeSet,
   };
 }
 
@@ -314,18 +351,18 @@ export async function fetchUserCategoryRemaps(params: {
   supabase: SupabaseClient;
   userId: string;
   limit?: number;
+  signal?: AbortSignal;
 }): Promise<UserCategoryRemapRow[]> {
   const limit = Math.max(0, Math.min(200, Math.trunc(params.limit ?? 80)));
 
-  const { data, error } = await params.supabase
+  const query = params.supabase
     .from("user_category_remaps")
-    .select(
-      "transaction_type, from_category_name, to_category_name, use_count, last_used_at",
-    )
+    .select("*")
     .eq("user_id", params.userId)
     .order("use_count", { ascending: false })
     .order("last_used_at", { ascending: false })
     .limit(limit);
+  const { data, error } = await withOptionalAbortSignal(query, params.signal);
 
   if (error) throw error;
   if (!Array.isArray(data)) {
@@ -343,6 +380,7 @@ export async function fetchUserCategoryRemaps(params: {
             : "",
         to_category_name:
           typeof row?.to_category_name === "string" ? row.to_category_name : "",
+        ...(row?.held === true ? { held: true } : {}),
         use_count: typeof row?.use_count === "number" ? row.use_count : 0,
         last_used_at:
           typeof row?.last_used_at === "string" ? row.last_used_at : null,
@@ -411,12 +449,8 @@ export async function ensureUserCategory(params: {
     normalizeCategoryForStorage(params.categoryName);
   if (!category || category === "other") return;
 
-  // Don't store canonical defaults as custom rows.
-  // We consider a category to be canonical if it exists in either built-in list.
-  const isCanonical =
-    getExpenseCategories().includes(category) ||
-    getIncomeCategories().includes(category);
-  if (isCanonical) return;
+  // Built-in and legacy keys already have a registry entry.
+  if (isCategoryAllowed(category)) return;
 
   const transaction_type: CategoryTransactionType = params.transactionType;
 

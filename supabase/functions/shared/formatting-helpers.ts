@@ -1,8 +1,8 @@
 import {
-  CATEGORY_COLOR_MAP,
   resolveCategoryColor,
   sanitizeCategoryName,
 } from "./category-colors.ts";
+import { DEFAULT_CATEGORY_LABELS } from "./default-categories.ts";
 import { getCurrencySymbol } from "./currency-symbols.ts";
 
 export function debugLog(enabled: boolean, note: string, data?: unknown) {
@@ -462,7 +462,7 @@ export function formatExpensesSummary(
 export function buildCategoryGuide(categories?: string[] | null): string {
   const source = Array.isArray(categories)
     ? categories
-    : Object.keys(CATEGORY_COLOR_MAP);
+    : Object.keys(DEFAULT_CATEGORY_LABELS);
 
   const set = new Set<string>();
   for (const entry of source) {

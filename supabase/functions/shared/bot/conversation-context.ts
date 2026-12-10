@@ -30,6 +30,7 @@ export async function loadBotCategoryContext(params: {
   const { expenseCategories, incomeCategories } = mergeAllowedCategories({
     customCategories,
     hiddenCategories,
+    remaps: categoryRemaps,
   });
 
   return {

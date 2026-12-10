@@ -189,7 +189,7 @@ class SaveTransactionsBatchError extends Error {
 }
 
 function createFallbackCategoryContext(): CategoryContext {
-  const merged = mergeAllowedCategories({ customCategories: [] });
+  const merged = mergeAllowedCategories({ customCategories: [], includeLegacyCategories: true });
   return {
     allowedExpenseSet: merged.allowedExpenseSet,
     allowedIncomeSet: merged.allowedIncomeSet,
@@ -554,6 +554,7 @@ export async function saveTransactionsBatchInternal(
     categoryContext = await loadCategoryContext({
       supabase,
       userId,
+      includeLegacyCategories: true,
     });
     categoryResolver = await openCategoryResolverSession({ supabase, userId });
   } catch (error) {

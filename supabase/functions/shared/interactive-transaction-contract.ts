@@ -255,6 +255,10 @@ export function parseInteractiveQuestion(value: unknown): InteractiveQuestion {
 export function validateInteractiveItems(
   raw: unknown,
   context: InteractiveContext,
+  supportedCategories?: {
+    expense?: ReadonlySet<string>;
+    income?: ReadonlySet<string>;
+  },
 ): {
   items: InteractiveItem[];
   issues: InteractiveIssue[];
@@ -412,8 +416,15 @@ export function validateInteractiveItems(
     const categories = item.type === "income"
       ? context.incomeCategories
       : context.expenseCategories;
+    const supported = item.type === "income"
+      ? supportedCategories?.income
+      : supportedCategories?.expense;
+    const explicitSupportedCategory = typeof item.category === "string" &&
+      explicitFields.includes("category") &&
+      supported?.has(item.category);
     if (
-      typeof item.category !== "string" || !categories.includes(item.category)
+      typeof item.category !== "string" ||
+      (!categories.includes(item.category) && !explicitSupportedCategory)
     ) {
       issue(
         "category",

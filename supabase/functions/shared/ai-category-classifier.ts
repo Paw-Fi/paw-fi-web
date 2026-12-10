@@ -1,4 +1,8 @@
 import {
+  getSupportedExpenseCategories,
+  getSupportedIncomeCategories,
+} from "./category-colors.ts";
+import {
   AI_CATEGORY_PAST_CHOICES_POLICY,
   AI_CATEGORY_POLICY,
   buildCategoryAssignmentTools,
@@ -113,6 +117,19 @@ export async function classifyTransactionCategories(params: {
           : params.expenseCategories,
       ),
   );
+  if (params.userChoices?.some((choices) => choices?.length)) {
+    const knownExpense = new Set(getSupportedExpenseCategories());
+    const knownIncome = new Set(getSupportedIncomeCategories());
+    for (const [index, choices] of params.userChoices.entries()) {
+      if (!params.items[index]) continue;
+      const supported = params.items[index].type === "income"
+        ? knownIncome
+        : knownExpense;
+      for (const choice of choices ?? []) {
+        if (supported.has(choice.category)) allowed[index].add(choice.category);
+      }
+    }
+  }
   const categories: Array<string | null> = params.items.map((_, index) => {
     const initial = params.initialCategories?.[index];
     return typeof initial === "string" && allowed[index].has(initial)

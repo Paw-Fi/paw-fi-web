@@ -1,3 +1,10 @@
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  DEFAULT_INCOME_CATEGORIES,
+  EXPENSE_SPECIAL_CATEGORY_KEYS,
+  INCOME_SPECIAL_CATEGORY_KEYS,
+} from "./default-categories.ts";
+
 // Source of truth matches mobile category_constants.dart
 
 const LIFE_AND_HOME = [
@@ -227,7 +234,7 @@ function buildGroupColorMap(
   );
 }
 
-export const CATEGORY_COLOR_MAP: Record<string, string> = {
+const REGISTERED_CATEGORY_COLORS: Record<string, string> = {
   ...buildGroupColorMap(LIFE_AND_HOME, LIFE_AND_HOME_PALETTE),
   ...buildGroupColorMap(TRAVEL_AND_TRANSPORT, TRAVEL_AND_TRANSPORT_PALETTE),
   ...buildGroupColorMap(HEALTH_AND_WELLNESS, HEALTH_AND_WELLNESS_PALETTE),
@@ -238,6 +245,28 @@ export const CATEGORY_COLOR_MAP: Record<string, string> = {
   ...buildGroupColorMap(MONEY_IN_OUT, MONEY_IN_OUT_PALETTE),
   ...buildGroupColorMap(COMMUNITY_AND_SERVICES, COMMUNITY_AND_SERVICES_PALETTE),
   ...buildGroupColorMap(MISC, MISC_PALETTE),
+};
+
+export const CATEGORY_COLOR_MAP: Record<string, string> = {
+  ...REGISTERED_CATEGORY_COLORS,
+  "dining out": REGISTERED_CATEGORY_COLORS["restaurants"],
+  "shopping": REGISTERED_CATEGORY_COLORS["clothing & shoes"],
+  "utilities": REGISTERED_CATEGORY_COLORS["electricity"],
+  "household": REGISTERED_CATEGORY_COLORS["household supplies"],
+  "home maintenance": REGISTERED_CATEGORY_COLORS["home repairs"],
+  "fuel gas": REGISTERED_CATEGORY_COLORS["fuel / gas"],
+  "car maintenance": REGISTERED_CATEGORY_COLORS["car repairs"],
+  "healthcare": REGISTERED_CATEGORY_COLORS["medical care"],
+  "fitness": REGISTERED_CATEGORY_COLORS["fitness & gym"],
+  "kids": REGISTERED_CATEGORY_COLORS["childcare"],
+  "pets": REGISTERED_CATEGORY_COLORS["pet supplies"],
+  "education": REGISTERED_CATEGORY_COLORS["courses & classes"],
+  "entertainment": REGISTERED_CATEGORY_COLORS["movies & shows"],
+  "subscriptions": REGISTERED_CATEGORY_COLORS["music & streaming"],
+  "gifts and donations": REGISTERED_CATEGORY_COLORS["gifts"],
+  "taxes and fees": REGISTERED_CATEGORY_COLORS["taxes"],
+  "bonus and tips": REGISTERED_CATEGORY_COLORS["bonus"],
+  "investment income": REGISTERED_CATEGORY_COLORS["interest income"],
 };
 
 export const ALLOWED_CATEGORIES = new Set<string>(
@@ -664,12 +693,23 @@ export const INCOME_CATEGORIES = [
 ] as const;
 
 export function getIncomeCategories(): string[] {
-  return [...INCOME_CATEGORIES];
+  return [...Object.keys(DEFAULT_INCOME_CATEGORIES), ...INCOME_SPECIAL_CATEGORY_KEYS];
+}
+
+export function getExpenseCategories(): string[] {
+  return [
+    ...Object.keys(DEFAULT_EXPENSE_CATEGORIES),
+    ...EXPENSE_SPECIAL_CATEGORY_KEYS,
+  ];
+}
+
+export function getSupportedIncomeCategories(): string[] {
+  return [...new Set([...INCOME_CATEGORIES, ...getIncomeCategories()])];
 }
 
 // Transfers can represent an external outgoing expense or incoming income.
-export function getExpenseCategories(): string[] {
-  const incomeCategories: string[] = [...INCOME_CATEGORIES];
+export function getSupportedExpenseCategories(): string[] {
+  const incomeCategories = getSupportedIncomeCategories();
   return Array.from(ALLOWED_CATEGORIES)
     .filter((category: string) =>
       category === "transfers" || incomeCategories.indexOf(category) === -1

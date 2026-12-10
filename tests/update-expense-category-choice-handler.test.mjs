@@ -18,6 +18,7 @@ const REAL_MODULES = [
   "shared/category-choices.ts",
   "shared/user-categories.ts",
   "shared/category-colors.ts",
+  "shared/default-categories.ts",
   "shared/auth.ts",
   "shared/gpt-guests.ts",
   "shared/cors.ts",

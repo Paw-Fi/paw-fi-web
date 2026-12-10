@@ -23,6 +23,7 @@ import {
  */
 
 import { corsHeaders } from "../shared/cors.ts";
+import { runWithTimeout } from "../shared/async-timeout.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
@@ -35,6 +36,7 @@ import {
   ensureUserCategory,
   fetchCategoryRemapTarget,
   fetchConfirmedCategoryForDescription,
+  fetchUserCategoryRemaps,
   fetchUserCustomCategories,
   fetchUserHiddenCategories,
   mergeAllowedCategories,
@@ -50,7 +52,6 @@ import {
   WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION,
 } from "../shared/category-colors.ts";
 import {
-  isCategoryResolverConfigured,
   isCategoryResolverEnabledFor,
   resolveTransactionCategory,
 } from "../shared/category-resolver.ts";
@@ -2553,18 +2554,30 @@ Deno.serve(async (req: Request) => {
     let resolvedCategory = "other";
     let categoryResolutionOrigin = "context_unavailable";
     try {
-      // The resolver switch is read with the catalogue, never as an extra
-      // round trip. It cannot throw; any error means off.
-      const [customCategories, hiddenCategories, categoryResolverEnabled] =
-        await Promise.all([
-          fetchUserCustomCategories({ supabase, userId }),
-          fetchUserHiddenCategories({ supabase, userId }),
-          isCategoryResolverEnabledFor({ supabase, userId }),
-        ]);
-      const { allowedExpenseSet, allowedIncomeSet } = mergeAllowedCategories({
+      // Load category rules with the catalogue so retired sources are offered
+      // only to the user who still has an active rule for them.
+      const [
         customCategories,
         hiddenCategories,
-      });
+        categoryResolverEnabled,
+        remaps,
+      ] = await Promise.all([
+        fetchUserCustomCategories({ supabase, userId }),
+        fetchUserHiddenCategories({ supabase, userId }),
+        isCategoryResolverEnabledFor({ supabase, userId }),
+        runWithTimeout({
+          operation: (signal) =>
+            fetchUserCategoryRemaps({ supabase, userId, signal }),
+          timeoutMs: 2000,
+          timeoutMessage: "Category rules lookup timed out",
+        }),
+      ]);
+      const {
+        allowedExpenseSet,
+        allowedIncomeSet,
+        supportedExpenseSet,
+        supportedIncomeSet,
+      } = mergeAllowedCategories({ customCategories, hiddenCategories, remaps });
 
       // Convert allowed category sets to sorted arrays for the AI prompt
       const expenseCategoryList = Array.from(allowedExpenseSet).sort();
@@ -2572,6 +2585,8 @@ Deno.serve(async (req: Request) => {
 
       const allowedCategories =
         transactionType === "income" ? allowedIncomeSet : allowedExpenseSet;
+      const supportedCategories =
+        transactionType === "income" ? supportedIncomeSet : supportedExpenseSet;
       // Only the internal service (classify-notification-capture) can vouch
       // that an upstream review confirmed the hint. A signed-in client's claim
       // is ignored, so its hint is reviewed like any other.
@@ -2596,6 +2611,8 @@ Deno.serve(async (req: Request) => {
           householdId,
           transactionType,
           allowed: allowedCategories,
+          supported: supportedCategories,
+          allowLegacyVerifiedHint: categoryHintVerified,
           // Anchors come from the values stored on the row.
           transaction: {
             merchant: merchantForStorage,
@@ -2668,7 +2685,7 @@ Deno.serve(async (req: Request) => {
           supabase,
           userId,
           transactionType,
-          allowed: allowedCategories,
+          allowed: supportedCategories,
         } as const;
         const verifiedHint = categoryHintVerified ? hint : null;
         // The verified source may have since been hidden; only the target has
@@ -2681,7 +2698,8 @@ Deno.serve(async (req: Request) => {
           : null;
         const useVerifiedHint =
           verifiedHint !== null &&
-          (upstreamRemap !== null || verifiedHint === categoryHint);
+          (upstreamRemap !== null ||
+            (supportedCategories.has(verifiedHint) && !isGenericAiCategory(verifiedHint)));
         const base = useVerifiedHint
           ? { category: verifiedHint, reviewed: true }
           : await categorizeWithAI({
@@ -2702,13 +2720,12 @@ Deno.serve(async (req: Request) => {
               expenseCategories: expenseCategoryList,
               incomeCategories: incomeCategoryList,
               redactFailureContext: isNotificationCapture,
-              // With the resolver configured, a slow feature-flag lookup
-              // comes out of the same budget. Unset keeps today's timing.
-              ...(isCategoryResolverConfigured()
-                ? { deadlineAt: enrichmentDeadlineAt }
-                : {}),
+              deadlineAt: enrichmentDeadlineAt,
             });
-        const aiCategory = allowedCategories.has(base.category)
+        const usableCategories = useVerifiedHint
+          ? supportedCategories
+          : allowedCategories;
+        const aiCategory = usableCategories.has(base.category)
           ? base.category
           : "other";
 

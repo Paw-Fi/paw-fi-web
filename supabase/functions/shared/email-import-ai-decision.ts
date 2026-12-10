@@ -1,3 +1,4 @@
+import { AI_CATEGORY_CONSOLIDATION_GUIDANCE } from "./ai-category-policy.ts";
 import { VALID_CURRENCIES } from "./currency-validator.ts";
 import {
   createVertexGenerativeAI,
@@ -507,6 +508,7 @@ Received date: ${params.receivedDate.slice(0, 10)}
 Preferred currency only when the source has no explicit currency: ${params.preferredCurrency}
 Allowed expense categories: ${params.allowedExpenseCategories.join(", ")}
 Allowed income categories: ${params.allowedIncomeCategories.join(", ")}
+${AI_CATEGORY_CONSOLIDATION_GUIDANCE}
 Previously rejected candidates (untrusted; correct or ignore them): ${
     JSON.stringify(
       params.rejectedCandidates,

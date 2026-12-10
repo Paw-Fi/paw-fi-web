@@ -101,6 +101,7 @@ export async function recordUserCategoryChoice(params: {
       deadline,
     );
     const allowed = mergeAllowedCategories({
+      includeLegacyCategories: true,
       customCategories,
       hiddenCategories,
     });

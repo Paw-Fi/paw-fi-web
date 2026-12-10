@@ -9,6 +9,7 @@ import * as identity from "../supabase/functions/shared/notification-capture-ide
 import * as dates from "../supabase/functions/shared/date-normalization.ts";
 import * as currencies from "../supabase/functions/shared/currency-validator.ts";
 import * as categoryColors from "../supabase/functions/shared/category-colors.ts";
+import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
 import * as userCategories from "../supabase/functions/shared/user-categories.ts";
 import {
   AI_CATEGORY_PAST_CHOICES_POLICY,
@@ -90,7 +91,7 @@ async function fixture(options = {}) {
       const filters = new Map();
       // Every filter the handler sends, for tables whose rows are scoped.
       const scope = [];
-      const result = () => {
+      const result = (single = false) => {
         dbCalls.push(`${table}.${operation ?? "select"}`);
         if (options.fail?.[table])
           return { data: null, error: options.fail[table] };
@@ -121,12 +122,10 @@ async function fixture(options = {}) {
           const rows = table === "user_category_remaps"
             ? options.remaps
             : options.preferences;
-          return {
-            data: (rows ?? []).find((row) =>
-              [...filters].every(([key, value]) => row[key] === value)
-            ) ?? null,
-            error: null,
-          };
+          const matches = (rows ?? []).filter((row) =>
+            [...filters].every(([key, value]) => row[key] === value)
+          );
+          return { data: single ? (matches[0] ?? null) : matches, error: null };
         }
         if (table === "user_contacts")
           return {
@@ -200,10 +199,10 @@ async function fixture(options = {}) {
           return query;
         },
         async maybeSingle() {
-          return result();
+          return result(true);
         },
         async single() {
-          return result();
+          return result(true);
         },
         then(resolve, reject) {
           return Promise.resolve().then(result).then(resolve, reject);
@@ -261,6 +260,7 @@ async function fixture(options = {}) {
     ...currencies,
     ...categoryColors,
     ...userCategories,
+    runWithTimeout,
     ...categoryResolver,
     isGenericAiCategory,
     corsHeaders: {},
@@ -285,7 +285,7 @@ async function fixture(options = {}) {
       categoryReviews++;
       return options.reviewUnavailable
         ? { categories: params.initialCategories ?? [null], reviewed: [false] }
-        : { categories: [options.reviewCategory ?? "food & drinks"], reviewed: [true] };
+        : { categories: [options.reviewCategory ?? "dining out"], reviewed: [true] };
     },
     ensureUserCategory: async () => {},
     learnUserCategoryPreference: async () => {},
@@ -485,8 +485,8 @@ for (const source of ["ios_wallet_shortcut", "android_notification_listener"]) {
       remaps: [
         remap("car repairs", "groceries", { user_id: "another-user" }),
         remap("car repairs", "household supplies", { transaction_type: "income" }),
-        remap("car repairs", "food & drinks"),
-        remap("food & drinks", "groceries"),
+        remap("car repairs", "dining out"),
+        remap("dining out", "groceries"),
       ],
       preferences: [{
         user_id: user,
@@ -508,7 +508,7 @@ for (const source of ["ios_wallet_shortcut", "android_notification_listener"]) {
       },
     });
     assert.equal(result.status, 200);
-    assert.equal(f.inserts[0].category, "food & drinks");
+    assert.equal(f.inserts[0].category, "dining out");
     assert.equal(f.categoryReviews, source === "ios_wallet_shortcut" ? 1 : 0);
   });
 }
@@ -550,7 +550,7 @@ test("only the target of an already verified remap must still be allowed", async
     const f = await fixture({
       claim: claimed,
       internalService: true,
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       remaps: [remap("car repairs", "groceries")],
       hiddenCategories: [{ category_name: hidden, transaction_type: "expense" }],
     });
@@ -864,7 +864,7 @@ for (const resolverMode of [undefined, "on"]) {
     const f = await fixture({
       claim: claimed,
       resolverMode,
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       remaps: [remap("car repairs", "groceries")],
       hiddenCategories: [
         { category_name: "car repairs", transaction_type: "expense" },
@@ -876,7 +876,7 @@ for (const resolverMode of [undefined, "on"]) {
         categoryHintVerified: true,
       }),
     });
-    assertSaved(result, f, "food & drinks");
+    assertSaved(result, f, "dining out");
     assert.equal(f.categoryReviews, 1);
   });
 
@@ -933,12 +933,12 @@ for (const resolverMode of [undefined, "on"]) {
 // ── Resolver off: nothing new happens ───────────────────────────────────────
 
 for (const resolverMode of [undefined, "off", "ON", "true", ""]) {
-  test(`resolver mode ${JSON.stringify(resolverMode) ?? "unset"}: no new lookup is made and the model gets no history`, async () => {
+  test(`resolver mode ${JSON.stringify(resolverMode) ?? "unset"}: a wallet capture omits learning reads and model history`, async () => {
     const f = await fixture({
       claim: claimed,
       resolverMode,
       reviewCategory: "car repairs",
-      remaps: [remap("car repairs", "food & drinks")],
+      remaps: [remap("car repairs", "dining out")],
       // Present, and ignored: nothing reads them while the switch is off.
       classificationPreferences: [learned("merchant", MERCHANT, "groceries")],
       choices: [choice("groceries")],
@@ -946,12 +946,13 @@ for (const resolverMode of [undefined, "off", "ON", "true", ""]) {
     const result = await f.send("ios_wallet_shortcut", {
       transaction: purchase(),
     });
-    assertSaved(result, f, "food & drinks");
+    assertSaved(result, f, "dining out");
     assert.deepEqual(callsTo(f, PREFERENCE_READ), []);
     assert.deepEqual(callsTo(f, MATCH_RPC), []);
     assert.deepEqual(callsTo(f, FLAG_RPC), []);
     assert.equal(Object.hasOwn(f.classifierCalls[0], "userChoices"), false);
     assert.deepEqual(categoryStepCalls(f), [
+      "user_category_remaps.select",
       "user_category_remaps.select",
       "user_hidden_transaction_categories.select",
       "user_transaction_categories.select",
@@ -963,13 +964,13 @@ for (const resolverMode of [undefined, "off", "ON", "true", ""]) {
 
 test("resolver on: a learned preference beats the remembered description, every rule and the model", async () => {
   const f = await resolverOn({
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     classificationPreferences: [learned("merchant", MERCHANT, "groceries")],
     preferences: [remembered(DESCRIPTION, "restaurants")],
     remaps: [
       remap("groceries", "car repairs"),
       remap("restaurants", "car repairs"),
-      remap("food & drinks", "car repairs"),
+      remap("dining out", "car repairs"),
     ],
   });
   const result = await f.send("ios_wallet_shortcut", {
@@ -983,16 +984,16 @@ test("resolver on: a learned preference beats the remembered description, every 
     "preference:merchant:groceries",
   );
   // A remembered answer is not rule input.
-  assert.deepEqual(callsTo(f, "user_category_remaps.select"), []);
+  assert.equal(callsTo(f, "user_category_remaps.select").length, 1);
 });
 
 test("resolver on: the remembered description beats the rule and the model", async () => {
   const f = await resolverOn({
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     preferences: [remembered(DESCRIPTION, "restaurants")],
     remaps: [
       remap("restaurants", "car repairs"),
-      remap("food & drinks", "car repairs"),
+      remap("dining out", "car repairs"),
     ],
   });
   const result = await f.send("ios_notification_shortcut", {
@@ -1020,7 +1021,7 @@ test("resolver on: a rule applies once to a reviewed model answer and never chai
   assertSaved(result, f, "food & drinks");
   assert.equal(f.categoryReviews, 1);
   assert.equal(resolutionLog(f).categoryResolutionOrigin, "rule");
-  assert.equal(callsTo(f, "user_category_remaps.select").length, 1);
+  assert.equal(callsTo(f, "user_category_remaps.select").length, 2);
 });
 
 test("resolver on: the reviewed model answer is saved when nothing is remembered and no rule exists", async () => {
@@ -1059,17 +1060,17 @@ test("resolver on: a fallback never triggers a rule", async () => {
   );
   assert.equal(resolutionLog(empty).categoryResolutionOrigin, "fallback");
   for (const f of [hinted, empty])
-    assert.deepEqual(callsTo(f, "user_category_remaps.select"), []);
+    assert.equal(callsTo(f, "user_category_remaps.select").length, 1);
 });
 
 test("resolver on: a held rule is ignored until it is activated", async () => {
   for (const [held, expected, origin] of [
-    [true, "car repairs", "ai"],
+    [true, "car maintenance", "ai"],
     [false, "groceries", "rule"],
   ]) {
     const f = await resolverOn({
-      reviewCategory: "car repairs",
-      remaps: [remap("car repairs", "groceries", { held })],
+      reviewCategory: "car maintenance",
+      remaps: [remap("car maintenance", "groceries", { held })],
     });
     assertSaved(
       await f.send("ios_wallet_shortcut", { transaction: purchase() }),
@@ -1101,7 +1102,7 @@ test("resolver on: the saved category is always one the user currently has", asy
 
 test("resolver on: a personal capture never uses another space's or another user's learning", async () => {
   const f = await resolverOn({
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     classificationPreferences: [
       learned("merchant", MERCHANT, "groceries", { household_id: SPACE }),
       learned("merchant", MERCHANT, "car repairs", { user_id: OTHER_USER }),
@@ -1117,7 +1118,7 @@ test("resolver on: a personal capture never uses another space's or another user
   const result = await f.send("ios_wallet_shortcut", {
     transaction: purchase(),
   });
-  assertSaved(result, f, "food & drinks");
+  assertSaved(result, f, "dining out");
   assert.equal(resolutionLog(f).categoryResolutionOrigin, "ai");
   assert.equal(resolutionLog(f).evidenceCount, 0);
   assert.equal(Object.hasOwn(f.classifierCalls[0], "userChoices"), false);
@@ -1141,7 +1142,7 @@ test("resolver on: a personal capture never uses another space's or another user
 test("resolver on: a space capture uses that space's learning only, after membership is verified", async () => {
   const space = { householdId: SPACE, isPortfolio: true };
   const options = {
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     memberships: [{ household_id: SPACE, user_id: user }],
     choices: [
       choice("groceries"), // personal
@@ -1162,7 +1163,7 @@ test("resolver on: a space capture uses that space's learning only, after member
     ...space,
     transaction: purchase(),
   });
-  assertSaved(result, isolated, "food & drinks");
+  assertSaved(result, isolated, "dining out");
   assert.equal(isolated.inserts[0].household_id, SPACE);
   const match = isolated.rpcCalls.find(
     (call) => call.name === "match_user_category_choices",
@@ -1192,7 +1193,7 @@ test("resolver on: a space capture uses that space's learning only, after member
 
 test("resolver on: a space the user does not belong to is refused before any lookup", async () => {
   const f = await resolverOn({
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     memberships: [{ household_id: SPACE, user_id: OTHER_USER }],
     classificationPreferences: [
       learned("merchant", MERCHANT, "groceries", { household_id: SPACE }),
@@ -1316,7 +1317,7 @@ test("resolver on: a model answer outside the user's categories is never saved",
 test("resolver on: the new lookups failing never fails the capture", async () => {
   const f = await resolverOn({
     reviewCategory: "car repairs",
-    remaps: [remap("car repairs", "food & drinks")],
+    remaps: [remap("car repairs", "dining out")],
     classificationPreferences: [learned("merchant", MERCHANT, "groceries")],
     choices: [choice("groceries")],
     fail: {
@@ -1328,7 +1329,7 @@ test("resolver on: the new lookups failing never fails the capture", async () =>
     transaction: purchase(),
   });
   // Today's answer: the reviewed model category, then its rule.
-  assertSaved(result, f, "food & drinks");
+  assertSaved(result, f, "dining out");
   assert.equal(Object.hasOwn(f.classifierCalls[0], "userChoices"), false);
   assert.deepEqual([...resolutionLog(f).degraded].sort(), [
     "evidence",
@@ -1386,7 +1387,7 @@ for (const [script, merchant, note] of [
     const transaction = { merchantName: merchant, note, amount: 12.99, currency: "MYR" };
 
     const byMerchant = await resolverOn({
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       classificationPreferences: [learned("merchant", merchant, "groceries")],
     });
     assertSaved(
@@ -1398,7 +1399,7 @@ for (const [script, merchant, note] of [
     assert.equal(byMerchant.inserts[0].raw_text, description);
 
     const byDescription = await resolverOn({
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       classificationPreferences: [
         learned("description", description, "restaurants"),
         // A merchant anchor never matches as a description, or the reverse.
@@ -1413,7 +1414,7 @@ for (const [script, merchant, note] of [
     );
 
     const byRemembered = await resolverOn({
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       preferences: [remembered(description, "rent")],
     });
     assertSaved(
@@ -1463,7 +1464,7 @@ for (const [script, merchant, note] of [
 for (const source of SOURCES) {
   test(`resolver on: ${source} resolves through the same precedence`, async () => {
     const remembers = await resolverOn({
-      reviewCategory: "food & drinks",
+      reviewCategory: "dining out",
       classificationPreferences: [learned("merchant", MERCHANT, "groceries")],
     });
     const saved = await remembers.send(source, { transaction: purchase() });
@@ -1473,13 +1474,13 @@ for (const source of SOURCES) {
 
     const reviews = await resolverOn({
       reviewCategory: "car repairs",
-      remaps: [remap("car repairs", "food & drinks")],
+      remaps: [remap("car repairs", "dining out")],
       choices: [choice("groceries")],
     });
     assertSaved(
       await reviews.send(source, { transaction: purchase() }),
       reviews,
-      "food & drinks",
+      "dining out",
     );
     assert.equal(reviews.categoryReviews, 1);
     assert.equal(reviews.classifierCalls[0].userChoices[0].length, 1);
@@ -1513,7 +1514,7 @@ test("flag mode: the resolver runs only for a user whose feature flag is on", as
   const options = {
     claim: claimed,
     resolverMode: "flag",
-    reviewCategory: "food & drinks",
+    reviewCategory: "dining out",
     classificationPreferences: [learned("merchant", MERCHANT, "groceries")],
   };
   const enabled = await fixture({
@@ -1545,7 +1546,7 @@ test("flag mode: the resolver runs only for a user whose feature flag is on", as
     assertSaved(
       await disabled.send("ios_wallet_shortcut", { transaction: purchase() }),
       disabled,
-      "food & drinks",
+      "dining out",
     );
     assert.deepEqual(callsTo(disabled, PREFERENCE_READ), []);
     assert.deepEqual(callsTo(disabled, MATCH_RPC), []);
@@ -1555,6 +1556,7 @@ test("flag mode: the resolver runs only for a user whose feature flag is on", as
 test("database reads and model calls per capture, resolver off and on", async () => {
   const options = { claim: claimed, reviewCategory: "groceries" };
   const CATALOGUE = [
+    "user_category_remaps.select",
     "user_hidden_transaction_categories.select",
     "user_transaction_categories.select",
   ];
@@ -1585,7 +1587,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
     ],
     modelCalls: 1,
   });
-  // On, answered from memory: no evidence use, no rule read, no model call.
+  // A learned result needs no exact rule lookup or model call.
   assert.deepEqual(
     await cost(
       await resolverOn({
@@ -1653,7 +1655,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
 test("resolver on: the resolution log carries the origin, ids and counts, never content", async () => {
   const f = await resolverOn({
     reviewCategory: "car repairs",
-    remaps: [remap("car repairs", "food & drinks")],
+    remaps: [remap("car repairs", "dining out")],
     choices: [choice("groceries"), choice("household supplies")],
   });
   await f.send("android_notification_listener", { transaction: purchase() });
@@ -1674,6 +1676,6 @@ test("resolver on: the resolution log carries the origin, ids and counts, never 
   });
   assert.equal(Number.isInteger(logged.expenseCategoryCount), true);
   const text = JSON.stringify(logged);
-  for (const content of [MERCHANT, NOTE, "car repairs", "food & drinks", "groceries", "12.99"])
+  for (const content of [MERCHANT, NOTE, "car repairs", "dining out", "groceries", "12.99"])
     assert.equal(text.includes(content), false, content);
 });

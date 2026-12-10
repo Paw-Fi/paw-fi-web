@@ -40,6 +40,7 @@ import {
 import { localDateTimeToUtcIso } from "../shared/timezone.ts";
 import {
   fetchUserCategoryPreferences,
+  fetchUserCategoryRemaps,
   fetchUserCustomCategories,
   fetchUserHiddenCategories,
   mergeAllowedCategories,
@@ -880,15 +881,17 @@ function hasVerifiedSender(headers?: Record<string, string>): boolean {
 
 async function loadCategoryContext(params: { supabase: any; userId: string }) {
   const { supabase, userId } = params;
-  const [customCategories, hiddenCategories, preferences] = await Promise.all([
+  const [customCategories, hiddenCategories, preferences, remaps] = await Promise.all([
     fetchUserCustomCategories({ supabase, userId }),
     fetchUserHiddenCategories({ supabase, userId }),
     fetchUserCategoryPreferences({ supabase, userId, limit: 60 }),
+    fetchUserCategoryRemaps({ supabase, userId }),
   ]);
 
   const merged = mergeAllowedCategories({
     customCategories,
     hiddenCategories,
+    remaps,
   });
 
   return {

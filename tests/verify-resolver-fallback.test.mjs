@@ -108,7 +108,6 @@ const model = (body) =>
 const requestSha = (call) =>
   createHash("sha256").update(JSON.stringify([call.config, call.request])).digest("hex").slice(0, 16);
 /** The request of (f) in verify-switches-off.test.mjs: no history, as in production. */
-const NO_HISTORY_REQUEST_SHA = "09c03d236e7f9b02";
 
 /** What the user has learned and set up, in four different states. */
 const WORLDS = {
@@ -198,8 +197,8 @@ test("evidence lookup fails: the model is asked exactly as without history, and 
       assert.equal(actual.category, expected.category, label);
       const calls = actual.f.categoryModelCalls();
       assert.equal(calls.length, expected.f.categoryModelCalls().length, label);
-      // No half-read history reaches the model: the request is production's.
-      for (const call of calls) assert.equal(requestSha(call), NO_HISTORY_REQUEST_SHA, label);
+      // No partial history reaches the model when the read fails.
+      assert.deepEqual(calls.map(requestSha), expected.f.categoryModelCalls().map(requestSha), label);
       checked++;
     }
   }
@@ -236,7 +235,11 @@ test("feature-flag lookup fails: the capture is exactly the resolver-off capture
         label,
       );
       assert.equal(actual.f.categoryModelCalls().length, off.f.categoryModelCalls().length, label);
-      assert.equal(requestSha(actual.f.categoryModelCalls()[0]), NO_HISTORY_REQUEST_SHA, label);
+      assert.deepEqual(
+        actual.f.categoryModelCalls().map(requestSha),
+        off.f.categoryModelCalls().map(requestSha),
+        label,
+      );
       checked++;
     }
   }
@@ -462,7 +465,7 @@ test("the resolver never makes more model calls than the same capture with the r
 test("measured database reads of the category stage, per path", async () => {
   const reads = async (data, options, send = (f) => f.capture()) =>
     short((await capture({ ...data, ...options }, send)).f.categoryTrips());
-  const catalogue = ["user_transaction_categories", "user_hidden_transaction_categories"];
+  const catalogue = ["user_transaction_categories", "user_hidden_transaction_categories", "user_category_remaps"];
   // Resolver off: the catalogue, the rule for the model's answer, the remembered description.
   assert.deepEqual(await reads({}, MODES.off), [...catalogue, "user_category_remaps", "user_category_preferences"]);
   // Resolver on: catalogue; one parallel round of learned preference,

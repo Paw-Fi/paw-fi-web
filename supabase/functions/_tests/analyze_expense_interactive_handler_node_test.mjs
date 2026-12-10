@@ -64,6 +64,8 @@ function fixture({ preferenceError = false, providerFailure, modelReplies } = {}
     mergeAllowedCategories: () => ({
       expenseCategories: ["groceries"],
       incomeCategories: ["salary"],
+      supportedExpenseSet: new Set(["groceries"]),
+      supportedIncomeSet: new Set(["salary"]),
     }),
   };
   function load(url) {

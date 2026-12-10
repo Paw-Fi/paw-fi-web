@@ -108,7 +108,11 @@ async function fetchAllowedCategories(
     fetchUserCustomCategories({ supabase, userId }),
     fetchUserHiddenCategories({ supabase, userId }),
   ]);
-  const allowed = mergeAllowedCategories({ customCategories, hiddenCategories });
+  const allowed = mergeAllowedCategories({
+    customCategories,
+    hiddenCategories,
+    includeLegacyCategories: true,
+  });
   return transactionType === "income"
     ? allowed.allowedIncomeSet
     : allowed.allowedExpenseSet;

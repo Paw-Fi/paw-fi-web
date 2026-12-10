@@ -45,6 +45,8 @@ type SupabaseClient = {
 export interface CategoryContext {
   allowedExpenseSet: Set<string>;
   allowedIncomeSet: Set<string>;
+  supportedExpenseSet?: Set<string>;
+  supportedIncomeSet?: Set<string>;
   preferences: UserCategoryPreferenceRow[];
   confirmedPreferences?: UserCategoryPreferenceRow[];
   remaps: UserCategoryRemapRow[];
@@ -67,8 +69,10 @@ export function resolveCategoryHint(params: {
     categoryName: source,
     transactionType: params.transactionType,
     remaps: params.ctx.remaps,
-    allowedExpenseCategories: params.ctx.allowedExpenseSet,
-    allowedIncomeCategories: params.ctx.allowedIncomeSet,
+    allowedExpenseCategories:
+      params.ctx.supportedExpenseSet ?? params.ctx.allowedExpenseSet,
+    allowedIncomeCategories:
+      params.ctx.supportedIncomeSet ?? params.ctx.allowedIncomeSet,
   });
   if (remapped !== source) return source;
   if (params.explicitRemapOnly) return null;
@@ -81,6 +85,7 @@ export function resolveCategoryHint(params: {
 export async function loadCategoryContext(params: {
   supabase: SupabaseClient;
   userId: string;
+  includeLegacyCategories?: boolean;
 }): Promise<CategoryContext> {
   const [
     customCategories,
@@ -113,14 +118,23 @@ export async function loadCategoryContext(params: {
     }),
   ]);
 
-  const { allowedExpenseSet, allowedIncomeSet } = mergeAllowedCategories({
+  const {
+    allowedExpenseSet,
+    allowedIncomeSet,
+    supportedExpenseSet,
+    supportedIncomeSet,
+  } = mergeAllowedCategories({
     customCategories,
     hiddenCategories,
+    remaps,
+    includeLegacyCategories: params.includeLegacyCategories,
   });
 
   return {
     allowedExpenseSet,
     allowedIncomeSet,
+    supportedExpenseSet,
+    supportedIncomeSet,
     preferences,
     confirmedPreferences,
     remaps,
@@ -150,11 +164,15 @@ export function resolveCategory(params: {
 
   const allowed =
     transactionType === "income" ? allowedIncomeSet : allowedExpenseSet;
+  const supportedExpense = ctx.supportedExpenseSet ?? allowedExpenseSet;
+  const supportedIncome = ctx.supportedIncomeSet ?? allowedIncomeSet;
+  const supported =
+    transactionType === "income" ? supportedIncome : supportedExpense;
   const confirmed = matchConfirmedCategoryPreference({
     description,
     transactionType,
     preferences: ctx.confirmedPreferences ?? [],
-    allowed,
+    allowed: supported,
   });
   if (confirmed) return confirmed;
 
@@ -164,8 +182,8 @@ export function resolveCategory(params: {
     categoryName: initialGuess,
     transactionType,
     remaps,
-    allowedExpenseCategories: allowedExpenseSet,
-    allowedIncomeCategories: allowedIncomeSet,
+    allowedExpenseCategories: supportedExpense,
+    allowedIncomeCategories: supportedIncome,
   });
   const remapMatched = afterRemap !== normalizedSource;
 
@@ -178,15 +196,16 @@ export function resolveCategory(params: {
   const [preferredItem] = applyPreferencesToItems({
     items: [baseItem],
     preferences,
-    allowedExpenseCategories: allowedExpenseSet,
-    allowedIncomeCategories: allowedIncomeSet,
+    allowedExpenseCategories: supportedExpense,
+    allowedIncomeCategories: supportedIncome,
   });
 
   // ── Step 3: Merge — remap wins if it matched, otherwise preference ────
-  const afterMerge = remapMatched ? afterRemap : preferredItem.category;
+  if (remapMatched) return afterRemap;
+  if (preferredItem.category !== initialGuess) return preferredItem.category;
 
   // Never remap the result: reverse mappings are independent substitutions.
-  const finalCategory = coerceCategoryToAllowed(afterMerge, allowed);
+  const finalCategory = coerceCategoryToAllowed(initialGuess, allowed);
 
   return finalCategory;
 }
@@ -400,6 +419,9 @@ export async function openCategoryResolverSession(params: {
         userId,
         householdId: space,
         transactionType,
+        supported: transactionType === "income"
+          ? ctx.supportedIncomeSet
+          : ctx.supportedExpenseSet,
         allowed:
           transactionType === "income"
             ? ctx.allowedIncomeSet
@@ -437,7 +459,11 @@ export async function resolveModelChosenCategory(params: {
     fetchUserCustomCategories({ supabase, userId }),
     fetchUserHiddenCategories({ supabase, userId }),
   ]);
-  const merged = mergeAllowedCategories({ customCategories, hiddenCategories });
+  const merged = mergeAllowedCategories({
+    customCategories,
+    hiddenCategories,
+    includeLegacyCategories: true,
+  });
   const allowed =
     transactionType === "income"
       ? merged.allowedIncomeSet

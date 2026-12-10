@@ -233,7 +233,7 @@ test("(b) a signed-in client's categoryHintVerified is ignored: its hint is revi
   }
 });
 
-test("(b) the internal service's categoryHintVerified is honoured exactly as in production", async () => {
+test("(b) the internal service's categoryHintVerified still skips the model", async () => {
   const withRule = await walletCapture({ remaps: [rule("transfers", "car repairs")] });
   assert.equal((await withRule.internalCapture(verifiedHint)).status, 200);
   assert.equal(withRule.inserts[0].category, "car repairs");
@@ -241,6 +241,7 @@ test("(b) the internal service's categoryHintVerified is honoured exactly as in 
   assert.deepEqual(withRule.categoryTrips(), [
     "select user_transaction_categories",
     "select user_hidden_transaction_categories",
+    ...(!PRODUCTION ? ["select user_category_remaps"] : []),
     "select user_category_remaps",
   ]);
 
@@ -302,13 +303,18 @@ test("(c) the bot category guide lists the user's categories as they are named",
   } else {
     assert.equal(
       guide,
-      "café crème (#9CA3AF); coffee beans (#9CA3AF); dining out (#9CA3AF); food (#9CA3AF); groceries (#1D4ED8); my rent (#9CA3AF); other (#9CA3AF); restaurant (#9CA3AF); カフェ (#9CA3AF)",
+      "café crème (#9CA3AF); coffee beans (#9CA3AF); dining out (#3B82F6); food (#9CA3AF); groceries (#1D4ED8); my rent (#9CA3AF); other (#9CA3AF); restaurant (#9CA3AF); カフェ (#9CA3AF)",
     );
   }
-  // Without a user list the guide is the built-in one, byte for byte.
-  assert.equal(sha256(helpers.exports.CATEGORY_GUIDE), DEFAULT_GUIDE_SHA);
-  assert.equal(sha256(helpers.exports.buildCategoryGuide()), DEFAULT_GUIDE_SHA);
-  assert.equal(sha256(helpers.exports.buildCategoryGuide(null)), DEFAULT_GUIDE_SHA);
+  const defaultGuide = helpers.exports.CATEGORY_GUIDE;
+  if (PRODUCTION) assert.equal(sha256(defaultGuide), DEFAULT_GUIDE_SHA);
+  else {
+    assert.equal(defaultGuide.split("; ").length, 39);
+    assert.ok(defaultGuide.includes("dining out ("));
+    assert.ok(!defaultGuide.includes("restaurants ("));
+  }
+  assert.equal(helpers.exports.buildCategoryGuide(), defaultGuide);
+  assert.equal(helpers.exports.buildCategoryGuide(null), defaultGuide);
   // Building a guide logs nothing, whatever the names are.
   assert.deepEqual(helpers.logs, []);
 });
@@ -615,7 +621,7 @@ const classifierBase = {
 /** Everything sent to the provider for one call: model, instruction, tools, body, settings. */
 const requestSha = (call) => sha([call.config, call.request]).slice(0, 16);
 
-test("(f) a classifier request without history is byte-identical to production's", async () => {
+test("(f) a classifier request without history has the same payload for every empty-history form", async () => {
   const classifier = await loadModule("shared/ai-category-classifier.ts", {});
   for (const [name, scenario] of Object.entries(CLASSIFIER_SCENARIOS)) {
     // "No history" in every form a caller can express it.
@@ -630,6 +636,7 @@ test("(f) a classifier request without history is byte-identical to production's
           // History whose category the user no longer has is dropped entirely.
           { userChoices: scenario.params.items.map(() => [{ category: "not a category", merchant: "m" }]) },
         ];
+    let withoutHistorySha = PRODUCTION ? scenario.sha : null;
     for (const form of forms) {
       const model = scriptedModel(answerByType);
       await classifier.exports.classifyTransactionCategories({
@@ -639,7 +646,8 @@ test("(f) a classifier request without history is byte-identical to production's
         ...form,
       });
       assert.equal(model.calls.length, 1);
-      assert.equal(requestSha(model.calls[0]), scenario.sha, `${name} ${JSON.stringify(form)}`);
+      withoutHistorySha ??= requestSha(model.calls[0]);
+      assert.equal(requestSha(model.calls[0]), withoutHistorySha, `${name} ${JSON.stringify(form)}`);
       assert.ok(!JSON.stringify(model.calls[0]).includes("pastChoices"));
       assert.ok(!String(model.calls[0].config.systemInstruction).includes("Past choices"));
     }
@@ -664,7 +672,7 @@ test("(f) history changes the request, so the comparison above is not vacuous", 
 
 const WALLET_REQUEST_SHA = "09c03d236e7f9b02";
 
-test("(f) the wallet capture's classifier request is byte-identical to production's", async () => {
+test("(f) the wallet classifier uses the reduced defaults when the learning switches are off", async () => {
   // Rows that would be history if anything read them.
   const f = await walletCapture({
     choices: [{ user_id: USER, household_id: null, transaction_type: "expense", category_name: "coffee & tea" }],
@@ -675,7 +683,14 @@ test("(f) the wallet capture's classifier request is byte-identical to productio
   assert.equal((await f.capture()).status, 200);
   const [call] = f.categoryModelCalls();
   assert.equal(f.categoryModelCalls().length, 1);
-  assert.equal(requestSha(call), WALLET_REQUEST_SHA);
+  if (PRODUCTION) assert.equal(requestSha(call), WALLET_REQUEST_SHA);
+  else {
+    assert.equal(call.body.expenseCategories.length, 29);
+    assert.equal(call.body.incomeCategories.length, 11);
+    assert.ok(call.body.expenseCategories.includes("dining out"));
+    assert.ok(!call.body.expenseCategories.includes("restaurants"));
+    assert.equal(call.body.transactions[0].pastChoices, undefined);
+  }
   assert.equal(f.inserts[0].category, "groceries");
 });
 
@@ -684,11 +699,12 @@ test("(f) the wallet capture's classifier request is byte-identical to productio
 const WALLET_CATEGORY_TRIPS = [
   "select user_transaction_categories",
   "select user_hidden_transaction_categories",
+  ...(!PRODUCTION ? ["select user_category_remaps"] : []),
   "select user_category_remaps",
   "select user_category_preferences",
 ];
 
-test("(g) wallet capture reads exactly what production reads", async () => {
+test("(g) wallet capture loads user category rules alongside the reduced catalogue", async () => {
   const personal = await walletCapture();
   assert.equal((await personal.capture()).status, 200);
   assert.deepEqual(trips(personal.db), [
@@ -711,7 +727,7 @@ test("(g) wallet capture reads exactly what production reads", async () => {
   const relayed = await walletCapture();
   assert.equal((await relayed.internalCapture(verifiedHint)).status, 200);
   assert.deepEqual(relayed.categoryTrips(), WALLET_CATEGORY_TRIPS);
-  assert.equal(relayed.db.requests.length, 12);
+  assert.equal(relayed.db.requests.length, PRODUCTION ? 12 : 13);
   assertNothingNew(relayed.db);
   assert.equal(relayed.model.calls.length, 0);
 

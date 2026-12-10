@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/auth-context'
+import { categoryOptionLabel, transactionCategoryOptions } from '@/lib/transaction-category-options'
 import { format, parseISO, subDays } from 'date-fns'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,7 @@ export const Route = createFileRoute('/dashboard/analytics/transactions')({
 })
 
 interface ContactRow { id: string; user_id: string | null; phone_e164: string; verified: boolean; preferred_currency: string | null }
-interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; created_at: string; raw_text?: string | null }
+interface ExpenseRow { id: string; contact_id: string; date: string; amount_cents: number; currency: string | null; category: string | null; type: 'expense' | 'income' | null; created_at: string; raw_text?: string | null }
 
 function cents(n: number | null | undefined) { return Math.round(Number(n || 0)) }
 function money(centsValue: number, cur='USD') { 
@@ -91,7 +92,7 @@ function RouteComponent() {
     queryFn: async (): Promise<ExpenseRow[]> => {
       const { data, error } = await supabase
         .from('expenses')
-        .select('id,contact_id,date,amount_cents,currency,category,created_at,raw_text')
+        .select('id,contact_id,date,amount_cents,currency,category,type,created_at,raw_text')
         .eq('contact_id', contactId)
         .gte('date', from)
         .lte('date', to)
@@ -107,6 +108,17 @@ function RouteComponent() {
     for (const e of expensesQ.data || []) set.add((e.category || 'uncategorized').toLowerCase())
     return ['all', ...Array.from(set).sort()]
   }, [expensesQ.data])
+
+  const categoryFilterOptions = transactionCategoryOptions('all', [...allCategories, categoryFilter])
+  const activeTransactionType = editingExpense?.type === 'income' ? 'income' : 'expense'
+  const categoryNamesForType = (type: 'expense' | 'income') =>
+    (expensesQ.data ?? [])
+      .filter(row => (row.type === 'income' ? 'income' : 'expense') === type)
+      .map(row => row.category?.trim().toLowerCase() || '')
+  const editOptions = transactionCategoryOptions(activeTransactionType, [
+    ...categoryNamesForType(activeTransactionType),
+    editCategory,
+  ])
 
   // Filtered and sorted expenses
   const processedExpenses = useMemo(() => {
@@ -255,8 +267,8 @@ function RouteComponent() {
                     <SelectValue placeholder="All categories" />
                   </SelectTrigger>
                   <SelectContent>
-                    {allCategories.map(cat => (
-                      <SelectItem key={cat} value={cat} className="capitalize">{cat === 'all' ? 'All categories' : cat}</SelectItem>
+                    {['all', ...categoryFilterOptions].map(cat => (
+                      <SelectItem key={cat} value={cat} className="capitalize">{cat === 'all' ? 'All categories' : categoryOptionLabel(cat)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -300,7 +312,7 @@ function RouteComponent() {
                             className="flex items-center justify-between p-3 rounded-xl bg-card-bg border border-subtle-border hover:border-primary/50 transition-colors cursor-pointer"
                             onClick={() => {
                               setEditingExpense(exp)
-                              setEditCategory(exp.category || 'uncategorized')
+                              setEditCategory(exp.category?.trim().toLowerCase() || (exp.type === 'income' ? 'income' : 'uncategorized'))
                               setEditExpenseOpen(true)
                             }}
                           >
@@ -383,8 +395,8 @@ function RouteComponent() {
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
                     <SelectContent>
-                      {allCategories.filter(c => c !== 'all').map(cat => (
-                        <SelectItem key={cat} value={cat} className="capitalize">{cat}</SelectItem>
+                      {editOptions.map(cat => (
+                        <SelectItem key={cat} value={cat} className="capitalize">{categoryOptionLabel(cat)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

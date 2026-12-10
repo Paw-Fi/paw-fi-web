@@ -83,7 +83,12 @@ function harness({
       fetchUserCategoryPreferences: async () => [],
       fetchUserCategoryRemaps: async () => [],
       fetchConfirmedCategoryPreferences: async () => [],
-      mergeAllowedCategories: () => ({ expenseCategories: ["groceries"], incomeCategories: ["salary"] }),
+      mergeAllowedCategories: () => ({
+        expenseCategories: ["groceries"],
+        incomeCategories: ["salary"],
+        supportedExpenseSet: new Set(["groceries"]),
+        supportedIncomeSet: new Set(["salary"]),
+      }),
     },
     "../shared/user-preferred-currency.ts": { loadLatestUserPreferredCurrency: async () => "JPY" },
     "../shared/interactive-transaction-contract.ts": { parseInteractiveRequest, parseInteractiveSource },

@@ -65,6 +65,9 @@ export interface ResolveTransactionCategoryParams {
   transactionType: CategoryTransactionType;
   /** The user's current categories for `transactionType`. */
   allowed: Set<string>;
+  supported?: Set<string>;
+  /** A verified hint from a deployed producer can predate today's catalogue. */
+  allowLegacyVerifiedHint?: boolean;
   transaction: {
     merchant?: string | null;
     merchantId?: string | null;
@@ -165,6 +168,7 @@ export async function resolveTransactionCategory(
 ): Promise<CategoryResolution> {
   const { supabase, userId, transactionType, allowed, transaction } = params;
   const householdId = params.householdId || null;
+  const supported = params.supported ?? allowed;
   const log: CategoryResolution["log"] = {
     preferenceId: null,
     evidenceCount: 0,
@@ -177,9 +181,9 @@ export async function resolveTransactionCategory(
     origin,
     log,
   });
-  const usable = (raw: unknown): string | null => {
+  const usable = (raw: unknown, categories = allowed): string | null => {
     const category = typeof raw === "string" ? sanitizeCategoryName(raw) : null;
-    return category && allowed.has(category) ? category : null;
+    return category && categories.has(category) ? category : null;
   };
 
   // ── 1. The user's explicit category ──────────────────────────────────
@@ -187,7 +191,7 @@ export async function resolveTransactionCategory(
     typeof params.explicitCategory === "string" &&
     params.explicitCategory.trim()
   ) {
-    const explicit = usable(params.explicitCategory);
+    const explicit = usable(params.explicitCategory, supported);
     if (explicit) return done(explicit, "explicit");
     log.explicitIgnored = true;
   }
@@ -206,7 +210,7 @@ export async function resolveTransactionCategory(
     descriptionKey: isPlaceholderDescription(transaction.description)
       ? null
       : normalizeCategoryMatchKey(transaction.description),
-    allowed,
+    allowed: supported,
     degraded: log.degraded,
   };
   const hinted =
@@ -227,8 +231,13 @@ export async function resolveTransactionCategory(
       userId,
       transactionType,
       category,
-      allowed,
+      allowed: supported,
     });
+
+  const verifiedOptions = params.allowLegacyVerifiedHint ? supported : allowed;
+  const verifiedSpecific = verifiedHint !== null &&
+    verifiedOptions.has(verifiedHint) &&
+    !isGenericAiCategory(verifiedHint);
 
   // One parallel round trip before any model call. Evidence is skipped when
   // no model will be asked: without a callback, or when a verified specific
@@ -241,10 +250,10 @@ export async function resolveTransactionCategory(
           userId,
           transactionType,
           description: transaction.description ?? "",
-          allowed,
+          allowed: supported,
         })
       : null,
-    params.classify && !(verifiedHint !== null && verifiedHint === usableHint)
+    params.classify && !verifiedSpecific
       ? findEvidence(anchor)
       : [],
     verifiedHint ? rule(verifiedHint) : null,
@@ -263,8 +272,7 @@ export async function resolveTransactionCategory(
     // Without a model to ask, a verified allowed label is the answer even
     // when it is generic; with one, a generic label is reconsidered below.
     if (
-      verifiedHint === usableHint ||
-      (!params.classify && allowed.has(verifiedHint))
+      verifiedSpecific || (!params.classify && verifiedOptions.has(verifiedHint))
     )
       return done(verifiedHint, "ai");
   }
@@ -276,7 +284,9 @@ export async function resolveTransactionCategory(
     const answer = await params.classify(
       evidence.length ? evidence : undefined,
     );
-    const category = usable(answer?.category);
+    const category = usable(answer?.category) ??
+      evidence.find((choice) => choice.category === answer?.category)?.category ??
+      null;
     if (category && answer.reviewed === true) {
       // ── 4. One rule, on the reviewed answer only. A verified hint that
       // reached this point has no rule, so the same label is not re-read.
