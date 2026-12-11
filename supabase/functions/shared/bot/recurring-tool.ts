@@ -873,6 +873,16 @@ export async function executeManageRecurringTool(
           userId: params.userId,
           recurringId,
           scheduledOccurrenceDate,
+          // One occurrence is confirmed once per message; the confirmation
+          // function returns the stored transaction for a repeated key.
+          ...(params.operationKeys
+            ? {
+              idempotencyKey: await params.operationKeys.actionKey(
+                "confirm_occurrence",
+                [recurringId, scheduledOccurrenceDate],
+              ),
+            }
+            : {}),
           paidDate: paidDate!,
           amount: validAmount!,
           accountId: wallet.accountId || null,

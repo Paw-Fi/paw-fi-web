@@ -5,10 +5,15 @@
 // functions, Google auth and the Vertex model endpoints. Everything between
 // the incoming webhook and the outgoing message is production code.
 
+import { isWriteMutationToolName } from "../shared/bot/mutation-claim-guard.ts";
+
 export type Json = Record<string, unknown>;
 
 export interface ModelTurn {
+  // An undeclared plain-text reply.
   text?: string;
+  // A structured reply: the model's reply_to_user call.
+  reply?: { kind: string; text: string };
   calls?: Array<{ name: string; args: Json }>;
   status?: number;
 }
@@ -34,6 +39,17 @@ export interface Scenario {
   // The persistence function's own behaviour: a key it has already stored
   // returns that row again instead of creating another.
   saveDeduplicatesByKey?: boolean;
+  // Replies of other backend functions, by function name. A list is used in
+  // order and its last entry repeats.
+  functions?: Record<string, SaveReply | SaveReply[]>;
+  // Rows returned for a table read through the REST interface.
+  tables?: Record<string, Json[]>;
+  // The idempotency_keys table cannot be written or read: for every key, or
+  // only for the claims of individual operations.
+  idempotencyUnavailable?: boolean | "operations";
+  // Keys the save function has stored. Share one set between two runs to
+  // simulate the same message being processed again by a fresh process.
+  savedKeys?: Set<string>;
   saveBatch?: SaveReply;
   // Rows of the idempotency_keys table. Share one map between two runs to
   // model a webhook that is delivered twice.
@@ -62,6 +78,10 @@ export interface Outcome {
   modelPrompts: string[];
   advertisedTools: string[][];
   verifierPrompts: string[];
+  // The function-calling mode sent with each model request.
+  toolModes: string[];
+  // Calls to the functions scripted in `Scenario.functions`.
+  functionCalls: Array<{ name: string; body: Json }>;
   unusedModelTurns: number;
 }
 
@@ -141,6 +161,15 @@ function testServiceAccount(): Promise<string> {
 }
 
 // Imports a function entry point and captures the handler it registers.
+// A scripted change covers the whole request unless the script says
+// otherwise (request_coverage: null scripts a model that left it out).
+function withDefaultCoverage(call: { name: string; args: Json }) {
+  return isWriteMutationToolName(call.name) &&
+      !("request_coverage" in call.args)
+    ? { ...call, args: { ...call.args, request_coverage: "complete" } }
+    : call;
+}
+
 export async function loadWebhookHandler(
   modulePath: string,
 ): Promise<WebhookHandler> {
@@ -191,6 +220,8 @@ export async function withBotBackend(
     modelPrompts: [],
     advertisedTools: [],
     verifierPrompts: [],
+    toolModes: [],
+    functionCalls: [],
     unusedModelTurns: 0,
   };
   const modelQueue = [...scenario.model];
@@ -200,7 +231,7 @@ export async function withBotBackend(
     : scenario.saveExpense
     ? [scenario.saveExpense]
     : [];
-  const storedKeys = new Set<string>();
+  const storedKeys = scenario.savedKeys ?? new Set<string>();
   const language = scenario.language ?? "es";
 
   const env: Record<string, string> = {
@@ -336,6 +367,13 @@ export async function withBotBackend(
       }
       if (system.includes("You are Moneko")) {
         outcome.modelPrompts.push(lastText);
+        outcome.toolModes.push(
+          String(
+            (body.toolConfig as {
+              functionCallingConfig?: { mode?: string };
+            })?.functionCallingConfig?.mode ?? "",
+          ),
+        );
         const tools = Array.isArray(body.tools) ? body.tools : [];
         outcome.advertisedTools.push(
           tools.flatMap((t) =>
@@ -352,9 +390,22 @@ export async function withBotBackend(
             {
               content: {
                 role: "model",
-                parts: turn.calls?.length
-                  ? turn.calls.map((call) => ({ functionCall: call }))
-                  : [{ text: turn.text ?? "" }],
+                parts: [
+                  ...(turn.calls ?? []).map((call) => ({
+                    functionCall: withDefaultCoverage(call),
+                  })),
+                  ...(turn.reply
+                    ? [{
+                      functionCall: {
+                        name: "reply_to_user",
+                        args: turn.reply,
+                      },
+                    }]
+                    : []),
+                  ...(turn.calls?.length || turn.reply
+                    ? []
+                    : [{ text: turn.text ?? "" }]),
+                ],
               },
             },
           ],
@@ -386,6 +437,28 @@ export async function withBotBackend(
           body: { success: true, results: [], summary: {} },
         };
         return json(reply.body, reply.status);
+      }
+      const scripted = url.pathname.startsWith("/functions/v1/")
+        ? scenario.functions?.[url.pathname.slice("/functions/v1/".length)]
+        : undefined;
+      if (scripted) {
+        const name = url.pathname.slice("/functions/v1/".length);
+        outcome.functionCalls.push({ name, body });
+        const replies = Array.isArray(scripted) ? scripted : [scripted];
+        const used = outcome.functionCalls.filter((call) => call.name === name)
+          .length;
+        const reply = replies[Math.min(used, replies.length) - 1];
+        return json(reply.body, reply.status);
+      }
+      if (
+        url.pathname === "/rest/v1/idempotency_keys" &&
+        (scenario.idempotencyUnavailable === true ||
+          (scenario.idempotencyUnavailable === "operations" &&
+            String(body.key ?? url.searchParams.get("key") ?? "").includes(
+              "bot:",
+            )))
+      ) {
+        return json({ code: "57014", message: "statement timeout" }, 500);
       }
       if (url.pathname === "/auth/v1/user") {
         return json({
@@ -523,7 +596,7 @@ export async function withBotBackend(
           if (table === "expenses") {
             throw new Error("Financial lookup bypassed the scoped reader");
           }
-          const rows = restRows[table]?.() ?? [];
+          const rows = scenario.tables?.[table] ?? restRows[table]?.() ?? [];
           const wantsObject = (headers.get("Accept") ?? "").includes(
             "vnd.pgrst.object",
           );

@@ -58,7 +58,10 @@ async function runAppTurn(turn: ChatTurn): Promise<AppOutcome> {
           "Content-Type": "application/json",
           Authorization: "Bearer test-user-jwt",
         },
-        body: JSON.stringify({ message: turn.userText }),
+        body: JSON.stringify({
+          message: turn.userText,
+          client_message_id: crypto.randomUUID(),
+        }),
       }),
     );
     status = response.status;

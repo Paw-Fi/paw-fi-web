@@ -30,7 +30,12 @@ export async function reserveIdempotency(
   key: string,
   ackText?: string | null,
   ttlMinutes: number = 60,
-): Promise<{ status: "new" | "duplicate"; result?: IdempotencyRecord | null }> {
+): Promise<{
+  // "unavailable": the message could not be claimed, so it must not be
+  // processed; processing it unclaimed would allow it to run twice.
+  status: "new" | "duplicate" | "unavailable";
+  result?: IdempotencyRecord | null;
+}> {
   const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000).toISOString();
   const result: IdempotencyRecord = { status: "processing" };
   if (ackText) result.ack_text = ackText;
@@ -59,7 +64,7 @@ export async function reserveIdempotency(
 
   console.error("[bot-idempotency] reserve error:", error);
   await reportIdempotencyError("reserve", error);
-  return { status: "new" };
+  return { status: "unavailable" };
 }
 
 export async function updateIdempotency(

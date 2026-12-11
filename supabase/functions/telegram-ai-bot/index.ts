@@ -170,9 +170,14 @@ import {
   appendTurnStatus,
   buildBackendTurnReply,
   buildInterruptedTurnText,
-  wantsModelFollowUp,
+  coversWholeRequest,
 } from "../shared/bot/save-receipt.ts";
 import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
+import {
+  type BotOperationClaim,
+  claimBotToolCall,
+} from "../shared/bot/operation-guard.ts";
+import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
@@ -736,7 +741,12 @@ Deno.serve(async (req: Request) => {
     await answerTelegramCallbackQuery(TELEGRAM_BOT_TOKEN, callbackQuery.id);
   }
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  // Watches the requests each tool call sends, so a change that got no
+  // definite answer is reported as unknown, never as failed.
+  const writeTransport = createWriteTransport();
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    global: { fetch: writeTransport.fetch },
+  });
   const idempotencyKey = callbackQuery?.id
     ? `telegram:${chatId}:callback:${callbackQuery.id}`
     : `telegram:${chatId}:${messageId}`;
@@ -758,6 +768,12 @@ Deno.serve(async (req: Request) => {
   } catch (error) {
     stopTypingHeartbeat();
     throw error;
+  }
+  if (reserve.status === "unavailable") {
+    // The message could not be claimed, so nothing is run. A non-2xx answer
+    // makes Telegram deliver the update again.
+    stopTypingHeartbeat();
+    return jsonResponse({ ok: false, error: "temporarily unavailable" }, 503);
   }
   if (reserve.status === "duplicate") {
     stopTypingHeartbeat();
@@ -1281,6 +1297,7 @@ Deno.serve(async (req: Request) => {
         }
 
         let activeChat = createVertexBotChatSession({
+          structuredReplies: true,
           modelName: MODEL_NAME,
           systemInstruction: telegramSystemInstruction,
           history: rawHistory as any,
@@ -1306,6 +1323,7 @@ Deno.serve(async (req: Request) => {
               fallbackModelName: FALLBACK_MODEL_NAME,
               fallbackChatFactory: (modelName, history) => {
                 return createVertexBotChatSession({
+                  structuredReplies: true,
                   modelName,
                   systemInstruction: telegramSystemInstruction,
                   history,
@@ -1410,6 +1428,7 @@ Deno.serve(async (req: Request) => {
         let toolSucceededAny = false;
         // Ground truth for this turn, built only from tool results.
         const turnLedger = createBotTurnLedger();
+        let remainderPending = false;
         // One stable identity per requested save, so this message can never
         // store the same transaction twice.
         const operationKeys = createBotOperationKeys(idempotencyKey);
@@ -1461,6 +1480,7 @@ Deno.serve(async (req: Request) => {
                 !(functionCalls && functionCalls.length > 0),
               mode: groundingMode,
               modelReplyUnavailable,
+              declaredKind: response?.replyKind,
             });
             groundingAudit = grounding.audit;
             if (grounding.status === "tool_calls") {
@@ -1499,7 +1519,20 @@ Deno.serve(async (req: Request) => {
 
             // Every exit from this dispatch reaches the bookkeeping below, so each
             // call gets exactly one tool response and one entry in the turn ledger.
+            // A change runs only under a durable claim of its operation, so a
+            // repeat of this message can never send it a second time.
+            let operationClaim: BotOperationClaim | null = null;
             toolDispatch: try {
+              operationClaim = await claimBotToolCall({
+                supabase,
+                operationKeys,
+                call,
+              });
+              if (!operationClaim.run) {
+                toolResult = operationClaim.result ?? {};
+                break toolDispatch;
+              }
+              writeTransport.begin();
               if (
                 [
                   "list_expenses",
@@ -1985,6 +2018,7 @@ Deno.serve(async (req: Request) => {
                     preferredTimezone: userTimezone,
                     notifyActor: true,
                     idempotencyKey: await operationKeys.saveKey({
+                      item: call.args.request_item,
                       type: transaction.type,
                       amount: transaction.amount,
                       currency: currencyResult.currency,
@@ -2136,6 +2170,7 @@ Deno.serve(async (req: Request) => {
 
                   batchTransactions.push({
                     idempotencyKey: await operationKeys.saveKey({
+                      item: row.request_item,
                       type: transaction.type,
                       amount: transaction.amount,
                       currency: currencyResult.currency,
@@ -2295,7 +2330,7 @@ Deno.serve(async (req: Request) => {
                 }
               } else if (call.name === "create_wallet_transfer") {
                 const walletResult = await createBotWalletTransferFromToolCall({
-                  operationKeys,
+                  operationKey: operationClaim?.key,
                   supabase,
                   internalFunctionKey,
                   userId,
@@ -2897,7 +2932,8 @@ Deno.serve(async (req: Request) => {
 
                         const success = !error && data?.success === true;
                         if (success) {
-                          toolResult = { success: true };
+                          // The stored row, as the update function returned it.
+                          toolResult = { success: true, updated: data?.data };
                         } else {
                           const status = (error as any)?.status;
                           const httpStatus =
@@ -3004,7 +3040,7 @@ Deno.serve(async (req: Request) => {
                     resolved.candidate.id,
                   );
                   toolResult = deleteResult.success
-                    ? { success: true }
+                    ? { success: true, deleted: resolved.candidate }
                     : { error: deleteResult.formatted };
                   if (!deleteResult.success) {
                     await reportTelegramToolInvokeFailure({
@@ -3292,6 +3328,13 @@ Deno.serve(async (req: Request) => {
               }
             } catch (e) {
               toolResult = { error: String(e) };
+              writeTransport.threw();
+            }
+            if (operationClaim?.run) {
+              toolResult = await operationClaim.settle(
+                toolResult ?? {},
+                writeTransport.uncertain(),
+              );
             }
 
             if (shouldReportBotToolResult(toolResult)) {
@@ -3362,10 +3405,13 @@ Deno.serve(async (req: Request) => {
           // When the turn only asked to save transactions and code can state the
           // outcome by itself, the reply is written by the backend from the
           // stored rows. No model writes it and none needs to review it.
-          const backendReply = wantsModelFollowUp(functionCalls)
-            ? null
-            : buildBackendTurnReply(turnLedger, replyLanguage);
-          if (backendReply) {
+          const backendReply = buildBackendTurnReply(turnLedger, replyLanguage);
+          // The model said these calls are not the whole request. It answers
+          // the rest; if no such answer is delivered, the user is told so.
+          if (backendReply && !coversWholeRequest(functionCalls)) {
+            remainderPending = true;
+          }
+          if (backendReply && !remainderPending) {
             finalResponseText = backendReply.text;
             groundingAudit = backendAuthoredAudit(
               groundingMode,
@@ -3384,6 +3430,7 @@ Deno.serve(async (req: Request) => {
                 fallbackModelName: FALLBACK_MODEL_NAME,
                 fallbackChatFactory: (modelName, history) => {
                   return createVertexBotChatSession({
+                    structuredReplies: true,
                     modelName,
                     systemInstruction: telegramSystemInstruction,
                     history,
@@ -3476,6 +3523,9 @@ Deno.serve(async (req: Request) => {
           ledger: turnLedger,
           language: replyLanguage,
           replyWasReplaced: groundingAudit?.replaced === true,
+          remainderUnanswered:
+            remainderPending &&
+            (groundingAudit?.replaced === true || modelReplyUnavailable),
         });
         const groundingRecord = buildGroundingRecord({
           audit: groundingAudit,

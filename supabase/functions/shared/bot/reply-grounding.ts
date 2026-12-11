@@ -3,7 +3,11 @@
 import { GEMINI_MODEL_FALLBACKS } from "../gemini-models.ts";
 import { createVertexGenerativeAI } from "../vertex-ai-chat.ts";
 import { botMessage, type BotMessageKey } from "./bot-messages.ts";
-import { stripModelAuthoredReceiptLines } from "./save-receipt.ts";
+import { declaresChange, REPLY_KINDS } from "./reply-intent.ts";
+import {
+  buildBackendTurnReply,
+  stripModelAuthoredReceiptLines,
+} from "./save-receipt.ts";
 import {
   type BotTurnFacts,
   type BotTurnLedger,
@@ -54,7 +58,9 @@ export type ReplyGroundingMode =
 
 export interface ReplyGroundingAudit {
   verdict: ReplyGroundingVerdict | "unverified" | "not_assessed";
-  assessor: "ok" | "unavailable" | "skipped";
+  // "declared": the reply's own declared kind settled the verdict, so the
+  // verifier was not needed.
+  assessor: "ok" | "unavailable" | "skipped" | "declared";
   corrected: boolean;
   replaced: boolean;
   mode: ReplyGroundingMode;
@@ -344,6 +350,9 @@ export async function groundBotReply(params: {
   // True when replyText is a backend failure notice because the model call
   // itself failed. There is no draft to verify, only tool outcomes to report.
   modelReplyUnavailable?: boolean;
+  // What the model declared the reply to be (reply-intent.ts). Null when the
+  // reply came as undeclared plain text.
+  declaredKind?: unknown;
 }): Promise<GroundBotReplyResult> {
   const mode = params.mode ?? REPLY_GROUNDING_MODES.enforce;
   // Receipt lines are reserved for the backend; a draft cannot carry its own.
@@ -392,16 +401,39 @@ export async function groundBotReply(params: {
     audit: audit({ verdict, assessor, replaced: true }),
   });
 
+  // A reply declared as nothing but a report of changes, in a turn whose
+  // every change is confirmed, adds nothing the backend cannot state itself.
+  // The confirmation is written from the stored results and the model's
+  // wording is not used, so there is nothing for the verifier to read.
+  if (params.declaredKind === REPLY_KINDS.action) {
+    const confirmed = buildBackendTurnReply(params.ledger, params.language);
+    if (confirmed && !confirmed.replacesStatus) {
+      return {
+        status: "accepted",
+        text: confirmed.text,
+        audit: backendAuthoredAudit(mode, false),
+      };
+    }
+  }
+
+  // A reply that declares a change, in a turn that stored none, is settled
+  // by that comparison alone. Every other reply is read by the verifier.
+  const declaredWithoutChange = (kind: unknown) =>
+    declaresChange(kind) && !facts.writeSucceeded;
+  const settledByDeclaration = declaredWithoutChange(params.declaredKind);
+
   let verdict: ReplyGroundingVerdict;
   try {
-    verdict = decideReplyGrounding(
-      await params.assess({
-        replyText: text,
-        evidence,
-        userMessage: params.userMessage,
-      }),
-      facts,
-    );
+    verdict = settledByDeclaration
+      ? REPLY_GROUNDING_VERDICTS.ungroundedAction
+      : decideReplyGrounding(
+        await params.assess({
+          replyText: text,
+          evidence,
+          userMessage: params.userMessage,
+        }),
+        facts,
+      );
   } catch {
     // Verifier unavailable. A confirmed write keeps its reply because the
     // persisted facts are attached separately; anything else fails closed.
@@ -438,7 +470,7 @@ export async function groundBotReply(params: {
         };
       }
       const rewritten = stripModelAuthoredReceiptLines(response.text());
-      if (rewritten) {
+      if (rewritten && !declaredWithoutChange(response.replyKind)) {
         const second = decideReplyGrounding(
           await params.assess({
             replyText: rewritten,
@@ -459,7 +491,7 @@ export async function groundBotReply(params: {
       // Correction failed; fall through to the backend-authored notice.
     }
   }
-  return replace(verdict, "ok");
+  return replace(verdict, settledByDeclaration ? "declared" : "ok");
 }
 
 // Text-free record of one turn: what the verifier decided and what the tools

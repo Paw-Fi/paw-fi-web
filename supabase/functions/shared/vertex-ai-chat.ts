@@ -1,3 +1,8 @@
+import {
+  type ReplyKind,
+  REPLY_TOOL_DECLARATION,
+  withStructuredReplies,
+} from "./bot/reply-intent.ts";
 import { runWithTimeout } from "./async-timeout.ts";
 import { getGoogleAccessToken } from "./google-auth.ts";
 
@@ -48,6 +53,9 @@ type VertexChatResponse = {
     args?: Record<string, unknown>;
   }>;
   raw: unknown;
+  // Set by a structured-reply session: what the model declared its reply
+  // to be (see bot/reply-intent.ts). Null for an undeclared plain reply.
+  replyKind?: ReplyKind | null;
 };
 
 type VertexSendMessageOptions = {
@@ -83,6 +91,9 @@ type VertexBotChatSessionOptions = {
   systemInstruction: string;
   history: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   tools: any[];
+  // The model answers through reply_to_user with a declared kind instead of
+  // free text (see bot/reply-intent.ts).
+  structuredReplies?: boolean;
   timeoutMs?: number;
   vertexConfig: {
     project: string;
@@ -503,15 +514,26 @@ export function createVertexChatSession(
 export function createVertexBotChatSession(
   options: VertexBotChatSessionOptions,
 ): VertexChatSession {
-  return createVertexChatSession({
+  const tools = normalizeTools(options.tools) ?? [];
+  const session = createVertexChatSession({
     model: options.modelName,
     systemInstruction: options.systemInstruction,
     history: options.history as VertexContent[],
-    tools: options.tools,
+    tools: options.structuredReplies
+      ? [
+        {
+          functionDeclarations: [
+            ...tools.flatMap((tool) => tool.functionDeclarations ?? []),
+            REPLY_TOOL_DECLARATION,
+          ],
+        },
+      ]
+      : options.tools,
     timeoutMs: options.timeoutMs ?? DEFAULT_VERTEX_BOT_TIMEOUT_MS,
     vertex: options.vertexConfig,
     fetchImpl: options.fetchImpl,
   });
+  return options.structuredReplies ? withStructuredReplies(session) : session;
 }
 
 export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {

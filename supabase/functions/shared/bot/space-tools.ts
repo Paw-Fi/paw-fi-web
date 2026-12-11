@@ -47,7 +47,7 @@ export async function createBotSpace(params: {
   userId: string;
   args: Record<string, unknown>;
   defaultCurrency: string;
-}) {
+}): Promise<Record<string, unknown>> {
   const name = readString(params.args.name);
   if (!name) return { error: "Space name is required." };
 
@@ -199,7 +199,7 @@ export async function createBotSpaceInvite(params: {
   userId: string;
   args: Record<string, unknown>;
   spaceMap: Map<string, BotSpaceMeta>;
-}) {
+}): Promise<Record<string, unknown>> {
   const { householdId, spaceMeta } = resolveBotSpaceScope(
     params.args,
     params.spaceMap,

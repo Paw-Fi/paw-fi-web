@@ -10,15 +10,16 @@ import {
   assertEquals,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
-import { runBotOperationOnce } from "../shared/bot/operation-guard.ts";
+import { localizeNotificationCategory } from "../shared/notification-localization.ts";
+import { claimBotOperation } from "../shared/bot/operation-guard.ts";
 import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
 import {
   appendTurnStatus,
   buildBackendTurnReply,
   buildInterruptedTurnText,
   buildSaveStatusLine,
+  coversWholeRequest,
   SAVE_RECEIPT_MARKER,
-  wantsModelFollowUp,
 } from "../shared/bot/save-receipt.ts";
 import { executeTransactionSave } from "../shared/bot/transaction-tool.ts";
 import {
@@ -297,8 +298,36 @@ Deno.test(
       assert(lines[1].startsWith(SAVE_RECEIPT_MARKER), language);
       // The receipt is the stored row: its merchant and its category.
       assert(lines[1].includes("Café Nero"), language);
-      assert(lines[1].includes("coffee & tea"), language);
+      // A built-in category is named in the user's language.
+      assert(
+        lines[1].includes(
+          localizeNotificationCategory("coffee & tea", language) ??
+            "coffee & tea",
+        ),
+        language,
+      );
     }
+    const receiptFor = (category: string, language: string) => {
+      const ledger = createBotTurnLedger();
+      recordBotToolExecution(ledger, "add_transaction", {
+        success: true,
+        data: { ...ROW, category },
+      });
+      return appendTurnStatus({
+        text: "",
+        ledger,
+        language,
+        replyWasReplaced: false,
+      });
+    };
+    assert(receiptFor("coffee & tea", "de").includes("Kaffee & Tee"));
+    assert(receiptFor("coffee & tea", "es").includes("Café y té"));
+    assert(receiptFor("coffee & tea", "ja").includes("コーヒーとお茶"));
+    assert(receiptFor("coffee & tea", "en").includes("coffee & tea"));
+    // A category the user created, and the merchant, are never translated.
+    const custom = receiptFor("Sunday brunch club", "de");
+    assert(custom.includes("Sunday brunch club"), custom);
+    assert(custom.includes("Café Nero"), custom);
     // Amount, currency and date follow the user's own conventions.
     const ledger = createBotTurnLedger();
     recordBotToolExecution(ledger, "add_transaction", {
@@ -363,8 +392,13 @@ Deno.test(
       withResults(saved, ["list_expenses", { success: true, items: [] }]),
       null,
     );
+    // Every kind of stored change is confirmed by the backend.
     assertEquals(
-      withResults(saved, ["update_transaction", { success: true }]),
+      withResults(saved, ["update_transaction", { success: true }])?.text,
+      botMessage("actionCompleted", "en"),
+    );
+    assertEquals(
+      withResults(["create_wallet_transfer", { error: "rejected" }]),
       null,
     );
     assertEquals(
@@ -378,15 +412,20 @@ Deno.test(
       null,
     );
 
+    // Only an explicit "complete" on every change lets the backend reply.
+    const save = (coverage?: unknown) => ({
+      name: "add_transaction",
+      args: { request_coverage: coverage },
+    });
+    assertEquals(coversWholeRequest([save("complete")]), true);
+    assertEquals(coversWholeRequest([save("complete"), save()]), false);
+    assertEquals(coversWholeRequest([save("more_requested")]), false);
+    assertEquals(coversWholeRequest([save(true)]), false);
     assertEquals(
-      wantsModelFollowUp([{ args: { more_to_answer: true } }]),
+      coversWholeRequest([save("complete"), { name: "analyze_expense" }]),
       true,
     );
-    assertEquals(
-      wantsModelFollowUp([{ args: { more_to_answer: "true" } }, null]),
-      false,
-    );
-    assertEquals(wantsModelFollowUp(null), false);
+    assertEquals(coversWholeRequest(null), false);
   },
 );
 
@@ -685,41 +724,44 @@ function fakeOperationStore() {
   };
 }
 
+// Runs one guarded change the way the tool loops do: claim, run, settle.
+async function guarded(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  key: string,
+  fingerprint: string,
+  execute: () => Record<string, unknown>,
+  uncertain = false,
+): Promise<Record<string, unknown>> {
+  const claim = await claimBotOperation({ supabase, key, fingerprint });
+  if (!claim.run) return claim.result ?? {};
+  return await claim.settle(execute(), uncertain);
+}
+
 Deno.test(
   "a change without its own key runs once per operation, even when requested twice or at once",
   async () => {
     const store = fakeOperationStore();
     let transfers = 0;
-    const transfer = () =>
-      runBotOperationOnce({
-        supabase: store.supabase,
-        key: "bot:transfer:0",
-        execute: () => {
-          transfers += 1;
-          return Promise.resolve({
-            result: { success: true, data: { id: "t1" } },
-          });
-        },
-        outcomeOf: (value) =>
-          value.result.success === true ? "persisted" : "uncertain",
+    const transfer = (fingerprint = "200-eur") =>
+      guarded(store.supabase, "bot:transfer:0", fingerprint, () => {
+        transfers += 1;
+        return { success: true, data: { id: "t1" } };
       });
 
     // Two concurrent requests for the same operation: one runs it.
-    const [first, second] = await Promise.all([transfer(), transfer()]);
+    const outcomes = await Promise.all([transfer(), transfer()]);
     assertEquals(transfers, 1);
-    const outcomes = [first, second].map((value) => value.result);
     assert(outcomes.some((result) => result.success === true));
     // The other is told the outcome is unknown; it does not move money again.
-    assert(
-      outcomes.every(
-        (result) => isStored(result) || isUnknown(result),
-      ),
-    );
+    assert(outcomes.every((result) => isStored(result) || isUnknown(result)));
     // Once the first has finished, a repeat gets its stored result.
-    assertEquals((await transfer()).result, {
-      success: true,
-      data: { id: "t1" },
-    });
+    assertEquals(await transfer(), { success: true, data: { id: "t1" } });
+    // The same operation asked for with different content is a conflict:
+    // it is refused, and reported as unconfirmed, not as done.
+    const conflict = await transfer("250-eur");
+    assertEquals(isUnknown(conflict), true);
+    assertEquals(conflict.operation_conflict, true);
     assertEquals(transfers, 1);
   },
 );
@@ -729,25 +771,77 @@ Deno.test(
   async () => {
     const store = fakeOperationStore();
     let attempts = 0;
-    const run = (outcome: "rejected" | "uncertain" | "persisted") =>
-      runBotOperationOnce({
-        supabase: store.supabase,
-        key: "bot:transfer:1",
-        execute: () => {
-          attempts += 1;
-          return Promise.resolve({
-            result:
-              outcome === "persisted" ? { success: true } : { error: "x" },
-          });
-        },
-        outcomeOf: () => outcome,
-      });
+    const run = (result: Record<string, unknown>, uncertain = false) =>
+      guarded(store.supabase, "bot:transfer:1", "f", () => {
+        attempts += 1;
+        return result;
+      }, uncertain);
 
-    assertEquals((await run("rejected")).result, { error: "x" });
-    assertEquals(isUnknown((await run("uncertain")).result), true);
+    assertEquals(await run({ error: "x" }), { error: "x" });
+    // No definite answer from the backend: unknown, and the claim is kept.
+    assertEquals(isUnknown(await run({ error: "timeout" }, true)), true);
     assertEquals(attempts, 2);
-    // The uncertain attempt holds the key: nothing is sent a third time.
-    assertEquals(isUnknown((await run("persisted")).result), true);
+    // Nothing is sent a third time, in this process or any other.
+    assertEquals(isUnknown(await run({ success: true })), true);
     assertEquals(attempts, 2);
+  },
+);
+
+Deno.test(
+  "a change that cannot be claimed does not run",
+  async () => {
+    let attempts = 0;
+    const run = (supabase: unknown) =>
+      guarded(supabase, "bot:transfer:2", "f", () => {
+        attempts += 1;
+        return { success: true };
+      });
+    const failing = (error: unknown) => ({
+      from: () => ({ insert: () => Promise.resolve({ error }) }),
+    });
+    // The database refused or timed out, or the request never arrived.
+    for (
+      const supabase of [
+        failing({ code: "57014", message: "statement timeout" }),
+        failing({ message: "fetch failed" }),
+        {
+          from: () => ({
+            insert: () => Promise.reject(new Error("network down")),
+          }),
+        },
+      ]
+    ) {
+      const result = await run(supabase);
+      assertEquals(result.not_executed, true);
+      assertEquals("success" in result, false);
+      // Nothing ran, so this is a certain "not done", not an unknown.
+      assertEquals(isUnknown(result), false);
+    }
+    assertEquals(attempts, 0);
+
+    // A claim that exists but cannot be read may belong to a stored change.
+    const unreadable = {
+      from: () => {
+        const query = {
+          insert: () => Promise.resolve({ error: { code: "23505" } }),
+          select: () => query,
+          eq: () => query,
+          maybeSingle: () =>
+            Promise.resolve({ data: null, error: { message: "timeout" } }),
+        };
+        return query;
+      },
+    };
+    assertEquals(isUnknown(await run(unreadable)), true);
+    assertEquals(attempts, 0);
+
+    const ledger = createBotTurnLedger();
+    recordBotToolExecution(
+      ledger,
+      "create_wallet_transfer",
+      await run(failing({ code: "57014" })),
+      {},
+    );
+    assertEquals(buildTurnResult(ledger).status, "failed");
   },
 );

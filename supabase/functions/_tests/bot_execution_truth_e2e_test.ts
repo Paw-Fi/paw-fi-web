@@ -53,7 +53,7 @@ interface AppReply {
     status: string;
     saved_transactions: Array<{ id: string }>;
     not_saved_count: number;
-  };
+  } | null;
 }
 
 async function postApp(body: Json): Promise<AppReply> {
@@ -65,7 +65,11 @@ async function postApp(body: Json): Promise<AppReply> {
         "Content-Type": "application/json",
         Authorization: "Bearer test-user-jwt",
       },
-      body: JSON.stringify(body),
+      // Every in-app message carries the client's own id for it.
+      body: JSON.stringify({
+        client_message_id: crypto.randomUUID(),
+        ...body,
+      }),
     }),
   );
   assertEquals(response.status, 200);
@@ -167,7 +171,7 @@ e2e(
     assert(saved(text));
     assert(text.includes("1,45"));
     assert(text.includes("Baluard"));
-    assert(text.includes("groceries"));
+    assert(text.includes("Supermercado"));
     assert(text.includes("17 nov 2026"));
     assertEquals(outcome.reply.turn?.status, "persisted");
     assertEquals(outcome.reply.turn?.saved_transactions[0].id, SAVED_ID);
@@ -223,7 +227,7 @@ e2e(
           calls: [
             {
               name: "add_transaction",
-              args: { ...SAVE_ARGS, more_to_answer: true },
+              args: { ...SAVE_ARGS, request_coverage: "more_requested" },
             },
           ],
         },
@@ -401,7 +405,7 @@ e2e(
           calls: [
             {
               name: "add_transaction",
-              args: { ...SAVE_ARGS, more_to_answer: true },
+              args: { ...SAVE_ARGS, request_coverage: "more_requested" },
             },
           ],
         },
@@ -638,7 +642,7 @@ e2e(
 );
 
 e2e(
-  "truth: the same in-app message sent twice at once stores one transaction, and a later retry is replayed",
+  "truth: the same in-app message sent twice at once runs once, and a later retry is replayed",
   async () => {
     const idempotency = new Map<string, Json>();
     const body = { message: USER_TEXT, client_message_id: "msg-7f3a" };
@@ -648,23 +652,23 @@ e2e(
       idempotency,
       saveDeduplicatesByKey: true,
     };
-    const replies: AppReply[] = [];
+    const replies: Array<AppReply & { pending?: boolean }> = [];
     const outcome = await withBotBackend(scenario, async () => {
       replies.push(...(await Promise.all([postApp(body), postApp(body)])));
     });
-    // Both requests present the same operation key: one stored transaction.
-    assertEquals(outcome.saveCalls.length, 2);
+    // One request runs the turn. The other is told it is still pending and
+    // runs nothing: one model call, one save.
+    assertEquals(outcome.modelPrompts.length, 1);
+    assertEquals(outcome.saveCalls.length, 1);
+    const ran = replies.filter((reply) => !reply.pending);
+    const waiting = replies.filter((reply) => reply.pending);
+    assertEquals([ran.length, waiting.length], [1, 1]);
     assertEquals(
-      outcome.saveCalls[0].idempotencyKey,
-      outcome.saveCalls[1].idempotencyKey,
+      ran[0].turn?.saved_transactions.map((fact) => fact.id),
+      [SAVED_ID],
     );
-    for (const reply of replies) {
-      assertEquals(
-        reply.turn?.saved_transactions.map((fact) => fact.id),
-        [SAVED_ID],
-      );
-      assertEquals(String(reply.text).split(RECEIPT).length - 1, 1);
-    }
+    assertEquals(String(ran[0].text).split(RECEIPT).length - 1, 1);
+    assertEquals(waiting[0].turn, null);
     // A retry after the answer was produced gets that answer back.
     const retry = await withBotBackend(
       { model: [], verifier: [], idempotency },
@@ -675,7 +679,8 @@ e2e(
     assertEquals(retry.modelPrompts.length, 0);
     assertEquals(retry.saveCalls.length, 0);
     assertEquals(replies[2].replayed, true);
-    assertEquals(replies[2].text, replies[0].text);
+    assertEquals(replies[2].text, ran[0].text);
+    assertEquals(replies[2].turn, ran[0].turn);
   },
 );
 

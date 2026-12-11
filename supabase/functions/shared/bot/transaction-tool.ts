@@ -586,6 +586,20 @@ async function readTransactionSave(
     } catch {
       body = null;
     }
+    // This operation already stored a transaction with other values (an
+    // earlier attempt of the same message read the request differently).
+    // Nothing new is stored, and what is stored is not what this call
+    // asked for, so the outcome is reported as unconfirmed.
+    if (body?.saveKeyConflict === true) {
+      return {
+        state: "rejected",
+        result: {
+          error:
+            "A transaction was already recorded for this part of the user's message with different details. Nothing new was saved. Do not send it again; tell the user to check the Moneko app.",
+          outcome_unknown: true,
+        },
+      };
+    }
     return {
       state: "rejected",
       result: {

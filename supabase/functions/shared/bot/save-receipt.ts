@@ -1,9 +1,11 @@
+import { localizeNotificationCategory } from "../notification-localization.ts";
 import { botMessage, resolveBotIntlLocale } from "./bot-messages.ts";
+import { isWriteMutationToolName } from "./mutation-claim-guard.ts";
 import {
   BOT_ACTION_STATES,
   BOT_TOOL_KINDS,
   type BotTurnLedger,
-  isTransactionSaveTool,
+  type ConfirmedChangeFact,
   type SavedTransactionFact,
   summarizeBotTurn,
 } from "./turn-ledger.ts";
@@ -15,17 +17,30 @@ import {
 export const SAVE_RECEIPT_MARKER = "🧾";
 const MAX_RECEIPT_LINES = 10;
 
-function formatAmount(fact: SavedTransactionFact, locale: string): string {
-  const amount = fact.amount as number;
-  const currency = fact.currency as string;
-  let formatted: string;
+function formatMoney(amount: number, currency: string, locale: string): string {
   try {
-    formatted = new Intl.NumberFormat(locale, { style: "currency", currency })
+    return new Intl.NumberFormat(locale, { style: "currency", currency })
       .format(amount);
   } catch {
-    formatted = `${amount} ${currency}`;
+    return `${amount} ${currency}`;
   }
+}
+
+function formatAmount(fact: SavedTransactionFact, locale: string): string {
+  const formatted = formatMoney(
+    fact.amount as number,
+    fact.currency as string,
+    locale,
+  );
   return fact.type === "income" ? `+${formatted}` : formatted;
+}
+
+// A built-in category is shown under its name in the user's language, from
+// the same catalog the app's notifications use. A category the user created
+// is shown exactly as they stored it.
+function categoryLabel(category: string, label: string, language: unknown) {
+  if (!category || category.toLowerCase() === label.toLowerCase()) return "";
+  return localizeNotificationCategory(category, language) ?? category;
 }
 
 function formatDate(date: string, locale: string): string {
@@ -52,9 +67,7 @@ export function buildSavedTransactionReceipt(
       `${SAVE_RECEIPT_MARKER} ${formatAmount(fact, locale)}`,
       fact.label,
       // The stored category, unless it only repeats the label.
-      fact.category.toLowerCase() === fact.label.toLowerCase()
-        ? ""
-        : fact.category,
+      categoryLabel(fact.category, fact.label, language),
       `${formatDate(fact.date as string, locale)}${
         fact.recurring ? " 🔁" : ""
       }`,
@@ -66,6 +79,58 @@ export function buildSavedTransactionReceipt(
     );
   }
   return lines.join("\n");
+}
+
+// One symbol per kind of change. Symbols need no translation; everything
+// after them is a stored value or a locale-formatted number or date.
+const CHANGE_SYMBOLS: Record<string, string> = {
+  update_transaction: "✏️",
+  delete_transaction: "🗑️",
+  delete_pocket: "🗑️",
+  create_wallet: "👛",
+  update_wallet: "👛",
+  create_wallet_transfer: "↔️",
+  set_budget: "📊",
+  confirm_budget: "📊",
+  set_pocket: "📊",
+  manage_recurring: "🔁",
+  create_space: "👥",
+  update_space_settings: "👥",
+  set_default_space: "👥",
+  create_space_invite: "✉️",
+  create_custom_category: "🏷️",
+  set_currency: "⚙️",
+  set_language: "⚙️",
+};
+
+// One line per confirmed change that is not a new transaction, written from
+// what the backend returned for it. A change with nothing to itemize gets no
+// line: the confirmation above it already says it was done.
+export function buildConfirmedChangeReceipt(
+  changes: readonly ConfirmedChangeFact[],
+  language: unknown,
+): string {
+  const locale = resolveBotIntlLocale(language);
+  const lines = changes.flatMap((fact) => {
+    const details = [
+      fact.amount !== null && fact.currency !== null
+        ? formatMoney(fact.amount, fact.currency, locale)
+        : "",
+      fact.label,
+      categoryLabel(fact.category, fact.label, language),
+      ...fact.parts,
+      // A currency with no amount is itself what changed or was created.
+      fact.amount === null && fact.currency ? fact.currency : "",
+      fact.date ? formatDate(fact.date, locale) : "",
+      fact.link,
+    ].filter(Boolean);
+    return details.length === 0 ? [] : [
+      `${SAVE_RECEIPT_MARKER} ${CHANGE_SYMBOLS[fact.tool] ?? "✅"} ${
+        details.join(" · ")
+      }`,
+    ];
+  });
+  return lines.slice(0, MAX_RECEIPT_LINES).join("\n");
 }
 
 // The marker is reserved for the backend. Any line the model starts with it is
@@ -109,34 +174,39 @@ export function buildSaveStatusLine(
   return lines.join("\n");
 }
 
-// The whole reply for a turn whose only requested actions were transaction
-// saves (optionally after extracting them), when code can state the outcome
-// by itself. No model writes or reviews this text:
-// - every requested transaction was stored: a localized confirmation, to
-//   which appendTurnStatus adds one receipt line per stored row;
-// - none was stored and the outcome of the attempt is unknown: the localized
-//   notice that it could not be confirmed.
-// Anything else (a rejection to explain, a question to ask, other tools in
-// the turn, or a request the model flagged as needing a further answer)
-// returns null and the model replies, under the reply verifier.
+// The whole reply for a turn whose only requested actions were changes to
+// the user's data (optionally after extracting or drafting them), when code
+// can state the outcome by itself. No model writes or reviews this text:
+// - every requested change is confirmed by the backend: a localized
+//   confirmation, to which appendTurnStatus adds one line per stored
+//   transaction and per other confirmed change;
+// - nothing was stored and the outcome of every attempt is unknown: the
+//   localized notice that it could not be confirmed.
+// Anything else (a rejection to explain, a question to ask, a lookup in the
+// turn, a part that was not stored) returns null and the model replies,
+// under the reply verifier.
 export function buildBackendTurnReply(
   ledger: BotTurnLedger,
   language: unknown,
 ): { text: string; replacesStatus: boolean } | null {
-  const saves = ledger.executions.filter((item) =>
-    isTransactionSaveTool(item.tool)
+  const writes = ledger.executions.filter((item) =>
+    item.kind === BOT_TOOL_KINDS.write
   );
-  if (saves.length === 0) return null;
-  const onlySavesAndDrafts = ledger.executions.every((item) =>
-    isTransactionSaveTool(item.tool) ||
+  if (writes.length === 0) return null;
+  // A change that succeeded in a way the user must be told about in words
+  // (an invitation whose email could not be sent) is left to the model.
+  if (ledger.needsExplanation) return null;
+  // A language change takes effect in the reply that confirms it.
+  language = ledger.replyLanguage ?? language;
+  const onlyChangesAndDrafts = ledger.executions.every((item) =>
+    item.kind === BOT_TOOL_KINDS.write ||
     (item.kind === BOT_TOOL_KINDS.analysis && item.succeeded)
   );
-  if (!onlySavesAndDrafts) return null;
+  if (!onlyChangesAndDrafts) return null;
 
   if (
-    saves.every((item) => item.state === BOT_ACTION_STATES.persisted) &&
+    writes.every((item) => item.state === BOT_ACTION_STATES.persisted) &&
     ledger.batchRowsNotSaved === 0 &&
-    ledger.savedTransactions.length > 0 &&
     ledger.savedTransactions.every((fact) =>
       fact.amount !== null && fact.currency !== null && fact.date !== null
     )
@@ -148,7 +218,8 @@ export function buildBackendTurnReply(
   }
   if (
     ledger.savedTransactions.length === 0 &&
-    saves.every((item) => item.state === BOT_ACTION_STATES.unknown)
+    ledger.changes.length === 0 &&
+    writes.every((item) => item.state === BOT_ACTION_STATES.unknown)
   ) {
     return {
       text: botMessage("outcomeUnconfirmed", language),
@@ -158,16 +229,32 @@ export function buildBackendTurnReply(
   return null;
 }
 
-// The save tools let the model say, as a structured flag, that the user's
-// message asks for something beyond the save. Only then does the model write
-// the reply; the flag never affects what is reported as saved.
-export function wantsModelFollowUp(
+// Every tool that changes data requires the model to state, as a structured
+// value, whether its calls in this response cover everything the user's
+// message asked for. The backend writes the reply only when every such call
+// says "complete". A missing or different value means the model still has
+// something to answer, so it is asked to: a request is never dropped because
+// a flag was left out.
+export const REQUEST_COVERAGE = {
+  complete: "complete",
+  moreRequested: "more_requested",
+} as const;
+
+export function coversWholeRequest(
   calls:
-    | ReadonlyArray<{ args?: Record<string, unknown> | null } | null | undefined>
+    | ReadonlyArray<
+      { name?: unknown; args?: Record<string, unknown> | null } | null | undefined
+    >
     | null
     | undefined,
 ): boolean {
-  return (calls ?? []).some((call) => call?.args?.more_to_answer === true);
+  const writes = (calls ?? []).filter((call) =>
+    typeof call?.name === "string" && isWriteMutationToolName(call.name)
+  );
+  return writes.length > 0 &&
+    writes.every((call) =>
+      call?.args?.request_coverage === REQUEST_COVERAGE.complete
+    );
 }
 
 // Closes every reply with the facts code can vouch for: a receipt per stored
@@ -179,20 +266,28 @@ export function appendTurnStatus(params: {
   ledger: BotTurnLedger;
   language: unknown;
   replyWasReplaced: boolean;
+  // The model said the message asked for more than the confirmed changes,
+  // and no model reply to that remainder was delivered.
+  remainderUnanswered?: boolean;
 }): string {
+  const language = params.ledger.replyLanguage ?? params.language;
   return [
     stripModelAuthoredReceiptLines(params.text),
     buildSavedTransactionReceipt(
       params.ledger.savedTransactions,
-      params.language,
+      language,
     ),
+    buildConfirmedChangeReceipt(params.ledger.changes, language),
     // A notice that replaced the reply already says what did not happen. The
     // one notice that says something did happen ("done") still needs the
     // line for whatever part of the request was not stored.
     params.replyWasReplaced &&
       !summarizeBotTurn(params.ledger).writeSucceeded
       ? ""
-      : buildSaveStatusLine(params.ledger, params.language),
+      : buildSaveStatusLine(params.ledger, language),
+    params.remainderUnanswered
+      ? botMessage("partNotAnswered", language)
+      : "",
   ].filter(Boolean).join("\n\n");
 }
 

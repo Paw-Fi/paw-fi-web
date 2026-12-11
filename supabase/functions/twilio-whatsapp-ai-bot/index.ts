@@ -157,6 +157,7 @@ import {
 } from "../shared/bot/reply-grounding.ts";
 import {
   type BotTurnLedger,
+  type BotTurnResult,
   buildTurnResult,
   createBotTurnLedger,
   recordBotToolExecution,
@@ -167,9 +168,14 @@ import {
   appendTurnStatus,
   buildBackendTurnReply,
   buildInterruptedTurnText,
-  wantsModelFollowUp,
+  coversWholeRequest,
 } from "../shared/bot/save-receipt.ts";
 import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
+import {
+  type BotOperationClaim,
+  claimBotToolCall,
+} from "../shared/bot/operation-guard.ts";
+import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
@@ -248,7 +254,15 @@ type IdempotencyRecord = {
   // The turn ran to completion and response_text is its real reply; only
   // delivering it failed.
   turn_completed?: boolean;
+  // When this message was first accepted.
+  started_at?: string;
+  // The structured result of a finished in-app turn, replayed with its text.
+  turn?: BotTurnResult;
 };
+
+// How long a message that is still being processed is answered with
+// "pending" instead of being processed a second time.
+const APP_TURN_IN_FLIGHT_MS = 90_000;
 
 function xmlResponse(xml: string, status = 200) {
   return new Response(xml, {
@@ -684,9 +698,17 @@ async function reserveTwilioIdempotency(
   supabase: SupabaseJsClient,
   key: string,
   ttlMinutes: number = IDEMPOTENCY_TTL_MINUTES,
-): Promise<{ status: "new" | "duplicate"; result?: IdempotencyRecord | null }> {
+): Promise<{
+  // "unavailable": the message could not be claimed, so it must not be
+  // processed; processing it unclaimed would allow it to run twice.
+  status: "new" | "duplicate" | "unavailable";
+  result?: IdempotencyRecord | null;
+}> {
   const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000).toISOString();
-  const result: IdempotencyRecord = { status: "processing" };
+  const result: IdempotencyRecord = {
+    status: "processing",
+    started_at: new Date().toISOString(),
+  };
 
   const { error } = await supabase
     .from("idempotency_keys")
@@ -723,7 +745,7 @@ async function reserveTwilioIdempotency(
     phase: "idempotency_reserve",
     error,
   });
-  return { status: "new" };
+  return { status: "unavailable" };
 }
 
 async function updateTwilioIdempotency(
@@ -866,7 +888,12 @@ Deno.serve(async (req: Request) => {
   const isJsonApp = contentType.includes("application/json") && !!authHeader;
 
   // --- Supabase clients (used by both channels) ---
-  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  // Watches the requests each tool call sends, so a change that got no
+  // definite answer is reported as unknown, never as failed.
+  const writeTransport = createWriteTransport();
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    global: { fetch: writeTransport.fetch },
+  });
   const supabaseAuthed = SUPABASE_ANON_KEY
     ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         global: { headers: { Authorization: authHeader } },
@@ -1015,24 +1042,77 @@ Deno.serve(async (req: Request) => {
       typeof payload.client_message_id === "string"
         ? payload.client_message_id.trim().slice(0, 100)
         : "";
-    const appIdempotencyKey = clientMessageId
-      ? `app_chat:${userId}:${clientMessageId}`
-      : null;
-    if (appIdempotencyKey) {
+    // Without it a retry could not be told from a new message, so the
+    // message is not accepted.
+    if (!clientMessageId) {
+      return jsonResponse(
+        {
+          error: "client_message_id is required",
+          code: "CLIENT_MESSAGE_ID_REQUIRED",
+        },
+        400,
+      );
+    }
+    const appIdempotencyKey = `app_chat:${userId}:${clientMessageId}`;
+    {
       const reserve = await reserveTwilioIdempotency(
         supabase,
         appIdempotencyKey,
       );
-      const earlier = reserve.status === "duplicate" ? reserve.result : null;
-      if (
-        earlier?.status === "done" &&
-        typeof earlier.response_text === "string"
-      ) {
-        return jsonResponse({
-          text: earlier.response_text,
-          mediaUrl: earlier.media_url,
-          replayed: true,
-        });
+      const unavailable = () =>
+        jsonResponse(
+          {
+            error: "Temporarily unavailable. Nothing was changed.",
+            code: "TEMPORARILY_UNAVAILABLE",
+            retryable: true,
+          },
+          503,
+        );
+      // The message could not be claimed, so nothing is run. The client
+      // keeps it and sends it again with the same id.
+      if (reserve.status === "unavailable") return unavailable();
+      if (reserve.status === "duplicate") {
+        const earlier = reserve.result;
+        if (!earlier) return unavailable();
+        if (
+          earlier.status === "done" &&
+          typeof earlier.response_text === "string"
+        ) {
+          return jsonResponse({
+            text: earlier.response_text,
+            mediaUrl: earlier.media_url,
+            turn: earlier.turn ?? null,
+            replayed: true,
+          });
+        }
+        const pending = () =>
+          jsonResponse({ text: "", turn: null, pending: true });
+        // The same message is still being processed by another request. It
+        // is not run a second time; the client keeps it pending and asks
+        // again with the same id.
+        const startedAt = Date.parse(earlier.started_at ?? "");
+        if (
+          earlier.status === "processing" &&
+          Date.now() - startedAt < APP_TURN_IN_FLIGHT_MS
+        ) {
+          return pending();
+        }
+        // The earlier request never finished. Exactly one retry takes the
+        // message over; every change it repeats is protected by the same
+        // operation identities as before.
+        const { data: taken, error: takeError } = await supabase
+          .from("idempotency_keys")
+          .update({
+            result: {
+              status: "processing",
+              started_at: new Date().toISOString(),
+            },
+          })
+          .eq("key", appIdempotencyKey)
+          .eq("result->>started_at", earlier.started_at ?? "")
+          .select("key");
+        if (takeError) return unavailable();
+        if (!Array.isArray(taken) || taken.length === 0) return pending();
       }
     }
     const attachments: any[] = Array.isArray(payload.attachments)
@@ -1188,6 +1268,7 @@ Deno.serve(async (req: Request) => {
     ];
 
     let activeChat = createVertexBotChatSession({
+      structuredReplies: true,
       modelName: MODEL_NAME,
       systemInstruction: appSystemInstruction,
       history: rawHistory as any,
@@ -1207,6 +1288,7 @@ Deno.serve(async (req: Request) => {
     let modelReplyUnavailable = false;
     // Ground truth for this turn, built only from tool results.
     const turnLedger = createBotTurnLedger();
+    let remainderPending = false;
     // One stable identity per requested save, so this message can never
     // store the same transaction twice.
     const operationKeys = createBotOperationKeys(appIdempotencyKey);
@@ -1232,6 +1314,7 @@ Deno.serve(async (req: Request) => {
           fallbackModelName: FALLBACK_MODEL_NAME,
           fallbackChatFactory: (modelName, history) => {
             return createVertexBotChatSession({
+              structuredReplies: true,
               modelName,
               systemInstruction: appSystemInstruction,
               history,
@@ -1305,6 +1388,7 @@ Deno.serve(async (req: Request) => {
             !(functionCalls && functionCalls.length > 0),
           mode: groundingMode,
           modelReplyUnavailable,
+          declaredKind: response?.replyKind,
         });
         groundingAudit = grounding.audit;
         if (grounding.status === "tool_calls") {
@@ -1336,7 +1420,20 @@ Deno.serve(async (req: Request) => {
             : call.name;
         // Every exit from this dispatch reaches the bookkeeping below, so each
         // call gets exactly one tool response and one entry in the turn ledger.
+        // A change runs only under a durable claim of its operation, so a
+        // repeat of this message can never send it a second time.
+        let operationClaim: BotOperationClaim | null = null;
         toolDispatch: try {
+          operationClaim = await claimBotToolCall({
+            supabase,
+            operationKeys,
+            call,
+          });
+          if (!operationClaim.run) {
+            toolResult = operationClaim.result ?? {};
+            break toolDispatch;
+          }
+          writeTransport.begin();
           if (
             [
               "list_expenses",
@@ -1808,7 +1905,8 @@ Deno.serve(async (req: Request) => {
                     const success = !error && data?.success === true;
 
                     if (success) {
-                      toolResult = { success: true };
+                      // The stored row, as the update function returned it.
+                      toolResult = { success: true, updated: data?.data };
                     } else {
                       const status = (error as any)?.status;
                       const formattedBase = error
@@ -1886,7 +1984,7 @@ Deno.serve(async (req: Request) => {
                 resolved.candidate.id,
               );
               toolResult = deleteResult.success
-                ? { success: true }
+                ? { success: true, deleted: resolved.candidate }
                 : {
                     error: deleteResult.formatted,
                   };
@@ -2041,6 +2139,7 @@ Deno.serve(async (req: Request) => {
                 preferredTimezone: userTimezone,
                 notifyActor: true,
                 idempotencyKey: await operationKeys.saveKey({
+                  item: call.args.request_item,
                   type: transaction.type,
                   amount: transaction.amount,
                   currency: currencyResult.currency,
@@ -2168,6 +2267,7 @@ Deno.serve(async (req: Request) => {
 
                 batchTransactions.push({
                   idempotencyKey: await operationKeys.saveKey({
+                    item: tx.request_item,
                     type: transaction.type,
                     amount: transaction.amount,
                     currency: currencyResult.currency,
@@ -2300,7 +2400,7 @@ Deno.serve(async (req: Request) => {
             }
           } else if (call.name === "create_wallet_transfer") {
             const walletResult = await createBotWalletTransferFromToolCall({
-              operationKeys,
+              operationKey: operationClaim?.key,
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
@@ -2361,6 +2461,13 @@ Deno.serve(async (req: Request) => {
           }
         } catch (e) {
           toolResult = { error: String(e) };
+          writeTransport.threw();
+        }
+        if (operationClaim?.run) {
+          toolResult = await operationClaim.settle(
+            toolResult ?? {},
+            writeTransport.uncertain(),
+          );
         }
 
         if (shouldReportBotToolResult(toolResult)) {
@@ -2405,10 +2512,13 @@ Deno.serve(async (req: Request) => {
       // When the turn only asked to save transactions and code can state the
       // outcome by itself, the reply is written by the backend from the
       // stored rows. No model writes it and none needs to review it.
-      const backendReply = wantsModelFollowUp(functionCalls)
-        ? null
-        : buildBackendTurnReply(turnLedger, userLang);
-      if (backendReply) {
+      const backendReply = buildBackendTurnReply(turnLedger, userLang);
+      // The model said these calls are not the whole request. It answers
+      // the rest; if no such answer is delivered, the user is told so.
+      if (backendReply && !coversWholeRequest(functionCalls)) {
+        remainderPending = true;
+      }
+      if (backendReply && !remainderPending) {
         finalResponseText = backendReply.text;
         groundingAudit = backendAuthoredAudit(
           groundingMode,
@@ -2427,6 +2537,7 @@ Deno.serve(async (req: Request) => {
             fallbackModelName: FALLBACK_MODEL_NAME,
             fallbackChatFactory: (modelName, history) => {
               return createVertexBotChatSession({
+                structuredReplies: true,
                 modelName,
                 systemInstruction: appSystemInstruction,
                 history,
@@ -2495,6 +2606,9 @@ Deno.serve(async (req: Request) => {
       ledger: turnLedger,
       language: userLang,
       replyWasReplaced: groundingAudit?.replaced === true,
+      remainderUnanswered:
+        remainderPending &&
+        (groundingAudit?.replaced === true || modelReplyUnavailable),
     });
     const appGroundingRecord = buildGroundingRecord({
       audit: groundingAudit,
@@ -2519,20 +2633,20 @@ Deno.serve(async (req: Request) => {
 
     // A replaced reply carries no chart from the turn it replaced.
     const appMediaUrl = groundingAudit?.replaced ? undefined : mediaUrl;
-    if (appIdempotencyKey) {
-      await updateTwilioIdempotency(supabase, appIdempotencyKey, {
-        status: "done",
-        response_text: finalResponseText,
-        media_url: appMediaUrl,
-      });
-    }
+    // What the turn actually did, from tool outcomes only. Clients render
+    // confirmed changes and refresh their data from this, never from the
+    // wording of `text`.
+    const appTurnResult = buildTurnResult(turnLedger);
+    await updateTwilioIdempotency(supabase, appIdempotencyKey, {
+      status: "done",
+      response_text: finalResponseText,
+      media_url: appMediaUrl,
+      turn: appTurnResult,
+    });
     return jsonResponse({
       text: finalResponseText,
       mediaUrl: appMediaUrl,
-      // What the turn actually did, from tool outcomes only. Clients render
-      // saved transactions and refresh their data from this, never from the
-      // wording of `text`.
-      turn: buildTurnResult(turnLedger),
+      turn: appTurnResult,
     });
   }
 
@@ -2636,6 +2750,10 @@ Deno.serve(async (req: Request) => {
 
   if (idempotencyKey) {
     const reserve = await reserveTwilioIdempotency(supabase, idempotencyKey);
+    if (reserve.status === "unavailable") {
+      // The message could not be claimed, so nothing is run.
+      return xmlResponse(buildTwimlMessage(null), 503);
+    }
     if (reserve.status === "duplicate") {
       const existing = reserve.result;
       if (
@@ -3478,6 +3596,7 @@ Deno.serve(async (req: Request) => {
     const aiOuterTimeoutMs = hasAttachment ? 120000 : 60000;
 
     let activeChat = createVertexBotChatSession({
+      structuredReplies: true,
       modelName: MODEL_NAME,
       systemInstruction: whatsappSystemInstruction,
       history: historyParts as any,
@@ -3503,6 +3622,7 @@ Deno.serve(async (req: Request) => {
           fallbackModelName: FALLBACK_MODEL_NAME,
           fallbackChatFactory: (modelName, history) => {
             return createVertexBotChatSession({
+              structuredReplies: true,
               modelName,
               systemInstruction: whatsappSystemInstruction,
               history,
@@ -3599,6 +3719,7 @@ Deno.serve(async (req: Request) => {
     let toolSucceededAny = false;
     // Ground truth for this turn, built only from tool results.
     const turnLedger = createBotTurnLedger();
+    let remainderPending = false;
     // One stable identity per requested save, so this message can never
     // store the same transaction twice.
     const operationKeys = createBotOperationKeys(idempotencyKey);
@@ -3657,6 +3778,7 @@ Deno.serve(async (req: Request) => {
             !(functionCalls && functionCalls.length > 0),
           mode: groundingMode,
           modelReplyUnavailable,
+          declaredKind: response?.replyKind,
         });
         groundingAudit = grounding.audit;
         if (grounding.status === "tool_calls") {
@@ -3692,7 +3814,20 @@ Deno.serve(async (req: Request) => {
         });
         // Every exit from this dispatch reaches the bookkeeping below, so each
         // call gets exactly one tool response and one entry in the turn ledger.
+        // A change runs only under a durable claim of its operation, so a
+        // repeat of this message can never send it a second time.
+        let operationClaim: BotOperationClaim | null = null;
         toolDispatch: try {
+          operationClaim = await claimBotToolCall({
+            supabase,
+            operationKeys,
+            call,
+          });
+          if (!operationClaim.run) {
+            toolResult = operationClaim.result ?? {};
+            break toolDispatch;
+          }
+          writeTransport.begin();
           if (
             [
               "list_expenses",
@@ -4062,6 +4197,7 @@ Deno.serve(async (req: Request) => {
                 preferredTimezone: userTimezone,
                 notifyActor: true,
                 idempotencyKey: await operationKeys.saveKey({
+                  item: call.args.request_item,
                   type: type,
                   amount: transaction.amount,
                   currency: currencyResult.currency,
@@ -4228,6 +4364,7 @@ Deno.serve(async (req: Request) => {
 
               batchTransactions.push({
                 idempotencyKey: await operationKeys.saveKey({
+                  item: tx.request_item,
                   type: transaction.type,
                   amount: transaction.amount,
                   currency: currencyResult.currency,
@@ -4397,7 +4534,7 @@ Deno.serve(async (req: Request) => {
             }
           } else if (call.name === "create_wallet_transfer") {
             const walletResult = await createBotWalletTransferFromToolCall({
-              operationKeys,
+              operationKey: operationClaim?.key,
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
@@ -4757,7 +4894,8 @@ Deno.serve(async (req: Request) => {
                         const success = !error && data?.success === true;
 
                         if (success) {
-                          toolResult = { success: true };
+                          // The stored row, as the update function returned it.
+                          toolResult = { success: true, updated: data?.data };
                         } else {
                           const status = (error as any)?.status;
                           const formattedBase = error
@@ -4853,7 +4991,7 @@ Deno.serve(async (req: Request) => {
                 expenseId,
               );
               toolResult = deleteResult.success
-                ? { success: true }
+                ? { success: true, deleted: resolved.candidate }
                 : { error: deleteResult.formatted };
             }
           } else if (executionToolName === "list_expenses") {
@@ -5313,9 +5451,16 @@ Deno.serve(async (req: Request) => {
           }
         } catch (e) {
           toolResult = { error: String(e) };
+          writeTransport.threw();
           if (WHATSAPP_DEBUG) {
             debugNotes.push(`tool exception (${call.name}): ${String(e)}`);
           }
+        }
+        if (operationClaim?.run) {
+          toolResult = await operationClaim.settle(
+            toolResult ?? {},
+            writeTransport.uncertain(),
+          );
         }
 
         debugLog(WHATSAPP_DEBUG, "tool result", {
@@ -5375,10 +5520,13 @@ Deno.serve(async (req: Request) => {
       // When the turn only asked to save transactions and code can state the
       // outcome by itself, the reply is written by the backend from the
       // stored rows. No model writes it and none needs to review it.
-      const backendReply = wantsModelFollowUp(functionCalls)
-        ? null
-        : buildBackendTurnReply(turnLedger, userLang);
-      if (backendReply) {
+      const backendReply = buildBackendTurnReply(turnLedger, userLang);
+      // The model said these calls are not the whole request. It answers
+      // the rest; if no such answer is delivered, the user is told so.
+      if (backendReply && !coversWholeRequest(functionCalls)) {
+        remainderPending = true;
+      }
+      if (backendReply && !remainderPending) {
         finalResponseText = backendReply.text;
         groundingAudit = backendAuthoredAudit(
           groundingMode,
@@ -5397,6 +5545,7 @@ Deno.serve(async (req: Request) => {
             fallbackModelName: FALLBACK_MODEL_NAME,
             fallbackChatFactory: (modelName, history) => {
               return createVertexBotChatSession({
+                structuredReplies: true,
                 modelName,
                 systemInstruction: whatsappSystemInstruction,
                 history,
@@ -5479,6 +5628,9 @@ Deno.serve(async (req: Request) => {
       ledger: turnLedger,
       language: userLang,
       replyWasReplaced: groundingAudit?.replaced === true,
+      remainderUnanswered:
+        remainderPending &&
+        (groundingAudit?.replaced === true || modelReplyUnavailable),
     });
     const groundingRecord = buildGroundingRecord({
       audit: groundingAudit,

@@ -491,5 +491,22 @@
     "vi": "⚠️ Thay đổi bạn yêu cầu chưa được xác nhận. Vui lòng kiểm tra trong ứng dụng Moneko.",
     "zh": "⚠️ 您要求的更改未能确认。请在 Moneko 应用中查看。",
     "zh_TW": "⚠️ 您要求的變更未能確認。請在 Moneko 應用程式中查看。"
+  },
+  "partNotAnswered": {
+    "en": "ℹ️ I couldn't answer the rest of your message just now. Please ask me that part again.",
+    "de": "ℹ️ Den Rest deiner Nachricht konnte ich gerade nicht beantworten. Bitte frag mich diesen Teil noch einmal.",
+    "es": "ℹ️ No he podido responder al resto de tu mensaje ahora mismo. Vuelve a preguntarme esa parte.",
+    "fr": "ℹ️ Je n’ai pas pu répondre au reste de votre message pour l’instant. Reposez-moi cette partie.",
+    "it": "ℹ️ Non sono riuscito a rispondere al resto del tuo messaggio. Chiedimi di nuovo quella parte.",
+    "ja": "ℹ️ メッセージの残りの部分には今お答えできませんでした。その部分をもう一度お尋ねください。",
+    "ko": "ℹ️ 메시지의 나머지 부분에는 지금 답변드리지 못했습니다. 그 부분을 다시 물어봐 주세요.",
+    "nl": "ℹ️ Ik kon de rest van je bericht nu niet beantwoorden. Vraag me dat deel nog een keer.",
+    "ru": "ℹ️ Сейчас не удалось ответить на остальную часть сообщения. Спросите об этом ещё раз.",
+    "th": "ℹ️ ตอนนี้ยังตอบส่วนที่เหลือของข้อความไม่ได้ โปรดถามส่วนนั้นอีกครั้ง",
+    "uk": "ℹ️ Зараз не вдалося відповісти на решту повідомлення. Запитайте про це ще раз.",
+    "ur": "ℹ️ میں ابھی آپ کے پیغام کے باقی حصے کا جواب نہیں دے سکا۔ براہ کرم وہ حصہ دوبارہ پوچھیں۔",
+    "vi": "ℹ️ Tôi chưa thể trả lời phần còn lại trong tin nhắn của bạn. Vui lòng hỏi lại phần đó.",
+    "zh": "ℹ️ 暂时无法回答您消息的其余部分。请再问我一次那部分。",
+    "zh_TW": "ℹ️ 暫時無法回答您訊息的其餘部分。請再問我一次那部分。"
   }
 }

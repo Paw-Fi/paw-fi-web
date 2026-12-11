@@ -59,10 +59,34 @@ export interface SavedTransactionFact {
   recurring: boolean;
 }
 
+// A stored change other than a new transaction, described only with values
+// the backend returned for it. `tool` selects the symbol it is shown with.
+export interface ConfirmedChangeFact {
+  tool: string;
+  amount: number | null;
+  currency: string | null;
+  date: string | null;
+  label: string;
+  category: string;
+  // Named parts of the change with their share, such as pockets of a budget.
+  parts: string[];
+  // A link the change produced for the user, such as an invitation link.
+  link: string;
+}
+
 export interface BotTurnLedger {
   executions: BotToolExecution[];
   savedTransactions: SavedTransactionFact[];
+  // Confirmed changes that are not new transactions: edits, deletions,
+  // wallets, transfers, budgets, pockets, recurring items, spaces, settings.
+  changes: ConfirmedChangeFact[];
   batchRowsNotSaved: number;
+  // Set when the user changed their language in this turn: the reply that
+  // confirms it is already written in the new language.
+  replyLanguage?: string;
+  // A change succeeded in a way the user has to be told about in words,
+  // such as an invitation whose email could not be sent.
+  needsExplanation?: boolean;
 }
 
 export interface BotTurnFacts {
@@ -102,7 +126,12 @@ const NON_EVIDENCE_KEY =
   /(?:^|_)(?:id|ids|url|key|token)$|^_|^has_selection_memory$/i;
 
 export function createBotTurnLedger(): BotTurnLedger {
-  return { executions: [], savedTransactions: [], batchRowsNotSaved: 0 };
+  return {
+    executions: [],
+    savedTransactions: [],
+    changes: [],
+    batchRowsNotSaved: 0,
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -183,6 +212,75 @@ function unwrapSavedRow(data: unknown): Record<string, unknown> | null {
   const outer = asRecord(data);
   if (!outer || typeof outer.id === "string") return outer;
   return outer.success === false ? null : asRecord(outer.data);
+}
+
+const text = (value: unknown, max = 80): string =>
+  typeof value === "string" ? value.trim().slice(0, max) : "";
+
+// Reads what a confirmed change stored from the tool result that reported
+// it. Every value comes from the backend's own response (the stored row, the
+// resolved record, the saved budget); nothing is taken from the model's
+// arguments or prose. A result that carries no describable row still yields
+// a fact, so the change is confirmed even when it cannot be itemized.
+function toConfirmedChangeFact(
+  tool: string,
+  result: Record<string, unknown>,
+): ConfirmedChangeFact {
+  const row = asRecord(result.updated) ?? asRecord(result.deleted) ??
+    asRecord(result.transfer) ?? asRecord(result.budget) ??
+    asRecord(result.pocket) ?? asRecord(result.space) ??
+    asRecord(result.data) ?? result;
+  const cents = [row.amount_cents, row.total_budget_cents].find((value) =>
+    typeof value === "number" && Number.isFinite(value)
+  ) as number | undefined;
+  const major = [row.amountMajor, row.amount].find((value) =>
+    typeof value === "number" && Number.isFinite(value)
+  ) as number | undefined;
+  const amount = cents !== undefined
+    ? cents / 100
+    : major !== undefined
+    ? major
+    : null;
+  const currency = text(row.currency ?? result.currency, 3).toUpperCase();
+  const dateText = text(row.date, 10);
+  const route = text(row.from_name) && text(row.to_name)
+    ? `${text(row.from_name)} → ${text(row.to_name)}`
+    : "";
+  const invited = text(result.invited_email, 120);
+  const label = route || invited ||
+    [
+      row.merchant,
+      row.raw_text,
+      row.description,
+      row.name,
+    ].map((value) => text(value)).find(Boolean) || "";
+  const shares = Array.isArray(result.pockets)
+    ? result.pockets
+    : Array.isArray(result.updated_pockets)
+    ? result.updated_pockets
+    : [];
+  return {
+    tool,
+    amount: amount === null ? null : Math.abs(amount),
+    currency: currency.length === 3 ? currency : null,
+    date: CALENDAR_DATE.test(dateText) ? dateText : null,
+    label,
+    category: text(row.category, 60),
+    link: text(result.invite_url, 500),
+    parts: [
+      // An invitation names the person first, then the Space.
+      ...(invited && text(row.name) ? [text(row.name)] : []),
+      ...shares.slice(0, 12).flatMap((share) => {
+      const item = asRecord(share);
+      const name = text(item?.name, 40);
+      const percentage = item?.percentage ?? item?.budget_percentage;
+      if (!name) return [];
+        return typeof percentage === "number" && Number.isFinite(percentage)
+          ? [`${name} ${Number(percentage.toFixed(2))}%`]
+          : [name];
+      }),
+    ],
+  };
 }
 
 function toolKind(
@@ -274,6 +372,15 @@ export function recordBotToolExecution(
     // Parts of a change the tool itself reports as not stored.
     if (Array.isArray(result?.not_saved)) {
       ledger.batchRowsNotSaved += result.not_saved.length;
+    }
+    if (succeeded && result && kind === BOT_TOOL_KINDS.write) {
+      ledger.changes.push(toConfirmedChangeFact(tool, result));
+      if (tool === "set_language" && text(result.language, 12)) {
+        ledger.replyLanguage = text(result.language, 12);
+      }
+      if (tool === "create_space_invite" && result.email_sent !== true) {
+        ledger.needsExplanation = true;
+      }
     }
   } else {
     succeeded = result !== null && result.success !== false &&
@@ -428,6 +535,7 @@ export interface BotTurnResult {
     | "unknown"
     | "pending_confirmation";
   saved_transactions: SavedTransactionFact[];
+  confirmed_changes: ConfirmedChangeFact[];
   not_saved_count: number;
   operations: BotTurnAudit["operations"];
 }
@@ -448,6 +556,7 @@ export function buildTurnResult(ledger: BotTurnLedger): BotTurnResult {
   return {
     status,
     saved_transactions: ledger.savedTransactions.slice(0, 50),
+    confirmed_changes: ledger.changes.slice(0, 50),
     not_saved_count: ledger.batchRowsNotSaved,
     operations: buildTurnAudit(ledger).operations,
   };

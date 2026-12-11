@@ -280,7 +280,7 @@ e2e(
           calls: [{
             name: "add_transaction",
             // The user asked for more than the save, so the model replies.
-            args: { ...SAVE_ARGS, more_to_answer: true },
+            args: { ...SAVE_ARGS, request_coverage: "more_requested" },
           }],
         },
         { text: SPANISH_SAVE_CLAIM },
