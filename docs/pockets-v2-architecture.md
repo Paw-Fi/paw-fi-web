@@ -1,6 +1,6 @@
 # Pockets V2 — architecture decisions and client contract
 
-Status: implemented on `feat/pockets-v2`, inactive until activation rows exist. Not deployed.
+Status: merged into web `production` and Mobile `main` (Desktop remains on `feat/pockets-v2`); inactive until activation rows exist. Not deployed.
 
 ## Decisions
 
