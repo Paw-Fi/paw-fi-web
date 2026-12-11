@@ -48,7 +48,7 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 
 - `set_pocket_transaction_assignments_v1(user, mutation_id, changes[{expenseId | clientSaveKey, pocketId, state}])` → `{success, assignments[{expenseId, pocketId, state, revision, updatedAt}]}` or `{success:false, code, retryable}` with `TRANSACTION_PENDING` (retryable), `NOT_FOUND`, `INELIGIBLE`, `FEATURE_NOT_ACTIVE`, `CLIENT_UPGRADE_REQUIRED`, `POCKET_NOT_FOUND`, `CURRENCY_POLICY` (terminal). All-or-nothing; idempotent by mutation id; reused id with a different payload raises `22023`.
 - `save_pockets_month_v1` accepts optional per-Pocket `currencyTracking` (`base`|`all`|null). Enabling `all` raises `POCKET_FEATURE_NOT_ACTIVE` / `POCKET_CLIENT_UPGRADE_REQUIRED` (`P0001`, terminal) when not admitted. Responses may include `propagatedMonths`.
-- `register_pocket_client_capability_v1(capability, platform, app_version)` — call once per session from capable clients before offering V2 writes.
+- `register_pocket_client_capability_v1(capability, platform, app_version)` — capable clients call it once per session as soon as the backend reports `pocket_features` (before any activation), so adoption can be measured first. Desktop registers at session start; mobile on the first Pockets load.
 
 ## Compatibility matrix
 
@@ -86,7 +86,7 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 ## Known limitations
 
 - Released clients recompute Pocket cards locally by category and native currency; they cannot show assignments or conversions. Server admission requires every Space member to register a capable client before V2 state is written in shared Spaces, but an old device of a capable user still shows legacy values → enforce a minimum app version before broad activation.
-- Mobile shows pending local changes in Pocket spending immediately, but the unassigned list follows the server and updates after sync.
+- Clients show pending decisions in Pocket spending immediately, and an expense added to a Pocket leaves the unassigned list at once (mobile also lowers the category total and header amount; Desktop moves totals with its local rows). An expense removed from its last Pocket joins the unassigned rows only after sync, because only the server sees every Pocket of the Space in every currency.
 - Multi-currency Pockets in a mobile single-currency view only see foreign rows that are loaded; their server value is authoritative and local edits to foreign rows show after sync.
 - Transaction-date rates start at the first captured `currency_rate_daily` row; earlier transactions are converted at the earliest capture and flagged `estimated`.
 - Assignment delta sync is cursor-based on `updated_at`; clients should keep an overlap window (commit order can differ from timestamp order). The month read also returns the cycle's assignments.
