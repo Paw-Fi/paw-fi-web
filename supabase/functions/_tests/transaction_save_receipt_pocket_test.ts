@@ -134,3 +134,41 @@ Deno.test("rejection codes are stable", () => {
   assertEquals(pocketRejectionCode("NOT_FOUND"), "POCKET_NOT_FOUND");
   assertEquals(pocketRejectionCode(undefined), "POCKET_ASSIGNMENT_FAILED");
 });
+
+Deno.test("the selected Pocket is part of the intent only when present", () => {
+  const core = {
+    kind: "expense" as const,
+    amount_cents: 2500,
+    currency: "EUR",
+    date: "2026-12-16",
+    household_id: null,
+  };
+  const plain = buildSaveReceiptRequest("u", "k", core, {})!;
+  assertEquals(Object.hasOwn(plain.intent, "pocket_id"), false);
+  assertEquals(
+    buildSaveReceiptRequest("u", "k", core, {}, pocketId.toUpperCase())!.intent
+      .pocket_id,
+    pocketId,
+  );
+});
+
+Deno.test("created and replayed saves report the committed inclusion", async () => {
+  const inclusion = { expenseId: expense.id, pocketId, state: "include" };
+  const created = fakeClient({
+    data: { outcome: "created", expense, pocket_assignment: inclusion },
+  });
+  const result = await transactionSaveReceipt(created.client, request, {
+    expense,
+    split: null,
+    pocketId,
+  });
+  assertEquals(result.pocketAssignment, inclusion);
+
+  const replay = fakeClient({
+    data: { outcome: "duplicate", expense, pocket_assignment: inclusion },
+  });
+  const replayed = await transactionSaveReceipt(replay.client, request);
+  const body = await replayed.response!.json();
+  assertEquals(body.duplicate, true);
+  assertEquals(body.pocketAssignment, inclusion);
+});

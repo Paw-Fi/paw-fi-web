@@ -532,6 +532,20 @@ Deno.serve(
         return errorResponse("Unable to resolve user identity", 400);
       }
 
+      // Pockets V2: an explicitly selected Pocket is part of the save's
+      // intent, so a retry replays it and reusing the key with another Pocket
+      // is a key conflict. The database validates the Pocket, its lifecycle
+      // and feature admission.
+      const requestedPocketIdRaw = body.pocketId;
+      const hasRequestedPocket = requestedPocketIdRaw != null &&
+        String(requestedPocketIdRaw).trim().length > 0;
+      const requestedPocketId = hasRequestedPocket
+        ? sanitizeUuid(String(requestedPocketIdRaw))
+        : null;
+      if (hasRequestedPocket && !requestedPocketId) {
+        return errorResponse("Invalid pocketId", 400, "VALIDATION_ERROR");
+      }
+
       const receiptRequest = buildSaveReceiptRequest(
         userId,
         normalizedIdempotencyKey,
@@ -543,6 +557,7 @@ Deno.serve(
           household_id: requestedHouseholdId,
         },
         body,
+        requestedPocketId,
       );
       if (receiptRequest) {
         const prior = await transactionSaveReceipt(supabase, receiptRequest);
@@ -550,17 +565,7 @@ Deno.serve(
       }
 
       // A completed save replayed above keeps its original outcome. A new
-      // save with an explicit Pocket must be a keyed, ordinary expense; the
-      // database validates the Pocket, its lifecycle and feature admission.
-      const requestedPocketIdRaw = body.pocketId;
-      const hasRequestedPocket = requestedPocketIdRaw != null &&
-        String(requestedPocketIdRaw).trim().length > 0;
-      const requestedPocketId = hasRequestedPocket
-        ? sanitizeUuid(String(requestedPocketIdRaw))
-        : null;
-      if (hasRequestedPocket && !requestedPocketId) {
-        return errorResponse("Invalid pocketId", 400, "VALIDATION_ERROR");
-      }
+      // save with an explicit Pocket must be a keyed, ordinary expense.
       if (requestedPocketId && (!receiptRequest || detection.isGpt)) {
         return errorResponse(
           "A Pocket selection requires a keyed save",
@@ -860,6 +865,8 @@ Deno.serve(
 
       // deno-lint-ignore no-explicit-any
       let expense: any;
+      // The committed explicit Pocket inclusion, reported with the saved row.
+      let confirmedPocketAssignment: unknown = null;
       if (receiptRequest) {
         const result = await transactionSaveReceipt(supabase, receiptRequest, {
           expense: expenseRecord,
@@ -868,6 +875,7 @@ Deno.serve(
         });
         if (result.response) return result.response;
         expense = result.expense;
+        confirmedPocketAssignment = result.pocketAssignment ?? null;
       } else {
         const atomicResult =
           preparedHouseholdSplit == null
@@ -931,6 +939,9 @@ Deno.serve(
           }),
         );
         if (pending) await pending;
+        if (confirmedPocketAssignment) {
+          payload = { ...payload, pocketAssignment: confirmedPocketAssignment };
+        }
         return new Response(JSON.stringify(payload), {
           status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -15,6 +15,9 @@ export interface TransactionSaveIntent {
   household_id: string | null;
   account_id: string | null;
   is_recurring: boolean;
+  // Pockets V2: present only when the save explicitly selects a Pocket, so
+  // every other save keeps its existing intent (and receipt hash).
+  pocket_id?: string;
 }
 
 interface SaveRequest {
@@ -31,6 +34,7 @@ export function buildSaveReceiptRequest(
     "kind" | "amount_cents" | "currency" | "date" | "household_id"
   >,
   body: { accountId?: string; account_id?: unknown; isRecurring?: boolean },
+  pocketId: string | null = null,
 ): SaveRequest | null {
   if (!key) return null;
   const wallet = Object.hasOwn(body, "accountId")
@@ -46,7 +50,39 @@ export function buildSaveReceiptRequest(
         ? wallet.trim().toLowerCase() || null
         : null,
       is_recurring: body.isRecurring === true,
+      ...(pocketId ? { pocket_id: pocketId.toLowerCase() } : {}),
     },
+  };
+}
+
+/** The confirmed explicit Pocket inclusion of a stored keyed save. */
+export interface ConfirmedPocketAssignment {
+  expenseId: string;
+  pocketId: string;
+  state: string;
+  revision?: number;
+  updatedAt?: string | null;
+}
+
+async function storedPocketAssignment(
+  supabase: SupabaseClient,
+  expenseId: unknown,
+  pocketId: string | undefined,
+): Promise<ConfirmedPocketAssignment | null> {
+  if (!pocketId || typeof expenseId !== "string") return null;
+  const { data, error } = await supabase
+    .from("pocket_transaction_assignments")
+    .select("expense_id, pocket_id, state, revision, updated_at")
+    .eq("expense_id", expenseId)
+    .eq("pocket_id", pocketId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    expenseId: String(data.expense_id),
+    pocketId: String(data.pocket_id),
+    state: String(data.state),
+    revision: Number(data.revision),
+    updatedAt: data.updated_at ?? null,
   };
 }
 
@@ -80,7 +116,11 @@ export async function transactionSaveReceipt(
   supabase: SupabaseClient,
   request: SaveRequest,
   create?: PreparedCreate,
-): Promise<{ expense?: Record<string, unknown>; response?: Response }> {
+): Promise<{
+  expense?: Record<string, unknown>;
+  pocketAssignment?: ConfirmedPocketAssignment | null;
+  response?: Response;
+}> {
   const args = {
     p_actor: request.actor,
     p_key: request.key,
@@ -129,14 +169,27 @@ export async function transactionSaveReceipt(
       if (!create) return {};
       break;
     case "created":
-      if (create && data.expense?.id) return { expense: data.expense };
+      if (create && data.expense?.id) {
+        return {
+          expense: data.expense,
+          pocketAssignment: data.pocket_assignment ?? null,
+        };
+      }
       break;
     case "duplicate":
       if (data.expense?.id) {
+        // A replay reports the inclusion it committed, as it stands now.
+        const pocketAssignment = data.pocket_assignment ??
+          await storedPocketAssignment(
+            supabase,
+            data.expense.id,
+            request.intent.pocket_id,
+          );
         return {
           response: reply(200, {
             success: true,
             data: data.expense,
+            ...(pocketAssignment ? { pocketAssignment } : {}),
             duplicate: true,
           }),
         };

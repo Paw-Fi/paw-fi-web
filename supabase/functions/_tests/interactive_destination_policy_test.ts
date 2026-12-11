@@ -117,30 +117,33 @@ Deno.test(
 );
 
 Deno.test(
-  "an explicitly requested other Space is a conflict, also via its wallet",
+  "another Space named in the input is ignored without asking, also via its wallet",
   () => {
-    const bySpace = validateInteractiveItems(
-      [item({ spaceId: "family", explicitFields: ["spaceId"] })],
-      context({ destinationPolicy: policy({ walletLocked: false }) }),
-    );
-    assertEquals(conflicts(bySpace)[0].conflict, {
-      kind: "space",
-      requested: { spaceId: "family", walletId: null },
-    });
-    const byWallet = validateInteractiveItems(
-      [
-        item({
-          walletId: "family-usd",
-          currency: "USD",
-          explicitFields: ["walletId", "currency"],
-        }),
-      ],
-      context({ destinationPolicy: policy({ walletLocked: false }) }),
-    );
-    assertEquals(conflicts(byWallet)[0].conflict, {
-      kind: "space",
-      requested: { spaceId: "family", walletId: "family-usd" },
-    });
+    for (const lock of [false, true]) {
+      const bySpace = validateInteractiveItems(
+        [item({ spaceId: "family", explicitFields: ["spaceId"] })],
+        context({ destinationPolicy: policy({ walletLocked: lock }) }),
+      );
+      assertEquals(bySpace.issues, []);
+      assertEquals(bySpace.items[0].destination.householdId, null);
+      const byWallet = validateInteractiveItems(
+        [
+          item({
+            walletId: "family-usd",
+            currency: "EUR",
+            explicitFields: ["walletId"],
+          }),
+        ],
+        context({ destinationPolicy: policy({ walletLocked: lock }) }),
+      );
+      assertEquals(conflicts(byWallet), [], "never a Space question");
+      assertEquals(byWallet.items[0].destination.householdId, null);
+      assertEquals(
+        byWallet.items[0].destination.accountId,
+        "cash",
+        "the selected (or default) wallet of the locked Space is kept",
+      );
+    }
   },
 );
 
@@ -208,49 +211,30 @@ Deno.test("a resolved conflict sets the other instruction aside", () => {
 });
 
 Deno.test("conflict choices are server data with exact destinations", () => {
-  const spaceConflict = {
+  const walletConflict = {
     itemIndex: 0,
-    field: "spaceId",
+    field: "walletId",
     reason: "",
     code: "destination_conflict" as const,
     conflict: {
-      kind: "space" as const,
-      requested: { spaceId: "family", walletId: "family-usd" },
+      kind: "wallet" as const,
+      requested: { spaceId: "personal", walletId: "card" },
     },
   };
-  const free = destinationConflictCorrection(
-    spaceConflict,
-    context({ destinationPolicy: policy() }),
-  );
-  assertEquals(free.requireCorrection, true);
-  assertEquals(free.items, []);
-  assertEquals(free.correction.choices, ["Personal", "家族"]);
-  assertEquals(
-    free.correction.destinationConflict.choices.map((c) => c.destination),
-    [{ spaceId: "personal" }, { spaceId: "family", walletId: "family-usd" }],
-  );
-  const withPocket = destinationConflictCorrection(
-    spaceConflict,
-    context({ destinationPolicy: policy({ pocketLocked: true }) }),
-  );
-  assertEquals(
-    withPocket.correction.destinationConflict.choices.map((c) => c.destination),
-    [{ spaceId: "personal" }, null],
-    "a selected Pocket fixes the Space; the alternative is to cancel",
-  );
   const wallet = destinationConflictCorrection(
-    {
-      ...spaceConflict,
-      conflict: {
-        kind: "wallet",
-        requested: { spaceId: "personal", walletId: "card" },
-      },
-    },
+    walletConflict,
     context({ destinationPolicy: policy() }),
   );
+  assertEquals(wallet.requireCorrection, true);
+  assertEquals(wallet.items, []);
   assertEquals(wallet.correction.choices, ["Cash", "Revolut"]);
+  assertEquals(
+    wallet.correction.destinationConflict.choices.map((c) => c.destination),
+    [{ walletId: "cash" }, { walletId: "card" }],
+    "choices only ever carry wallets; the Space never changes",
+  );
   const currency = destinationConflictCorrection(
-    { ...spaceConflict, conflict: { kind: "currency", currency: "USD" } },
+    { ...walletConflict, conflict: { kind: "currency", currency: "USD" } },
     context({ destinationPolicy: policy() }),
   );
   assertEquals(

@@ -98,8 +98,8 @@ async function activate(db: PGlite, feature: string) {
 async function capable(db: PGlite, ...users: string[]) {
   for (const user of users) {
     await db.query(
-      `insert into pocket_client_capabilities(user_id, capability) values ($1, 1)
-      on conflict (user_id) do update set capability = 1`,
+      `insert into pocket_client_capabilities(user_id, capability) values ($1, 2)
+      on conflict (user_id) do update set capability = 2`,
       [user],
     );
   }
@@ -312,12 +312,28 @@ Deno.test(
             ),
           })),
         );
+      // Only the additive policy list and the client capability level may
+      // differ; every financial value and every other key is unchanged.
+      const followUpOnly = (text: string) =>
+        JSON.stringify(JSON.parse(text), (key, value) =>
+          key === "pocket_membership_policies" ||
+            key === "required_client_capability"
+            ? undefined
+            : value);
       const before = await capture();
       await applyV2(db, [V2_EXPLICIT_SELECTION_MIGRATION]);
       const after = await capture();
       assert(
-        before === after,
+        followUpOnly(before) === followUpOnly(after),
         "identical reads before and after the follow-up",
+      );
+      const read = JSON.parse(after) as {
+        usd: { pocket_membership_policies: unknown[]; pocket_features: Record<string, unknown> };
+      };
+      assert(
+        read.usd.pocket_membership_policies.length === 0 &&
+          read.usd.pocket_features.required_client_capability === 2,
+        "no policies for existing expenses; capability 2 is required",
       );
       assert(foreign.length > 0, "foreign row seeded");
     } finally {
@@ -371,7 +387,9 @@ async function saveWithPocket(
   pocketId: string,
   e: Parameters<typeof saveArgs>[1] = {},
 ) {
-  const { intent, row } = saveArgs(key, e);
+  const { intent: base, row } = saveArgs(key, e);
+  // The selected Pocket is part of the save intent (see transaction-save-receipt.ts).
+  const intent = { ...base, pocket_id: pocketId };
   await db.exec("set role service_role");
   try {
     return await json<Record<string, unknown>>(

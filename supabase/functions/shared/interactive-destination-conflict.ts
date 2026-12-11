@@ -6,7 +6,7 @@ import type {
 export interface DestinationConflictChoice {
   label: string;
   /** Destination to resolve with; null means "cancel this input". */
-  destination: { spaceId?: string; walletId?: string | null } | null;
+  destination: { walletId: string | null } | null;
 }
 
 /**
@@ -20,8 +20,6 @@ export function destinationConflictCorrection(
   context: InteractiveContext,
 ) {
   const conflict = issue.conflict!;
-  const spaceName = (id: string) =>
-    context.spaces.find((space) => space.id === id)?.name ?? id;
   const walletName = (id: string | null) =>
     id == null
       ? "No wallet"
@@ -35,28 +33,7 @@ export function destinationConflictCorrection(
   let choices: DestinationConflictChoice[];
   let selectedLabel: string;
   let requestedLabel: string | null = null;
-  if (conflict.kind === "space") {
-    const requested = conflict.requested!;
-    selectedLabel = spaceName(context.defaultSpaceId);
-    requestedLabel = spaceName(requested.spaceId);
-    question =
-      `This will be saved in ${spaceName(context.defaultSpaceId)}, but your input mentions ${spaceName(requested.spaceId)}. Where should it go?`;
-    choices = [
-      {
-        label: spaceName(context.defaultSpaceId),
-        destination: { spaceId: context.defaultSpaceId },
-      },
-      context.destinationPolicy?.pocketLocked
-        ? cancel
-        : {
-          label: spaceName(requested.spaceId),
-          destination: {
-            spaceId: requested.spaceId,
-            walletId: requested.walletId,
-          },
-        },
-    ];
-  } else if (conflict.kind === "wallet") {
+  if (conflict.kind === "wallet") {
     const requested = conflict.requested!;
     selectedLabel = walletName(selectedWallet);
     requestedLabel = walletName(requested.walletId);

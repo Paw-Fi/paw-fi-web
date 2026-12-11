@@ -294,8 +294,8 @@ async function activate(
 async function capable(db: PGlite, ...users: string[]) {
   for (const user of users) {
     await db.query(
-      `insert into pocket_client_capabilities(user_id, capability) values ($1, 1)
-      on conflict (user_id) do update set capability = 1`,
+      `insert into pocket_client_capabilities(user_id, capability) values ($1, 2)
+      on conflict (user_id) do update set capability = 2`,
       [user],
     );
   }
@@ -1026,6 +1026,21 @@ Deno.test(
           "select public.register_pocket_client_capability_v1(1,'android','5.1.0')",
         ),
       );
+      // Capability 1 clients cannot represent explicit-only membership.
+      const stale = await assign(db, actor, "cap-1", [
+        { expenseId: sharedFood, pocketId: shared, state: "include" },
+      ]);
+      assert(
+        stale.code === "CLIENT_UPGRADE_REQUIRED",
+        "capability 2 is required for every V2 write",
+      );
+      for (const [user, platform] of [[actor, "ios"], [member, "android"]]) {
+        await asUser(db, user, () =>
+          db.query(
+            `select public.register_pocket_client_capability_v1(2,'${platform}','5.2.0')`,
+          ),
+        );
+      }
       // Capability is admitted first (reveals nothing about Pockets); a
       // capable request for a personal Pocket still cannot take a shared row.
       const wrongScope = await assign(db, actor, "scope", [

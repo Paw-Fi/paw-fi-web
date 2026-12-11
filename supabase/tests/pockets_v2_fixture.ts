@@ -344,6 +344,7 @@ export function withoutV2Keys(payload: unknown): unknown {
 const V2_KEYS = new Set([
   "pocket_features",
   "pocket_assignments",
+  "pocket_membership_policies",
   "pocket_id",
   "currency_tracking",
   "calculation_mode",

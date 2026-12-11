@@ -254,16 +254,15 @@ async function interactiveAnalysisResponse(
     const destinationPolicy = parseInteractiveDestinationPolicy(
       body.destinationPolicy,
     );
+    // A resolution only ever names a wallet: the app's Space is
+    // authoritative and is never changed through the conversation.
     const resolved = destinationPolicy ? request.resolvedDestination : undefined;
-    const resolvedSpaceId = resolved?.spaceId && !destinationPolicy?.pocketLocked
-      ? resolved.spaceId
-      : undefined;
     const resolvesWallet = resolved != null && Object.hasOwn(resolved, "walletId");
     const context = await loadInteractiveTransactionContext({
       catalog,
       supabase: supabaseAuthed,
       userId: merchantContext.userId,
-      defaultSpaceId: resolvedSpaceId ?? (body.householdId || "personal"),
+      defaultSpaceId: body.householdId || "personal",
       defaultWalletId: resolvesWallet
         ? resolved!.walletId ?? null
         : body.accountId || null,
@@ -277,7 +276,7 @@ async function interactiveAnalysisResponse(
       incomeCategories: body.allowedIncomeCategories!,
     });
     if (destinationPolicy) {
-      // A stale resolution (Space left, wallet removed) is discarded so the
+      // A stale resolution (wallet removed or moved) is discarded so the
       // conflict is asked again with current choices.
       const resolutionValid = resolved == null || (
         context.spaces.some((space) => space.id === context.defaultSpaceId) &&
@@ -287,10 +286,7 @@ async function interactiveAnalysisResponse(
             wallet.spaceId === context.defaultSpaceId
           ))
       );
-      if (!resolutionValid) {
-        context.defaultSpaceId = body.householdId || "personal";
-        context.defaultWalletId = body.accountId || null;
-      }
+      if (!resolutionValid) context.defaultWalletId = body.accountId || null;
       context.destinationPolicy = {
         ...destinationPolicy,
         walletLocked: destinationPolicy.walletLocked ||

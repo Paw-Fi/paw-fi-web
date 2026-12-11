@@ -189,7 +189,7 @@ export interface InteractiveContext {
 
 /** A genuine conflict between an app selection and an explicit instruction. */
 export interface InteractiveDestinationConflict {
-  kind: "space" | "wallet" | "currency" | "unavailable";
+  kind: "wallet" | "currency" | "unavailable";
   /** Space and wallet the item would use from the requested instruction. */
   requested?: { spaceId: string; walletId: string | null };
   currency?: string;
@@ -375,18 +375,15 @@ export function validateInteractiveItems(
       explicitFields = explicitFields.filter((value) => value !== field);
     };
     if (policy?.spaceLocked) {
-      if (item.spaceId != null && !explicitFields.includes("spaceId")) {
-        setAside("spaceId");
-      } else if (
-        policy.resolved && item.spaceId != null &&
-        item.spaceId !== context.defaultSpaceId
-      ) setAside("spaceId");
+      // The app's Space is authoritative: another Space named in the input,
+      // or a wallet that only exists there, is set aside without asking.
+      if (item.spaceId != null) setAside("spaceId");
+      if (
+        typeof item.walletId === "string" &&
+        context.wallets.find((wallet) => wallet.id === item.walletId)
+            ?.spaceId !== context.defaultSpaceId
+      ) setAside("walletId");
     }
-    if (
-      policy?.spaceLocked && policy.resolved && typeof item.walletId === "string" &&
-      context.wallets.find((wallet) => wallet.id === item.walletId)?.spaceId !==
-        context.defaultSpaceId
-    ) setAside("walletId");
     if (policy?.walletLocked) {
       if (
         Object.hasOwn(item, "walletId") && !explicitFields.includes("walletId")
@@ -486,18 +483,7 @@ export function validateInteractiveItems(
         issues[issues.length - 1].conflict = { kind: "unavailable" };
       }
     }
-    if (policy?.spaceLocked && spaceId !== context.defaultSpaceId) {
-      // The input explicitly asks for another Space (or a wallet in one).
-      issue(
-        "spaceId",
-        "The input asks for a different Space than the selected one",
-        "destination_conflict",
-      );
-      issues[issues.length - 1].conflict = {
-        kind: "space",
-        requested: { spaceId, walletId: namedWallet?.id ?? null },
-      };
-    } else if (
+    if (
       policy?.walletLocked &&
       ((explicitlyUnassigned && context.defaultWalletId != null) ||
         (namedWallet != null && namedWallet.id !== context.defaultWalletId))
