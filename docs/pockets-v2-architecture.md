@@ -18,11 +18,13 @@ Status: merged into web `production` and Mobile `main` (Desktop remains on `feat
 
 ## Membership precedence (authoritative)
 
-1. Eligible: not deleted, not a recurring template, `analytics_is_final`, multiplier ≠ 0 (refunds negative), inside the financial cycle, in the Pocket's scope, visible to the reader (own, or `full`/`balances_only`), and in the Pocket currency unless `currency_tracking = 'all'`.
+1. Eligible: not deleted, not a recurring template, `analytics_is_final`, multiplier ≠ 0 (refunds negative), inside the financial cycle, in the Pocket's scope and visible to the reader (own, or `full`/`balances_only`).
 2. Explicit `exclude` → not a member.
-3. Automatic category match → member (`membership = category`), counted once.
-4. Explicit `include` → member (`membership = manual`). Projected recurring rows never use explicit assignments.
+3. Automatic category match, only in the Pocket currency unless `currency_tracking = 'all'` → member (`membership = category`), counted once.
+4. Explicit `include`, in any currency (converted into the Pocket currency) → member (`membership = manual`). Projected recurring rows never use explicit assignments.
 5. Otherwise not a member.
+
+`currency_tracking` ("Auto-add other currencies") governs automatic matching only; an explicit inclusion never changes it. Pockets without inclusions keep their results (`20261212090000_pockets_v2_explicit_selection.sql`).
 
 Removing a row from a Pocket: `category` member → `exclude`; `manual` member → `automatic`. Adding: `include` (or `automatic` if an `exclude` exists and the category already matches).
 
@@ -48,6 +50,8 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 
 - `set_pocket_transaction_assignments_v1(user, mutation_id, changes[{expenseId | clientSaveKey, pocketId, state}])` → `{success, assignments[{expenseId, pocketId, state, revision, updatedAt}]}` or `{success:false, code, retryable}` with `TRANSACTION_PENDING` (retryable), `NOT_FOUND`, `INELIGIBLE`, `FEATURE_NOT_ACTIVE`, `CLIENT_UPGRADE_REQUIRED`, `POCKET_NOT_FOUND`, `CURRENCY_POLICY` (terminal). All-or-nothing; idempotent by mutation id; reused id with a different payload raises `22023`.
 - `save_pockets_month_v1` accepts optional per-Pocket `currencyTracking` (`base`|`all`|null). Enabling `all` raises `POCKET_FEATURE_NOT_ACTIVE` / `POCKET_CLIENT_UPGRADE_REQUIRED` (`P0001`, terminal) when not admitted. Responses may include `propagatedMonths`.
+- `save-expense` accepts optional `pocketId` (stable Pocket id). The keyed save then runs `create_transaction_save_with_pocket_v1`: `create_transaction_save_v1` and `apply_pocket_transaction_assignments_v1` in one database transaction, so the expense, wallet, receipt, split and inclusion commit together or not at all. It requires an expense that is not a recurring template, Space access, admission (`transaction_assignments`; `multi_currency_pockets` is not needed), and the Pocket in the expense's own financial-cycle month after continuing missing months. A replayed key returns the stored row without a second inclusion. A rejection raises `P0001 POCKET_ASSIGNMENT_REJECTED` with a detail code and `save-expense` answers 409 `POCKET_FEATURE_NOT_ACTIVE`, `POCKET_CLIENT_UPGRADE_REQUIRED`, `POCKET_NOT_FOUND`, `POCKET_INELIGIBLE` or `POCKET_ASSIGNMENT_FAILED` (terminal; nothing saved). `save-transactions-batch` has no Pocket field; clients send Pocket saves individually.
+- `analyze-expense` accepts optional `destinationPolicy` `{version: 1, spaceLocked, walletLocked, pocketLocked}` and `interactive.resolvedDestination` `{spaceId?, walletId?}`. Locked values bind the analysis; AI-inferred destinations that contradict them are dropped. Only an explicit request in the input for another Space or wallet, a stated currency the locked wallet cannot hold, or an unavailable locked wallet returns a deterministic correction with `destinationConflict` (`shared/interactive-destination-conflict.ts`); with `pocketLocked` the Space alternative is Cancel. A stale resolution is discarded and asked again. Requests without a policy keep omission defaults.
 - `register_pocket_client_capability_v1(capability, platform, app_version)` — capable clients call it once per session as soon as the backend reports `pocket_features` (before any activation), so adoption can be measured first. Desktop registers at session start; mobile on the first Pockets load.
 
 ## Compatibility matrix
@@ -58,6 +62,7 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 | Released Desktop                                       | Fully supported                                                                                        | Header totals correct (server), pending-row overlays and detail lists category-only. Same mitigation.                                                                                                                                                                                                        |
 | Bots, Android widget worker, AI review (v3/v4 readers) | Supported (read-only callers skip continuation safely)                                                 | Server values authoritative; AI review uses the V2 activity aggregates.                                                                                                                                                                                                                                      |
 | V2 clients                                             | Supported                                                                                              | Supported.                                                                                                                                                                                                                                                                                                   |
+| Clients without explicit selection                     | Supported                                                                                              | Send no `pocketId` or `destinationPolicy`: saves, wallet resolution, analysis defaults and category tracking are unchanged; no migration or activation is needed for existing logging. Their local values show other-currency explicit inclusions only after the next server read.                         |
 
 ## Rollout and rollback
 
@@ -84,6 +89,8 @@ Removing a row from a Pocket: `category` member → `exclude`; `manual` member �
 | `premium-dashboard-summary`, Desktop Insights "unbudgeted" | **Unchanged**: pre-existing Pocket-name matching bug; separate correction. |
 
 ## Known limitations
+
+- Explicit selection (FAB, Pocket Details, manual entry): a save whose Pocket does not exist in the expense's own cycle (for example a backdated entry from a Pocket created later) is rejected as a whole with `POCKET_NOT_FOUND`; the entry has to be logged again. Mobile shows pending inclusions immediately, also offline, from the cached server spend; other offline edits to included rows show after sync. The conflict question's server copy is English; Mobile shows its own localized copy and Desktop has no FAB selection.
 
 - Released clients recompute Pocket cards locally by category and native currency; they cannot show assignments or conversions. Server admission requires every Space member to register a capable client before V2 state is written in shared Spaces, but an old device of a capable user still shows legacy values → enforce a minimum app version before broad activation.
 - Clients show pending decisions in Pocket spending immediately, and an expense added to a Pocket leaves the unassigned list at once (mobile also lowers the category total and header amount; Desktop moves totals with its local rows). An expense removed from its last Pocket joins the unassigned rows only after sync, because only the server sees every Pocket of the Space in every currency.
