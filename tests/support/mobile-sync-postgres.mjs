@@ -20,7 +20,7 @@ export const sources = {
   saveKey: await migration("20261210130000_transaction_save_key_read_payloads.sql"),
 };
 
-function productionFunction(source, name) {
+export function productionFunction(source, name) {
   const match = new RegExp(
     `create or replace function public\\.${name}\\(`,
     "i",

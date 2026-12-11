@@ -16,21 +16,36 @@ select set_config(
 );
 set local role authenticated;
 
-\echo '--- delta, nothing changed (cursor = now): v6'
+\echo '--- BEFORE the release: delta, nothing changed (cursor = now): v6'
 explain (analyze, buffers)
 select public.get_mobile_delta_v6(:'user_id'::uuid, now(), null, 500);
 
-\echo '--- delta, nothing changed: v7 (after migration 20261211130000)'
-explain (analyze, buffers)
-select public.get_mobile_delta_v7(:'user_id'::uuid, now(), null, 500);
-
-\echo '--- delta, first page of an initial sync: v6'
+\echo '--- BEFORE the release: delta, first page of an initial sync: v6'
 explain (analyze, buffers)
 select public.get_mobile_delta_v6(:'user_id'::uuid, null, null, 500);
 
-\echo '--- delta, first page of an initial sync: v7'
+\echo '--- BEFORE the release: transfer delta, nothing changed'
 explain (analyze, buffers)
-select public.get_mobile_delta_v7(:'user_id'::uuid, null, null, 500);
+select public.get_mobile_transfer_delta_v1(:'user_id'::uuid, now(), null, 500);
+
+\echo '--- AFTER 20261211130000: pull, nothing changed (cursor = the current horizon)'
+explain (analyze, buffers)
+select public.mobile_sync_pull_v1(
+  :'user_id'::uuid, pg_snapshot_xmin(pg_current_snapshot())::text::bigint);
+
+\echo '--- AFTER 20261211130000: pull, first page of an initial sync'
+explain (analyze, buffers)
+select length(public.mobile_sync_pull_v1(:'user_id'::uuid, 0)::text) as reply_bytes;
+
+\echo '--- AFTER 20261211130000: pull with the digest of every Space (run every 12 hours per device)'
+explain (analyze, buffers)
+select public.mobile_sync_pull_v1(
+  :'user_id'::uuid, pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
+  null, null, 500, true);
+
+\echo '--- AFTER 20261211130000: index of the Personal Space, first 5000 records'
+explain (analyze, buffers)
+select length(public.mobile_sync_index_v1(:'user_id'::uuid)::text) as reply_bytes;
 
 \echo '--- analytics snapshot: every personal transaction in one reply'
 explain (analyze, buffers)
@@ -54,33 +69,30 @@ explain (analyze, buffers)
 select public.get_user_transactions_page_v6(
   p_user_id => :'user_id'::uuid, p_page_size => 120);
 
-\echo '--- completeness manifest (after migration 20261211130000)'
-explain (analyze, buffers)
-select public.get_mobile_sync_manifest_v1(:'user_id'::uuid);
-
 reset role;
 
-\echo '--- the statement inside delta v7 for the caller''s own rows:'
-\echo '    expect an Index Scan on expenses_mobile_sync_user_changed_idx, no Sort'
+\echo '--- the statement inside the pull for the caller''s own rows:'
+\echo '    expect an Index Scan on expenses_sync_user_idx reading 0 rows, no Sort'
+explain (analyze, buffers)
+select e.id, e.sync_revision
+from public.expenses e
+where e.user_id = :'user_id'::uuid
+  and (e.sync_revision, e.id) > (
+    pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
+    '00000000-0000-0000-0000-000000000000'::uuid)
+order by e.sync_revision, e.id
+limit 501;
+
+\echo '--- the statement inside the page function for the caller''s own rows:'
+\echo '    expect an Index Scan on expenses_user_feed_v1_idx that stops early'
 explain (analyze, buffers)
 select e.id
 from public.expenses e
 where e.user_id = :'user_id'::uuid
-  and (
-    greatest(
-      coalesce(e.updated_at, '1970-01-01 00:00:00+00'::timestamptz),
-      coalesce(e.deleted_at, '1970-01-01 00:00:00+00'::timestamptz),
-      coalesce(e.created_at, '1970-01-01 00:00:00+00'::timestamptz)
-    ),
-    e.id
-  ) > (now(), 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
-order by
-  greatest(
-    coalesce(e.updated_at, '1970-01-01 00:00:00+00'::timestamptz),
-    coalesce(e.deleted_at, '1970-01-01 00:00:00+00'::timestamptz),
-    coalesce(e.created_at, '1970-01-01 00:00:00+00'::timestamptz)
-  ),
-  e.id
-limit 501;
+  and e.household_id is null
+  and e.deleted_at is null
+  and coalesce(e.is_recurring, false) = false
+order by e.date desc, e.created_at desc, e.id::text desc
+limit 121;
 
 rollback;

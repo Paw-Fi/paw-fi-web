@@ -1,21 +1,32 @@
--- Shared-Space privacy parity for the mobile delta and transaction page reads.
+-- Shared-Space privacy for every read that runs with the function owner's
+-- rights.
 --
 -- The row policy on public.expenses shows another member's Shared-Space row
--- only when its privacy_scope is 'full'. Two read paths did not apply it:
+-- only when its privacy_scope is 'full'. A SECURITY DEFINER function is not
+-- subject to that policy, so each one has to apply the rule itself. These did
+-- not:
 --
--- 1. get_mobile_delta_v1 and get_mobile_delta_v2 (the base of v3..v6) are
---    SECURITY DEFINER and returned every row of every household the caller
---    belongs to, with all fields.
--- 2. get_user_transactions_page_v2 filters 'balances_only' in SQL and relied
---    on the row policy for 'private'. Its v3..v6 wrappers are SECURITY
---    DEFINER, so the policy is evaluated for the function owner and no longer
---    hides those rows.
+-- 1. get_mobile_delta_v1 and get_mobile_delta_v2 (the base of v3..v6)
+--    returned every row of every household the caller belongs to, with all
+--    fields.
+-- 2. get_user_transactions_page_v2 filtered 'balances_only' in SQL and relied
+--    on the row policy for 'private'; its v3..v6 wrappers are SECURITY
+--    DEFINER.
+-- 3. get_dashboard_recent_transactions_v1 and
+--    get_dashboard_calendar_transactions_v1 did the same behind SECURITY
+--    DEFINER v2 wrappers.
+-- 4. get_user_expense_by_id_v1, behind a SECURITY DEFINER v2 wrapper, returned
+--    any row of any household the caller belongs to, deleted rows included.
 --
--- Both now hide another member's 'private' and 'balances_only' rows. The delta
+-- All now hide another member's 'private' and 'balances_only' rows. The delta
 -- reports such a row as removed, so a device that cached it deletes its copy
 -- the next time the row changes. Payload shapes, cursors and ordering are
--- unchanged; shipped clients need no update. The caller's own rows and rows
--- owned through the caller's contacts are unaffected.
+-- unchanged; shipped clients need no update. The caller's own rows are
+-- unaffected. The by-id read also looks the record up by its key instead of
+-- comparing text against every row.
+--
+-- This migration stands alone: deploy it first, before anything else in the
+-- release.
 begin;
 
 CREATE OR REPLACE FUNCTION public.get_mobile_delta_v1(
@@ -764,5 +775,225 @@ revoke all on function public.get_user_transactions_page_v2(
 grant execute on function public.get_user_transactions_page_v2(
   uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
   date, date, integer, date, timestamptz, text) to authenticated;
+
+create or replace function public.get_dashboard_recent_transactions_v1(
+  p_user_id uuid,
+  p_household_id uuid default null,
+  p_currency text default null,
+  p_limit integer default 5
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_limit integer := greatest(1, least(coalesce(p_limit, 5), 20));
+  v_payload jsonb;
+begin
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Unauthorized dashboard recent transactions access' using errcode = '42501';
+  end if;
+  if p_household_id is not null and not exists (
+    select 1 from public.household_members hm
+    where hm.household_id = p_household_id and hm.user_id = p_user_id
+  ) then
+    raise exception 'Unauthorized household dashboard recent transactions access' using errcode = '42501';
+  end if;
+
+  with contact_ids as (
+    select uc.id from public.user_contacts uc where uc.user_id = p_user_id
+  ), filtered_expenses as (
+    select
+      e.id, e.contact_id, e.user_id, e.household_id, e.date,
+      e.amount_cents, e.currency,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.category end as category,
+      e.created_at, e.updated_at,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.raw_text end as raw_text,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.merchant end as merchant,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.breakdown end as breakdown,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.receipt_image_url end as receipt_image_url,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.split_group_id end as split_group_id,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.account_id end as account_id,
+      e.type, e.is_recurring,
+      e.analytics_class, e.analytics_is_final,
+      e.analytics_spending_multiplier, e.analytics_counts_toward_income
+    from public.expenses e
+    where e.deleted_at is null
+      and coalesce(e.is_recurring, false) = false
+      and (
+        (
+          p_household_id is null and e.household_id is null
+          and (e.user_id = p_user_id or exists (
+            select 1 from contact_ids c where c.id = e.contact_id
+          ))
+        )
+        or (p_household_id is not null and e.household_id = p_household_id)
+      )
+      and not (
+        p_household_id is not null
+        and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only')
+      )
+      and (p_currency is null or upper(coalesce(e.currency, '')) = upper(p_currency))
+    order by e.date desc, e.created_at desc, e.id desc
+    limit v_limit
+  )
+  select coalesce(jsonb_agg(to_jsonb(f) order by f.date desc, f.created_at desc, f.id desc), '[]'::jsonb)
+  into v_payload
+  from filtered_expenses f;
+  return v_payload;
+end;
+$$;
+
+create or replace function public.get_dashboard_calendar_transactions_v1(
+  p_user_id uuid,
+  p_household_id uuid default null,
+  p_currency text default null,
+  p_start_date date default null,
+  p_end_date date default null
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_payload jsonb;
+begin
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Unauthorized dashboard calendar transactions access' using errcode = '42501';
+  end if;
+  if p_household_id is not null and not exists (
+    select 1 from public.household_members hm
+    where hm.household_id = p_household_id and hm.user_id = p_user_id
+  ) then
+    raise exception 'Unauthorized household dashboard calendar access' using errcode = '42501';
+  end if;
+
+  with contact_ids as (
+    select uc.id from public.user_contacts uc where uc.user_id = p_user_id
+  ), filtered_expenses as (
+    select
+      e.id, e.contact_id, e.user_id, e.household_id, e.date,
+      e.amount_cents, e.currency,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.category end as category,
+      e.created_at, e.updated_at,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.raw_text end as raw_text,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.merchant end as merchant,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.breakdown end as breakdown,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.receipt_image_url end as receipt_image_url,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.split_group_id end as split_group_id,
+      case when p_household_id is not null and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only') then null else e.account_id end as account_id,
+      e.type, e.is_recurring,
+      e.analytics_class, e.analytics_is_final,
+      e.analytics_spending_multiplier, e.analytics_counts_toward_income
+    from public.expenses e
+    where e.deleted_at is null
+      and coalesce(e.is_recurring, false) = false
+      and (
+        (
+          p_household_id is null and e.household_id is null
+          and (e.user_id = p_user_id or exists (
+            select 1 from contact_ids c where c.id = e.contact_id
+          ))
+        )
+        or (p_household_id is not null and e.household_id = p_household_id)
+      )
+      and not (
+        p_household_id is not null
+        and e.user_id is distinct from p_user_id
+        and e.privacy_scope::text in ('private', 'balances_only')
+      )
+      and (p_currency is null or upper(coalesce(e.currency, '')) = upper(p_currency))
+      and (p_start_date is null or e.date >= p_start_date)
+      and (p_end_date is null or e.date <= p_end_date)
+  )
+  select coalesce(jsonb_agg(to_jsonb(f) order by f.date desc, f.created_at desc, f.id desc), '[]'::jsonb)
+  into v_payload
+  from filtered_expenses f;
+  return v_payload;
+end;
+$$;
+
+create or replace function public.get_user_expense_by_id_v1(
+  p_user_id uuid,
+  p_expense_id text
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_expense_id uuid;
+  v_payload jsonb;
+begin
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Unauthorized expense lookup access'
+      using errcode = '42501';
+  end if;
+
+  -- Anything that is not a record id names no record.
+  begin
+    v_expense_id := p_expense_id::uuid;
+  exception when invalid_text_representation then
+    return null;
+  end;
+
+  select jsonb_build_object(
+    'id', e.id,
+    'contact_id', e.contact_id,
+    'user_id', e.user_id,
+    'household_id', e.household_id,
+    'date', e.date,
+    'amount_cents', e.amount_cents,
+    'currency', e.currency,
+    'category', e.category,
+    'created_at', e.created_at,
+    'updated_at', e.updated_at,
+    'raw_text', e.raw_text,
+    'merchant', e.merchant,
+    'breakdown', e.breakdown,
+    'receipt_image_url', e.receipt_image_url,
+    'split_group_id', e.split_group_id,
+    'account_id', e.account_id,
+    'type', e.type,
+    'is_recurring', e.is_recurring
+  ) into v_payload
+  from public.expenses e
+  where e.id = v_expense_id
+    and e.deleted_at is null
+    and (
+      e.user_id = p_user_id
+      or (e.user_id is null and exists (
+        select 1 from public.user_contacts contact
+        where contact.id = e.contact_id and contact.user_id = p_user_id
+      ))
+      or (
+        e.household_id is not null
+        and coalesce(e.privacy_scope::text, 'full') not in ('private', 'balances_only')
+        and exists (
+          select 1 from public.household_members membership
+          where membership.household_id = e.household_id
+            and membership.user_id = p_user_id
+        )
+      )
+    );
+
+  return v_payload;
+end;
+$$;
 
 commit;
