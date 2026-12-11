@@ -75,6 +75,11 @@ export async function database(t) {
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('test.uid', true), '')::uuid $$;
     create type public.privacy_scope as enum ('private', 'balances_only', 'full');
+    create schema cron;
+    create function cron.schedule(text, text, text) returns bigint
+      language sql as 'select 1::bigint';
+    create table auth.users(id uuid primary key);
+    create table public.households(id uuid primary key);
     create table public.user_contacts(id uuid primary key, user_id uuid);
     create table public.household_members(household_id uuid, user_id uuid);
     create table public.merchants(id uuid primary key, domain text, logo_identifier text);
@@ -151,6 +156,8 @@ export async function database(t) {
 
 async function seed(db) {
   await db.exec(`
+    insert into auth.users values ('${ids.alice}'), ('${ids.bob}'), ('${ids.carol}');
+    insert into public.households values ('${ids.shared}'), ('${ids.otherSpace}');
     insert into public.user_contacts values
       ('${ids.aliceContact}', '${ids.alice}'),
       ('${ids.bobContact}', '${ids.bob}'),
