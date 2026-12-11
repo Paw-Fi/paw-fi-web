@@ -44,6 +44,7 @@ import {
 } from "../shared/category-resolution.ts";
 import {
   type InteractiveRequest,
+  parseInteractiveDestinationPolicy,
   parseInteractiveRequest,
   parseInteractiveSource,
 } from "../shared/interactive-transaction-contract.ts";
@@ -206,6 +207,8 @@ interface InteractiveAnalyzeBody extends AnalyzeRequestBody {
   captureDefaults?: unknown;
   interactive?: unknown;
   accountId?: string;
+  /** Home/Pocket FAB: Space and explicit wallet bind the analysis. */
+  destinationPolicy?: unknown;
 }
 
 async function interactiveAnalysisResponse(
@@ -245,12 +248,25 @@ async function interactiveAnalysisResponse(
     });
     // Learned preferences for the selected Space load while extraction runs.
     categoryResolver?.prefetch?.(body.householdId || null);
+    // Home/Pocket FAB selections bind the analysis; a destination the user
+    // chose when asked about a conflict replaces them. Older apps send no
+    // policy and keep omission defaults.
+    const destinationPolicy = parseInteractiveDestinationPolicy(
+      body.destinationPolicy,
+    );
+    const resolved = destinationPolicy ? request.resolvedDestination : undefined;
+    const resolvedSpaceId = resolved?.spaceId && !destinationPolicy?.pocketLocked
+      ? resolved.spaceId
+      : undefined;
+    const resolvesWallet = resolved != null && Object.hasOwn(resolved, "walletId");
     const context = await loadInteractiveTransactionContext({
       catalog,
       supabase: supabaseAuthed,
       userId: merchantContext.userId,
-      defaultSpaceId: body.householdId || "personal",
-      defaultWalletId: body.accountId || null,
+      defaultSpaceId: resolvedSpaceId ?? (body.householdId || "personal"),
+      defaultWalletId: resolvesWallet
+        ? resolved!.walletId ?? null
+        : body.accountId || null,
       currency: defaultCurrency && VALID_CURRENCIES.includes(defaultCurrency)
         ? defaultCurrency
         : body.currency || "USD",
@@ -260,6 +276,28 @@ async function interactiveAnalysisResponse(
       expenseCategories: body.allowedExpenseCategories!,
       incomeCategories: body.allowedIncomeCategories!,
     });
+    if (destinationPolicy) {
+      // A stale resolution (Space left, wallet removed) is discarded so the
+      // conflict is asked again with current choices.
+      const resolutionValid = resolved == null || (
+        context.spaces.some((space) => space.id === context.defaultSpaceId) &&
+        (context.defaultWalletId == null ||
+          context.wallets.some((wallet) =>
+            wallet.id === context.defaultWalletId &&
+            wallet.spaceId === context.defaultSpaceId
+          ))
+      );
+      if (!resolutionValid) {
+        context.defaultSpaceId = body.householdId || "personal";
+        context.defaultWalletId = body.accountId || null;
+      }
+      context.destinationPolicy = {
+        ...destinationPolicy,
+        walletLocked: destinationPolicy.walletLocked ||
+          (resolutionValid && resolvesWallet),
+        resolved: resolutionValid && resolved != null,
+      };
+    }
     console.log("[analyze-expense][interactive]", {
       ...diagnosticContext,
       stage: "context",
@@ -884,6 +922,7 @@ Deno.serve(withCors(async (req: Request) => {
       }
       interactive = parseInteractiveRequest(body.interactive);
       if (interactive) parseInteractiveSource(body);
+      parseInteractiveDestinationPolicy(body.destinationPolicy);
     } catch (_error) {
       return errorResponse("Invalid analysis request", 400);
     }
