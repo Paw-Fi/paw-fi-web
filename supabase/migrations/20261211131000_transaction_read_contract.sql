@@ -586,6 +586,57 @@ grant execute on function public.get_user_transactions_summary_v2(
   uuid, uuid, text, text[], text, uuid, boolean, text[], text, text, date, date, text
 ) to authenticated;
 
+-- The account's contact and daily budgets, without its transactions.
+-- get_user_analytics_v2 returned these together with every personal
+-- transaction the account ever saved; the app reads transactions from its
+-- synced local copy and needs only this part.
+create or replace function public.get_user_profile_snapshot_v1(p_user_id uuid)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = public
+as $$
+declare
+  v_contact_ids uuid[];
+begin
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Unauthorized user profile access' using errcode = '42501';
+  end if;
+
+  select coalesce(array_agg(id), '{}'::uuid[]) into v_contact_ids
+  from public.user_contacts
+  where user_id = p_user_id;
+
+  return jsonb_build_object(
+    'contact', (
+      select to_jsonb(contact_row.*)
+      from (
+        select id, user_id, phone_e164, verified, preferred_currency,
+          preferred_timezone, financial_month_start_day, created_at, updated_at
+        from public.user_contacts
+        where user_id = p_user_id
+        order by updated_at desc nulls last, created_at desc nulls last
+        limit 1
+      ) contact_row
+    ),
+    'budgets', coalesce((
+      select jsonb_agg(to_jsonb(budget_row.*) order by budget_row.date)
+      from (
+        select id, contact_id, date, amount_cents, currency
+        from public.daily_budgets
+        where contact_id = any (v_contact_ids)
+        order by date asc
+        limit 10000
+      ) budget_row
+    ), '[]'::jsonb)
+  );
+end;
+$$;
+
+revoke all on function public.get_user_profile_snapshot_v1(uuid) from public, anon;
+grant execute on function public.get_user_profile_snapshot_v1(uuid) to authenticated;
+
 notify pgrst, 'reload schema';
 
 commit;
