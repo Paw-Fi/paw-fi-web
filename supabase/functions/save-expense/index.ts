@@ -156,6 +156,9 @@ interface RequestBody {
   };
   payerUserId?: string; // Optional explicit payer for household split
   accountId?: string; // Optional financial account
+  // Pockets V2: stable id of a Pocket the user explicitly selected. The
+  // expense is added to it in the same transaction, or nothing is saved.
+  pocketId?: string | null;
   // Push confirmation for the saving user ({ version: 1 }, optionally with the
   // save keys of every ordinary item from the same receipt).
   actorNotification?: unknown;
@@ -546,6 +549,33 @@ Deno.serve(
         if (prior.response) return prior.response;
       }
 
+      // A completed save replayed above keeps its original outcome. A new
+      // save with an explicit Pocket must be a keyed, ordinary expense; the
+      // database validates the Pocket, its lifecycle and feature admission.
+      const requestedPocketIdRaw = body.pocketId;
+      const hasRequestedPocket = requestedPocketIdRaw != null &&
+        String(requestedPocketIdRaw).trim().length > 0;
+      const requestedPocketId = hasRequestedPocket
+        ? sanitizeUuid(String(requestedPocketIdRaw))
+        : null;
+      if (hasRequestedPocket && !requestedPocketId) {
+        return errorResponse("Invalid pocketId", 400, "VALIDATION_ERROR");
+      }
+      if (requestedPocketId && (!receiptRequest || detection.isGpt)) {
+        return errorResponse(
+          "A Pocket selection requires a keyed save",
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
+      if (requestedPocketId && (body.isRecurring === true || isReminder)) {
+        return errorResponse(
+          "Recurring transactions cannot be added to a Pocket",
+          409,
+          "POCKET_INELIGIBLE",
+        );
+      }
+
       // A confirmed create can be acknowledged even when an older queue serialized a local clock.
       const normalizedClientCreatedAt = normalizeClientCreatedAt(
         body.clientCreatedAt,
@@ -834,6 +864,7 @@ Deno.serve(
         const result = await transactionSaveReceipt(supabase, receiptRequest, {
           expense: expenseRecord,
           split: preparedHouseholdSplit,
+          pocketId: requestedPocketId,
         });
         if (result.response) return result.response;
         expense = result.expense;

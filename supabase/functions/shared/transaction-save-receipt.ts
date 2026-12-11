@@ -53,6 +53,23 @@ export function buildSaveReceiptRequest(
 interface PreparedCreate {
   expense: Record<string, unknown>;
   split: { group: SplitGroupRecord; lines: SplitLineRecord[] } | null;
+  // Pockets V2: stable Pocket id the expense is explicitly added to, in the
+  // same database transaction as the expense, split and receipt.
+  pocketId?: string | null;
+}
+
+const POCKET_REJECTION_CODES: Record<string, string> = {
+  FEATURE_NOT_ACTIVE: "POCKET_FEATURE_NOT_ACTIVE",
+  CLIENT_UPGRADE_REQUIRED: "POCKET_CLIENT_UPGRADE_REQUIRED",
+  POCKET_NOT_FOUND: "POCKET_NOT_FOUND",
+  NOT_FOUND: "POCKET_NOT_FOUND",
+  INELIGIBLE: "POCKET_INELIGIBLE",
+};
+
+/** Client-facing code for a rejected explicit Pocket inclusion. */
+export function pocketRejectionCode(detail: unknown): string {
+  return POCKET_REJECTION_CODES[String(detail ?? "")] ??
+    "POCKET_ASSIGNMENT_FAILED";
 }
 
 function reply(status: number, body: Record<string, unknown>) {
@@ -69,7 +86,15 @@ export async function transactionSaveReceipt(
     p_key: request.key,
     p_intent: request.intent,
   };
-  const { data, error } = create
+  const { data, error } = create?.pocketId
+    ? await supabase.rpc("create_transaction_save_with_pocket_v1", {
+      ...args,
+      p_expense: create.expense,
+      p_group: create.split?.group ?? null,
+      p_lines: create.split?.lines ?? null,
+      p_pocket_id: create.pocketId,
+    })
+    : create
     ? await supabase.rpc("create_transaction_save_v1", {
       ...args,
       p_expense: create.expense,
@@ -77,6 +102,18 @@ export async function transactionSaveReceipt(
       p_lines: create.split?.lines ?? null,
     })
     : await supabase.rpc("lookup_transaction_save_v1", args);
+  if (
+    error?.code === "P0001" && error.message === "POCKET_ASSIGNMENT_REJECTED"
+  ) {
+    // Nothing was saved: the whole transaction rolled back.
+    return {
+      response: reply(409, {
+        success: false,
+        code: pocketRejectionCode(error.details),
+        error: "The selected Pocket could not accept this expense.",
+      }),
+    };
+  }
   if (error?.code === "42501") {
     return {
       response: reply(403, {

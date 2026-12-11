@@ -178,17 +178,53 @@ export async function legacyFixture(): Promise<PGlite> {
   return db;
 }
 
-export const V2_MIGRATIONS = [
+export const V2_BASE_MIGRATIONS = [
   "20261211100000_pockets_v2_foundation.sql",
   "20261211101000_pockets_v2_persistence.sql",
   "20261211102000_pockets_v2_calculations.sql",
 ];
+export const V2_EXPLICIT_SELECTION_MIGRATION =
+  "20261212090000_pockets_v2_explicit_selection.sql";
+export const V2_MIGRATIONS = [
+  ...V2_BASE_MIGRATIONS,
+  V2_EXPLICIT_SELECTION_MIGRATION,
+];
 
-export async function applyV2(db: PGlite) {
+export async function applyV2(db: PGlite, files: string[] = V2_MIGRATIONS) {
   await db.exec("reset role");
-  for (const file of V2_MIGRATIONS) {
+  for (const file of files) {
     await db.exec(await Deno.readTextFile(new URL(file, migrations)));
   }
+}
+
+/** Real keyed-save receipts and their create/lookup functions (20261127120000). */
+export async function withTransactionSaveReceipts(db: PGlite) {
+  await db.exec(`reset role;
+    drop table public.transaction_save_receipts;
+    create table public.transaction_save_receipts (
+      user_id uuid not null, save_key text not null, expense_id uuid,
+      transaction_kind text, legacy_value_hash bytea, intent_hash bytea,
+      primary key (user_id, save_key)
+    );
+    alter table public.expenses
+      add column if not exists account_id uuid,
+      add column if not exists idempotency_key text,
+      alter column analytics_is_final set default true,
+      alter column analytics_spending_multiplier set default 1;`);
+  const sql = await Deno.readTextFile(
+    new URL("20261127120000_transaction_save_receipts.sql", migrations),
+  );
+  for (const start of [
+    "create function public.lookup_transaction_save_v1(",
+    "create function public.create_transaction_save_v1(",
+  ]) {
+    const from = sql.indexOf(start);
+    const to = sql.indexOf("\n$$;", from);
+    assert(from >= 0 && to > from, `${start} missing`);
+    await db.exec(sql.slice(from, to + 4));
+  }
+  await db.exec(`grant execute on function public.lookup_transaction_save_v1(uuid,text,jsonb),
+    public.create_transaction_save_v1(uuid,text,jsonb,jsonb,jsonb,jsonb) to service_role;`);
 }
 
 export async function json<T>(

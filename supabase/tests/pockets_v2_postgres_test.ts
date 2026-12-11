@@ -1443,12 +1443,28 @@ Deno.test(
         kept.rows[0].t === "all",
         "a snapshot without the key keeps the policy",
       );
-      // Manual inclusion of a foreign row needs a multi-currency Pocket.
+      // A manual inclusion counts in any currency, converted into the base
+      // currency; the Pocket's automatic currency policy is unchanged.
       await activate(db, "transaction_assignments");
+      const groceriesBefore = named(usd, "Groceries").spent_cents;
       const baseOnly = await assign(db, actor, "fx-base", [
         { expenseId: myr, pocketId: groceries, state: "include" },
       ]);
-      assert(baseOnly.code === "CURRENCY_POLICY", JSON.stringify(baseOnly));
+      assert(baseOnly.success === true, JSON.stringify(baseOnly));
+      const usdAfter = await readAs(db, actor, { month: "2026-12-15" });
+      const groceriesAfter = named(usdAfter, "Groceries");
+      // MYR 400.00 dated 2026-12-16 at 1/4 (2026-12-10 capture) = USD 100.00.
+      assert(
+        groceriesAfter.spent_cents === groceriesBefore + 10000 &&
+          groceriesAfter.currency_tracking === "base" &&
+          groceriesAfter.calculation_mode === "v2",
+        JSON.stringify(groceriesAfter),
+      );
+      assert(
+        named(await readAs(db, actor, { month: "2026-12-15", currency: "EUR" }), "Travel")
+          .spent_cents === t.spent_cents,
+        "the multi-currency Pocket still counts its own members once",
+      );
       // Carry history uses the same converted contributions.
       const history = await asUser(db, actor, () =>
         json<Record<string, number>[]>(
