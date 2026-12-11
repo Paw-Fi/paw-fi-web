@@ -567,6 +567,11 @@ Deno.test("any rejected Pocket inclusion leaves nothing saved", async () => {
         `${key} left ${JSON.stringify(left)}`,
       );
     }
+    // Nothing was kept under a rejected key, so the corrected draft (here, a
+    // date with the Pocket) saves with the same key, as the mobile review
+    // flow retries it.
+    const corrected = await saveWithPocket(db, "other-month", groceries);
+    assert(corrected.outcome === "created", JSON.stringify(corrected));
 
     // The public RPC still accepts only the authenticated actor.
     let denied = false;
