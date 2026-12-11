@@ -15,6 +15,7 @@ import {
 const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
 const sync = await migration("20261211130000_mobile_sync_revisions.sql");
 const contract = await migration("20261211131000_transaction_read_contract.sql");
+const dropLegacy = await migration("20261211150000_drop_legacy_mobile_reads.sql");
 const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
 const summaryStart = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
 const oldSummary = summarySource.slice(summaryStart, summarySource.indexOf("\n$$;", summaryStart) + 4);
@@ -157,4 +158,25 @@ test("the first page of a long history reads the feed index and stops", async (t
   assert.doesNotMatch(text, /Seq Scan/, text);
   const scanned = Number(/Index Scan[^\n]*rows=(\d+)/.exec(text)?.[1]);
   assert.ok(scanned < 1000, text);
+});
+
+test("after the legacy reads are dropped the current ones work and the old ones are gone", async (t) => {
+  const db = await before(t);
+  await db.exec(contract);
+  const pageBefore = await readPages(db, ids.alice, filterCases["personal, wallet"]);
+  const summaryBefore = await readSummary(db, ids.alice, filterCases["personal, all time"]);
+  await db.exec(dropLegacy);
+
+  assert.deepEqual(await readPages(db, ids.alice, filterCases["personal, wallet"]), pageBefore);
+  assert.deepEqual(await readSummary(db, ids.alice, filterCases["personal, all time"]), summaryBefore);
+  const [{ payload }] = await as(db, ids.alice, "select public.mobile_sync_pull_v1($1) as payload", [ids.alice]);
+  assert.ok(payload.transactions.length > 0);
+
+  const { rows } = await db.query(`
+    select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and (
+      p.proname like 'get_mobile_delta%' or p.proname like 'get_mobile_transfer_delta%'
+      or p.proname like 'get_user_analytics%' or p.proname like 'get_user_transactions_page_v%')
+    order by 1`);
+  assert.deepEqual(rows.map((r) => r.proname), ["get_user_transactions_page_v6"]);
 });
