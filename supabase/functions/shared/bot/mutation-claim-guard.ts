@@ -21,7 +21,7 @@ const WRITE_MUTATION_TOOL_NAMES = new Set([
   "set_default_space",
   "update_space_settings",
   "set_budget",
-  "draft_budget",
+  // draft_budget is not here: a draft stores nothing until it is confirmed.
   "confirm_budget",
   "set_pocket",
   "delete_pocket",

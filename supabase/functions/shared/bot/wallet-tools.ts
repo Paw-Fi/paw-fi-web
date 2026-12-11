@@ -341,10 +341,14 @@ export async function createBotWalletTransfer(params: {
   currency: unknown;
   date: unknown;
   note: unknown;
+  // The operation's key. The transfer function stores it as the transfer's
+  // client record id and returns the existing transfer when it sees the key
+  // again, so an unanswered request can be sent once more without moving
+  // the money twice.
+  operationKey?: string;
 }): Promise<BotWalletToolResult> {
-  const { data, error } = await params.supabase.functions.invoke(
-    "create-wallet-transfer",
-    {
+  const send = () =>
+    params.supabase.functions.invoke("create-wallet-transfer", {
       body: {
         userId: params.userId,
         fromAccountId: params.fromAccountId,
@@ -353,10 +357,20 @@ export async function createBotWalletTransfer(params: {
         currency: params.currency,
         date: params.date,
         note: params.note,
+        ...(params.operationKey ? { clientRecordId: params.operationKey } : {}),
       },
       headers: buildInternalInvokeHeaders(params.internalFunctionKey),
-    },
-  );
+    });
+  const status = (error: unknown): number =>
+    Number((error as { context?: { status?: unknown } })?.context?.status) || 0;
+  const unanswered = (error: unknown) =>
+    Boolean(error) && typeof error !== "string" &&
+    !(status(error) >= 400 && status(error) < 500);
+
+  let { data, error } = await send();
+  // No definite answer: ask again under the same key. If the first request
+  // did store the transfer, this returns that transfer.
+  if (params.operationKey && unanswered(error)) ({ data, error } = await send());
 
   if (!error && data?.success === true) {
     return { result: { success: true, data: data?.data ?? data } };
@@ -366,7 +380,14 @@ export async function createBotWalletTransfer(params: {
     formatInvokeError(error ?? data?.error) ||
     "Failed to create wallet transfer";
   return {
-    result: { error: formatted },
+    result: {
+      error: formatted,
+      // Still no definite answer, or the key already belongs to a different
+      // transfer: the outcome of this request is not known.
+      ...(unanswered(error) || status(error) === 409
+        ? { outcome_unknown: true }
+        : {}),
+    },
     failure: {
       formatted,
       error: error ?? data?.error,
@@ -390,6 +411,8 @@ export async function createBotWalletTransferFromToolCall(params: {
   args?: Record<string, unknown> | null;
   defaultDate: string;
   logPrefix?: string;
+  // The claimed identity of this change (operation-guard.ts).
+  operationKey?: string;
 }): Promise<BotWalletToolResult> {
   const args = params.args ?? {};
   const { householdId } = resolveBotSpaceScope(args, params.spaceMap);
@@ -472,19 +495,41 @@ export async function createBotWalletTransferFromToolCall(params: {
     return { result: { error: currencyResult.error } };
   }
 
-  return createBotWalletTransfer({
+  const transfer = {
+    fromAccountId: fromWallet.accountId,
+    toAccountId: toWallet.accountId,
+    amountCents: Math.round(amountResult.amount * 100),
+    currency: currencyResult.currency,
+    date,
+  };
+  const value = await createBotWalletTransfer({
     supabase: params.supabase,
     internalFunctionKey: params.internalFunctionKey,
     userId: params.userId,
     householdId,
-    fromAccountId: fromWallet.accountId,
-    toAccountId: toWallet.accountId,
+    ...transfer,
     fromWalletName: args.from_wallet_name,
     toWalletName: args.to_wallet_name,
     amount: args.amount,
-    amountCents: Math.round(amountResult.amount * 100),
-    currency: currencyResult.currency,
-    date,
     note: args.note,
+    operationKey: params.operationKey,
   });
+  // What was moved, for the confirmation: the validated amount, the date,
+  // and the two wallets as they were resolved.
+  return value.result.success === true
+    ? {
+      ...value,
+      result: {
+        ...value.result,
+        transfer: {
+          amount_cents: transfer.amountCents,
+          currency: transfer.currency,
+          date: transfer.date,
+          from_name: args.from_wallet_name,
+          to_name: args.to_wallet_name,
+        },
+      },
+    }
+    : value;
 }
+

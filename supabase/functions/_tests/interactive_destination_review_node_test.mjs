@@ -60,6 +60,8 @@ for (const defaultWalletId of ["selected", null]) {
           request,
           context: selectedContext,
           complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
             phases.push(phase);
             assert.deepEqual(payload.context, selectedContext);
             assert.deepEqual(payload.answers, []);
@@ -152,6 +154,8 @@ test("repeated unnecessary questions exhaust one repair, never return questions 
       request,
       context,
       complete: async (phase) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
         phases.push(phase);
         if (phase === "extract") return { decision: "correction", ...question };
         return {
@@ -178,6 +182,8 @@ test("accepted wallet answer and unrelated latest amount answer survive every re
     request: { ...request, answers },
     context,
     complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
       assert.deepEqual(payload.answers, answers);
       if (phase === "extract" && first) {
         first = false;
@@ -316,6 +322,8 @@ test("an explicitly named authorized wallet still overrides the passed destinati
     request,
     context,
     complete: async (phase) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
       if (phase === "extract")
         return {
           decision: "ready",
@@ -367,6 +375,8 @@ test("repair still requires independent approval and never rewrites explicit wal
       request,
       context,
       complete: async (phase) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
         if (phase === "extract") {
           if (++extraction === 1)
             return { decision: "correction", ...question };
@@ -417,6 +427,8 @@ for (const [language, questionText, choices] of [
       const result = await runInteractiveTransactionAnalysis({
         source: { text: "daiso, 15000 krw" }, request, context: scopedContext,
         complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
           if (phase === "extract") {
             return ++extracts === 1
               ? { decision: "correction", ...proposed }
@@ -445,6 +457,8 @@ test("review cannot replace an assessed amount question with an unreviewed walle
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "다이소" }, request, context,
     complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
       if (phase === "extract") return { decision: "correction", ...proposed };
       assert.equal(phase, "review");
       assert.deepEqual(payload.proposedClarification, { ...proposed, allowCustomResponse: true });
@@ -470,6 +484,8 @@ test("a destination hidden in the choices is rejected without rewriting amounts 
   await assert.rejects(runInteractiveTransactionAnalysis({
     source: { text: "daiso, 15000 krw" }, request, context,
     complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
       if (phase === "extract") return { decision: "correction", ...proposed };
       assert.deepEqual(payload.proposedClarification.choices, proposed.choices);
       return { decision: "ask", field: "amount", reason: "missing_required", asksForDestination: true };
@@ -483,6 +499,8 @@ test("client clock clarification is also reviewed and cannot ask for a destinati
   await assert.rejects(runInteractiveTransactionAnalysis({
     source: { text: "Coffee at 01:30" }, request: clockRequest, context,
     complete: async (phase, _model, payload) => {
+            // No cross-check agreement: these cases exercise the verifier/review path.
+            if (phase === "crosscheck") return { decision: "correction" };
       phases.push(phase);
       if (phase === "clarify") return question;
       assert.equal(phase, "review");

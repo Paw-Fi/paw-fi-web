@@ -71,66 +71,6 @@ function hasMeaningfulInboundEmailText(value: string): boolean {
   return /[\p{L}\p{N}\p{Sc}]/u.test(value);
 }
 
-/**
- * Produces bounded, plain receipt text from a provider's text email body.
- * Quoted reply chains and signatures routinely contain unrelated historical
- * transactions, so they must not be offered to the transaction extractor.
- */
-export function sanitizeInboundEmailText(value?: string | null): string {
-  if (typeof value !== "string") return "";
-
-  const lines = removeInboundTransportArtifacts(
-    value.replace(/\r\n?/g, "\n"),
-  ).split("\n");
-  const kept: string[] = [];
-  let skippingForwardEnvelopeHeaders = false;
-  let enteredForwardedBody = false;
-
-  for (const rawLine of lines) {
-    const line = rawLine.trimEnd();
-    const isForwardDelimiter =
-      /^\s*-{2,}\s*(forwarded|original) message\s*-{2,}\s*$/i.test(line) ||
-      /^\s*begin forwarded message:\s*$/i.test(line);
-
-    if (isForwardDelimiter) {
-      // A direct forward starts with this delimiter. It is the content users
-      // intentionally sent for import, not quoted reply history. A second
-      // delimiter, or one after actual receipt fields, starts old history.
-      const hasTransactionFields = kept.some((keptLine) =>
-        /^\s*(amount|total|date(?:\s*&\s*time)?|from|to)\s*:/i.test(keptLine)
-      );
-      if (enteredForwardedBody || hasTransactionFields) break;
-      kept.length = 0;
-      skippingForwardEnvelopeHeaders = true;
-      enteredForwardedBody = true;
-      continue;
-    }
-
-    if (skippingForwardEnvelopeHeaders) {
-      if (!line.trim()) {
-        skippingForwardEnvelopeHeaders = false;
-        continue;
-      }
-      if (/^\s*(from|sent|date|subject|to|cc|reply-to)\s*:/i.test(line)) {
-        continue;
-      }
-      skippingForwardEnvelopeHeaders = false;
-    }
-
-    if (/^\s*>/.test(line)) break;
-    if (/^\s*--\s*$/.test(line)) break;
-    if (/^\s*on .+wrote:\s*$/i.test(line)) break;
-    kept.push(line);
-  }
-
-  return kept
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, MAX_INBOUND_EMAIL_TEXT_CHARS)
-    .trim();
-}
-
 function removeInboundTransportArtifacts(value: string): string {
   // These code points are transport placeholders, not user-visible content.
   // deno-lint-ignore no-control-regex

@@ -27,6 +27,7 @@ import {
   preserveAnalyzedMerchantIdentity,
   runEnrichedTransactionAnalysis,
 } from "../shared/analyzed-merchant-enrichment.ts";
+import { sourceQuotes } from "../shared/source-number-provenance.ts";
 import { type ImportGroundingDecision } from "../shared/email-import-grounding-decision.ts";
 import {
   classifyEmailImportWithAi,
@@ -1011,7 +1012,7 @@ function boundedReviewEvidence(
         typeof value === "string" || typeof value === "number",
     )
     .map((value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return Array.from(
+  const windows = Array.from(
     new Set(
       terms.flatMap(
         (term) =>
@@ -1019,9 +1020,16 @@ function boundedReviewEvidence(
           [],
       ),
     ),
-  )
-    .join("\n")
-    .slice(0, 1200);
+  ).join("\n");
+  // The excerpt the amount was read from was already checked against the
+  // whole email. It is kept verbatim so the same check holds at submit time
+  // even when the amount is written in words or the spacing differs.
+  const amountEvidence =
+    typeof candidate.amountEvidence === "string" &&
+    !sourceQuotes(windows, candidate.amountEvidence)
+      ? `${candidate.amountEvidence}\n`
+      : "";
+  return `${amountEvidence}${windows}`.slice(0, 1200);
 }
 
 function sortImportedTransactions(
@@ -2205,6 +2213,10 @@ export async function handleResendInboundWebhook(
                 preferredTimezone: owner.preferredTimezone ?? undefined,
                 autoResolveCandidates: true,
               },
+              // Every body candidate is re-decided by the email reviewer
+              // below, category included, so the extractor's own category
+              // re-check would only be thrown away.
+              execution: { skipCategoryRecheck: true },
             });
             if (!result.success && isRetryableAnalyzeFailure(result)) {
               const retryableError = new RetryableInboundError(

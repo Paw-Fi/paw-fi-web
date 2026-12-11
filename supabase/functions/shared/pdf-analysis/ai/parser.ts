@@ -4,6 +4,7 @@ import type {
   PdfTransactionItem,
 } from "../types.ts";
 import { cleanExtractedText } from "../utils/cleaner.ts";
+import { supportedCurrencyCode } from "../../extracted-currency.ts";
 
 function extractJsonPayload(input: string): string | null {
   const source = String(input || "").trim();
@@ -70,6 +71,22 @@ function normalizeTransactionItem(item: unknown): PdfTransactionItem | null {
   };
 }
 
+function soleDocumentCurrency(metadata: unknown): string | null {
+  const reported =
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>).currencies_detected
+      : null;
+  if (!Array.isArray(reported)) return null;
+  const codes = new Set(
+    reported
+      .map((value) => supportedCurrencyCode(value))
+      .filter((code): code is string => code !== null),
+  );
+  return codes.size === 1 && reported.length === 1
+    ? (codes.values().next().value as string)
+    : null;
+}
+
 function buildMetadata(
   context: PdfAnalysisParserContext,
   currencies: string[],
@@ -117,7 +134,14 @@ export function normalizePdfAnalysisResult(
         .map(normalizeTransactionItem)
         .filter((item) => item !== null)
     : [];
-  const normalizedItems = items as PdfTransactionItem[];
+  // The model also lists the currencies it found in the document. When that
+  // list names exactly one, a row it returned without a currency is in it.
+  const documentCurrency = soleDocumentCurrency(candidate.metadata);
+  const normalizedItems = (items as PdfTransactionItem[]).map((item) =>
+    item.currency || !documentCurrency
+      ? item
+      : { ...item, currency: documentCurrency },
+  );
   const currencies = Array.from(
     new Set(
       normalizedItems

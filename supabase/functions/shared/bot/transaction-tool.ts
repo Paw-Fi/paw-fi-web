@@ -1,15 +1,19 @@
 import { buildInternalInvokeHeaders } from "../auth.ts";
 import { normalizeCurrencyCode } from "../currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "../currency-symbols.ts";
-import { normalizeCalendarDateString } from "../date-normalization.ts";
+import {
+  canonicalCalendarDate,
+  normalizeCalendarDateString,
+} from "../date-normalization.ts";
 import { formatInvokeError } from "../formatting-helpers.ts";
 import {
   type AnalyzedMerchantIdentity,
   resolveAnalyzedMerchantIdentity,
 } from "../merchant-analysis.ts";
-import { resolveCurrencyFromOCR } from "../ocr-currency-resolver.ts";
+import { readExtractedCurrency } from "../extracted-currency.ts";
 import { enrichSourceVerifiedMerchantItems } from "../merchant-source-verification.ts";
 import { analyzedMerchantSaveFields } from "../merchant-auto-resolution-policy.ts";
+import { recallAnalyzedMerchant } from "./analyzed-merchant-memo.ts";
 import {
   normalizeAiToolMoneyCents,
   normalizeAiToolTransactionType,
@@ -68,6 +72,9 @@ export type TransactionSaveParams = {
   preferredTimezone?: string;
   // Push a stored-transaction confirmation to this user only.
   notifyActor?: boolean;
+  // Stable identity of this save (see operation-key.ts). The persistence
+  // function stores at most one transaction per key and returns that row.
+  idempotencyKey?: string;
 };
 
 type MerchantIdentityResolver = (
@@ -86,15 +93,9 @@ type BotMerchantTransaction = Pick<
 type TransactionToolFallback = {
   date?: string;
   currency?: string;
+  /** The user's message, for checking currency evidence the model quotes. */
   currencyEvidenceText?: string | null;
 };
-
-function normalizeDateInput(value: unknown, fallback: string): string {
-  if (typeof value !== "string") return fallback;
-  const trimmed = value.trim();
-  if (!trimmed) return fallback;
-  return trimmed.length >= 10 ? trimmed.slice(0, 10) : trimmed;
-}
 
 function normalizeOptionalString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -134,6 +135,14 @@ export async function resolveBotMerchantIdentityFields(params: {
 }> {
   const existing = merchantIdentitySaveFields(params.transaction);
   if (existing.merchantAutoResolutionBlocked === true) return existing;
+  // The analysis tool has just verified this exact merchant text for this
+  // user against the original input: reuse its decision instead of asking a
+  // model again with only the chat message as the source.
+  const analyzed = typeof params.transaction.merchant === "string" &&
+      params.transaction.merchant.trim()
+    ? recallAnalyzedMerchant(params.userId, params.transaction.merchant)
+    : undefined;
+  if (analyzed) return analyzed;
   if (params.sourceText !== undefined) {
     const [item] = await enrichSourceVerifiedMerchantItems({
       body: { text: params.sourceText },
@@ -177,56 +186,43 @@ export async function resolveBotMerchantIdentityFields(params: {
   }
 }
 
-function collectCurrencyEvidenceText(
-  input: Record<string, any>,
-  fallback: TransactionToolFallback,
-): string {
-  return [
-    fallback.currencyEvidenceText,
-    input.currency_evidence,
-    input.currencyEvidence,
-    input.raw_text,
-    input.rawText,
-    input.source_text,
-    input.sourceText,
-  ]
-    .map(normalizeOptionalString)
-    .filter(Boolean)
-    .join("\n");
-}
-
 function resolveTransactionToolCurrency(
   input: Record<string, any>,
   fallback: TransactionToolFallback,
-): string | undefined {
+): { currency?: string } | { error: string } {
   const fallbackCurrency = normalizeOptionalString(fallback.currency);
   const rawCurrency = normalizeOptionalString(input.currency);
 
-  if (!fallbackCurrency) return rawCurrency || undefined;
+  if (!fallbackCurrency) return { currency: rawCurrency || undefined };
 
-  const resolution = resolveCurrencyFromOCR({
-    detectedCurrencyCode: rawCurrency || null,
-    detectedCurrencySymbol:
+  // The model read the user's message and decided the currency. Code only
+  // validates that structured answer; it never re-reads the user's words.
+  const reading = readExtractedCurrency({
+    currency: rawCurrency,
+    source: input.currency_source ?? input.currencySource,
+    symbol:
       normalizeOptionalString(input.currency_symbol) ||
-      normalizeOptionalString(input.currencySymbol) ||
-      null,
-    rawOcrText: collectCurrencyEvidenceText(input, fallback),
-    userPreferredCurrency: fallbackCurrency,
+      normalizeOptionalString(input.currencySymbol),
+    evidence:
+      normalizeOptionalString(input.currency_evidence) ||
+      normalizeOptionalString(input.currencyEvidence),
+    callerCurrency: fallbackCurrency,
+    sourceText: fallback.currencyEvidenceText ?? "",
   });
-  const normalizedRawCurrency = normalizeCurrencyCode(rawCurrency);
-
-  if (
-    resolution.reason === "fallback_user_preference" &&
-    normalizedRawCurrency &&
-    Object.prototype.hasOwnProperty.call(
-      CURRENCY_SYMBOLS,
-      normalizedRawCurrency,
-    )
-  ) {
-    return normalizedRawCurrency;
+  // A currency the user named is never replaced by their default one.
+  if (!reading.resolved) {
+    return {
+      error:
+        "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean; do not assume their default currency.",
+    };
   }
-
-  return resolution.finalCurrencyCode;
+  if (reading.contested) {
+    return {
+      error:
+        `The symbol in the message is used by both ${reading.currency} and ${rawCurrency.toUpperCase()}, and currency_evidence does not quote what names ${rawCurrency.toUpperCase()}. Nothing was saved. Quote the user's exact words in currency_evidence, or ask which currency they mean.`,
+    };
+  }
+  return { currency: reading.currency };
 }
 
 export function normalizeSignedTransactionAmount(
@@ -290,13 +286,19 @@ export function normalizeTransactionToolArgs(
 
   let date: string | undefined;
   if (fallback.date !== undefined || input.date !== undefined) {
-    const normalizedDate = normalizeCalendarDateString(
-      normalizeDateInput(input.date, fallback.date || ""),
+    // The model converts the user's date, in whatever language or regional
+    // order it was written, to YYYY-MM-DD. A day/month order is never guessed
+    // here.
+    const normalizedDate = canonicalCalendarDate(
+      typeof input.date === "string" && input.date.trim()
+        ? input.date
+        : fallback.date || "",
     );
     if (!normalizedDate) {
       return {
         ok: false,
-        error: "Invalid date. Ask the user for a valid calendar date.",
+        error:
+          "Invalid date. Pass the date as YYYY-MM-DD; ask the user only if the date they gave is ambiguous.",
       };
     }
     date = normalizedDate;
@@ -373,7 +375,11 @@ export function normalizeTransactionToolArgs(
     };
   }
 
-  const currency = resolveTransactionToolCurrency(input, fallback);
+  const currencyResult = resolveTransactionToolCurrency(input, fallback);
+  if ("error" in currencyResult) {
+    return { ok: false, error: currencyResult.error };
+  }
+  const currency = currencyResult.currency;
 
   return {
     ok: true,
@@ -478,6 +484,7 @@ export async function invokeTransactionSave(
     recurrence_rule:
       params.isRecurring === true ? params.recurrence_rule || null : undefined,
     clientCreatedAt: new Date().toISOString(),
+    ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
     ...(params.notifyActor === true && params.isRecurring !== true
       ? { actorNotification: { version: 1 } }
       : {}),
@@ -509,6 +516,143 @@ export async function invokeTransactionSave(
       headers: buildInternalInvokeHeaders(internalKey),
     },
   );
+}
+
+// What one transaction save did, as the persistence function reported it.
+// This is the only source of a save's outcome: the model's request to save
+// is never evidence that anything was stored.
+export type TransactionSaveToolResult =
+  | { success: true; data: Record<string, unknown>; duplicate?: true }
+  | { error: string; code?: string; outcome_unknown?: true };
+
+type SaveReading =
+  | { state: "persisted"; result: TransactionSaveToolResult }
+  | { state: "rejected"; result: TransactionSaveToolResult }
+  | { state: "uncertain" };
+
+const SAVE_FAILED = "Failed to save transaction";
+
+function storedRow(data: any): Record<string, unknown> | null {
+  const row = data?.data && typeof data.data === "object" ? data.data : data;
+  return row && typeof row === "object" && typeof row.id === "string" &&
+      row.id.trim()
+    ? row
+    : null;
+}
+
+async function readTransactionSave(
+  outcome: { data: any; error: any },
+): Promise<SaveReading> {
+  const { data, error } = outcome;
+  if (!error) {
+    const row = data?.success === true ? storedRow(data) : null;
+    if (row) {
+      return {
+        state: "persisted",
+        result: {
+          success: true,
+          data: row,
+          ...(data.duplicate === true ? { duplicate: true as const } : {}),
+        },
+      };
+    }
+    // A response that arrived but reports no stored row. An explicit
+    // rejection is certain; anything else is not a confirmation.
+    if (data?.success === false) {
+      return {
+        state: "rejected",
+        result: {
+          error: typeof data.error === "string" && data.error.trim()
+            ? data.error
+            : SAVE_FAILED,
+          ...(typeof data.code === "string" ? { code: data.code } : {}),
+        },
+      };
+    }
+    return { state: "uncertain" };
+  }
+  // Refused before anything was sent.
+  if (typeof error === "string") {
+    return { state: "rejected", result: { error } };
+  }
+  const response = error?.context;
+  const status = typeof response?.status === "number" ? response.status : 0;
+  if (status >= 400 && status < 500) {
+    let body: any = null;
+    try {
+      body = typeof response.clone === "function"
+        ? await response.clone().json()
+        : null;
+    } catch {
+      body = null;
+    }
+    // This operation already stored a transaction with other values (an
+    // earlier attempt of the same message read the request differently).
+    // Nothing new is stored, and what is stored is not what this call
+    // asked for, so the outcome is reported as unconfirmed.
+    if (body?.saveKeyConflict === true) {
+      return {
+        state: "rejected",
+        result: {
+          error:
+            "A transaction was already recorded for this part of the user's message with different details. Nothing new was saved. Do not send it again; tell the user to check the Moneko app.",
+          outcome_unknown: true,
+        },
+      };
+    }
+    return {
+      state: "rejected",
+      result: {
+        error: typeof body?.error === "string" && body.error.trim()
+          ? body.error
+          : SAVE_FAILED,
+        ...(typeof body?.code === "string" ? { code: body.code } : {}),
+      },
+    };
+  }
+  // A server error, a timeout or a dropped connection: the transaction may
+  // or may not have been stored.
+  return { state: "uncertain" };
+}
+
+/**
+ * Saves one transaction and reports what the persistence function confirmed.
+ *
+ * When the outcome is uncertain and the save carries an operation key, the
+ * same request is sent once more under the same key. That is the
+ * reconciliation: if the first attempt did store the transaction, the
+ * persistence function returns that row instead of creating another. If the
+ * outcome is still uncertain it is reported as unknown, never as saved and
+ * never as failed.
+ */
+export async function executeTransactionSave(
+  supabase: FunctionInvoker,
+  internalKey: string,
+  userId: string,
+  params: TransactionSaveParams,
+): Promise<{ result: TransactionSaveToolResult; data: any; error: any }> {
+  let outcome = await invokeTransactionSave(
+    supabase,
+    internalKey,
+    userId,
+    params,
+  );
+  let reading = await readTransactionSave(outcome);
+  if (reading.state === "uncertain" && params.idempotencyKey) {
+    outcome = await invokeTransactionSave(supabase, internalKey, userId, params);
+    reading = await readTransactionSave(outcome);
+  }
+  return {
+    result: reading.state === "uncertain"
+      ? {
+        error: "The save could not be confirmed. Do not send it again; " +
+          "tell the user to check the Moneko app.",
+        outcome_unknown: true,
+      }
+      : reading.result,
+    data: outcome.data,
+    error: outcome.error,
+  };
 }
 
 export async function invokeTransactionDelete(

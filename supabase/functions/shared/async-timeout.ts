@@ -34,3 +34,29 @@ export async function runWithTimeout<T>(params: {
     if (onAbort) params.signal?.removeEventListener("abort", onAbort);
   }
 }
+
+/**
+ * Waits at most `timeoutMs` for an operation without cancelling it, so the
+ * caller can decide whether to keep waiting, continue it in the background,
+ * or start other work. The operation must handle its own rejection.
+ */
+export async function settleWithin<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<{ settled: true; value: T } | { settled: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ settled: false }>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ settled: false }),
+      Math.max(0, timeoutMs),
+    );
+  });
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ settled: true as const, value })),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

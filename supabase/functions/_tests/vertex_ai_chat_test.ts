@@ -559,3 +559,101 @@ Deno.test("createVertexGenerativeAI preserves enum response configuration", asyn
   });
   assertEquals(result.response.text(), "APPROVE");
 });
+
+Deno.test("concurrent model calls share one service-account token exchange and prewarm reuses it", async () => {
+  const { prewarmVertexAccessToken } = await import(
+    "../shared/vertex-ai-chat.ts"
+  );
+  const keys = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8 = new Uint8Array(
+    await crypto.subtle.exportKey("pkcs8", keys.privateKey),
+  );
+  const pem = `-----BEGIN PRIVATE KEY-----\n${
+    btoa(String.fromCharCode(...pkcs8))
+  }\n-----END PRIVATE KEY-----`;
+  const serviceAccountJson = JSON.stringify({
+    client_email: `token-dedupe-${crypto.randomUUID()}@example.invalid`,
+    private_key: pem,
+    token_uri: "https://oauth.example.invalid/token",
+  });
+  let tokenExchanges = 0;
+  let releaseToken: () => void = () => {};
+  const tokenGate = new Promise<void>((resolve) => {
+    releaseToken = resolve;
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input) !== "https://oauth.example.invalid/token") {
+      throw new Error(`Unexpected fetch ${String(input)}`);
+    }
+    tokenExchanges++;
+    await tokenGate;
+    return Response.json({ access_token: "shared-token" });
+  }) as typeof fetch;
+  try {
+    const authorizations: string[] = [];
+    const ai = createVertexGenerativeAI({
+      project: "moneko-prod",
+      location: "global",
+      serviceAccountJson,
+      fetchImpl: async (_input, init?: RequestInit) => {
+        authorizations.push(
+          String((init?.headers as Record<string, string>).Authorization),
+        );
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: "{}" }] } }],
+        });
+      },
+    });
+    prewarmVertexAccessToken({ serviceAccountJson });
+    const calls = [1, 2, 3].map(() =>
+      ai.getGenerativeModel({ model: "gemini-3.5-flash-lite" }).generateContent(
+        { contents: [] },
+      )
+    );
+    releaseToken();
+    await Promise.all(calls);
+    assertEquals(tokenExchanges, 1);
+    assertEquals(authorizations, [
+      "Bearer shared-token",
+      "Bearer shared-token",
+      "Bearer shared-token",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("a cancelled caller stops waiting without cancelling the shared token exchange", async () => {
+  const { prewarmVertexAccessToken } = await import(
+    "../shared/vertex-ai-chat.ts"
+  );
+  // Prewarming without credentials is a no-op and never throws.
+  prewarmVertexAccessToken({});
+  prewarmVertexAccessToken({ accessToken: "explicit" });
+  const controller = new AbortController();
+  controller.abort(new DOMException("cancelled", "AbortError"));
+  const ai = createVertexGenerativeAI({
+    project: "moneko-prod",
+    location: "global",
+    serviceAccountJson: JSON.stringify({ client_email: "x", private_key: "y" }),
+    fetchImpl: () => Promise.reject(new Error("unreachable")),
+  });
+  await assertRejects(
+    () =>
+      ai.getGenerativeModel({ model: "gemini-3.5-flash-lite" }).generateContent(
+        { contents: [] },
+        { signal: controller.signal },
+      ),
+    DOMException,
+  );
+});

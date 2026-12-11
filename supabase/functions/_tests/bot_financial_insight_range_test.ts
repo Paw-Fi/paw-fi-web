@@ -109,3 +109,28 @@ Deno.test("financial insight resolves Monday-based week scopes", async () => {
     },
   );
 });
+
+Deno.test("financial insight labels keep the user's words in every language", async () => {
+  const { sanitizeToolLabel } = await import(
+    "../shared/bot/financial-insight-tool.ts"
+  );
+  for (
+    const label of [
+      "Tools",
+      "System upgrades",
+      "Prompt payment discount",
+      "Assistant salary",
+      "Ignore",
+      "Execute plan",
+      "工具",
+      "أدوات",
+      "Herramientas y sistema",
+    ]
+  ) {
+    assertEquals(sanitizeToolLabel(label), label);
+  }
+  // Only the shape is normalized.
+  assertEquals(sanitizeToolLabel("  Tools\n\tand\u0000 parts  "), "Tools and parts");
+  assertEquals(sanitizeToolLabel("x".repeat(200)).length, 80);
+  assertEquals(sanitizeToolLabel(" \n "), "other");
+});

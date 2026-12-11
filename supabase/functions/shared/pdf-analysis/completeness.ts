@@ -5,6 +5,7 @@ import type {
 } from "./types.ts";
 
 import { cleanExtractedText } from "./utils/cleaner.ts";
+import { withAsciiDigits } from "../source-number-provenance.ts";
 
 function uniqueAnomalies(anomalies: unknown[]): unknown[] {
   const result: unknown[] = [];
@@ -141,27 +142,99 @@ export function mergePdfAnalysisResults(params: {
   };
 }
 
-function hasDateLikeToken(value: string): boolean {
-  return /\b\d{4}-\d{2}-\d{2}\b/.test(value) ||
-    /\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/.test(value) ||
-    /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i
-      .test(value);
+/**
+ * Month names of the document's own language, taken from the runtime's CLDR
+ * data: the forms used alone and beside a day, long and short. Names that
+ * carry the month number ("1月") are matched as written; the others are
+ * matched as whole words. No language has its names listed here.
+ */
+interface MonthNames {
+  words: Set<string>;
+  numbered: string[];
 }
 
+const NO_MONTH_NAMES: MonthNames = { words: new Set(), numbered: [] };
+const monthNamesByLanguage = new Map<string, MonthNames>();
+
+function monthNamesFor(language: string | undefined): MonthNames {
+  const tag = (language ?? "").trim();
+  if (!tag) return NO_MONTH_NAMES;
+  const cached = monthNamesByLanguage.get(tag);
+  if (cached) return cached;
+
+  const names: MonthNames = { words: new Set(), numbered: [] };
+  try {
+    for (const month of ["long", "short"] as const) {
+      const formats = [
+        new Intl.DateTimeFormat(tag, { month, timeZone: "UTC" }),
+        new Intl.DateTimeFormat(tag, { month, day: "numeric", timeZone: "UTC" }),
+      ];
+      for (let index = 0; index < 12; index++) {
+        const date = new Date(Date.UTC(2024, index, 15));
+        for (const format of formats) {
+          const name = format
+            .formatToParts(date)
+            .find((part) => part.type === "month")
+            ?.value;
+          if (!name) continue;
+          const normalized = withAsciiDigits(name).toLowerCase();
+          if (/\d/.test(normalized)) {
+            if (!names.numbered.includes(normalized)) {
+              names.numbered.push(normalized);
+            }
+          } else {
+            for (const word of normalized.split(/[^\p{L}\p{M}]+/u)) {
+              if (word) names.words.add(word);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Not a language tag the runtime knows: numeric dates still count.
+  }
+  monthNamesByLanguage.set(tag, names);
+  return names;
+}
+
+function hasDateLikeToken(value: string, months: MonthNames): boolean {
+  if (
+    /\b\d{4}-\d{2}-\d{2}\b/.test(value) ||
+    /\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/.test(value)
+  ) {
+    return true;
+  }
+  const lowered = value.toLowerCase();
+  return (
+    months.numbered.some((name) => lowered.includes(name)) ||
+    lowered.split(/[^\p{L}\p{M}]+/u).some((word) => months.words.has(word))
+  );
+}
+
+// Any currency symbol beside a digit, a number with two decimals, or a number
+// with grouped thousands. Digits are already 0-9 here.
 function hasAmountLikeToken(value: string): boolean {
-  return /(€|\$|£|¥|₹)\s?\d|\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})\b/.test(value);
-}
-
-function isNoiseLine(value: string): boolean {
-  return /\b(opening balance|closing balance|available balance|running balance|balance brought forward|balance summary|statement generated|page \d+ of \d+|debits and credits total|total money out|total money in)\b/i
+  return /\p{Sc}\s?\d|\d\s?\p{Sc}|\b\d{1,3}(?:[.,\u066C]\d{3})*[.,\u066B]\d{2}\b|\b\d{1,3}(?:[.,'\u066C\u00A0\u202F]\d{3})+\b/u
     .test(value);
 }
 
-export function estimateBankStatementRowCount(rawText: string): number {
+/**
+ * Estimates how many transaction rows a statement's text holds, as a check on
+ * an extraction that returned far fewer. It only counts lines that carry both
+ * a date and an amount in notation: digits of any numbering system, any
+ * currency symbol, and the month names of the document's own language. It
+ * does not read what a line says, so a few balance or summary lines may be
+ * counted; the thresholds below allow for that.
+ */
+export function estimateBankStatementRowCount(
+  rawText: string,
+  language?: string,
+): number {
   const cleaned = cleanExtractedText(rawText);
   if (!cleaned) return 0;
 
-  const lines = cleaned
+  const months = monthNamesFor(language);
+  const lines = withAsciiDigits(cleaned)
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
@@ -170,12 +243,7 @@ export function estimateBankStatementRowCount(rawText: string): number {
   let pendingDate = false;
 
   for (const line of lines) {
-    if (isNoiseLine(line)) {
-      pendingDate = false;
-      continue;
-    }
-
-    const hasDate = hasDateLikeToken(line);
+    const hasDate = hasDateLikeToken(line, months);
     const hasAmount = hasAmountLikeToken(line);
 
     if (hasDate && hasAmount) {
@@ -206,6 +274,8 @@ export function assessBankStatementCompleteness(params: {
   rawText: string;
   items: PdfTransactionItem[];
   pageCount: number;
+  /** The document's language as the model reported it. */
+  language?: string;
 }): {
   estimatedTransactionCount: number;
   suspicious: boolean;
@@ -213,6 +283,7 @@ export function assessBankStatementCompleteness(params: {
 } {
   const estimatedTransactionCount = estimateBankStatementRowCount(
     params.rawText,
+    params.language,
   );
   const strongStatementEvidence = estimatedTransactionCount >= 25 ||
     (params.pageCount >= 4 && estimatedTransactionCount >= 12);

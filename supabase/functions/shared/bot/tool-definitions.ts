@@ -1,9 +1,64 @@
+import {
+  CURRENCY_SOURCE_DESCRIPTION,
+  CURRENCY_SOURCES,
+} from "../extracted-currency.ts";
+import { isWriteMutationToolName } from "./mutation-claim-guard.ts";
+import { REQUEST_COVERAGE } from "./save-receipt.ts";
+
 export type BotToolDeclaration = Record<string, unknown>;
+
+// Every tool that changes the user's data carries this required value. It is
+// how the model states, in structure and not in prose, whether its calls
+// cover the whole message. Only "complete" lets the backend confirm the
+// change without a further model reply.
+const REQUEST_COVERAGE_SCHEMA = {
+  type: "STRING",
+  enum: [REQUEST_COVERAGE.complete, REQUEST_COVERAGE.moreRequested],
+  description:
+    "complete: the tool calls in this response do everything the user's message asks for. more_requested: the message also asks for something else (a question, a summary, another change) that these calls do not do.",
+};
+
+// The stable identity of a change within the user's message. It is what
+// lets a repeated or retried call be recognized as the same change.
+const REQUEST_ITEM_SCHEMA = {
+  type: "INTEGER",
+  description:
+    "Which of the changes of this kind the user asked for in this message this is, counting from 1 in the order they asked. The same change always keeps the same number, also when you call the tool again.",
+};
 
 export function cloneBotToolDeclarations(
   declarations: BotToolDeclaration[],
 ): BotToolDeclaration[] {
-  return JSON.parse(JSON.stringify(declarations)) as BotToolDeclaration[];
+  const clones = JSON.parse(JSON.stringify(declarations)) as Array<{
+    name?: unknown;
+    parameters?: {
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+  }>;
+  for (const declaration of clones) {
+    if (
+      typeof declaration.name !== "string" ||
+      !isWriteMutationToolName(declaration.name) ||
+      !declaration.parameters
+    ) continue;
+    // A transaction tool numbers its own transactions; the batch numbers
+    // each row. Every other change is numbered here.
+    const numbersItself = "request_item" in
+        (declaration.parameters.properties ?? {}) ||
+      declaration.name === "add_transactions_batch";
+    declaration.parameters.properties = {
+      ...declaration.parameters.properties,
+      ...(numbersItself ? {} : { request_item: REQUEST_ITEM_SCHEMA }),
+      request_coverage: REQUEST_COVERAGE_SCHEMA,
+    };
+    declaration.parameters.required = [
+      ...(declaration.parameters.required ?? []),
+      ...(numbersItself ? [] : ["request_item"]),
+      "request_coverage",
+    ];
+  }
+  return clones as BotToolDeclaration[];
 }
 
 type TransactionToolOptions = ToolDescriptionOptions & {
@@ -134,7 +189,32 @@ function buildTransactionProperties(
       ? { type: "STRING", description: "YYYY-MM-DD" }
       : stringSchema,
     currency: mode === "rich"
-      ? { type: "STRING", description: "ISO Currency Code" }
+      ? {
+        type: "STRING",
+        description:
+          "ISO 4217 code of the currency the user gave for this transaction, whatever language, name or notation they used. Omit it when they gave none, or only a symbol their own currency also uses.",
+      }
+      : stringSchema,
+    request_item: mode === "rich"
+      ? {
+        type: "INTEGER",
+        description:
+          "Which of the transactions the user asked for in this message this is, counting from 1 in the order they asked. Two separate purchases, even identical ones, are two items. The same item always keeps the same number.",
+      }
+      : { type: "INTEGER" },
+    currency_source: mode === "rich"
+      ? {
+        type: "STRING",
+        enum: [...CURRENCY_SOURCES],
+        description: CURRENCY_SOURCE_DESCRIPTION,
+      }
+      : { type: "STRING", enum: [...CURRENCY_SOURCES] },
+    currency_evidence: mode === "rich"
+      ? {
+        type: "STRING",
+        description:
+          "The user's exact words or symbol that name the currency, copied unchanged. Required when currency_source is stated or inferred.",
+      }
       : stringSchema,
     ...(includeScope
       ? {
@@ -268,7 +348,13 @@ export function buildAddTransactionTool(
     parameters: {
       type: "OBJECT",
       properties: buildTransactionProperties(options),
-      required: ["type", "amount", "category"],
+      required: [
+        "type",
+        "amount",
+        "category",
+        "currency_source",
+        "request_item",
+      ],
     },
   };
 }
@@ -323,7 +409,13 @@ export function buildAddTransactionsBatchTool(
               ...options,
               includeScope: false,
             }),
-            required: ["type", "amount", "category"],
+            required: [
+              "type",
+              "amount",
+              "category",
+              "currency_source",
+              "request_item",
+            ],
           },
         },
       },

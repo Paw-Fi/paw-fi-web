@@ -213,6 +213,12 @@ export function resolveWalletTransferCurrency(params: {
 }
 
 export function hasExplicitTransactionCurrency(value: Record<string, unknown>) {
+  // The model's own statement that the user gave no currency wins over a
+  // currency value it filled in from the user's default.
+  const source = value.currency_source ?? value.currencySource;
+  if (typeof source === "string" && source.trim().toLowerCase() === "default") {
+    return false;
+  }
   return [
     value.currency,
     value.currency_symbol,

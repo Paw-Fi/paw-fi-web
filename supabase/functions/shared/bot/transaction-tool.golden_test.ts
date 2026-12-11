@@ -197,30 +197,99 @@ Deno.test(
 );
 
 Deno.test(
-  "normalizeTransactionToolArgs prefers strong message currency evidence",
+  "normalizeTransactionToolArgs never derives a currency from the user's words",
   () => {
-    const result = normalizeTransactionToolArgs(
-      {
-        type: "expense",
-        amount: 25,
-        category: "food",
-        currency: "EUR",
-      },
-      {
-        currency: "USD",
-        currencyEvidenceText: "Log lunch for MYR 25",
-      },
-    );
+    const currencyFor = (currency: string | undefined, text: string) => {
+      const result = normalizeTransactionToolArgs(
+        { type: "expense", amount: 5, category: "food", currency },
+        { currency: "USD", currencyEvidenceText: text },
+      );
+      if (!result.ok) throw new Error(result.error);
+      return result.transaction.currency;
+    };
 
-    assertEquals(result, {
-      ok: true,
-      transaction: {
-        type: "expense",
-        amount: 25,
-        category: "food",
-        currency: "MYR",
-      },
-    });
+    // Words that happen to spell an ISO code are not currency evidence.
+    assertEquals(currencyFor(undefined, "bought a pen 5"), "USD");
+    assertEquals(currencyFor(undefined, "try the new cafe 5"), "USD");
+    assertEquals(currencyFor("USD", "MAD BURGER 5"), "USD");
+    // The model's reading stands in any language, with no word list.
+    assertEquals(currencyFor("JPY", "ランチ 1200円"), "JPY");
+    assertEquals(currencyFor("TRY", "kahve 80 lira"), "TRY");
+    assertEquals(currencyFor("MYR", "Log lunch for MYR 25"), "MYR");
+  },
+);
+
+Deno.test(
+  "normalizeTransactionToolArgs keeps a stated currency and never defaults an unresolved one",
+  () => {
+    const save = (args: Record<string, unknown>, text: string, preferred = "CAD") =>
+      normalizeTransactionToolArgs(
+        { type: "expense", amount: 20, category: "food", ...args },
+        { currency: preferred, currencyEvidenceText: text },
+      );
+    const currencyOf = (result: ReturnType<typeof save>) =>
+      result.ok ? result.transaction.currency : `error: ${result.error}`;
+
+    assertEquals(
+      currencyOf(save({ currency: "EUR", currency_source: "stated", currency_evidence: "EUR" }, "lunch 20 EUR")),
+      "EUR",
+    );
+    assertEquals(
+      currencyOf(save({ currency: "JPY", currency_source: "stated", currency_evidence: "円" }, "ランチ 500円")),
+      "JPY",
+    );
+    // The symbol the user's own currency shares, plus words that name another.
+    assertEquals(
+      currencyOf(
+        save(
+          { currency: "USD", currency_source: "stated", currency_evidence: "US dollars" },
+          "lunch $20 US dollars",
+        ),
+      ),
+      "USD",
+    );
+    assertEquals(
+      currencyOf(save({ currency: "USD", currency_source: "stated", currency_evidence: "美元" }, "午餐 $20 美元")),
+      "USD",
+    );
+    // No currency given: the preferred currency, by the model's own account.
+    assertEquals(currencyOf(save({ currency_source: "default" }, "lunch 20")), "CAD");
+    assertEquals(currencyOf(save({ currency: "USD", currency_evidence: "$" }, "lunch $20")), "CAD");
+
+    // Named but unresolved: the save is refused so the bot asks.
+    for (
+      const [args, text] of [
+        [{ currency_source: "unresolved" }, "lunch 20 dinars"],
+        [{ currency_source: "stated" }, "almuerzo 20 pesos"],
+        [{ currency: "USD", currency_source: "stated" }, "lunch $20"],
+      ] as const
+    ) {
+      const result = save(args, text);
+      assertEquals(result.ok, false, text);
+      if (!result.ok) assertEquals(result.error.includes("Nothing was saved") || result.error.includes("nothing was saved"), true, text);
+    }
+  },
+);
+
+Deno.test(
+  "normalizeTransactionToolArgs never guesses the day/month order of a model's date",
+  () => {
+    const dateFor = (date: unknown) => {
+      const result = normalizeTransactionToolArgs(
+        { type: "expense", amount: 5, category: "food", date },
+        { currency: "USD", date: "2026-05-20" },
+      );
+      return result.ok ? result.transaction.date : "rejected";
+    };
+    assertEquals(dateFor("2026-04-03"), "2026-04-03");
+    assertEquals(dateFor("2026-04-03T10:15:00Z"), "2026-04-03");
+    assertEquals(dateFor(undefined), "2026-05-20");
+    assertEquals(dateFor(""), "2026-05-20");
+    // 03/04 is March in one country and April in another.
+    assertEquals(dateFor("03/04/2026"), "rejected");
+    assertEquals(dateFor("3.4.2026"), "rejected");
+    assertEquals(dateFor("April 3, 2026"), "rejected");
+    assertEquals(dateFor("2026-02-30"), "rejected");
   },
 );
 

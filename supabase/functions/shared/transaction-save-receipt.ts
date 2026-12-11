@@ -143,6 +143,9 @@ export async function transactionSaveReceipt(
         response: reply(409, {
           success: false,
           code: "VALIDATION_ERROR",
+          // Lets a caller tell "this operation already stored something
+          // else" from an ordinary validation error.
+          saveKeyConflict: true,
           error: "This save key was already used for a different transaction.",
         }),
       };

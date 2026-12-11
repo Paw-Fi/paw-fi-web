@@ -78,13 +78,12 @@ async function runTurn(turn: TelegramTurn): Promise<TelegramOutcome> {
 e2e(
   "e2e: a real save is confirmed with a receipt built from the stored row",
   async () => {
+    // The confirmation is written by the backend from the stored row: one
+    // model call, no model-written reply and nothing for a verifier to check.
     const outcome = await runTurn({
       userText: "Baluard, 1,45 €, 17/11/2026",
-      model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
-      ],
-      verifier: [{ action: true }],
+      model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+      verifier: [],
     });
     assertEquals(outcome.saveCalls.length, 1);
     assertEquals(outcome.saveCalls[0].userId, USER_ID);
@@ -92,15 +91,15 @@ e2e(
     // Only the person chatting receives the stored-transaction push.
     assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     assertEquals(outcome.sent.length, 1);
-    assert(outcome.sent[0].startsWith(SPANISH_SAVE_CLAIM));
+    assert(outcome.sent[0].startsWith(botMessage("actionCompleted", "es")));
     assert(outcome.sent[0].includes("🧾"));
     assert(outcome.sent[0].includes("1,45"));
     assert(outcome.sent[0].includes("17 nov 2026"));
     const record = grounding(outcome.assistantRows[0]);
-    assertEquals(record.verdict, "grounded");
+    assertEquals(record.author, "backend");
     assertEquals(record.replaced, false);
     assertEquals(record.saved_transaction_ids, [SAVED_ID]);
-    assert(outcome.verifierPrompts[0].includes("Baluard, 1,45 €, 17/11/2026"));
+    assertEquals(outcome.verifierPrompts.length, 0);
   },
 );
 
@@ -112,7 +111,6 @@ e2e(
       model: [
         { text: SPANISH_SAVE_CLAIM },
         { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
       ],
       verifier: [{ action: true }],
     });
@@ -120,10 +118,13 @@ e2e(
     assert(outcome.modelPrompts[1].startsWith("SYSTEM CHECK."));
     assertEquals(outcome.saveCalls.length, 1);
     assertEquals(outcome.sent.length, 1);
+    // Once the save is real, the backend confirms it; the earlier false
+    // claim is never delivered.
+    assert(outcome.sent[0].startsWith(botMessage("actionCompleted", "es")));
     assert(outcome.sent[0].includes("🧾"));
     const record = grounding(outcome.assistantRows[0]);
     assertEquals(record.corrections, 1);
-    assertEquals(record.verdict, "grounded");
+    assertEquals(record.author, "backend");
     assertEquals(record.saved_transaction_ids, [SAVED_ID]);
   },
 );
@@ -154,21 +155,23 @@ e2e(
   async () => {
     const outcome = await runTurn({
       userText: "Baluard, 1,45 €, 17/11/2026",
-      model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
-        { text: SPANISH_SAVE_CLAIM },
-      ],
-      verifier: [{ action: true }],
+      model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+      verifier: [],
       saveExpense: {
         status: 500,
         body: { success: false, error: "Failed to save expense" },
       },
     });
-    assertEquals(outcome.saveCalls.length, 1);
+    // A server error leaves the outcome open, so the save is sent once more
+    // under the same operation key before anything is reported.
+    assertEquals(outcome.saveCalls.length, 2);
+    assertEquals(
+      outcome.saveCalls[0].idempotencyKey,
+      outcome.saveCalls[1].idempotencyKey,
+    );
     assertEquals(outcome.sent, [botMessage("outcomeUnconfirmed", "es")]);
     const record = grounding(outcome.assistantRows[0]);
-    assertEquals(record.verdict, "ungrounded_action");
+    assertEquals(record.author, "backend");
     assertEquals(record.saved_transaction_ids, []);
     assertEquals(operationsOf(outcome.assistantRows[0]), [
       "add_transaction:failed",
@@ -273,7 +276,13 @@ e2e(
     const outcome = await runTurn({
       userText: "Baluard, 1,45 €, 17/11/2026",
       model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
+        {
+          calls: [{
+            name: "add_transaction",
+            // The user asked for more than the save, so the model replies.
+            args: { ...SAVE_ARGS, request_coverage: "more_requested" },
+          }],
+        },
         { text: SPANISH_SAVE_CLAIM },
       ],
       verifier: [{ status: 503 }],
@@ -332,9 +341,10 @@ e2e(
         { text: SPANISH_SAVE_CLAIM },
       ],
       verifier: [{ action: false }],
+      // A rejection the model has to explain, so the model writes the reply.
       saveExpense: {
-        status: 500,
-        body: { success: false, error: "Failed to save expense" },
+        status: 400,
+        body: { success: false, error: "Invalid category" },
       },
     });
     assertEquals(outcome.sent.length, 1);

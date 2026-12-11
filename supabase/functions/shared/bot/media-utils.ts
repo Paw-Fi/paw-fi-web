@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 
+import { rememberAnalyzedMerchants } from "./analyzed-merchant-memo.ts";
 import { runEnrichedTransactionAnalysis } from "../analyzed-merchant-enrichment.ts";
 import { openCategoryResolverSession } from "../category-resolution.ts";
 import { reportEdgeFunctionError } from "../edge-error-alert.ts";
@@ -248,7 +249,16 @@ export async function runAnalyzeExpenseWithTimeout(
       setTimeout(() => reject(new Error("timeout")), timeoutMs);
     });
 
-    return await Promise.race([analysisPromise, timeoutPromise]);
+    const result = await Promise.race([analysisPromise, timeoutPromise]);
+    // Saving these transactions in this conversation reuses the merchant
+    // decisions made here instead of verifying each merchant again.
+    if (
+      result?.success === true && Array.isArray(result.items) &&
+      typeof payload?.userId === "string"
+    ) {
+      rememberAnalyzedMerchants(payload.userId, result.items);
+    }
+    return result;
   } catch (error) {
     console.error(`[${logPrefix}] analyze-expense timeout/error:`, error);
     const isTimeout = error instanceof Error && error.message === "timeout";

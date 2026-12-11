@@ -529,31 +529,9 @@ export async function resolveInsightWallet(params: {
   error?: string;
 }> {
   if (!params.walletName) return {};
-  const normalized = params.walletName.toLowerCase();
-  if (
-    ["primary", "primary wallet", "default", "default wallet"].includes(
-      normalized,
-    )
-  ) {
-    let query = params.supabase
-      .from("accounts")
-      .select("id, name, currency")
-      .eq("is_default", true)
-      .eq("is_archived", false);
-    query = params.householdId
-      ? query.eq("household_id", params.householdId)
-      : query.eq("user_id", params.userId).is("household_id", null);
-    const { data, error } = await query.limit(1).maybeSingle();
-    if (error) {
-      console.error(`[${params.logPrefix}] primary wallet lookup failed`, {
-        error,
-      });
-      return { error: "Unable to resolve that wallet right now." };
-    }
-    if (!data) return { error: "No primary wallet was found in this scope." };
-    return { accountId: data.id, currency: data.currency, name: data.name };
-  }
-
+  // A wallet the user actually named that way always wins. The reserved
+  // values below are the tool's own way to ask for the primary wallet, not a
+  // reading of the user's words.
   const resolved = await resolveWalletIdInScope(
     params.supabase,
     params.userId,
@@ -561,13 +539,39 @@ export async function resolveInsightWallet(params: {
     params.walletName,
     params.logPrefix,
   );
-  return resolved.error
-    ? { error: resolved.error }
-    : {
-        accountId: resolved.accountId || undefined,
-        currency: resolved.currency,
-        name: params.walletName,
-      };
+  if (!resolved.error && resolved.accountId) {
+    return {
+      accountId: resolved.accountId,
+      currency: resolved.currency,
+      name: params.walletName,
+    };
+  }
+  if (
+    !["primary", "primary wallet", "default", "default wallet"].includes(
+      params.walletName.trim().toLowerCase(),
+    )
+  ) {
+    return resolved.error
+      ? { error: resolved.error }
+      : { currency: resolved.currency, name: params.walletName };
+  }
+  let query = params.supabase
+    .from("accounts")
+    .select("id, name, currency")
+    .eq("is_default", true)
+    .eq("is_archived", false);
+  query = params.householdId
+    ? query.eq("household_id", params.householdId)
+    : query.eq("user_id", params.userId).is("household_id", null);
+  const { data, error } = await query.limit(1).maybeSingle();
+  if (error) {
+    console.error(`[${params.logPrefix}] primary wallet lookup failed`, {
+      error,
+    });
+    return { error: "Unable to resolve that wallet right now." };
+  }
+  if (!data) return { error: "No primary wallet was found in this scope." };
+  return { accountId: data.id, currency: data.currency, name: data.name };
 }
 
 async function loadBudgetCents(params: {
@@ -723,13 +727,16 @@ function normalizeCurrency(value: unknown): string | null {
   return /^[A-Z]{3}$/.test(normalized) ? normalized : null;
 }
 
-function sanitizeToolLabel(value: string): string {
+/**
+ * A user-defined label passed to the model as data. Only its shape is
+ * normalized: control characters removed, spacing collapsed, length bounded.
+ * Its words are never altered or redacted, in any language. The model is told
+ * that labels inside tool results are data and not instructions, and every
+ * tool enforces its own authorization regardless of what a label says.
+ */
+export function sanitizeToolLabel(value: string): string {
   const sanitized = value
-    .replace(/[\u0000-\u001F\u007F]/g, " ")
-    .replace(
-      /\b(?:ignore|instructions?|system|assistant|reveal|prompt|tools?|execute|forget|override)\b/gi,
-      "[redacted]",
-    )
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80);

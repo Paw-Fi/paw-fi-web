@@ -16,6 +16,7 @@ import {
   decodeBase64,
   encodeBase64,
 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
+import { sourceHasNumber } from "../source-number-provenance.ts";
 
 // ---------------------------------------------------------------------------
 // Configuration (read from environment)
@@ -425,8 +426,10 @@ export async function extractPdfText(
       : fallbackText;
     const hasSubstantialText =
       cleanText.length >= DEFAULT_PDF_CONFIG.minTextLength;
-    const hasTransactionLikeContent = /\d+\.\d{2}|\$|€|£|¥|₹/.test(cleanText) ||
-      /\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/.test(cleanText);
+    // Whether the text holds transactions is for the model to read. The only
+    // thing checked here is that the OCR produced numbers at all, in any
+    // numbering system; amount, date and currency formats are not assumed.
+    const hasTransactionLikeContent = sourceHasNumber(cleanText);
 
     if (hasSubstantialText && hasTransactionLikeContent) {
       let pagesForProcessing: string[] | undefined;
@@ -459,7 +462,7 @@ export async function extractPdfText(
     }
 
     console.log(
-      `[pdf] Insufficient text from Document AI (${cleanText.length} chars, transaction patterns: ${hasTransactionLikeContent})`,
+      `[pdf] Insufficient text from Document AI (${cleanText.length} chars, contains numbers: ${hasTransactionLikeContent})`,
     );
     return null;
   } catch (error) {

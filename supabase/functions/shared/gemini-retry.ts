@@ -28,6 +28,22 @@ const DEFAULT_OPTIONS: Omit<
   logPrefix: "gemini",
 };
 
+/**
+ * Pause before each bot model turn. The bots used to sleep 1.2 s before every
+ * turn as a blanket guard against rate limits; a throttled call is already
+ * retried with backoff and then moved to the fallback model, so there is no
+ * pause by default. BOT_GEMINI_PRE_REQUEST_DELAY_MS (milliseconds, at most
+ * 5000) restores one without a deploy.
+ */
+export function botPreRequestDelayMs(
+  configured: string | undefined = Deno.env.get(
+    "BOT_GEMINI_PRE_REQUEST_DELAY_MS",
+  ),
+): number {
+  const value = Number((configured ?? "").trim() || "0");
+  return Number.isFinite(value) ? Math.min(Math.max(Math.trunc(value), 0), 5000) : 0;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

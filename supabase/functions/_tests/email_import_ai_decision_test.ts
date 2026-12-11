@@ -48,6 +48,8 @@ Total Paid
               merchant: "Grabtaxi (Thailand) Co.,Ltd.",
               typeEvidence: "Total Paid",
               dateEvidence: "09 August 2026",
+              amountEvidence: "฿37",
+              currencyEvidence: "฿",
             },
             reasonCodes: ["GROUNDED_RECEIPT_TOTAL"],
           },
@@ -62,6 +64,232 @@ Total Paid
       assertEquals(decisions[0].transaction.currency, "THB");
       assertEquals(decisions[0].transaction.amount, 37);
     }
+  },
+);
+
+const decide = (
+  sourceText: string,
+  candidate: Record<string, unknown>,
+  options: {
+    action?: string;
+    issues?: unknown[];
+    extractorAmounts?: number[];
+    preferredCurrency?: string;
+  } = {},
+) =>
+  validateEmailImportAiDecisions(
+    {
+      decisions: [
+        {
+          action: options.action ?? "accept",
+          candidate: {
+            type: "expense",
+            date: "2026-08-09",
+            category: "other",
+            typeEvidence: sourceText.split("\n")[0],
+            dateEvidence: "RECEIVED_DATE",
+            ...candidate,
+          },
+          ...(options.issues ? { issues: options.issues } : {}),
+        },
+      ],
+    },
+    {
+      ...baseParams,
+      preferredCurrency: options.preferredCurrency ?? "USD",
+      rejectedCandidates: (options.extractorAmounts ?? []).map((amount) => ({
+        item: { amount },
+        reasons: ["REQUIRES_AI_SEMANTIC_GROUNDING"],
+      })),
+      sourceText,
+    },
+  )[0];
+const outcome = (decision: ReturnType<typeof decide>) =>
+  decision.kind === "reject" ? decision.reasons.join(",") : decision.kind;
+
+Deno.test(
+  "email import AI decision reads amounts in any numbering system from the quoted excerpt",
+  () => {
+    assertEquals(
+      outcome(
+        decide("تم الدفع\nالمبلغ ١٬٥٠٠٫٥٠ ر.س", {
+          amount: 1500.5,
+          currency: "SAR",
+          amountEvidence: "١٬٥٠٠٫٥٠",
+          currencyEvidence: "ر.س",
+        }),
+      ),
+      "accept",
+    );
+    assertEquals(
+      outcome(
+        decide("お支払い完了\n合計 1500円", {
+          amount: 1500,
+          currency: "JPY",
+          amountEvidence: "1500円",
+          currencyEvidence: "円",
+        }),
+      ),
+      "accept",
+    );
+    // The excerpt the reviewer points to must itself state the amount.
+    assertEquals(
+      outcome(
+        decide("Payment received\n10 items. Total: EUR 25.00", {
+          amount: 10,
+          currency: "EUR",
+          amountEvidence: "Total: EUR 25.00",
+          currencyEvidence: "EUR",
+        }),
+      ),
+      "AMOUNT_NOT_FOUND_IN_SOURCE",
+    );
+  },
+);
+
+Deno.test(
+  "email import AI decision accepts an amount written in words only with a second reading",
+  () => {
+    const english = "Payment received\nAmount: fifteen dollars and fifty cents (USD)";
+    const candidate = {
+      amount: 15.5,
+      currency: "USD",
+      amountEvidence: "fifteen dollars and fifty cents",
+      currencyEvidence: "USD",
+    };
+    // The extractor read the same amount independently.
+    assertEquals(outcome(decide(english, candidate, { extractorAmounts: [15.5] })), "accept");
+    // No second reading, or a different one: not imported unattended.
+    assertEquals(outcome(decide(english, candidate)), "AMOUNT_NOT_VERIFIABLE");
+    assertEquals(
+      outcome(decide(english, candidate, { extractorAmounts: [1550] })),
+      "AMOUNT_NOT_VERIFIABLE",
+    );
+
+    const chinese = "付款成功\n金额：一千五百元整";
+    assertEquals(
+      outcome(
+        decide(
+          chinese,
+          {
+            amount: 1500,
+            currency: "CNY",
+            amountEvidence: "一千五百元整",
+            currencyEvidence: "元",
+          },
+          { extractorAmounts: [1500] },
+        ),
+      ),
+      "accept",
+    );
+    assertEquals(
+      outcome(
+        decide(
+          chinese,
+          {
+            amount: 1500,
+            currency: "CNY",
+            amountEvidence: "一千五百元",
+            currencyEvidence: "元",
+          },
+          { extractorAmounts: [1500] },
+        ),
+      ),
+      "accept",
+    );
+    // Words the reviewer did not quote from the email do not count.
+    assertEquals(
+      outcome(
+        decide(
+          chinese,
+          {
+            amount: 1500,
+            currency: "CNY",
+            amountEvidence: "fifteen hundred",
+            currencyEvidence: "元",
+          },
+          { extractorAmounts: [1500] },
+        ),
+      ),
+      "AMOUNT_NOT_FOUND_IN_SOURCE",
+    );
+  },
+);
+
+Deno.test(
+  "email import AI decision sends a words-only amount to review without rejecting it",
+  () => {
+    const sourceText = "Payment received on 03/04/2026\nAmount: fifteen dollars (USD)";
+    const decision = decide(
+      sourceText,
+      {
+        amount: 15,
+        currency: "USD",
+        amountEvidence: "fifteen dollars",
+        currencyEvidence: "USD",
+      },
+      {
+        action: "review",
+        issues: [
+          {
+            field: "date",
+            choices: [
+              { value: "2026-03-04", label: "3 April", evidence: "03/04/2026" },
+              { value: "2026-04-03", label: "4 March", evidence: "03/04/2026 " },
+            ],
+          },
+        ],
+      },
+    );
+    assertEquals(decision.kind, "review");
+    if (decision.kind === "review") {
+      assertEquals(decision.candidate.amount, 15);
+      assertEquals(decision.candidate.amountEvidence, "fifteen dollars");
+    }
+  },
+);
+
+Deno.test(
+  "email import AI decision never swaps a named currency for the preferred one",
+  () => {
+    const sourceText = "Paiement confirmé\nMontant : 20,00 EUR";
+    const base = { amount: 20, amountEvidence: "20,00" };
+    assertEquals(
+      outcome(decide(sourceText, { ...base, currency: "EUR", currencyEvidence: "EUR" })),
+      "accept",
+    );
+    // Claiming the source names no currency is only valid for the preferred one.
+    assertEquals(
+      outcome(
+        decide(sourceText, { ...base, currency: "EUR", currencyEvidence: "PREFERRED_CURRENCY" }),
+      ),
+      "CURRENCY_EVIDENCE_NOT_FOUND",
+    );
+    assertEquals(
+      outcome(
+        decide("Payment confirmed\nAmount: 20.00", {
+          amount: 20,
+          amountEvidence: "20.00",
+          currency: "USD",
+          currencyEvidence: "PREFERRED_CURRENCY",
+        }),
+      ),
+      "accept",
+    );
+    // Evidence must be quoted from the email, and is required.
+    assertEquals(
+      outcome(decide(sourceText, { ...base, currency: "GBP", currencyEvidence: "GBP" })),
+      "CURRENCY_EVIDENCE_NOT_FOUND",
+    );
+    assertEquals(
+      outcome(decide(sourceText, { ...base, currency: "EUR" })),
+      "CURRENCY_EVIDENCE_NOT_FOUND",
+    );
+    // A currency Moneko cannot record is rejected, not defaulted.
+    assertEquals(
+      outcome(decide(sourceText, { ...base, currency: "XXQ", currencyEvidence: "EUR" })),
+      "INVALID_AI_CANDIDATE",
+    );
   },
 );
 

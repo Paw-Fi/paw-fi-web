@@ -1,6 +1,7 @@
 import { VALID_CURRENCIES } from "./currency-validator.ts";
 import { getCurrencySymbol } from "./currency-symbols.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
+import { amountPrecisionIssue } from "./currency-precision.ts";
 
 export interface InteractiveRequest {
   version: 1;
@@ -404,8 +405,24 @@ export function validateInteractiveItems(
       !Number.isSafeInteger(Math.round(amount * 100))
     ) {
       issue("amount", "A positive finite amount is required");
-    } else if (Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
-      issue("amount", "Amount exceeds supported minor-unit precision");
+    } else {
+      // Never round silently: a decimal the currency does not have is most
+      // often a misread separator, and a finer one cannot be recorded.
+      const precision = amountPrecisionIssue(
+        amount,
+        typeof currency === "string" ? currency : "",
+      );
+      if (precision === "not_in_currency") {
+        issue(
+          "amount",
+          "Amount has more decimal places than its currency uses; confirm the amount and currency instead of rounding",
+        );
+      } else if (precision === "not_recordable") {
+        issue(
+          "amount",
+          "Amount is finer than the two decimal places that can be recorded; ask which amount to record instead of rounding",
+        );
+      }
     }
     if (item.type !== "expense" && item.type !== "income") {
       issue(

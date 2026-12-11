@@ -58,7 +58,10 @@ async function runAppTurn(turn: ChatTurn): Promise<AppOutcome> {
           "Content-Type": "application/json",
           Authorization: "Bearer test-user-jwt",
         },
-        body: JSON.stringify({ message: turn.userText }),
+        body: JSON.stringify({
+          message: turn.userText,
+          client_message_id: crypto.randomUUID(),
+        }),
       }),
     );
     status = response.status;
@@ -67,8 +70,25 @@ async function runAppTurn(turn: ChatTurn): Promise<AppOutcome> {
   return { ...outcome, status, reply };
 }
 
+// A turn that finishes inside the webhook's acknowledgement window is
+// answered in the webhook response itself (TwiML); a slower one is sent
+// through the Messages API. Both are the message the user receives.
+function inlineReply(twiml: string): string | null {
+  const start = twiml.indexOf("<Message>");
+  const end = twiml.indexOf("</Message>");
+  if (start < 0 || end < start) return null;
+  return twiml
+    .slice(start + "<Message>".length, end)
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
 async function runWebhookTurn(turn: ChatTurn): Promise<Outcome> {
-  return await withBotBackend(turn, async () => {
+  let twiml = "";
+  const outcome = await withBotBackend(turn, async () => {
     const form = new URLSearchParams({
       From: "whatsapp:+34600000000",
       To: "whatsapp:+14150000000",
@@ -84,7 +104,11 @@ async function runWebhookTurn(turn: ChatTurn): Promise<Outcome> {
       }),
     );
     assertEquals(response.status, 200);
+    twiml = await response.text();
   });
+  const inline = inlineReply(twiml);
+  if (inline !== null) outcome.whatsappMessages.push(inline);
+  return outcome;
 }
 
 // ------------------------------------------------------------ in-app chat
@@ -94,11 +118,9 @@ e2e(
   async () => {
     const outcome = await runAppTurn({
       userText: USER_TEXT,
-      model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
-      ],
-      verifier: [{ action: true }],
+      // The backend writes the confirmation from the stored row.
+      model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+      verifier: [],
     });
     assertEquals(outcome.status, 200);
     assertEquals(outcome.saveCalls.length, 1);
@@ -106,11 +128,11 @@ e2e(
     // Only the person chatting receives the stored-transaction push.
     assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     const text = String(outcome.reply.text);
-    assert(text.startsWith(SPANISH_SAVE_CLAIM));
+    assert(text.startsWith(botMessage("actionCompleted", "es")));
     assert(text.includes("🧾"));
     assert(text.includes("17 nov 2026"));
     const record = grounding(outcome.assistantRows[0]);
-    assertEquals(record.verdict, "grounded");
+    assertEquals(record.author, "backend");
     assertEquals(record.saved_transaction_ids, [SAVED_ID]);
     assertEquals(outcome.assistantRows[0].content, text);
   },
@@ -138,12 +160,14 @@ e2e("app e2e: a claimed save is corrected into a real one", async () => {
     model: [
       { text: SPANISH_SAVE_CLAIM },
       { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-      { text: SPANISH_SAVE_CLAIM },
     ],
     verifier: [{ action: true }],
   });
   assertEquals(outcome.unusedModelTurns, 0);
   assertEquals(outcome.saveCalls.length, 1);
+  assert(
+    String(outcome.reply.text).startsWith(botMessage("actionCompleted", "es")),
+  );
   assert(String(outcome.reply.text).includes("🧾"));
   assertEquals(operationsOf(outcome.assistantRows[0]), [
     "add_transaction:succeeded",
@@ -170,16 +194,17 @@ e2e(
   async () => {
     const outcome = await runWebhookTurn({
       userText: USER_TEXT,
-      model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
-      ],
-      verifier: [{ action: true }],
+      model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+      verifier: [],
     });
     assertEquals(outcome.saveCalls.length, 1);
     assertEquals(outcome.saveCalls[0].actorNotification, { version: 1 });
     assertEquals(outcome.whatsappMessages.length, 1);
-    assert(outcome.whatsappMessages[0].startsWith(SPANISH_SAVE_CLAIM));
+    assert(
+      outcome.whatsappMessages[0].startsWith(
+        botMessage("actionCompleted", "es"),
+      ),
+    );
     assert(outcome.whatsappMessages[0].includes("🧾"));
     assertEquals(grounding(outcome.assistantRows[0]).saved_transaction_ids, [
       SAVED_ID,
@@ -195,7 +220,6 @@ e2e(
       model: [
         { text: SPANISH_SAVE_CLAIM },
         { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
       ],
       verifier: [{ action: true }],
     });
@@ -228,18 +252,19 @@ e2e(
   async () => {
     const outcome = await runWebhookTurn({
       userText: USER_TEXT,
-      model: [
-        { calls: [{ name: "add_transaction", args: SAVE_ARGS }] },
-        { text: SPANISH_SAVE_CLAIM },
-        { text: SPANISH_SAVE_CLAIM },
-      ],
-      verifier: [{ action: true }],
+      model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+      verifier: [],
       saveExpense: {
         status: 500,
         body: { success: false, error: "Failed to save expense" },
       },
     });
-    assertEquals(outcome.saveCalls.length, 1);
+    // Sent once more under the same operation key before it is reported.
+    assertEquals(outcome.saveCalls.length, 2);
+    assertEquals(
+      outcome.saveCalls[0].idempotencyKey,
+      outcome.saveCalls[1].idempotencyKey,
+    );
     assertEquals(outcome.whatsappMessages, [
       botMessage("outcomeUnconfirmed", "es"),
     ]);

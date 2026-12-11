@@ -43,12 +43,42 @@ const AI_USER_PREFERENCE_CURRENCY_EVIDENCE = "ai_user_preference";
 
 export const WALLET_CAPTURE_CLAIM_STALE_MS = 10 * 60 * 1000;
 
-function normalizeMerchantForDedup(value: string | null | undefined): string {
+// The merchant part of keys written before 2026-12: only ASCII letters and
+// digits survived, so every merchant written in another script produced the
+// same empty part. Kept only to recognize a capture saved under such a key.
+function legacyAsciiMerchantKeyPart(value: string | null | undefined): string {
   if (!value) return "";
   return value
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Whether two merchant descriptors are the same once case, width, spacing and
+ * punctuation are set aside, in any script. Two empty descriptors are not
+ * evidence of anything.
+ */
+export function sameWalletCaptureMerchant(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  const key = normalizeMerchantForDedup(left);
+  return key.length > 0 && key === normalizeMerchantForDedup(right);
+}
+
+// Letters and digits of every script are kept, so merchants written outside
+// the Latin alphabet do not all collapse into the same empty key part. The
+// result for an ASCII name is unchanged.
+function normalizeMerchantForDedup(value: string | null | undefined): string {
+  if (!value) return "";
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -334,6 +364,23 @@ export async function resolveWalletCaptureAccountForCurrency(
   });
 }
 
+/**
+ * The key this capture would have been saved under before merchant names of
+ * every script were kept, or null when that key is the current one (a client
+ * key, or a merchant written in ASCII). A row found under it is the same
+ * capture only if its merchant also matches (`sameWalletCaptureMerchant`):
+ * the legacy key alone cannot tell non-Latin merchants apart.
+ */
+export function buildLegacyWalletCaptureIdempotencyKey(
+  params: Parameters<typeof buildWalletCaptureIdempotencyKey>[0],
+): string | null {
+  const legacy = buildWalletCaptureIdempotencyKey(
+    params,
+    legacyAsciiMerchantKeyPart,
+  );
+  return legacy === buildWalletCaptureIdempotencyKey(params) ? null : legacy;
+}
+
 export function buildWalletCaptureIdempotencyKey(params: {
   explicitKey?: string | null;
   captureSource: string;
@@ -348,7 +395,7 @@ export function buildWalletCaptureIdempotencyKey(params: {
   cardLabel?: string | null;
   externalSourceId?: string | null;
   packageName?: string | null;
-}): string {
+}, merchantKeyPart = normalizeMerchantForDedup): string {
   const explicitKey = (params.explicitKey ?? "").trim();
   if (explicitKey) return `wallet_capture:${params.userId}:${explicitKey}`;
 
@@ -358,7 +405,7 @@ export function buildWalletCaptureIdempotencyKey(params: {
   const normalizedTransactionType = params.transactionType === "income"
     ? "income"
     : "expense";
-  const normalizedMerchant = normalizeMerchantForDedup(params.merchantName);
+  const normalizedMerchant = merchantKeyPart(params.merchantName);
   const normalizedCard = (params.cardLabel ?? "").trim().toLowerCase();
   const normalizedPackage = (params.packageName ?? "").trim().toLowerCase();
   const normalizedExternalId = (params.externalSourceId ?? "")
@@ -394,6 +441,89 @@ export function isWalletCaptureIdempotencyClaimStale(
 
   if (!Number.isFinite(createdAtMs)) return true;
   return nowMs - createdAtMs >= staleMs;
+}
+
+/**
+ * Looks for this capture under the key older deployments would have used.
+ *
+ * The legacy key dropped every non-ASCII letter of the merchant, so different
+ * merchants written in another script share it. A row found under it is
+ * therefore treated as this capture only when its stored merchant or
+ * description also matches; otherwise it is a different purchase and the
+ * capture proceeds under its own key. A legacy claim still being processed
+ * has nothing to compare yet, so the caller is asked to retry.
+ */
+export async function findCaptureSavedUnderLegacyKey(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  params: {
+    legacyKey: string | null;
+    userId: string;
+    merchant: string | null;
+    merchantDisplay: string;
+    description: string;
+    captureSource: string;
+    processingTtlMs?: number;
+  },
+): Promise<
+  | { status: "saved"; response: Record<string, unknown> }
+  | { status: "processing" }
+  | null
+> {
+  if (!params.legacyKey) return null;
+
+  // Deleted rows count: the unique key kept a deleted capture from being
+  // saved again, and that must still hold.
+  const { data: saved, error } = await supabase
+    .from("expenses")
+    .select("id, category, amount_cents, currency, raw_text, merchant")
+    .eq("wallet_capture_idempotency_key", params.legacyKey)
+    .eq("user_id", params.userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (saved) {
+    const sameCapture =
+      sameWalletCaptureMerchant(saved.merchant, params.merchant) ||
+      sameWalletCaptureMerchant(saved.merchant, params.merchantDisplay) ||
+      sameWalletCaptureMerchant(saved.raw_text, params.description);
+    if (!sameCapture) return null;
+    return {
+      status: "saved",
+      response: {
+        success: true,
+        duplicate: true,
+        data: {
+          id: saved.id,
+          category: saved.category,
+          amount_cents: saved.amount_cents,
+          currency: saved.currency,
+          merchant: saved.merchant,
+        },
+        meta: {
+          captureSource: params.captureSource,
+          resolvedCategory: saved.category,
+          deduplicatedAt: new Date().toISOString(),
+        },
+      },
+    };
+  }
+
+  const { data: claim, error: claimError } = await supabase
+    .from("idempotency_keys")
+    .select("id, result, created_at")
+    .eq("key", params.legacyKey)
+    .eq("user_id", params.userId)
+    .maybeSingle();
+  if (claimError) throw claimError;
+  return claim &&
+    !claim.result &&
+    !isWalletCaptureIdempotencyClaimStale(
+      claim.created_at,
+      Date.now(),
+      params.processingTtlMs ?? WALLET_CAPTURE_CLAIM_STALE_MS,
+    )
+    ? { status: "processing" }
+    : null;
 }
 
 export function resolveWalletCaptureScope(params: {

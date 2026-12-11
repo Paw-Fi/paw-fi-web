@@ -56,15 +56,21 @@ console.warn = (...args: any[]) => {
   originalConsoleWarn(...args);
 };
 
-import { PDFDocument } from "https://esm.sh/pdf-lib@1.17.1?target=deno";
-import * as XLSX from "https://esm.sh/xlsx@0.18.5?no-dts";
-import { VALID_CURRENCIES, validateCurrency } from "./currency-validator.ts";
+import { validateCurrency } from "./currency-validator.ts";
 import { normalizeCurrencyCode } from "./currency-normalize.ts";
 import {
-  resolveCurrencyFromOCR,
-  resolveSingleStrongCurrencyEvidenceFromOCRText,
-  resolveStrongCurrencyEvidenceCodesFromOCRText,
-} from "./ocr-currency-resolver.ts";
+  sourceHasNumber,
+  sourceQuotes,
+  sourceStatesAmount,
+  sourceStatesClockTime,
+} from "./source-number-provenance.ts";
+import {
+  CURRENCY_SOURCE_DESCRIPTION,
+  CURRENCY_SOURCES,
+  readExtractedCurrency,
+  supportedCurrencyCode,
+  UnresolvedCurrencyError,
+} from "./extracted-currency.ts";
 import {
   coerceCategoryToAllowed,
   getExpenseCategories,
@@ -92,7 +98,7 @@ import type {
   UserCategoryPreferenceRow,
   UserCategoryRemapRow,
 } from "./user-categories.ts";
-import { CURRENCY_SYMBOLS, getCurrencySymbol } from "./currency-symbols.ts";
+import { getCurrencySymbol } from "./currency-symbols.ts";
 
 import { decodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 
@@ -101,24 +107,12 @@ import { decodeFileBytes, parseCsvFromBytes } from "./import/csv.ts";
 import {
   parseDateFromText as parseCanonicalDate,
   type ParsedTransaction,
-  type ParseResult,
 } from "./import/types.ts";
 import {
   buildXlsxPreview as buildXlsxPreviewNew,
   parseXlsxFromBytes,
 } from "./import/xlsx.ts";
-import {
-  buildColumnRowTextsFromLines as buildColRowsNew,
-  buildLineTexts as buildLineTextsNew,
-  buildPageTextFromDocumentAiPage as buildPageTextNew,
-  buildTableRowTexts as buildTableRowTextsNew,
-  extractPdfText as extractPdfTextNew,
-  isPdfPageLimitErrorMessage as isPdfPageLimitNew,
-  normalizeDocumentText as normalizeDocTextNew,
-  type PdfTextResult,
-  splitPdfBase64IntoChunks as splitPdfChunksNew,
-  textAnchorToText as textAnchorNew,
-} from "./import/pdf.ts";
+import { isPdfPageLimitErrorMessage as isPdfPageLimitNew } from "./import/pdf.ts";
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
@@ -137,6 +131,10 @@ export {
 } from "./merchant-regional-selection.ts";
 export type { MerchantCandidateOption } from "./merchant-regional-selection.ts";
 import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import {
+  IMPORT_AI_CONCURRENCY,
+  mapWithConcurrency,
+} from "./bounded-concurrency.ts";
 import {
   buildTransactionCategoryClusters,
   type TransactionCategoryCluster,
@@ -182,16 +180,6 @@ function convertParsedTransactions(
   });
 }
 
-// Google Cloud Document AI for efficient PDF text extraction
-const DOCUMENT_AI_ENDPOINT =
-  "https://us-documentai.googleapis.com/v1/projects/1075784863194/locations/us/processors/26186df0eef1dad9:process";
-const GOOGLE_CLOUD_SERVICE_ACCOUNT = (() => {
-  try {
-    return Deno.env.get("GOOGLE_CLOUD_SERVICE_ACCOUNT") || "";
-  } catch {
-    return "";
-  }
-})();
 const DEBUG_LOGS = (() => {
   try {
     return Deno.env.get("ANALYZE_EXPENSE_DEBUG") === "true";
@@ -209,340 +197,6 @@ import { encodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 
 function b64encode(bytes: Uint8Array): string {
   return encodeBase64(bytes);
-}
-
-/**
- * @deprecated Use getGoogleCloudAccessToken from ./import/pdf.ts instead.
- * This copy is retained temporarily until all callers are migrated.
- *
- * Generates an OAuth2 access token from Google Cloud service account credentials.
- * Uses JWT signing to authenticate with Google's OAuth2 endpoint.
- */
-async function getGoogleCloudAccessToken(): Promise<string | null> {
-  try {
-    // Parse service account JSON (handle if it's stored as-is or needs decoding)
-    let serviceAccountJson = GOOGLE_CLOUD_SERVICE_ACCOUNT;
-
-    // Check if it's a valid JSON string
-    let serviceAccount;
-    try {
-      serviceAccount = JSON.parse(serviceAccountJson);
-    } catch (parseError) {
-      console.log(
-        "[analyze-expense] Service account JSON parse error, checking format",
-      );
-      return null;
-    }
-
-    if (!serviceAccount.private_key || !serviceAccount.client_email) {
-      console.log(
-        "[analyze-expense] Service account missing required fields (private_key or client_email)",
-      );
-      return null;
-    }
-
-    // Create JWT header and claims
-    const now = Math.floor(Date.now() / 1000);
-    const header = {
-      alg: "RS256",
-      typ: "JWT",
-    };
-
-    const claims = {
-      iss: serviceAccount.client_email,
-      scope: "https://www.googleapis.com/auth/cloud-platform",
-      aud: "https://oauth2.googleapis.com/token",
-      exp: now + 3600,
-      iat: now,
-    };
-
-    // Encode header and claims
-    const encodedHeader = btoa(JSON.stringify(header))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-    const encodedClaims = btoa(JSON.stringify(claims))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-    const signatureInput = `${encodedHeader}.${encodedClaims}`;
-
-    // Import private key for signing
-    const privateKey = serviceAccount.private_key;
-    const pemHeader = "-----BEGIN PRIVATE KEY-----";
-    const pemFooter = "-----END PRIVATE KEY-----";
-
-    // Extract the base64 content between the PEM headers
-    let pemContents = privateKey;
-    if (pemContents.includes(pemHeader)) {
-      pemContents = pemContents.split(pemHeader)[1];
-    }
-    if (pemContents.includes(pemFooter)) {
-      pemContents = pemContents.split(pemFooter)[0];
-    }
-
-    // Remove all whitespace including newlines
-    pemContents = pemContents.replace(/\s+/g, "");
-
-    // Decode base64 to binary
-    let binaryKey;
-    try {
-      binaryKey = Uint8Array.from(atob(pemContents), (c) => c.charCodeAt(0));
-    } catch (decodeError) {
-      console.log(
-        "[analyze-expense] Failed to decode base64 private key:",
-        decodeError instanceof Error
-          ? decodeError.message
-          : String(decodeError),
-      );
-      return null;
-    }
-
-    const cryptoKey = await crypto.subtle.importKey(
-      "pkcs8",
-      binaryKey,
-      {
-        name: "RSASSA-PKCS1-v1_5",
-        hash: "SHA-256",
-      },
-      false,
-      ["sign"],
-    );
-
-    // Sign the JWT
-    const signature = await crypto.subtle.sign(
-      "RSASSA-PKCS1-v1_5",
-      cryptoKey,
-      new TextEncoder().encode(signatureInput),
-    );
-
-    const signatureArray = new Uint8Array(signature);
-    const signatureChars: string[] = [];
-    for (let i = 0; i < signatureArray.length; i++) {
-      signatureChars.push(String.fromCharCode(signatureArray[i]));
-    }
-    const encodedSignature = btoa(signatureChars.join(""))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-
-    const jwt = `${signatureInput}.${encodedSignature}`;
-
-    // Exchange JWT for access token
-    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
-    });
-
-    if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text();
-      console.log(`[analyze-expense] Failed to get access token: ${errorText}`);
-      return null;
-    }
-
-    const tokenData = await tokenResponse.json();
-    return tokenData.access_token;
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    console.log(
-      `[analyze-expense] Error generating access token: ${errorMessage}`,
-    );
-    return null;
-  }
-}
-
-/** @deprecated Use textAnchorToText from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function textAnchorToText(textAnchor: any, fullText: string): string {
-  if (!textAnchor || !Array.isArray(textAnchor.textSegments)) return "";
-  const segments = textAnchor.textSegments;
-  let content = "";
-  for (const segment of segments) {
-    const start = Number(segment.startIndex ?? 0);
-    const end = Number(segment.endIndex ?? fullText.length);
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
-      content += fullText.substring(start, end);
-    }
-  }
-  return content;
-}
-
-/** @deprecated Use normalizeDocumentText from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function normalizeDocumentText(text: string): string {
-  return text
-    .replace(/\r/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s+/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function injectStatementLineBreaks(text: string): string {
-  let result = text;
-  const datePatterns = [
-    /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}\b/g,
-    /\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+\d{4}\b/g,
-    /\b\d{4}-\d{2}-\d{2}\b/g,
-    /\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g,
-  ];
-
-  for (const pattern of datePatterns) {
-    result = result.replace(pattern, "\n$&");
-  }
-
-  return normalizeDocumentText(result);
-}
-
-function extractTransactionLines(text: string): string[] {
-  const lines = text.split(/\n/).map((line) => line.trim());
-  const amountPattern =
-    /(€|\$|£|¥|₹)\s?\d|\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?|\b\d{1,3}(?:,\d{3})+\b/;
-  const noisePattern =
-    /(opening balance|closing balance|balance summary|statement generated|total money out|total money in)/i;
-
-  return lines.filter(
-    (line) =>
-      line.length > 6 && amountPattern.test(line) && !noisePattern.test(line),
-  );
-}
-
-const MONTH_MAP: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
-};
-
-function formatDateParts(year: number, month: number, day: number): string {
-  const yyyy = String(year).padStart(4, "0");
-  const mm = String(month).padStart(2, "0");
-  const dd = String(day).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function parseDateFromText(line: string, callerDate: string): string | null {
-  const monthNameRegex =
-    /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-  const monthFirstRegex = new RegExp(
-    `${monthNameRegex.source}\s+(\d{1,2})(?:,\s*(\d{2,4}))?`,
-    "i",
-  );
-  const dayFirstRegex = new RegExp(
-    `(\d{1,2})\s+${monthNameRegex.source}(?:\s+(\d{2,4}))?`,
-    "i",
-  );
-
-  const yearFromCaller =
-    Number(callerDate.slice(0, 4)) || new Date().getFullYear();
-
-  const monthFirstMatch = line.match(monthFirstRegex);
-  if (monthFirstMatch) {
-    const monthToken = monthFirstMatch[0].split(/\s+/)[0].toLowerCase();
-    const month = MONTH_MAP[monthToken] || MONTH_MAP[monthToken.slice(0, 3)];
-    const day = Number(monthFirstMatch[1]);
-    const yearRaw = monthFirstMatch[2];
-    const year = yearRaw
-      ? Number(yearRaw.length === 2 ? `20${yearRaw}` : yearRaw)
-      : yearFromCaller;
-    if (month && day) return formatDateParts(year, month, day);
-  }
-
-  const dayFirstMatch = line.match(dayFirstRegex);
-  if (dayFirstMatch) {
-    const monthToken = dayFirstMatch[0]
-      .split(/\s+/)
-      .find((token) => monthNameRegex.test(token))
-      ?.toLowerCase();
-    const month = monthToken
-      ? MONTH_MAP[monthToken] || MONTH_MAP[monthToken.slice(0, 3)]
-      : undefined;
-    const day = Number(dayFirstMatch[1]);
-    const yearRaw = dayFirstMatch[2];
-    const year = yearRaw
-      ? Number(yearRaw.length === 2 ? `20${yearRaw}` : yearRaw)
-      : yearFromCaller;
-    if (month && day) return formatDateParts(year, month, day);
-  }
-
-  const isoMatch = line.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-  if (isoMatch) {
-    return formatDateParts(
-      Number(isoMatch[1]),
-      Number(isoMatch[2]),
-      Number(isoMatch[3]),
-    );
-  }
-
-  const numericMatch = line.match(
-    /\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})\b/,
-  );
-  if (numericMatch) {
-    const first = Number(numericMatch[1]);
-    const second = Number(numericMatch[2]);
-    const yearRaw = numericMatch[3];
-    const year = Number(yearRaw.length === 2 ? `20${yearRaw}` : yearRaw);
-    if (first > 12 && second <= 12) {
-      return formatDateParts(year, second, first);
-    }
-    if (second > 12 && first <= 12) {
-      return formatDateParts(year, first, second);
-    }
-    return formatDateParts(year, second, first);
-  }
-
-  return null;
-}
-
-function extractExplicitDateFromDescription(
-  text: string,
-  callerDate: string,
-): { date: string; description: string } | null {
-  const patterns = [
-    /\b(?:on|dated)\s+(\d{4}-\d{2}-\d{2})\b/i,
-    /\b(?:on|dated)\s+(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\b/i,
-    /\b(?:on|dated)\s+((?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{2,4})?)\b/i,
-    /\b(?:on|dated)\s+(\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+\d{2,4})?)\b/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (!match) continue;
-    const rawDate = match[1]?.trim();
-    if (!rawDate) continue;
-    const parsedDate = parseDateFromText(rawDate, callerDate);
-    if (!parsedDate) continue;
-    return {
-      date: parsedDate,
-      description: text
-        .replace(match[0], " ")
-        .replace(/\s{2,}/g, " ")
-        .trim(),
-    };
-  }
-
-  return null;
 }
 
 export function normalizeTransactionTime(value: unknown): string | undefined {
@@ -576,20 +230,6 @@ export function normalizeTransactionTime(value: unknown): string | undefined {
   ).padStart(2, "0")}`;
 }
 
-export function extractExplicitTransactionTime(
-  sourceText: string,
-): string | undefined {
-  const labeledLine = sourceText
-    .split(/\r?\n/)
-    .find((line) =>
-      /^\s*(?:date\s*(?:&|and|\/)\s*time|transaction\s*(?:date\s*(?:&|and|\/)\s*)?time|purchase\s*time|payment\s*time|time)\s*:/i.test(
-        line,
-      ),
-    );
-  if (!labeledLine) return undefined;
-  return extractGroundedTransactionTimes(labeledLine)[0];
-}
-
 export function normalizeTransactionDateAndDescription(
   rawDate: unknown,
   rawDescription: unknown,
@@ -614,151 +254,37 @@ export function normalizeTransactionDateAndDescription(
   return { date, description };
 }
 
-function normalizeAmountString(value: string): number | null {
-  const normalizedDashes = value.replace(/[−–—]/g, "-");
-  const cleaned = normalizedDashes.replace(/[^0-9,.-]/g, "");
-  if (!cleaned || cleaned === "-" || cleaned === ".") return null;
-  const lastComma = cleaned.lastIndexOf(",");
-  const lastDot = cleaned.lastIndexOf(".");
-  let normalized = cleaned;
-  if (lastComma > lastDot) {
-    normalized = cleaned.replace(/\./g, "").replace(/,/g, ".");
-  } else {
-    normalized = cleaned.replace(/,/g, "");
-  }
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? Math.abs(parsed) : null;
-}
-
-function extractAmountTokens(line: string): { raw: string; value: number }[] {
-  const tokens: { raw: string; value: number }[] = [];
-  const regex =
-    /(€|\$|£|¥|₹)?\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?|\b\d{1,3}(?:,\d{3})+\b|\b\d+\b/g;
-  const matches = line.match(regex) || [];
-  for (const match of matches) {
-    const trimmed = match.trim();
-    if (/^\d{4}$/.test(trimmed) && !/(€|\$|£|¥|₹)/.test(trimmed)) {
-      continue;
-    }
-    const value = normalizeAmountString(match);
-    if (value && value >= 0.01) {
-      tokens.push({ raw: match, value });
-    }
-  }
-  return tokens;
-}
-
-const SUPPORTED_CURRENCY_CODES = new Set(Object.keys(CURRENCY_SYMBOLS));
-
-const CURRENCY_SYMBOL_TO_CODES = (() => {
-  const map = new Map<string, Set<string>>();
-  for (const [code, rawSymbol] of Object.entries(CURRENCY_SYMBOLS)) {
-    const normalizedCode = normalizeCurrencyCode(code);
-    if (!normalizedCode || !SUPPORTED_CURRENCY_CODES.has(normalizedCode)) {
-      continue;
-    }
-
-    const symbol = String(rawSymbol || "").trim();
-    if (!symbol) continue;
-
-    if (!map.has(symbol)) {
-      map.set(symbol, new Set<string>());
-    }
-    map.get(symbol)!.add(normalizedCode);
-  }
-  return map;
-})();
-
-const SORTED_CURRENCY_SYMBOLS = Array.from(CURRENCY_SYMBOL_TO_CODES.keys())
-  .filter((symbol) => /[^\p{L}]/u.test(symbol))
-  .sort((left, right) => right.length - left.length);
-
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function extractCurrencyCodesFromText(text: string): string[] {
-  if (typeof text !== "string" || text.trim().length === 0) {
-    return [];
-  }
-
-  const codes: string[] = [];
-  const pushCode = (value: string | null) => {
-    if (!value) return;
-    if (!SUPPORTED_CURRENCY_CODES.has(value)) return;
-    codes.push(value);
-  };
-
-  let remainingText = text;
-  for (const symbol of SORTED_CURRENCY_SYMBOLS) {
-    const mappedCodes = CURRENCY_SYMBOL_TO_CODES.get(symbol);
-    if (!mappedCodes || mappedCodes.size !== 1) continue;
-    const symbolRegex = new RegExp(escapeRegex(symbol), "gu");
-    let matched = false;
-    remainingText = remainingText.replace(symbolRegex, () => {
-      matched = true;
-      return " ";
-    });
-    if (!matched) continue;
-    pushCode(mappedCodes.values().next().value ?? null);
-  }
-
-  const tokenMatches = remainingText.match(/[\p{L}\p{Sc}.]{2,8}/gu) || [];
-  for (const rawToken of tokenMatches) {
-    const token = rawToken.replace(/^[^\p{L}\p{Sc}]+|[^\p{L}\p{Sc}]+$/gu, "");
-    const normalized = normalizeCurrencyCode(token);
-    if (normalized) {
-      pushCode(normalized);
-    }
-  }
-
-  return codes;
-}
-
 export function validateTransactionSourceGrounding(params: {
   sourceText: string;
   item: Record<string, unknown>;
 }): { grounded: boolean; reasons: string[] } {
+  // Provenance only: each value the model returned must be written in the
+  // source. What the source means, and which currency it is in, is the
+  // model's reading and is not re-derived here from words or symbols.
   const reasons: string[] = [];
   const amount = Number(params.item.amount);
-  const itemCurrency =
-    typeof params.item.currency === "string"
-      ? normalizeCurrencyCode(params.item.currency)
+  // When the reviewer quoted where it read the amount, that excerpt is what
+  // must state it. An excerpt without digits is an amount written in words
+  // or a non-positional numeral: the reviewer's reading of it stands, and
+  // the caller decides whether that needs corroboration.
+  const amountEvidence =
+    typeof params.item.amountEvidence === "string" &&
+    sourceQuotes(params.sourceText, params.item.amountEvidence)
+      ? params.item.amountEvidence
       : null;
-  const explicitCurrencies = extractGroundingExplicitCurrencies(
-    params.sourceText,
-  );
-  const linkedAmounts =
-    itemCurrency && explicitCurrencies.includes(itemCurrency)
-      ? extractCurrencyLinkedAmounts(params.sourceText, [itemCurrency])
-      : [];
-  const sourceAmounts =
-    linkedAmounts.length > 0
-      ? linkedAmounts
-      : extractAmountTokens(params.sourceText).map((token) => token.value);
-  if (
-    !Number.isFinite(amount) ||
-    amount <= 0 ||
-    !sourceAmounts.some(
-      (sourceAmount) => Math.abs(sourceAmount - amount) < 0.001,
-    )
-  ) {
-    reasons.push("AMOUNT_NOT_FOUND_IN_SOURCE");
-  }
-
-  if (
-    explicitCurrencies.length > 0 &&
-    (!itemCurrency || !explicitCurrencies.includes(itemCurrency))
-  ) {
-    reasons.push("CURRENCY_CONTRADICTS_SOURCE");
-  }
+  const amountGrounded =
+    Number.isFinite(amount) &&
+    amount > 0 &&
+    (amountEvidence === null
+      ? sourceStatesAmount(params.sourceText, amount)
+      : !sourceHasNumber(amountEvidence) ||
+        sourceStatesAmount(amountEvidence, amount));
+  if (!amountGrounded) reasons.push("AMOUNT_NOT_FOUND_IN_SOURCE");
 
   const transactionTime = normalizeTransactionTime(params.item.transactionTime);
   if (
     transactionTime &&
-    !extractGroundedTransactionTimes(params.sourceText).includes(
-      transactionTime,
-    )
+    !sourceStatesClockTime(params.sourceText, transactionTime)
   ) {
     reasons.push("TIME_NOT_FOUND_IN_SOURCE");
   }
@@ -801,6 +327,8 @@ export function sanitizeTransactionSourceGrounding(params: {
 } {
   const validation = validateTransactionSourceGrounding(params);
   const item = { ...params.item };
+  // Evidence is for this check only and never becomes transaction data.
+  delete item.amountEvidence;
   const removedFields: Array<{ field: string; reason: string }> = [];
   const reasons = validation.reasons.filter((reason) => {
     if (reason !== "TIME_NOT_FOUND_IN_SOURCE") return true;
@@ -821,738 +349,27 @@ export function sanitizeTransactionSourceGrounding(params: {
   };
 }
 
-function extractGroundingExplicitCurrencies(text: string): string[] {
-  const strongCodes = resolveStrongCurrencyEvidenceCodesFromOCRText(text);
-  return strongCodes.filter((code) => {
-    if (!VALID_CURRENCIES.includes(code)) return false;
-    const escapedCode = escapeRegex(code);
-    const hasUppercaseCode = new RegExp(
-      `(^|[^A-Z])${escapedCode}([^A-Z]|$)`,
-    ).test(text);
-    if (hasUppercaseCode) return true;
-
-    const hasCodeBesideDecimalAmount = new RegExp(
-      `(?:${escapedCode})\\s*\\d+[.,]\\d{1,2}|\\d+[.,]\\d{1,2}\\s*(?:${escapedCode})`,
-      "i",
-    ).test(text);
-    if (hasCodeBesideDecimalAmount) return true;
-
-    const symbol = getCurrencySymbol(code);
-    const symbolCodes = CURRENCY_SYMBOL_TO_CODES.get(symbol);
-    return !!symbol && symbolCodes?.size === 1 && text.includes(symbol);
-  });
-}
-
-function extractCurrencyLinkedAmounts(
-  text: string,
-  currencies: string[],
-): number[] {
-  const codes = currencies.map(escapeRegex).join("|");
-  if (!codes) return [];
-  const matches =
-    text.match(
-      new RegExp(
-        `(?:${codes})\\s*([0-9][0-9.,]*)|([0-9][0-9.,]*)\\s*(?:${codes})`,
-        "gi",
-      ),
-    ) ?? [];
-  return matches.flatMap((match) => {
-    const numeric = match.match(/[0-9][0-9.,]*/)?.[0] || "";
-    const value = normalizeAmountString(numeric);
-    return value == null ? [] : [value];
-  });
-}
-
-function extractGroundedTransactionTimes(text: string): string[] {
-  const normalizedText = text
-    .replace(/：/g, ":")
-    .replace(/(\d{1,2})\s*[时時]\s*(\d{2})\s*分?/g, "$1:$2");
-  const matches =
-    normalizedText.match(
-      /\b(?:\d{1,2}(?::\d{2}(?::\d{2})?)?\s*(?:a\.?m\.?|p\.?m\.?)|(?:[01]?\d|2[0-3]):\d{2}(?::\d{2})?)\b/gi,
-    ) ?? [];
-  return Array.from(
-    new Set(
-      matches.flatMap((match) => {
-        const normalized = normalizeTransactionTime(match);
-        return normalized ? [normalized] : [];
-      }),
-    ),
-  );
-}
-
 function normalizeGroundingText(value: string): string {
   return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-function detectCurrencyFromText(line: string, callerCurrency: string): string {
-  return resolveCurrencyFromOCR({
-    rawOcrText: line,
-    userPreferredCurrency: callerCurrency,
-  }).finalCurrencyCode;
-}
-
 export function inferAttachmentFallbackCurrency(params: {
   callerCurrency: string;
-  rawText?: string | null;
   parsedItems?: Array<{ currency?: unknown }>;
 }): string {
-  const callerCurrency = validateCurrency(params.callerCurrency);
-
-  const explicitItemCurrencies = new Set<string>();
-  const parsedItems = Array.isArray(params.parsedItems)
-    ? params.parsedItems
-    : [];
-  for (const item of parsedItems) {
-    const normalized =
-      typeof item?.currency === "string"
-        ? normalizeCurrencyCode(item.currency)
-        : null;
-    if (normalized && SUPPORTED_CURRENCY_CODES.has(normalized)) {
-      explicitItemCurrencies.add(normalized);
-    }
-  }
-
-  const resolvedFromText = resolveCurrencyFromOCR({
-    rawOcrText: params.rawText || "",
-    userPreferredCurrency: callerCurrency,
-  });
-  const detectedFromText = new Set(
-    resolvedFromText.reason === "explicit_currency_code_found" ||
-      resolvedFromText.reason === "explicit_localized_symbol_found"
-      ? [resolvedFromText.finalCurrencyCode]
-      : [],
+  // A document's currency is what the model read for its transactions. When
+  // every extracted item names the same supported currency, items that omit
+  // one share it; otherwise the caller's currency applies. The document text
+  // is never scanned for symbols, codes or currency names.
+  const callerCurrency = supportedCurrencyCode(params.callerCurrency) ?? "USD";
+  const itemCurrencies = new Set(
+    (Array.isArray(params.parsedItems) ? params.parsedItems : [])
+      .map((item) => supportedCurrencyCode(item?.currency))
+      .filter((code): code is string => code !== null),
   );
-  if (explicitItemCurrencies.size === 1) {
-    const itemCurrency = explicitItemCurrencies.values().next().value as string;
-    if (detectedFromText.size === 1) {
-      const textCurrency = detectedFromText.values().next().value as string;
-      // If AI output exactly matches caller currency but the document text is
-      // unambiguously another currency, trust the document evidence.
-      if (itemCurrency === callerCurrency && textCurrency !== callerCurrency) {
-        return textCurrency;
-      }
-      return itemCurrency;
-    }
-    if (itemCurrency !== callerCurrency) {
-      return callerCurrency;
-    }
-    return itemCurrency;
-  }
-  if (explicitItemCurrencies.size > 1) {
-    return callerCurrency;
-  }
-
-  if (detectedFromText.size === 1) {
-    return detectedFromText.values().next().value as string;
-  }
-
-  return callerCurrency;
-}
-
-function inferTypeFromText(_line: string): "expense" | "income" {
-  throw new Error("SEMANTIC_TRANSACTION_TYPE_REQUIRED");
-}
-
-function stripAmountsAndDates(text: string): string {
-  let cleaned = text
-    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ")
-    .replace(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/g, " ")
-    .replace(
-      /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{2,4})?\b/gi,
-      " ",
-    )
-    .replace(
-      /\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\b/gi,
-      " ",
-    );
-
-  cleaned = cleaned.replace(
-    /(€|\$|£|¥|₹)?\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})/g,
-    " ",
-  );
-  cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
-  return cleaned;
-}
-
-function splitLineByDateSegments(line: string, callerDate: string): string[] {
-  const segments: string[] = [];
-  const dateRegex =
-    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b[^\n]{0,20}\d{1,2}(?:,\s*\d{2,4})?|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/g;
-
-  let match: RegExpExecArray | null;
-  const indices: number[] = [];
-  while ((match = dateRegex.exec(line)) !== null) {
-    indices.push(match.index);
-  }
-
-  if (indices.length <= 1) return [line];
-
-  for (let i = 0; i < indices.length; i++) {
-    const start = indices[i];
-    const end = i + 1 < indices.length ? indices[i + 1] : line.length;
-    const segment = line.slice(start, end).trim();
-    if (segment && parseDateFromText(segment, callerDate)) {
-      segments.push(segment);
-    }
-  }
-
-  return segments.length > 0 ? segments : [line];
-}
-
-function buildStatementRecords(
-  lines: string[],
-  callerDate: string,
-): { text: string; date: string | null }[] {
-  const records: { text: string; date: string | null }[] = [];
-  let currentText = "";
-  let currentDate: string | null = null;
-
-  for (const rawLine of lines) {
-    const expanded = splitLineByDateSegments(rawLine, callerDate);
-    for (const line of expanded) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const detectedDate = parseDateFromText(trimmed, callerDate);
-      if (detectedDate) {
-        if (currentText) {
-          records.push({ text: currentText.trim(), date: currentDate });
-        }
-        currentText = trimmed;
-        currentDate = detectedDate;
-      } else if (currentText) {
-        currentText = `${currentText} ${trimmed}`;
-      } else {
-        currentText = trimmed;
-      }
-    }
-  }
-
-  if (currentText) {
-    records.push({ text: currentText.trim(), date: currentDate });
-  }
-
-  return records;
-}
-
-function buildDeterministicCandidates(
-  text: string,
-  callerDate: string,
-  callerCurrency: string,
-  candidateLines?: string[],
-): Array<{
-  type: "expense" | "income";
-  amount: number;
-  currency: string;
-  date: string;
-  description: string;
-}> {
-  const normalized = injectStatementLineBreaks(text);
-  const lines = (
-    candidateLines && candidateLines.length > 0
-      ? candidateLines
-      : normalized.split(/\n/)
-  ).map((line) => line.trim());
-  const records = buildStatementRecords(lines, callerDate);
-  const candidates: Array<{
-    type: "expense" | "income";
-    amount: number;
-    currency: string;
-    date: string;
-    description: string;
-  }> = [];
-
-  let lastSeenDate = callerDate;
-  let columnMap: {
-    date?: number;
-    description?: number;
-    moneyOut?: number;
-    moneyIn?: number;
-    amount?: number;
-    balance?: number;
-  } | null = null;
-
-  for (const record of records) {
-    const rawText = record.text;
-    const lower = rawText.toLowerCase();
-
-    if (
-      /(opening balance|closing balance|balance summary|statement generated|total money out|total money in)/.test(
-        lower,
-      )
-    ) {
-      continue;
-    }
-
-    const parts = rawText.split("|").map((part) => part.trim());
-    if (parts.length >= 3) {
-      const header = parts.map((part) => part.toLowerCase());
-      if (
-        header.some((part) => part.includes("date")) &&
-        (header.some((part) => part.includes("money out")) ||
-          header.some((part) => part.includes("money in")) ||
-          header.some((part) => part.includes("balance")))
-      ) {
-        columnMap = {
-          date: header.findIndex((part) => part.includes("date")),
-          description: header.findIndex((part) =>
-            /(description|merchant|details)/.test(part),
-          ),
-          moneyOut: header.findIndex((part) => part.includes("money out")),
-          moneyIn: header.findIndex((part) => part.includes("money in")),
-          amount: header.findIndex((part) => part.includes("amount")),
-          balance: header.findIndex((part) => part.includes("balance")),
-        };
-        continue;
-      }
-    }
-
-    const recordDate = record.date || parseDateFromText(rawText, callerDate);
-    if (recordDate) {
-      lastSeenDate = recordDate;
-    }
-
-    if (columnMap && parts.length >= 3) {
-      const datePart =
-        columnMap.date !== undefined && columnMap.date >= 0
-          ? parts[columnMap.date]
-          : "";
-      const descriptionPart =
-        columnMap.description !== undefined && columnMap.description >= 0
-          ? parts[columnMap.description]
-          : rawText;
-      const moneyOutPart =
-        columnMap.moneyOut !== undefined && columnMap.moneyOut >= 0
-          ? parts[columnMap.moneyOut]
-          : "";
-      const moneyInPart =
-        columnMap.moneyIn !== undefined && columnMap.moneyIn >= 0
-          ? parts[columnMap.moneyIn]
-          : "";
-      const amountPart =
-        columnMap.amount !== undefined && columnMap.amount >= 0
-          ? parts[columnMap.amount]
-          : "";
-
-      const dateValue =
-        parseDateFromText(datePart, callerDate) || recordDate || lastSeenDate;
-      const moneyOutTokens = extractAmountTokens(moneyOutPart);
-      const moneyInTokens = extractAmountTokens(moneyInPart);
-      const amountTokens = extractAmountTokens(amountPart);
-
-      if (moneyOutTokens.length > 0) {
-        candidates.push({
-          type: "expense",
-          amount: moneyOutTokens[0].value,
-          currency: detectCurrencyFromText(moneyOutPart, callerCurrency),
-          date: dateValue,
-          description: descriptionPart || stripAmountsAndDates(rawText),
-        });
-        continue;
-      }
-
-      if (moneyInTokens.length > 0) {
-        candidates.push({
-          type: "income",
-          amount: moneyInTokens[0].value,
-          currency: detectCurrencyFromText(moneyInPart, callerCurrency),
-          date: dateValue,
-          description: descriptionPart || stripAmountsAndDates(rawText),
-        });
-        continue;
-      }
-
-      if (amountTokens.length > 0) {
-        candidates.push({
-          type: inferTypeFromText(rawText),
-          amount: amountTokens[0].value,
-          currency: detectCurrencyFromText(amountPart, callerCurrency),
-          date: dateValue,
-          description: descriptionPart || stripAmountsAndDates(rawText),
-        });
-        continue;
-      }
-    }
-
-    const tokens = extractAmountTokens(rawText);
-    if (tokens.length === 0) continue;
-
-    const amount = tokens[0].value;
-    const dateValue = recordDate || lastSeenDate || callerDate;
-    const description = stripAmountsAndDates(rawText) || rawText;
-    candidates.push({
-      type: inferTypeFromText(rawText),
-      amount,
-      currency: detectCurrencyFromText(rawText, callerCurrency),
-      date: dateValue,
-      description,
-    });
-  }
-
-  return candidates;
-}
-
-function buildItemsFromDeterministicCandidates(
-  candidates: Array<{
-    type: "expense" | "income";
-    amount: number;
-    currency: string;
-    date: string;
-    description: string;
-  }>,
-  callerCurrency: string,
-  callerDate: string,
-): ExpenseItem[] {
-  return candidates.map((candidate) => {
-    const itemCurrency = candidate.currency || callerCurrency;
-    return {
-      type: candidate.type,
-      amount: candidate.amount,
-      category: "other",
-      currency: itemCurrency,
-      currencySymbol: getCurrencySymbol(itemCurrency),
-      date: candidate.date || callerDate,
-      description: candidate.description || "",
-    };
-  });
-}
-
-function extractDeterministicItemsFromText(
-  text: string,
-  callerDate: string,
-  callerCurrency: string,
-): ExpenseItem[] {
-  const normalizedText = injectStatementLineBreaks(text);
-  const transactionLines = extractTransactionLines(normalizedText);
-  const candidates = buildDeterministicCandidates(
-    normalizedText,
-    callerDate,
-    callerCurrency,
-    transactionLines.length >= 10 ? transactionLines : undefined,
-  );
-  if (candidates.length === 0) return [];
-  const items = buildItemsFromDeterministicCandidates(
-    candidates,
-    callerCurrency,
-    callerDate,
-  );
-  const cleaned = deduplicateAndCleanItems(items);
-  reconcileStatementTotals(normalizedText, cleaned);
-  return cleaned;
-}
-
-function extractStatementItemsFromText(
-  text: string,
-  callerDate: string,
-  callerCurrency: string,
-): ExpenseItem[] {
-  const rawLines = text.split(/\n/).map((line) => line.trim());
-  const lines = rawLines.filter(Boolean);
-  return extractStatementItemsFromLines(
-    lines,
-    callerDate,
-    callerCurrency,
-    text,
-  );
-}
-
-function extractStatementItemsFromLines(
-  lines: string[],
-  callerDate: string,
-  callerCurrency: string,
-  rawTextForDebug?: string,
-): ExpenseItem[] {
-  const candidates: Array<{
-    type: "expense" | "income";
-    amount: number;
-    currency: string;
-    date: string;
-    description: string;
-  }> = [];
-
-  let pendingDate: string | null = null;
-  let pendingText = "";
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-
-    const hasTotalNoise = /\b(balance|total|subtotal|opening|closing)\b/i.test(
-      line,
-    );
-    if (hasTotalNoise) continue;
-
-    const dateValue = parseDateFromText(line, callerDate);
-    const amountTokens = extractAmountTokens(line);
-
-    if (dateValue && amountTokens.length > 0) {
-      const amount = amountTokens[amountTokens.length - 1].value;
-      const currency = detectCurrencyFromText(line, callerCurrency);
-      const description = stripAmountsAndDates(line) || line;
-      if (!isTotalLike(description)) {
-        candidates.push({
-          type: inferTypeFromText(line),
-          amount,
-          currency,
-          date: dateValue,
-          description,
-        });
-      }
-      pendingDate = null;
-      pendingText = "";
-      continue;
-    }
-
-    if (dateValue && amountTokens.length === 0) {
-      pendingDate = dateValue;
-      pendingText = line;
-      continue;
-    }
-
-    if (!dateValue && amountTokens.length > 0 && pendingDate) {
-      const combined = `${pendingText} ${line}`.trim();
-      const combinedTokens = extractAmountTokens(combined);
-      if (combinedTokens.length > 0) {
-        const amount = combinedTokens[combinedTokens.length - 1].value;
-        const currency = detectCurrencyFromText(combined, callerCurrency);
-        const description = stripAmountsAndDates(combined) || combined;
-        if (!isTotalLike(description)) {
-          candidates.push({
-            type: inferTypeFromText(combined),
-            amount,
-            currency,
-            date: pendingDate,
-            description,
-          });
-        }
-      }
-      pendingDate = null;
-      pendingText = "";
-      continue;
-    }
-
-    if (pendingDate) {
-      pendingText = `${pendingText} ${line}`.trim();
-    }
-  }
-
-  if (DEBUG_LOGS) {
-    console.log(
-      `[analyze-expense] PDF: Statement-mode candidates ${candidates.length}`,
-    );
-    if (candidates.length === 0) {
-      const sample = lines
-        .slice(0, 20)
-        .map((line) =>
-          line.replace(/\d/g, (match, idx) => (idx % 6 === 0 ? match : "*")),
-        );
-      console.log(
-        `[analyze-expense] PDF: Statement-mode sample lines (masked):\n${sample.join(
-          "\n",
-        )}`,
-      );
-    }
-  }
-
-  if (candidates.length === 0) {
-    const dateRegex = new RegExp(
-      "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[^\n]{0,12}\\d{1,2}(?:,\\s*\\d{2,4})?|\\b\\d{1,2}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b",
-      "g",
-    );
-    const sourceText = rawTextForDebug ?? lines.join("\n");
-    const matches = Array.from(sourceText.matchAll(dateRegex));
-    const segments: string[] = [];
-    for (let i = 0; i < matches.length; i++) {
-      const start = matches[i].index ?? 0;
-      const end =
-        i + 1 < matches.length
-          ? (matches[i + 1].index ?? sourceText.length)
-          : sourceText.length;
-      const segment = sourceText.slice(start, end).replace(/\s+/g, " ").trim();
-      if (segment.length > 0) segments.push(segment);
-    }
-
-    for (const segment of segments) {
-      const dateValue = parseDateFromText(segment, callerDate);
-      if (!dateValue) continue;
-      const tokens = extractAmountTokens(segment);
-      if (tokens.length === 0) continue;
-      const amount = tokens[tokens.length - 1].value;
-      const currency = detectCurrencyFromText(segment, callerCurrency);
-      const description = stripAmountsAndDates(segment) || segment;
-      if (isTotalLike(description)) continue;
-      candidates.push({
-        type: inferTypeFromText(segment),
-        amount,
-        currency,
-        date: dateValue,
-        description,
-      });
-    }
-  }
-
-  if (candidates.length === 0) return [];
-  const items = buildItemsFromDeterministicCandidates(
-    candidates,
-    callerCurrency,
-    callerDate,
-  );
-  return deduplicateAndCleanItems(items);
-}
-
-export function extractDeterministicItemsFromTableRows(
-  rows: string[],
-  callerDate: string,
-  callerCurrency: string,
-): ExpenseItem[] {
-  if (!rows || rows.length === 0) return [];
-  const parsedRows = rows
-    .map((row) => row.split("|").map((cell) => cell.trim()))
-    .filter((row) => row.some((cell) => cell.length > 0));
-  if (parsedRows.length === 0) return [];
-
-  const headerMap = detectHeaderMap(parsedRows[0]);
-  const startIndex = headerMap ? 1 : 0;
-  const candidates: Array<{
-    type: "expense" | "income";
-    amount: number;
-    currency: string;
-    date: string;
-    description: string;
-  }> = [];
-
-  for (let i = startIndex; i < parsedRows.length; i++) {
-    const row = parsedRows[i];
-    const joined = row.filter(Boolean).join(" | ");
-    if (!joined) continue;
-
-    const dateText =
-      headerMap && headerMap.date >= 0 ? row[headerMap.date] : joined;
-    const descriptionText =
-      headerMap && headerMap.description >= 0
-        ? row[headerMap.description]
-        : stripAmountsAndDates(joined) || joined;
-    const currencyText =
-      headerMap && headerMap.currency >= 0 ? row[headerMap.currency] : joined;
-
-    let amountValue: number | null = null;
-    let type: "expense" | "income" = "expense";
-
-    if (headerMap && headerMap.moneyOut >= 0) {
-      const parsed = parseSignedAmountFromCell(row[headerMap.moneyOut]);
-      if (parsed) {
-        amountValue = parsed.amount;
-        type = "expense";
-      }
-    }
-
-    if (amountValue === null && headerMap && headerMap.moneyIn >= 0) {
-      const parsed = parseSignedAmountFromCell(row[headerMap.moneyIn]);
-      if (parsed) {
-        amountValue = parsed.amount;
-        type = "income";
-      }
-    }
-
-    if (amountValue === null && headerMap && headerMap.amount >= 0) {
-      const parsed = parseSignedAmountFromCell(row[headerMap.amount]);
-      if (parsed) {
-        amountValue = parsed.amount;
-        type = inferTypeFromText(joined);
-      }
-    }
-
-    if (amountValue === null) {
-      const tokens = extractAmountTokens(joined);
-      if (tokens.length > 0) {
-        amountValue = tokens[0].value;
-        type = inferTypeFromText(joined);
-      }
-    }
-
-    if (!amountValue) continue;
-    if (isTotalLike(descriptionText)) continue;
-
-    const dateValue = parseDateFromText(dateText, callerDate) || callerDate;
-    const currency =
-      detectCurrencyFromText(currencyText, callerCurrency) || callerCurrency;
-
-    candidates.push({
-      type,
-      amount: amountValue,
-      currency,
-      date: dateValue,
-      description: descriptionText || "",
-    });
-  }
-
-  if (candidates.length === 0) return [];
-  const items = buildItemsFromDeterministicCandidates(
-    candidates,
-    callerCurrency,
-    callerDate,
-  );
-  return deduplicateAndCleanItems(items);
-}
-
-function extractStatementTotals(text: string): {
-  totalOut?: number;
-  totalIn?: number;
-} {
-  const normalized = text.replace(/\s+/g, " ");
-  const totals: { totalOut?: number; totalIn?: number } = {};
-
-  const moneyOutMatch = normalized.match(
-    /(total\s+money\s+out|money\s+out\s+total|total\s+out)\s*([€\$£¥₹]?\s?[0-9.,]+)/i,
-  );
-  if (moneyOutMatch?.[2]) {
-    const amount = normalizeAmountString(moneyOutMatch[2]);
-    if (amount) totals.totalOut = amount;
-  }
-
-  const moneyInMatch = normalized.match(
-    /(total\s+money\s+in|money\s+in\s+total|total\s+in)\s*([€\$£¥₹]?\s?[0-9.,]+)/i,
-  );
-  if (moneyInMatch?.[2]) {
-    const amount = normalizeAmountString(moneyInMatch[2]);
-    if (amount) totals.totalIn = amount;
-  }
-
-  return totals;
-}
-
-function reconcileStatementTotals(text: string, items: ExpenseItem[]): void {
-  const { totalOut, totalIn } = extractStatementTotals(text);
-  if (!totalOut && !totalIn) return;
-
-  const sumOut = items
-    .filter((item) => item.type === "expense")
-    .reduce((acc, item) => acc + item.amount, 0);
-  const sumIn = items
-    .filter((item) => item.type === "income")
-    .reduce((acc, item) => acc + item.amount, 0);
-
-  const tolerance = 0.01;
-
-  if (totalOut && Math.abs(totalOut - sumOut) > tolerance) {
-    console.warn(
-      `[analyze-expense] Reconciliation warning: money out total ${totalOut.toFixed(
-        2,
-      )} vs extracted ${sumOut.toFixed(2)} (diff ${(totalOut - sumOut).toFixed(
-        2,
-      )})`,
-    );
-  }
-
-  if (totalIn && Math.abs(totalIn - sumIn) > tolerance) {
-    console.warn(
-      `[analyze-expense] Reconciliation warning: money in total ${totalIn.toFixed(
-        2,
-      )} vs extracted ${sumIn.toFixed(2)} (diff ${(totalIn - sumIn).toFixed(
-        2,
-      )})`,
-    );
-  }
+  return itemCurrencies.size === 1
+    ? (itemCurrencies.values().next().value as string)
+    : callerCurrency;
 }
 
 async function resolveCandidateCategories(
@@ -1695,12 +512,18 @@ export async function refineAmbiguousTextCategories(params: {
     );
     // Keep custom labels within output limits and avoid one oversized response
     // preventing review of every row in a large import.
-    for (let offset = 0; offset < candidates.length; offset += 32) {
-      if (Date.now() >= reviewDeadlineAt || params.execution?.signal?.aborted)
-        break;
-      const batch = candidates.slice(offset, offset + 32);
-      resolvedCategories.push(
-        ...(await resolveCandidateCategories(
+    // Batches are independent, so a few run at once. They start in order and
+    // none starts after the review deadline: rows in a batch that never
+    // started stay unresolved, exactly as when batches ran one at a time.
+    const batches = Array.from(
+      { length: Math.ceil(candidates.length / 32) },
+      (_, index) => candidates.slice(index * 32, index * 32 + 32),
+    );
+    const batchResults = await mapWithConcurrency(
+      batches,
+      IMPORT_AI_CONCURRENCY,
+      (batch) =>
+        resolveCandidateCategories(
           params.genAI,
           batch,
           params.expenseCategories,
@@ -1715,8 +538,12 @@ export async function refineAmbiguousTextCategories(params: {
             batch.map((candidate) =>
               params.userChoices!.get(candidate.itemIndex),
             ),
-        )),
-      );
+        ),
+      () => Date.now() < reviewDeadlineAt && !params.execution?.signal?.aborted,
+    );
+    for (const result of batchResults) {
+      if (result === undefined) break;
+      resolvedCategories.push(...result);
     }
     const replacements = new Map<number, string>();
     const unresolved = new Set<number>();
@@ -1777,295 +604,10 @@ export async function refineAmbiguousTextCategories(params: {
   }
 }
 
-/** @deprecated Use buildTableRowTexts from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function buildTableRowTexts(page: any, fullText: string): string[] {
-  if (!page || !Array.isArray(page.tables)) return [];
-  const rows: string[] = [];
-
-  for (const table of page.tables) {
-    const tableRows = [...(table.headerRows ?? []), ...(table.bodyRows ?? [])];
-
-    for (const row of tableRows) {
-      const cells = Array.isArray(row.cells) ? row.cells : [];
-      const cellTexts: string[] = [];
-      for (const cell of cells) {
-        const cellText = textAnchorToText(cell.layout?.textAnchor, fullText)
-          .replace(/\s+/g, " ")
-          .trim();
-        if (cellText.length > 0) {
-          cellTexts.push(cellText);
-        }
-      }
-
-      if (cellTexts.length > 0) {
-        rows.push(cellTexts.join(" | "));
-      }
-    }
-  }
-
-  return rows;
-}
-
-/** @deprecated Use buildLineTexts from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function buildLineTexts(page: any, fullText: string): string[] {
-  if (!page || !Array.isArray(page.lines)) return [];
-  const lines: string[] = [];
-
-  for (const line of page.lines) {
-    const lineText = textAnchorToText(line.layout?.textAnchor, fullText)
-      .replace(/\s+/g, " ")
-      .trim();
-    if (lineText) {
-      lines.push(lineText);
-    }
-  }
-
-  return lines;
-}
-
-/** @deprecated Use buildColumnRowTextsFromLines from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function buildColumnRowTextsFromLines(lines: string[]): string[] {
-  if (!lines || lines.length === 0) return [];
-  return lines
-    .map((line) => line.replace(/\s{2,}/g, " | ").trim())
-    .filter((line) => line.includes("|"));
-}
-
-/** @deprecated Use buildPageTextFromDocumentAiPage from ./import/pdf.ts. Dead code after extractPdfText migration. */
-function buildPageTextFromDocumentAiPage(page: any, fullText: string): string {
-  const tableRows = buildTableRowTexts(page, fullText);
-  if (tableRows.length > 0) {
-    return tableRows.join("\n");
-  }
-
-  const lineTexts = buildLineTexts(page, fullText);
-  if (lineTexts.length > 0) {
-    return lineTexts.join("\n");
-  }
-
-  if (page?.layout?.textAnchor) {
-    return textAnchorToText(page.layout.textAnchor, fullText);
-  }
-
-  return "";
-}
-
-/**
- * @deprecated Use extractPdfText from ./import/pdf.ts instead.
- * All callers have been migrated to extractPdfTextNew.
- * Retained temporarily for safety — remove after confirming no regressions.
- *
- * Extracts text from PDF using Google Cloud Document AI.
- * This reduces token usage by 80-90% compared to sending raw PDFs to Gemini.
- * Falls back to Gemini's native processing if Document AI is not configured.
- */
-async function extractPdfText(base64Pdf: string): Promise<{
-  text: string;
-  pageCount: number;
-  pages?: string[];
-  tableRows?: string[];
-  lineTexts?: string[];
-} | null> {
-  // Check if Document AI service account is configured
-  if (!GOOGLE_CLOUD_SERVICE_ACCOUNT) {
-    console.log(
-      "[analyze-expense] PDF: Document AI service account not configured, will use Gemini native processing",
-    );
-    return null;
-  }
-
-  try {
-    console.log(
-      "[analyze-expense] PDF: Extracting text with Google Cloud Document AI",
-    );
-
-    // Generate OAuth2 access token from service account
-    const accessToken = await getGoogleCloudAccessToken();
-    if (!accessToken) {
-      console.log(
-        "[analyze-expense] PDF: Failed to get access token, will use Gemini native processing",
-      );
-      return null;
-    }
-
-    // Call Document AI API with OAuth2 token
-    const response = await fetch(DOCUMENT_AI_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        rawDocument: {
-          content: base64Pdf,
-          mimeType: "application/pdf",
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.log(
-        `[analyze-expense] PDF: Document AI failed (${response.status}): ${errorText}`,
-      );
-      return null;
-    }
-
-    const data = await response.json();
-
-    if (!data.document || !data.document.text) {
-      console.log("[analyze-expense] PDF: No text extracted from Document AI");
-      return null;
-    }
-
-    const fullText = data.document.text;
-    const pages = data.document.pages || [];
-    const totalPages = pages.length;
-
-    // Extract per-page text for parallel processing
-    const pageTexts: string[] = [];
-    const tableRows: string[] = [];
-    const inferredRows: string[] = [];
-    const collectedLineTexts: string[] = [];
-    for (const page of pages) {
-      const pageTableRows = buildTableRowTexts(page, fullText);
-      if (pageTableRows.length > 0) {
-        tableRows.push(...pageTableRows);
-      }
-      const pageLineTexts = buildLineTexts(page, fullText);
-      const columnRows = buildColumnRowTextsFromLines(pageLineTexts);
-      if (columnRows.length > 0) {
-        inferredRows.push(...columnRows);
-      }
-      if (pageLineTexts.length > 0) {
-        collectedLineTexts.push(...pageLineTexts);
-      }
-      const pageText = buildPageTextFromDocumentAiPage(page, fullText);
-      const cleaned = normalizeDocumentText(pageText);
-      if (cleaned.length > 0) {
-        pageTexts.push(cleaned);
-        const extraRows = buildColumnRowTextsFromLines(cleaned.split("\n"));
-        if (extraRows.length > 0) {
-          inferredRows.push(...extraRows);
-        }
-      }
-    }
-
-    // Validate extracted text
-    const fallbackText = normalizeDocumentText(fullText);
-    const cleanText =
-      pageTexts.length > 0
-        ? normalizeDocumentText(pageTexts.join("\n\n"))
-        : fallbackText;
-    const hasSubstantialText = cleanText.length > 50;
-    const hasTransactionLikeContent =
-      /\d+\.\d{2}|\$|€|£|¥|₹/.test(cleanText) || // Has currency-like amounts
-      /\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/.test(cleanText); // Has date-like patterns
-
-    if (hasSubstantialText && hasTransactionLikeContent) {
-      // For large PDFs (>3 pages), provide per-page text for parallel processing
-      let pagesForProcessing: string[] | undefined;
-      if (totalPages > 3 && pageTexts.length > 1) {
-        pagesForProcessing = pageTexts.filter((p) => p.length > 0);
-      }
-
-      console.log(
-        `[analyze-expense] ✅ PDF: Document AI extraction SUCCESS - ${totalPages} pages, ${cleanText.length} chars` +
-          (pagesForProcessing
-            ? `, ${pagesForProcessing.length} page chunks for parallel processing`
-            : ""),
-      );
-      console.log(
-        "[analyze-expense] 🚀 Using Document AI (not Gemini vision mode)",
-      );
-
-      const finalTableRows =
-        tableRows.length > 0
-          ? tableRows
-          : inferredRows.length > 0
-            ? inferredRows
-            : undefined;
-
-      return {
-        text: cleanText,
-        pageCount: totalPages,
-        pages: pagesForProcessing,
-        tableRows: finalTableRows,
-        lineTexts:
-          collectedLineTexts.length > 0 ? collectedLineTexts : undefined,
-      };
-    }
-
-    console.log(
-      `[analyze-expense] PDF: Insufficient text from Document AI (${cleanText.length} chars, has transaction patterns: ${hasTransactionLikeContent})`,
-    );
-    return null;
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    console.log(
-      `[analyze-expense] PDF: Document AI extraction failed: ${errorMessage}`,
-    );
-    return null;
-  }
-}
-
-/** @deprecated Use splitPdfBase64IntoChunks from ./import/pdf.ts. All callers migrated to splitPdfChunksNew. */
-async function splitPdfBase64IntoChunks(
-  base64Pdf: string,
-  maxPagesPerChunk: number,
-): Promise<{
-  chunks: string[];
-  pageCount: number;
-} | null> {
-  try {
-    const sourceBytes = decodeBase64(base64Pdf);
-    const source = await PDFDocument.load(sourceBytes, {
-      ignoreEncryption: true,
-    });
-
-    const totalPages = source.getPageCount();
-    if (totalPages <= 0) {
-      return null;
-    }
-
-    if (totalPages <= maxPagesPerChunk) {
-      return { chunks: [base64Pdf], pageCount: totalPages };
-    }
-
-    const chunks: string[] = [];
-    for (let start = 0; start < totalPages; start += maxPagesPerChunk) {
-      const end = Math.min(start + maxPagesPerChunk, totalPages);
-      const chunkDoc = await PDFDocument.create();
-      const pageIndices = Array.from(
-        { length: end - start },
-        (_, idx) => start + idx,
-      );
-      const copiedPages = await chunkDoc.copyPages(source, pageIndices);
-      for (const page of copiedPages) {
-        chunkDoc.addPage(page);
-      }
-      const chunkBytes = await chunkDoc.save();
-      chunks.push(encodeBase64(chunkBytes));
-    }
-
-    return { chunks, pageCount: totalPages };
-  } catch (error) {
-    console.warn(
-      "[analyze-expense] PDF split failed, continuing unsplit",
-      error,
-    );
-    return null;
-  }
-}
-
 const ADD_TRANSACTIONS_FUNCTION_CALLING_CONFIG = {
   mode: "ANY",
   allowedFunctionNames: ["add_transactions"],
 };
-
-function getFirstFunctionCall(response: any) {
-  return getGeminiFunctionCalls(response)?.[0] ?? null;
-}
 
 export interface AnalyzeAttachment {
   filename: string;
@@ -2504,6 +1046,7 @@ function buildTransactionSystemInstruction(
     "- Strong currency evidence means an explicit ISO code or currency name (USD, Canadian dollar, Australian dollar), an exact localized symbol visibly present in the source (US$, C$, CA$, A$, AU$, S$, SG$, HK$, NZ$, NT$, BZ$, R$), or wording like 'Amount in USD' / 'Total CAD'.",
     "- Never infer NT$, BZ$, R$, C$, or another localized symbol from a bare '$'. A bare '$' alone must stay as Caller Currency.",
     "- If you use a currency different from Caller Currency, include the exact text/symbol evidence in currencyEvidence.",
+    "- Set currencySource on every item. A currency the source names, in any language or script, is never replaced by Caller Currency: if you cannot map it to one ISO 4217 code, set currencySource to unresolved.",
     "- Set merchantCountry only when the source text visibly includes a merchant country/location; do not infer it from merchant name alone.",
     "- Set merchantUrl only when the exact website/domain is visibly present in the supplied source. Never infer a company website from its name.",
     ...buildRegionalMerchantGuidance(preferredTimezone),
@@ -2645,14 +1188,22 @@ export function buildCategoryPreferenceGuidance(params: {
   ];
 }
 
+// Chooses the compact prompt for a short note by size alone. Size is measured
+// in encoded bytes, not words: counting whitespace-separated words treats a
+// long sentence in a script written without spaces as a single word.
+const QUICK_TEXT_MAX_BYTES = 320;
+const QUICK_TEXT_MAX_LINES = 4;
+
 function isQuickTextFastPathCandidate(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed.length > 320) return false;
-  const lineCount = trimmed.split(/\n+/).filter(Boolean).length;
-  if (lineCount > 4) return false;
-  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-  return wordCount <= 50;
+  if (new TextEncoder().encode(trimmed).length > QUICK_TEXT_MAX_BYTES) {
+    return false;
+  }
+  const lineCount = trimmed
+    .split("\n")
+    .filter((line) => line.trim().length > 0).length;
+  return lineCount <= QUICK_TEXT_MAX_LINES;
 }
 
 function buildQuickTextSystemInstruction(
@@ -2690,7 +1241,7 @@ function buildQuickTextSystemInstruction(
     "- For compound text joined with words like 'and', still extract each transaction separately.",
     "- Category must be selected semantically from the provided category lists.",
     "- Use 'other' only when the text is truly ambiguous.",
-    "- Use caller currency/date when absent.",
+    "- Use caller date when absent. Use Caller Currency only when the source gives no currency or only a symbol Caller Currency also uses; set currencySource on every item, and quote what names another currency in currencyEvidence.",
     "- Set transactionTime as 24-hour HH:mm:ss only for an explicit transaction time. Ignore email sent, received, quoted-header, and forwarding times.",
     "- Description should be short and natural.",
     "- For expense items, analyze the merchant/store/payee and return it in merchant when identifiable.",
@@ -2810,7 +1361,9 @@ function buildAliasIndex(
     }
   }
 
-  // Caller pronoun aliases.
+  // Values the model may return for the caller instead of a member key.
+  // They are matched against the model's structured answer only, never
+  // against the user's text.
   const callerAliases = ["me", "myself", "i", "my", "mine"];
   for (const alias of callerAliases) {
     addAlias(aliasToIds, alias, callerUserId);
@@ -2837,11 +1390,18 @@ function buildHouseholdContextPrompt(
       aliases.length > 0 ? ` (aliases: ${aliases.join(", ")})` : "";
     return `- ${label}${aliasHint}: member key ${m.memberKey}`;
   });
+  const caller = ctx.members.find((m) => m.userId === ctx.callerUserId);
   return [
-    "Caller Aliases: me, myself, i, my, mine",
+    // Who is writing is stated by member key, not by a list of English
+    // pronouns: a first-person reference in any language is this member.
+    caller
+      ? `The person writing is member key ${caller.memberKey}. However they refer to themselves, in any language, they mean this member.`
+      : "",
     "Caller Household Members (name/alias -> member key):",
     ...lines,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function resolveMemberAlias(
@@ -2878,103 +1438,6 @@ function resolveMemberUserId(
   const aliasResolved = resolveMemberAlias(raw, ctx);
   if (aliasResolved && ctx.memberIds.has(aliasResolved)) return aliasResolved;
   return null;
-}
-
-function resolveMemberFromFragment(
-  fragment: string,
-  ctx: ReturnType<typeof resolveHouseholdContext> | null,
-): string | undefined {
-  if (!ctx) return undefined;
-  const normalized = normalizeMemberLabel(fragment);
-  if (!normalized) return undefined;
-  const direct = resolveMemberAlias(normalized, ctx);
-  if (direct) return direct;
-
-  const parts = normalized.split(/\s+|,|&/g).filter(Boolean);
-  for (const part of parts) {
-    const match = resolveMemberAlias(part, ctx);
-    if (match) return match;
-  }
-  return undefined;
-}
-
-function resolvePronounUserId(
-  raw: string,
-  ctx: ReturnType<typeof resolveHouseholdContext> | null,
-  payerUserId?: string,
-  lastMentionedUserId?: string,
-): string | undefined {
-  if (!ctx) return undefined;
-  const normalized = normalizeMemberLabel(raw);
-  if (!normalized) return undefined;
-  if (["me", "myself", "i", "my", "mine"].includes(normalized)) {
-    return ctx.callerUserId;
-  }
-  if (
-    [
-      "him",
-      "her",
-      "them",
-      "they",
-      "he",
-      "she",
-      "their",
-      "his",
-      "hers",
-    ].includes(normalized)
-  ) {
-    return payerUserId || lastMentionedUserId || ctx.callerUserId;
-  }
-  return undefined;
-}
-
-export function inferPayerFromText(
-  text: string,
-  ctx: ReturnType<typeof resolveHouseholdContext> | null,
-): string | undefined {
-  if (!ctx) return undefined;
-  const patterns = [
-    /paid\s+by\s+([^.,;]+)/i,
-    /payer\s*[:=]\s*([^.,;]+)/i,
-    /([^.,;]+)\s+paid\b/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (!match || !match[1]) continue;
-    const candidate = resolveMemberFromFragment(match[1], ctx);
-    if (candidate) return candidate;
-  }
-  return undefined;
-}
-
-export function inferSplitAmountsFromText(
-  text: string,
-  ctx: ReturnType<typeof resolveHouseholdContext> | null,
-  payerUserId?: string,
-): CustomSplits | undefined {
-  if (!ctx) return undefined;
-
-  const lastMentionedUserId = inferPayerFromText(text, ctx) || payerUserId;
-  const amountPattern =
-    /(?:\bsplit\s+)?([\d.,]+)\s+(?:for|to|with)\s+(.+?)(?=\s+(?:\bsplit\s+)?[\d.,]+\s+(?:for|to|with)\b|[.,;]|$)/gi;
-
-  for (const match of text.matchAll(amountPattern)) {
-    if (!match[1] || !match[2]) continue;
-    const amount = normalizeAmountString(match[1]);
-    if (!amount || amount <= 0) continue;
-    const resolvedUserId =
-      resolveMemberFromFragment(match[2], ctx) ||
-      resolvePronounUserId(match[2], ctx, payerUserId, lastMentionedUserId);
-    if (!resolvedUserId) continue;
-
-    return {
-      splitType: "amount",
-      memberSplits: [{ userId: resolvedUserId, amount }],
-    };
-  }
-
-  return undefined;
 }
 
 export function normalizeCustomSplits(
@@ -3208,100 +1671,6 @@ function extractJsonObject(text: string): Record<string, unknown> | null {
   return null;
 }
 
-async function preprocessExtractedTextWithGemini(
-  genAI: GenerativeAIClient,
-  rawText: string,
-  sourceLabel: string,
-  onProgress?: ProgressCallback,
-): Promise<string | null> {
-  const trimmed = rawText.trim();
-  if (!trimmed) return null;
-
-  if (onProgress) {
-    onProgress({
-      type: "extracting_text",
-      message: "Normalizing extracted text",
-    });
-  }
-
-  const modelNames = [...GEMINI_FALLBACK_MODEL_NAMES];
-
-  const schemaLine =
-    '{"formatVersion":1,"source":"' +
-    sourceLabel +
-    '","normalizedText":"string","lines":["string"],"tables":[["string"]]}';
-
-  try {
-    const request = {
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: [
-                "You are a document normalization engine. Convert the raw extracted content into a JSON object without losing any information.",
-                "Return ONLY valid JSON, no markdown fences, no commentary.",
-                "",
-                "Required JSON schema (all keys required):",
-                schemaLine,
-                "",
-                "Rules:",
-                "- Preserve all content from the input. If unsure, include it in normalizedText and lines.",
-                "- normalizedText should be a cleaned version with line breaks kept.",
-                "- lines should include every meaningful line in order.",
-                "- tables should capture row-like data if present; otherwise return an empty array.",
-                "",
-                "Raw content:",
-                trimmed,
-              ].join("\n"),
-            },
-          ],
-        },
-      ],
-      generationConfig: { maxOutputTokens: 8192 },
-    } as any;
-
-    let response: any = null;
-    let lastError: unknown = null;
-    for (const modelName of modelNames) {
-      try {
-        const model = genAI.getGenerativeModel({ model: modelName });
-        response = await generateGeminiWithRetry({
-          model,
-          modelName,
-          request,
-          timeoutMs: 30000,
-        });
-        break;
-      } catch (error) {
-        lastError = error;
-        if (!isRetriableGeminiError(error)) {
-          throw error;
-        }
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(
-          `[analyze-expense] Preprocess model ${modelName} failed: ${message}`,
-        );
-      }
-    }
-    if (!response) {
-      throw lastError ?? new Error("Preprocess normalization failed");
-    }
-
-    const responseText = response?.response?.text?.() || "";
-    const parsed = extractJsonObject(responseText);
-    if (!parsed) return null;
-
-    return JSON.stringify(parsed);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(
-      `[analyze-expense] Preprocess normalization failed: ${message}`,
-    );
-    return null;
-  }
-}
-
 async function extractTransactionsJsonWithGemini(
   genAI: GenerativeAIClient,
   rawText: string,
@@ -3325,7 +1694,7 @@ async function extractTransactionsJsonWithGemini(
               "No markdown, no commentary, no extra keys.",
               "",
               "Required JSON schema:",
-              '{"transactions":[{"date":"YYYY-MM-DD","description":"string","merchant":"string","merchantCountry":"GB","amount":0,"currency":"USD","type":"expense|income"}]}',
+              '{"transactions":[{"date":"YYYY-MM-DD","description":"string","merchant":"string","merchantCountry":"GB","amount":0,"currency":"USD","currencySource":"stated|inferred|default|unresolved","type":"expense|income"}]}',
               "",
               "Rules:",
               "- Interpret expense/income direction semantically across ALL languages, scripts and regional formats, using authoritative debit/credit fields when supplied. Never use an English keyword list or default unknown prose to expense. Return only canonical type identifiers expense and income; do not fabricate an unresolved direction.",
@@ -3333,7 +1702,7 @@ async function extractTransactionsJsonWithGemini(
               "- Exclude source-supported summary/balance rows, not merchant substrings, equal amounts or arithmetic coincidences. Preserve distinct identical-value transactions.",
               "- Interpret numeric/date formats from the complete source in its own language and locale. Never assume DD/MM versus MM/DD or treat ambiguous grouping as decimal punctuation. Do not fabricate a financial value when the source does not establish it.",
               "- Use caller date if no date is present in a row.",
-              "- Use caller currency if missing.",
+              "- Use caller currency only when the source gives no currency for the row. Set currencySource to stated, inferred, default or unresolved; when the source names a currency you cannot map to one ISO 4217 code, use unresolved instead of the caller currency.",
               "- For expense rows, analyze the merchant/store/payee and return it in merchant when identifiable.",
               "- For income rows, analyze the source/payer/origin and return it in merchant when identifiable.",
               "- Only include merchant when the merchant/source is available with reasonable confidence; omit it otherwise.",
@@ -3398,33 +1767,6 @@ async function extractTransactionsJsonWithGemini(
   }
 }
 
-function mergeTransactionJsonSnippets(snippets: string[]): string | null {
-  const all: Array<{
-    date?: string;
-    description?: string;
-    merchant?: string;
-    amount?: number;
-    currency?: string;
-    type?: string;
-  }> = [];
-
-  for (const snippet of snippets) {
-    if (!snippet) continue;
-    const parsed = extractJsonObject(snippet) as any;
-    const items = Array.isArray(parsed?.transactions)
-      ? parsed.transactions
-      : [];
-    for (const item of items) {
-      all.push(item || {});
-    }
-  }
-
-  if (all.length === 0) return null;
-
-  // Matching values and descriptions do not establish source-row identity.
-  return JSON.stringify({ transactions: all });
-}
-
 export function parseTransactionsJsonToItems(
   jsonText: string,
   callerCurrency: string,
@@ -3457,17 +1799,21 @@ export function parseTransactionsJsonToItems(
     const amount = Math.abs(Number(item?.amount));
     if (!Number.isFinite(amount) || amount <= 0) return [];
 
-    const currencyResolution = resolveCurrencyFromOCR({
-      detectedCurrencyCode:
-        typeof item?.currency === "string" ? item.currency : null,
-      detectedCurrencySymbol:
-        typeof item?.currencySymbol === "string" ? item.currencySymbol : null,
-      rawOcrText: rawOcrText || `${description} ${merchant}`,
-      userPreferredCurrency: callerCurrency,
-      merchantCountry:
-        typeof item?.merchantCountry === "string" ? item.merchantCountry : null,
+    // The model read the source; its structured answer is only validated.
+    // A currency the source named but that cannot be resolved stops the
+    // import instead of becoming the caller's currency.
+    const currencyReading = readExtractedCurrency({
+      currency: item?.currency,
+      source: item?.currencySource,
+      symbol: item?.currencySymbol,
+      evidence: item?.currencyEvidence,
+      callerCurrency,
+      sourceText: rawOcrText,
     });
-    const currency = currencyResolution.finalCurrencyCode;
+    if (!currencyReading.resolved) {
+      throw new UnresolvedCurrencyError(currencyReading.reported);
+    }
+    const currency = currencyReading.currency;
     let normalizedDateAndDescription;
     try {
       normalizedDateAndDescription = normalizeTransactionDateAndDescription(
@@ -3826,6 +2172,7 @@ async function analyzeFromQuickText(
       if (aiItems.length > 0) return aiItems;
       lastError = `${attempt.name} returned empty items`;
     } catch (error) {
+      if (error instanceof UnresolvedCurrencyError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       lastError = `${attempt.name} failed: ${message}`;
       console.warn(`[analyze-expense] QuickText model failure: ${lastError}`);
@@ -4007,9 +2354,6 @@ function processRawItems(
   logPrefix: string,
   sourceText?: string,
 ): ExpenseItem[] {
-  const shouldUseSourceText = rawItems.length === 1;
-  const sourceTextHasSingleStrongCurrency =
-    !!resolveSingleStrongCurrencyEvidenceFromOCRText(sourceText);
   return rawItems
     .map((it) => {
       const rawCategory = it.category || "other";
@@ -4035,29 +2379,22 @@ function processRawItems(
       const amount = Math.abs(Number(it.amount));
       if (!Number.isFinite(amount) || amount <= 0)
         throw new Error("INVALID_TRANSACTION_AMOUNT");
-      const currencyEvidenceText = [
-        typeof it?.currencyEvidence === "string" ? it.currencyEvidence : "",
-        typeof it?.rawOcrText === "string" ? it.rawOcrText : "",
-        typeof it?.rawText === "string" ? it.rawText : "",
-        normalizedDateAndDescription.description,
-        merchant,
-        shouldUseSourceText || sourceTextHasSingleStrongCurrency
-          ? sourceText || ""
-          : "",
-      ]
-        .filter((entry) => entry && entry.trim().length > 0)
-        .join("\n");
-      const currencyResolution = resolveCurrencyFromOCR({
-        detectedCurrencyCode:
-          typeof it?.currency === "string" ? it.currency : null,
-        detectedCurrencySymbol:
-          typeof it?.currencySymbol === "string" ? it.currencySymbol : null,
-        rawOcrText: currencyEvidenceText,
-        userPreferredCurrency: callerCurrency,
-        merchantCountry:
-          typeof it?.merchantCountry === "string" ? it.merchantCountry : null,
+      // The model read the source in its own language and notation; code
+      // validates its structured answer and never re-reads the user's words.
+      const currencyReading = readExtractedCurrency({
+        currency: it?.currency,
+        source: it?.currencySource,
+        symbol: it?.currencySymbol,
+        evidence: it?.currencyEvidence,
+        callerCurrency,
+        sourceText,
       });
-      const itemCurrency = currencyResolution.finalCurrencyCode;
+      // A currency the source named but that cannot be resolved is never
+      // replaced by the caller's currency: the analysis stops and says so.
+      if (!currencyReading.resolved) {
+        throw new UnresolvedCurrencyError(currencyReading.reported);
+      }
+      const itemCurrency = currencyReading.currency;
       const itemCurrencySymbol = getCurrencySymbol(itemCurrency);
 
       const isHouseholdTransaction =
@@ -4115,12 +2452,13 @@ function processRawItems(
           sourceText || normalizedDateAndDescription.description,
         ),
         merchantCountry: normalizeMerchantCountry(it?.merchantCountry),
-        transactionTime:
-          (shouldUseSourceText && sourceText
-            ? extractExplicitTransactionTime(sourceText)
-            : undefined) ?? normalizeTransactionTime(it.transactionTime),
+        // The model decides which clock time, if any, is the transaction's.
+        transactionTime: normalizeTransactionTime(it.transactionTime),
         payerUserId,
         customSplits,
+        // The model claimed another currency that shares the caller's symbol
+        // without evidence for it: the caller's currency applies, flagged.
+        ...(currencyReading.contested ? { needsReview: true } : {}),
       } as ExpenseItem;
     })
     .filter((it) => {
@@ -4179,10 +2517,17 @@ function convertPdfPipelineItems(
             typeof item.description === "string" ? item.description : undefined,
             callerDate,
           );
-        const currency =
-          typeof item.currency === "string" && item.currency.trim().length > 0
-            ? item.currency.trim().toUpperCase()
-            : fallbackCurrency;
+        // A row without a currency takes the document's; a row whose currency
+        // is not one Moneko records is never given the caller's instead.
+        const currencyReading = readExtractedCurrency({
+          currency: item.currency,
+          callerCurrency: fallbackCurrency,
+          sourceText: "",
+        });
+        if (!currencyReading.resolved) {
+          throw new UnresolvedCurrencyError(currencyReading.reported);
+        }
+        const currency = currencyReading.currency;
         const rawBreakdown = Array.isArray(item.breakdown)
           ? item.breakdown
               .map((value: unknown) => String(value).trim())
@@ -4279,77 +2624,83 @@ async function categorizePdfExtractedItems(params: {
   let aiCategorized = 0;
   let fallbackCategorized = 0;
 
-  for (
-    let offset = 0;
-    offset < clusters.length;
-    offset += PDF_CATEGORY_BATCH_SIZE
-  ) {
-    const batch = clusters.slice(offset, offset + PDF_CATEGORY_BATCH_SIZE);
-    const candidates = batch.map((cluster) => ({
-      ...cluster.representative,
-      description: buildPdfCategoryClusterDescription(cluster),
-    }));
+  // Cluster batches are independent and each writes only its own cluster
+  // indexes, so a few run at once.
+  const batchOffsets = Array.from(
+    { length: Math.ceil(clusters.length / PDF_CATEGORY_BATCH_SIZE) },
+    (_, index) => index * PDF_CATEGORY_BATCH_SIZE,
+  );
+  await mapWithConcurrency(
+    batchOffsets,
+    IMPORT_AI_CONCURRENCY,
+    async (offset) => {
+      const batch = clusters.slice(offset, offset + PDF_CATEGORY_BATCH_SIZE);
+      const candidates = batch.map((cluster) => ({
+        ...cluster.representative,
+        description: buildPdfCategoryClusterDescription(cluster),
+      }));
 
-    try {
-      const categories =
-        Date.now() >= reviewDeadlineAt || params.execution?.signal?.aborted
-          ? batch.map(() => null)
-          : await resolveCandidateCategories(
-              params.genAI,
-              candidates,
-              params.expenseCategories,
-              params.incomeCategories,
-              params.language,
-              params.categoryPreferences ?? [],
-              params.categoryRemaps ?? [],
-              params.onProgress,
-              undefined,
-              { ...params.execution, deadlineAt: reviewDeadlineAt },
-            );
+      try {
+        const categories =
+          Date.now() >= reviewDeadlineAt || params.execution?.signal?.aborted
+            ? batch.map(() => null)
+            : await resolveCandidateCategories(
+                params.genAI,
+                candidates,
+                params.expenseCategories,
+                params.incomeCategories,
+                params.language,
+                params.categoryPreferences ?? [],
+                params.categoryRemaps ?? [],
+                params.onProgress,
+                undefined,
+                { ...params.execution, deadlineAt: reviewDeadlineAt },
+              );
 
-      categories.forEach((category, batchIndex) => {
-        const cluster = batch[batchIndex];
-        const allowed =
-          cluster.representative.type === "income"
-            ? incomeAllowed
-            : expenseAllowed;
-        if (category === null) {
+        categories.forEach((category, batchIndex) => {
+          const cluster = batch[batchIndex];
+          const allowed =
+            cluster.representative.type === "income"
+              ? incomeAllowed
+              : expenseAllowed;
+          if (category === null) {
+            clusterCategories.set(offset + batchIndex, {
+              category: fallbackPdfClusterCategory({ cluster, allowed }),
+              confidence: 0.35,
+              source: "pdf_extraction_fallback",
+            });
+            fallbackCategorized += 1;
+            return;
+          }
+          const coerced = coerceCategoryToAllowed(category, allowed);
+          clusterCategories.set(offset + batchIndex, {
+            category: coerced,
+            confidence:
+              coerced === "other" || coerced === "uncategorized" ? 0.52 : 0.82,
+            source: "pdf_cluster_ai",
+          });
+          aiCategorized += 1;
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[analyze-expense] PDF category batch failed; falling back to extraction categories: ${message}`,
+        );
+        batch.forEach((cluster, batchIndex) => {
+          const allowed =
+            cluster.representative.type === "income"
+              ? incomeAllowed
+              : expenseAllowed;
           clusterCategories.set(offset + batchIndex, {
             category: fallbackPdfClusterCategory({ cluster, allowed }),
             confidence: 0.35,
             source: "pdf_extraction_fallback",
           });
           fallbackCategorized += 1;
-          return;
-        }
-        const coerced = coerceCategoryToAllowed(category, allowed);
-        clusterCategories.set(offset + batchIndex, {
-          category: coerced,
-          confidence:
-            coerced === "other" || coerced === "uncategorized" ? 0.52 : 0.82,
-          source: "pdf_cluster_ai",
         });
-        aiCategorized += 1;
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(
-        `[analyze-expense] PDF category batch failed; falling back to extraction categories: ${message}`,
-      );
-      batch.forEach((cluster, batchIndex) => {
-        const allowed =
-          cluster.representative.type === "income"
-            ? incomeAllowed
-            : expenseAllowed;
-        clusterCategories.set(offset + batchIndex, {
-          category: fallbackPdfClusterCategory({ cluster, allowed }),
-          confidence: 0.35,
-          source: "pdf_extraction_fallback",
-        });
-        fallbackCategorized += 1;
-      });
-    }
-  }
+      }
+    },
+  );
 
   const clusterByMemberIndex = new Map<number, number>();
   clusters.forEach((cluster, clusterIndex) => {
@@ -4424,7 +2775,12 @@ async function analyzeFromPdf(
   onProgress?: ProgressCallback,
   execution: AnalysisExecutionOptions = {},
   unattended = false,
-): Promise<{ items: ExpenseItem[]; rawText?: string; error?: string; requiresReview?: boolean }> {
+): Promise<{
+  items: ExpenseItem[];
+  rawText?: string;
+  error?: string;
+  requiresReview?: boolean;
+}> {
   console.log("[analyze-expense] PDF: Starting universal PDF pipeline");
   const pdfExpenseCategories =
     _expenseCategories.length > 0 ? _expenseCategories : getExpenseCategories();
@@ -4483,14 +2839,21 @@ async function analyzeFromPdf(
     requiresReview: pipelineResult.analysis.requires_review === true,
     error: pipelineResult.analysis.error ?? null,
   });
-  if (unattended && (pipelineResult.analysis.requires_review ||
-    pipelineResult.analysis.metadata.completeness_suspect || pipelineResult.error || pipelineResult.analysis.error)) {
-    const error = pipelineResult.error || pipelineResult.analysis.error || "Review the statement before importing.";
+  if (
+    unattended &&
+    (pipelineResult.analysis.requires_review ||
+      pipelineResult.analysis.metadata.completeness_suspect ||
+      pipelineResult.error ||
+      pipelineResult.analysis.error)
+  ) {
+    const error =
+      pipelineResult.error ||
+      pipelineResult.analysis.error ||
+      "Review the statement before importing.";
     return { items: [], error, requiresReview: !isPdfPageLimitNew(error) };
   }
   const inferredFallbackCurrency = inferAttachmentFallbackCurrency({
     callerCurrency,
-    rawText: pipelineResult.rawText,
     parsedItems: pipelineResult.items,
   });
   const pipelineItemCurrencies = Array.from(
@@ -4504,14 +2867,10 @@ async function analyzeFromPdf(
         .filter((code): code is string => !!code),
     ),
   );
-  const rawTextCurrencies = Array.from(
-    new Set(extractCurrencyCodesFromText(pipelineResult.rawText || "")),
-  );
   console.log("[analyze-expense] PDF currency evidence", {
     callerCurrency,
     inferredFallbackCurrency,
     pipelineItemCurrencies,
-    rawTextCurrencies,
     rawTextLength:
       typeof pipelineResult.rawText === "string"
         ? pipelineResult.rawText.length
@@ -4577,260 +2936,6 @@ async function analyzeFromPdf(
     rawText: pipelineResult.rawText,
     error: pipelineResult.error,
   };
-}
-
-/**
- * Vision-based PDF Analysis with multi-pass extraction for large documents.
- * Used as fallback for scanned/image-based PDFs where text extraction fails.
- */
-async function analyzeFromPdfVision(
-  genAI: GenerativeAIClient,
-  callerCurrency: string,
-  callerDate: string,
-  language: string,
-  base64Pdf: string,
-  contentType: string,
-  tools: any,
-  expenseCategories: string[],
-  incomeCategories: string[],
-  householdContext: ReturnType<typeof resolveHouseholdContext> | null,
-  typeHint?: AnalyzeRequestBody["typeHint"],
-  preferredTimezone?: string,
-  onProgress?: ProgressCallback,
-  skipPdfChunking: boolean = false,
-): Promise<ExpenseItem[]> {
-  if (!skipPdfChunking) {
-    const splitResult = await splitPdfChunksNew(base64Pdf, 5);
-    if (splitResult && splitResult.chunks.length > 1) {
-      console.log(
-        `[analyze-expense] PDF: Splitting ${splitResult.pageCount} pages into ${splitResult.chunks.length} chunk(s) for model page limits`,
-      );
-      const combinedItems: ExpenseItem[] = [];
-      for (let index = 0; index < splitResult.chunks.length; index++) {
-        const chunk = splitResult.chunks[index];
-        if (onProgress) {
-          onProgress({
-            type: "processing_vision",
-            current: index + 1,
-            total: splitResult.chunks.length,
-            message: `Analyzing PDF part ${
-              index + 1
-            }/${splitResult.chunks.length}`,
-          });
-        }
-
-        const chunkItems = await analyzeFromPdfVision(
-          genAI,
-          callerCurrency,
-          callerDate,
-          language,
-          chunk,
-          contentType,
-          tools,
-          expenseCategories,
-          incomeCategories,
-          householdContext,
-          typeHint,
-          preferredTimezone,
-          onProgress,
-          true,
-        );
-        if (chunkItems.length > 0) {
-          combinedItems.push(...chunkItems);
-        }
-      }
-
-      const deduped = deduplicateAndCleanItems(combinedItems);
-      if (deduped.length > 0) {
-        return deduped;
-      }
-    }
-  }
-
-  const allItems: ExpenseItem[] = [];
-  const MAX_CONTINUATION_PASSES = 5; // Limit continuation attempts
-  const ITEMS_PER_PASS_THRESHOLD = 3; // Minimum items to consider continuing
-
-  const systemInstruction = buildTransactionSystemInstruction(
-    language,
-    expenseCategories,
-    incomeCategories,
-    householdContext,
-    typeHint,
-    [],
-    [],
-    preferredTimezone,
-  );
-
-  // Model progression for PDF analysis with higher token limits and extended timeouts
-  // Increased timeouts to 3 minutes for large PDFs with many transactions
-  const modelConfigs = GEMINI_FALLBACK_MODEL_NAMES.map((name) => ({
-    name,
-    timeout: 180000,
-    maxTokens: 65536,
-  }));
-
-  const householdPrompt = householdContext
-    ? `\n${buildHouseholdContextPrompt(householdContext)}\n`
-    : "\n";
-
-  // Initial extraction prompt emphasizing completeness
-  const basePrompt =
-    buildCallerAnalysisContext({
-      callerCurrency,
-      callerDate,
-      preferredTimezone,
-    }) +
-    householdPrompt +
-    `CRITICAL INSTRUCTIONS FOR BULK EXTRACTION:
-- This PDF may contain a bank statement with MANY transactions (potentially 100+ across multiple pages).
-- If it's a bank feed/statement, you MUST extract EVERY SINGLE transaction row from ALL pages.
-- If it's a receipt with line items and a total, return ONE transaction for the grand total only.
-- Do NOT summarize or sample - extract ALL transactions.
-- If there are more transactions than you can return in one response, focus on extracting as many as possible.
-Return transactions only by calling add_transactions.`;
-
-  let lastError = "";
-
-  for (const config of modelConfigs) {
-    console.log(
-      `[analyze-expense] PDF: Attempting with model ${config.name}, maxTokens=${config.maxTokens}`,
-    );
-
-    const model = genAI.getGenerativeModel({
-      model: config.name,
-      tools,
-      systemInstruction,
-    });
-
-    let passNumber = 0;
-    let continuationOffset = 0;
-    let shouldContinue = true;
-
-    while (shouldContinue && passNumber < MAX_CONTINUATION_PASSES) {
-      passNumber++;
-
-      // Build the request - first pass vs continuation pass
-      const promptText =
-        passNumber === 1
-          ? basePrompt
-          : `${basePrompt}\n\nCONTINUATION: You already extracted ${continuationOffset} transactions. Now extract the REMAINING transactions starting from transaction #${
-              continuationOffset + 1
-            }. Only return transactions you haven't returned before.`;
-
-      const request = {
-        toolConfig: {
-          functionCallingConfig: ADD_TRANSACTIONS_FUNCTION_CALLING_CONFIG,
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: promptText },
-              {
-                inlineData: {
-                  mimeType: contentType || "application/pdf",
-                  data: base64Pdf,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: { maxOutputTokens: config.maxTokens },
-      } as any;
-
-      try {
-        console.log(
-          `[analyze-expense] PDF: Pass ${passNumber}, offset=${continuationOffset}`,
-        );
-
-        const response = await generateGeminiWithRetry({
-          model,
-          modelName: config.name,
-          request,
-          timeoutMs: config.timeout,
-        });
-
-        const toolCalls = getGeminiFunctionCalls(response).filter(
-          (call: any) => call && call.name === "add_transactions",
-        );
-
-        if (toolCalls.length > 0) {
-          const rawItems: any[] = toolCalls.flatMap((call: any) =>
-            Array.isArray(call.args?.items) ? call.args.items : [],
-          );
-
-          const passItems = processRawItems(
-            rawItems,
-            callerCurrency,
-            callerDate,
-            householdContext,
-            `PDF-pass${passNumber}`,
-          );
-
-          console.log(
-            `[analyze-expense] PDF: Pass ${passNumber} extracted ${passItems.length} items`,
-          );
-
-          if (passItems.length > 0) {
-            allItems.push(...passItems);
-            continuationOffset += passItems.length;
-
-            // Check if we should continue (got enough items to suggest there might be more)
-            // For first pass, continue if we got a substantial number that might indicate truncation
-            if (passNumber === 1 && passItems.length >= 20) {
-              // Likely a large document, try one continuation
-              shouldContinue = true;
-            } else if (
-              passNumber > 1 &&
-              passItems.length >= ITEMS_PER_PASS_THRESHOLD
-            ) {
-              // Continuation pass returned items, try another
-              shouldContinue = true;
-            } else {
-              // Diminishing returns, stop
-              shouldContinue = false;
-            }
-          } else {
-            // No items in this pass, stop
-            shouldContinue = false;
-          }
-        } else {
-          // No tool calls, stop continuation
-          shouldContinue = false;
-        }
-      } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
-        console.error(
-          `[analyze-expense] PDF: Pass ${passNumber} error:`,
-          lastError,
-        );
-        shouldContinue = false;
-      }
-    }
-
-    // If we got items from this model, return them
-    if (allItems.length > 0) {
-      console.log(
-        `[analyze-expense] PDF: Total extracted ${allItems.length} items using ${config.name}`,
-      );
-      break;
-    }
-  }
-
-  // Final deduplication and cleanup
-  const cleanedItems = deduplicateAndCleanItems(allItems);
-  console.log(
-    `[analyze-expense] PDF: Final count after dedup: ${cleanedItems.length} items`,
-  );
-
-  if (cleanedItems.length === 0 && isPdfPageLimitNew(lastError)) {
-    throw new Error(
-      "PDF exceeds model page limit (about 5 pages). Please split the PDF into smaller files (1-5 pages each) and import again.",
-    );
-  }
-
-  return cleanedItems;
 }
 
 /**
@@ -4956,6 +3061,7 @@ async function analyzeFromAudio(
 
       lastError = `${attempt.name} returned empty items`;
     } catch (error) {
+      if (error instanceof UnresolvedCurrencyError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       lastError = `${attempt.name} failed: ${message}`;
       console.warn(`[analyze-expense] Audio model failure: ${lastError}`);
@@ -4978,10 +3084,6 @@ function sanitizeUuid(value?: string | null): string | null {
 function normalizeLanguage(input?: string | null): string {
   const raw = (input || "").trim();
   return /^[a-z]{2}(-[A-Z]{2})?$/.test(raw) ? raw : "en";
-}
-
-function isTotalLike(s?: string) {
-  return !!s && /(sub\s*total|subtotal|grand\s*total|total)/i.test(s);
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -5064,18 +3166,6 @@ function formatGeminiError(error: unknown): string {
     return suffix ? `${error.message} (${suffix})` : error.message;
   }
   return String(error);
-}
-
-/** @deprecated Use isPdfPageLimitErrorMessage from ./import/pdf.ts. All callers migrated to isPdfPageLimitNew. */
-function isPdfPageLimitErrorMessage(message: string): boolean {
-  const lowered = message.toLowerCase();
-  return (
-    (lowered.includes("pdf") && lowered.includes("5 page")) ||
-    (lowered.includes("pdf") && lowered.includes("page limit")) ||
-    lowered.includes("maximum number of pages") ||
-    lowered.includes("too many pages") ||
-    lowered.includes("document exceeds page limit")
-  );
 }
 
 async function generateGeminiWithRetry(params: {
@@ -5253,6 +3343,7 @@ async function attemptAnalysis(
       error: `Moneko AI could not extract valid transactions`,
     };
   } catch (error) {
+    if (error instanceof UnresolvedCurrencyError) throw error;
     if (error instanceof Error && error.message.includes("timed out")) {
       throw error; // Re-throw timeout errors
     }
@@ -5277,6 +3368,13 @@ export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
     session: CategoryResolverSession;
     householdId: string | null | undefined;
   };
+  /**
+   * For an entry point whose own reviewer decides every category afterwards
+   * (email body import): skips the model re-check of the extracted labels,
+   * whose result that reviewer would replace. Saved user choices, rules and
+   * allowed-category validation still apply. Never set from a request body.
+   */
+  skipCategoryRecheck?: boolean;
 };
 
 /**
@@ -5515,7 +3613,8 @@ export async function finalizeAnalyzedCategories(params: {
         description: item.description ?? null,
         transactionType: item.type,
         preferences: confirmedPreferences,
-        allowed: item.type === "income" ? supportedIncomeSet : supportedExpenseSet,
+        allowed:
+          item.type === "income" ? supportedIncomeSet : supportedExpenseSet,
       })
     ) {
       explicitlyRemappedItemIndexes.add(index);
@@ -5549,7 +3648,7 @@ export async function finalizeAnalyzedCategories(params: {
             : "other",
         },
   );
-  if (items.length > 0) {
+  if (items.length > 0 && !execution.skipCategoryRecheck) {
     items = await refineAmbiguousTextCategories({
       genAI,
       items,
@@ -5764,6 +3863,11 @@ export async function runAnalyzeExpense(
                         type: "string",
                         description: "ISO 4217 code.",
                       },
+                      currencySource: {
+                        type: "string",
+                        enum: [...CURRENCY_SOURCES],
+                        description: CURRENCY_SOURCE_DESCRIPTION,
+                      },
                       currencySymbol: {
                         type: "string",
                         description:
@@ -5854,7 +3958,13 @@ export async function runAnalyzeExpense(
                         required: ["splitType", "memberSplits"],
                       },
                     },
-                    required: ["type", "amount", "category", "date"],
+                    required: [
+                      "type",
+                      "amount",
+                      "category",
+                      "date",
+                      "currencySource",
+                    ],
                   },
                 },
               },
@@ -5886,6 +3996,11 @@ export async function runAnalyzeExpense(
                       amount: { type: "number" },
                       category: { type: "string" },
                       currency: { type: "string" },
+                      currencySource: {
+                        type: "string",
+                        enum: [...CURRENCY_SOURCES],
+                        description: CURRENCY_SOURCE_DESCRIPTION,
+                      },
                       currencySymbol: { type: "string" },
                       currencyEvidence: { type: "string" },
                       merchantCountry: { type: "string" },
@@ -5913,7 +4028,13 @@ export async function runAnalyzeExpense(
                       payerUserId: { type: "string" },
                       customSplits: { type: "object" },
                     },
-                    required: ["type", "amount", "category", "date"],
+                    required: [
+                      "type",
+                      "amount",
+                      "category",
+                      "date",
+                      "currencySource",
+                    ],
                   },
                 },
               },
@@ -6157,8 +4278,14 @@ export async function runAnalyzeExpense(
             Boolean(body.fileImportJobId),
           );
           if (pdfResult.requiresReview) {
-            return { success: false, code: "PDF_REVIEW_REQUIRED", status: 422, language,
-              error: "The extracted transactions need review. Choose Review before importing." };
+            return {
+              success: false,
+              code: "PDF_REVIEW_REQUIRED",
+              status: 422,
+              language,
+              error:
+                "The extracted transactions need review. Choose Review before importing.",
+            };
           }
           items = pdfResult.items;
           if (pdfResult.rawText) {
@@ -6168,6 +4295,9 @@ export async function runAnalyzeExpense(
             pdfProcessingError = pdfResult.error;
           }
         } catch (e) {
+          // A statement currency that cannot be recorded is reported as such;
+          // re-reading the text would only hide it behind another attempt.
+          if (e instanceof UnresolvedCurrencyError) throw e;
           pdfProcessingError = e instanceof Error ? e.message : String(e);
           console.error("[analyze-expense] PDF direct extraction failed", e);
         }
@@ -6200,35 +4330,18 @@ export async function runAnalyzeExpense(
           };
         }
 
-        const attachmentFallbackCurrency = inferAttachmentFallbackCurrency({
-          callerCurrency,
-          rawText: syntheticText,
-          parsedItems: items,
-        });
-        if (attachmentFallbackCurrency !== callerCurrency) {
-          console.log(
-            "[analyze-expense] Attachment text fallback currency override",
-            {
-              callerCurrency,
-              attachmentFallbackCurrency,
-              isPdf,
-              syntheticTextLength: syntheticText.length,
-            },
-          );
-        }
-
         if (!isSpreadsheet) {
           const transactionJson = await extractTransactionsJsonWithGemini(
             genAI,
             syntheticText,
-            attachmentFallbackCurrency,
+            callerCurrency,
             callerDate,
             preferredTimezone,
           );
           if (transactionJson) {
             const parsedItems = parseTransactionsJsonToItems(
               transactionJson,
-              attachmentFallbackCurrency,
+              callerCurrency,
               callerDate,
               syntheticText,
             );
@@ -6244,7 +4357,7 @@ export async function runAnalyzeExpense(
         if (items.length === 0) {
           items = await analyzeFromText(
             genAI,
-            attachmentFallbackCurrency,
+            callerCurrency,
             callerDate,
             language,
             syntheticText,
@@ -6492,6 +4605,7 @@ export async function runAnalyzeExpense(
         "- **Currency**: Caller Currency is the default. Treat ambiguous symbols such as $, £, ¥/￥, ₨, kr, or Fr as non-final signals and keep Caller Currency unless there is strong evidence for another currency.",
         "- **Strong currency evidence**: explicit ISO code or currency name (USD, Canadian dollar, Australian dollar), exact localized symbol visibly present in the source (US$, C$, CA$, A$, AU$, S$, SG$, HK$, NZ$, NT$, BZ$, R$), or wording like 'Amount in USD' / 'Total CAD'. If present, set currency and copy the exact evidence into currencyEvidence.",
         "- **Bare dollar safety**: Never infer NT$, BZ$, R$, C$, or another localized symbol from a bare '$'. A bare '$' alone must stay as Caller Currency.",
+        "- **Currency source**: set currencySource on every item. A currency the source names, in any language or script, is never replaced by Caller Currency: if you cannot map it to one ISO 4217 code, set currencySource to unresolved.",
         "- **Merchant location evidence**: set merchantCountry only when a country/location is visibly printed on the receipt (for example US, CA, AU, SG). Do not infer country from merchant name alone.",
         "- **Merchant website evidence**: set merchantUrl only when the exact website/domain is visibly printed in the supplied source. Never infer a website from a merchant name.",
         ...buildRegionalMerchantGuidance(body.preferredTimezone),
@@ -6719,6 +4833,24 @@ export async function runAnalyzeExpense(
       diagnostics: parseDiagnostics,
     };
   } catch (error) {
+    if (error instanceof UnresolvedCurrencyError) {
+      // The model's value is quoted only when it is a short label. Callers
+      // classify failures by their text, and a digit in it could be mistaken
+      // for a transient HTTP status.
+      const quotable =
+        error.reported.length > 0 &&
+        error.reported.length <= 16 &&
+        ![...error.reported].some((char) => char >= "0" && char <= "9");
+      return {
+        success: false,
+        error: quotable
+          ? `The currency "${error.reported}" could not be recorded. Nothing was saved; state the currency and try again.`
+          : "The currency of this transaction could not be determined. Nothing was saved; state the currency and try again.",
+        code: error.code,
+        status: 422,
+        language: "en",
+      };
+    }
     const message = error instanceof Error ? error.message : String(error);
     const transientFailure = isTransientModelErrorMessage(message);
     const outputTruncated = message.includes("MODEL_OUTPUT_TRUNCATED");
@@ -6741,385 +4873,5 @@ export async function runAnalyzeExpense(
     clearTimeout(deadlineTimer);
     parentSignal?.removeEventListener("abort", onAbort);
     controller.abort(new DOMException("Analysis settled", "AbortError"));
-  }
-}
-
-/**
- * Enhanced XLSX preview that captures more rows for bulk transaction imports.
- * Returns all rows up to a reasonable limit for transaction extraction.
- */
-/** @deprecated Use buildXlsxPreview from ./import/xlsx.ts. All callers migrated to buildXlsxPreviewNew. */
-export function buildXlsxPreview(buf: Uint8Array): string | null {
-  try {
-    const wb = XLSX.read(buf, { type: "array" });
-    const sheetNames = Array.isArray(wb.SheetNames) ? wb.SheetNames : [];
-    if (sheetNames.length === 0) return null;
-
-    // Increased from 20 rows to 500 rows to capture more transactions
-    // Each row is limited to 12 columns (up from 8) for better transaction data capture
-    const MAX_ROWS_PER_SHEET = 500;
-    const MAX_COLS = 12;
-    const MAX_TOTAL_ROWS = 1500;
-
-    let totalRows = 0;
-    const sheetBlocks: string[] = [];
-
-    for (const sheetName of sheetNames) {
-      if (totalRows >= MAX_TOTAL_ROWS) break;
-      const sheet = wb.Sheets[sheetName];
-      if (!sheet) continue;
-      const rows: any[] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-      if (!Array.isArray(rows) || rows.length === 0) continue;
-
-      const remaining = MAX_TOTAL_ROWS - totalRows;
-      const rowLimit = Math.min(MAX_ROWS_PER_SHEET, remaining);
-      const limited = rows
-        .slice(0, rowLimit)
-        .map((r) => (Array.isArray(r) ? r.slice(0, MAX_COLS) : r));
-      if (limited.length === 0) continue;
-
-      totalRows += limited.length;
-      const previewLines = limited.map((r: any) => JSON.stringify(r));
-      sheetBlocks.push(
-        `Sheet "${sheetName}" data (${limited.length} of ${rows.length} rows):\n${previewLines.join(
-          "\n",
-        )}`,
-      );
-
-      console.log(
-        `[analyze-expense] XLSX: Sheet "${sheetName}" processed ${limited.length} of ${rows.length} rows`,
-      );
-    }
-
-    if (sheetBlocks.length === 0) return null;
-
-    console.log(
-      `[analyze-expense] XLSX: Total processed ${totalRows} row(s) across ${sheetBlocks.length} sheet(s)`,
-    );
-
-    return sheetBlocks.join("\n\n");
-  } catch (e) {
-    console.error("XLSX parse error", e);
-    return null;
-  }
-}
-
-/** @deprecated Use extractCellText from ./import/xlsx.ts. Dead code after extractXlsxTransactions migration. */
-function extractCellText(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number") return String(value);
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (value instanceof Date) return value.toISOString();
-  return String(value).trim();
-}
-
-/** @deprecated Use parseSignedAmountFromCell from ./import/xlsx.ts. Dead code after extractXlsxTransactions migration. */
-function parseSignedAmountFromCell(
-  value: unknown,
-): { amount: number; isNegative: boolean } | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return { amount: Math.abs(value), isNegative: value < 0 };
-  }
-
-  const text = extractCellText(value);
-  if (!text) return null;
-  const hasNegative = /^\s*[\-−–—]/.test(text) || /\(.*\)/.test(text);
-  const normalized = normalizeAmountString(text);
-  if (normalized === null) return null;
-  return { amount: normalized, isNegative: hasNegative };
-}
-
-/** @deprecated Use detectHeaderMap from ./import/xlsx.ts. Dead code after extractXlsxTransactions migration. */
-function detectHeaderMap(row: string[]) {
-  const header = row.map((cell: string) => cell.toLowerCase());
-  const hasDate = header.some((cell) =>
-    /date|posted|transaction date|value date|booking date|дата|дата проводки|дата операции|дата транзакции|дата платежа/.test(
-      cell,
-    ),
-  );
-  const hasAmount = header.some((cell) =>
-    /amount|amt|value|sum|total|debit|credit|money out|money in|сумма|расход|поступлен|зачислен|дебет|кредит/.test(
-      cell,
-    ),
-  );
-  if (!hasDate || !hasAmount) return null;
-
-  const indexOf = (regex: RegExp) =>
-    header.findIndex((cell) => regex.test(cell));
-  return {
-    date: indexOf(
-      /date|posted|transaction date|value date|booking date|дата|дата проводки|дата операции|дата транзакции|дата платежа/,
-    ),
-    description: indexOf(
-      /description|details|merchant|memo|narration|reference|narrative|payee|particulars|remark|описание|назначение|детали|комментарий|контрагент|получатель|плательщик/,
-    ),
-    amount: indexOf(
-      /^(amount|amt|value|sum|total|net|сумма|сумма операции|сумма в валюте счета|сумма в валюте операции)$/i,
-    ),
-    moneyOut: indexOf(
-      /debit|money out|withdrawal|paid|paid out|outflow|dr|debit amount|расход|расходы|списание|дебет/,
-    ),
-    moneyIn: indexOf(
-      /credit|money in|deposit|received|inflow|cr|credit amount|приход|поступление|поступления|зачисление|кредит/,
-    ),
-    currency: indexOf(/currency|ccy|cur|валюта|валюта счета|валюта операции/),
-  };
-}
-
-/** @deprecated Use parseXlsxFromBytes from ./import/xlsx.ts. All callers migrated. */
-function extractXlsxTransactions(
-  buf: Uint8Array,
-  callerDate: string,
-  callerCurrency: string,
-): ExpenseItem[] {
-  try {
-    const wb = XLSX.read(buf, { type: "array" });
-    const sheetNames = Array.isArray(wb.SheetNames) ? wb.SheetNames : [];
-    if (sheetNames.length === 0) return [];
-
-    const items: ExpenseItem[] = [];
-    const MAX_ROWS_PER_SHEET = 2000;
-    const headerNoisePattern =
-      /(exported at|date range|balance summary|statement generated|opening balance|closing balance|total|account transactions|pending|reverted)/i;
-
-    for (const sheetName of sheetNames) {
-      const sheet = wb.Sheets[sheetName];
-      if (!sheet) continue;
-      const rows: any[] = XLSX.utils.sheet_to_json(sheet, {
-        header: 1,
-        raw: true,
-      });
-      if (!Array.isArray(rows) || rows.length === 0) continue;
-
-      if (DEBUG_LOGS) {
-        console.log(
-          `[analyze-expense] XLSX: Scanning sheet "${sheetName}" with ${rows.length} row(s)`,
-        );
-      }
-
-      let headerMap: {
-        date: number;
-        description: number;
-        amount: number;
-        moneyOut: number;
-        moneyIn: number;
-        currency: number;
-      } | null = null;
-      let startRow = 0;
-
-      for (let i = 0; i < Math.min(rows.length, 25); i++) {
-        const row = Array.isArray(rows[i]) ? rows[i] : [];
-        const rowText = row.map((cell: unknown) => extractCellText(cell));
-        const detected = detectHeaderMap(rowText);
-        if (detected) {
-          headerMap = detected;
-          startRow = i + 1;
-          if (DEBUG_LOGS) {
-            console.log(
-              `[analyze-expense] XLSX: Header detected in sheet "${sheetName}" at row ${
-                i + 1
-              } (date=${detected.date}, description=${detected.description}, amount=${detected.amount}, moneyOut=${detected.moneyOut}, moneyIn=${detected.moneyIn}, currency=${detected.currency})`,
-            );
-          }
-          break;
-        }
-      }
-
-      if (DEBUG_LOGS && !headerMap) {
-        console.log(
-          `[analyze-expense] XLSX: No header detected in sheet "${sheetName}"; using row heuristics`,
-        );
-      }
-
-      const limit = Math.min(rows.length, startRow + MAX_ROWS_PER_SHEET);
-      let sheetItems = 0;
-      let amountRows = 0;
-      for (let i = startRow; i < limit; i++) {
-        const row = Array.isArray(rows[i]) ? rows[i] : [];
-        if (row.length === 0) continue;
-        const cells = row.map((cell: unknown) => extractCellText(cell));
-        const joined = cells.filter(Boolean).join(" | ");
-        if (!joined) continue;
-        if (headerNoisePattern.test(joined)) continue;
-
-        const dateText =
-          headerMap && headerMap.date >= 0 ? cells[headerMap.date] : joined;
-        const rowDate = parseDateFromText(dateText, callerDate);
-        if (!headerMap && !rowDate) continue;
-        const descriptionText =
-          headerMap && headerMap.description >= 0
-            ? cells[headerMap.description]
-            : stripAmountsAndDates(joined) || joined;
-        const currencyText =
-          headerMap && headerMap.currency >= 0
-            ? cells[headerMap.currency]
-            : joined;
-
-        let amountValue: number | null = null;
-        let type: "expense" | "income" = "expense";
-
-        if (headerMap && headerMap.moneyOut >= 0) {
-          const moneyOutCell = cells[headerMap.moneyOut];
-          const parsed = parseSignedAmountFromCell(moneyOutCell);
-          if (parsed) {
-            amountValue = parsed.amount;
-            type = "expense";
-          }
-        }
-
-        if (amountValue === null && headerMap && headerMap.moneyIn >= 0) {
-          const moneyInCell = cells[headerMap.moneyIn];
-          const parsed = parseSignedAmountFromCell(moneyInCell);
-          if (parsed) {
-            amountValue = parsed.amount;
-            type = "income";
-          }
-        }
-
-        if (amountValue === null && headerMap && headerMap.amount >= 0) {
-          const amountCell = cells[headerMap.amount];
-          const parsed = parseSignedAmountFromCell(amountCell);
-          if (parsed) {
-            amountValue = parsed.amount;
-            type = inferTypeFromText(joined);
-          }
-        }
-
-        if (amountValue === null) {
-          const tokens = extractAmountTokens(joined);
-          if (tokens.length > 0) {
-            amountValue = tokens[0].value;
-            type = inferTypeFromText(joined);
-          } else {
-            for (const cell of cells) {
-              const parsed = parseSignedAmountFromCell(cell);
-              if (parsed) {
-                amountValue = parsed.amount;
-                type = inferTypeFromText(joined);
-                break;
-              }
-            }
-          }
-        }
-
-        if (!amountValue) continue;
-        if (
-          amountValue >= 1900 &&
-          amountValue <= 2100 &&
-          !/[€$£¥₹]/.test(joined)
-        ) {
-          continue;
-        }
-
-        amountRows += 1;
-
-        const dateValue = rowDate || callerDate;
-        const currency =
-          detectCurrencyFromText(currencyText, callerCurrency) ||
-          callerCurrency;
-
-        if (headerNoisePattern.test(descriptionText)) continue;
-
-        items.push({
-          type,
-          amount: amountValue,
-          category: "other",
-          currency,
-          currencySymbol: getCurrencySymbol(currency),
-          date: dateValue,
-          description: descriptionText || "",
-        });
-        sheetItems += 1;
-      }
-
-      if (DEBUG_LOGS) {
-        console.log(
-          `[analyze-expense] XLSX: Sheet "${sheetName}" parsed ${sheetItems} item(s) from ${
-            limit - startRow
-          } row(s) (amount-like rows=${amountRows})`,
-        );
-      }
-    }
-
-    return items;
-  } catch (e) {
-    console.error("XLSX deterministic parse error", e);
-    return [];
-  }
-}
-
-/**
- * Enhanced PDF summarization that extracts all transaction data in a structured format.
- * Used as fallback when direct PDF analysis fails.
- */
-export async function summarizePdfWithGemini(
-  base64Data: string,
-  mimeType: string,
-  _geminiKey: string,
-): Promise<string | null> {
-  try {
-    const ai = createVertexGenerativeAI(getVertexAiConfigFromEnv());
-
-    const startedAt = Date.now();
-    const totalTimeoutMs = 120000; // Increased from 60s to 120s for large PDFs
-    const modelNames = [...GEMINI_FALLBACK_MODEL_NAMES];
-
-    const request = {
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Extract ALL transaction data from this PDF. This is likely a bank statement with many transactions.
-
-CRITICAL INSTRUCTIONS:
-- Extract EVERY transaction row from ALL pages
-- For each transaction, capture: Date, Description/Merchant, Amount, and whether it's a debit (expense) or credit (income)
-- Format each transaction on its own line as: DATE | DESCRIPTION | AMOUNT | TYPE (debit/credit)
-- Do NOT summarize or sample - list every single transaction
-- If there are 100+ transactions, you must list all of them
-
-Output format example:
-2024-01-15 | Starbucks | 5.50 | debit
-2024-01-15 | Direct Deposit | 2500.00 | credit
-...`,
-            },
-          ],
-        },
-        {
-          role: "user",
-          parts: [{ inlineData: { mimeType, data: base64Data } }],
-        },
-      ],
-      generationConfig: { maxOutputTokens: 65536 }, // Increased for large transaction lists
-    } as any;
-
-    let lastError: unknown;
-    for (const modelName of modelNames) {
-      const elapsed = Date.now() - startedAt;
-      const remaining = totalTimeoutMs - elapsed;
-      if (remaining <= 0) break;
-
-      try {
-        const model = ai.getGenerativeModel({ model: modelName });
-        const resp = await generateGeminiWithRetry({
-          model,
-          modelName,
-          request,
-          timeoutMs: remaining,
-        });
-        return resp.response.text() || null;
-      } catch (e) {
-        lastError = e;
-        console.error(`PDF summary via Gemini failed (${modelName})`, e);
-      }
-    }
-
-    console.error("PDF summary via Gemini failed", lastError);
-    return null;
-  } catch (e) {
-    console.error("PDF summary via Gemini failed", e);
-    return null;
   }
 }

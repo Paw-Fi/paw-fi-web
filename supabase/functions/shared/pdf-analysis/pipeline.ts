@@ -327,6 +327,7 @@ export async function runPdfAnalysisPipeline(
       rawText,
       items: analysis.items,
       pageCount: content.pageCount,
+      language: analysis.language,
     });
 
     analysis.metadata = {

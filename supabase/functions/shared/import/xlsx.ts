@@ -18,12 +18,14 @@ import {
   detectCurrencyFromText,
   extractAmountTokens,
   inferTypeFromText,
+  isStatementColumnLabel,
   normalizeAmountString,
   parseDateFromText,
   type ParseDiagnostics,
   type ParsedTransaction,
   type ParseResult,
   parseStructuredCurrency,
+  type StatementColumnField,
   stripAmountsAndDates,
   type XlsxParseConfig,
 } from "./types.ts";
@@ -83,42 +85,20 @@ interface XlsxColumnMap {
  * Returns null if neither date nor amount columns can be identified.
  */
 export function detectHeaderMap(row: string[]): XlsxColumnMap | null {
-  const header = row.map((cell) => cell.toLowerCase().trim());
-
-  const hasDate = header.some((cell) =>
-    /date|posted|transaction date|value date|booking date|дата|дата проводки|дата операции|дата транзакции|дата платежа/
-      .test(cell)
-  );
-  const hasAmount = header.some((cell) =>
-    /amount|amt|value|debit|credit|money out|money in|withdrawal|deposit|сумма|расход|поступлен|зачислен|дебет|кредит/
-      .test(
-        cell,
-      )
-  );
-
-  if (!hasDate && !hasAmount) return null;
-
-  const indexOf = (regex: RegExp) =>
-    header.findIndex((cell) => regex.test(cell));
-
-  return {
-    date: indexOf(
-      /date|posted|transaction date|value date|booking date|дата|дата проводки|дата операции|дата транзакции|дата платежа/,
-    ),
-    description: indexOf(
-      /description|details|merchant|memo|narration|reference|narrative|payee|particulars|remark|описание|назначение|детали|комментарий|контрагент|получатель|плательщик/,
-    ),
-    amount: indexOf(
-      /^(amount|amt|value|sum|total|net|сумма|сумма операции|сумма в валюте счета|сумма в валюте операции)$/i,
-    ),
-    moneyOut: indexOf(
-      /debit|money out|withdrawal|paid|paid out|outflow|dr|debit amount|расход|расходы|списание|дебет/,
-    ),
-    moneyIn: indexOf(
-      /credit|money in|deposit|received|inflow|cr|credit amount|приход|поступление|поступления|зачисление|кредит/,
-    ),
-    currency: indexOf(/currency|ccy|cur|валюта|валюта счета|валюта операции/),
+  // Whole-label matches only. A label inside a longer one is not a match:
+  // "cr" names a credit column, "Description" does not.
+  const indexOf = (field: StatementColumnField) =>
+    row.findIndex((cell) => isStatementColumnLabel(field, cell));
+  const map: XlsxColumnMap = {
+    date: indexOf("date"),
+    description: indexOf("description"),
+    amount: indexOf("amount"),
+    moneyOut: indexOf("moneyOut"),
+    moneyIn: indexOf("moneyIn"),
+    currency: indexOf("currency"),
   };
+  const hasAmount = map.amount >= 0 || map.moneyOut >= 0 || map.moneyIn >= 0;
+  return map.date >= 0 || hasAmount ? map : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -435,9 +415,16 @@ export function parseXlsxFromBytes(
         : stripAmountsAndDates(joined) || joined;
 
       // --- Currency ---
+      // Without a currency column only the money cells can state a currency.
+      // Words in a description are never read as currency codes.
       const currencyText = columnMap && columnMap.currency >= 0
         ? cells[columnMap.currency]
-        : joined;
+        : columnMap
+        ? [columnMap.moneyOut, columnMap.moneyIn, columnMap.amount]
+          .filter((index) => index >= 0)
+          .map((index) => cells[index] || "")
+          .join(" ")
+        : "";
 
       // --- Amount & Type ---
       let amountValue: number | null = null;

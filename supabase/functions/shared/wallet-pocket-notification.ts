@@ -13,7 +13,10 @@ import {
   createNotificationTranslator,
   localizeNotificationCategory,
 } from "./notification-localization.ts";
-import { resolveFinancialPeriodRangeForUser } from "./budgets-helpers.ts";
+import {
+  loadPocketV2SpentCents,
+  resolveFinancialPeriodRangeForUser,
+} from "./budgets-helpers.ts";
 import {
   type HouseholdEconomicTransaction,
   householdSpendingEffectCents,
@@ -528,16 +531,32 @@ async function buildWalletPocketInsight(params: {
     categoriesByEnvelopeId.set(envelopeId, current);
   }
 
+  // Pockets V2: Pockets with explicit transaction decisions or all-currency
+  // tracking report the authoritative server membership; legacy Pockets keep
+  // the category sum below unchanged. A just-saved transaction has no
+  // decisions yet, so the category link still decides which Pockets match.
+  const v2SpentByEnvelopeId = await loadPocketV2SpentCents(supabase, {
+    userId,
+    scope,
+    householdId,
+    envelopeIds: envelopeIds.filter((id) =>
+      (categoriesByEnvelopeId.get(id) ?? []).includes(normalizedCategory)
+    ),
+    rangeStart: monthStart,
+    rangeEnd: monthEndExclusive,
+  });
+
   const linkedPocketSummaries: PocketSummary[] = [];
   for (const row of envelopes) {
     const id = String(row.id);
     const linkedCategories = categoriesByEnvelopeId.get(id) ?? [];
     if (!linkedCategories.includes(normalizedCategory)) continue;
     const spentCents = requireWalletNotificationCents(
-      linkedCategories.reduce(
-        (sum, linked) => sum + (spendByCategory.get(linked) ?? 0),
-        0,
-      ),
+      v2SpentByEnvelopeId.get(id) ??
+        linkedCategories.reduce(
+          (sum, linked) => sum + (spendByCategory.get(linked) ?? 0),
+          0,
+        ),
     );
     const baseLimit = requireWalletNotificationCents(
       allocationByEnvelopeId.get(id) ??

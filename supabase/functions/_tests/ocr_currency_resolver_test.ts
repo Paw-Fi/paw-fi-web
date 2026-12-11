@@ -202,22 +202,68 @@ Deno.test(
   () => {
     assertEquals(
       resolveSingleStrongCurrencyEvidenceFromOCRText(
-        "Statement currency EUR\nRefund USD 5.00",
+        "Fee EUR 1.00\nRefund USD 5.00",
       ),
       null,
     );
     assertEquals(
       resolveStrongCurrencyEvidenceCodesFromOCRText(
-        "Statement currency EUR\nRefund USD 5.00",
+        "Fee EUR 1.00\nRefund USD 5.00",
       ),
       ["EUR", "USD"],
     );
     assertEquals(
       resolveSingleStrongCurrencyEvidenceFromOCRText(
-        "Statement currency EUR\nCoffee 4.00\nLunch 12.00",
+        "Total EUR 16.00\nCoffee 4.00\nLunch 12.00",
       ),
       "EUR",
     );
+  },
+);
+
+Deno.test(
+  "ocr currency resolver: an ordinary word that spells a code or a currency is not a currency",
+  () => {
+    const resolve = (rawOcrText: string, userPreferredCurrency = "USD") =>
+      resolveCurrencyFromOCR({ rawOcrText, userPreferredCurrency })
+        .finalCurrencyCode;
+
+    for (
+      const text of [
+        "bought a pen 5",
+        "Pen Island 5.00",
+        "PEN ISLAND STATIONERY",
+        "try the new cafe 12",
+        "TRY AGAIN CAFE",
+        "Mad Burger 9.00",
+        "cop a coffee 4",
+        "Ron's Taxi 8.00",
+        "ALL YOU CAN EAT BUFFET",
+        "TOP UP mobile",
+        "Bob's Diner",
+        "Euro Garage 20.00",
+        "EURO CAR PARTS",
+        "DH Lawrence Books",
+      ]
+    ) {
+      assertEquals(resolve(text), "USD", text);
+      assertEquals(resolveStrongCurrencyEvidenceCodesFromOCRText(text), [], text);
+    }
+
+    // Written as currency notation beside an amount, the same letters count.
+    assertEquals(resolve("You paid PEN 5.00 at Tottus"), "PEN");
+    assertEquals(resolve("Compra 80.00 TRY"), "TRY");
+    assertEquals(resolve("Card debited USD 14.50 for your ride", "CAD"), "USD");
+    assertEquals(resolve("Montant: 20,00 EUR"), "EUR");
+    assertEquals(resolve("Total 20 euros"), "EUR");
+    assertEquals(resolve("Paiement 120 DH"), "MAD");
+    // The client's own evidence token is notation by itself, in any case.
+    assertEquals(resolve("pen"), "PEN");
+    assertEquals(resolve("TRY"), "TRY");
+    // Multi-word names and symbols are unchanged.
+    assertEquals(resolve("Paid 20 Canadian dollars"), "CAD");
+    assertEquals(resolve("Total €20.00"), "EUR");
+    assertEquals(resolve("Total US$20.00", "CAD"), "USD");
   },
 );
 

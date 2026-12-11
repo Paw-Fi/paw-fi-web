@@ -5,10 +5,15 @@
 // functions, Google auth and the Vertex model endpoints. Everything between
 // the incoming webhook and the outgoing message is production code.
 
+import { isWriteMutationToolName } from "../shared/bot/mutation-claim-guard.ts";
+
 export type Json = Record<string, unknown>;
 
 export interface ModelTurn {
+  // An undeclared plain-text reply.
   text?: string;
+  // A structured reply: the model's reply_to_user call.
+  reply?: { kind: string; text: string };
   calls?: Array<{ name: string; args: Json }>;
   status?: number;
 }
@@ -21,10 +26,38 @@ export interface VerifierTurn {
   status?: number;
 }
 
+export interface SaveReply {
+  status: number;
+  body: Json;
+}
+
 export interface Scenario {
   model: ModelTurn[];
   verifier: VerifierTurn[];
-  saveExpense?: { status: number; body: Json };
+  // One reply, or one per call in order (the last repeats).
+  saveExpense?: SaveReply | SaveReply[];
+  // The persistence function's own behaviour: a key it has already stored
+  // returns that row again instead of creating another.
+  saveDeduplicatesByKey?: boolean;
+  // Replies of other backend functions, by function name. A list is used in
+  // order and its last entry repeats.
+  functions?: Record<string, SaveReply | SaveReply[]>;
+  // Rows returned for a table read through the REST interface.
+  tables?: Record<string, Json[]>;
+  // The idempotency_keys table cannot be written or read: for every key, or
+  // only for the claims of individual operations.
+  idempotencyUnavailable?: boolean | "operations";
+  // Keys the save function has stored. Share one set between two runs to
+  // simulate the same message being processed again by a fresh process.
+  savedKeys?: Set<string>;
+  saveBatch?: SaveReply;
+  // Rows of the idempotency_keys table. Share one map between two runs to
+  // model a webhook that is delivered twice.
+  idempotency?: Map<string, Json>;
+  // The user's preferred language (defaults to Spanish).
+  language?: string;
+  // Earlier messages of the conversation, oldest first.
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
   expenses?: Json[];
   spaces?: Array<{ household_id: string; name: string; is_portfolio: boolean }>;
   spaceLookupFails?: boolean;
@@ -38,12 +71,17 @@ export interface Outcome {
   telegramPhotos: string[];
   whatsappMessages: string[];
   saveCalls: Json[];
+  batchCalls: Json[];
   financeCalls: Json[];
   spaceQueries: string[];
   assistantRows: Json[];
   modelPrompts: string[];
   advertisedTools: string[][];
   verifierPrompts: string[];
+  // The function-calling mode sent with each model request.
+  toolModes: string[];
+  // Calls to the functions scripted in `Scenario.functions`.
+  functionCalls: Array<{ name: string; body: Json }>;
   unusedModelTurns: number;
 }
 
@@ -123,6 +161,15 @@ function testServiceAccount(): Promise<string> {
 }
 
 // Imports a function entry point and captures the handler it registers.
+// A scripted change covers the whole request unless the script says
+// otherwise (request_coverage: null scripts a model that left it out).
+function withDefaultCoverage(call: { name: string; args: Json }) {
+  return isWriteMutationToolName(call.name) &&
+      !("request_coverage" in call.args)
+    ? { ...call, args: { ...call.args, request_coverage: "complete" } }
+    : call;
+}
+
 export async function loadWebhookHandler(
   modulePath: string,
 ): Promise<WebhookHandler> {
@@ -166,16 +213,26 @@ export async function withBotBackend(
     telegramPhotos: [],
     whatsappMessages: [],
     saveCalls: [],
+    batchCalls: [],
     financeCalls: [],
     spaceQueries: [],
     assistantRows: [],
     modelPrompts: [],
     advertisedTools: [],
     verifierPrompts: [],
+    toolModes: [],
+    functionCalls: [],
     unusedModelTurns: 0,
   };
   const modelQueue = [...scenario.model];
   const verifierQueue = [...scenario.verifier];
+  const saveQueue = Array.isArray(scenario.saveExpense)
+    ? [...scenario.saveExpense]
+    : scenario.saveExpense
+    ? [scenario.saveExpense]
+    : [];
+  const storedKeys = scenario.savedKeys ?? new Set<string>();
+  const language = scenario.language ?? "es";
 
   const env: Record<string, string> = {
     TELEGRAM_BOT_TOKEN: "test-telegram-token",
@@ -210,11 +267,12 @@ export async function withBotBackend(
       {
         id: CONTACT_ID,
         preferred_currency: "EUR",
-        preferred_language: "es",
+        preferred_language: language,
         preferred_timezone: "Europe/Madrid",
         preferred_space_id: null,
       },
     ],
+    chat_messages: () => (scenario.history ?? []) as unknown as Json[],
     chat_sessions: () =>
       scenario.denySession
         ? []
@@ -309,6 +367,13 @@ export async function withBotBackend(
       }
       if (system.includes("You are Moneko")) {
         outcome.modelPrompts.push(lastText);
+        outcome.toolModes.push(
+          String(
+            (body.toolConfig as {
+              functionCallingConfig?: { mode?: string };
+            })?.functionCallingConfig?.mode ?? "",
+          ),
+        );
         const tools = Array.isArray(body.tools) ? body.tools : [];
         outcome.advertisedTools.push(
           tools.flatMap((t) =>
@@ -325,9 +390,22 @@ export async function withBotBackend(
             {
               content: {
                 role: "model",
-                parts: turn.calls?.length
-                  ? turn.calls.map((call) => ({ functionCall: call }))
-                  : [{ text: turn.text ?? "" }],
+                parts: [
+                  ...(turn.calls ?? []).map((call) => ({
+                    functionCall: withDefaultCoverage(call),
+                  })),
+                  ...(turn.reply
+                    ? [{
+                      functionCall: {
+                        name: "reply_to_user",
+                        args: turn.reply,
+                      },
+                    }]
+                    : []),
+                  ...(turn.calls?.length || turn.reply
+                    ? []
+                    : [{ text: turn.text ?? "" }]),
+                ],
               },
             },
           ],
@@ -339,11 +417,48 @@ export async function withBotBackend(
     if (url.hostname === "supabase.test.invalid") {
       if (url.pathname === "/functions/v1/save-expense") {
         outcome.saveCalls.push(body);
-        const reply = scenario.saveExpense ?? {
+        const key = typeof body.idempotencyKey === "string"
+          ? body.idempotencyKey
+          : "";
+        if (scenario.saveDeduplicatesByKey && key && storedKeys.has(key)) {
+          return json({ success: true, data: SAVED_ROW, duplicate: true });
+        }
+        const reply = (saveQueue.length > 1 ? saveQueue.shift() : saveQueue[0]) ??
+          { status: 200, body: { success: true, data: SAVED_ROW } };
+        if (key && reply.status === 200 && reply.body.success === true) {
+          storedKeys.add(key);
+        }
+        return json(reply.body, reply.status);
+      }
+      if (url.pathname === "/functions/v1/save-transactions-batch") {
+        outcome.batchCalls.push(body);
+        const reply = scenario.saveBatch ?? {
           status: 200,
-          body: { success: true, data: SAVED_ROW },
+          body: { success: true, results: [], summary: {} },
         };
         return json(reply.body, reply.status);
+      }
+      const scripted = url.pathname.startsWith("/functions/v1/")
+        ? scenario.functions?.[url.pathname.slice("/functions/v1/".length)]
+        : undefined;
+      if (scripted) {
+        const name = url.pathname.slice("/functions/v1/".length);
+        outcome.functionCalls.push({ name, body });
+        const replies = Array.isArray(scripted) ? scripted : [scripted];
+        const used = outcome.functionCalls.filter((call) => call.name === name)
+          .length;
+        const reply = replies[Math.min(used, replies.length) - 1];
+        return json(reply.body, reply.status);
+      }
+      if (
+        url.pathname === "/rest/v1/idempotency_keys" &&
+        (scenario.idempotencyUnavailable === true ||
+          (scenario.idempotencyUnavailable === "operations" &&
+            String(body.key ?? url.searchParams.get("key") ?? "").includes(
+              "bot:",
+            )))
+      ) {
+        return json({ code: "57014", message: "statement timeout" }, 500);
       }
       if (url.pathname === "/auth/v1/user") {
         return json({
@@ -409,9 +524,47 @@ export async function withBotBackend(
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         return json({
           ...CONTEXT_ROW,
+          preferred_language: language,
           households: scenario.spaces ?? [],
           spaces: scenario.spaces ?? [],
         });
+      }
+      if (
+        url.pathname === "/rest/v1/idempotency_keys" && scenario.idempotency
+      ) {
+        const store = scenario.idempotency;
+        const filter = (name: string) =>
+          (url.searchParams.get(name) ?? "").replace(/^eq\./, "");
+        if (method === "POST") {
+          const key = String(body.key ?? "");
+          if (store.has(key)) {
+            return json({ code: "23505", message: "duplicate key" }, 409);
+          }
+          store.set(key, body);
+          return json([], 201);
+        }
+        const key = filter("key");
+        const row = store.get(key);
+        if (method === "GET") {
+          const wantsObject = (headers.get("Accept") ?? "").includes(
+            "vnd.pgrst.object",
+          );
+          if (!wantsObject) return json(row ? [row] : []);
+          return row
+            ? json(row)
+            : json({ code: "PGRST116", message: "0 rows" }, 406);
+        }
+        if (method === "PATCH") {
+          const required = filter("result->>status");
+          const current = String((row?.result as Json | undefined)?.status ?? "");
+          if (!row || (required && required !== current)) return json([]);
+          store.set(key, { ...row, ...body });
+          return json([{ key }]);
+        }
+        if (method === "DELETE") {
+          store.delete(key);
+          return json(undefined, 204);
+        }
       }
       if (url.pathname.startsWith("/rest/v1/")) {
         const table = url.pathname.slice("/rest/v1/".length);
@@ -443,7 +596,7 @@ export async function withBotBackend(
           if (table === "expenses") {
             throw new Error("Financial lookup bypassed the scoped reader");
           }
-          const rows = restRows[table]?.() ?? [];
+          const rows = scenario.tables?.[table] ?? restRows[table]?.() ?? [];
           const wantsObject = (headers.get("Accept") ?? "").includes(
             "vnd.pgrst.object",
           );

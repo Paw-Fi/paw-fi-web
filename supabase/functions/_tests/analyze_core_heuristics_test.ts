@@ -12,20 +12,17 @@ import {
   buildCategoryPreferenceGuidance,
   buildMerchantRegionalContext,
   buildRegionalMerchantGuidance,
-  extractExplicitTransactionTime,
   inferAttachmentFallbackCurrency,
-  inferPayerFromText,
-  inferSplitAmountsFromText,
-  normalizeCustomSplits,
   normalizeTransactionDateAndDescription,
   parseTransactionsJsonToItems,
   refineAmbiguousTextCategories,
-  resolveHouseholdContext,
   resolveSelectedMerchantCandidate,
   sanitizeTransactionSourceGrounding,
   shouldTryNextGeminiFallbackModel,
   validateTransactionSourceGrounding,
 } from "../shared/analyze-core.ts";
+import { reviewAmountEvidence } from "../shared/email-import-review.ts";
+import { UnresolvedCurrencyError } from "../shared/extracted-currency.ts";
 
 Deno.test(
   "analyze-core: unresolved categories retain multilingual semantic context for AI refinement",
@@ -301,40 +298,6 @@ Deno.test(
   },
 );
 
-Deno.test("analyze-core: payer + split pronoun heuristic", () => {
-  const callerId = "11111111-1111-4111-8111-111111111111";
-  const charlesId = "22222222-2222-4222-8222-222222222222";
-
-  const ctx = resolveHouseholdContext(
-    {
-      householdMembers: [
-        { userId: callerId, userName: "Alex" },
-        { userId: charlesId, userName: "Charles" },
-      ],
-    },
-    callerId,
-  );
-  if (!ctx) throw new Error("Expected household context");
-
-  const text = "20 for dinner, paid by charles, and split 15 for him";
-  const payerUserId = inferPayerFromText(text, ctx);
-  assertEquals(payerUserId, charlesId);
-
-  const inferred = inferSplitAmountsFromText(text, ctx, payerUserId);
-  if (!inferred) throw new Error("Expected inferred custom splits");
-
-  const normalized = normalizeCustomSplits(inferred, ctx, 20);
-  if (!normalized) throw new Error("Expected normalized custom splits");
-
-  const byUserId = Object.fromEntries(
-    normalized.memberSplits.map((split) => [split.userId, split.amount]),
-  );
-
-  assertEquals(normalized.splitType, "amount");
-  assertEquals(byUserId[charlesId], 15);
-  assertEquals(byUserId[callerId], 5);
-});
-
 // Since 7a32335c the model supplies the canonical date (the caller date when
 // the source has none). Code no longer reads a date out of prose or guesses a
 // regional numeric order, in any language.
@@ -408,22 +371,6 @@ Deno.test("analyze-core: transaction JSON fallback preserves merchant", () => {
 });
 
 Deno.test(
-  "analyze-core: extracts only explicitly labeled transaction time",
-  () => {
-    assertEquals(
-      extractExplicitTransactionTime(
-        "Date & Time: 26 Jul 14:05 (SGT)\nForwarded at: 18:00",
-      ),
-      "14:05:00",
-    );
-    assertEquals(
-      extractExplicitTransactionTime("Forwarded at: 18:00\nAmount: SGD 2.20"),
-      undefined,
-    );
-  },
-);
-
-Deno.test(
   "analyze-core: rejects hallucinated values and recovers a grounded labeled transaction",
   () => {
     const sourceText =
@@ -444,7 +391,6 @@ Deno.test(
         grounded: false,
         reasons: [
           "AMOUNT_NOT_FOUND_IN_SOURCE",
-          "CURRENCY_CONTRADICTS_SOURCE",
           "DESCRIPTION_NOT_GROUNDED_IN_SOURCE",
         ],
       },
@@ -463,12 +409,14 @@ Deno.test(
       }),
       { grounded: true, reasons: [] },
     );
+    // Which amount belongs to which currency is the model's reading; code
+    // only confirms the values were written in the source.
     assertEquals(
       validateTransactionSourceGrounding({
         sourceText: "USD 10.00 fee and EUR 20.00 purchase",
         item: {
           type: "expense",
-          amount: 10,
+          amount: 30,
           currency: "EUR",
           description: "purchase",
         },
@@ -505,7 +453,7 @@ Deno.test(
       currency: "SGD",
       merchant: "Grab",
       date: "2026-08-01",
-      transactionTime: "10:59:00",
+      transactionTime: "09:15:00",
     };
 
     assertEquals(validateTransactionSourceGrounding({ sourceText, item }), {
@@ -530,6 +478,14 @@ Deno.test(
         },
       ],
     });
+    // A time the source does write is the model's to choose and is kept.
+    assertEquals(
+      validateTransactionSourceGrounding({
+        sourceText,
+        item: { ...item, transactionTime: "10:59:00" },
+      }),
+      { grounded: true, reasons: [] },
+    );
   },
 );
 
@@ -544,7 +500,7 @@ Deno.test(
           amount: 81,
           currency: "SGD",
           merchant: "Grab",
-          transactionTime: "10:59:00",
+          transactionTime: "07:30:00",
         },
       }),
       {
@@ -568,54 +524,184 @@ Deno.test(
 );
 
 Deno.test(
-  "analyze-core: attachment fallback currency prefers unambiguous document evidence",
+  "analyze-core: grounding finds amounts and times in any script and number format",
   () => {
-    const inferred = inferAttachmentFallbackCurrency({
-      callerCurrency: "USD",
-      rawText: "Statement currency: eur\nTotal amount 45.90",
-      parsedItems: [{ currency: "" }, { currency: undefined }],
-    });
+    const grounded = (
+      sourceText: string,
+      amount: number,
+      transactionTime?: string,
+    ) =>
+      validateTransactionSourceGrounding({
+        sourceText,
+        item: { type: "expense", amount, ...(transactionTime ? { transactionTime } : {}) },
+      }).reasons;
 
-    assertEquals(inferred, "EUR");
+    // Whole amounts written without separators used to be cut to three digits.
+    assertEquals(grounded("お支払い金額 1500円 14時30分", 1500, "14:30:00"), []);
+    assertEquals(grounded("合計 ￥１２，８００", 12800), []);
+    assertEquals(grounded("Сумма: 1 500,00 ₽ в 09:05", 1500, "09:05:00"), []);
+    assertEquals(grounded("Betrag: 1.234,56 EUR", 1234.56), []);
+    assertEquals(grounded("Montant : 1 234,56 € à 14h30", 1234.56, "14:30:00"), []);
+    assertEquals(grounded("CHF 1'250.00", 1250), []);
+    assertEquals(grounded("المبلغ ١٬٥٠٠٫٥٠ ر.س", 1500.5), []);
+    assertEquals(grounded("राशि ₹२,५००", 2500), []);
+    assertEquals(grounded("ยอดชำระ ๑,๒๐๐ บาท", 1200), []);
+    assertEquals(grounded("결제 금액 35,000원 오후 2시 30분", 35000, "14:30:00"), []);
+    assertEquals(grounded("Paid Rs 1,00,000 at 2 PM", 100000, "14:00:00"), []);
+    // Words that spell a currency code are not read as a currency.
+    assertEquals(grounded("TRY OUR NEW MENU. Total: 12.50", 12.5), []);
+
+    assertEquals(grounded("お支払い金額 1500円", 15000), [
+      "AMOUNT_NOT_FOUND_IN_SOURCE",
+    ]);
+    assertEquals(grounded("Betrag: 1.234,56 EUR", 1235), [
+      "AMOUNT_NOT_FOUND_IN_SOURCE",
+    ]);
+    assertEquals(grounded("결제 금액 35,000원 오후 2시 30분", 35000, "16:45:00"), [
+      "TIME_NOT_FOUND_IN_SOURCE",
+    ]);
   },
 );
 
 Deno.test(
-  "analyze-core: attachment fallback currency keeps caller currency when evidence is mixed",
+  "analyze-core: a quoted amount excerpt grounds amounts written in words and is never saved",
   () => {
-    const inferred = inferAttachmentFallbackCurrency({
-      callerCurrency: "USD",
-      rawText: "Totals shown in EUR and USD",
-      parsedItems: [{ currency: "EUR" }, { currency: "USD" }],
-    });
+    const sourceText = "付款成功\n金额：一千五百元整\n商户：全家便利商店";
+    const item = { type: "expense", amount: 1500, currency: "CNY" };
 
-    assertEquals(inferred, "USD");
+    // Without an excerpt only digits can ground the amount.
+    assertEquals(validateTransactionSourceGrounding({ sourceText, item }).reasons, [
+      "AMOUNT_NOT_FOUND_IN_SOURCE",
+    ]);
+    // A review candidate keeps the excerpt its amount was read from.
+    const stored = { candidate: { ...item, amountEvidence: "一千五百元整" }, issues: [] };
+    const checked = sanitizeTransactionSourceGrounding({
+      sourceText,
+      item: { ...item, amountEvidence: reviewAmountEvidence(stored, []) },
+    });
+    assertEquals(checked, { grounded: true, reasons: [], item, removedFields: [] });
+    // An excerpt that is not in the source, or whose digits say something
+    // else, grounds nothing.
+    assertEquals(
+      validateTransactionSourceGrounding({
+        sourceText,
+        item: { ...item, amountEvidence: "fifteen hundred" },
+      }).grounded,
+      false,
+    );
+    assertEquals(
+      validateTransactionSourceGrounding({
+        sourceText: "Total: 12.50 for 3 items",
+        item: { type: "expense", amount: 3, amountEvidence: "Total: 12.50" },
+      }).grounded,
+      false,
+    );
+    // When the amount was a review question, the chosen option's excerpt is used.
+    assertEquals(
+      reviewAmountEvidence(
+        {
+          candidate: item,
+          issues: [
+            {
+              field: "amount",
+              choices: [
+                { id: "a", value: 1500, evidence: "一千五百元整" },
+                { id: "b", value: 15, evidence: "十五" },
+              ],
+            },
+          ],
+        },
+        ["b"],
+      ),
+      "十五",
+    );
   },
 );
 
 Deno.test(
-  "analyze-core: attachment fallback can override caller-defaulted item currency using raw text evidence",
+  "analyze-core: a named currency that cannot be resolved stops the import instead of defaulting",
   () => {
-    const inferred = inferAttachmentFallbackCurrency({
-      callerCurrency: "USD",
-      rawText: "Account currency EUR\nStatement total €157.65",
-      parsedItems: [{ currency: "USD" }, { currency: "USD" }],
-    });
+    const parse = (row: Record<string, unknown>, callerCurrency = "CAD", text?: string) =>
+      parseTransactionsJsonToItems(
+        JSON.stringify({
+          transactions: [
+            { date: "2026-04-22", description: "Lunch", amount: 20, type: "expense", ...row },
+          ],
+        }),
+        callerCurrency,
+        "2026-04-22",
+        text,
+      ).map((item) => item.currency);
 
-    assertEquals(inferred, "EUR");
+    assertEquals(parse({ currency: "EUR", currencySource: "stated" }, "CAD", "Lunch 20 EUR"), ["EUR"]);
+    assertEquals(parse({ currency: "JPY", currencySource: "stated" }, "CAD", "ランチ 500円"), ["JPY"]);
+    assertEquals(
+      parse(
+        { currency: "USD", currencySource: "stated", currencyEvidence: "US dollars" },
+        "CAD",
+        "Lunch $20 US dollars",
+      ),
+      ["USD"],
+    );
+    assertEquals(parse({ currencySource: "default" }, "CAD", "Lunch 20"), ["CAD"]);
+    assertEquals(parse({ currency: "USD" }, "CAD", "Lunch $20"), ["CAD"]);
+
+    for (
+      const row of [
+        { currency: "XXQ", currencySource: "stated" },
+        { currency: "dinars" },
+        { currencySource: "stated" },
+        { currencySource: "unresolved" },
+      ]
+    ) {
+      assertThrows(() => parse(row), UnresolvedCurrencyError, "CURRENCY_UNRESOLVED");
+    }
+  },
+);
+
+// A document's fallback currency is what the model's own rows agree on. The
+// document text is never scanned for currency words, codes or symbols.
+Deno.test(
+  "analyze-core: attachment fallback currency is the one the model's rows agree on",
+  () => {
+    assertEquals(
+      inferAttachmentFallbackCurrency({
+        callerCurrency: "USD",
+        parsedItems: [{ currency: "EUR" }, { currency: "" }, { currency: "eur" }],
+      }),
+      "EUR",
+    );
+    assertEquals(
+      inferAttachmentFallbackCurrency({
+        callerCurrency: "USD",
+        parsedItems: [{ currency: "JPY" }, { currency: undefined }],
+      }),
+      "JPY",
+    );
   },
 );
 
 Deno.test(
-  "analyze-core: attachment fallback ignores AI-guessed USD for bare dollar text",
+  "analyze-core: attachment fallback currency is the caller's when rows disagree or name none",
   () => {
-    const inferred = inferAttachmentFallbackCurrency({
-      callerCurrency: "CAD",
-      rawText: "Subtotal $10.00\nTax $2.50\nTotal $12.50",
-      parsedItems: [{ currency: "USD" }],
-    });
-
-    assertEquals(inferred, "CAD");
+    assertEquals(
+      inferAttachmentFallbackCurrency({
+        callerCurrency: "USD",
+        parsedItems: [{ currency: "EUR" }, { currency: "GBP" }],
+      }),
+      "USD",
+    );
+    assertEquals(
+      inferAttachmentFallbackCurrency({
+        callerCurrency: "CAD",
+        parsedItems: [{ currency: "" }, { currency: "not a code" }],
+      }),
+      "CAD",
+    );
+    assertEquals(
+      inferAttachmentFallbackCurrency({ callerCurrency: "CAD" }),
+      "CAD",
+    );
   },
 );
 

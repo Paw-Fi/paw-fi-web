@@ -1,3 +1,8 @@
+import {
+  type ReplyKind,
+  REPLY_TOOL_DECLARATION,
+  withStructuredReplies,
+} from "./bot/reply-intent.ts";
 import { runWithTimeout } from "./async-timeout.ts";
 import { getGoogleAccessToken } from "./google-auth.ts";
 
@@ -48,6 +53,9 @@ type VertexChatResponse = {
     args?: Record<string, unknown>;
   }>;
   raw: unknown;
+  // Set by a structured-reply session: what the model declared its reply
+  // to be (see bot/reply-intent.ts). Null for an undeclared plain reply.
+  replyKind?: ReplyKind | null;
 };
 
 type VertexSendMessageOptions = {
@@ -83,6 +91,9 @@ type VertexBotChatSessionOptions = {
   systemInstruction: string;
   history: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   tools: any[];
+  // The model answers through reply_to_user with a declared kind instead of
+  // free text (see bot/reply-intent.ts).
+  structuredReplies?: boolean;
   timeoutMs?: number;
   vertexConfig: {
     project: string;
@@ -172,35 +183,83 @@ export function getVertexAiConfigFromEnv(): VertexAiEnvConfig {
   };
 }
 
+// One shared token exchange per isolate: concurrent model calls (for example
+// the parallel interactive extractions) must not each sign and exchange a JWT.
+let inflightAccessToken: { key: string; promise: Promise<string> } | null =
+  null;
+const ACCESS_TOKEN_FETCH_TIMEOUT_MS = 10_000;
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function getVertexAccessToken(
   serviceAccountJson: string,
   signal?: AbortSignal,
 ): Promise<string> {
   signal?.throwIfAborted();
   const cacheKey = serviceAccountJson;
-  const now = Date.now();
   if (
     cachedAccessToken &&
     cachedAccessToken.key === cacheKey &&
-    cachedAccessToken.expiresAt > now
+    cachedAccessToken.expiresAt > Date.now()
   ) {
     return cachedAccessToken.token;
   }
 
-  const token = await getGoogleAccessToken({
-    serviceAccountJson,
-    scope: CLOUD_PLATFORM_SCOPE,
-    signal,
-  });
+  if (!inflightAccessToken || inflightAccessToken.key !== cacheKey) {
+    const fetchedAt = Date.now();
+    // The shared exchange is not owned by one caller's cancellation; each
+    // caller still stops waiting as soon as its own signal aborts.
+    const promise = getGoogleAccessToken({
+      serviceAccountJson,
+      scope: CLOUD_PLATFORM_SCOPE,
+      signal: AbortSignal.timeout(ACCESS_TOKEN_FETCH_TIMEOUT_MS),
+    }).then((token) => {
+      cachedAccessToken = {
+        key: cacheKey,
+        token,
+        expiresAt: fetchedAt + 55 * 60 * 1000,
+      };
+      return token;
+    });
+    const entry = { key: cacheKey, promise };
+    inflightAccessToken = entry;
+    const clear = () => {
+      if (inflightAccessToken === entry) inflightAccessToken = null;
+    };
+    promise.then(clear, clear);
+  }
 
-  signal?.throwIfAborted();
-  cachedAccessToken = {
-    key: cacheKey,
-    token,
-    expiresAt: now + 55 * 60 * 1000,
-  };
+  return await abortable(inflightAccessToken.promise, signal);
+}
 
-  return token;
+/**
+ * Starts the service-account token exchange without waiting for it, so a cold
+ * isolate overlaps it with request parsing and database reads. Failures are
+ * ignored here; the first model call surfaces them as before.
+ */
+export function prewarmVertexAccessToken(config: {
+  serviceAccountJson?: string;
+  accessToken?: string;
+}): void {
+  if (config.accessToken || !config.serviceAccountJson) return;
+  getVertexAccessToken(config.serviceAccountJson).catch(() => {});
 }
 
 function cloneContent(content: VertexContent): VertexContent {
@@ -455,15 +514,26 @@ export function createVertexChatSession(
 export function createVertexBotChatSession(
   options: VertexBotChatSessionOptions,
 ): VertexChatSession {
-  return createVertexChatSession({
+  const tools = normalizeTools(options.tools) ?? [];
+  const session = createVertexChatSession({
     model: options.modelName,
     systemInstruction: options.systemInstruction,
     history: options.history as VertexContent[],
-    tools: options.tools,
+    tools: options.structuredReplies
+      ? [
+        {
+          functionDeclarations: [
+            ...tools.flatMap((tool) => tool.functionDeclarations ?? []),
+            REPLY_TOOL_DECLARATION,
+          ],
+        },
+      ]
+      : options.tools,
     timeoutMs: options.timeoutMs ?? DEFAULT_VERTEX_BOT_TIMEOUT_MS,
     vertex: options.vertexConfig,
     fetchImpl: options.fetchImpl,
   });
+  return options.structuredReplies ? withStructuredReplies(session) : session;
 }
 
 export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {

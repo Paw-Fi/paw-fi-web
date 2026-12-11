@@ -1,9 +1,14 @@
 import { searchLogoDevCandidates } from "./logo-dev-discovery.ts";
 import { type LogoDevCandidate } from "./merchant-resolution.ts";
 import {
+  AI_ANALYSIS_EVIDENCE_CONTEXT,
   canonicalMerchantDomain,
+  type InternalMerchantResolution,
+  isUserConfirmedMerchantSource,
   persistCanonicalMerchant,
+  readCachedLogoDevCandidates,
   resolveMerchant,
+  resolveMerchantInternally,
 } from "./merchant-resolver.ts";
 import { selectMerchantCandidateByRegionalContext } from "./merchant-regional-selection.ts";
 import type { MerchantSourceVerdict } from "./merchant-source-verification.ts";
@@ -61,7 +66,16 @@ export async function enrichAnalyzedMerchantItems(params: {
   autoResolveCandidates?: boolean;
   dependencies?: MerchantAnalysisDependencies;
   sourceVerdicts?: readonly (MerchantSourceVerdict | null)[];
+  /**
+   * "cached" never starts an external discovery request: an item that would
+   * need one is returned unchanged with MERCHANT_DISCOVERY_DEFERRED set, so
+   * the caller can finish it off the critical path. Default "full".
+   */
+  discovery?: "full" | "cached";
+  /** Internal resolutions a caller already started for these merchant texts. */
+  internalLookup?: (merchant: string) => Promise<InternalMerchantLookup>;
 }): Promise<any[]> {
+  const cachedOnly = params.discovery === "cached";
   return await Promise.all(
     params.items.map(async (item: any, itemIndex: number) => {
       const { merchantCountry: extractedCountry, ...originalItem } = item;
@@ -98,17 +112,6 @@ export async function enrichAnalyzedMerchantItems(params: {
         : extractedCountry;
 
       try {
-        const { data: key, error: keyError } = await params.supabase.rpc(
-          "merchant_resolution_descriptor_key",
-          {
-            p_merchant: merchant,
-            p_raw_text: null,
-            p_raw_text_is_merchant_descriptor: false,
-          },
-        );
-        if (keyError || typeof key !== "string" || !key)
-          return sourceGated ? blockedItem : publicItem;
-
         const evidencedDomain = canonicalMerchantDomain(
           sourceGated
             ? sourceVerdict?.merchantUrl
@@ -116,7 +119,26 @@ export async function enrichAnalyzedMerchantItems(params: {
               ? item.merchantUrl
               : null,
         );
-        const resolution = await resolveMerchant({
+        // A prefetched lookup has no evidenced domain, so it is only reused
+        // when this item has none either.
+        const known = evidencedDomain == null && params.internalLookup
+          ? await params.internalLookup(merchant).catch(() => null)
+          : null;
+        let key = known?.resolution ? known.descriptorKey : null;
+        if (!key) {
+          const { data, error: keyError } = await params.supabase.rpc(
+            "merchant_resolution_descriptor_key",
+            {
+              p_merchant: merchant,
+              p_raw_text: null,
+              p_raw_text_is_merchant_descriptor: false,
+            },
+          );
+          if (keyError || typeof data !== "string" || !data)
+            return sourceGated ? blockedItem : publicItem;
+          key = data;
+        }
+        const resolved = await resolveMerchant({
           supabase: params.supabase,
           input: {
             userId: params.userId,
@@ -126,6 +148,7 @@ export async function enrichAnalyzedMerchantItems(params: {
             merchantDomain: evidencedDomain,
             mode: "INTERACTIVE_ANALYZE",
           },
+          ...(known?.resolution ? { internal: known.resolution } : {}),
           persistUnknownDomain: evidencedDomain != null,
           safeDiscoveryQuery: evidencedDomain == null ? key : null,
           beforeExternalFetch: async () => {
@@ -139,7 +162,7 @@ export async function enrichAnalyzedMerchantItems(params: {
             }
           },
           discover:
-            evidencedDomain == null && params.logoDevSecretKey
+            !cachedOnly && evidencedDomain == null && params.logoDevSecretKey
               ? () =>
                   params.dependencies?.discoverCandidates
                     ? params.dependencies.discoverCandidates(
@@ -154,14 +177,34 @@ export async function enrichAnalyzedMerchantItems(params: {
               : undefined,
         });
 
+        let resolution = resolved;
+        if (
+          cachedOnly &&
+          !resolved.merchantId &&
+          !resolved.suppressed &&
+          evidencedDomain == null &&
+          params.logoDevSecretKey
+        ) {
+          const cached = await readCachedLogoDevCandidates(
+            params.supabase,
+            key,
+          );
+          if (cached == null) {
+            return { ...publicItem, [MERCHANT_DISCOVERY_DEFERRED]: true };
+          }
+          resolution = { ...resolved, candidates: cached, cacheHit: true };
+        }
+
         let canonicalMerchant = await loadCanonicalMerchant(
           params.supabase,
           resolution.merchantId,
         );
+        // Only an identity the user confirmed skips the regional check;
+        // automatically recorded evidence is verified like any other.
         if (
           sourceGated &&
           canonicalMerchant &&
-          !resolution.source.startsWith("user_")
+          !isUserConfirmedMerchantSource(resolution.source)
         ) {
           const selected = await (
             params.dependencies?.selectCandidate ??
@@ -379,4 +422,132 @@ export async function resolveAnalyzedMerchantIdentity(params: {
         ? enriched.merchant_resolution_source.trim() || null
         : null,
   };
+}
+
+/** Marks an item whose identity needs an external discovery request. */
+export const MERCHANT_DISCOVERY_DEFERRED = "merchant_discovery_deferred";
+
+export interface InternalMerchantLookup {
+  descriptorKey: string | null;
+  resolution: InternalMerchantResolution | null;
+}
+
+/**
+ * What is already known internally for one merchant text: the user's own
+ * corrections and suppressions, trusted aliases and earlier automatic
+ * evidence. Reads only: no discovery, no model call and no writes, so it can
+ * run before a proposal is approved.
+ */
+export async function lookupInternalMerchantIdentity(params: {
+  supabase: MerchantAnalysisContext["supabase"];
+  userId: string;
+  merchant: string;
+}): Promise<InternalMerchantLookup> {
+  const { data: key, error } = await params.supabase.rpc(
+    "merchant_resolution_descriptor_key",
+    {
+      p_merchant: params.merchant,
+      p_raw_text: null,
+      p_raw_text_is_merchant_descriptor: false,
+    },
+  );
+  if (error) throw error;
+  if (typeof key !== "string" || !key) {
+    return { descriptorKey: null, resolution: null };
+  }
+  return {
+    descriptorKey: key,
+    resolution: await resolveMerchantInternally(params.supabase, {
+      userId: params.userId,
+      descriptorKey: key,
+      evidenceContextKey: "merchant_text",
+      structuredKey: key,
+      merchantDomain: null,
+      mode: "INTERNAL_ONLY",
+    }),
+  };
+}
+
+/**
+ * Records an identity inferred by analysis as automatic evidence for this
+ * user and merchant text. It lives in its own evidence context, so it can
+ * never replace, outrank or be mistaken for a user correction or
+ * suppression; the resolver reads it only as its lowest tier.
+ */
+export async function recordAnalyzedMerchantEvidence(params: {
+  supabase: MerchantAnalysisContext["supabase"];
+  userId: string;
+  descriptorKey: string;
+  merchantId: string;
+}): Promise<void> {
+  const { error } = await params.supabase
+    .from("merchant_user_overrides")
+    .upsert({
+      user_id: params.userId,
+      merchant_id: params.merchantId,
+      normalized_pattern: params.descriptorKey,
+      evidence_context_key: AI_ANALYSIS_EVIDENCE_CONTEXT,
+      evidence_type: "automatic_ai_analysis",
+      action: "map",
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "user_id,normalized_pattern,evidence_context_key" });
+  if (error) throw error;
+}
+
+/**
+ * Applies a finished background analysis to this user's own saved rows for
+ * the same merchant text. Ownership is part of the job query itself, so
+ * another user's jobs for a popular merchant are never read or counted.
+ * "resolved" makes rows the worker already left unresolved claimable again
+ * (it then finds the automatic evidence); "abstained" stops the worker from
+ * assigning an identity the analysis declined, as a per-row block does. The
+ * worker still only fills an empty identity and honours suppressions.
+ */
+export async function settleDeferredMerchantJobs(params: {
+  supabase: MerchantAnalysisContext["supabase"];
+  userId: string;
+  descriptorKey: string;
+  since: string;
+  outcome: "resolved" | "abstained";
+}): Promise<number> {
+  const { data: jobs, error } = await params.supabase
+    .from("merchant_resolution_jobs")
+    .select("transaction_id, expenses!inner(user_id, merchant_id, deleted_at)")
+    .eq("descriptor_key", params.descriptorKey)
+    .eq("evidence_context_key", "merchant_text")
+    .in(
+      "status",
+      params.outcome === "resolved" ? ["unresolved"] : ["pending", "unresolved"],
+    )
+    .gte("created_at", params.since)
+    .eq("expenses.user_id", params.userId)
+    .is("expenses.merchant_id", null)
+    .is("expenses.deleted_at", null)
+    .limit(100);
+  if (error) throw error;
+  const ids = (jobs ?? []).map((job: { transaction_id: string }) =>
+    job.transaction_id
+  );
+  if (!ids.length) return 0;
+  const now = new Date().toISOString();
+  const update = params.supabase
+    .from("merchant_resolution_jobs")
+    .update(
+      params.outcome === "resolved"
+        ? { next_attempt_at: now, updated_at: now }
+        : {
+          status: "unresolved",
+          next_attempt_at: null,
+          last_error: "analysis_abstained",
+          processed_at: now,
+          updated_at: now,
+        },
+    )
+    .in("transaction_id", ids)
+    .eq("descriptor_key", params.descriptorKey);
+  const { error: updateError } = await (params.outcome === "resolved"
+    ? update.eq("status", "unresolved")
+    : update.in("status", ["pending", "unresolved"]));
+  if (updateError) throw updateError;
+  return ids.length;
 }

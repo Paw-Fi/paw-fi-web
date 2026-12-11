@@ -184,51 +184,6 @@ export const DEFAULT_XLSX_CONFIG: XlsxParseConfig = {
 // Shared parsing utilities — pure functions reused across parsers
 // ---------------------------------------------------------------------------
 
-/**
- * Month name -> month number lookup, supporting common abbreviations
- * and full names in English.
- */
-export const MONTH_MAP: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
-};
-
-/**
- * Format year/month/day into a canonical YYYY-MM-DD string.
- */
-export function formatDateParts(
-  year: number,
-  month: number,
-  day: number,
-): string {
-  const yyyy = String(year).padStart(4, "0");
-  const mm = String(month).padStart(2, "0");
-  const dd = String(day).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 /** Validate a canonical date; localized values require semantic extraction. */
 export function parseDateFromText(
   value: string,
@@ -414,19 +369,79 @@ export function stripAmountsAndDates(text: string): string {
   return cleaned;
 }
 
-/**
- * Check if a description looks like a total/subtotal/balance line
- * that should be excluded from transaction items.
- */
-export function isTotalLike(description: string): boolean {
-  return /\b(total|subtotal|balance|opening|closing|brought forward|carried forward)\b/i
-    .test(
-      description,
-    );
-}
+// ---------------------------------------------------------------------------
+// Statement column labels
+// ---------------------------------------------------------------------------
 
 /**
- * Pattern that matches noise rows in bank statements (headers, summaries, etc.)
+ * Column labels that bank exports use for each structured field. A header
+ * cell is matched only when the whole label equals one of these, ignoring
+ * case and surrounding space. Labels are never matched as part of a longer
+ * word or phrase: "cr" is a credit column, "Description" is not.
+ *
+ * This is a shortcut for files whose columns are already unambiguous. A file
+ * with any other labels, in any language, is read by the model instead.
  */
-export const HEADER_NOISE_PATTERN =
-  /(exported at|date range|balance summary|statement generated|opening balance|closing balance|total|account transactions|pending|reverted)/i;
+const STATEMENT_COLUMN_LABELS = {
+  date: [
+    "date", "posted", "posting date", "transaction date", "value date",
+    "booked", "booking date", "trade date", "settlement date",
+    "effective date", "дата", "дата проводки", "дата операции",
+    "дата транзакции", "дата платежа",
+  ],
+  description: [
+    "description", "details", "merchant", "memo", "narration", "reference",
+    "narrative", "payee", "beneficiary", "name", "transaction description",
+    "particulars", "remark", "remarks", "описание", "назначение", "детали",
+    "комментарий", "контрагент", "получатель", "плательщик",
+  ],
+  amount: [
+    "amount", "amt", "value", "sum", "total", "net", "transaction amount",
+    "debit/credit", "net amount", "сумма", "сумма операции",
+    "сумма в валюте счета", "сумма в валюте операции",
+  ],
+  moneyOut: [
+    "debit", "money out", "withdrawal", "paid", "paid out", "outflow",
+    "expense", "dr", "debit amount", "debit amt", "withdrawals", "расход",
+    "расходы", "списание", "дебет",
+  ],
+  moneyIn: [
+    "credit", "money in", "deposit", "received", "inflow", "income", "cr",
+    "credit amount", "credit amt", "deposits", "приход", "поступление",
+    "поступления", "зачисление", "кредит",
+  ],
+  currency: [
+    "currency", "ccy", "cur", "currency code", "валюта", "валюта счета",
+    "валюта операции",
+  ],
+  category: [
+    "category", "type", "transaction type", "trans type", "category/type",
+    "категория", "тип операции",
+  ],
+  type: [
+    "type", "transaction type", "trans type", "txn type", "тип",
+    "вид операции",
+  ],
+} as const;
+
+export type StatementColumnField = keyof typeof STATEMENT_COLUMN_LABELS;
+
+export const STATEMENT_COLUMN_FIELDS = Object.keys(
+  STATEMENT_COLUMN_LABELS,
+) as StatementColumnField[];
+
+const statementColumnLabelSets = new Map(
+  STATEMENT_COLUMN_FIELDS.map((field) => [
+    field,
+    new Set<string>(STATEMENT_COLUMN_LABELS[field]),
+  ]),
+);
+
+/** Whether a header cell is exactly one of the field's known labels. */
+export function isStatementColumnLabel(
+  field: StatementColumnField,
+  header: string,
+): boolean {
+  const label = header.trim().split(/\s+/).join(" ").toLowerCase();
+  return label.length > 0 && statementColumnLabelSets.get(field)!.has(label);
+}

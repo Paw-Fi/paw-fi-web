@@ -2,8 +2,45 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7
 import {
   type InteractiveContext,
   type InteractiveSpace,
+  type InteractiveWallet,
   objectValue,
 } from "./interactive-transaction-contract.ts";
+
+export interface InteractiveDestinationCatalog {
+  spaces: InteractiveSpace[];
+  wallets: InteractiveWallet[];
+}
+
+/**
+ * The caller's RLS-authorized Spaces, members and active wallets. It depends
+ * only on the caller, so the handler can start it at request entry and
+ * overlap it with the other context reads.
+ */
+export async function loadInteractiveDestinationCatalog(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<InteractiveDestinationCatalog> {
+  const [spaces, walletRows] = await Promise.all([
+    loadAuthorizedSpaces(supabase, userId),
+    loadAuthorizedWallets(supabase),
+  ]);
+  const spaceIds = new Set(
+    spaces.filter((space) => space.id !== "personal").map((space) => space.id),
+  );
+  const wallets = walletRows
+    .filter((wallet) =>
+      wallet.household_id
+        ? spaceIds.has(wallet.household_id)
+        : wallet.user_id === userId
+    )
+    .map((wallet) => ({
+      id: wallet.id,
+      name: wallet.name,
+      currency: wallet.currency,
+      spaceId: wallet.household_id ?? "personal",
+    }));
+  return { spaces, wallets };
+}
 
 export async function loadInteractiveTransactionContext(params: {
   supabase: SupabaseClient;
@@ -16,27 +53,12 @@ export async function loadInteractiveTransactionContext(params: {
   preferredTimezone?: string;
   expenseCategories: string[];
   incomeCategories: string[];
+  /** An already started catalog read for the same caller. */
+  catalog?: Promise<InteractiveDestinationCatalog>;
 }): Promise<InteractiveContext> {
-  const { supabase, ...defaults } = params;
-  const [spaces, walletRows] = await Promise.all([
-    loadAuthorizedSpaces(supabase, params.userId),
-    loadAuthorizedWallets(supabase),
-  ]);
-  const spaceIds = new Set(
-    spaces.filter((space) => space.id !== "personal").map((space) => space.id),
-  );
-  const wallets = walletRows
-    .filter((wallet) =>
-      wallet.household_id
-        ? spaceIds.has(wallet.household_id)
-        : wallet.user_id === params.userId
-    )
-    .map((wallet) => ({
-      id: wallet.id,
-      name: wallet.name,
-      currency: wallet.currency,
-      spaceId: wallet.household_id ?? "personal",
-    }));
+  const { supabase, catalog, ...defaults } = params;
+  const { spaces, wallets } = await (catalog ??
+    loadInteractiveDestinationCatalog(supabase, params.userId));
   return { ...defaults, spaces, wallets };
 }
 
