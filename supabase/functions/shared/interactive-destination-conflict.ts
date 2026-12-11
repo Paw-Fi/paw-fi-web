@@ -33,8 +33,12 @@ export function destinationConflictCorrection(
   };
   let question: string;
   let choices: DestinationConflictChoice[];
+  let selectedLabel: string;
+  let requestedLabel: string | null = null;
   if (conflict.kind === "space") {
     const requested = conflict.requested!;
+    selectedLabel = spaceName(context.defaultSpaceId);
+    requestedLabel = spaceName(requested.spaceId);
     question =
       `This will be saved in ${spaceName(context.defaultSpaceId)}, but your input mentions ${spaceName(requested.spaceId)}. Where should it go?`;
     choices = [
@@ -54,6 +58,8 @@ export function destinationConflictCorrection(
     ];
   } else if (conflict.kind === "wallet") {
     const requested = conflict.requested!;
+    selectedLabel = walletName(selectedWallet);
+    requestedLabel = walletName(requested.walletId);
     question =
       `You selected ${walletName(selectedWallet)}, but your input mentions ${walletName(requested.walletId)}. Which should it use?`;
     choices = [
@@ -67,12 +73,14 @@ export function destinationConflictCorrection(
       },
     ];
   } else if (conflict.kind === "unavailable") {
+    selectedLabel = walletName(selectedWallet);
     question = "The selected wallet is no longer available. Save without a wallet?";
     choices = [
       { label: "Save without a wallet", destination: { walletId: null } },
       cancel,
     ];
   } else {
+    selectedLabel = walletName(selectedWallet);
     question = `${walletName(selectedWallet)} cannot hold ${conflict.currency ?? "this currency"}. Save without a wallet?`;
     choices = [
       { label: "Save without a wallet", destination: { walletId: null } },
@@ -97,6 +105,8 @@ export function destinationConflictCorrection(
       destinationConflict: {
         kind: conflict.kind,
         currency: conflict.currency ?? null,
+        selectedLabel,
+        requestedLabel,
         choices,
       },
     },
