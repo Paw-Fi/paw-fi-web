@@ -20,11 +20,35 @@ export interface InternalMerchantResolution {
   source:
     | "suppressed"
     | "user_exact"
+    | "auto_exact"
     | "domain"
     | "user_structured"
+    | "auto_structured"
     | "trusted_exact"
     | "trusted_structured"
+    | "auto_analysis"
     | "unresolved";
+}
+
+/**
+ * Evidence context for identities inferred by AI analysis and external
+ * discovery. It is deliberately not one of the contexts a transaction can
+ * carry (`merchant_text`, `merchant_absent`, `structured_merchant_name`), so
+ * no database trigger, worker completion or user tier ever reads these rows
+ * as a user correction. Only the automatic tier below reads them.
+ */
+export const AI_ANALYSIS_EVIDENCE_CONTEXT = "ai_analysis";
+
+/** True only for identities the user confirmed themselves. */
+export function isUserConfirmedMerchantSource(
+  source: InternalMerchantResolution["source"],
+): boolean {
+  return source === "user_exact" || source === "user_structured";
+}
+
+function isAutomaticEvidence(evidenceType: unknown): boolean {
+  return typeof evidenceType === "string" &&
+    evidenceType.startsWith("automatic_");
 }
 
 export interface MerchantSearchCandidate extends LogoDevCandidate {
@@ -94,14 +118,107 @@ export async function resolveMerchantInternally(
   supabase: any,
   input: MerchantResolutionInput,
 ): Promise<InternalMerchantResolution> {
+  const canonicalDomain = canonicalMerchantDomain(input.merchantDomain);
+  // Every tier is an independent read, so they are issued together (one round
+  // trip instead of up to six). Precedence and error behavior are unchanged:
+  // tiers are still evaluated in order, and a tier's failure only surfaces if
+  // evaluation actually reaches that tier.
+  const read = (build: (() => any) | null) =>
+    build ? Promise.resolve().then(build) : null;
+  const reads = await Promise.allSettled([
+    read(
+      input.descriptorKey
+        ? () =>
+          supabase
+            .from("merchant_user_overrides")
+            .select("merchant_id, action, evidence_type")
+            .eq("user_id", input.userId)
+            .eq("normalized_pattern", input.descriptorKey)
+            .eq("evidence_context_key", input.evidenceContextKey)
+            .maybeSingle()
+        : null,
+    ),
+    read(
+      input.structuredKey
+        ? () =>
+          supabase
+            .from("merchant_user_overrides")
+            .select("id")
+            .eq("user_id", input.userId)
+            .eq("normalized_pattern", input.structuredKey)
+            .eq("evidence_context_key", "structured_merchant_name")
+            .eq("action", "suppress")
+            .maybeSingle()
+        : null,
+    ),
+    read(
+      input.structuredKey
+        ? () =>
+          supabase
+            .from("merchant_user_overrides")
+            .select("merchant_id, evidence_type")
+            .eq("user_id", input.userId)
+            .eq("normalized_pattern", input.structuredKey)
+            .eq("evidence_context_key", "structured_merchant_name")
+            .eq("action", "map")
+            .maybeSingle()
+        : null,
+    ),
+    read(
+      canonicalDomain
+        ? () =>
+          supabase
+            .from("merchants")
+            .select("id")
+            .eq("domain", canonicalDomain)
+            .maybeSingle()
+        : null,
+    ),
+    read(
+      input.descriptorKey
+        ? () =>
+          supabase
+            .from("merchant_aliases")
+            .select("merchant_id")
+            .eq("normalized_pattern", input.descriptorKey)
+            .eq("is_trusted", true)
+            .limit(1)
+        : null,
+    ),
+    read(
+      input.structuredKey
+        ? () =>
+          supabase
+            .from("merchant_aliases")
+            .select("merchant_id")
+            .eq("normalized_pattern", input.structuredKey)
+            .eq("is_trusted", true)
+            .limit(1)
+        : null,
+    ),
+    read(
+      // Inferred from a merchant the user's input named, so it applies only
+      // to merchant text, never to a bank or raw-text descriptor.
+      input.descriptorKey && input.evidenceContextKey === "merchant_text"
+        ? () =>
+          supabase
+            .from("merchant_user_overrides")
+            .select("merchant_id")
+            .eq("user_id", input.userId)
+            .eq("normalized_pattern", input.descriptorKey)
+            .eq("evidence_context_key", AI_ANALYSIS_EVIDENCE_CONTEXT)
+            .eq("action", "map")
+            .maybeSingle()
+        : null,
+    ),
+  ]);
+  const tier = (index: number): any => {
+    const read = reads[index];
+    if (read.status === "rejected") throw read.reason;
+    return read.value ?? {};
+  };
   if (input.descriptorKey) {
-    const { data: exact } = await supabase
-      .from("merchant_user_overrides")
-      .select("merchant_id, action")
-      .eq("user_id", input.userId)
-      .eq("normalized_pattern", input.descriptorKey)
-      .eq("evidence_context_key", input.evidenceContextKey)
-      .maybeSingle();
+    const { data: exact } = tier(0);
     if (exact?.action === "suppress") {
       return { merchantId: null, suppressed: true, source: "suppressed" };
     }
@@ -109,45 +226,31 @@ export async function resolveMerchantInternally(
       return {
         merchantId: exact.merchant_id,
         suppressed: false,
-        source: "user_exact",
+        // Evidence recorded automatically is never reported as the user's.
+        source: isAutomaticEvidence(exact.evidence_type)
+          ? "auto_exact"
+          : "user_exact",
       };
     }
   }
   if (input.structuredKey) {
-    const { data: structuredSuppression } = await supabase
-      .from("merchant_user_overrides")
-      .select("id")
-      .eq("user_id", input.userId)
-      .eq("normalized_pattern", input.structuredKey)
-      .eq("evidence_context_key", "structured_merchant_name")
-      .eq("action", "suppress")
-      .maybeSingle();
+    const { data: structuredSuppression } = tier(1);
     if (structuredSuppression) {
       return { merchantId: null, suppressed: true, source: "suppressed" };
     }
-    const { data: structured } = await supabase
-      .from("merchant_user_overrides")
-      .select("merchant_id")
-      .eq("user_id", input.userId)
-      .eq("normalized_pattern", input.structuredKey)
-      .eq("evidence_context_key", "structured_merchant_name")
-      .eq("action", "map")
-      .maybeSingle();
+    const { data: structured } = tier(2);
     if (structured?.merchant_id) {
       return {
         merchantId: structured.merchant_id,
         suppressed: false,
-        source: "user_structured",
+        source: isAutomaticEvidence(structured.evidence_type)
+          ? "auto_structured"
+          : "user_structured",
       };
     }
   }
-  const canonicalDomain = canonicalMerchantDomain(input.merchantDomain);
   if (canonicalDomain) {
-    const { data: domainMerchant, error } = await supabase
-      .from("merchants")
-      .select("id")
-      .eq("domain", canonicalDomain)
-      .maybeSingle();
+    const { data: domainMerchant, error } = tier(3);
     if (error) throw error;
     if (domainMerchant?.id) {
       return {
@@ -158,23 +261,45 @@ export async function resolveMerchantInternally(
     }
   }
   for (
-    const [key, source] of [
-      [input.descriptorKey, "trusted_exact"],
-      [input.structuredKey, "trusted_structured"],
+    const [key, source, index] of [
+      [input.descriptorKey, "trusted_exact", 4],
+      [input.structuredKey, "trusted_structured", 5],
     ] as const
   ) {
     if (!key) continue;
-    const { data } = await supabase
-      .from("merchant_aliases")
-      .select("merchant_id")
-      .eq("normalized_pattern", key)
-      .eq("is_trusted", true)
-      .limit(1);
+    const { data } = tier(index);
     if (data?.[0]?.merchant_id) {
       return { merchantId: data[0].merchant_id, suppressed: false, source };
     }
   }
+  // Lowest tier: an identity an earlier analysis inferred for this user and
+  // merchant text. Every user choice, evidenced domain and trusted alias wins.
+  if (input.descriptorKey && input.evidenceContextKey === "merchant_text") {
+    const { data: inferred } = tier(6);
+    if (inferred?.merchant_id) {
+      return {
+        merchantId: inferred.merchant_id,
+        suppressed: false,
+        source: "auto_analysis",
+      };
+    }
+  }
   return { merchantId: null, suppressed: false, source: "unresolved" };
+}
+
+/** The shared discovery cache only: no lease, quota or external request. */
+export async function readCachedLogoDevCandidates(
+  supabase: any,
+  normalizedQuery: string,
+): Promise<LogoDevCandidate[] | null> {
+  const { data: cached } = await supabase
+    .from("merchant_search_cache")
+    .select("candidates")
+    .eq("normalized_query", normalizedQuery)
+    .eq("provider", "logo_dev")
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+  return cached ? sanitizeLogoDevCandidates(cached.candidates) : null;
 }
 
 export async function cachedLogoDevCandidates(params: {
@@ -342,7 +467,15 @@ export async function searchMerchantCandidates(params: {
   if (suppression?.suppressed && !params.allowDiscoveryWhenSuppressed) {
     return { candidates: [], cacheHit: false, suppressed: true };
   }
-  const known = await resolveMerchantInternally(params.supabase, params.input);
+  const resolved = await resolveMerchantInternally(
+    params.supabase,
+    params.input,
+  );
+  // An identity analysis only inferred must never narrow the user's own
+  // search to that one merchant: searching is how they correct it.
+  const known: InternalMerchantResolution = resolved.source === "auto_analysis"
+    ? { merchantId: null, suppressed: false, source: "unresolved" }
+    : resolved;
   if (known.merchantId) {
     return {
       candidates: await merchantCandidateById(
@@ -416,8 +549,10 @@ export async function resolveMerchant(params: {
   beforeExternalFetch?: () => Promise<void>;
   discover?: () => Promise<LogoDevCandidate[]>;
   persistUnknownDomain?: boolean;
+  /** The same input's internal resolution when a caller already read it. */
+  internal?: InternalMerchantResolution;
 }): Promise<MerchantResolutionResult> {
-  const internal = await resolveMerchantInternally(
+  const internal = params.internal ?? await resolveMerchantInternally(
     params.supabase,
     params.input,
   );

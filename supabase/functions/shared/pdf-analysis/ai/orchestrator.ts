@@ -5,6 +5,10 @@ import type {
   PdfDocumentContent,
 } from "../types.ts";
 import { mergePdfAnalysisResults } from "../completeness.ts";
+import {
+  IMPORT_AI_CONCURRENCY,
+  mapWithConcurrency,
+} from "../../bounded-concurrency.ts";
 import { chunkDocumentContent } from "../utils/chunker.ts";
 import {
   buildPdfSynthesisPrompt,
@@ -172,12 +176,13 @@ export async function runPdfAnalysisOrchestrator(params: {
     );
   }
 
-  const partials: PdfAnalysisResult[] = [];
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalLatencyMs = 0;
 
-  for (const chunk of chunks) {
+  // Chunks are analysed independently, a few at a time; the partial results
+  // are merged in document order exactly as when they ran one after another.
+  const analysed = await mapWithConcurrency(chunks, IMPORT_AI_CONCURRENCY, async (chunk) => {
     const chunkStartedAt = Date.now();
     const chunkContent: PdfDocumentContent = {
       ...params.content,
@@ -235,8 +240,9 @@ export async function runPdfAnalysisOrchestrator(params: {
       requiresReview: parsedChunk.requires_review === true,
       error: parsedChunk.error ?? null,
     });
-    partials.push(parsedChunk);
-  }
+    return parsedChunk;
+  });
+  const partials = analysed as PdfAnalysisResult[];
 
   const mergedPartials = mergePdfAnalysisResults({
     partials,

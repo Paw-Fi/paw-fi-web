@@ -249,6 +249,12 @@ export interface CategoryResolverSession {
   }): Promise<CategoryResolution>;
   /** Database round trips made for resolver lookups. Counts only. */
   readonly lookups: { rules: number; preferences: number; evidence: number };
+  /**
+   * Starts loading learned preferences for a Space before any transaction is
+   * resolved. Reads only; they are used only once a resolve call verifies
+   * that Space for a transaction.
+   */
+  prefetch?(householdId: string | null): void;
 }
 
 const LOOKUP_PAGE_SIZE = 1000;
@@ -370,6 +376,9 @@ export async function openCategoryResolverSession(params: {
 
   return {
     lookups,
+    prefetch: (householdId) => {
+      void loadPreferences(householdId || null);
+    },
     resolve: ({ ctx, householdId, transactionType, ...rest }) => {
       const verified = householdId !== undefined;
       const space = householdId || null;

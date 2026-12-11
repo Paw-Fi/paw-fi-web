@@ -1037,6 +1037,9 @@ async function interactive(params: {
       phases.push(phase);
       if (phase === "extract")
         return Promise.resolve({ decision: "ready", items: params.items });
+      // No cross-check agreement, so the verifier sees the overrides.
+      if (phase === "crosscheck")
+        return Promise.resolve({ decision: "correction" });
       overrides = payload.categoryOverrides;
       return Promise.resolve({ approved: true });
     },
@@ -1097,7 +1100,7 @@ test("interactive on: preference, then remembered description, then one rule; mo
   // The same two model calls as with the resolver off, and no evidence read:
   // this step asks no model.
   const off = await interactive({ items, ctx });
-  assertEquals(on.phases, ["extract", "verify"]);
+  assertEquals(on.phases, ["extract", "crosscheck", "verify"]);
   assertEquals(on.phases, off.phases);
   assertEquals(db.evidenceCalls().length, 0);
   // Rules once, the personal space's preferences once, for four items.

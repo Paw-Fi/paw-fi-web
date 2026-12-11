@@ -43,6 +43,24 @@ function isValidYyyyMmDd(value: string): boolean {
   );
 }
 
+/**
+ * A calendar date a model returned. The model is told to emit YYYY-MM-DD and
+ * has already read the user's date in its own language and regional order, so
+ * only that form (optionally followed by a time) is accepted. Anything else
+ * is returned to the model to restate; a regional order is never guessed
+ * here, because 03/04 is March in one country and April in another.
+ */
+export function canonicalCalendarDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[Tt\s].*)?$/.exec(value.trim());
+  return match && isValidYyyyMmDd(match[1]) ? match[1] : null;
+}
+
+/**
+ * Normalizes a date field sent by an app client. Released app versions send
+ * several numeric layouts, so this stays lenient for them. It must not be
+ * used for a date a model produced: use `canonicalCalendarDate` there.
+ */
 export function normalizeCalendarDateString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();

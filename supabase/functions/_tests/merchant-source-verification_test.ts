@@ -559,18 +559,25 @@ Deno.test("combined interactive review still validates original merchant evidenc
       },
       request: { version: 1, answers: [] },
       includeMerchantVerification: true,
+      // The independent cross-check extraction returns the merchant evidence
+      // the serial verifier used to return; it agrees, so no verifier runs.
       complete: async (phase) => {
         calls++;
+        const item = {
+          type: "expense",
+          amount: 50,
+          category: "groceries",
+          merchant: "小商店",
+          explicitFields: ["merchant"],
+        };
+        const sourceReview = { transactionCount: 1, unrepresented: [] };
         return phase === "extract"
+          ? { decision: "ready", sourceReview, items: [item] }
+          : phase === "crosscheck"
           ? {
             decision: "ready",
-            items: [{
-              type: "expense",
-              amount: 50,
-              category: "groceries",
-              merchant: "小商店",
-              explicitFields: ["merchant"],
-            }],
+            sourceReview,
+            items: [{ ...item, merchantSource: { approved: true, evidence } }],
           }
           : {
             approved: true,

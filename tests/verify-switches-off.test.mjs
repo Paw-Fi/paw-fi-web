@@ -803,14 +803,17 @@ async function analysisHandler(body) {
   await response.text();
   return { ...f, db, seen };
 }
+// The same reads as before. The caller's own category reads (made with the
+// caller's token) now start before the two contact reads instead of between
+// them; no read was added or removed.
 const ANALYSIS_READS = [
   "auth getUser",
-  "select user_contacts",
   "select user_transaction_categories",
   "select user_hidden_transaction_categories",
   "select user_category_preferences",
   "select user_category_remaps",
   "select user_category_preferences",
+  "select user_contacts",
   "select user_contacts",
 ];
 
@@ -834,16 +837,18 @@ test("(g) analysis reads exactly what production reads and hands no resolver to 
 
 test("(g) interactive analysis reads exactly what production reads and gets no resolver", async () => {
   const f = await analysisHandler({ text: "牛乳と卵 1299円", interactive: { version: 1, answers: [] } });
+  // The same reads as before; the caller's own reads and destination catalog
+  // start ahead of the two contact reads.
   assert.deepEqual(trips(f.db), [
     "auth getUser",
-    "select user_contacts",
     "select user_transaction_categories",
     "select user_hidden_transaction_categories",
     "select user_category_remaps",
     "select user_category_preferences",
-    "select user_contacts",
     "select household_members",
     "select accounts",
+    "select user_contacts",
+    "select user_contacts",
   ]);
   assert.equal(f.seen.analysisCalls, 1);
   assert.equal(f.seen.interactive.categoryResolver ?? null, null);

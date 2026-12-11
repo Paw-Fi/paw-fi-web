@@ -263,6 +263,9 @@ export async function setBotPocketFromToolCall(params: {
   }> = [
     { id: pocketId, name: String(savedPocket?.name || nameToUse), percentage },
   ];
+  // Other pockets whose rebalanced share the database did not store. They
+  // are reported, never listed as updated.
+  const notSaved: string[] = [];
   if (hasPercentageArg) {
     const others = (envelopeRows || [])
       .filter((p: any) => p.id !== pocketId)
@@ -283,7 +286,7 @@ export async function setBotPocketFromToolCall(params: {
       const adjustedAmountCents = Math.round(
         (adjustedPct / 100) * totalBudgetCents,
       );
-      await params.supabase
+      const { error: rebalanceError } = await params.supabase
         .from("budget_envelopes")
         .update({
           budget_percentage: adjustedPct,
@@ -291,12 +294,18 @@ export async function setBotPocketFromToolCall(params: {
           updated_at: new Date().toISOString(),
         })
         .eq("id", other.id);
-      await upsertEnvelopeAllocation(
-        params.supabase,
-        other.id,
-        periodMonth,
-        adjustedAmountCents,
-      );
+      const { error: allocationError } = rebalanceError
+        ? { error: rebalanceError }
+        : await upsertEnvelopeAllocation(
+          params.supabase,
+          other.id,
+          periodMonth,
+          adjustedAmountCents,
+        );
+      if (allocationError) {
+        notSaved.push(other.name);
+        continue;
+      }
       updatedPockets.push({
         id: other.id,
         name: other.name,
@@ -310,6 +319,7 @@ export async function setBotPocketFromToolCall(params: {
       success: true,
       pocket: savedPocket || { id: pocketId, name: nameToUse, percentage },
       updated_pockets: updatedPockets,
+      ...(notSaved.length > 0 ? { not_saved: notSaved } : {}),
     },
   };
 }

@@ -8,6 +8,10 @@ export type IdempotencyRecord = {
   media_url?: string;
   delivery?: string;
   error?: string;
+  // The turn ran to completion and response_text is its real reply; only
+  // delivering it failed. A redelivered message sends that reply again
+  // instead of running the turn, and its tools, a second time.
+  turn_completed?: boolean;
 };
 
 async function reportIdempotencyError(

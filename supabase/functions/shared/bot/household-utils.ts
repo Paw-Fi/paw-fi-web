@@ -121,6 +121,32 @@ export function hasExplicitBotSpaceScope(
   );
 }
 
+const SCHEMA_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Field names are schema, values are data. A compound field name carrying the
+ * legacy database term (household_id, householdName) is shown to the model
+ * under the product's term. A key that is not an identifier, or is the bare
+ * word itself, may be the user's own label (a category called "Household")
+ * and is left exactly as stored.
+ */
+function modelFieldName(key: string): string {
+  const lower = key.toLowerCase();
+  if (
+    !SCHEMA_IDENTIFIER.test(key) ||
+    lower === "household" ||
+    lower === "households"
+  ) {
+    return key;
+  }
+  return key.replaceAll("household", "space").replaceAll("Household", "Space");
+}
+
+/**
+ * Prepares a tool result for the model. Values, including every user-defined
+ * name, label and description, pass through unchanged: they are data, and the
+ * model's instructions (not text replacement) govern the wording of replies.
+ */
 export function sanitizeBotToolResultForModel(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sanitizeBotToolResultForModel);
@@ -129,22 +155,13 @@ export function sanitizeBotToolResultForModel(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
         .filter(([key]) => key !== "_backend_failure_reported")
-        .map(([key, item]) => {
-          const modelKey = key
-            .replaceAll("household", "space")
-            .replaceAll("Household", "Space");
-          return [modelKey, sanitizeBotToolResultForModel(item)];
-        }),
+        .map(([key, item]) => [
+          modelFieldName(key),
+          sanitizeBotToolResultForModel(item),
+        ]),
     );
   }
-  if (typeof value !== "string") return value;
-  return sanitizeBotUserFacingText(value);
-}
-
-export function sanitizeBotUserFacingText(value: string): string {
-  return value
-    .replace(/\bhouseholds\b/gi, "shared spaces")
-    .replace(/\bhousehold\b/gi, "shared space");
+  return value;
 }
 
 export function shouldApplyPreferredSpaceDefault(

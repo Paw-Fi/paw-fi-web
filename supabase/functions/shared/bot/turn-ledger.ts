@@ -15,10 +15,33 @@ export const BOT_TOOL_KINDS = {
 
 export type BotToolKind = typeof BOT_TOOL_KINDS[keyof typeof BOT_TOOL_KINDS];
 
+// Where one requested action stands. Only code sets this, from what the
+// backend returned; the model never reports or influences it.
+//
+// - persisted:    a change was confirmed by the persistence layer.
+// - completed:    a read, analysis or draft finished; nothing was changed.
+// - failed:       the backend refused or rejected it; nothing was changed.
+// - unknown:      it was sent, but whether it was stored could not be
+//                 established even after reconciling by its operation key.
+// - not_executed: the model asked for it and it never ran.
+// - needs_input:  it stopped before acting to ask which record is meant.
+export const BOT_ACTION_STATES = {
+  persisted: "persisted",
+  completed: "completed",
+  failed: "failed",
+  unknown: "unknown",
+  notExecuted: "not_executed",
+  needsInput: "needs_input",
+} as const;
+
+export type BotActionState =
+  typeof BOT_ACTION_STATES[keyof typeof BOT_ACTION_STATES];
+
 export interface BotToolExecution {
   tool: string;
   kind: BotToolKind;
   succeeded: boolean;
+  state: BotActionState;
   action?: string;
   evidence: string;
   evidenceTruncated: boolean;
@@ -31,6 +54,8 @@ export interface SavedTransactionFact {
   currency: string | null;
   date: string | null;
   label: string;
+  // The stored category key, exactly as persisted.
+  category: string;
   recurring: boolean;
 }
 
@@ -42,12 +67,19 @@ export interface BotTurnLedger {
 
 export interface BotTurnFacts {
   writeSucceeded: boolean;
+  // A requested change that is not confirmed: rejected, of unknown outcome,
+  // or never run.
   writeFailed: boolean;
   lookupSucceeded: boolean;
   hasUnsavedDraft: boolean;
   toolFailed: boolean;
-  // A transaction save tool ran on this turn, whatever its outcome.
+  // A transaction save was requested on this turn, whatever became of it.
   saveAttempted: boolean;
+  // A change was sent and its outcome could not be established.
+  writeOutcomeUnknown: boolean;
+  // A change other than a transaction save was requested and is not
+  // confirmed.
+  otherChangeNotConfirmed: boolean;
 }
 
 const EVIDENCE_CHARS_PER_TOOL = 6000;
@@ -57,6 +89,13 @@ const TRANSACTION_SAVE_TOOLS = new Set([
   "add_transaction",
   "add_transactions_batch",
 ]);
+// Tools that only produce a draft for the user to confirm. A successful
+// draft is never a stored change.
+const DRAFT_TOOLS = new Set(["analyze_expense", "draft_budget"]);
+
+export function isTransactionSaveTool(tool: string): boolean {
+  return TRANSACTION_SAVE_TOOLS.has(tool);
+}
 // Keys that carry no user-visible fact: internal identifiers, links and
 // transport flags. Dropping them keeps evidence small and free of raw IDs.
 const NON_EVIDENCE_KEY =
@@ -131,6 +170,9 @@ function toSavedTransactionFact(
     currency,
     date: CALENDAR_DATE.test(dateText) ? dateText : null,
     label: (label ?? "").trim().slice(0, 80),
+    category: typeof record.category === "string"
+      ? record.category.trim().slice(0, 60)
+      : "",
     recurring: record.is_recurring === true,
   };
 }
@@ -141,6 +183,39 @@ function unwrapSavedRow(data: unknown): Record<string, unknown> | null {
   const outer = asRecord(data);
   if (!outer || typeof outer.id === "string") return outer;
   return outer.success === false ? null : asRecord(outer.data);
+}
+
+function toolKind(
+  tool: string,
+  toolResult: unknown,
+  stoppedBeforeActing: boolean,
+): BotToolKind {
+  return DRAFT_TOOLS.has(tool)
+    ? BOT_TOOL_KINDS.analysis
+    : stoppedBeforeActing
+    ? BOT_TOOL_KINDS.other
+    : isWriteMutationToolName(tool, toolResult)
+    ? BOT_TOOL_KINDS.write
+    : isRecordLookupToolName(tool, toolResult)
+    ? BOT_TOOL_KINDS.lookup
+    : BOT_TOOL_KINDS.other;
+}
+
+// A stored row is listed once, however many times a retried or repeated
+// call returned it.
+function rememberSaved(ledger: BotTurnLedger, fact: SavedTransactionFact) {
+  if (!ledger.savedTransactions.some((saved) => saved.id === fact.id)) {
+    ledger.savedTransactions.push(fact);
+  }
+}
+
+function requestedTransactionCount(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+): number {
+  if (tool !== "add_transactions_batch") return 1;
+  const rows = args?.transactions;
+  return Array.isArray(rows) && rows.length > 0 ? rows.length : 1;
 }
 
 // Returns whether the tool call is confirmed to have done what it is for.
@@ -157,57 +232,107 @@ export function recordBotToolExecution(
   // context, changed nothing and attempted nothing.
   const stoppedBeforeActing = result?.needs_disambiguation === true ||
     result?.status === "context_refresh_required";
-  const kind: BotToolKind = tool === "analyze_expense"
-    ? BOT_TOOL_KINDS.analysis
-    : stoppedBeforeActing
-    ? BOT_TOOL_KINDS.other
-    : isWriteMutationToolName(tool, toolResult)
-    ? BOT_TOOL_KINDS.write
-    : isRecordLookupToolName(tool, toolResult)
-    ? BOT_TOOL_KINDS.lookup
-    : BOT_TOOL_KINDS.other;
+  const kind = toolKind(tool, toolResult, stoppedBeforeActing);
 
   let succeeded: boolean;
   if (tool === "add_transaction") {
     const fact = result?.success === true
       ? toSavedTransactionFact(unwrapSavedRow(result.data), args?.type)
       : null;
-    if (fact) ledger.savedTransactions.push(fact);
+    if (fact) rememberSaved(ledger, fact);
+    else ledger.batchRowsNotSaved += 1;
     succeeded = fact !== null;
   } else if (tool === "add_transactions_batch") {
     const rows = Array.isArray(result?.results) ? result.results : [];
-    const before = ledger.savedTransactions.length;
+    let saved = 0;
     for (const row of rows) {
       const entry = asRecord(row);
-      const fact = entry?.success === true
+      // A row replayed under its own operation key is already stored: the
+      // persistence function returns the id of the existing transaction.
+      const alreadyStored = entry?.duplicate === true &&
+        entry.duplicateKind === "request";
+      const fact = entry?.success === true || alreadyStored
         ? toSavedTransactionFact(
           { ...asRecord(entry.data), id: entry.id },
           entry.type,
         )
         : null;
-      if (fact) ledger.savedTransactions.push(fact);
-      else ledger.batchRowsNotSaved += 1;
+      if (fact) {
+        rememberSaved(ledger, fact);
+        saved += 1;
+      } else ledger.batchRowsNotSaved += 1;
     }
-    succeeded = ledger.savedTransactions.length > before;
+    // A batch refused as a whole reports no rows; none of them were saved.
+    if (rows.length === 0) {
+      ledger.batchRowsNotSaved += requestedTransactionCount(tool, args);
+    }
+    succeeded = saved > 0;
   } else if (
     kind === BOT_TOOL_KINDS.write || kind === BOT_TOOL_KINDS.analysis
   ) {
     succeeded = result?.success === true && !hasToolError(result);
+    // Parts of a change the tool itself reports as not stored.
+    if (Array.isArray(result?.not_saved)) {
+      ledger.batchRowsNotSaved += result.not_saved.length;
+    }
   } else {
     succeeded = result !== null && result.success !== false &&
       !hasToolError(result) && !stoppedBeforeActing;
   }
+
+  const state: BotActionState = stoppedBeforeActing
+    ? BOT_ACTION_STATES.needsInput
+    : kind === BOT_TOOL_KINDS.write
+    ? succeeded
+      ? BOT_ACTION_STATES.persisted
+      : result?.outcome_unknown === true
+      ? BOT_ACTION_STATES.unknown
+      : BOT_ACTION_STATES.failed
+    : succeeded
+    ? BOT_ACTION_STATES.completed
+    : BOT_ACTION_STATES.failed;
 
   const evidence = compactEvidence(toolResult, EVIDENCE_CHARS_PER_TOOL);
   ledger.executions.push({
     tool,
     kind,
     succeeded,
+    state,
     ...(typeof result?.action === "string" ? { action: result.action } : {}),
     evidence: evidence.text,
     evidenceTruncated: evidence.truncated,
   });
   return succeeded;
+}
+
+// Tool calls the model asked for that were never run, for example because
+// the turn reached its tool limit. They are recorded so that a requested
+// change that did not happen is never silently absent from the turn.
+export function recordUnexecutedToolCalls(
+  ledger: BotTurnLedger,
+  calls:
+    | ReadonlyArray<{ name?: unknown; args?: unknown } | null | undefined>
+    | null
+    | undefined,
+): void {
+  for (const call of calls ?? []) {
+    const tool = typeof call?.name === "string" ? call.name : "";
+    if (!tool) continue;
+    if (TRANSACTION_SAVE_TOOLS.has(tool)) {
+      ledger.batchRowsNotSaved += requestedTransactionCount(
+        tool,
+        asRecord(call?.args),
+      );
+    }
+    ledger.executions.push({
+      tool,
+      kind: toolKind(tool, null, false),
+      succeeded: false,
+      state: BOT_ACTION_STATES.notExecuted,
+      evidence: JSON.stringify({ status: BOT_ACTION_STATES.notExecuted }),
+      evidenceTruncated: false,
+    });
+  }
 }
 
 export function summarizeBotTurn(ledger: BotTurnLedger): BotTurnFacts {
@@ -225,6 +350,13 @@ export function summarizeBotTurn(ledger: BotTurnLedger): BotTurnFacts {
     saveAttempted: ledger.executions.some((item) =>
       TRANSACTION_SAVE_TOOLS.has(item.tool)
     ),
+    writeOutcomeUnknown: ledger.executions.some((item) =>
+      item.state === BOT_ACTION_STATES.unknown
+    ),
+    otherChangeNotConfirmed: ledger.executions.some((item) =>
+      item.kind === BOT_TOOL_KINDS.write && !item.succeeded &&
+      !TRANSACTION_SAVE_TOOLS.has(item.tool)
+    ),
   };
 }
 
@@ -240,6 +372,7 @@ export function buildTurnEvidence(ledger: BotTurnLedger): string {
       tool: item.tool,
       kind: item.kind,
       outcome: item.succeeded ? "succeeded" : "failed",
+      state: item.state,
       ...(item.action ? { action: item.action } : {}),
       result,
       result_truncated: item.evidenceTruncated ||
@@ -261,6 +394,7 @@ export interface BotTurnAudit {
     tool: string;
     kind: BotToolKind;
     outcome: "succeeded" | "failed";
+    state: BotActionState;
     action?: string;
   }>;
   saved_transaction_ids: string[];
@@ -274,10 +408,47 @@ export function buildTurnAudit(ledger: BotTurnLedger): BotTurnAudit {
       tool: item.tool,
       kind: item.kind,
       outcome: item.succeeded ? "succeeded" as const : "failed" as const,
+      state: item.state,
       ...(item.action ? { action: item.action } : {}),
     })),
     saved_transaction_ids: ledger.savedTransactions.map((item) => item.id)
       .slice(0, 50),
     batch_rows_not_saved: ledger.batchRowsNotSaved,
+  };
+}
+
+// The server-controlled result of one turn, for clients that render or act
+// on it. It is computed from tool outcomes only.
+export interface BotTurnResult {
+  status:
+    | "no_change"
+    | "persisted"
+    | "partially_persisted"
+    | "failed"
+    | "unknown"
+    | "pending_confirmation";
+  saved_transactions: SavedTransactionFact[];
+  not_saved_count: number;
+  operations: BotTurnAudit["operations"];
+}
+
+export function buildTurnResult(ledger: BotTurnLedger): BotTurnResult {
+  const facts = summarizeBotTurn(ledger);
+  const status: BotTurnResult["status"] = facts.writeOutcomeUnknown
+    ? "unknown"
+    : facts.writeSucceeded
+    ? facts.writeFailed || ledger.batchRowsNotSaved > 0
+      ? "partially_persisted"
+      : "persisted"
+    : facts.writeFailed
+    ? "failed"
+    : facts.hasUnsavedDraft
+    ? "pending_confirmation"
+    : "no_change";
+  return {
+    status,
+    saved_transactions: ledger.savedTransactions.slice(0, 50),
+    not_saved_count: ledger.batchRowsNotSaved,
+    operations: buildTurnAudit(ledger).operations,
   };
 }

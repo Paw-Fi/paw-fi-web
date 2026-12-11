@@ -43,9 +43,10 @@ export const REPLY_GROUNDING_VERDICTS = {
 export type ReplyGroundingVerdict =
   typeof REPLY_GROUNDING_VERDICTS[keyof typeof REPLY_GROUNDING_VERDICTS];
 
+// There is one mode. An earlier "observe" mode recorded a false claim and
+// delivered it anyway; no setting can do that any more.
 export const REPLY_GROUNDING_MODES = {
   enforce: "enforce",
-  observe: "observe",
 } as const;
 
 export type ReplyGroundingMode =
@@ -57,6 +58,24 @@ export interface ReplyGroundingAudit {
   corrected: boolean;
   replaced: boolean;
   mode: ReplyGroundingMode;
+  // "backend" when code wrote the whole reply from tool outcomes and no
+  // model text was delivered. Such a reply needs no verifier.
+  author?: "backend";
+}
+
+// Audit entry for a reply written entirely by the backend.
+export function backendAuthoredAudit(
+  mode: ReplyGroundingMode,
+  replaced: boolean,
+): ReplyGroundingAudit {
+  return {
+    verdict: "not_assessed",
+    assessor: "skipped",
+    corrected: false,
+    replaced,
+    mode,
+    author: "backend",
+  };
 }
 
 export type GroundBotReplyResult =
@@ -307,11 +326,8 @@ export function buildCorrectivePrompt(
   ].join("\n\n");
 }
 
-export function resolveReplyGroundingMode(value: unknown): ReplyGroundingMode {
-  return String(value ?? "").trim().toLowerCase() ===
-      REPLY_GROUNDING_MODES.observe
-    ? REPLY_GROUNDING_MODES.observe
-    : REPLY_GROUNDING_MODES.enforce;
+export function resolveReplyGroundingMode(_value?: unknown): ReplyGroundingMode {
+  return REPLY_GROUNDING_MODES.enforce;
 }
 
 export async function groundBotReply(params: {
@@ -389,7 +405,7 @@ export async function groundBotReply(params: {
   } catch {
     // Verifier unavailable. A confirmed write keeps its reply because the
     // persisted facts are attached separately; anything else fails closed.
-    return mode === REPLY_GROUNDING_MODES.observe || facts.writeSucceeded
+    return facts.writeSucceeded
       ? {
         status: "accepted",
         text,
@@ -398,10 +414,7 @@ export async function groundBotReply(params: {
       : replace("unverified", "unavailable");
   }
 
-  if (
-    verdict === REPLY_GROUNDING_VERDICTS.grounded ||
-    mode === REPLY_GROUNDING_MODES.observe
-  ) {
+  if (verdict === REPLY_GROUNDING_VERDICTS.grounded) {
     return {
       status: "accepted",
       text,

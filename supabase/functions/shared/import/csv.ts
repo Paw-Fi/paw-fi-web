@@ -18,12 +18,14 @@ import {
   detectCurrencyFromText,
   extractAmountTokens,
   inferTypeFromText,
+  isStatementColumnLabel,
   normalizeAmountString,
   parseDateFromText,
   type ParseDiagnostics,
   type ParsedTransaction,
   type ParseResult,
   parseStructuredCurrency,
+  STATEMENT_COLUMN_FIELDS,
   stripAmountsAndDates,
 } from "./types.ts";
 
@@ -332,28 +334,6 @@ interface CsvColumnMap {
 }
 
 /**
- * Synonym tables for header matching. Each target field has a list of
- * patterns that match common bank export column names.
- */
-const HEADER_SYNONYMS: Record<keyof CsvColumnMap, RegExp> = {
-  date:
-    /^(date|posted|posting date|transaction date|value date|booked|booking date|trade date|settlement date|effective date|дата|дата проводки|дата операции|дата транзакции|дата платежа)$/i,
-  description:
-    /^(description|details|merchant|memo|narration|reference|narrative|payee|beneficiary|name|transaction description|particulars|remark|remarks|описание|назначение|детали|комментарий|контрагент|получатель|плательщик)$/i,
-  amount:
-    /^(amount|amt|value|sum|total|transaction amount|debit\/credit|net amount|сумма|сумма операции|сумма в валюте счета|сумма в валюте операции)$/i,
-  moneyOut:
-    /^(debit|money out|withdrawal|paid|paid out|outflow|expense|dr|debit amount|debit amt|withdrawals|расход|расходы|списание|дебет)$/i,
-  moneyIn:
-    /^(credit|money in|deposit|received|inflow|income|cr|credit amount|credit amt|deposits|приход|поступление|поступления|зачисление|кредит)$/i,
-  currency:
-    /^(currency|ccy|cur|currency code|валюта|валюта счета|валюта операции)$/i,
-  category:
-    /^(category|type|transaction type|trans type|category\/type|категория|тип операции)$/i,
-  type: /^(type|transaction type|trans type|txn type|тип|вид операции)$/i,
-};
-
-/**
  * Detect which columns map to which fields by matching header names.
  * Returns null if neither date nor amount can be detected (no usable header).
  */
@@ -376,9 +356,9 @@ export function detectCsvHeaderMap(headerRow: string[]): CsvColumnMap | null {
     const header = normalized[i];
     if (!header) continue;
 
-    for (const [field, regex] of Object.entries(HEADER_SYNONYMS)) {
-      if (regex.test(header) && map[field as keyof CsvColumnMap] === -1) {
-        map[field as keyof CsvColumnMap] = i;
+    for (const field of STATEMENT_COLUMN_FIELDS) {
+      if (isStatementColumnLabel(field, header) && map[field] === -1) {
+        map[field] = i;
         break; // First match wins for this column
       }
     }
@@ -396,6 +376,15 @@ export function detectCsvHeaderMap(headerRow: string[]): CsvColumnMap | null {
 // ---------------------------------------------------------------------------
 // Row-level transaction extraction
 // ---------------------------------------------------------------------------
+
+/** The text of the row's debit, credit and amount cells. */
+function moneyCellText(cells: string[], columnMap: CsvColumnMap | null): string {
+  if (!columnMap) return "";
+  return [columnMap.moneyOut, columnMap.moneyIn, columnMap.amount]
+    .filter((index) => index >= 0)
+    .map((index) => cells[index] || "")
+    .join(" ");
+}
 
 /**
  * Extract a transaction from a single CSV data row using the detected column map.
@@ -425,9 +414,11 @@ function extractTransactionFromRow(
     : stripAmountsAndDates(joined) || joined;
 
   // --- Currency ---
+  // Without a currency column only the money cells can state a currency.
+  // Words in a description are never read as currency codes.
   const currencySource = columnMap && columnMap.currency >= 0
     ? cells[columnMap.currency]
-    : joined;
+    : moneyCellText(cells, columnMap);
   const currency = columnMap && columnMap.currency >= 0
     ? parseStructuredCurrency(currencySource || "", callerCurrency)
     : detectCurrencyFromText(currencySource, callerCurrency);

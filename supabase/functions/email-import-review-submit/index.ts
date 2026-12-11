@@ -11,6 +11,7 @@ import {
   hashEmailImportReviewToken,
   isValidReviewToken,
   resolveStoredReviewDecision,
+  reviewAmountEvidence,
   reviewDecisionOptionIds,
   validateStoredReviewDecisions,
 } from "../shared/email-import-review.ts";
@@ -179,7 +180,10 @@ serve(async (request) => {
         transaction &&
         sanitizeTransactionSourceGrounding({
           sourceText: item.evidence_text,
-          item: transaction,
+          item: {
+            ...transaction,
+            amountEvidence: reviewAmountEvidence(item, optionIds),
+          },
         });
       if (!grounded?.grounded) {
         await supabase

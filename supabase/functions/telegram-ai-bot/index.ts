@@ -32,6 +32,7 @@ import {
 import { insertChatMessage } from "../shared/chat-helpers.ts";
 import {
   isRetryableGeminiError,
+  botPreRequestDelayMs,
   sendGeminiMessageWithRetry,
 } from "../shared/gemini-retry.ts";
 import {
@@ -95,7 +96,7 @@ import { setBotPocketFromToolCall } from "../shared/bot/pocket-tools.ts";
 import { executeManageRecurringTool } from "../shared/bot/recurring-tool.ts";
 import {
   invokeTransactionDelete,
-  invokeTransactionSave,
+  executeTransactionSave,
   merchantIdentitySaveFields,
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
@@ -153,16 +154,25 @@ import { annotateUnsavedAnalysisResult } from "../shared/bot/mutation-claim-guar
 import {
   buildGroundingRecord,
   createVertexReplyAssessor,
+  backendAuthoredAudit,
   groundBotReply,
   type ReplyGroundingAudit,
   resolveReplyGroundingMode,
 } from "../shared/bot/reply-grounding.ts";
 import {
+  type BotTurnLedger,
   createBotTurnLedger,
   recordBotToolExecution,
+  recordUnexecutedToolCalls,
   summarizeBotTurn,
 } from "../shared/bot/turn-ledger.ts";
-import { appendTurnStatus } from "../shared/bot/save-receipt.ts";
+import {
+  appendTurnStatus,
+  buildBackendTurnReply,
+  buildInterruptedTurnText,
+  wantsModelFollowUp,
+} from "../shared/bot/save-receipt.ts";
+import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
@@ -176,7 +186,6 @@ import {
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
-  sanitizeBotUserFacingText,
   upsertBotSpaceMetaFromToolResult,
 } from "../shared/bot/household-utils.ts";
 import { jsonResponse } from "../shared/bot/http-utils.ts";
@@ -214,7 +223,8 @@ import {
 } from "../shared/user-preferred-currency.ts";
 
 const MODEL_NAME = "gemini-3.1-flash-lite";
-const FALLBACK_MODEL_NAME = "gemini-2.5-flash";
+// The next supported model after the primary; gemini-2.5-flash is deprecated.
+const FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite";
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("Telegram");
 
 const PROCESSING_ACK_MESSAGES = [
@@ -253,7 +263,7 @@ const PROCESSING_ACK_DELAY_MS = 3000;
 const IDEMPOTENCY_TTL_MINUTES = 60;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const TYPING_ACTION_INTERVAL_MS = 4000;
-const GEMINI_PRE_REQUEST_DELAY_MS = 1200;
+const GEMINI_PRE_REQUEST_DELAY_MS = botPreRequestDelayMs();
 const GEMINI_MAX_RETRIES = 1;
 const GEMINI_REQUEST_TIMEOUT_MS = 60000;
 
@@ -752,7 +762,12 @@ Deno.serve(async (req: Request) => {
   if (reserve.status === "duplicate") {
     stopTypingHeartbeat();
     const cached = reserve.result;
-    if (cached?.response_text) {
+    // Only a reply that was actually produced is sent again. A failed turn's
+    // record holds an internal marker, never text for the user.
+    if (
+      cached?.response_text &&
+      (cached.status === "done" || cached.turn_completed === true)
+    ) {
       console.log("[telegram-ai-bot] idempotency duplicate", {
         chatId,
         messageId,
@@ -803,6 +818,9 @@ Deno.serve(async (req: Request) => {
     (async () => {
       const debugNotes: string[] = [];
       let telegramResponseSent = false;
+      // The current turn's ledger, visible to the error path so it never
+      // reports a failure for a change that was stored.
+      let interruptedLedger: BotTurnLedger | null = null;
       let replyLanguage = "en";
       try {
         const { data: contextDataRaw, error: contextError } = await supabase
@@ -1392,6 +1410,10 @@ Deno.serve(async (req: Request) => {
         let toolSucceededAny = false;
         // Ground truth for this turn, built only from tool results.
         const turnLedger = createBotTurnLedger();
+        // One stable identity per requested save, so this message can never
+        // store the same transaction twice.
+        const operationKeys = createBotOperationKeys(idempotencyKey);
+        interruptedLedger = turnLedger;
         const assessReply = createVertexReplyAssessor({ vertexConfig });
         const groundingMode = resolveReplyGroundingMode(
           Deno.env.get("BOT_REPLY_GROUNDING_MODE"),
@@ -1415,6 +1437,13 @@ Deno.serve(async (req: Request) => {
             functionCalls.length === 0 ||
             toolIterations >= toolIterationBudget
           ) {
+            if (functionCalls && functionCalls.length > 0) {
+              // The turn's tool limit was reached. These calls never ran: they
+              // are recorded as not executed, and the text the model wrote
+              // alongside them, before anything happened, is not a reply.
+              recordUnexecutedToolCalls(turnLedger, functionCalls);
+              finalResponseText = "";
+            }
             // No reply reaches the user until an independent multilingual
             // verifier has compared it with what the tools actually did.
             const grounding = await groundBotReply({
@@ -1449,6 +1478,10 @@ Deno.serve(async (req: Request) => {
             break;
           }
           const toolResponses: any[] = [];
+          operationKeys.beginModelResponse();
+          // Text the model wrote alongside tool calls was written before any of
+          // them ran. It is never delivered.
+          finalResponseText = "";
           for (const call of functionCalls) {
             let toolResult: any = {};
             applyPreferredSpaceDefaultToToolCall(call, preferredSpaceId);
@@ -1464,7 +1497,9 @@ Deno.serve(async (req: Request) => {
               args: sanitizeArgs(call.args),
             });
 
-            try {
+            // Every exit from this dispatch reaches the bookkeeping below, so each
+            // call gets exactly one tool response and one entry in the turn ledger.
+            toolDispatch: try {
               if (
                 [
                   "list_expenses",
@@ -1738,14 +1773,7 @@ Deno.serve(async (req: Request) => {
                   toolResult = {
                     error: "You do not have access to that space",
                   };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const normalizedScope = String(
                   normalizeSpaceScope(call.args.space_scope) ||
@@ -1871,14 +1899,7 @@ Deno.serve(async (req: Request) => {
                 );
                 if (!transactionResult.ok) {
                   toolResult = { error: transactionResult.error };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const transaction = transactionResult.transaction;
                 const { householdId, spaceMeta } = resolveBotSpaceScope(
@@ -1892,14 +1913,7 @@ Deno.serve(async (req: Request) => {
                   toolResult = {
                     error: "You do not have access to that space",
                   };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const splitConfig =
                   householdId && !spaceMeta?.isPortfolio
@@ -1921,14 +1935,7 @@ Deno.serve(async (req: Request) => {
                   );
                 if (requestedWallet.error) {
                   toolResult = { error: requestedWallet.error };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const currencyResult = resolveWalletTransactionCurrency({
                   wallet: requestedWallet,
@@ -1941,16 +1948,9 @@ Deno.serve(async (req: Request) => {
                 });
                 if (currencyResult.error || !currencyResult.currency) {
                   toolResult = { error: currencyResult.error };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
-                const { data, error } = await invokeTransactionSave(
+                const saved = await executeTransactionSave(
                   supabase,
                   internalFunctionKey,
                   userId,
@@ -1984,17 +1984,27 @@ Deno.serve(async (req: Request) => {
                     privacyScope: call.args.privacy_scope,
                     preferredTimezone: userTimezone,
                     notifyActor: true,
+                    idempotencyKey: await operationKeys.saveKey({
+                      type: transaction.type,
+                      amount: transaction.amount,
+                      currency: currencyResult.currency,
+                      date: transaction.date!,
+                      householdId,
+                      accountId: requestedWallet.accountId,
+                      isRecurring: call.args.is_recurring === true,
+                    }),
                   },
                 );
-                const success = !error && data?.success === true;
+                const { data, error } = saved;
+                const success = "success" in saved.result;
                 const formatted = success
                   ? ""
                   : (await formatInvokeErrorWithResponseBody(
                       error ?? data?.error,
                     )) || "Failed to save transaction";
-                toolResult = success
-                  ? { success: true, data: data?.data ?? data }
-                  : { error: formatted };
+                // The model is given what the persistence function reported,
+                // never the transport error.
+                toolResult = saved.result;
                 if (success && call.args.is_recurring === true) {
                   const newRecurringId = data?.data?.id || data?.id;
                   if (newRecurringId) {
@@ -2036,14 +2046,7 @@ Deno.serve(async (req: Request) => {
                   : [];
                 if (rows.length === 0) {
                   toolResult = { error: "No transactions provided" };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const { householdId, spaceMeta } = resolveBotSpaceScope(
                   call.args,
@@ -2056,14 +2059,7 @@ Deno.serve(async (req: Request) => {
                   toolResult = {
                     error: "You do not have access to that space",
                   };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
                 const isPortfolio =
                   spaceMeta?.isPortfolio ?? call.args.is_portfolio === true;
@@ -2139,6 +2135,15 @@ Deno.serve(async (req: Request) => {
                       : {};
 
                   batchTransactions.push({
+                    idempotencyKey: await operationKeys.saveKey({
+                      type: transaction.type,
+                      amount: transaction.amount,
+                      currency: currencyResult.currency,
+                      date: transaction.date!,
+                      householdId,
+                      accountId: requestedWallet.accountId,
+                      isRecurring: row.is_recurring === true,
+                    }),
                     type: transaction.type,
                     amount: transaction.amount,
                     category: transaction.category,
@@ -2170,14 +2175,7 @@ Deno.serve(async (req: Request) => {
 
                 if (batchBuildError) {
                   toolResult = { error: batchBuildError };
-                  lastToolResult = toolResult;
-                  toolResponses.push({
-                    functionResponse: {
-                      name: call.name,
-                      response: sanitizeBotToolResultForModel(toolResult),
-                    },
-                  });
-                  continue;
+                  break toolDispatch;
                 }
 
                 const { data, error } = await supabase.functions.invoke(
@@ -2297,6 +2295,7 @@ Deno.serve(async (req: Request) => {
                 }
               } else if (call.name === "create_wallet_transfer") {
                 const walletResult = await createBotWalletTransferFromToolCall({
+                  operationKeys,
                   supabase,
                   internalFunctionKey,
                   userId,
@@ -2576,15 +2575,7 @@ Deno.serve(async (req: Request) => {
                         ),
                       ].join("\n"),
                     };
-                    lastToolResult = toolResult;
-                    lastToolCallName = call.name;
-                    toolResponses.push({
-                      functionResponse: {
-                        name: call.name,
-                        response: sanitizeBotToolResultForModel(toolResult),
-                      },
-                    });
-                    continue;
+                    break toolDispatch;
                   }
 
                   const resolved = await resolveBotTransactionSelection({
@@ -3058,13 +3049,7 @@ Deno.serve(async (req: Request) => {
                       toolResult = {
                         error: "You do not have access to that space",
                       };
-                      toolResponses.push({
-                        functionResponse: {
-                          name: call.name,
-                          response: sanitizeBotToolResultForModel(toolResult),
-                        },
-                      });
-                      continue;
+                      break toolDispatch;
                     }
 
                     const dateStr = (
@@ -3121,6 +3106,9 @@ Deno.serve(async (req: Request) => {
                           name: string;
                           percentage: number;
                         }> = [];
+                        // Pockets the database did not store. They are
+                        // reported, never listed as updated.
+                        const pocketsNotSaved: string[] = [];
                         let pocketBuildError: string | null = null;
                         for (const pocket of pockets) {
                           const pocketName = (pocket?.name || "")
@@ -3140,10 +3128,6 @@ Deno.serve(async (req: Request) => {
                             normalizeEnvelopeName(pocketName),
                           );
                           const nameToUse = canonical?.name || pocketName;
-                          updatedPockets.push({
-                            name: nameToUse,
-                            percentage: clampedPct,
-                          });
                           const envRes = await upsertEnvelope(
                             supabase,
                             budgetRes.data.id,
@@ -3156,8 +3140,13 @@ Deno.serve(async (req: Request) => {
                             { color: pocket?.color, icon: pocket?.icon },
                           );
                           if (envRes.error || !envRes.data?.id) {
+                            pocketsNotSaved.push(nameToUse);
                             continue;
                           }
+                          updatedPockets.push({
+                            name: nameToUse,
+                            percentage: clampedPct,
+                          });
                           savedPockets.push(envRes.data);
                           await upsertEnvelopeAllocation(
                             supabase,
@@ -3186,6 +3175,9 @@ Deno.serve(async (req: Request) => {
                               budget: budgetRes.data,
                               pockets: savedPockets,
                               updated_pockets: updatedPockets,
+                              ...(pocketsNotSaved.length > 0
+                                ? { not_saved: pocketsNotSaved }
+                                : {}),
                             };
                       }
                     }
@@ -3231,13 +3223,7 @@ Deno.serve(async (req: Request) => {
                     toolResult = {
                       error: "You do not have access to that space",
                     };
-                    toolResponses.push({
-                      functionResponse: {
-                        name: call.name,
-                        response: sanitizeBotToolResultForModel(toolResult),
-                      },
-                    });
-                    continue;
+                    break toolDispatch;
                   }
                   const budgetRes = await getBudgetStatusDirect(
                     supabase,
@@ -3273,6 +3259,7 @@ Deno.serve(async (req: Request) => {
                 }
               } else if (call.name === "manage_recurring") {
                 toolResult = await executeManageRecurringTool({
+                  operationKeys,
                   supabase,
                   internalFunctionKey,
                   userId,
@@ -3372,6 +3359,20 @@ Deno.serve(async (req: Request) => {
             });
           }
 
+          // When the turn only asked to save transactions and code can state the
+          // outcome by itself, the reply is written by the backend from the
+          // stored rows. No model writes it and none needs to review it.
+          const backendReply = wantsModelFollowUp(functionCalls)
+            ? null
+            : buildBackendTurnReply(turnLedger, replyLanguage);
+          if (backendReply) {
+            finalResponseText = backendReply.text;
+            groundingAudit = backendAuthoredAudit(
+              groundingMode,
+              backendReply.replacesStatus,
+            );
+            break;
+          }
           try {
             const nextResult = await sendGeminiMessageWithRetry(
               activeChat as any,
@@ -3454,7 +3455,6 @@ Deno.serve(async (req: Request) => {
           writeFailed: turnFacts.writeFailed,
           language: replyLanguage,
         });
-        finalResponseText = sanitizeBotUserFacingText(finalResponseText);
 
         // Persist the incoming user message AFTER Gemini/tool flow so history doesn't echo it.
         const chartFromText = extractQuickChartUrl(finalResponseText);
@@ -3576,7 +3576,11 @@ Deno.serve(async (req: Request) => {
             await sendTelegramMessage(
               TELEGRAM_BOT_TOKEN,
               chatId,
-              buildProcessingFailureMessage(replyLanguage),
+              buildInterruptedTurnText(
+                interruptedLedger,
+                replyLanguage,
+                buildProcessingFailureMessage(replyLanguage),
+              ),
             );
             telegramResponseSent = true;
           } catch (sendError) {

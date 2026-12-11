@@ -3,7 +3,9 @@
 import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 import {
+  buildLegacyWalletCaptureIdempotencyKey,
   buildWalletCaptureIdempotencyKey,
+  findCaptureSavedUnderLegacyKey,
   getLocalYyyyMmDdInTimeZone,
   isAiUserPreferredCurrencyContextValid,
   isNotificationCaptureSource,
@@ -19,6 +21,7 @@ import {
   resolveWalletTransactionDate,
   resolveWalletTransactionMerchant,
   resolveWalletTransactionPackageName,
+  sameWalletCaptureMerchant,
   usesAiAccountCurrencyContext,
   usesAiUserPreferredCurrency,
 } from "../shared/wallet-capture.ts";
@@ -343,6 +346,200 @@ Deno.test(
     );
   },
 );
+
+Deno.test("wallet capture idempotency key tells merchants apart in every script", () => {
+  const keyFor = (merchantName: string) =>
+    buildWalletCaptureIdempotencyKey({
+      captureSource: "android_notification_listener",
+      userId: "user-1",
+      transactionType: "expense" as const,
+      amountCents: 50000,
+      currency: "JPY",
+      date: "2026-03-11",
+      explicitKey: null,
+      householdId: null,
+      isPortfolio: false,
+      merchantName,
+    });
+
+  const pairs = [
+    ["スターバックス", "ローソン"],
+    ["星巴克", "全家便利商店"],
+    ["ستاربكس", "كارفور"],
+    ["Кофейня", "Пятёрочка"],
+    ["स्टारबक्स", "बिग बाज़ार"],
+    ["Café Nero", "Caffè Nero Express"],
+  ];
+  for (const [first, second] of pairs) {
+    assertEquals(keyFor(first) === keyFor(second), false, `${first} / ${second}`);
+  }
+  // Spacing, case and punctuation still do not make a new key.
+  assertEquals(keyFor("スターバックス  コーヒー"), keyFor("スターバックス・コーヒー"));
+  assertEquals(keyFor("Trader Joe's"), keyFor("TRADER JOE S"));
+  // An ASCII name keeps exactly the key it had before.
+  assertEquals(
+    keyFor("Trader Joe's #552").split("|")[5],
+    "trader joe s 552",
+  );
+});
+
+Deno.test("a capture saved under the legacy key is recognized only with matching merchant evidence", () => {
+  const partsFor = (merchantName: string, explicitKey: string | null = null) => ({
+    captureSource: "android_notification_listener",
+    userId: "user-1",
+    transactionType: "expense" as const,
+    amountCents: 50000,
+    currency: "JPY",
+    date: "2026-03-11",
+    explicitKey,
+    householdId: null,
+    isPortfolio: false,
+    merchantName,
+  });
+
+  // Before the change, every non-Latin merchant produced this same key.
+  const starbucks = buildLegacyWalletCaptureIdempotencyKey(partsFor("スターバックス"));
+  const lawson = buildLegacyWalletCaptureIdempotencyKey(partsFor("ローソン"));
+  assertEquals(typeof starbucks, "string");
+  assertEquals(starbucks, lawson);
+  assertEquals(starbucks!.split("|")[5], "");
+  // ...which is why the key alone is not evidence of the same purchase.
+  assertEquals(sameWalletCaptureMerchant("スターバックス", "ローソン"), false);
+  assertEquals(sameWalletCaptureMerchant("スターバックス", "スターバックス "), true);
+  assertEquals(sameWalletCaptureMerchant("Café Nero", "CAFÉ  NERO"), true);
+  assertEquals(sameWalletCaptureMerchant("ستاربكس", "كارفور"), false);
+  assertEquals(sameWalletCaptureMerchant("", ""), false);
+  assertEquals(sameWalletCaptureMerchant(null, "ローソン"), false);
+
+  // An accented Latin merchant also had a different, lossy legacy key.
+  assertEquals(
+    buildLegacyWalletCaptureIdempotencyKey(partsFor("Café Nero"))!.split("|")[5],
+    "caf nero",
+  );
+  // No transition is needed where the key never changed.
+  assertEquals(buildLegacyWalletCaptureIdempotencyKey(partsFor("Starbucks")), null);
+  assertEquals(
+    buildLegacyWalletCaptureIdempotencyKey(partsFor("スターバックス", "client-key-1")),
+    null,
+  );
+});
+
+Deno.test("a retry across the key change is not saved twice, and a different purchase is not merged", async () => {
+  const fakeDatabase = (rows: {
+    expense?: Record<string, unknown> | null;
+    claim?: Record<string, unknown> | null;
+  }) => ({
+    from: (table: string) => {
+      const filters: Record<string, unknown> = {};
+      const query = {
+        select: () => query,
+        eq: (column: string, value: unknown) => {
+          filters[column] = value;
+          return query;
+        },
+        maybeSingle: () => {
+          const row = table === "expenses" ? rows.expense : rows.claim;
+          const keyColumn = table === "expenses"
+            ? "wallet_capture_idempotency_key"
+            : "key";
+          const matches = row && filters[keyColumn] === "legacy-key" &&
+            filters.user_id === "user-1";
+          return Promise.resolve({ data: matches ? row : null, error: null });
+        },
+      };
+      return query;
+    },
+  });
+  const capture = {
+    legacyKey: "legacy-key",
+    userId: "user-1",
+    merchant: "スターバックス",
+    merchantDisplay: "スターバックス",
+    description: "スターバックス ¥500",
+    captureSource: "android_notification_listener",
+  };
+  const savedRow = {
+    id: "expense-1",
+    category: "coffee & tea",
+    amount_cents: 50000,
+    currency: "JPY",
+    merchant: "スターバックス",
+    raw_text: "スターバックス ¥500",
+  };
+
+  // The same capture, saved before the key change: returned as a duplicate.
+  const retry = await findCaptureSavedUnderLegacyKey(
+    fakeDatabase({ expense: savedRow }),
+    capture,
+  );
+  assertEquals(retry?.status, "saved");
+  if (retry?.status === "saved") {
+    assertEquals(retry.response.duplicate, true);
+    assertEquals((retry.response.data as { id: string }).id, "expense-1");
+  }
+
+  // A different merchant that only shared the lossy legacy key: not merged.
+  assertEquals(
+    await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ expense: { ...savedRow, merchant: "ローソン", raw_text: "ローソン ¥500" } }),
+      capture,
+    ),
+    null,
+  );
+  // The user renamed the merchant afterwards: the description still matches.
+  assertEquals(
+    (await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ expense: { ...savedRow, merchant: "Starbucks" } }),
+      capture,
+    ))?.status,
+    "saved",
+  );
+  // Still being processed by the earlier deployment: retry later, no second save.
+  assertEquals(
+    await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ claim: { id: "c1", result: null, created_at: new Date().toISOString() } }),
+      capture,
+    ),
+    { status: "processing" },
+  );
+  // An abandoned claim, another user's row, or no legacy key: proceed.
+  assertEquals(
+    await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ claim: { id: "c1", result: null, created_at: "2026-01-01T00:00:00Z" } }),
+      capture,
+    ),
+    null,
+  );
+  assertEquals(
+    await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ expense: savedRow }),
+      { ...capture, userId: "user-2" },
+    ),
+    null,
+  );
+  assertEquals(
+    await findCaptureSavedUnderLegacyKey(
+      fakeDatabase({ expense: savedRow }),
+      { ...capture, legacyKey: null },
+    ),
+    null,
+  );
+});
+
+Deno.test("a legacy capture's merchant or note is never read as a currency", () => {
+  const currencyFor = (tx: Record<string, unknown>) =>
+    resolveWalletCaptureCurrency({
+      captureSource: "android_notification_listener",
+      preferredCurrency: "USD",
+      accountCurrency: "USD",
+      tx,
+    });
+  assertEquals(currencyFor({ currency: "USD", merchantName: "Pen Island", note: "Pen Island 5.00" }), "USD");
+  assertEquals(currencyFor({ currency: "USD", rawMerchant: "TRY AGAIN CAFE", note: "Paid 12.00" }), "USD");
+  assertEquals(currencyFor({ currency: "USD", merchantName: "Bob's Top Cup" }), "USD");
+  // Notation beside the amount is still honoured for these clients.
+  assertEquals(currencyFor({ currency: "USD", note: "You paid PEN 5.00 at Tottus" }), "PEN");
+});
 
 Deno.test("wallet capture idempotency key varies by merchant and scope", () => {
   const base = {

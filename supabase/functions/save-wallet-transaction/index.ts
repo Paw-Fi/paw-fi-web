@@ -64,6 +64,7 @@ import {
   resolveEffectiveSplit,
 } from "../shared/household-auto-split.ts";
 import {
+  buildLegacyWalletCaptureIdempotencyKey,
   buildWalletCaptureIdempotencyKey,
   getLocalYyyyMmDdInTimeZone,
   hasAmbiguousWalletCaptureCurrencyEvidence,
@@ -74,6 +75,7 @@ import {
   normalizeWalletCaptureSource,
   resolveStrongWalletCaptureCurrencyEvidence,
   resolveWalletCaptureCurrency,
+  findCaptureSavedUnderLegacyKey,
   resolveWalletCaptureDefaultAccount,
   resolveWalletCaptureScope,
   resolveWalletTransactionCurrency,
@@ -1623,7 +1625,9 @@ Deno.serve(async (req: Request) => {
           },
     );
 
-    const requestIdempotencyKey = buildWalletCaptureIdempotencyKey({
+    const idempotencyKeyParts: Parameters<
+      typeof buildWalletCaptureIdempotencyKey
+    >[0] = {
       explicitKey: isNotificationCapture
         ? buildServerScopedAndroidIdempotencyKey({
             explicitKey: body.idempotencyKey,
@@ -1642,7 +1646,32 @@ Deno.serve(async (req: Request) => {
       cardLabel: tx.cardLabel,
       externalSourceId: tx.externalSourceId,
       packageName: resolveWalletTransactionPackageName(tx),
+    };
+    const requestIdempotencyKey =
+      buildWalletCaptureIdempotencyKey(idempotencyKeyParts);
+
+    // A capture first sent before merchant names of every script were kept in
+    // the key was saved under a key that dropped them. A retry of it must not
+    // be saved a second time under the new key.
+    const earlierCapture = await findCaptureSavedUnderLegacyKey(supabase, {
+      legacyKey: buildLegacyWalletCaptureIdempotencyKey(idempotencyKeyParts),
+      userId,
+      merchant: merchantForStorage,
+      merchantDisplay,
+      description,
+      captureSource,
+      processingTtlMs: IDEMPOTENCY_PROCESSING_TTL_MS,
     });
+    if (earlierCapture?.status === "saved") {
+      return successResponse(earlierCapture.response);
+    }
+    if (earlierCapture?.status === "processing") {
+      return errorResponse(
+        "An identical wallet capture is already being processed",
+        409,
+        "REQUEST_IN_PROGRESS",
+      );
+    }
 
     const claimResult = await claimWalletCaptureIdempotencyKey(
       supabase,

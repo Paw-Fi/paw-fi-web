@@ -238,6 +238,10 @@ async function interactive(params: {
           ],
         });
       }
+      // No cross-check agreement, so the verifier sees the overrides.
+      if (phase === "crosscheck") {
+        return Promise.resolve({ decision: "correction" });
+      }
       overrides = payload.categoryOverrides;
       // The verifier can approve or reject; it never supplies a category.
       return Promise.resolve({ approved: true, category: ELSEWHERE });
@@ -269,7 +273,7 @@ for (const [script, stated, merchant, description] of STATED) {
       });
       assertEquals(run.category, stated);
       assertEquals(run.overrides, []);
-      assertEquals(run.phases, ["extract", "verify"]);
+      assertEquals(run.phases, ["extract", "crosscheck", "verify"]);
     });
 
     test(`interactive, resolver on, ${script}, ${where}: a stated category beats preference, memory, rule and model, and reads nothing`, async () => {
@@ -297,7 +301,7 @@ for (const [script, stated, merchant, description] of STATED) {
       assertEquals(run.category, stated);
       assertEquals(run.overrides, []);
       // The same two model calls as with the resolver off, and no lookup.
-      assertEquals(run.phases, ["extract", "verify"]);
+      assertEquals(run.phases, ["extract", "crosscheck", "verify"]);
       assertEquals(db.reads.length, readsAfterOpening);
       assertEquals(db.rpcCalls, []);
     });

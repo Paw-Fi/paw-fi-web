@@ -462,8 +462,9 @@ export function mapPlaidPersonalFinanceCategory(
 }
 
 /**
- * Smart category normalization with robust fallback handling
- * Maps various category inputs to standardized categories with intelligent matching
+ * Maps a category label to a built-in category when the whole label is a
+ * built-in key, an exact bank-provider code or an exact legacy alias.
+ * Anything else is "other" here; callers keep user-defined labels as written.
  */
 export function normalizeCategory(raw: string | null): string {
   if (!raw) return "other";
@@ -636,23 +637,11 @@ export function normalizeCategory(raw: string | null): string {
     savings: "savings",
   };
 
-  if (categoryMappings[normalized]) {
+  // Whole-label aliases only. A label is never matched because it contains,
+  // or is contained in, another: "barber" is not "bar", "art" is not
+  // "party", and a user's own category keeps the name they gave it.
+  if (Object.hasOwn(categoryMappings, normalized)) {
     return categoryMappings[normalized];
-  }
-
-  for (const [pattern, target] of Object.entries(categoryMappings)) {
-    if (normalized.includes(pattern) || pattern.includes(normalized)) {
-      return target;
-    }
-  }
-
-  for (const allowedCategory of ALLOWED_CATEGORIES) {
-    if (
-      normalized.includes(allowedCategory) ||
-      allowedCategory.includes(normalized)
-    ) {
-      return allowedCategory;
-    }
   }
 
   console.warn(

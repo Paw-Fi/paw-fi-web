@@ -39,6 +39,7 @@ import {
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
 import {
   isRetryableGeminiError,
+  botPreRequestDelayMs,
   sendGeminiMessageWithRetry,
 } from "../shared/gemini-retry.ts";
 import {
@@ -90,7 +91,7 @@ import { setBotPocketFromToolCall } from "../shared/bot/pocket-tools.ts";
 import { executeManageRecurringTool } from "../shared/bot/recurring-tool.ts";
 import {
   invokeTransactionDelete,
-  invokeTransactionSave,
+  executeTransactionSave,
   merchantIdentitySaveFields,
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
@@ -149,16 +150,26 @@ import { annotateUnsavedAnalysisResult } from "../shared/bot/mutation-claim-guar
 import {
   buildGroundingRecord,
   createVertexReplyAssessor,
+  backendAuthoredAudit,
   groundBotReply,
   type ReplyGroundingAudit,
   resolveReplyGroundingMode,
 } from "../shared/bot/reply-grounding.ts";
 import {
+  type BotTurnLedger,
+  buildTurnResult,
   createBotTurnLedger,
   recordBotToolExecution,
+  recordUnexecutedToolCalls,
   summarizeBotTurn,
 } from "../shared/bot/turn-ledger.ts";
-import { appendTurnStatus } from "../shared/bot/save-receipt.ts";
+import {
+  appendTurnStatus,
+  buildBackendTurnReply,
+  buildInterruptedTurnText,
+  wantsModelFollowUp,
+} from "../shared/bot/save-receipt.ts";
+import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
@@ -172,7 +183,6 @@ import {
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
-  sanitizeBotUserFacingText,
   upsertBotSpaceMetaFromToolResult,
 } from "../shared/bot/household-utils.ts";
 import { jsonResponse } from "../shared/bot/http-utils.ts";
@@ -214,7 +224,8 @@ import {
 // --- Constants & Types ---
 
 const MODEL_NAME = "gemini-3.1-flash-lite";
-const FALLBACK_MODEL_NAME = "gemini-2.5-flash";
+// The next supported model after the primary; gemini-2.5-flash is deprecated.
+const FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite";
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("WhatsApp");
 
 const PROCESSING_ACK_DELAY_MS = 1000;
@@ -223,7 +234,7 @@ const TWILIO_WHATSAPP_BACKLOG_CUTOFF_MS = Date.parse("2026-12-08T00:00:00Z");
 const TWILIO_MESSAGE_LOOKUP_TIMEOUT_MS = 2000;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const TYPING_FOLLOW_UP_DELAY_MS = 24000;
-const GEMINI_PRE_REQUEST_DELAY_MS = 1200;
+const GEMINI_PRE_REQUEST_DELAY_MS = botPreRequestDelayMs();
 const GEMINI_MAX_RETRIES = 1;
 const GEMINI_REQUEST_TIMEOUT_MS = 30000;
 const WHATSAPP_CHUNK_TARGET_CHARS = 1450;
@@ -234,6 +245,9 @@ type IdempotencyRecord = {
   media_url?: string;
   delivery?: "twiml" | "api" | "template";
   error?: string;
+  // The turn ran to completion and response_text is its real reply; only
+  // delivering it failed.
+  turn_completed?: boolean;
 };
 
 function xmlResponse(xml: string, status = 200) {
@@ -993,6 +1007,34 @@ Deno.serve(async (req: Request) => {
 
     const sessionId = payload.session_id || `app:${userId}`;
     const messageText = payload.message?.toString() || "";
+    // The client's own id for this message. A request repeated with the same
+    // id is answered with the reply already produced, and every save in the
+    // turn keeps the same operation key, so a retry can never store a
+    // transaction twice.
+    const clientMessageId =
+      typeof payload.client_message_id === "string"
+        ? payload.client_message_id.trim().slice(0, 100)
+        : "";
+    const appIdempotencyKey = clientMessageId
+      ? `app_chat:${userId}:${clientMessageId}`
+      : null;
+    if (appIdempotencyKey) {
+      const reserve = await reserveTwilioIdempotency(
+        supabase,
+        appIdempotencyKey,
+      );
+      const earlier = reserve.status === "duplicate" ? reserve.result : null;
+      if (
+        earlier?.status === "done" &&
+        typeof earlier.response_text === "string"
+      ) {
+        return jsonResponse({
+          text: earlier.response_text,
+          mediaUrl: earlier.media_url,
+          replayed: true,
+        });
+      }
+    }
     const attachments: any[] = Array.isArray(payload.attachments)
       ? payload.attachments
       : [];
@@ -1165,6 +1207,9 @@ Deno.serve(async (req: Request) => {
     let modelReplyUnavailable = false;
     // Ground truth for this turn, built only from tool results.
     const turnLedger = createBotTurnLedger();
+    // One stable identity per requested save, so this message can never
+    // store the same transaction twice.
+    const operationKeys = createBotOperationKeys(appIdempotencyKey);
     const assessReply = createVertexReplyAssessor({ vertexConfig });
     const groundingMode = resolveReplyGroundingMode(
       Deno.env.get("BOT_REPLY_GROUNDING_MODE"),
@@ -1236,6 +1281,13 @@ Deno.serve(async (req: Request) => {
         functionCalls.length === 0 ||
         toolIterations >= toolIterationBudget
       ) {
+        if (functionCalls && functionCalls.length > 0) {
+          // The turn's tool limit was reached. These calls never ran: they
+          // are recorded as not executed, and the text the model wrote
+          // alongside them, before anything happened, is not a reply.
+          recordUnexecutedToolCalls(turnLedger, functionCalls);
+          finalResponseText = "";
+        }
         // No reply reaches the user until an independent multilingual
         // verifier has compared it with what the tools actually did.
         const grounding = await groundBotReply({
@@ -1270,6 +1322,10 @@ Deno.serve(async (req: Request) => {
         break;
       }
       const toolResponses: any[] = [];
+      operationKeys.beginModelResponse();
+      // Text the model wrote alongside tool calls was written before any of
+      // them ran. It is never delivered.
+      finalResponseText = "";
       for (const call of functionCalls) {
         let toolResult = {};
         applyPreferredSpaceDefaultToToolCall(call, preferredSpaceId);
@@ -1278,7 +1334,9 @@ Deno.serve(async (req: Request) => {
           shouldRouteListExpensesToFinancialInsight(call.args)
             ? "financial_insight"
             : call.name;
-        try {
+        // Every exit from this dispatch reaches the bookkeeping below, so each
+        // call gets exactly one tool response and one entry in the turn ledger.
+        toolDispatch: try {
           if (
             [
               "list_expenses",
@@ -1896,13 +1954,7 @@ Deno.serve(async (req: Request) => {
             });
             if (!transactionResult.ok) {
               toolResult = { error: transactionResult.error };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
             const transaction = transactionResult.transaction;
             const canUseHouseholdSplits =
@@ -1925,7 +1977,7 @@ Deno.serve(async (req: Request) => {
             );
             if (requestedWallet.error) {
               toolResult = { error: requestedWallet.error };
-              continue;
+              break toolDispatch;
             }
             const currencyResult = resolveWalletTransactionCurrency({
               wallet: requestedWallet,
@@ -1936,7 +1988,7 @@ Deno.serve(async (req: Request) => {
             });
             if (currencyResult.error || !currencyResult.currency) {
               toolResult = { error: currencyResult.error };
-              continue;
+              break toolDispatch;
             }
             console.log(
               "[twilio-whatsapp-ai-bot] add_transaction: invoking save",
@@ -1952,7 +2004,7 @@ Deno.serve(async (req: Request) => {
                     call.args.is_portfolio === true),
               },
             );
-            const { data, error } = await invokeTransactionSave(
+            const saved = await executeTransactionSave(
               supabase,
               INTERNAL_FUNCTION_KEY,
               userId,
@@ -1988,8 +2040,18 @@ Deno.serve(async (req: Request) => {
                 privacyScope: call.args.privacy_scope,
                 preferredTimezone: userTimezone,
                 notifyActor: true,
+                idempotencyKey: await operationKeys.saveKey({
+                  type: transaction.type,
+                  amount: transaction.amount,
+                  currency: currencyResult.currency,
+                  date: transaction.date!,
+                  householdId,
+                  accountId: requestedWallet.accountId,
+                  isRecurring: call.args.is_recurring === true,
+                }),
               },
             );
+            const { data, error } = saved;
             console.log(
               "[twilio-whatsapp-ai-bot] add_transaction: save result",
               {
@@ -1998,12 +2060,8 @@ Deno.serve(async (req: Request) => {
                 error: error ? String(error) : null,
               },
             );
-            toolResult =
-              !error && data?.success === true
-                ? { success: true, data: data?.data ?? data }
-                : {
-                    error: error ?? data?.error ?? "Failed to save transaction",
-                  };
+            // What the persistence function reported, and nothing else.
+            toolResult = saved.result;
           } else if (call.name === "add_transactions_batch") {
             // Batch save for multiple transactions
             const rawTransactions = Array.isArray(call.args.transactions)
@@ -2109,6 +2167,15 @@ Deno.serve(async (req: Request) => {
                 }
 
                 batchTransactions.push({
+                  idempotencyKey: await operationKeys.saveKey({
+                    type: transaction.type,
+                    amount: transaction.amount,
+                    currency: currencyResult.currency,
+                    date: transaction.date!,
+                    householdId,
+                    accountId: requestedWallet.accountId,
+                    isRecurring: tx.is_recurring === true,
+                  }),
                   type: transaction.type,
                   amount: transaction.amount,
                   category: transaction.category,
@@ -2141,7 +2208,7 @@ Deno.serve(async (req: Request) => {
               }
 
               if ((toolResult as any)?.error) {
-                continue;
+                break toolDispatch;
               }
 
               // Call save-transactions-batch via direct function invoke.
@@ -2233,6 +2300,7 @@ Deno.serve(async (req: Request) => {
             }
           } else if (call.name === "create_wallet_transfer") {
             const walletResult = await createBotWalletTransferFromToolCall({
+              operationKeys,
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
@@ -2334,6 +2402,20 @@ Deno.serve(async (req: Request) => {
           },
         });
       }
+      // When the turn only asked to save transactions and code can state the
+      // outcome by itself, the reply is written by the backend from the
+      // stored rows. No model writes it and none needs to review it.
+      const backendReply = wantsModelFollowUp(functionCalls)
+        ? null
+        : buildBackendTurnReply(turnLedger, userLang);
+      if (backendReply) {
+        finalResponseText = backendReply.text;
+        groundingAudit = backendAuthoredAudit(
+          groundingMode,
+          backendReply.replacesStatus,
+        );
+        break;
+      }
       try {
         const finalResult = await sendGeminiMessageWithRetry(
           activeChat as any,
@@ -2406,7 +2488,6 @@ Deno.serve(async (req: Request) => {
       writeFailed: appTurnFacts.writeFailed,
       language: userLang,
     });
-    finalResponseText = sanitizeBotUserFacingText(finalResponseText);
     // What was and was not stored is stated by code from the tool outcomes,
     // in the user's own language, number and date format.
     finalResponseText = appendTurnStatus({
@@ -2436,10 +2517,22 @@ Deno.serve(async (req: Request) => {
       { grounding: appGroundingRecord.metadata },
     );
 
+    // A replaced reply carries no chart from the turn it replaced.
+    const appMediaUrl = groundingAudit?.replaced ? undefined : mediaUrl;
+    if (appIdempotencyKey) {
+      await updateTwilioIdempotency(supabase, appIdempotencyKey, {
+        status: "done",
+        response_text: finalResponseText,
+        media_url: appMediaUrl,
+      });
+    }
     return jsonResponse({
       text: finalResponseText,
-      // A replaced reply carries no chart from the turn it replaced.
-      mediaUrl: groundingAudit?.replaced ? undefined : mediaUrl,
+      mediaUrl: appMediaUrl,
+      // What the turn actually did, from tool outcomes only. Clients render
+      // saved transactions and refresh their data from this, never from the
+      // wording of `text`.
+      turn: buildTurnResult(turnLedger),
     });
   }
 
@@ -2545,10 +2638,41 @@ Deno.serve(async (req: Request) => {
     const reserve = await reserveTwilioIdempotency(supabase, idempotencyKey);
     if (reserve.status === "duplicate") {
       const existing = reserve.result;
+      if (
+        existing?.status === "failed" &&
+        existing.turn_completed === true &&
+        typeof existing.response_text === "string" &&
+        existing.response_text.trim()
+      ) {
+        // The turn already ran; only its reply was not delivered. Send that
+        // reply again. Running the turn again would repeat its tools.
+        const resent = await sendWhatsAppMessageInChunks(
+          twilioAccountSid,
+          twilioAuthToken,
+          to,
+          from,
+          existing.response_text,
+        );
+        if (resent.success) {
+          await updateTwilioIdempotency(supabase, idempotencyKey, {
+            ...existing,
+            status: "done",
+          });
+        }
+        return xmlResponse(buildTwimlMessage(null));
+      }
       if (existing?.status === "failed") {
-        await updateTwilioIdempotency(supabase, idempotencyKey, {
-          status: "processing",
-        });
+        // Only one redelivery may take a failed turn over; a concurrent one
+        // finds the row already claimed and stops.
+        const { data: claimed, error: claimError } = await supabase
+          .from("idempotency_keys")
+          .update({ result: { status: "processing" } })
+          .eq("key", idempotencyKey)
+          .eq("result->>status", "failed")
+          .select("key");
+        if (claimError || !Array.isArray(claimed) || claimed.length === 0) {
+          return xmlResponse(buildTwimlMessage(null));
+        }
       } else {
         if (existing?.status === "processing") {
           await sendTwilioWhatsAppTypingIndicator(
@@ -3008,6 +3132,9 @@ Deno.serve(async (req: Request) => {
   }
   debugLog(WHATSAPP_DEBUG, "session ready", { sessionId });
 
+  // The current turn's ledger, visible to the delivery and error paths so
+  // they never report a failure for a change that was stored.
+  let twilioTurnLedger: BotTurnLedger | null = null;
   const computeTwilioResponse = async () => {
     // 4. Handle Input (Text vs Image)
     let userMessageContent = body;
@@ -3225,6 +3352,8 @@ Deno.serve(async (req: Request) => {
 
       const pockets = Array.isArray(draft.pockets) ? draft.pockets : [];
       const created: any[] = [];
+      // Pockets the database did not store. They are reported, never dropped.
+      const notSaved: string[] = [];
       for (const p of pockets) {
         const canonical = envelopeNameMap.get(normalizeEnvelopeName(p.name));
         const pocketName = canonical?.name || p.name;
@@ -3259,14 +3388,16 @@ Deno.serve(async (req: Request) => {
             draft.period_month,
             alloc_cents,
           );
-        } else if (envErr) {
-          const formatted = formatInvokeError(envErr);
-          if (WHATSAPP_DEBUG) {
-            debugNotes.push(`envelope upsert error: ${formatted}`);
+        } else {
+          notSaved.push(pocketName);
+          if (envErr && WHATSAPP_DEBUG) {
+            debugNotes.push(
+              `envelope upsert error: ${formatInvokeError(envErr)}`,
+            );
           }
         }
       }
-      return { budgetRow, pockets: created };
+      return { budgetRow, pockets: created, notSaved };
     };
 
     const historyParts = await loadGeminiChatHistory({ supabase, sessionId });
@@ -3468,6 +3599,10 @@ Deno.serve(async (req: Request) => {
     let toolSucceededAny = false;
     // Ground truth for this turn, built only from tool results.
     const turnLedger = createBotTurnLedger();
+    // One stable identity per requested save, so this message can never
+    // store the same transaction twice.
+    const operationKeys = createBotOperationKeys(idempotencyKey);
+    twilioTurnLedger = turnLedger;
     const assessReply = createVertexReplyAssessor({ vertexConfig });
     const groundingMode = resolveReplyGroundingMode(
       Deno.env.get("BOT_REPLY_GROUNDING_MODE"),
@@ -3498,6 +3633,13 @@ Deno.serve(async (req: Request) => {
         functionCalls.length === 0 ||
         toolIterations >= toolIterationBudget
       ) {
+        if (functionCalls && functionCalls.length > 0) {
+          // The turn's tool limit was reached. These calls never ran: they
+          // are recorded as not executed, and the text the model wrote
+          // alongside them, before anything happened, is not a reply.
+          recordUnexecutedToolCalls(turnLedger, functionCalls);
+          finalResponseText = "";
+        }
         // No reply reaches the user until an independent multilingual
         // verifier has compared it with what the tools actually did.
         const grounding = await groundBotReply({
@@ -3532,6 +3674,10 @@ Deno.serve(async (req: Request) => {
         break;
       }
       const toolResponses: any[] = [];
+      operationKeys.beginModelResponse();
+      // Text the model wrote alongside tool calls was written before any of
+      // them ran. It is never delivered.
+      finalResponseText = "";
       for (const call of functionCalls) {
         let toolResult = {};
         applyPreferredSpaceDefaultToToolCall(call, preferredSpaceId);
@@ -3544,7 +3690,9 @@ Deno.serve(async (req: Request) => {
           name: call.name,
           args: call.args,
         });
-        try {
+        // Every exit from this dispatch reaches the bookkeeping below, so each
+        // call gets exactly one tool response and one entry in the turn ledger.
+        toolDispatch: try {
           if (
             [
               "list_expenses",
@@ -3824,13 +3972,7 @@ Deno.serve(async (req: Request) => {
               !(await ensureHouseholdMember(supabase, householdId, userId))
             ) {
               toolResult = { error: "You do not have access to that space" };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
 
             const requestedAccount = await resolveWalletForTransactionToolCall(
@@ -3842,13 +3984,7 @@ Deno.serve(async (req: Request) => {
             );
             if (requestedAccount.error) {
               toolResult = { error: requestedAccount.error };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
 
             const dateStr = normalizeDateInput(
@@ -3865,13 +4001,7 @@ Deno.serve(async (req: Request) => {
             );
             if (!normalizedTransaction.ok) {
               toolResult = { error: normalizedTransaction.error };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
             const transaction = normalizedTransaction.transaction;
             const currencyResult = resolveWalletTransactionCurrency({
@@ -3883,13 +4013,7 @@ Deno.serve(async (req: Request) => {
             });
             if (currencyResult.error || !currencyResult.currency) {
               toolResult = { error: currencyResult.error };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
             const recurrenceRule = call.args.is_recurring
               ? buildRecurrenceRule(call.args, transaction.date!) || {
@@ -3911,7 +4035,7 @@ Deno.serve(async (req: Request) => {
                 )
               : {};
 
-            const { data, error } = await invokeTransactionSave(
+            const saved = await executeTransactionSave(
               supabase,
               INTERNAL_FUNCTION_KEY,
               userId,
@@ -3937,16 +4061,26 @@ Deno.serve(async (req: Request) => {
                 privacyScope: call.args.privacy_scope,
                 preferredTimezone: userTimezone,
                 notifyActor: true,
+                idempotencyKey: await operationKeys.saveKey({
+                  type: type,
+                  amount: transaction.amount,
+                  currency: currencyResult.currency,
+                  date: transaction.date!,
+                  householdId,
+                  accountId: requestedAccount.accountId,
+                  isRecurring: !!call.args.is_recurring,
+                }),
               },
             );
-            const success = !error && data?.success === true;
+            const { data, error } = saved;
+            const success = "success" in saved.result;
             const formatted = success
               ? ""
               : formatInvokeError(error ?? data?.error) ||
                 "Failed to save transaction";
-            toolResult = success
-              ? { success: true, data: data?.data ?? data }
-              : { error: formatted };
+            // The model is given what the persistence function reported,
+            // never the transport error.
+            toolResult = saved.result;
 
             // If this was a recurring transaction, set active recurring context
             // so follow-up operations like "remind me 4 days before" work
@@ -4006,13 +4140,7 @@ Deno.serve(async (req: Request) => {
 
             if (rawTransactions.length === 0) {
               toolResult = { error: "No transactions provided" };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
 
             // Resolve household context
@@ -4025,13 +4153,7 @@ Deno.serve(async (req: Request) => {
               !(await ensureHouseholdMember(supabase, householdId, userId))
             ) {
               toolResult = { error: "You do not have access to that space" };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
             const isPortfolio =
               spaceMeta?.isPortfolio ??
@@ -4105,6 +4227,15 @@ Deno.serve(async (req: Request) => {
               }
 
               batchTransactions.push({
+                idempotencyKey: await operationKeys.saveKey({
+                  type: transaction.type,
+                  amount: transaction.amount,
+                  currency: currencyResult.currency,
+                  date: transaction.date!,
+                  householdId,
+                  accountId: requestedWallet.accountId,
+                  isRecurring: tx.is_recurring === true,
+                }),
                 type: transaction.type,
                 amount: transaction.amount,
                 category: transaction.category,
@@ -4137,13 +4268,7 @@ Deno.serve(async (req: Request) => {
             }
 
             if ((toolResult as any)?.error) {
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
 
             // Call save-transactions-batch
@@ -4272,6 +4397,7 @@ Deno.serve(async (req: Request) => {
             }
           } else if (call.name === "create_wallet_transfer") {
             const walletResult = await createBotWalletTransferFromToolCall({
+              operationKeys,
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
@@ -4740,13 +4866,7 @@ Deno.serve(async (req: Request) => {
               !(await ensureHouseholdMember(supabase, householdId, userId))
             ) {
               toolResult = { error: "You do not have access to that space" };
-              toolResponses.push({
-                functionResponse: {
-                  name: call.name,
-                  response: sanitizeBotToolResultForModel(toolResult),
-                },
-              });
-              continue;
+              break toolDispatch;
             }
             const type = call.args.type || undefined;
             const normalizedScope = String(
@@ -4947,6 +5067,9 @@ Deno.serve(async (req: Request) => {
                     success: true,
                     budget: res.budgetRow,
                     pockets: res.pockets,
+                    ...(res.notSaved?.length
+                      ? { not_saved: res.notSaved }
+                      : {}),
                   };
                   sessionState = clearPendingBudget(sessionState);
                   await saveSessionState(
@@ -4985,6 +5108,7 @@ Deno.serve(async (req: Request) => {
                   success: true,
                   budget: res.budgetRow,
                   pockets: res.pockets,
+                  ...(res.notSaved?.length ? { not_saved: res.notSaved } : {}),
                 };
                 sessionState = clearPendingBudget(sessionState);
                 await saveSessionState(
@@ -5096,6 +5220,7 @@ Deno.serve(async (req: Request) => {
             lastGeneratedChartUrl = url;
           } else if (call.name === "manage_recurring") {
             toolResult = await executeManageRecurringTool({
+              operationKeys,
               supabase,
               internalFunctionKey: INTERNAL_FUNCTION_KEY,
               userId,
@@ -5247,6 +5372,20 @@ Deno.serve(async (req: Request) => {
       }
 
       // Send tool outputs back to Gemini with error handling
+      // When the turn only asked to save transactions and code can state the
+      // outcome by itself, the reply is written by the backend from the
+      // stored rows. No model writes it and none needs to review it.
+      const backendReply = wantsModelFollowUp(functionCalls)
+        ? null
+        : buildBackendTurnReply(turnLedger, userLang);
+      if (backendReply) {
+        finalResponseText = backendReply.text;
+        groundingAudit = backendAuthoredAudit(
+          groundingMode,
+          backendReply.replacesStatus,
+        );
+        break;
+      }
       try {
         const nextResult = await sendGeminiMessageWithRetry(
           activeChat as any,
@@ -5317,7 +5456,6 @@ Deno.serve(async (req: Request) => {
       writeFailed: turnFacts.writeFailed,
       language: userLang,
     });
-    finalResponseText = sanitizeBotUserFacingText(finalResponseText);
     const chartFromText = extractQuickChartUrl(finalResponseText);
     // A chart belongs to the reply that explained it. When that reply was
     // replaced by a notice, the chart is not sent either.
@@ -5436,7 +5574,11 @@ Deno.serve(async (req: Request) => {
           twilioAuthToken,
           to,
           from,
-          botMessage("deliveryFailed", userLang),
+          buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            botMessage("deliveryFailed", userLang),
+          ),
         );
         if (!fallbackResult.success) {
           console.error(
@@ -5448,6 +5590,7 @@ Deno.serve(async (req: Request) => {
           await updateTwilioIdempotency(supabase, idempotencyKey, {
             status: "failed",
             delivery: "api",
+            turn_completed: true,
             response_text: persistedContent,
             media_url: mediaUrl || undefined,
             error: sendResult.error || "unknown",
@@ -5490,7 +5633,11 @@ Deno.serve(async (req: Request) => {
           twilioAuthToken,
           to,
           from,
-          botMessage("deliveryFailed", userLang),
+          buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            botMessage("deliveryFailed", userLang),
+          ),
         );
         if (!fallbackResult.success) {
           console.error(
@@ -5502,6 +5649,7 @@ Deno.serve(async (req: Request) => {
           await updateTwilioIdempotency(supabase, idempotencyKey, {
             status: "failed",
             delivery: "api",
+            turn_completed: true,
             response_text: persistedContent,
             media_url: mediaUrl || undefined,
             error: sendResult.error || "unknown",
@@ -5542,7 +5690,11 @@ Deno.serve(async (req: Request) => {
           twilioAuthToken,
           to,
           from,
-          botMessage("deliveryFailed", userLang),
+          buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            botMessage("deliveryFailed", userLang),
+          ),
         );
         if (!fallbackResult.success) {
           console.error(
@@ -5554,6 +5706,7 @@ Deno.serve(async (req: Request) => {
           await updateTwilioIdempotency(supabase, idempotencyKey, {
             status: "failed",
             delivery: "api",
+            turn_completed: true,
             response_text: persistedContent,
             media_url: mediaUrl || undefined,
             error: sendResult.error || "unknown",
@@ -5607,9 +5760,13 @@ Deno.serve(async (req: Request) => {
             "[twilio-whatsapp-ai-bot] Async processing failed:",
             error,
           );
-          const errorMessage = isRetryableGeminiError(error)
-            ? buildGeminiHighDemandMessage(userLang)
-            : buildProcessingFailureMessage(userLang);
+          const errorMessage = buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            isRetryableGeminiError(error)
+              ? buildGeminiHighDemandMessage(userLang)
+              : buildProcessingFailureMessage(userLang),
+          );
           await sendWhatsAppMessage(
             twilioAccountSid,
             twilioAuthToken,
@@ -5666,9 +5823,13 @@ Deno.serve(async (req: Request) => {
       }
       return xmlResponse(
         buildTwimlMessage(
-          isRetryableGeminiError(error)
-            ? buildGeminiHighDemandMessage(userLang)
-            : buildProcessingFailureMessage(userLang),
+          buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            isRetryableGeminiError(error)
+              ? buildGeminiHighDemandMessage(userLang)
+              : buildProcessingFailureMessage(userLang),
+          ),
         ),
       );
     }
@@ -5700,9 +5861,13 @@ Deno.serve(async (req: Request) => {
     }
     return xmlResponse(
       buildTwimlMessage(
-        isRetryableGeminiError(raceResult.error)
-          ? buildGeminiHighDemandMessage(userLang)
-          : buildProcessingFailureMessage(userLang),
+        buildInterruptedTurnText(
+          twilioTurnLedger,
+          userLang,
+          isRetryableGeminiError(raceResult.error)
+            ? buildGeminiHighDemandMessage(userLang)
+            : buildProcessingFailureMessage(userLang),
+        ),
       ),
     );
   }
@@ -5724,9 +5889,13 @@ Deno.serve(async (req: Request) => {
         if (result.type === "done") {
           await deliverTwilioResponse(result.data, "api");
         } else {
-          const errorMessage = isRetryableGeminiError(result.error)
-            ? buildGeminiHighDemandMessage(userLang)
-            : buildProcessingFailureMessage(userLang);
+          const errorMessage = buildInterruptedTurnText(
+            twilioTurnLedger,
+            userLang,
+            isRetryableGeminiError(result.error)
+              ? buildGeminiHighDemandMessage(userLang)
+              : buildProcessingFailureMessage(userLang),
+          );
           await sendWhatsAppMessage(
             twilioAccountSid,
             twilioAuthToken,

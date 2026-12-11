@@ -1,6 +1,14 @@
 import { normalizeCurrencyCode } from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
+import { sourceHasNumber } from "./source-number-provenance.ts";
 
+/**
+ * Currency resolution for notification captures from app versions that send
+ * no AI currency evidence. No model reads those captures, so this fixed
+ * notation table is their only source of a currency. It has no other caller:
+ * wherever a model extracted the transaction, the model's own structured
+ * answer is validated by `extracted-currency.ts` and this file is not used.
+ */
 export interface OcrCurrencyResolutionInput {
   detectedCurrencySymbol?: string | null;
   detectedCurrencyCode?: string | null;
@@ -101,8 +109,6 @@ const AMBIGUOUS_SYMBOLS = new Set([
 
 const AMBIGUOUS_TEXT_TOKEN_REGEX =
   /[$＄£￡¥￥₩￦₨₣₤₱]|(^|[^A-Za-z])(?:kr|fr|rs)\.?(?=[^A-Za-z]|$)/i;
-const AMBIGUOUS_TEXT_TOKEN_CAPTURE_REGEX =
-  /([$＄£￡¥￥₩￦₨₣₤₱])|(?:^|[^A-Za-z])((?:kr|fr|rs)\.?)(?=[^A-Za-z]|$)/i;
 
 const UNIQUE_SYMBOL_TO_CURRENCY: Record<string, string> = {
   "€": "EUR",
@@ -260,23 +266,82 @@ function normalizeSymbol(value?: string | null): string {
   return (value || "").trim().toUpperCase().replace(/\s+/g, "");
 }
 
+const isCasedLetter = (char: string | undefined): boolean =>
+  char !== undefined && char.toLowerCase() !== char.toUpperCase();
+
+/**
+ * Whether the stretch [start, end) stands beside a number, with at most two
+ * spacing, punctuation or symbol characters between them ("USD 20", "20.00
+ * USD", "USD: $20").
+ */
+function besideNumber(text: string, start: number, end: number): boolean {
+  const numberWithin = (from: number, step: 1 | -1): boolean => {
+    for (let skipped = 0, at = from; skipped <= 2; skipped++, at += step) {
+      const char = text[at];
+      // A line break separates fields; a number on another line is not
+      // this token's amount.
+      if (
+        char === undefined ||
+        char === "\n" ||
+        char === "\r" ||
+        isCasedLetter(char)
+      ) {
+        return false;
+      }
+      if (sourceHasNumber(char)) return true;
+    }
+    return false;
+  };
+  return numberWithin(start - 1, -1) || numberWithin(end, 1);
+}
+
+/**
+ * Letter-only currency notation counts only where it is unmistakably
+ * notation and not an ordinary word: when the evidence is nothing but that
+ * token, or when it is written beside an amount. "PEN 5.00" is Peruvian sol;
+ * "bought a pen" and "Pen Island" are not.
+ */
+function hasCurrencyToken(
+  text: string,
+  token: string,
+  options: { capitalsOnly: boolean },
+): boolean {
+  if (!text || !token) return false;
+  if (text.trim().toUpperCase() === token) return true;
+  const haystack = options.capitalsOnly ? text : text.toUpperCase();
+  for (
+    let at = haystack.indexOf(token);
+    at !== -1;
+    at = haystack.indexOf(token, at + 1)
+  ) {
+    const end = at + token.length;
+    if (isCasedLetter(text[at - 1]) || isCasedLetter(text[end])) continue;
+    if (besideNumber(text, at, end)) return true;
+  }
+  return false;
+}
+
 function hasExplicitCurrencyCode(text: string, code: string): boolean {
-  if (!text || !code) return false;
-  const upperText = text.toUpperCase();
-  const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^A-Z])${escapedCode}([^A-Z]|$)`).test(upperText);
+  return hasCurrencyToken(text, code, { capitalsOnly: true });
 }
 
 function findExplicitCurrencyCodes(text: string): Set<string> {
   const matches = new Set<string>();
-  const upperText = text.toUpperCase();
   for (const code of SUPPORTED_CURRENCY_CODES) {
-    if (hasExplicitCurrencyCode(upperText, code)) matches.add(code);
+    if (hasExplicitCurrencyCode(text, code)) matches.add(code);
   }
   return matches;
 }
 
 function hasExplicitCurrencyName(text: string, name: string): boolean {
+  // A one-word name is as easily an ordinary word or part of a merchant's
+  // name as a currency, so it is held to the same rule as a code.
+  if (!name.includes(" ")) {
+    return (
+      hasCurrencyToken(text, name, { capitalsOnly: false }) ||
+      hasCurrencyToken(text, `${name}S`, { capitalsOnly: false })
+    );
+  }
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     .replace(/\s+/g, "\\s+");
   return new RegExp(`(^|[^A-Z])${escapedName}S?([^A-Z]|$)`, "i").test(text);
@@ -321,17 +386,22 @@ function includesStandaloneToken(text: string, token: string): boolean {
   return false;
 }
 
+/** A symbol made only of letters (DH, KČ) is held to the letter-token rule. */
+function includesNotationToken(text: string, token: string): boolean {
+  return [...token].every(isCasedLetter)
+    ? hasCurrencyToken(text, token, { capitalsOnly: false })
+    : includesStandaloneToken(text, token);
+}
+
 function findLocalizedSymbolCurrenciesInText(
   text: string,
 ): Set<string> {
   const matches = new Set<string>();
-  const rawText = text.toUpperCase();
-
   const sortedSymbols = Object.keys(LOCALIZED_SYMBOL_TO_CURRENCY).sort(
     (left, right) => right.length - left.length,
   );
   for (const localizedSymbol of sortedSymbols) {
-    if (includesStandaloneToken(rawText, localizedSymbol)) {
+    if (includesNotationToken(text, localizedSymbol)) {
       const currency = LOCALIZED_SYMBOL_TO_CURRENCY[localizedSymbol];
       if (SUPPORTED_CURRENCY_CODES.has(currency)) {
         matches.add(currency);
@@ -343,12 +413,11 @@ function findLocalizedSymbolCurrenciesInText(
 
 function findUnambiguousSymbolCurrenciesInText(text: string): Set<string> {
   const matches = new Set<string>();
-  const normalizedText = text.toUpperCase();
   const symbols = Array.from(UNAMBIGUOUS_SYMBOL_TO_CURRENCY.keys()).sort(
     (left, right) => right.length - left.length,
   );
   for (const symbol of symbols) {
-    if (includesStandaloneToken(normalizedText, symbol)) {
+    if (includesNotationToken(text, symbol)) {
       const currency = UNAMBIGUOUS_SYMBOL_TO_CURRENCY.get(symbol);
       if (currency) matches.add(currency);
     }
@@ -418,15 +487,6 @@ export function hasAmbiguousCurrencyEvidenceInOCRText(
   symbol?: string | null,
 ): boolean {
   return hasAmbiguousCurrencySymbol(normalizeEvidenceText(text), symbol);
-}
-
-export function resolveAmbiguousCurrencyEvidenceTokenFromOCRText(
-  text?: string | null,
-): string | null {
-  const match = AMBIGUOUS_TEXT_TOKEN_CAPTURE_REGEX.exec(
-    normalizeEvidenceText(text),
-  );
-  return match?.[1] ?? match?.[2] ?? null;
 }
 
 export function resolveCurrencyFromOCR(

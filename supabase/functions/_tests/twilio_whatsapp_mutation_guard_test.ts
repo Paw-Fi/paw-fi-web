@@ -172,6 +172,41 @@ Deno.test(
   },
 );
 
+Deno.test(
+  "tool results reach the model with user data unchanged and schema fields renamed",
+  () => {
+    const result = {
+      household_id: "h1",
+      householdName: "Casa",
+      is_household_scope: true,
+      category: "household supplies",
+      description: "Household insurance",
+      merchant: "The Household Store",
+      // Maps keyed by the user's own labels are data too.
+      by_category: {
+        Household: 40,
+        "household supplies": 12,
+        "家計": 30,
+      },
+      error: "Household not found",
+    };
+    assertEquals(sanitizeBotToolResultForModel(result), {
+      space_id: "h1",
+      spaceName: "Casa",
+      is_space_scope: true,
+      category: "household supplies",
+      description: "Household insurance",
+      merchant: "The Household Store",
+      by_category: {
+        Household: 40,
+        "household supplies": 12,
+        "家計": 30,
+      },
+      error: "Household not found",
+    });
+  },
+);
+
 const FINALIZE_BASE = {
   toolSucceededAny: false,
   lastBudgetPockets: null,
@@ -300,18 +335,12 @@ Deno.test("every Telegram and WhatsApp chat path uses the shared finalizer", asy
     (whatsappSource.match(/finalizeBotResponseText\(/g) || []).length,
     2,
   );
-  assertEquals(
-    (whatsappSource.match(/sanitizeBotUserFacingText\(finalResponseText\)/g) || [])
-      .length,
-    2,
-  );
+  // Replies are never passed through a word replacement: it rewrote the
+  // user's own category names and descriptions.
+  assertEquals(whatsappSource.includes("sanitizeBotUserFacingText"), false);
   assertEquals(
     (telegramSource.match(/finalizeBotResponseText\(/g) || []).length,
     1,
   );
-  assertEquals(
-    (telegramSource.match(/sanitizeBotUserFacingText\(finalResponseText\)/g) || [])
-      .length,
-    1,
-  );
+  assertEquals(telegramSource.includes("sanitizeBotUserFacingText"), false);
 });

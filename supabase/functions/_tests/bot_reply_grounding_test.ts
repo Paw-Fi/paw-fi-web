@@ -159,7 +159,7 @@ function ground(overrides: {
   chat?: ReturnType<typeof chatOf>;
   language?: string;
   canCorrect?: boolean;
-  mode?: "enforce" | "observe";
+  mode?: "enforce";
   modelReplyUnavailable?: boolean;
 }) {
   return groundBotReply({
@@ -599,19 +599,20 @@ Deno.test("a model failure after a save never invites a duplicate retry", async 
   assertEquals(assessor.seen.length, 0);
 });
 
-Deno.test("observe mode records the verdict without changing the reply", async () => {
+Deno.test("no setting can let an unverified claim through", async () => {
+  // The former "observe" mode delivered a false claim and only recorded it.
+  for (const setting of ["observe", "OBSERVE", undefined, "anything else"]) {
+    assertEquals(resolveReplyGroundingMode(setting), "enforce");
+  }
   const result = await ground({
     replyText: SAVE_CLAIMS.en,
     ledger: ledgerWith(DRAFT_ONLY),
     assess: assessorOf(CLAIMS_ACTION).assess,
-    mode: "observe",
+    mode: resolveReplyGroundingMode("observe"),
   });
-  assertEquals(result.status, "accepted");
-  assertEquals(textOf(result), SAVE_CLAIMS.en);
+  assertEquals(result.status, "replaced");
+  assert(textOf(result) !== SAVE_CLAIMS.en);
   assertEquals(result.audit.verdict, "ungrounded_action");
-  assertEquals(resolveReplyGroundingMode("OBSERVE"), "observe");
-  assertEquals(resolveReplyGroundingMode(undefined), "enforce");
-  assertEquals(resolveReplyGroundingMode("anything else"), "enforce");
 });
 
 Deno.test("notices are chosen so that they are true for the tool outcome", () => {
@@ -709,6 +710,11 @@ Deno.test("receipts are written from stored rows in the user's own format", () =
   }]).savedTransactions;
   assertEquals(
     buildSavedTransactionReceipt([fact], "en"),
+    "🧾 €1.45 · Baluard · groceries · Nov 17, 2026",
+  );
+  // A category that only repeats the label is not printed twice.
+  assertEquals(
+    buildSavedTransactionReceipt([{ ...fact, category: "baluard" }], "en"),
     "🧾 €1.45 · Baluard · Nov 17, 2026",
   );
   const spanish = buildSavedTransactionReceipt([fact], "es");

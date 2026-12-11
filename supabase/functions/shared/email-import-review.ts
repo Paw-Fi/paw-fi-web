@@ -328,6 +328,28 @@ export function reviewDecisionOptionIds(params: {
   return params.decision.optionIds;
 }
 
+/**
+ * The stored source excerpt a review item's amount was read from: the chosen
+ * option's when the amount was one of the questions, otherwise the one kept
+ * with the candidate. Items stored before excerpts were kept return undefined.
+ */
+export function reviewAmountEvidence(
+  item: { candidate?: unknown; issues?: unknown },
+  optionIds: string[],
+): string | undefined {
+  const issues = Array.isArray(item.issues) ? item.issues : [];
+  const amountIssue = issues.find(
+    (issue) => (issue as { field?: unknown })?.field === "amount",
+  ) as { choices?: Array<{ id?: unknown; evidence?: unknown }> } | undefined;
+  const evidence = amountIssue
+    ? (amountIssue.choices ?? []).find(
+        (choice) => typeof choice.id === "string" && optionIds.includes(choice.id),
+      )?.evidence
+    : (item.candidate as { amountEvidence?: unknown } | null | undefined)
+        ?.amountEvidence;
+  return typeof evidence === "string" && evidence.trim() ? evidence : undefined;
+}
+
 export function resolveStoredReviewDecision(params: {
   candidate: Record<string, unknown>;
   issues: Array<{

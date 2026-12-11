@@ -5,6 +5,7 @@ import { createVertexGenerativeAI } from "../shared/vertex-ai-chat.ts";
 import {
   alternateInteractiveModel,
   createInteractiveCompletion,
+  interactiveModelRoles,
   InteractiveModelResponseError,
   runInteractiveTransactionAnalysis,
 } from "../shared/interactive-transaction-analysis.ts";
@@ -33,6 +34,7 @@ function fixture(t, respond, options = {}, random = 0.5) {
   t.mock.method(Math, "random", () => random);
   const requests = [];
   const diagnostics = [];
+  const crossChecks = [];
   const client = createVertexGenerativeAI({
     project: "test",
     location: "global",
@@ -40,6 +42,12 @@ function fixture(t, respond, options = {}, random = 0.5) {
     requestTimeoutMs: 45000,
     deadlineAt: options.deadlineAt ?? now + 140000,
     fetchImpl: async (url, init) => {
+      // The parallel cross-check extraction is answered separately with a
+      // non-agreeing reply, so scripted replies keep driving the verifier path.
+      if (JSON.parse(init.body).systemInstruction?.parts?.[0]?.text?.includes("INDEPENDENT second extractor")) {
+        crossChecks.push(JSON.parse(init.body));
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ decision: "correction" }) }] } }] });
+      }
       requests.push({ url, body: JSON.parse(init.body) });
       return respond(requests.length, init.signal);
     },
@@ -380,11 +388,12 @@ for (const { name, response, expected } of [
   });
 }
 
-test("the alternate model is never the extraction model and never the failing model", () => {
+test("the alternate model is never the failing model or the cross-check model", () => {
+  const roles = interactiveModelRoles(true);
   for (const model of GEMINI_MODEL_FALLBACKS) {
     const alternate = alternateInteractiveModel(model);
     assert.notEqual(alternate, model);
-    assert.notEqual(alternate, GEMINI_MODEL_FALLBACKS[0]);
+    assert.notEqual(alternate, roles.crossCheck);
     assert.ok(GEMINI_MODEL_FALLBACKS.includes(alternate));
   }
 });
@@ -398,22 +407,117 @@ test("the analysis flow routes a malformed verifier response to the alternate mo
     wallets: [],
   };
   const item = { type: "expense", amount: 500, category: "groceries", explicitFields: ["amount"] };
+  const sourceReview = { transactionCount: 1, unrepresented: [] };
+  const run = async (reply) => {
+    const { requests, complete } = fixture(t, (attempt) =>
+      attempt === 1
+        ? candidate(JSON.stringify(reply))
+        : attempt === 2
+        ? candidate('{"approved": private')
+        : success(),
+    );
+    const result = await runInteractiveTransactionAnalysis({
+      source: { text: "買い物５００円" }, request: { version: 1, answers: [] }, context, complete,
+    });
+    assert.equal(result.requireCorrection, false);
+    assert.equal(result.items.length, 1);
+    assert.deepEqual(requests[2].body, requests[1].body);
+    t.mock.timers.reset();
+    t.mock.restoreAll();
+    return requests.map(({ url }) => modelOf(url));
+  };
+  // The cross-check read the input and disagreed. The 3.8 Flash verifier
+  // arbitrates between the two readings, so neither reading's model is an
+  // independent alternate: its malformed reply is retried in place.
+  assert.deepEqual(await run({ decision: "ready", sourceReview, items: [item] }), [
+    GEMINI_MODEL_FALLBACKS[1],
+    GEMINI_MODEL_FALLBACKS[2],
+    GEMINI_MODEL_FALLBACKS[2],
+  ]);
+  // The primary reading did not attest its source, so the cross-check was
+  // never compared: its model is still independent and takes the retry,
+  // never the proposal's model.
+  assert.deepEqual(await run({ decision: "ready", items: [item] }), [
+    GEMINI_MODEL_FALLBACKS[1],
+    GEMINI_MODEL_FALLBACKS[2],
+    GEMINI_MODEL_FALLBACKS[0],
+  ]);
+});
+
+test("a transient failure with an independent alternate fails over immediately, ignoring the failing model's Retry-After", async (t) => {
+  const { requests, diagnostics, run } = fixture(t, (attempt) =>
+    attempt === 1 ? busy("5") : success(),
+  );
+  assert.deepEqual(await run({ fallbackModel: "fallback-model" }), {
+    approved: true,
+  });
+  assert.deepEqual(requests.map(({ url }) => modelOf(url)), [
+    "test-model",
+    "fallback-model",
+  ]);
+  assert.deepEqual(requests[1].body, requests[0].body);
+  const scheduled = diagnostics.find(
+    (entry) => entry.outcome === "retry_scheduled",
+  );
+  assert.equal(scheduled.retryDelayMs, 0);
+  assert.equal(scheduled.retryModel, "fallback-model");
+});
+
+test("failover still leaves one second of the deadline for the alternate", async (t) => {
+  const { requests, run } = fixture(t, () => busy(), {
+    deadlineAt: now + 800,
+  });
+  await assert.rejects(
+    run({ fallbackModel: "fallback-model" }),
+    (error) => error.status === 429,
+  );
+  assert.equal(requests.length, 1);
+});
+
+for (const [name, respond, expected] of [
+  ["provider error", () => busy(undefined, 503), (error) => error.status === 503],
+  ["malformed JSON", () => candidate("{"), InteractiveModelResponseError],
+]) {
+  test(`an optional single-attempt call is never retried after a ${name}`, async (t) => {
+    const { requests, run } = fixture(t, respond);
+    await assert.rejects(
+      run({ singleAttempt: true, fallbackModel: "fallback-model" }),
+      expected,
+    );
+    t.mock.timers.tick(140000);
+    await setImmediate();
+    assert.equal(requests.length, 1);
+  });
+}
+
+test("after an extraction failover the verifier never fails over to the extraction's model", async (t) => {
+  const context = {
+    userId: "me", defaultSpaceId: "personal", defaultWalletId: null, currency: "JPY",
+    date: "2026-11-17", language: "ja", expenseCategories: ["groceries"],
+    incomeCategories: ["salary"],
+    spaces: [{ id: "personal", name: "Personal", isPortfolio: false, members: [] }],
+    wallets: [],
+  };
+  const item = { type: "expense", amount: 500, category: "groceries", explicitFields: ["amount"] };
   const { requests, complete } = fixture(t, (attempt) =>
     attempt === 1
-      ? candidate(JSON.stringify({ decision: "ready", items: [item] }))
+      ? busy(undefined, 503)
       : attempt === 2
-      ? candidate('{"approved": private')
+      ? candidate(JSON.stringify({ decision: "ready", items: [item] }))
+      : attempt === 3
+      ? busy(undefined, 429)
       : success(),
   );
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "買い物５００円" }, request: { version: 1, answers: [] }, context, complete,
   });
   assert.equal(result.requireCorrection, false);
-  assert.equal(result.items.length, 1);
+  // Extraction 3.5 Flash-Lite fails over to 3.8 Flash; the verifier is then
+  // chosen independently (3.5 Flash-Lite) and its failover avoids 3.8 Flash.
   assert.deepEqual(requests.map(({ url }) => modelOf(url)), [
-    GEMINI_MODEL_FALLBACKS[0],
     GEMINI_MODEL_FALLBACKS[1],
     GEMINI_MODEL_FALLBACKS[2],
+    GEMINI_MODEL_FALLBACKS[1],
+    GEMINI_MODEL_FALLBACKS[0],
   ]);
-  assert.deepEqual(requests[2].body, requests[1].body);
 });

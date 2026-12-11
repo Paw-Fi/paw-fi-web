@@ -1,3 +1,4 @@
+import type { BotOperationKeys } from "./operation-key.ts";
 import { buildInternalInvokeHeaders } from "../auth.ts";
 import { VALID_CURRENCIES } from "../currency-validator.ts";
 import {
@@ -51,6 +52,8 @@ type ExecuteManageRecurringParams = {
   userCurrency: string;
   userTimezone: string;
   userMessageContent: string;
+  // Stable identities for this turn's saves (see operation-key.ts).
+  operationKeys?: BotOperationKeys;
   args: Record<string, any>;
   spaceMap: Map<string, BotSpaceMeta>;
   lastListedTransactions: LastListedTransaction[];
@@ -1093,6 +1096,15 @@ export async function executeManageRecurringTool(
         source: params.args.source,
         ownerType: params.args.owner_type,
         privacyScope: params.args.privacy_scope,
+        idempotencyKey: await params.operationKeys?.saveKey({
+          type: transaction.type,
+          amount: transaction.amount,
+          currency: currency.currency,
+          date: transaction.date!,
+          householdId,
+          accountId: wallet.accountId,
+          isRecurring: true,
+        }),
       },
     );
     const success = !error && data?.success === true;

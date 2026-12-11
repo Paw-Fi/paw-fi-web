@@ -11,6 +11,7 @@ import {
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
+  prewarmVertexAccessToken,
   type VertexThinkingLevelForModel,
 } from "../shared/vertex-ai-chat.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
@@ -46,7 +47,11 @@ import {
   parseInteractiveRequest,
   parseInteractiveSource,
 } from "../shared/interactive-transaction-contract.ts";
-import { loadInteractiveTransactionContext } from "../shared/interactive-transaction-context.ts";
+import {
+  type InteractiveDestinationCatalog,
+  loadInteractiveDestinationCatalog,
+  loadInteractiveTransactionContext,
+} from "../shared/interactive-transaction-context.ts";
 import {
   createInteractiveCompletion,
   enrichVerifiedInteractiveItems,
@@ -54,7 +59,17 @@ import {
   INTERACTIVE_ANALYSIS_REVISION,
   runInteractiveTransactionAnalysis,
 } from "../shared/interactive-transaction-analysis.ts";
-import { enrichSourceVerifiedMerchantItems } from "../shared/merchant-source-verification.ts";
+import {
+  completeDeferredMerchantIdentity,
+  enrichSourceVerifiedMerchantItems,
+  type InteractiveMerchantLookup,
+  resolveInteractiveMerchantIdentity,
+  verifyMerchantSources,
+} from "../shared/merchant-source-verification.ts";
+import {
+  type InternalMerchantLookup,
+  lookupInternalMerchantIdentity,
+} from "../shared/merchant-analysis.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 import { formatDateInTimeZone } from "../shared/bot/date-utils.ts";
@@ -91,8 +106,104 @@ async function runEnrichedTransactionAnalysis(
   });
 }
 
+/**
+ * The `sub` claim of an unexpired `authenticated`-role bearer JWT, decoded
+ * without verification. It only selects which RLS-scoped reads start early;
+ * those reads carry the same JWT, so PostgREST verifies it and RLS limits
+ * them to its real owner. Auth still confirms the caller before any result is
+ * used, and no privileged (service-role) read ever starts from this value.
+ */
+function bearerTokenSubject(authorization: string): string | null {
+  const prefix = "Bearer ";
+  if (!authorization.startsWith(prefix)) return null;
+  const parts = authorization.slice(prefix.length).trim().split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const claims = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(atob(padded), (char) => char.charCodeAt(0)),
+      ),
+    );
+    const live = typeof claims?.exp === "number" &&
+      claims.exp * 1000 > Date.now();
+    return live && claims?.role === "authenticated" &&
+        typeof claims?.sub === "string" && claims.sub.trim()
+      ? claims.sub
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// Merchant identity after approval runs the unchanged source-gated pipeline
+// without external discovery and is awaited at most this long; a merchant
+// that needs discovery is finished in the background. Internal lookups
+// (reads only) start as soon as the primary proposal is validated.
+const INTERACTIVE_MERCHANT_INLINE_BUDGET_MS = 1500;
+const INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS = 10_000;
+// The previous behaviour (INTERACTIVE_MERCHANT_DEFERRAL=off): the whole
+// pipeline, discovery included, inside the request for at most this long.
+const INTERACTIVE_MERCHANT_BLOCKING_BUDGET_MS = 3000;
+
+/**
+ * Operational switches for interactive analysis. Each controls exactly the
+ * behaviour it names and nothing else.
+ *
+ * - INTERACTIVE_CROSS_CHECK=on: an independent parallel extraction approves
+ *   when it agrees on every saved field and both attest the source is fully
+ *   represented; anything else still goes to the verifier. It replaces the
+ *   serial verifier, so it is OFF until a live accuracy check has been run
+ *   against production models (_evals/interactive-approval-smoke.ts). When
+ *   off, approval is the previous verifier-only pipeline: same models,
+ *   extraction prompt and retry policy.
+ *
+ * Every approval decision comes from what the models understood, compared
+ * and validated as structured data. Nothing here inspects the user's words.
+ *
+ * - INTERACTIVE_MERCHANT_DEFERRAL=off: merchant discovery inside the request
+ *   with the previous three second budget, nothing in the background.
+ */
+function interactiveSwitch(name: string): string {
+  return (Deno.env.get(name) ?? "").trim().toLowerCase();
+}
+
+function runInBackground(task: Promise<unknown>) {
+  const handled = task.catch(() => {});
+  try {
+    (globalThis as {
+      EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+    }).EdgeRuntime?.waitUntil?.(handled);
+  } catch {
+    // Background completion is best effort; the response is already correct.
+  }
+}
+
+/** One read-only internal lookup per merchant text. */
+function memoizedMerchantLookup(
+  merchantContext: MerchantAnalysisContext,
+): InteractiveMerchantLookup {
+  const lookups = new Map<string, Promise<InternalMerchantLookup>>();
+  return (merchant) => {
+    let lookup = lookups.get(merchant);
+    if (!lookup) {
+      lookup = lookupInternalMerchantIdentity({
+        supabase: merchantContext.supabase,
+        userId: merchantContext.userId,
+        merchant,
+      });
+      lookup.catch(() => {}); // A prefetch may never be awaited.
+      lookups.set(merchant, lookup);
+    }
+    return lookup;
+  };
+}
+
 interface InteractiveAnalyzeBody extends AnalyzeRequestBody {
   captureContext?: unknown;
+  /** The same capture clock under the name the desktop app sends. */
+  captureDefaults?: unknown;
   interactive?: unknown;
   accountId?: string;
 }
@@ -108,6 +219,8 @@ async function interactiveAnalysisResponse(
   stream: boolean,
   execution: AnalysisExecutionOptions & { deadlineAt: number },
   categoryResolver: CategoryResolverSession | null,
+  catalog: Promise<InteractiveDestinationCatalog> | undefined,
+  requestStartedAt: number,
 ): Promise<Response> {
   const streamAbort = new AbortController();
   const parentSignal = execution.signal
@@ -130,7 +243,10 @@ async function interactiveAnalysisResponse(
       answerCount: request.answers.length,
       hasClientClockIssue: request.clientIssue != null,
     });
+    // Learned preferences for the selected Space load while extraction runs.
+    categoryResolver?.prefetch?.(body.householdId || null);
     const context = await loadInteractiveTransactionContext({
+      catalog,
       supabase: supabaseAuthed,
       userId: merchantContext.userId,
       defaultSpaceId: body.householdId || "personal",
@@ -157,9 +273,33 @@ async function interactiveAnalysisResponse(
     });
     signal.throwIfAborted();
     const source = parseInteractiveSource(body);
+    const crossCheck = interactiveSwitch("INTERACTIVE_CROSS_CHECK") === "on";
+    const deferMerchantDiscovery =
+      interactiveSwitch("INTERACTIVE_MERCHANT_DEFERRAL") !== "off";
+    const merchantLookup = deferMerchantDiscovery
+      ? memoizedMerchantLookup(merchantContext)
+      : undefined;
     const result = await runInteractiveTransactionAnalysis({
       source,
       includeMerchantVerification: true,
+      // Read-only internal merchant lookups overlap the independent checks.
+      onProposal: (items) => {
+        for (const item of items) {
+          if (typeof item.merchant === "string" && item.merchant.trim()) {
+            merchantLookup?.(item.merchant.trim());
+          }
+        }
+      },
+      crossCheck,
+      // Stage, outcome and field names only; never a value from the input.
+      onDiagnostic: (diagnostic) =>
+        console.log("[analyze-expense][interactive]", {
+          ...diagnosticContext,
+          stage: "approval_check",
+          check: diagnostic.stage,
+          outcome: diagnostic.outcome,
+          fields: diagnostic.fields.join(","),
+        }),
       complete: createInteractiveCompletion(
         source,
         createVertexGenerativeAI({
@@ -193,37 +333,91 @@ async function interactiveAnalysisResponse(
         remaps: body.categoryRemaps ?? [],
       },
     });
-    const { merchantVerdicts, ...publicResult } = {
+    const { merchantVerdicts, approvalPath, ...publicResult } = {
       merchantVerdicts: [],
+      approvalPath: undefined,
       ...result,
     };
     const merchantStartedAt = Date.now();
-    const items = result.requireCorrection
-      ? []
-      : await enrichVerifiedInteractiveItems(
+    let merchant: { items: Record<string, unknown>[]; outcome: string };
+    // The independent check (cross-check extraction or verifier) already read
+    // the original merchant source. Its verdicts pass through the same
+    // evidence validator; no further model call.
+    const reuseVerdicts = async () => ({ verdicts: merchantVerdicts });
+    if (result.requireCorrection) {
+      merchant = { items: [], outcome: "none" };
+    } else if (!deferMerchantDiscovery) {
+      merchant = {
+        items: await enrichVerifiedInteractiveItems(
+          result.items,
+          (items) =>
+            enrichSourceVerifiedMerchantItems({
+              body,
+              items,
+              answers: request.answers,
+              merchantContext,
+              complete: reuseVerdicts,
+              deadlineAt: Math.min(
+                execution.deadlineAt - 1000,
+                Date.now() + INTERACTIVE_MERCHANT_BLOCKING_BUDGET_MS,
+              ),
+              signal,
+            }),
+          true,
+        ),
+        outcome: "blocking",
+      };
+    } else {
+      const verdicts = await verifyMerchantSources({
+        body,
+        items: result.items,
+        answers: request.answers,
+        complete: reuseVerdicts,
+      });
+      let deferred: number[] = [];
+      const items = await enrichVerifiedInteractiveItems(
         result.items,
-        (items) =>
-          enrichSourceVerifiedMerchantItems({
-            body,
+        async (items) => {
+          const resolved = await resolveInteractiveMerchantIdentity({
             items,
-            answers: request.answers,
+            verdicts,
             merchantContext,
-            // The financial verifier already checked the original merchant source.
-            // Reuse that verdict through the same evidence validator; no third model call.
-            complete: async () => ({ verdicts: merchantVerdicts }),
-            deadlineAt: Math.min(
-              execution.deadlineAt - 1000,
-              Date.now() + 3000,
+            lookup: merchantLookup,
+            budgetMs: Math.min(
+              INTERACTIVE_MERCHANT_INLINE_BUDGET_MS,
+              execution.deadlineAt - 1000 - Date.now(),
             ),
-            signal,
-          }),
+          });
+          deferred = resolved.deferred;
+          return resolved.items;
+        },
         true,
       );
+      if (deferred.length) {
+        runInBackground(completeDeferredMerchantIdentity({
+          items: result.items,
+          verdicts,
+          deferred,
+          merchantContext,
+          lookup: merchantLookup,
+          since: new Date(requestStartedAt).toISOString(),
+          timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
+        }));
+      }
+      merchant = {
+        items,
+        outcome: deferred.length ? "deferred" : "completed",
+      };
+    }
+    const items = merchant.items;
     console.log("[analyze-expense][interactive]", {
       ...diagnosticContext,
       stage: "complete",
       elapsedMs: Date.now() - startedAt,
+      requestElapsedMs: Date.now() - requestStartedAt,
       merchantElapsedMs: Date.now() - merchantStartedAt,
+      merchantOutcome: merchant.outcome,
+      approvalPath: typeof approvalPath === "string" ? approvalPath : "none",
       itemCount: items.length,
       correction: result.requireCorrection,
     });
@@ -336,7 +530,8 @@ const categoryPreferencesCache = new Map<
 >();
 
 const ANALYZE_PRIMARY_MODEL_NAME = "gemini-3.1-flash-lite";
-const ANALYZE_FALLBACK_MODEL_NAME = "gemini-2.5-flash";
+// Reported with legacy analysis failures: the next model that path tries.
+const ANALYZE_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite";
 
 /**
  * Formats an SSE event message
@@ -674,15 +869,26 @@ Deno.serve(withCors(async (req: Request) => {
     let body: InteractiveAnalyzeBody;
     let interactive: InteractiveRequest | null;
     let captureDefaults: AiCaptureDefaults | null;
+    let legacyCaptureDefaults: AiCaptureDefaults | null = null;
     try {
       body = await req.json();
       captureDefaults = parseAiCaptureDefaults(body.captureContext);
+      if (!captureDefaults && body.captureDefaults != null) {
+        // Desktop names the same capture clock `captureDefaults`. It was
+        // ignored before, so an unusable value is still ignored, not rejected.
+        try {
+          legacyCaptureDefaults = parseAiCaptureDefaults(body.captureDefaults);
+        } catch {
+          legacyCaptureDefaults = null;
+        }
+      }
       interactive = parseInteractiveRequest(body.interactive);
       if (interactive) parseInteractiveSource(body);
     } catch (_error) {
       return errorResponse("Invalid analysis request", 400);
     }
-    const interactiveDefaultCurrency = captureDefaults?.currency ??
+    const interactiveDefaultCurrency = (captureDefaults ?? legacyCaptureDefaults)
+      ?.currency ??
       body.currency?.trim().toUpperCase();
 
     const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
@@ -717,6 +923,60 @@ Deno.serve(withCors(async (req: Request) => {
 
     let callerId: string;
     const jobRequest = body as typeof body & { fileImportJobId?: string; fileImportLease?: string };
+    const preferredCurrencyReader = SUPABASE_SERVICE_ROLE_KEY
+      ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+          detectSessionInUrl: false,
+        },
+        global: {
+          headers: { "X-Client-Info": "moneko-analyze-expense" },
+        },
+      })
+      : supabaseAuthed;
+    // Reads made with the caller's own JWT: PostgREST verifies it and RLS
+    // limits every row to its owner. Do not load automatic category history
+    // for the source-verified path, which never uses it.
+    const loadUserScopedReads = (
+      userId: string,
+      authed: typeof supabaseAuthed,
+    ) => {
+      const reads = Promise.all([
+        getCategoryRowsCached({ supabase: authed, userId }),
+        interactive
+          ? Promise.resolve([])
+          : getCategoryPreferencesCached({ supabase: authed, userId }),
+        getCategoryRemaps({ supabase: authed, userId }),
+        fetchConfirmedCategoryPreferences({ supabase: authed, userId }),
+      ] as const);
+      reads.catch(() => {}); // Awaited (and surfaced) below.
+      return reads;
+    };
+    const loadCatalog = (userId: string) => {
+      if (!interactive) return undefined;
+      const catalog = loadInteractiveDestinationCatalog(supabaseAuthed, userId);
+      catalog.catch(() => {}); // Awaited (and surfaced) by the analysis run.
+      return catalog;
+    };
+    // RLS-scoped reads start concurrently with the Auth user check, keyed by
+    // the token's own subject. Nothing they return is used unless Auth
+    // confirms the same caller; privileged reads wait for that confirmation.
+    const claimedUserId = jobRequest.fileImportJobId
+      ? null
+      : bearerTokenSubject(authHeader);
+    const early = claimedUserId
+      ? {
+        userId: claimedUserId,
+        userScoped: loadUserScopedReads(claimedUserId, supabaseAuthed),
+        catalog: loadCatalog(claimedUserId),
+      }
+      : null;
+    try {
+      prewarmVertexAccessToken(getVertexAiConfigFromEnv());
+    } catch {
+      // Missing configuration is reported by the first model call.
+    }
     if (jobRequest.fileImportJobId) {
       const internal = await authenticateInternalSecret(req);
       if (!internal.success || !SUPABASE_SERVICE_ROLE_KEY || interactive ||
@@ -740,23 +1000,26 @@ Deno.serve(withCors(async (req: Request) => {
     if (body.userId && body.userId !== callerId) {
       return errorResponse("userId mismatch", 401, "UNAUTHORIZED");
     }
+    const confirmedEarly = early?.userId === callerId ? early : null;
+    if (early && !confirmedEarly) {
+      // Never reuse anything read for an unconfirmed identity, including a
+      // cache entry its still-running read would write after this point.
+      const evict = () => {
+        allowedCategoriesCache.delete(early.userId);
+        categoryPreferencesCache.delete(early.userId);
+      };
+      evict();
+      early.userScoped.then(evict, evict);
+    }
+    const userScoped = confirmedEarly?.userScoped ??
+      loadUserScopedReads(callerId, supabaseAuthed);
+    const catalog = confirmedEarly
+      ? confirmedEarly.catalog
+      : loadCatalog(callerId);
     body.userId = callerId;
     body.preferredTimezone = undefined;
-    const preferredCurrencyReader = SUPABASE_SERVICE_ROLE_KEY
-      ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-          detectSessionInUrl: false,
-        },
-        global: {
-          headers: { "X-Client-Info": "moneko-analyze-expense" },
-        },
-      })
-      : supabaseAuthed;
     const logoDevSecretKey = Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "";
-    // These reads are independent after authentication. Do not load automatic
-    // category history for the source-verified path, which never uses it.
+    // Privileged reads start only now, for the caller Auth confirmed.
     const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
       {
         timeoutMs: Math.min(15000, analysisDeadlineAt - Date.now()),
@@ -783,31 +1046,16 @@ Deno.serve(withCors(async (req: Request) => {
                 .limit(1)
                 .maybeSingle(),
               Promise.all([
-                getCategoryRowsCached({
-                  supabase: supabaseAuthed,
-                  userId: callerId,
-                }),
-                interactive
-                  ? Promise.resolve([])
-                  : getCategoryPreferencesCached({
-                    supabase: supabaseAuthed,
-                    userId: callerId,
-                  }),
-                getCategoryRemaps({
-                  supabase: supabaseAuthed,
-                  userId: callerId,
-                }),
-                fetchConfirmedCategoryPreferences({
-                  supabase: supabaseAuthed,
-                  userId: callerId,
-                }),
+                userScoped,
                 // Null, without reading anything, unless the category
                 // resolver is switched on for this user.
                 openCategoryResolverSession({
                   supabase: preferredCurrencyReader,
                   userId: callerId,
                 }),
-              ]),
+              ]).then(([[rows, preferences, remaps, confirmed], resolver]) =>
+                [rows, preferences, remaps, confirmed, resolver] as const
+              ),
             ] as const,
           ),
       },
@@ -841,7 +1089,16 @@ Deno.serve(withCors(async (req: Request) => {
         contact?.preferred_timezone,
       );
     }
-    body = applyAiCaptureDefaults(body, captureDefaults);
+    body = applyAiCaptureDefaults(
+      body,
+      captureDefaults ??
+        (legacyCaptureDefaults && {
+          ...legacyCaptureDefaults,
+          // Keep the stored timezone when the desktop clock carries none.
+          preferredTimezone: legacyCaptureDefaults.preferredTimezone ??
+            body.preferredTimezone,
+        }),
+    );
     if (categoryRead.status === "rejected") {
       console.error(
         "[analyze-expense] Failed to load user categories/preferences:",
@@ -885,6 +1142,8 @@ Deno.serve(withCors(async (req: Request) => {
         isStreamMode,
         { deadlineAt: requestStartedAt + 140000, signal: req.signal },
         categoryResolver,
+        catalog,
+        requestStartedAt,
       );
     }
 

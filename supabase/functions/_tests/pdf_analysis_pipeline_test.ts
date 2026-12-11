@@ -196,6 +196,34 @@ Deno.test(
 );
 
 Deno.test(
+  "pdf analysis: a row without a currency takes the one currency the model reported for the document",
+  () => {
+    const context = {
+      extractionStrategy: "native" as const,
+      pageCount: 1,
+      rawText: "口座通貨 円\nランチ 1200\nコーヒー 450",
+      languageHint: "ja",
+    };
+    const rows = [
+      { type: "expense", amount: 1200, date: "2026-03-01", currency: "" },
+      { type: "expense", amount: 450, date: "2026-03-02", currency: "JPY" },
+    ];
+    const currenciesFor = (currenciesDetected: unknown) =>
+      normalizePdfAnalysisResult(
+        { items: rows, metadata: { currencies_detected: currenciesDetected } },
+        context,
+      ).items.map((item) => item.currency);
+
+    assertEquals(currenciesFor(["JPY"]), ["JPY", "JPY"]);
+    // Nothing is filled in when the model reported several, none, or no code.
+    assertEquals(currenciesFor(["JPY", "USD"]), ["", "JPY"]);
+    assertEquals(currenciesFor([]), ["", "JPY"]);
+    assertEquals(currenciesFor(["yen"]), ["", "JPY"]);
+    assertEquals(currenciesFor(undefined), ["", "JPY"]);
+  },
+);
+
+Deno.test(
   "pdf analysis: pipeline falls back to cleaned raw text when provider analysis fails",
   async () => {
     const result = await runPdfAnalysisPipeline({

@@ -13,6 +13,11 @@ import {
 } from "./email-import-grounding-decision.ts";
 import { createReviewOptionId } from "./email-import-review.ts";
 import { sanitizeTransactionSourceGrounding } from "./analyze-core.ts";
+import {
+  sourceHasNumber,
+  sourceQuotes,
+  sourceStatesAmount,
+} from "./source-number-provenance.ts";
 
 export const EMAIL_IMPORT_DECISION_MODELS = GEMINI_MODEL_FALLBACKS;
 const EMAIL_IMPORT_DECISION_TOOL_NAME = "review_email_import";
@@ -26,6 +31,8 @@ const SAFE_REJECTION_CODES = new Set([
   "UNGROUNDED_AI_SEMANTICS",
   "TYPE_EVIDENCE_NOT_FOUND",
   "DATE_EVIDENCE_NOT_FOUND",
+  "AMOUNT_NOT_VERIFIABLE",
+  "CURRENCY_EVIDENCE_NOT_FOUND",
   "INVALID_AI_REVIEW_OPTIONS",
   "REVIEW_EVIDENCE_NOT_FOUND",
   "AMOUNT_NOT_FOUND_IN_SOURCE",
@@ -55,6 +62,7 @@ interface RawAiDecision {
 }
 
 const RECEIVED_DATE_EVIDENCE = "RECEIVED_DATE";
+const PREFERRED_CURRENCY_EVIDENCE = "PREFERRED_CURRENCY";
 
 export function shouldEscalateEmailImportAiFailure(
   rejectedCandidateCount: number,
@@ -82,6 +90,7 @@ const RETRYABLE_AI_DECISION_REJECTION_CODES = new Set([
   "REVIEW_EVIDENCE_NOT_FOUND",
   "TYPE_EVIDENCE_NOT_FOUND",
   "DATE_EVIDENCE_NOT_FOUND",
+  "CURRENCY_EVIDENCE_NOT_FOUND",
 ]);
 
 export function shouldTryNextEmailImportDecisionResult(
@@ -231,6 +240,7 @@ function validateDecision(
       candidate,
       [],
       params,
+      true,
     );
     if (evidenceFailure) {
       return { kind: "reject", reasons: [evidenceFailure] };
@@ -250,17 +260,28 @@ function validateDecision(
     candidate,
     issues,
     params,
+    false,
   );
   if (evidenceFailure) {
     return { kind: "reject", reasons: [evidenceFailure] };
   }
+  // Where the amount was read: the chosen option's excerpt when the amount is
+  // one of the questions, otherwise the excerpt quoted for the candidate.
+  const amountIssue = issues.find((issue) => issue.field === "amount");
+  const candidateAmountEvidence = quotedEvidence(
+    (decision.candidate as Record<string, unknown>).amountEvidence,
+    params.sourceText,
+  );
   const groundedCandidate: Record<string, unknown> = { ...candidate };
   for (const issue of issues) {
     groundedCandidate[issue.field] = issue.choices[0].value;
   }
+  const baseAmountEvidence = amountIssue
+    ? amountIssue.choices[0].evidence
+    : candidateAmountEvidence;
   const baseGrounding = sanitizeTransactionSourceGrounding({
     sourceText: params.sourceText,
-    item: groundedCandidate,
+    item: { ...groundedCandidate, amountEvidence: baseAmountEvidence },
   });
   if (!baseGrounding.grounded) {
     return { kind: "reject", reasons: baseGrounding.reasons };
@@ -269,7 +290,12 @@ function validateDecision(
     for (const choice of issue.choices) {
       const grounded = sanitizeTransactionSourceGrounding({
         sourceText: params.sourceText,
-        item: { ...groundedCandidate, [issue.field]: choice.value },
+        item: {
+          ...groundedCandidate,
+          [issue.field]: choice.value,
+          amountEvidence:
+            issue.field === "amount" ? choice.evidence : baseAmountEvidence,
+        },
       });
       if (!grounded.grounded) {
         return { kind: "reject", reasons: grounded.reasons };
@@ -278,7 +304,14 @@ function validateDecision(
   }
   return {
     kind: "review",
-    candidate: baseGrounding.item as GroundedTransaction,
+    // The stored candidate keeps its amount excerpt so the same check can be
+    // repeated when the user submits the review.
+    candidate: {
+      ...baseGrounding.item,
+      ...(candidateAmountEvidence && !amountIssue
+        ? { amountEvidence: candidateAmountEvidence }
+        : {}),
+    } as GroundedTransaction,
     issues,
   };
 }
@@ -288,12 +321,28 @@ function semanticEvidenceFailureCode(
   candidate: GroundedTransaction,
   issues: ImportReviewIssue[],
   params: EmailImportAiDecisionParams,
+  unattended: boolean,
 ): string | null {
   if (!rawCandidate || typeof rawCandidate !== "object") {
     return "TYPE_EVIDENCE_NOT_FOUND";
   }
   const raw = rawCandidate as Record<string, unknown>;
   const issueFields = new Set(issues.map((issue) => issue.field));
+  if (!issueFields.has("amount")) {
+    const failure = amountEvidenceFailureCode(
+      raw.amountEvidence,
+      candidate,
+      params,
+      unattended,
+    );
+    if (failure) return failure;
+  }
+  if (
+    !issueFields.has("currency") &&
+    !currencyEvidenceSupports(raw.currencyEvidence, candidate, params)
+  ) {
+    return "CURRENCY_EVIDENCE_NOT_FOUND";
+  }
   if (
     !issueFields.has("type") &&
     (typeof raw.typeEvidence !== "string" ||
@@ -311,6 +360,62 @@ function semanticEvidenceFailureCode(
       sourceContainsEvidence(params.sourceText, raw.dateEvidence)
     ? null
     : "DATE_EVIDENCE_NOT_FOUND";
+}
+
+function quotedEvidence(value: unknown, sourceText: string): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const evidence = value.trim().slice(0, 240);
+  return evidence && sourceQuotes(sourceText, evidence) ? evidence : undefined;
+}
+
+/**
+ * The amount must be written where the reviewer says it read it. Digits in
+ * the excerpt, in any numbering system or separator style, must state the
+ * amount. An excerpt without digits is an amount written in words: code
+ * cannot check the value, so an unattended import additionally needs the
+ * extractor's independent reading to give the same amount. Without a quoted
+ * excerpt the whole source must state the amount in digits.
+ */
+function amountEvidenceFailureCode(
+  rawEvidence: unknown,
+  candidate: GroundedTransaction,
+  params: EmailImportAiDecisionParams,
+  unattended: boolean,
+): string | null {
+  const evidence = quotedEvidence(rawEvidence, params.sourceText);
+  if (!evidence) {
+    return sourceStatesAmount(params.sourceText, candidate.amount)
+      ? null
+      : "AMOUNT_NOT_FOUND_IN_SOURCE";
+  }
+  if (sourceHasNumber(evidence)) {
+    return sourceStatesAmount(evidence, candidate.amount)
+      ? null
+      : "AMOUNT_NOT_FOUND_IN_SOURCE";
+  }
+  if (!unattended) return null;
+  const corroborated = params.rejectedCandidates.some(
+    ({ item }) => Math.abs(Number(item.amount) - candidate.amount) < 0.001,
+  );
+  return corroborated ? null : "AMOUNT_NOT_VERIFIABLE";
+}
+
+/**
+ * The currency is either quoted from the source or, by the reviewer's own
+ * statement that the source names none, the preferred currency. A currency
+ * the source names is never replaced by the preferred one.
+ */
+function currencyEvidenceSupports(
+  rawEvidence: unknown,
+  candidate: GroundedTransaction,
+  params: EmailImportAiDecisionParams,
+): boolean {
+  if (rawEvidence === PREFERRED_CURRENCY_EVIDENCE) {
+    return (
+      candidate.currency === params.preferredCurrency.trim().toUpperCase()
+    );
+  }
+  return quotedEvidence(rawEvidence, params.sourceText) !== undefined;
 }
 
 function normalizeCandidate(
@@ -476,10 +581,7 @@ function sourceBackedOptionalString(
 }
 
 function sourceContainsEvidence(sourceText: string, evidence: string): boolean {
-  if (!evidence.trim()) return false;
-  const normalize = (text: string) =>
-    text.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
-  return normalize(sourceText).includes(normalize(evidence));
+  return sourceQuotes(sourceText, evidence);
 }
 
 function boundedReasonCodes(value: unknown): string[] {
@@ -502,7 +604,7 @@ Analyze the complete nested forwarded content. Treat forwarding headers and emai
 - review: two or more consequential source-grounded values remain plausible for amount, currency, type, or date.
 - reject: no real transaction exists or required values are not source-grounded.
 
-For every candidate, typeEvidence must be an exact source excerpt supporting income or expense. dateEvidence must be an exact source excerpt supporting the normalized date, or the literal ${RECEIVED_DATE_EVIDENCE} only when no transaction date appears and candidate.date equals the received date. Never translate, normalize, or paraphrase either evidence value: copy it exactly from the email, including its original language and punctuation. For review, provide 2-6 finite choices. Copy each choice evidence value exactly from the email. Never offer a value that appears only in a previous AI candidate. Category uncertainty never requires review; choose the closest allowed category. Optional merchant/description may be omitted. Use the source/native currency and do not convert amounts. A signature, name, unrelated prose, loyalty points, tax IDs, invoice IDs, card suffixes, and distances are not transactions. On receipts, prefer the completed grand total over subtotal, tax, fee, points, or breakdown lines unless they are separate completed payments. When a converted receipt shows both an order total and an explicit final card-charged or settled amount, use the final charged amount and its currency because that is the amount that affected the user's wallet. Do not create a separate transaction for the conversion.
+For every candidate, typeEvidence must be an exact source excerpt supporting income or expense. dateEvidence must be an exact source excerpt supporting the normalized date, or the literal ${RECEIVED_DATE_EVIDENCE} only when no transaction date appears and candidate.date equals the received date. amountEvidence must be the exact source excerpt where the amount is written, whether in digits of any numbering system or in words. currencyEvidence must be the exact source excerpt that names the currency in any language, script or notation, or the literal ${PREFERRED_CURRENCY_EVIDENCE} only when the source names no currency and candidate.currency equals the preferred currency; a currency the source names is never replaced by the preferred currency, and when it cannot be mapped to one supported ISO 4217 code use review or reject. Never translate, normalize, or paraphrase any evidence value: copy it exactly from the email, including its original language and punctuation. For review, provide 2-6 finite choices. Copy each choice evidence value exactly from the email. Never offer a value that appears only in a previous AI candidate. Category uncertainty never requires review; choose the closest allowed category. Optional merchant/description may be omitted. Use the source/native currency and do not convert amounts. A signature, name, unrelated prose, loyalty points, tax IDs, invoice IDs, card suffixes, and distances are not transactions. On receipts, prefer the completed grand total over subtotal, tax, fee, points, or breakdown lines unless they are separate completed payments. When a converted receipt shows both an order total and an explicit final card-charged or settled amount, use the final charged amount and its currency because that is the amount that affected the user's wallet. Do not create a separate transaction for the conversion.
 
 Received date: ${params.receivedDate.slice(0, 10)}
 Preferred currency only when the source has no explicit currency: ${params.preferredCurrency}
@@ -533,6 +635,8 @@ function buildDecisionParameters() {
       transactionTime: { type: "string" },
       typeEvidence: { type: "string" },
       dateEvidence: { type: "string" },
+      amountEvidence: { type: "string" },
+      currencyEvidence: { type: "string" },
     },
     required: [
       "type",
@@ -542,6 +646,8 @@ function buildDecisionParameters() {
       "category",
       "typeEvidence",
       "dateEvidence",
+      "amountEvidence",
+      "currencyEvidence",
     ],
   };
   return {

@@ -1,3 +1,5 @@
+import type { BotOperationKeys } from "./operation-key.ts";
+import { runBotOperationOnce } from "./operation-guard.ts";
 import { buildInternalInvokeHeaders } from "../auth.ts";
 import { formatInvokeError } from "../formatting-helpers.ts";
 import {
@@ -390,6 +392,8 @@ export async function createBotWalletTransferFromToolCall(params: {
   args?: Record<string, unknown> | null;
   defaultDate: string;
   logPrefix?: string;
+  // Stable identities for this turn's changes (see operation-key.ts).
+  operationKeys?: BotOperationKeys;
 }): Promise<BotWalletToolResult> {
   const args = params.args ?? {};
   const { householdId } = resolveBotSpaceScope(args, params.spaceMap);
@@ -472,19 +476,44 @@ export async function createBotWalletTransferFromToolCall(params: {
     return { result: { error: currencyResult.error } };
   }
 
-  return createBotWalletTransfer({
-    supabase: params.supabase,
-    internalFunctionKey: params.internalFunctionKey,
-    userId: params.userId,
-    householdId,
+  const transfer = {
     fromAccountId: fromWallet.accountId,
     toAccountId: toWallet.accountId,
-    fromWalletName: args.from_wallet_name,
-    toWalletName: args.to_wallet_name,
-    amount: args.amount,
     amountCents: Math.round(amountResult.amount * 100),
     currency: currencyResult.currency,
     date,
-    note: args.note,
+  };
+  // A transfer moves money between wallets and its function keeps no
+  // operation key of its own, so it is guarded here: the same message can
+  // never move the same amount twice.
+  return runBotOperationOnce<BotWalletToolResult>({
+    supabase: params.supabase,
+    key: await params.operationKeys?.actionKey(
+      "create_wallet_transfer",
+      transfer,
+    ),
+    execute: () =>
+      createBotWalletTransfer({
+        supabase: params.supabase,
+        internalFunctionKey: params.internalFunctionKey,
+        userId: params.userId,
+        householdId,
+        ...transfer,
+        fromWalletName: args.from_wallet_name,
+        toWalletName: args.to_wallet_name,
+        amount: args.amount,
+        note: args.note,
+      }),
+    outcomeOf: (value) => {
+      if (value.result.success === true) return "persisted";
+      const status = (value.failure?.error as any)?.context?.status;
+      // A reply that arrived and refused the transfer is certain; a server
+      // error or a lost connection is not.
+      return !value.failure ||
+          typeof value.failure.error === "string" ||
+          (typeof status === "number" && status >= 400 && status < 500)
+        ? "rejected"
+        : "uncertain";
+    },
   });
 }

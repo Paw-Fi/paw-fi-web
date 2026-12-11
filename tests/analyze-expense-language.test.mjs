@@ -59,6 +59,7 @@ function harness({
     "../shared/vertex-ai-chat.ts": {
       createVertexGenerativeAI: () => ({}),
       getVertexAiConfigFromEnv: () => ({}),
+      prewarmVertexAccessToken: () => {},
     },
     "../shared/cors.ts": { corsHeaders: {}, withCors: (handler) => handler },
     "../shared/analyze-core.ts": {},
@@ -94,9 +95,10 @@ function harness({
     "../shared/interactive-transaction-contract.ts": { parseInteractiveRequest, parseInteractiveSource },
     "../shared/interactive-transaction-context.ts": {
       // The real loader adds the authorized Space and wallet catalogs.
-      loadInteractiveTransactionContext: async ({ supabase: _supabase, ...defaults }) => ({
+      loadInteractiveTransactionContext: async ({ supabase: _supabase, catalog: _catalog, ...defaults }) => ({
         ...defaults, spaces: [], wallets: [],
       }),
+      loadInteractiveDestinationCatalog: async () => ({ spaces: [], wallets: [] }),
     },
     "../shared/interactive-transaction-analysis.ts": {
       INTERACTIVE_ANALYSIS_REVISION: "test",
@@ -113,6 +115,10 @@ function harness({
       },
     },
     "../shared/merchant-source-verification.ts": {},
+    // Read-only internal merchant lookup; nothing is known in these cases.
+    "../shared/merchant-analysis.ts": {
+      lookupInternalMerchantIdentity: async () => ({ descriptorKey: null, resolution: null }),
+    },
     "../shared/currency-validator.ts": { VALID_CURRENCIES: ["JPY", "USD"] },
     "../shared/ai-response-language.ts": { resolveAiResponseLanguage },
     "../shared/bot/date-utils.ts": { formatDateInTimeZone: () => "2026-10-08" },

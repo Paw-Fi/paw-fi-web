@@ -474,5 +474,22 @@
     "vi": "⚠️ Chưa lưu: {0}.",
     "zh": "⚠️ 未保存：{0} 笔。",
     "zh_TW": "⚠️ 未儲存：{0} 筆。"
+  },
+  "changeNotConfirmed": {
+    "en": "⚠️ A change you asked for was not confirmed. Please check the Moneko app.",
+    "de": "⚠️ Eine gewünschte Änderung wurde nicht bestätigt. Bitte prüfe die Moneko-App.",
+    "es": "⚠️ Un cambio que pediste no se ha confirmado. Revisa la app de Moneko.",
+    "fr": "⚠️ Une modification demandée n’a pas été confirmée. Vérifiez dans l’application Moneko.",
+    "it": "⚠️ Una modifica richiesta non è stata confermata. Controlla nell’app Moneko.",
+    "ja": "⚠️ ご依頼の変更は確認できませんでした。Monekoアプリでご確認ください。",
+    "ko": "⚠️ 요청하신 변경 사항이 확인되지 않았습니다. Moneko 앱에서 확인해 주세요.",
+    "nl": "⚠️ Een gevraagde wijziging is niet bevestigd. Controleer dit in de Moneko-app.",
+    "ru": "⚠️ Запрошенное изменение не подтверждено. Проверьте в приложении Moneko.",
+    "th": "⚠️ การเปลี่ยนแปลงที่คุณขอยังไม่ได้รับการยืนยัน โปรดตรวจสอบในแอป Moneko",
+    "uk": "⚠️ Зміну, про яку ви просили, не підтверджено. Перевірте в застосунку Moneko.",
+    "ur": "⚠️ آپ کی مطلوبہ تبدیلی کی تصدیق نہیں ہو سکی۔ براہ کرم Moneko ایپ میں دیکھیں۔",
+    "vi": "⚠️ Thay đổi bạn yêu cầu chưa được xác nhận. Vui lòng kiểm tra trong ứng dụng Moneko.",
+    "zh": "⚠️ 您要求的更改未能确认。请在 Moneko 应用中查看。",
+    "zh_TW": "⚠️ 您要求的變更未能確認。請在 Moneko 應用程式中查看。"
   }
 }

@@ -21,10 +21,27 @@ export interface VerifierTurn {
   status?: number;
 }
 
+export interface SaveReply {
+  status: number;
+  body: Json;
+}
+
 export interface Scenario {
   model: ModelTurn[];
   verifier: VerifierTurn[];
-  saveExpense?: { status: number; body: Json };
+  // One reply, or one per call in order (the last repeats).
+  saveExpense?: SaveReply | SaveReply[];
+  // The persistence function's own behaviour: a key it has already stored
+  // returns that row again instead of creating another.
+  saveDeduplicatesByKey?: boolean;
+  saveBatch?: SaveReply;
+  // Rows of the idempotency_keys table. Share one map between two runs to
+  // model a webhook that is delivered twice.
+  idempotency?: Map<string, Json>;
+  // The user's preferred language (defaults to Spanish).
+  language?: string;
+  // Earlier messages of the conversation, oldest first.
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
   expenses?: Json[];
   spaces?: Array<{ household_id: string; name: string; is_portfolio: boolean }>;
   spaceLookupFails?: boolean;
@@ -38,6 +55,7 @@ export interface Outcome {
   telegramPhotos: string[];
   whatsappMessages: string[];
   saveCalls: Json[];
+  batchCalls: Json[];
   financeCalls: Json[];
   spaceQueries: string[];
   assistantRows: Json[];
@@ -166,6 +184,7 @@ export async function withBotBackend(
     telegramPhotos: [],
     whatsappMessages: [],
     saveCalls: [],
+    batchCalls: [],
     financeCalls: [],
     spaceQueries: [],
     assistantRows: [],
@@ -176,6 +195,13 @@ export async function withBotBackend(
   };
   const modelQueue = [...scenario.model];
   const verifierQueue = [...scenario.verifier];
+  const saveQueue = Array.isArray(scenario.saveExpense)
+    ? [...scenario.saveExpense]
+    : scenario.saveExpense
+    ? [scenario.saveExpense]
+    : [];
+  const storedKeys = new Set<string>();
+  const language = scenario.language ?? "es";
 
   const env: Record<string, string> = {
     TELEGRAM_BOT_TOKEN: "test-telegram-token",
@@ -210,11 +236,12 @@ export async function withBotBackend(
       {
         id: CONTACT_ID,
         preferred_currency: "EUR",
-        preferred_language: "es",
+        preferred_language: language,
         preferred_timezone: "Europe/Madrid",
         preferred_space_id: null,
       },
     ],
+    chat_messages: () => (scenario.history ?? []) as unknown as Json[],
     chat_sessions: () =>
       scenario.denySession
         ? []
@@ -339,9 +366,24 @@ export async function withBotBackend(
     if (url.hostname === "supabase.test.invalid") {
       if (url.pathname === "/functions/v1/save-expense") {
         outcome.saveCalls.push(body);
-        const reply = scenario.saveExpense ?? {
+        const key = typeof body.idempotencyKey === "string"
+          ? body.idempotencyKey
+          : "";
+        if (scenario.saveDeduplicatesByKey && key && storedKeys.has(key)) {
+          return json({ success: true, data: SAVED_ROW, duplicate: true });
+        }
+        const reply = (saveQueue.length > 1 ? saveQueue.shift() : saveQueue[0]) ??
+          { status: 200, body: { success: true, data: SAVED_ROW } };
+        if (key && reply.status === 200 && reply.body.success === true) {
+          storedKeys.add(key);
+        }
+        return json(reply.body, reply.status);
+      }
+      if (url.pathname === "/functions/v1/save-transactions-batch") {
+        outcome.batchCalls.push(body);
+        const reply = scenario.saveBatch ?? {
           status: 200,
-          body: { success: true, data: SAVED_ROW },
+          body: { success: true, results: [], summary: {} },
         };
         return json(reply.body, reply.status);
       }
@@ -409,9 +451,47 @@ export async function withBotBackend(
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         return json({
           ...CONTEXT_ROW,
+          preferred_language: language,
           households: scenario.spaces ?? [],
           spaces: scenario.spaces ?? [],
         });
+      }
+      if (
+        url.pathname === "/rest/v1/idempotency_keys" && scenario.idempotency
+      ) {
+        const store = scenario.idempotency;
+        const filter = (name: string) =>
+          (url.searchParams.get(name) ?? "").replace(/^eq\./, "");
+        if (method === "POST") {
+          const key = String(body.key ?? "");
+          if (store.has(key)) {
+            return json({ code: "23505", message: "duplicate key" }, 409);
+          }
+          store.set(key, body);
+          return json([], 201);
+        }
+        const key = filter("key");
+        const row = store.get(key);
+        if (method === "GET") {
+          const wantsObject = (headers.get("Accept") ?? "").includes(
+            "vnd.pgrst.object",
+          );
+          if (!wantsObject) return json(row ? [row] : []);
+          return row
+            ? json(row)
+            : json({ code: "PGRST116", message: "0 rows" }, 406);
+        }
+        if (method === "PATCH") {
+          const required = filter("result->>status");
+          const current = String((row?.result as Json | undefined)?.status ?? "");
+          if (!row || (required && required !== current)) return json([]);
+          store.set(key, { ...row, ...body });
+          return json([{ key }]);
+        }
+        if (method === "DELETE") {
+          store.delete(key);
+          return json(undefined, 204);
+        }
       }
       if (url.pathname.startsWith("/rest/v1/")) {
         const table = url.pathname.slice("/rest/v1/".length);

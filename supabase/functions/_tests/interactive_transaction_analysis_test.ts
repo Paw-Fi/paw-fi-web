@@ -499,7 +499,9 @@ Deno.test("interactive: multilingual clarification is replayed with the original
     },
   });
   assertEquals(result.requireCorrection, false);
-  assertEquals(phases, ["extract", "verify"]);
+  // The cross-check (a non-extraction reply here, so no agreement) receives
+  // the same original source and answers; the verifier then decides.
+  assertEquals(phases, ["extract", "crosscheck", "verify"]);
 });
 
 Deno.test("interactive: invalid arithmetic asks a question, never self-repairs", async () => {
@@ -547,7 +549,9 @@ Deno.test("interactive: invalid arithmetic asks a question, never self-repairs",
   });
   assertEquals(result.requireCorrection, true);
   assertEquals(result.items, []);
-  assertEquals(phases, ["extract", "clarify", "review"]);
+  // The parallel cross-check starts with extraction and is abandoned once
+  // validation requires a question.
+  assertEquals(phases, ["extract", "crosscheck", "clarify", "review"]);
 });
 
 Deno.test("interactive: legacy requests remain outside the opt-in contract", () => {
@@ -972,11 +976,7 @@ Deno.test("interactive: approved allocations survive the actual save resolver wi
 Deno.test("interactive: split verification requires both independent approvals", async () => {
   let verifications = 0;
   const models: string[] = [];
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "夕食70米ドル、アリス50、自分20" },
-    request: { version: 1, answers: [] },
-    context,
-    complete: (phase, model) => {
+  const complete = (phase: string, model: string): Promise<unknown> => {
       if (phase === "extract") {
         return Promise.resolve({
           decision: "ready",
@@ -1004,6 +1004,9 @@ Deno.test("interactive: split verification requires both independent approvals",
         evidence: { source: "text", quote: "アリス50、自分20" },
         question: "どの配分にしますか？", choices: ["アリス50、自分20", "均等に配分"],
       });
+      // An identical independent extraction never replaces either split
+      // verifier: explicit allocations keep both approvals.
+      if (phase === "crosscheck") return complete("extract", model);
       models.push(model);
       return Promise.resolve(
         ++verifications === 1 ? { approved: true } : {
@@ -1012,7 +1015,12 @@ Deno.test("interactive: split verification requires both independent approvals",
           choices: ["アリス50、自分20", "均等に配分"],
         },
       );
-    },
+  };
+  const result = await runInteractiveTransactionAnalysis({
+    source: { text: "夕食70米ドル、アリス50、自分20" },
+    request: { version: 1, answers: [] },
+    context,
+    complete,
   });
   assertEquals(verifications, 2);
   assertEquals(new Set(models).size, 2);
@@ -1146,9 +1154,12 @@ Deno.test(
           },
         ],
       },
+      // No cross-check agreement: the verifier receives the server-applied
+      // saved correction as a category override.
       complete: async (phase, _model, payload) => {
         if (phase === "extract")
           return { decision: "ready", items: [original] };
+        if (phase === "crosscheck") return { decision: "correction" };
         verifiedPayloads.push(payload);
         return { approved: true };
       },

@@ -172,35 +172,83 @@ export function getVertexAiConfigFromEnv(): VertexAiEnvConfig {
   };
 }
 
+// One shared token exchange per isolate: concurrent model calls (for example
+// the parallel interactive extractions) must not each sign and exchange a JWT.
+let inflightAccessToken: { key: string; promise: Promise<string> } | null =
+  null;
+const ACCESS_TOKEN_FETCH_TIMEOUT_MS = 10_000;
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function getVertexAccessToken(
   serviceAccountJson: string,
   signal?: AbortSignal,
 ): Promise<string> {
   signal?.throwIfAborted();
   const cacheKey = serviceAccountJson;
-  const now = Date.now();
   if (
     cachedAccessToken &&
     cachedAccessToken.key === cacheKey &&
-    cachedAccessToken.expiresAt > now
+    cachedAccessToken.expiresAt > Date.now()
   ) {
     return cachedAccessToken.token;
   }
 
-  const token = await getGoogleAccessToken({
-    serviceAccountJson,
-    scope: CLOUD_PLATFORM_SCOPE,
-    signal,
-  });
+  if (!inflightAccessToken || inflightAccessToken.key !== cacheKey) {
+    const fetchedAt = Date.now();
+    // The shared exchange is not owned by one caller's cancellation; each
+    // caller still stops waiting as soon as its own signal aborts.
+    const promise = getGoogleAccessToken({
+      serviceAccountJson,
+      scope: CLOUD_PLATFORM_SCOPE,
+      signal: AbortSignal.timeout(ACCESS_TOKEN_FETCH_TIMEOUT_MS),
+    }).then((token) => {
+      cachedAccessToken = {
+        key: cacheKey,
+        token,
+        expiresAt: fetchedAt + 55 * 60 * 1000,
+      };
+      return token;
+    });
+    const entry = { key: cacheKey, promise };
+    inflightAccessToken = entry;
+    const clear = () => {
+      if (inflightAccessToken === entry) inflightAccessToken = null;
+    };
+    promise.then(clear, clear);
+  }
 
-  signal?.throwIfAborted();
-  cachedAccessToken = {
-    key: cacheKey,
-    token,
-    expiresAt: now + 55 * 60 * 1000,
-  };
+  return await abortable(inflightAccessToken.promise, signal);
+}
 
-  return token;
+/**
+ * Starts the service-account token exchange without waiting for it, so a cold
+ * isolate overlaps it with request parsing and database reads. Failures are
+ * ignored here; the first model call surfaces them as before.
+ */
+export function prewarmVertexAccessToken(config: {
+  serviceAccountJson?: string;
+  accessToken?: string;
+}): void {
+  if (config.accessToken || !config.serviceAccountJson) return;
+  getVertexAccessToken(config.serviceAccountJson).catch(() => {});
 }
 
 function cloneContent(content: VertexContent): VertexContent {

@@ -14,9 +14,16 @@ import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 
 function fixture(results, source = { text: "買い物" }, options = {}) {
   const requests = [];
+  const crossChecks = [];
   const client = createVertexGenerativeAI({
     project: "test", location: "global", accessToken: "test",
     fetchImpl: async (_url, init) => {
+      // The parallel cross-check extraction is answered separately with a
+      // non-agreeing reply, so scripted replies keep driving the verifier path.
+      if (JSON.parse(init.body).systemInstruction?.parts?.[0]?.text?.includes("INDEPENDENT second extractor")) {
+        crossChecks.push(JSON.parse(init.body));
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ decision: "correction" }) }] } }] });
+      }
       const request = JSON.parse(init.body);
       requests.push(request);
       // Model the provider's rejection of the large nested extraction schema.
@@ -27,7 +34,7 @@ function fixture(results, source = { text: "買い物" }, options = {}) {
       return Response.json({ candidates: [{ content: { parts: [{ text: typeof result === "string" ? result : JSON.stringify(result) }] } }] });
     },
   });
-  return { requests, complete: createInteractiveCompletion(source, client, options) };
+  return { requests, crossChecks, complete: createInteractiveCompletion(source, client, options) };
 }
 
 test("receipt pixels, dropdown defaults and latest answers reach every model phase", async () => {
@@ -388,7 +395,8 @@ test("clarification recovery propagates provider failure without retrying indefi
       throw new Error("provider unavailable");
     },
   }), /provider unavailable/);
-  assert.deepEqual(phases, ["extract", "clarify"]);
+  // The optional cross-check failing is not the reported failure; clarify is.
+  assert.deepEqual(phases, ["extract", "crosscheck", "clarify"]);
 });
 
 test("interactive errors expose safe actionable codes rather than internal exceptions", () => {

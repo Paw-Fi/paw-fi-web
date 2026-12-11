@@ -1,3 +1,8 @@
+import {
+  CURRENCY_SOURCE_DESCRIPTION,
+  CURRENCY_SOURCES,
+} from "../extracted-currency.ts";
+
 export type BotToolDeclaration = Record<string, unknown>;
 
 export function cloneBotToolDeclarations(
@@ -87,6 +92,13 @@ function buildMemberSplitsSchema(
   };
 }
 
+// Lets the model say, structurally, that a save is not the whole answer.
+const MORE_TO_ANSWER_SCHEMA = {
+  type: "BOOLEAN",
+  description:
+    "Set true only when the user's message also asks for something this save does not answer. Otherwise omit it: the system confirms the save itself.",
+};
+
 function buildTransactionProperties(
   options: TransactionToolOptions = {},
 ): Record<string, unknown> {
@@ -134,7 +146,25 @@ function buildTransactionProperties(
       ? { type: "STRING", description: "YYYY-MM-DD" }
       : stringSchema,
     currency: mode === "rich"
-      ? { type: "STRING", description: "ISO Currency Code" }
+      ? {
+        type: "STRING",
+        description:
+          "ISO 4217 code of the currency the user gave for this transaction, whatever language, name or notation they used. Omit it when they gave none, or only a symbol their own currency also uses.",
+      }
+      : stringSchema,
+    currency_source: mode === "rich"
+      ? {
+        type: "STRING",
+        enum: [...CURRENCY_SOURCES],
+        description: CURRENCY_SOURCE_DESCRIPTION,
+      }
+      : { type: "STRING", enum: [...CURRENCY_SOURCES] },
+    currency_evidence: mode === "rich"
+      ? {
+        type: "STRING",
+        description:
+          "The user's exact words or symbol that name the currency, copied unchanged. Required when currency_source is stated or inferred.",
+      }
       : stringSchema,
     ...(includeScope
       ? {
@@ -267,8 +297,11 @@ export function buildAddTransactionTool(
       "Record an external expense or income in a personal or shared space. A friend's repayment is income. For movements between the user's own wallets, use create_wallet_transfer instead.",
     parameters: {
       type: "OBJECT",
-      properties: buildTransactionProperties(options),
-      required: ["type", "amount", "category"],
+      properties: {
+        ...buildTransactionProperties(options),
+        more_to_answer: MORE_TO_ANSWER_SCHEMA,
+      },
+      required: ["type", "amount", "category", "currency_source"],
     },
   };
 }
@@ -323,9 +356,10 @@ export function buildAddTransactionsBatchTool(
               ...options,
               includeScope: false,
             }),
-            required: ["type", "amount", "category"],
+            required: ["type", "amount", "category", "currency_source"],
           },
         },
+        more_to_answer: MORE_TO_ANSWER_SCHEMA,
       },
       required: ["transactions"],
     },

@@ -3,7 +3,7 @@ import {
   encodeBase64,
 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 import type { AnalyzeRequestBody } from "./analyze-core.ts";
-import { runWithTimeout } from "./async-timeout.ts";
+import { runWithTimeout, settleWithin } from "./async-timeout.ts";
 import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
 import { decodeFileBytes } from "./import/csv.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
@@ -17,7 +17,11 @@ import { canonicalMerchantDomain } from "./merchant-resolver.ts";
 import { normalizeMerchantCountry } from "./merchant-regional-selection.ts";
 import {
   enrichAnalyzedMerchantItems,
+  type InternalMerchantLookup,
+  MERCHANT_DISCOVERY_DEFERRED,
   type MerchantAnalysisContext,
+  recordAnalyzedMerchantEvidence,
+  settleDeferredMerchantJobs,
 } from "./merchant-analysis.ts";
 import { blockAnalyzedMerchantIdentity } from "./merchant-auto-resolution-policy.ts";
 import {
@@ -320,4 +324,164 @@ export async function enrichSourceVerifiedMerchantItems(params: {
   } catch {
     return blocked();
   }
+}
+
+export type InteractiveMerchantLookup = (
+  merchant: string,
+) => Promise<InternalMerchantLookup>;
+
+type MerchantPipeline = typeof enrichAnalyzedMerchantItems;
+
+/**
+ * Interactive merchant identity after approval. Every item goes through the
+ * same source-gated pipeline as before (suppressions, the user's own
+ * corrections, evidenced domains, trusted aliases, the regional check,
+ * candidate review and per-row abstention), with one difference: an external
+ * discovery request is never started here. An item that would need one is
+ * returned without identity and without abstention and listed in `deferred`,
+ * so `completeDeferredMerchantIdentity` can finish it off the critical path.
+ * An item that is not decided within the budget keeps the previous timeout
+ * outcome: a per-row abstention.
+ */
+export async function resolveInteractiveMerchantIdentity(params: {
+  items: readonly Record<string, unknown>[];
+  verdicts: readonly (MerchantSourceVerdict | null)[];
+  merchantContext: MerchantAnalysisContext;
+  lookup?: InteractiveMerchantLookup;
+  budgetMs: number;
+  pipeline?: MerchantPipeline;
+}): Promise<{ items: Record<string, unknown>[]; deferred: number[] }> {
+  const pipeline = params.pipeline ?? enrichAnalyzedMerchantItems;
+  const deadline = Date.now() + Math.max(0, params.budgetMs);
+  const deferred: number[] = [];
+  const items = await Promise.all(
+    params.items.map(async (item, index) => {
+      const blocked = blockAnalyzedMerchantIdentity({ ...item });
+      const decision = pipeline({
+        items: [{ ...item }],
+        ...params.merchantContext,
+        sourceVerdicts: [params.verdicts[index] ?? null],
+        discovery: "cached",
+        internalLookup: params.lookup,
+      }).then(([result]) => result as Record<string, unknown> | undefined);
+      decision.catch(() => {}); // A late failure after the budget is ignored.
+      try {
+        const settled = await settleWithin(decision, deadline - Date.now());
+        if (!settled.settled || !settled.value) return blocked;
+        const { [MERCHANT_DISCOVERY_DEFERRED]: needsDiscovery, ...result } =
+          settled.value;
+        if (needsDiscovery === true) deferred.push(index);
+        return result;
+      } catch {
+        return blocked;
+      }
+    }),
+  );
+  return { items, deferred: deferred.sort((a, b) => a - b) };
+}
+
+/**
+ * Finishes deferred interactive merchants off the critical path with the
+ * unchanged source-gated discovery, regional selection and quota. A confirmed
+ * identity is recorded as automatic evidence (never as a user correction),
+ * which the merchant worker applies to the user's saved row; a declined one
+ * stops the worker from assigning that row, as the per-row abstention did.
+ * Saved rows are settled twice so a row the worker was processing, or one
+ * saved moments later, is not missed. Bounded, best effort, and it never
+ * touches a transaction's financial data.
+ */
+export async function completeDeferredMerchantIdentity(params: {
+  items: readonly Record<string, unknown>[];
+  verdicts: readonly (MerchantSourceVerdict | null)[];
+  deferred: readonly number[];
+  merchantContext: MerchantAnalysisContext;
+  lookup?: InteractiveMerchantLookup;
+  since: string;
+  timeoutMs: number;
+  settleDelayMs?: number;
+  pipeline?: MerchantPipeline;
+}): Promise<{ resolved: number; abstained: number }> {
+  const pipeline = params.pipeline ?? enrichAnalyzedMerchantItems;
+  const { supabase, userId } = params.merchantContext;
+  const outcomes = await Promise.all(
+    params.deferred.map(async (index) => {
+      const item = params.items[index];
+      const merchant = typeof item?.merchant === "string"
+        ? item.merchant.trim()
+        : "";
+      if (!merchant) return null;
+      try {
+        const [result] = await runWithTimeout({
+          timeoutMs: params.timeoutMs,
+          timeoutMessage: "Background merchant identity timed out",
+          operation: () =>
+            pipeline({
+              items: [{ ...item }],
+              ...params.merchantContext,
+              sourceVerdicts: [params.verdicts[index] ?? null],
+            }),
+        });
+        const descriptorKey = await merchantDescriptorKey(
+          supabase,
+          merchant,
+          params.lookup,
+        );
+        if (!descriptorKey) return null;
+        const merchantId = typeof result?.merchant_id === "string"
+          ? result.merchant_id
+          : "";
+        if (merchantId) {
+          await recordAnalyzedMerchantEvidence({
+            supabase,
+            userId,
+            descriptorKey,
+            merchantId,
+          });
+        }
+        const outcome = merchantId
+          ? "resolved" as const
+          : "abstained" as const;
+        const settle = () =>
+          settleDeferredMerchantJobs({
+            supabase,
+            userId,
+            descriptorKey,
+            since: params.since,
+            outcome,
+          });
+        await settle();
+        await new Promise((resolve) =>
+          setTimeout(resolve, params.settleDelayMs ?? 3000)
+        );
+        await settle();
+        return outcome;
+      } catch {
+        // No outcome: the saved row stays an ordinary unresolved merchant.
+        return null;
+      }
+    }),
+  );
+  return {
+    resolved: outcomes.filter((outcome) => outcome === "resolved").length,
+    abstained: outcomes.filter((outcome) => outcome === "abstained").length,
+  };
+}
+
+async function merchantDescriptorKey(
+  supabase: MerchantAnalysisContext["supabase"],
+  merchant: string,
+  lookup?: InteractiveMerchantLookup,
+): Promise<string | null> {
+  const known = await lookup?.(merchant).catch(() => null);
+  if (known?.descriptorKey) return known.descriptorKey;
+  const { data, error } = await supabase.rpc(
+    "merchant_resolution_descriptor_key",
+    {
+      p_merchant: merchant,
+      p_raw_text: null,
+      p_raw_text_is_merchant_descriptor: false,
+    },
+  );
+  if (error) throw error;
+  return typeof data === "string" && data ? data : null;
 }
