@@ -6,6 +6,10 @@
 -- block removes: lower app_version_config.latest_version (or clear
 -- force_update) first if the new build must be withdrawn.
 
+-- Running the whole file does nothing: copy the block you need.
+\echo 'mobile_sync_rollback.sql: nothing was executed. Run one block by hand.'
+\quit
+
 -- 1. 20261211150000_drop_legacy_mobile_reads.sql
 --    The dropped functions and indexes are recreated by re-running, in this
 --    order, the function definitions in:
