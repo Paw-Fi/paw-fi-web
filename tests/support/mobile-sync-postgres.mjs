@@ -44,6 +44,7 @@ export const ids = {
   merchant: uuid(30),
   wallet: uuid(40),
   wallet2: uuid(41),
+  bankAccount: uuid(42),
   transferPersonal: uuid(50),
   transferShared: uuid(51),
 };
@@ -78,6 +79,9 @@ export async function database(t) {
     create table public.household_members(household_id uuid, user_id uuid);
     create table public.merchants(id uuid primary key, domain text, logo_identifier text);
     create table public.accounts(id uuid primary key, name text, icon text, color text);
+    create table public.account_transfer_sync_tombstones(
+      id uuid primary key, created_by_user_id uuid, household_id uuid,
+      deleted_at timestamptz not null default now());
     create table public.account_transfers(
       id uuid primary key, household_id uuid, created_by_user_id uuid,
       from_account_id uuid, to_account_id uuid, date date, time time,
@@ -134,6 +138,7 @@ export async function database(t) {
     [sources.parentId, "get_user_transactions_page_v4"],
     [sources.occurrence, "get_user_transactions_page_v5"],
     [sources.saveKey, "get_user_transactions_page_v6"],
+    [sources.transferTime, "get_mobile_transfer_delta_v1"],
   ]) {
     await db.exec(productionFunction(source, name));
   }
@@ -176,8 +181,8 @@ async function seed(db) {
     [row.bobSharedFull, null, ids.bob, ids.shared, "full", 8, {}],
     [row.bobSharedPrivate, null, ids.bob, ids.shared, "private", 9, { raw_text: "bob secret" }],
     [row.bobContactShared, ids.bobContact, null, ids.shared, "full", 10, {}],
-    [row.aliceTemplate, null, ids.alice, null, "full", 11, { is_recurring: true, provider_fields: JSON.stringify({ source: "plaid_recurring_template", bank_account_id: ids.wallet, transaction_ids: ["plaid-tx-1"] }) }],
-    [row.alicePlaid, null, ids.alice, null, "full", 12, { provider: "plaid", bank_account_id: ids.wallet, provider_transaction_id: "plaid-tx-1", parent_recurring_id: row.aliceTemplate, scheduled_occurrence_date: "2026-11-01" }],
+    [row.aliceTemplate, null, ids.alice, null, "full", 11, { is_recurring: true, provider_fields: JSON.stringify({ source: "plaid_recurring_template", bank_account_id: ids.bankAccount, transaction_ids: ["plaid-tx-1"] }) }],
+    [row.alicePlaid, null, ids.alice, null, "full", 12, { provider: "plaid", bank_account_id: ids.bankAccount, provider_transaction_id: "plaid-tx-1", parent_recurring_id: row.aliceTemplate, scheduled_occurrence_date: "2026-11-01" }],
     [row.carolOtherSpace, null, ids.carol, ids.otherSpace, "full", 13, {}],
     [row.orphanShared, ids.orphanContact, null, ids.shared, "full", 14, {}],
     [row.bobSharedDeleted, null, ids.bob, ids.shared, "full", 15, { deleted_at: "2026-11-01T00:15:30Z" }],
