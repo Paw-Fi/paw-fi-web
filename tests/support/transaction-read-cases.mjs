@@ -140,15 +140,20 @@ export async function readSummary(db, userId, q) {
   return summary;
 }
 
-/** Every page of a read, in order, as the reply items. */
-export async function readPages(db, userId, q, pageSize = 200) {
+/**
+ * Every page of a read, in order, as the reply items. [includeTransfers] is
+ * what the mobile app asks for; other callers leave it off.
+ */
+export async function readPages(db, userId, q, pageSize = 200, includeTransfers = false) {
   const items = [];
   let cursor = { date: null, createdAt: null, id: null };
   for (let pages = 0; pages < 500; pages++) {
     const [{ payload }] = await as(
       db,
       userId,
-      "select public.get_user_transactions_page_v6($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) as payload",
+      includeTransfers
+        ? "select public.get_user_transactions_page_v6($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,true) as payload"
+        : "select public.get_user_transactions_page_v6($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) as payload",
       [userId, ...filters(q), pageSize, cursor.date, cursor.createdAt, cursor.id],
     );
     items.push(...payload.items);

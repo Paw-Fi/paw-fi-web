@@ -17,6 +17,13 @@
 --    the account its contact is linked to. Page and summary used to accept
 --    any row saved through the caller's contact, whoever owned it.
 --
+-- 4. Transfers. A wallet's feed lists the transfers in and out of that wallet,
+--    as before. With p_include_transfers the unfiltered feed lists every
+--    transfer of the Space too, as two rows (money out of one wallet, into the
+--    other), which is what the mobile app shows from its local copy and what
+--    its wallet balances are built from. Transfers are neither spending nor
+--    income: the summary never counts them. Other callers keep the default.
+--
 -- Nothing here changes what a member may see of another member's restricted
 -- rows; that is 20261211120000.
 begin;
@@ -46,6 +53,10 @@ revoke all on function public.transaction_matches_search(text, text, text, text,
 grant execute on function public.transaction_matches_search(text, text, text, text, bigint)
   to authenticated, service_role;
 
+drop function if exists public.get_user_transactions_page_v6(
+  uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
+  date, date, integer, date, timestamptz, text);
+
 create or replace function public.get_user_transactions_page_v6(
   p_user_id uuid,
   p_household_id uuid default null,
@@ -62,7 +73,8 @@ create or replace function public.get_user_transactions_page_v6(
   p_page_size integer default 60,
   p_cursor_date date default null,
   p_cursor_created_at timestamptz default null,
-  p_cursor_id text default null
+  p_cursor_id text default null,
+  p_include_transfers boolean default false
 ) returns jsonb
 language plpgsql
 stable
@@ -186,19 +198,24 @@ begin
     order by e.date desc, e.created_at desc, e.id::text desc
     limit v_page_size + 1
   ), transfer_rows as (
-    -- Transfers appear only in a wallet's own feed, seen from that wallet.
+    -- A wallet's feed shows the leg on that wallet; the unfiltered feed, when
+    -- asked, shows both legs.
     select found.sort_id, found.date, found.created_at, null::uuid as expense_id, found.id as transfer_id
     from (
       select t.id, t.date, t.created_at,
-        'transfer:' || t.id::text || ':'
-          || case when t.to_account_id = p_account_id then 'in' else 'out' end as sort_id,
+        'transfer:' || t.id::text || ':' || leg.direction as sort_id,
         coalesce(nullif(trim(t.note), ''), case
-          when t.to_account_id = p_account_id then 'Transfer in' else 'Transfer out'
+          when leg.direction = 'in' then 'Transfer in' else 'Transfer out'
         end) as raw_text,
         abs(t.amount_cents)::bigint as amount_cents
       from public.account_transfers t
-      where p_account_id is not null
-        and (t.from_account_id = p_account_id or t.to_account_id = p_account_id)
+      cross join lateral (values ('in'), ('out')) as leg(direction)
+      where (p_account_id is not null or coalesce(p_include_transfers, false))
+        and (
+          p_account_id is null
+          or (leg.direction = 'in' and t.to_account_id = p_account_id)
+          or (leg.direction = 'out' and t.from_account_id = p_account_id)
+        )
         and (
           (p_household_id is null and t.household_id is null and t.created_by_user_id = p_user_id)
           or (p_household_id is not null and t.household_id = p_household_id)
@@ -306,16 +323,16 @@ begin
       'created_at', t.created_at,
       'updated_at', t.updated_at,
       'raw_text', coalesce(nullif(trim(t.note), ''), case
-        when t.to_account_id = p_account_id then 'Transfer in' else 'Transfer out'
+        when right(page.sort_id, 3) = ':in' then 'Transfer in' else 'Transfer out'
       end),
       'merchant', null,
       'breakdown', null,
       'receipt_image_url', null,
       'split_group_id', null,
-      'account_id', case when t.to_account_id = p_account_id then t.to_account_id else t.from_account_id end,
-      'type', case when t.to_account_id = p_account_id then 'income' else 'expense' end,
+      'account_id', case when right(page.sort_id, 3) = ':in' then t.to_account_id else t.from_account_id end,
+      'type', case when right(page.sort_id, 3) = ':in' then 'income' else 'expense' end,
       'is_recurring', false,
-      'analytics_class', case when t.to_account_id = p_account_id then 'transfer_in' else 'transfer_out' end,
+      'analytics_class', case when right(page.sort_id, 3) = ':in' then 'transfer_in' else 'transfer_out' end,
       'analytics_is_final', true,
       'analytics_spending_multiplier', 0,
       'analytics_counts_toward_income', false,
@@ -355,10 +372,10 @@ $$;
 
 revoke all on function public.get_user_transactions_page_v6(
   uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
-  date, date, integer, date, timestamptz, text) from public, anon;
+  date, date, integer, date, timestamptz, text, boolean) from public, anon;
 grant execute on function public.get_user_transactions_page_v6(
   uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
-  date, date, integer, date, timestamptz, text) to authenticated;
+  date, date, integer, date, timestamptz, text, boolean) to authenticated;
 
 -- The summary keeps its shape and its arithmetic. It adopts the ownership
 -- rule and the search rule above, and reads the caller's contacts once.

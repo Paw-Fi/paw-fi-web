@@ -63,6 +63,46 @@ test("the single function returns what the five-layer chain returned", async (t)
   assert.ok(wallet.some((item) => item.id.startsWith("transfer:")));
 });
 
+test("the mobile feed lists a Space's transfers as two rows; summaries never count them", async (t) => {
+  const db = await before(t);
+  await db.exec(contract);
+  const all = filterCases["personal, all time"];
+  const withTransfers = await readPages(db, ids.alice, all, 7, true);
+  const without = await readPages(db, ids.alice, all, 7);
+  const legs = withTransfers.filter((item) => item.id.startsWith("transfer:"));
+  assert.deepEqual(legs.map((item) => item.id).sort(), [
+    `transfer:${ids.transferPersonal}:in`,
+    `transfer:${ids.transferPersonal}:out`,
+  ]);
+  assert.deepEqual(
+    withTransfers.filter((item) => !item.id.startsWith("transfer:")),
+    without,
+  );
+  const incoming = legs.find((item) => item.id.endsWith(":in"));
+  assert.equal(incoming.account_id, ids.wallet2);
+  assert.equal(incoming.type, "income");
+  assert.equal(incoming.analytics_spending_multiplier, 0);
+  assert.equal(incoming.analytics_counts_toward_income, false);
+  // A wallet's feed shows only that wallet's leg, with or without the flag.
+  const wallet = filterCases["personal, wallet"];
+  assert.deepEqual(
+    (await readPages(db, ids.alice, wallet, 200, true)).map((item) => item.id),
+    (await readPages(db, ids.alice, wallet)).map((item) => item.id),
+  );
+  // Expense and income filters exclude transfers; a category filter keeps
+  // them only for 'transfers'.
+  for (const name of ["personal, expenses", "personal, income", "personal, category"]) {
+    assert.ok(!(await readPages(db, ids.alice, filterCases[name], 200, true))
+      .some((item) => item.id.startsWith("transfer:")), name);
+  }
+  // Another member's personal transfer is never listed; a Space's are.
+  const shared = await readPages(db, ids.bob, filterCases["shared space, all time"], 200, true);
+  assert.ok(shared.some((item) => item.id === `transfer:${ids.transferShared}:out`));
+  assert.ok(!shared.some((item) => item.id.includes(ids.transferPersonal)));
+  // The summary counts the same rows the feed lists without transfers.
+  assert.equal((await readSummary(db, ids.alice, all)).transaction_count, without.length);
+});
+
 test("search matches category, description, merchant and amount, literally and without case", async (t) => {
   const db = await before(t);
   await db.exec(contract);

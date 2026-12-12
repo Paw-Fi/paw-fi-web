@@ -52,7 +52,7 @@ for (const [name, q] of Object.entries({ ...filterCases, ...searchCases })) {
     name,
     query: q,
     summary: await readSummary(db, ids.alice, q),
-    ids: (await readPages(db, ids.alice, q)).map((item) => item.id),
+    ids: (await readPages(db, ids.alice, q, 200, true)).map((item) => item.id),
   });
 }
 
