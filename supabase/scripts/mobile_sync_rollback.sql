@@ -94,7 +94,23 @@ commit;
 --    on their own by redeploying the previous Edge Functions: they ignore
 --    `baseline`, so edits are then last-writer-wins again, as before.
 
--- 6. 20261212122000_settlement_privacy.sql and the Edge Function guards
+-- 6. 20261212123500_authorization_hardening.sql (and the feature-flags-check,
+--    update_guest_session and save-transactions-batch changes)
+--    Do not roll back: it would let anyone holding the public key read
+--    binding codes, link a phone to any account, read other users'
+--    subscriptions, chats and envelope spending, and run maintenance jobs.
+--    If a legitimate caller of a function that is now service-role only
+--    turns up, re-grant that one function to that one role, for example:
+-- grant execute on function public.get_subscription_plan_features(text) to authenticated;
+--    and record why. Never re-grant to anon without the same review.
+
+-- 7. 20261212123000_notification_privacy.sql and acknowledge-income
+--    Do not roll back: notification rows would again show every member other
+--    pairs' settlement balances and private transactions, and any client
+--    could write pushed notifications into any Space. Redeploying the
+--    previous acknowledge-income reopens its body-named user: fix forward.
+
+-- 8. 20261212122000_settlement_privacy.sql and the Edge Function guards
 --    (update-expense, delete-expense, households-compute-splits, save-income)
 --    Do not roll back: it would show members other members' private
 --    transactions through splits, settlements and notifications again, and
@@ -103,7 +119,7 @@ commit;
 --    the "Members can create split groups" policy from
 --    20251021_households_joint_accounts.sql.
 
--- 7. 20261212121000_normalize_contact_owned_expenses.sql
+-- 9. 20261212121000_normalize_contact_owned_expenses.sql
 --    Stops further normalization. Owners already set stay set: each was taken
 --    from the row's own contact link, and the mobile app that shipped before
 --    this release could not store a row without one.
@@ -115,6 +131,6 @@ commit;
 -- drop function if exists public.set_contact_owned_expense_owner();
 -- commit;
 
--- 8. 20261212120000_mobile_read_privacy_parity.sql
+-- 10. 20261212120000_mobile_read_privacy_parity.sql
 --    Do not roll back: it would let members read each other's restricted
 --    transactions again. If one of its functions misbehaves, fix forward.
