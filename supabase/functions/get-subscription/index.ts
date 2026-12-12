@@ -128,6 +128,11 @@ serve(async (req: Request) => {
         updated_at: directSubscription.updated_at,
       };
     } else if (finalSubscription && directSubscription) {
+      // get_user_subscription returns neither the provider nor the billing
+      // interval. Mobile matches a Stripe purchase to its plan option by
+      // billing_interval, so without it no Android purchase ever confirms.
+      finalSubscription.billing_interval ??=
+        directSubscription.billing_interval;
       finalSubscription.provider ??= directSubscription.provider;
       finalSubscription.store_product_id ??=
         directSubscription.store_product_id;
