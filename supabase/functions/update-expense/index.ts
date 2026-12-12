@@ -559,6 +559,10 @@ Deno.serve(
       const allowedUpdateKeys = new Set([
         "amount_cents",
         "category",
+        // The chosen category's icon (validated above, stored by the
+        // apply_transaction_category_icon trigger). Mobile sends it with every
+        // category change since 5.0.8.
+        "category_icon_key",
         "raw_text",
         "merchant",
         "merchant_structured_name",
