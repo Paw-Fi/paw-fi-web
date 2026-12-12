@@ -1,6 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
-Deno.test("list-wallets HTTP returns complete native balances, keeps provider zero, and rejects page failures", async () => {
+Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps provider zero, and never answers partially", async () => {
   const originalServe = Deno.serve;
   const originalFetch = globalThis.fetch;
   const env = [
@@ -139,33 +139,6 @@ Deno.test("list-wallets HTTP returns complete native balances, keeps provider ze
     });
   try {
     await import(new URL("../list-wallets/index.ts", import.meta.url).href);
-    const complete = await handler(request());
-    assertEquals(complete.status, 200);
-    const wallet = (await complete.json()).data[0];
-    assertEquals(wallet.current_balance_cents, -201);
-    assertEquals(wallet.has_provider_balance, false);
-    assertEquals(wallet.transfer_summary, {
-      total_in_cents: 100,
-      total_out_cents: 0,
-    });
-    linked = true;
-    const providerWallet = (await (await handler(request())).json()).data[0];
-    assertEquals(providerWallet.current_balance_cents, 0);
-    assertEquals(providerWallet.has_provider_balance, true);
-    shared = true;
-    assertEquals((await handler(request())).status, 200);
-    assertEquals(queriedSharedLedger, true);
-    shared = false;
-    failLaterPage = true;
-    const failed = await handler(request());
-    assertEquals(failed.status, 500);
-    const failure = await failed.json();
-    assertEquals(failure.code, "SERVER_ERROR");
-    assertEquals(failure.data, undefined);
-
-    // With the aggregate available the ledger is never read row by row.
-    failLaterPage = false;
-    linked = false;
     aggregate = [{
       account_id: "wallet",
       expense_out_cents: 1301,
@@ -173,12 +146,14 @@ Deno.test("list-wallets HTTP returns complete native balances, keeps provider ze
       transfer_out_cents: 0,
       transfer_in_cents: 100,
     }];
-    ledgerPageReads = 0;
-    const aggregated = await handler(request());
-    assertEquals(aggregated.status, 200);
-    const aggregatedWallet = (await aggregated.json()).data[0];
-    assertEquals(aggregatedWallet.current_balance_cents, -201);
-    assertEquals(aggregatedWallet.transfer_summary, {
+    // The balance comes from one aggregate; the ledger is never read row by
+    // row.
+    const complete = await handler(request());
+    assertEquals(complete.status, 200);
+    const wallet = (await complete.json()).data[0];
+    assertEquals(wallet.current_balance_cents, -201);
+    assertEquals(wallet.has_provider_balance, false);
+    assertEquals(wallet.transfer_summary, {
       total_in_cents: 100,
       total_out_cents: 0,
     });
@@ -190,6 +165,31 @@ Deno.test("list-wallets HTTP returns complete native balances, keeps provider ze
       p_selected_currency: "CAD",
       p_today: new Date().toISOString().slice(0, 10),
     });
+
+    // A linked bank account's balance stays authoritative, including zero.
+    linked = true;
+    const providerWallet = (await (await handler(request())).json()).data[0];
+    assertEquals(providerWallet.current_balance_cents, 0);
+    assertEquals(providerWallet.has_provider_balance, true);
+    linked = false;
+
+    // A Shared Space passes its id; the aggregate applies the privacy rule.
+    shared = true;
+    assertEquals((await handler(request())).status, 200);
+    assertEquals(
+      (aggregateRequest as Record<string, unknown> | null)?.p_household_id,
+      "00000000-0000-4000-8000-000000000002",
+    );
+    shared = false;
+
+    // Without the aggregate there is no partial answer.
+    aggregate = null;
+    const failed = await handler(request());
+    assertEquals(failed.status, 500);
+    const failure = await failed.json();
+    assertEquals(failure.code, "SERVER_ERROR");
+    assertEquals(failure.data, undefined);
+    assertEquals(ledgerPageReads, 0);
   } finally {
     Deno.serve = originalServe;
     globalThis.fetch = originalFetch;
