@@ -163,3 +163,33 @@ test("bulk update without a category forwards the updates unchanged", async () =
   assert.equal(response.status, 200);
   assert.deepEqual(plain(client.rpcCalls[0].args.p_updates), updates);
 });
+
+// Late batch edits: per-row baselines reach the database, and rows that kept
+// newer values are named in the reply.
+async function bulkUpdateReturning(rows) {
+  const client = createScriptedClient({
+    sessions: { [TOKEN]: USER },
+    rpc: () => ({ data: rows, error: null }),
+  });
+  const { send } = await loadHandler("update-transactions-batch/index.ts", { client });
+  return { client, send: (body) => send({ transactionIds: [TRANSACTION], ...body }, sessionHeaders(TOKEN)) };
+}
+
+test("bulk update forwards per-row baselines and names the rows that kept newer values", async () => {
+  const { client, send } = await bulkUpdateReturning([
+    { id: TRANSACTION, category: "drinks", merchant: "Blue Bottle" },
+  ]);
+  const baselinesById = { [TRANSACTION]: { category: "snacks", merchant: "Old Name" } };
+  const response = await send({ updates: { category: "groceries", merchant: "Blue Bottle" }, baselinesById });
+  assert.equal(response.status, 200);
+  assert.deepEqual(plain(client.rpcCalls[0].args.p_baselines_by_id), baselinesById);
+  assert.deepEqual(response.body.conflictsById, { [TRANSACTION]: ["category"] });
+});
+
+test("bulk update without baselines keeps the old call and reply", async () => {
+  const { client, send } = await bulkUpdateReturning([{ id: TRANSACTION, category: "drinks" }]);
+  const response = await send({ updates: { category: "groceries" } });
+  assert.equal(response.status, 200);
+  assert.equal(Object.hasOwn(client.rpcCalls[0].args, "p_baselines_by_id"), false);
+  assert.equal(response.body.conflictsById, undefined);
+});
