@@ -2868,10 +2868,18 @@ Deno.serve(
         }
       }
 
+      // A merchant this edit did not apply (kept as stored because it had
+      // changed since) is not the user's choice: it teaches nothing.
+      const merchantKeptAsStored = staleFields.some((field) =>
+        field === "merchant" ||
+        field === "merchant_id" ||
+        field === "merchant_structured_name"
+      );
       if (
         typeof body.merchantEvidenceDescriptor === "string" &&
         body.merchantEvidenceDescriptor.trim().length > 0 &&
-        (updatedExpense as any)?.merchant_id
+        (updatedExpense as any)?.merchant_id &&
+        !merchantKeptAsStored
       ) {
         const { error } = await supabase.rpc(
           "record_confirmed_merchant_descriptor",

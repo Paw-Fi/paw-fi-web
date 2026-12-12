@@ -546,6 +546,53 @@ test("6i. a request without a baseline behaves as before: the last write wins", 
     assert.equal((await expenseRow(pg, id)).category, "groceries");
   }));
 
+test("6j. a merchant kept as stored teaches no merchant mapping; an applied one does", () =>
+  withDatabase(async (pg) => {
+    const [kept, chosen] = ["d0000000-0000-4000-8000-000000000001", "d0000000-0000-4000-8000-000000000002"];
+    await pg.query("insert into public.merchants (id) values ($1), ($2)", [kept, chosen]);
+    const learningEdit = async (id) => {
+      const f = await loadE2EHandler("update-expense/index.ts", pg, {
+        env: ON,
+        script: standardScript(pg, async (request) =>
+          request.kind === "rpc" && request.name === "record_confirmed_merchant_descriptor"
+            ? { data: null, error: null }
+            : undefined),
+      });
+      const result = await f.send(
+        {
+          expenseId: id,
+          updates: { merchant: "Kedai Runcit Baru", merchant_id: chosen, raw_text: "keropok lekor" },
+          baseline: { merchant: "Kedai Runcit", merchant_id: null, raw_text: "keropok" },
+          merchantEvidenceDescriptor: "KEDAI RUNCIT 01",
+          clientMutationId: `learn-${id}`,
+        },
+        session("alice"),
+      );
+      const learned = f.db.requests.filter((request) => request.name === "record_confirmed_merchant_descriptor");
+      return { result, learned };
+    };
+
+    // Another device named the merchant first: the edit keeps it, still
+    // applies the note, and learns nothing.
+    const changed = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    await pg.query("update public.expenses set merchant = 'Pasar Malam', merchant_id = $2 where id = $1", [changed, kept]);
+    const late = await learningEdit(changed);
+    assert.equal(late.result.status, 200, JSON.stringify(late.result.body));
+    assert.deepEqual([...late.result.body.conflicts].sort(), ["merchant", "merchant_id", "merchant_structured_name"]);
+    const row = await expenseRow(pg, changed);
+    assert.equal(row.merchant_id, kept);
+    assert.equal(row.raw_text, "keropok lekor");
+    assert.equal(late.learned.length, 0);
+
+    // Nobody changed it: the merchant applies and is learned, as before.
+    const untouched = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    const applied = await learningEdit(untouched);
+    assert.equal(applied.result.status, 200, JSON.stringify(applied.result.body));
+    assert.equal(applied.result.body.conflicts, undefined);
+    assert.equal((await expenseRow(pg, untouched)).merchant_id, chosen);
+    assert.equal(applied.learned.length, 1);
+  }));
+
 test("6d. set_preference replayed twice, and twice at once, leaves one preference", () =>
   withDatabase(async (pg) => {
     const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
