@@ -366,7 +366,7 @@ as $$
       where contact.id = e.contact_id and contact.user_id = p_user_id
     ))
     and e.deleted_at is null
-    and coalesce(e.privacy_scope::text, 'full') not in ('private', 'balances_only');
+    and coalesce(e.privacy_scope::text, '') = 'full';
 $$;
 
 revoke all on function public.mobile_sync_visible_expenses(uuid)
@@ -613,7 +613,7 @@ begin
       select e.id, e.sync_revision,
         (
           e.deleted_at is not null
-          or coalesce(e.privacy_scope::text, 'full') in ('private', 'balances_only')
+          or coalesce(e.privacy_scope::text, '') <> 'full'
         ) as removed
       from public.expenses e
       where e.household_id = household.id
@@ -739,7 +739,7 @@ begin
               or (e.user_id is null and e.contact_id = any (v_contact_ids))
               or (
                 e.household_id = any (v_household_ids)
-                and coalesce(e.privacy_scope::text, 'full') not in ('private', 'balances_only')
+                and coalesce(e.privacy_scope::text, '') = 'full'
               )
             )
         ))

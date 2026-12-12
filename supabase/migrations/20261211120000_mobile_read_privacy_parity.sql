@@ -18,7 +18,9 @@
 -- 4. get_user_expense_by_id_v1, behind a SECURITY DEFINER v2 wrapper, returned
 --    any row of any household the caller belongs to, deleted rows included.
 --
--- All now hide another member's 'private' and 'balances_only' rows. The delta
+-- All now hide another member's row unless its privacy_scope is 'full',
+-- exactly as the row policy does: 'private', 'balances_only' and an unset
+-- (NULL) scope are hidden. The delta
 -- reports such a row as removed, so a device that cached it deletes its copy
 -- the next time the row changes. Payload shapes, cursors and ordering are
 -- unchanged; shipped clients need no update. The caller's own rows are
@@ -163,7 +165,7 @@ BEGIN
       e.is_recurring,
       CASE
         WHEN e.user_id IS DISTINCT FROM p_user_id
-          AND e.privacy_scope::TEXT IN ('private', 'balances_only')
+          AND coalesce(e.privacy_scope::TEXT, '') <> 'full'
           AND NOT EXISTS (
             SELECT 1 FROM visible_contacts c WHERE c.id = e.contact_id
           )
@@ -454,7 +456,7 @@ BEGIN
       e.is_recurring,
       CASE
         WHEN e.user_id IS DISTINCT FROM p_user_id
-          AND e.privacy_scope::TEXT IN ('private', 'balances_only')
+          AND coalesce(e.privacy_scope::TEXT, '') <> 'full'
           AND NOT EXISTS (
             SELECT 1 FROM visible_contacts c WHERE c.id = e.contact_id
           )
@@ -649,20 +651,20 @@ begin
       e.id::text as id, e.contact_id, e.user_id, e.household_id, e.date,
       e.amount_cents, e.currency,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.category end as category,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.category end as category,
       e.created_at, e.updated_at,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.raw_text end as raw_text,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.raw_text end as raw_text,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.merchant end as merchant,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.merchant end as merchant,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.breakdown end as breakdown,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.breakdown end as breakdown,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.receipt_image_url end as receipt_image_url,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.receipt_image_url end as receipt_image_url,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.split_group_id end as split_group_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.split_group_id end as split_group_id,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.account_id end as account_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.account_id end as account_id,
       lower(coalesce(e.type::text, 'expense')) as type,
       e.is_recurring, e.analytics_class, e.analytics_is_final,
       e.analytics_spending_multiplier, e.analytics_counts_toward_income
@@ -681,7 +683,7 @@ begin
       and not (
         p_household_id is not null
         and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only')
+        and coalesce(e.privacy_scope::text, '') <> 'full'
       )
       and (v_currencies is null or upper(coalesce(e.currency, '')) = any(v_currencies))
       and (p_account_id is null or e.account_id = p_account_id or (
@@ -807,20 +809,20 @@ begin
       e.id, e.contact_id, e.user_id, e.household_id, e.date,
       e.amount_cents, e.currency,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.category end as category,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.category end as category,
       e.created_at, e.updated_at,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.raw_text end as raw_text,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.raw_text end as raw_text,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.merchant end as merchant,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.merchant end as merchant,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.breakdown end as breakdown,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.breakdown end as breakdown,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.receipt_image_url end as receipt_image_url,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.receipt_image_url end as receipt_image_url,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.split_group_id end as split_group_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.split_group_id end as split_group_id,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.account_id end as account_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.account_id end as account_id,
       e.type, e.is_recurring,
       e.analytics_class, e.analytics_is_final,
       e.analytics_spending_multiplier, e.analytics_counts_toward_income
@@ -839,7 +841,7 @@ begin
       and not (
         p_household_id is not null
         and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only')
+        and coalesce(e.privacy_scope::text, '') <> 'full'
       )
       and (p_currency is null or upper(coalesce(e.currency, '')) = upper(p_currency))
     order by e.date desc, e.created_at desc, e.id desc
@@ -883,20 +885,20 @@ begin
       e.id, e.contact_id, e.user_id, e.household_id, e.date,
       e.amount_cents, e.currency,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.category end as category,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.category end as category,
       e.created_at, e.updated_at,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.raw_text end as raw_text,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.raw_text end as raw_text,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.merchant end as merchant,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.merchant end as merchant,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.breakdown end as breakdown,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.breakdown end as breakdown,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.receipt_image_url end as receipt_image_url,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.receipt_image_url end as receipt_image_url,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.split_group_id end as split_group_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.split_group_id end as split_group_id,
       case when p_household_id is not null and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only') then null else e.account_id end as account_id,
+        and coalesce(e.privacy_scope::text, '') <> 'full' then null else e.account_id end as account_id,
       e.type, e.is_recurring,
       e.analytics_class, e.analytics_is_final,
       e.analytics_spending_multiplier, e.analytics_counts_toward_income
@@ -915,7 +917,7 @@ begin
       and not (
         p_household_id is not null
         and e.user_id is distinct from p_user_id
-        and e.privacy_scope::text in ('private', 'balances_only')
+        and coalesce(e.privacy_scope::text, '') <> 'full'
       )
       and (p_currency is null or upper(coalesce(e.currency, '')) = upper(p_currency))
       and (p_start_date is null or e.date >= p_start_date)
@@ -983,7 +985,7 @@ begin
       ))
       or (
         e.household_id is not null
-        and coalesce(e.privacy_scope::text, 'full') not in ('private', 'balances_only')
+        and coalesce(e.privacy_scope::text, '') = 'full'
         and exists (
           select 1 from public.household_members membership
           where membership.household_id = e.household_id

@@ -6,12 +6,14 @@ import { as, database, ids, migration, row, uuid } from "./support/mobile-sync-p
 
 const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
 const sync = await migration("20261211130000_mobile_sync_revisions.sql");
+const contract = await migration("20261211131000_transaction_read_contract.sql");
 const zero = "00000000-0000-0000-0000-000000000000";
 
 async function fixture(t) {
   const db = await database(t);
   await db.exec(privacy);
   await db.exec(sync);
+  await db.exec(contract);
   return db;
 }
 
@@ -518,5 +520,26 @@ test("removals of a deleted account's shared transfers reach the rest of the Spa
   `);
   await pull(db, ids.alice, alice);
   assert.ok(!alice.transfers.has(`transfer:${lateTransfer}:in`));
+});
+
+test("another member's row with no privacy scope is withheld, as the row policy does", async (t) => {
+  const db = await fixture(t);
+  await db.exec(`update public.expenses set privacy_scope = null where id = '${row.aliceSharedFull}'`);
+  const bob = newDevice();
+  const { delivered } = await pull(db, ids.bob, bob);
+  assert.ok(!bob.transactions.has(row.aliceSharedFull));
+  assert.ok(delivered.includes(row.aliceSharedFull));
+  const direct = await as(db, ids.bob, "select id from public.expenses where id = $1", [row.aliceSharedFull]);
+  assert.deepEqual(direct, []);
+  const [{ payload }] = await as(
+    db, ids.bob,
+    "select public.get_user_transactions_page_v6($1, $2) as payload",
+    [ids.bob, ids.shared],
+  );
+  assert.ok(!payload.items.some((item) => item.id === row.aliceSharedFull));
+  // The owner keeps it.
+  const alice = newDevice();
+  await pull(db, ids.alice, alice);
+  assert.ok(alice.transactions.has(row.aliceSharedFull));
 });
 

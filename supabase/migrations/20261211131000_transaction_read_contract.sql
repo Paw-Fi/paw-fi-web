@@ -178,7 +178,7 @@ begin
     where p_household_id is not null
       and e.household_id = p_household_id
       and (e.user_id is not distinct from p_user_id
-        or coalesce(e.privacy_scope::text, 'full') not in ('private', 'balances_only'))
+        or coalesce(e.privacy_scope::text, '') = 'full')
       and e.deleted_at is null
       and coalesce(e.is_recurring, false) = false
       and (v_currencies is null or upper(coalesce(e.currency, '')) = any (v_currencies))

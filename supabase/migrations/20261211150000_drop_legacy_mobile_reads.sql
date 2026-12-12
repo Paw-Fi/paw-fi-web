@@ -11,8 +11,10 @@
 -- Removing them is also the last privacy step: after this, no function that
 -- an old client could call returns transaction rows in bulk.
 --
--- The six timestamp indexes served only the old delta. Every transaction
--- write had to maintain them.
+-- The six timestamp indexes served only the old delta, and two more only the
+-- month-over-month read. Every transaction write had to maintain them.
+-- supabase/scripts/mobile_read_diagnostics/07_release_preflight.sql shows how
+-- often each was scanned; run it first.
 begin;
 
 do $$
@@ -37,8 +39,11 @@ begin
         -- The whole personal history in one reply; replaced by the synced
         -- local copy and get_user_profile_snapshot_v1.
         'get_user_analytics', 'get_user_analytics_v2',
-        -- Superseded versions nothing calls.
-        'get_home_mom_transactions_v1', 'get_home_mom_transactions_v3',
+        -- Superseded versions nothing calls, and the month-over-month read
+        -- whose only caller (an unreachable mobile widget) was removed.
+        'get_home_mom_transactions_v1', 'get_home_mom_transactions_v2',
+        'get_home_mom_transactions_v3', 'get_home_mom_transactions_v4',
+        'get_home_mom_transactions_v5',
         'list_recurring_occurrences_v1',
         -- Helpers of the functions above.
         'enrich_wallet_transfer_time_items', 'enrich_transaction_save_key_items'
@@ -59,6 +64,9 @@ drop index if exists public.idx_account_transfers_personal_delta;
 drop index if exists public.idx_account_transfers_household_delta;
 drop index if exists public.idx_account_transfer_tombstones_personal_delta;
 drop index if exists public.idx_account_transfer_tombstones_household_delta;
+-- Built for the month-over-month read above.
+drop index if exists public.idx_expenses_home_owned_user_date;
+drop index if exists public.idx_expenses_home_owned_contact_date;
 
 notify pgrst, 'reload schema';
 
