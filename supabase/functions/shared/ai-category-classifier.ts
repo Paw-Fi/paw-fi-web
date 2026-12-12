@@ -117,15 +117,21 @@ export async function classifyTransactionCategories(params: {
           : params.expenseCategories,
       ),
   );
-  if (params.userChoices?.some((choices) => choices?.length)) {
+  // Stored evidence is untrusted input: anything that is not a list of
+  // choices counts as no evidence, as in preparePastCategoryChoices.
+  const userChoices = Array.isArray(params.userChoices)
+    ? params.userChoices
+    : undefined;
+  if (userChoices?.some((choices) => Array.isArray(choices) && choices.length)) {
     const knownExpense = new Set(getSupportedExpenseCategories());
     const knownIncome = new Set(getSupportedIncomeCategories());
-    for (const [index, choices] of params.userChoices.entries()) {
-      if (!params.items[index]) continue;
+    for (const [index, choices] of userChoices.entries()) {
+      if (!params.items[index] || !Array.isArray(choices)) continue;
       const supported = params.items[index].type === "income"
         ? knownIncome
         : knownExpense;
-      for (const choice of choices ?? []) {
+      for (const choice of choices) {
+        if (typeof choice?.category !== "string") continue;
         if (supported.has(choice.category)) allowed[index].add(choice.category);
       }
     }
@@ -137,7 +143,7 @@ export async function classifyTransactionCategories(params: {
       : null;
   });
   const pastChoices = params.items.map((_, index) =>
-    preparePastCategoryChoices(params.userChoices?.[index], allowed[index]),
+    preparePastCategoryChoices(userChoices?.[index], allowed[index]),
   );
   const attempts: CategoryAttempt[] = [];
   const reviewed = params.items.map(() => !params.reviewInitialCategories);
