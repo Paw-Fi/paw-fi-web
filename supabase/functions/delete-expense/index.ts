@@ -15,6 +15,10 @@ import {
 } from "../shared/auth.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  isPrivateToAnotherMember,
+  isRestrictedTransaction,
+} from "../shared/transaction-privacy.ts";
 
 interface DeleteExpenseRequest {
   expenseIds?: string;
@@ -198,7 +202,7 @@ Deno.serve(withCors(async (req: Request) => {
     const { data: expenses, error } = await supabase
       .from("expenses")
       .select(
-        "id, user_id, contact_id, household_id, amount_cents, currency, raw_text, category, date, type, is_recurring, provider, provider_transaction_id, deleted_at",
+        "id, user_id, contact_id, household_id, amount_cents, currency, raw_text, category, date, type, is_recurring, provider, provider_transaction_id, deleted_at, privacy_scope",
       )
       .in("id", expenseIds);
 
@@ -339,6 +343,19 @@ Deno.serve(withCors(async (req: Request) => {
           allowed = expenseUserId === userId;
         } else if (isPortfolioHousehold) {
           allowed = expenseUserId === userId;
+        } else if (
+          membershipSet.has(householdId) &&
+          isPrivateToAnotherMember(
+            {
+              user_id: expenseUserId,
+              privacy_scope: (expense as any)?.privacy_scope,
+            },
+            userId,
+          )
+        ) {
+          // Another member's private transaction does not exist for the caller.
+          failedIds.push({ id, reason: "not_found" });
+          continue;
         } else {
           allowed = membershipSet.has(householdId);
         }
@@ -472,7 +489,10 @@ Deno.serve(withCors(async (req: Request) => {
       const deletedExpenses = allowedExpenseIds
         .map((id) => expenseById.get(id))
         .filter(Boolean) as any[];
-      const notificationExpenses = deletedExpenses;
+      // Members are told only about transactions they can see.
+      const notificationExpenses = deletedExpenses.filter(
+        (expense) => !isRestrictedTransaction(expense.privacy_scope),
+      );
 
       const sharedCounts = new Map<string, number>();
       for (const expense of notificationExpenses) {
@@ -544,7 +564,7 @@ Deno.serve(withCors(async (req: Request) => {
               householdId,
               actorUserId: userId,
               eventType: "expense_deleted",
-              expenses: deletedExpenses.filter((expense) =>
+              expenses: notificationExpenses.filter((expense) =>
                 expense.household_id === householdId
               ).map((expense) => ({
                 id: expense.id,

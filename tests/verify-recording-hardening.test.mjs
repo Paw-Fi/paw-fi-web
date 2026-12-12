@@ -231,6 +231,8 @@ test("update-expense records the signed-in actor and the category its own update
     date: "2026-10-21",
     merchant: "佐藤商店",
     raw_text: "牛乳と卵",
+    // Stored rows default to 'full' (20251104_income_support.sql).
+    privacy_scope: "full",
     deleted_at: null,
   };
   const db = scriptedSupabase((request) => {
