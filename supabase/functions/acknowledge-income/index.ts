@@ -142,12 +142,10 @@ Deno.serve(withCors(async (req: Request) => {
     if (error) {
       console.error('[acknowledge-income] Error acknowledging income:', error);
 
-      // Check if error is due to permission/membership
+      // Outside the Space, the income does not exist for the caller: the
+      // same answer as an unknown id, so an id cannot be probed.
       if (error.message?.includes('not a member')) {
-        return new Response(
-          JSON.stringify({ error: 'You are not a member of the household' }),
-          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+        return incomeNotFound();
       }
 
       if (error.message?.includes('not found')) {

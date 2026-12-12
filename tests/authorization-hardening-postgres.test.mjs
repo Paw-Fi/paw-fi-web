@@ -431,18 +431,19 @@ test("lookups by phone, user or profile are for the service role only", async (t
   assert.equal(await scalar(db, "service", "select public.get_user_stripe_customer_id($1) as value", [A]), "cus_ana");
 });
 
-test("budget spending is answered only for a budget the caller can see", async (t) => {
+test("budget spending is for the service role only; its answers are unchanged", async (t) => {
   const db = await preparedSpace(t);
-  await assert.rejects(spending(db, null, BUDGET.personal), /permission denied for function calculate_budget_spending/);
-  for (const budget of [BUDGET.personal, BUDGET.household])
-    await assert.rejects(spending(db, X, budget), /Budget not found/);
-  await assert.rejects(spending(db, B, BUDGET.personal), /Budget not found/);
-  // The owner, a member of the Space and the service role get the same answer as before.
-  assert.equal(Number(await spending(db, A, BUDGET.personal)), 5000);
-  assert.equal(Number(await spending(db, A, BUDGET.household)), 5000);
-  assert.equal(Number(await spending(db, B, BUDGET.household)), 5000);
+  // It sums every transaction of a Space, other members' private ones
+  // included, so no client may call it: not the public key, not a stranger,
+  // not even the budget's owner or a member of its Space.
+  for (const user of [null, X, A, B]) {
+    for (const budget of [BUDGET.personal, BUDGET.household])
+      await assert.rejects(spending(db, user, budget), /permission denied for function calculate_budget_spending/);
+  }
+  // The service role gets the same answers as before.
   assert.equal(Number(await spending(db, "service", BUDGET.personal)), 5000);
-  await assert.rejects(spending(db, A, id(99)), /Budget not found/);
+  assert.equal(Number(await spending(db, "service", BUDGET.household)), 5000);
+  await assert.rejects(spending(db, "service", id(99)), /Budget not found/);
 });
 
 test("binding codes and job logs are for the service role only", async (t) => {
@@ -480,6 +481,27 @@ test("categories: the defaults and one's own contacts, as the web dashboard need
   assert.ok((await names(X)).includes("X:bowling"));
   for (const sql of ["update public.expense_categories set name = 'x'", "delete from public.expense_categories"])
     await assert.rejects(rows(db, X, sql), /permission denied for table expense_categories/);
+});
+
+test("a permissive policy created by hand does not survive the migration", async (t) => {
+  const db = await productionSpace(t);
+  // Production may hold policies created outside the migrations; policies
+  // are OR-ed, so one "using (true)" would undo every restriction.
+  await db.exec(`
+    alter table public.expense_categories enable row level security;
+    create policy "Anyone reads categories" on public.expense_categories for select using (true);
+    alter table public.chat_messages enable row level security;
+    create policy "Anyone reads chats" on public.chat_messages for select using (true);
+  `);
+  await db.exec(src.hardening);
+  const { rows: policies } = await db.query(
+    `select tablename, policyname from pg_policies
+     where schemaname = 'public' and tablename in ('expense_categories', 'chat_messages')
+     order by 1, 2`);
+  assert.ok(!policies.some((policy) => policy.policyname.startsWith("Anyone")), JSON.stringify(policies));
+  const xSees = (await rows(db, X, "select contact_id from public.expense_categories")).map((row) => row.contact_id);
+  assert.ok(!xSees.includes(CONTACT.A));
+  assert.deepEqual(await creatorMessageCount(db, X), []);
 });
 
 test("assistant chats: only creators read them, for the dashboard's channel counts", async (t) => {

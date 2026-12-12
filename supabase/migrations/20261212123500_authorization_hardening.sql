@@ -41,8 +41,10 @@
 --   dashboard counts messages per channel); service-role Edge Functions write.
 -- - The functions in 2: service role only, except the creator analytics and the
 --   custom-category functions (which check users.is_creator and act for
---   auth.uid()), kept for signed-in users, and calculate_budget_spending,
---   which a signed-in user can call only for a budget they can see.
+--   auth.uid()), kept for signed-in users. calculate_budget_spending sums
+--   every transaction of a Space, other members' private and deleted ones
+--   included, so it is service role only too (no client calls it; the
+--   desktop's only call was removed in October).
 -- - active_subscriptions and invitation_reminder_stats: service role only.
 --   v_envelope_monthly_spend reads with its caller's rights, so the web
 --   dashboard still sees its own envelopes' spending and nobody else's.
@@ -74,6 +76,24 @@ begin
     execute format('revoke all on sequence %s from public, anon, authenticated', v_sequence);
     execute format('grant usage, select, update on sequence %s to service_role', v_sequence);
   end if;
+end;
+$$;
+
+-- Policies are OR-ed: one created by hand outside the migrations (for
+-- example "using (true)") would undo the ones below. Every existing policy
+-- on these tables is replaced, so the ones below are the only ones.
+do $$
+declare
+  v_policy record;
+begin
+  for v_policy in
+    select p.tablename, p.policyname
+    from pg_catalog.pg_policies p
+    where p.schemaname = 'public'
+      and p.tablename in ('expense_categories', 'chat_sessions', 'chat_messages')
+  loop
+    execute format('drop policy %I on public.%I', v_policy.policyname, v_policy.tablename);
+  end loop;
 end;
 $$;
 
@@ -154,9 +174,11 @@ begin
 end;
 $$;
 
--- 5. Budget spending: only for a budget the caller can see. A household budget
--- is its members', a personal budget its owner's; anything else is reported
--- like a missing budget. The calculation is unchanged.
+-- 5. Budget spending: service role only (below). Should a definer function
+-- ever call it for a client, it still answers only for a budget the caller
+-- can see: a household budget is its members', a personal budget its
+-- owner's; anything else is reported like a missing budget. The calculation
+-- is unchanged.
 create or replace function public.calculate_budget_spending(
   p_budget_id uuid,
   p_start_date date,
@@ -301,7 +323,8 @@ begin
     'public.cleanup_expired_tink_auth_states()',
     'public.cleanup_old_tracking_data()',
     'public.cleanup_household_subscription_binding()',
-    'public.verify_bank_sync_cron_config()'
+    'public.verify_bank_sync_cron_config()',
+    'public.calculate_budget_spending(uuid, date, date)'
   ] loop
     if to_regprocedure(v_signature) is not null then
       execute format('revoke all on function %s from public, anon, authenticated', v_signature);
@@ -311,8 +334,7 @@ begin
 
   -- Signed-in users and the service role. The web creator dashboard calls the
   -- creator analytics, which refuse anyone without users.is_creator; the
-  -- custom-category functions act for auth.uid(); calculate_budget_spending
-  -- checks the budget above.
+  -- custom-category functions act for auth.uid().
   foreach v_signature in array array[
     'public.get_creator_daily_signups_by_timezone()',
     'public.get_creator_dau_by_timezone()',
@@ -327,8 +349,7 @@ begin
     'public.delete_user_custom_category(text, text, text)',
     'public.rename_user_custom_category(text, text, text, text)',
     'public.set_user_category_hidden(text, text, boolean)',
-    'public.set_user_custom_category_style(text, text, bigint, text)',
-    'public.calculate_budget_spending(uuid, date, date)'
+    'public.set_user_custom_category_style(text, text, bigint, text)'
   ] loop
     if to_regprocedure(v_signature) is not null then
       execute format('revoke all on function %s from public, anon', v_signature);

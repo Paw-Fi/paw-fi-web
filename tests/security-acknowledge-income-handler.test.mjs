@@ -135,14 +135,20 @@ test("the signed-in member acknowledges as themselves and the Space hears it fro
   }
 });
 
-test("Space membership is still enforced for the signed-in user", async () => {
+test("Space membership is still enforced for the signed-in user, without revealing the income", async () => {
   const f = await acknowledgeIncome();
   const result = await f.send(
     { userId: OUTSIDER, incomeId: INCOME.full },
     sessionHeaders(TOKEN.outsider),
   );
-  assert.equal(result.status, 403, JSON.stringify(result.body));
-  assert.deepEqual(result.body, { error: "You are not a member of the household" });
+  // The same answer as an unknown id: an outsider cannot tell that the
+  // income exists.
+  const unknown = await (await acknowledgeIncome()).send(
+    { userId: OUTSIDER, incomeId: "00000000-0000-4000-8000-0000000009ff" },
+    sessionHeaders(TOKEN.outsider),
+  );
+  assert.equal(result.status, 404, JSON.stringify(result.body));
+  assert.deepEqual(result.body, unknown.body);
   assert.deepEqual(f.acknowledgements.map((call) => call.args.p_user_id), [OUTSIDER]);
   assert.deepEqual(f.notifications, []);
   assert.deepEqual(f.rows[INCOME.full].acknowledged_by, []);
