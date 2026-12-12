@@ -21,6 +21,28 @@ from (values
 ) as v(version)
 order by 1;
 
+\echo '--- 2b. Objects the apps (or a function) use that no migration in the repository creates: expect present = t on every row, and accepts_app_arguments = t. A false row breaks that feature for every user.'
+select kind, name, present, accepts_app_arguments
+from (values
+  ('table', 'app_version_config (forced update)', to_regclass('public.app_version_config') is not null, null::boolean),
+  ('table', 'onboarding_flow_events (onboarding analytics)', to_regclass('public.onboarding_flow_events') is not null, null),
+  ('table', 'onboarding_flow_sessions (creator analytics)', to_regclass('public.onboarding_flow_sessions') is not null, null),
+  ('function', 'upsert_onboarding_flow_session_checkpoint (onboarding analytics)',
+    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'upsert_onboarding_flow_session_checkpoint'),
+    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'upsert_onboarding_flow_session_checkpoint'
+              and array['p_session_id', 'p_anonymous_id', 'p_user_id', 'p_flow_name', 'p_current_page_id',
+                        'p_current_step_index', 'p_classification', 'p_excluded_from_metrics',
+                        'p_acquisition_source', 'p_platform', 'p_app_version', 'p_last_seen_at',
+                        'p_completed_at', 'p_last_event_name', 'p_last_transition_to',
+                        'p_max_stage_rank', 'p_properties']::text[] <@ p.proargnames)),
+  ('function', 'update_dashboard_with_widgets (web dashboard, dashboard-views)',
+    exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'update_dashboard_with_widgets'), null)
+) as t(kind, name, present, accepts_app_arguments)
+order by 1, 2;
+
 \echo '--- 3. Shared-Space rows with no privacy scope (expect 0). The release hides them from other members, as the row policy already does.'
 select count(*) as shared_rows_without_privacy_scope
 from public.expenses
