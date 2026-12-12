@@ -11,6 +11,45 @@ export interface InteractiveRequest {
     field: "transactionTime";
     reason: "nonexistent_wall_time" | "ambiguous_wall_time";
   };
+  /**
+   * The destination the user chose when asked about a destination conflict.
+   * Present keys only; walletId null means "no wallet".
+   */
+  resolvedDestination?: { spaceId?: string; walletId?: string | null };
+}
+
+/**
+ * How the app's Space and wallet selections bind the analysis (Home and
+ * Pocket FAB). Absent for older apps: selections stay omission defaults.
+ */
+export interface InteractiveDestinationPolicy {
+  /** The selected Space is authoritative. */
+  spaceLocked: boolean;
+  /** The user explicitly picked the wallet (not a prefilled default). */
+  walletLocked: boolean;
+  /** A Pocket is selected, so the Space cannot change. */
+  pocketLocked: boolean;
+  /** The user already resolved a destination conflict. */
+  resolved: boolean;
+}
+
+export function parseInteractiveDestinationPolicy(
+  value: unknown,
+): Omit<InteractiveDestinationPolicy, "resolved"> | null {
+  if (value == null) return null;
+  const input = objectValue(value);
+  if (
+    input.version !== 1 || typeof input.spaceLocked !== "boolean" ||
+    typeof input.walletLocked !== "boolean" ||
+    (input.pocketLocked != null && typeof input.pocketLocked !== "boolean")
+  ) {
+    throw new Error("Invalid destination policy");
+  }
+  return {
+    spaceLocked: input.spaceLocked,
+    walletLocked: input.walletLocked,
+    pocketLocked: input.pocketLocked === true,
+  };
 }
 
 export interface InteractiveSource {
@@ -145,13 +184,23 @@ export interface InteractiveContext {
   incomeCategories: string[];
   spaces: InteractiveSpace[];
   wallets: InteractiveWallet[];
+  destinationPolicy?: InteractiveDestinationPolicy;
+}
+
+/** A genuine conflict between an app selection and an explicit instruction. */
+export interface InteractiveDestinationConflict {
+  kind: "wallet" | "currency" | "unavailable";
+  /** Space and wallet the item would use from the requested instruction. */
+  requested?: { spaceId: string; walletId: string | null };
+  currency?: string;
 }
 
 export interface InteractiveIssue {
   itemIndex: number;
   field: string;
   reason: string;
-  code?: "unavailable_default";
+  code?: "unavailable_default" | "destination_conflict";
+  conflict?: InteractiveDestinationConflict;
 }
 
 export interface InteractiveItem extends Record<string, unknown> {
@@ -207,8 +256,35 @@ export function parseInteractiveRequest(
         String(clientIssue.reason),
       ))
   ) throw new Error("Invalid client clock issue");
+  const resolved = input.resolvedDestination == null
+    ? undefined
+    : objectValue(input.resolvedDestination);
+  if (
+    resolved &&
+    ((resolved.spaceId != null && !boundedText(resolved.spaceId, 256)) ||
+      (Object.hasOwn(resolved, "walletId") && resolved.walletId !== null &&
+        !boundedText(resolved.walletId, 256)) ||
+      (!Object.hasOwn(resolved, "spaceId") &&
+        !Object.hasOwn(resolved, "walletId")))
+  ) throw new Error("Invalid resolved destination");
   return {
     version: 1,
+    ...(resolved
+      ? {
+        resolvedDestination: {
+          ...(resolved.spaceId != null
+            ? { spaceId: String(resolved.spaceId).trim() }
+            : {}),
+          ...(Object.hasOwn(resolved, "walletId")
+            ? {
+              walletId: resolved.walletId === null
+                ? null
+                : String(resolved.walletId).trim(),
+            }
+            : {}),
+        },
+      }
+      : {}),
     ...(clientIssue
       ? {
         clientIssue: clientIssue as NonNullable<
@@ -279,7 +355,7 @@ export function validateInteractiveItems(
     const item = { ...objectValue(value) };
     const issue = (field: string, reason: string, code?: InteractiveIssue["code"]) =>
       issues.push({ itemIndex, field, reason, ...(code ? { code } : {}) });
-    const explicitFields =
+    let explicitFields =
       Array.isArray(item.explicitFields) && item.explicitFields.every((field) =>
           typeof field === "string"
         )
@@ -290,6 +366,34 @@ export function validateInteractiveItems(
       explicitFields.length !== item.explicitFields.length ||
       new Set(explicitFields).size !== explicitFields.length
     ) issue("explicitFields", "Missing or invalid field provenance");
+    const policy = context.destinationPolicy;
+    // An app selection bound by the policy is never overridden by an
+    // inferred value. After the user resolved a conflict, the instruction
+    // they decided against is set aside as well.
+    const setAside = (field: "spaceId" | "walletId") => {
+      delete item[field];
+      explicitFields = explicitFields.filter((value) => value !== field);
+    };
+    if (policy?.spaceLocked) {
+      // The app's Space is authoritative: another Space named in the input,
+      // or a wallet that only exists there, is set aside without asking.
+      if (item.spaceId != null) setAside("spaceId");
+      if (
+        typeof item.walletId === "string" &&
+        context.wallets.find((wallet) => wallet.id === item.walletId)
+            ?.spaceId !== context.defaultSpaceId
+      ) setAside("walletId");
+    }
+    if (policy?.walletLocked) {
+      if (
+        Object.hasOwn(item, "walletId") && !explicitFields.includes("walletId")
+      ) {
+        setAside("walletId");
+      } else if (
+        policy.resolved && Object.hasOwn(item, "walletId") &&
+        item.walletId !== context.defaultWalletId
+      ) setAside("walletId");
+    }
     const explicitlyUnassigned = item.walletId === null &&
       explicitFields.includes("walletId");
     // An echoed drawer selection is still an omission default, not an explicit
@@ -369,10 +473,51 @@ export function validateInteractiveItems(
         "Selected drawer wallet is unavailable; ask for an authorized replacement rather than substituting another wallet",
         "unavailable_default",
       );
+      if (policy?.walletLocked) {
+        // An explicitly selected wallet that is gone is the user's decision.
+        issue(
+          "walletId",
+          "The selected wallet is no longer available",
+          "destination_conflict",
+        );
+        issues[issues.length - 1].conflict = { kind: "unavailable" };
+      }
+    }
+    if (
+      policy?.walletLocked &&
+      ((explicitlyUnassigned && context.defaultWalletId != null) ||
+        (namedWallet != null && namedWallet.id !== context.defaultWalletId))
+    ) {
+      issue(
+        "walletId",
+        "The input names a different wallet than the selected one",
+        "destination_conflict",
+      );
+      issues[issues.length - 1].conflict = {
+        kind: "wallet",
+        requested: { spaceId, walletId: namedWallet?.id ?? null },
+      };
     }
     const defaultCurrency = namedWallet?.currency ?? drawerWallet?.currency ??
       context.currency;
     const currency = item.currency ?? defaultCurrency;
+    if (
+      policy?.walletLocked && drawerWallet && !namedWallet &&
+      !explicitlyUnassigned && explicitFields.includes("currency") &&
+      currency !== drawerWallet.currency
+    ) {
+      // The selected wallet cannot hold the stated currency; never convert
+      // and never drop the selection silently.
+      issue(
+        "walletId",
+        "The selected wallet cannot hold the stated currency",
+        "destination_conflict",
+      );
+      issues[issues.length - 1].conflict = {
+        kind: "currency",
+        currency: typeof currency === "string" ? currency : undefined,
+      };
+    }
     if (
       item.currency != null && currency !== defaultCurrency &&
       !explicitFields.includes("currency")

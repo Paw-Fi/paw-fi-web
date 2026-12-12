@@ -1254,8 +1254,9 @@ export function buildBudgetGauge(
 }
 
 /**
- * Spending of Pockets V2 instances (explicit assignments or all-currency
- * tracking) from `pocket_envelope_members_v1`. Returns an empty map for
+ * Spending of Pockets V2 instances (explicit assignments, all-currency
+ * tracking, or any Pocket of a range that contains an expense saved with an
+ * explicit Pocket) from `pocket_envelope_members_v1`. Returns an empty map for
  * legacy Pockets or when the V2 schema is not deployed, so callers keep their
  * existing behaviour.
  */
@@ -1294,8 +1295,22 @@ export async function loadPocketV2SpentCents(
       String(row.pocket_id ?? "")
     ),
   );
+  // An expense saved with an explicit Pocket counts only where it was added:
+  // a range that contains one uses the membership core for every Pocket.
+  const { data: hasExplicitOnly, error: policyError } = await supabase.rpc(
+    "pocket_scope_has_explicit_policies_v1",
+    {
+      p_user_id: options.userId,
+      p_scope: options.scope,
+      p_household_id: options.householdId,
+      p_range_start: options.rangeStart,
+      p_range_end: options.rangeEnd,
+    },
+  );
+  const promoteAll = !policyError && hasExplicitOnly === true;
   const v2Ids = envelopes
     .filter((row: Record<string, unknown>) =>
+      promoteAll ||
       row.currency_tracking === "all" ||
       decided.has(String(row.rollover_group_id ?? ""))
     )
