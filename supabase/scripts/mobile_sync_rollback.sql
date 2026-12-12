@@ -85,7 +85,16 @@ alter table public.account_transfer_sync_tombstones drop column if exists sync_r
 notify pgrst, 'reload schema';
 commit;
 
--- 5. 20261212122000_settlement_privacy.sql and the Edge Function guards
+-- 5. 20261212124000_transaction_edit_baselines.sql
+--    Do not roll back: the previous bulk_update_transactions failed on every
+--    call (`return query select unnest(...)` does not match setof
+--    public.expenses) and let a batch reach another member's private
+--    transaction. Fix forward. The late-edit guards in update-expense,
+--    update-transactions-batch and update-wallet-transfer can be reverted
+--    on their own by redeploying the previous Edge Functions: they ignore
+--    `baseline`, so edits are then last-writer-wins again, as before.
+
+-- 6. 20261212122000_settlement_privacy.sql and the Edge Function guards
 --    (update-expense, delete-expense, households-compute-splits, save-income)
 --    Do not roll back: it would show members other members' private
 --    transactions through splits, settlements and notifications again, and
@@ -94,7 +103,7 @@ commit;
 --    the "Members can create split groups" policy from
 --    20251021_households_joint_accounts.sql.
 
--- 6. 20261212121000_normalize_contact_owned_expenses.sql
+-- 7. 20261212121000_normalize_contact_owned_expenses.sql
 --    Stops further normalization. Owners already set stay set: each was taken
 --    from the row's own contact link, and the mobile app that shipped before
 --    this release could not store a row without one.
@@ -106,6 +115,6 @@ commit;
 -- drop function if exists public.set_contact_owned_expense_owner();
 -- commit;
 
--- 7. 20261212120000_mobile_read_privacy_parity.sql
+-- 8. 20261212120000_mobile_read_privacy_parity.sql
 --    Do not roll back: it would let members read each other's restricted
 --    transactions again. If one of its functions misbehaves, fix forward.

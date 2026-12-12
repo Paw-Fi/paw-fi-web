@@ -69,6 +69,13 @@ order by xact_start nulls last
 limit 10;
 select count(*) as prepared_transactions from pg_prepared_xacts;
 
+\echo '--- 8b. Batch edit function. Before the push: one 6-argument signature with fails_every_call = true (if false, it was fixed outside the migrations: tell the release owner). After: one 7-argument signature, fails_every_call = false.'
+select p.oid::regprocedure as signature,
+  position('return query select unnest(' in p.prosrc) > 0 as fails_every_call
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.proname = 'bulk_update_transactions';
+
 \echo '--- 9. After the push (20261212130000_mobile_sync_revisions): the retention job exists and runs in this database'
 select jobid, jobname, schedule, command, database, active
 from cron.job

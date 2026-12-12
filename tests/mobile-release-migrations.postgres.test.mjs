@@ -27,6 +27,7 @@ const release = [
   // 20261212122000_settlement_privacy.sql comes here; it needs the
   // settlement schema, so tests/settlement-privacy-postgres.test.mjs applies
   // it (twice) on the real settlement functions instead.
+  "20261212124000_transaction_edit_baselines.sql",
   "20261212130000_mobile_sync_revisions.sql",
   "20261212131000_transaction_read_contract.sql",
 ];
@@ -182,7 +183,8 @@ test("the release applies in order, applies again, and keeps every total", { ski
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname like any (array['mobile_sync_%', 'prune_mobile_sync_%',
         'record_%_sync_%', 'get_user_transactions_page_v6', 'get_user_profile_snapshot_v1',
-        'normalize_%', 'set_contact_owned_expense_owner', 'transaction_matches_search'])
+        'normalize_%', 'set_contact_owned_expense_owner', 'transaction_matches_search',
+        'bulk_update_transactions', 'transaction_edit_%'])
       order by 1`);
     const byName = Object.fromEntries(grants.map((row) => [row.proname, row]));
     for (const name of ["mobile_sync_pull_v1", "mobile_sync_index_v1", "mobile_sync_rows_v1",
@@ -192,7 +194,8 @@ test("the release applies in order, applies again, and keeps every total", { ski
     }
     for (const name of ["mobile_sync_visible_expenses", "mobile_sync_transaction_json", "mobile_sync_epoch",
       "prune_mobile_sync_tombstones", "record_expense_sync_scope_exit", "normalize_contact_owned_expenses",
-      "set_contact_owned_expense_owner"]) {
+      "set_contact_owned_expense_owner", "bulk_update_transactions", "transaction_edit_group_stale",
+      "transaction_edit_value_same"]) {
       assert.equal(byName[name].authenticated, false, name);
     }
     const definers = grants.filter((row) => row.definer);
