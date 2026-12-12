@@ -1,9 +1,16 @@
 // Supabase Edge Function: acknowledge-income
 // Allows household members to acknowledge/confirm income entries
 // Supports one-tap acknowledgement for transparency and trust
+//
+// The acknowledger is the signed-in user. A userId in the body is only a
+// claim that must name that user (shared/body-named-caller.ts). Another
+// user's Personal income and another member's restricted income do not exist
+// for the acknowledger (shared/transaction-privacy.ts).
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
+import { isPrivateToAnotherMember } from "../shared/transaction-privacy.ts";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -14,9 +21,15 @@ function sanitizeUuid(value?: string | null): string | null {
 }
 
 interface RequestBody {
-  userId: string; // User ID performing acknowledgement
+  userId?: string; // Optional; when present it must be the signed-in user
   incomeId: string; // Income transaction ID to acknowledge
 }
+
+const incomeNotFound = () =>
+  new Response(
+    JSON.stringify({ error: 'Income transaction not found' }),
+    { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+  );
 
 Deno.serve(withCors(async (req: Request) => {
   // Handle CORS preflight
@@ -41,9 +54,10 @@ Deno.serve(withCors(async (req: Request) => {
       incomeId: body.incomeId,
     });
 
-    // Validate required fields
-    const userId = sanitizeUuid(body.userId);
-    if (!userId) {
+    // Validate required fields. The body userId is optional and never
+    // trusted on its own: the caller is resolved from the request below.
+    const bodyUserId = sanitizeUuid(body.userId);
+    if (body.userId && !bodyUserId) {
       return new Response(
         JSON.stringify({ error: 'Valid userId is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -74,6 +88,51 @@ Deno.serve(withCors(async (req: Request) => {
       global: { headers: { 'X-Client-Info': 'moneko-acknowledge-income' } },
     });
 
+    // A signed-in user acknowledges as themselves; the internal service names
+    // the user it acts for.
+    const caller = await resolveBodyNamedCaller(req, supabase, {
+      isAssistantRequest: false,
+      bodyUserId,
+    });
+    if (!caller.ok) {
+      return new Response(
+        JSON.stringify({ error: caller.error }),
+        { status: caller.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    const userId = caller.userId;
+    if (!userId) {
+      return new Response(
+        JSON.stringify({ error: 'Valid userId is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const { data: incomeOwner, error: incomeError } = await supabase
+      .from('expenses')
+      .select('user_id, household_id, privacy_scope, category, amount_cents, currency')
+      .eq('id', incomeId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (incomeError) {
+      console.error('[acknowledge-income] Error reading income:', incomeError);
+      return new Response(
+        JSON.stringify({ error: 'Failed to acknowledge income', details: incomeError.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Another user's Personal income and another member's restricted income
+    // do not exist for the acknowledger, exactly like a missing one.
+    if (
+      !incomeOwner ||
+      (!incomeOwner.household_id && incomeOwner.user_id !== userId) ||
+      isPrivateToAnotherMember(incomeOwner, userId)
+    ) {
+      return incomeNotFound();
+    }
+
     // Use the database function for acknowledgement
     const { data, error } = await supabase.rpc('acknowledge_transaction', {
       p_transaction_id: incomeId,
@@ -92,10 +151,7 @@ Deno.serve(withCors(async (req: Request) => {
       }
 
       if (error.message?.includes('not found')) {
-        return new Response(
-          JSON.stringify({ error: 'Income transaction not found' }),
-          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+        return incomeNotFound();
       }
 
       return new Response(
@@ -114,15 +170,9 @@ Deno.serve(withCors(async (req: Request) => {
       .is('deleted_at', null)
       .single();
 
-    // Create notification for income owner
-    const { data: incomeOwner } = await supabase
-      .from('expenses')
-      .select('user_id, household_id, category, amount_cents, currency')
-      .eq('id', incomeId)
-      .is('deleted_at', null)
-      .single();
-
-    if (incomeOwner && incomeOwner.household_id && incomeOwner.user_id !== userId) {
+    // Create notification for income owner. A restricted income reaches this
+    // point only when its owner acknowledges it, and owners are not notified.
+    if (incomeOwner.household_id && incomeOwner.user_id !== userId) {
       // Get acknowledger name
       let acknowledgerName = 'Someone';
       const { data: appUser } = await supabase
