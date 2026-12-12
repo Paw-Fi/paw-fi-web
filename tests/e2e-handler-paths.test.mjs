@@ -448,27 +448,103 @@ test("6b. an edit's recording that lands after a newer edit never records the st
     assert.deepEqual((await choiceRows(pg)).map((row) => row.category_name), ["snacks"]);
   }));
 
-test(
-  "6c. an outbox replay of an older edit, after a newer edit, never records the stale category",
-  {
-    todo:
-      "PRE-EXISTING (identical on production): update-expense has no replay or version check " +
-      "(clientMutationId is only echoed back), so an older edit that arrives after a newer one wins. " +
-      "One device's serial outbox cannot reorder its own edits; this needs a revision check across " +
-      "clients. The recorder follows the row, so evidence matches what the transaction finally holds.",
-  },
-  () =>
-    withDatabase(async (pg) => {
-      const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
-      const older = { category: "groceries" };
-      assert.equal((await edit(pg, id, older, { extra: { clientMutationId: "m1" } })).result.status, 200);
-      assert.equal((await edit(pg, id, { category: "snacks" }, { extra: { clientMutationId: "m2" } })).result.status, 200);
-      // The outbox sends m1 again (for example after a lost acknowledgement).
-      await edit(pg, id, older, { extra: { clientMutationId: "m1" } });
-      assert.deepEqual((await choiceRows(pg)).map((row) => row.category_name), ["snacks"]);
-      assert.equal((await expenseRow(pg, id)).category, "snacks");
-    }),
-);
+test("6c. an outbox replay of an older edit, after a newer edit, never records the stale category", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    // A queued edit carries the values it was made from (its baseline).
+    const older = { category: "groceries" };
+    const olderRequest = { extra: { clientMutationId: "m1", baseline: { category: "other" } } };
+    assert.equal((await edit(pg, id, older, olderRequest)).result.status, 200);
+    assert.equal((await edit(pg, id, { category: "snacks" }, { extra: { clientMutationId: "m2" } })).result.status, 200);
+    // The outbox sends m1 again (for example after a lost acknowledgement).
+    await edit(pg, id, older, olderRequest);
+    assert.deepEqual((await choiceRows(pg)).map((row) => row.category_name), ["snacks"]);
+    assert.equal((await expenseRow(pg, id)).category, "snacks");
+  }));
+
+test("6e. a late edit that cannot apply answers with the row as stored and changes nothing", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    assert.equal((await edit(pg, id, { category: "snacks" })).result.status, 200);
+    const before = await expenseRow(pg, id);
+    const choicesBefore = await choiceRows(pg);
+    const late = await edit(pg, id, { category: "groceries" }, {
+      extra: { clientMutationId: "offline-1", baseline: { category: "other" } },
+    });
+    assert.equal(late.result.status, 200, JSON.stringify(late.result.body));
+    assert.equal(late.result.body.applied, false);
+    assert.deepEqual(late.result.body.conflicts, ["category"]);
+    assert.equal(late.result.body.data.id, id);
+    assert.equal(late.result.body.data.category, "snacks");
+    assert.deepEqual(await expenseRow(pg, id), before, "not even updated_at moves");
+    assert.deepEqual(await choiceRows(pg), choicesBefore);
+  }));
+
+test("6f. a late edit still applies what nobody else changed", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    // Another device recategorizes; this device's queued edit only renamed
+    // the note.
+    assert.equal((await edit(pg, id, { category: "snacks" })).result.status, 200);
+    const late = await edit(pg, id, { raw_text: "keropok lekor" }, {
+      extra: { clientMutationId: "offline-2", baseline: { raw_text: "keropok" } },
+    });
+    assert.equal(late.result.status, 200, JSON.stringify(late.result.body));
+    assert.equal(late.result.body.conflicts, undefined);
+    const row = await expenseRow(pg, id);
+    assert.equal(row.raw_text, "keropok lekor");
+    assert.equal(row.category, "snacks");
+  }));
+
+test("6g. a late whole-row edit leaves only the groups another device changed", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok", amountCents: 1299 });
+    assert.equal((await edit(pg, id, { amount_cents: 1500 })).result.status, 200);
+    // A client that sends every field (as the desktop does) meant to change
+    // only the category.
+    const late = await edit(
+      pg,
+      id,
+      { amount_cents: 1299, currency: "MYR", category: "groceries", raw_text: "keropok" },
+      {
+        extra: {
+          clientMutationId: "offline-3",
+          baseline: { amount_cents: 1299, currency: "MYR", category: "other", raw_text: "keropok" },
+        },
+      },
+    );
+    assert.equal(late.result.status, 200, JSON.stringify(late.result.body));
+    assert.deepEqual(late.result.body.conflicts, ["amount_cents", "currency"]);
+    const row = await expenseRow(pg, id);
+    assert.equal(Number(row.amount_cents), 1500);
+    assert.equal(row.category, "groceries");
+  }));
+
+test("6h. a baseline changes nothing about who may edit", () =>
+  withDatabase(async (pg) => {
+    const shared = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "satay" });
+    const baseline = { extra: { baseline: { category: "other" } } };
+    const outsider = await edit(pg, shared, { category: "groceries" }, { token: "carol", ...baseline });
+    assert.equal(outsider.result.status, 403);
+    assert.equal(outsider.result.body.data, undefined);
+
+    const own = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "private" });
+    await pg.query("update public.expenses set privacy_scope = 'private' where id = $1", [own]);
+    const member = await edit(pg, own, { category: "groceries" }, { token: "bob", ...baseline });
+    assert.equal(member.result.status, 404);
+    assert.equal(member.result.body.data, undefined);
+    assert.equal((await expenseRow(pg, own)).category, "other");
+  }));
+
+test("6i. a request without a baseline behaves as before: the last write wins", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, { merchant: "Kedai Runcit", description: "keropok" });
+    assert.equal((await edit(pg, id, { category: "snacks" })).result.status, 200);
+    const legacy = await edit(pg, id, { category: "groceries" }, { extra: { clientMutationId: "web-1" } });
+    assert.equal(legacy.result.status, 200);
+    assert.equal(legacy.result.body.conflicts, undefined);
+    assert.equal((await expenseRow(pg, id)).category, "groceries");
+  }));
 
 test("6d. set_preference replayed twice, and twice at once, leaves one preference", () =>
   withDatabase(async (pg) => {

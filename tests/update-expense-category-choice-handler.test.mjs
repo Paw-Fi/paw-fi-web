@@ -32,6 +32,7 @@ const REAL_MODULES = [
   "shared/recurring-occurrence-errors.ts",
   "shared/recurring-lifecycle-context.ts",
   "update-expense/replay-detection.ts",
+  "shared/transaction-edit-baseline.ts",
   "update-expense/server-error-reporting.ts",
   "shared/transaction-privacy.ts",
 ].map((path) => new URL(path, functionsDir).href);
