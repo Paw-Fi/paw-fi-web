@@ -256,6 +256,11 @@ begin
         v_baselines -> candidate.id::text, array['source']) as source_stale
     from public.expenses candidate
     where candidate.id = any(p_transaction_ids)
+    -- Locked (in id order, so two batches cannot deadlock on each other)
+    -- before the comparison: a change committed meanwhile is compared, not
+    -- overwritten.
+    order by candidate.id
+    for update
   ),
   updated as (
     update public.expenses as expense
