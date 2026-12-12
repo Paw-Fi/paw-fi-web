@@ -1424,7 +1424,7 @@ for (const [script, merchant, note] of [
     );
 
     const byEvidence = await resolverOn({
-      reviewCategory: "coffee & tea",
+      reviewCategory: "entertainment",
       choices: [
         choice("groceries", {
           merchant_key: matchKey(merchant),
@@ -1436,7 +1436,7 @@ for (const [script, merchant, note] of [
     assertSaved(
       await byEvidence.send("ios_wallet_shortcut", { transaction }),
       byEvidence,
-      "coffee & tea",
+      "entertainment",
     );
     const match = byEvidence.rpcCalls.find(
       (call) => call.name === "match_user_category_choices",
@@ -1560,6 +1560,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
     "user_hidden_transaction_categories.select",
     "user_transaction_categories.select",
   ];
+  // Reads are compared as sorted lists: categoryStepCalls() sorts them.
   const cost = async (f, transaction = purchase()) => {
     const result = await f.send("ios_wallet_shortcut", { transaction });
     assert.equal(result.status, 200);
@@ -1572,7 +1573,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
       "user_category_preferences.select",
       "user_category_remaps.select",
       ...CATALOGUE,
-    ],
+    ].sort(),
     modelCalls: 1,
   });
   // On: catalogue, then preference + remembered + evidence together, then
@@ -1584,7 +1585,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
       "user_category_remaps.select",
       PREFERENCE_READ,
       ...CATALOGUE,
-    ],
+    ].sort(),
     modelCalls: 1,
   });
   // A learned result needs no exact rule lookup or model call.
@@ -1601,7 +1602,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
         "user_category_preferences.select",
         PREFERENCE_READ,
         ...CATALOGUE,
-      ],
+      ].sort(),
       modelCalls: 0,
     },
   );
@@ -1618,7 +1619,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
         "user_category_remaps.select",
         PREFERENCE_READ,
         ...CATALOGUE,
-      ],
+      ].sort(),
       modelCalls: 1,
     },
   );
@@ -1634,7 +1635,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
         "user_category_preferences.select",
         "user_category_remaps.select",
         ...CATALOGUE,
-      ],
+      ].sort(),
       modelCalls: 0,
     },
   );
@@ -1646,7 +1647,7 @@ test("database reads and model calls per capture, resolver off and on", async ()
         "user_category_remaps.select",
         PREFERENCE_READ,
         ...CATALOGUE,
-      ],
+      ].sort(),
       modelCalls: 0,
     },
   );

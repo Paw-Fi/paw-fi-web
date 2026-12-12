@@ -584,7 +584,9 @@ for (const [name, save] of Object.entries(SAVES)) {
         absent.queries.map((q) => `${q.table}.${q.operation}`),
       );
       assert.deepEqual(f.rpcCalls, []);
-      assert.deepEqual(f.kept, []);
+      // No recorder: the background work is the absent case's (the saver's
+      // own push), nothing more.
+      assert.equal(f.kept.length, absent.kept.length);
     });
   }
 
@@ -632,15 +634,16 @@ for (const [name, save] of Object.entries(SAVES)) {
 
   for (const recording of [undefined, "false", "1", "TRUE"]) {
     test(`${name}: recording switch ${JSON.stringify(recording) ?? "unset"} stores the user's pick and records nothing`, async () => {
-      const f = await fixture(name, {
-        recording,
-        edgeRuntime: true,
-        ...overrides(),
-      });
+      const options = { recording, edgeRuntime: true, ...overrides() };
+      const absent = await fixture(name, options);
+      await absent.save();
+      const f = await fixture(name, options);
       assertSaved(await f.save({ categorySource: "user" }), f, save.picked);
       assert.deepEqual(f.rpcCalls, []);
       assert.deepEqual(f.catalogueReads, []);
-      assert.deepEqual(f.kept, []);
+      // No recorder: the background work is that of a save without a pick
+      // (the saver's own push), nothing more.
+      assert.equal(f.kept.length, absent.kept.length);
     });
   }
 
@@ -744,6 +747,8 @@ for (const [name, save] of Object.entries(SAVES)) {
   }
 
   test(`${name}: with a background runtime the response does not wait for the recorder`, async () => {
+    const absent = await fixture(name, { recording: "true", edgeRuntime: true });
+    await absent.save();
     const gate = deferred();
     const f = await fixture(name, {
       recording: "true",
@@ -754,9 +759,10 @@ for (const [name, save] of Object.entries(SAVES)) {
 
     assertSaved(result, f, save.picked);
     assert.equal(f.recorderCalls.length, 1);
-    assert.equal(f.kept.length, 1);
+    // The recorder is one background task on top of the saver's own push.
+    assert.equal(f.kept.length, absent.kept.length + 1);
     gate.resolve({ data: null, error: null });
-    await f.kept[0];
+    await Promise.all(f.kept);
     await assertNoUnhandledRejection();
   });
 
