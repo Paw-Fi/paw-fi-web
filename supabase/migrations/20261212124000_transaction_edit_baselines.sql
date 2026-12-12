@@ -323,6 +323,9 @@ $$;
 
 revoke all on function public.bulk_update_transactions(uuid, uuid[], uuid, text[], jsonb, jsonb, jsonb)
   from public, anon, authenticated;
+-- update-transactions-batch calls it with the service role.
+grant execute on function public.bulk_update_transactions(uuid, uuid[], uuid, text[], jsonb, jsonb, jsonb)
+  to service_role;
 
 notify pgrst, 'reload schema';
 

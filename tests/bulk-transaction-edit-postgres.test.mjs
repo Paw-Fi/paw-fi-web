@@ -198,6 +198,10 @@ test("the migration can be applied again", async (t) => {
     "select count(*)::int as n from pg_proc where proname = 'bulk_update_transactions'",
   );
   assert.equal(rows[0].n, 1, "one signature, so named calls are never ambiguous");
+  const { rows: [{ service }] } = await db.query(`
+    select has_function_privilege('service_role', p.oid, 'execute') as service
+    from pg_proc p where p.proname = 'bulk_update_transactions'`);
+  assert.equal(service, true, "update-transactions-batch calls it with the service role");
   const { rows: grants } = await db.query(`
     select has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
            has_function_privilege('anon', p.oid, 'execute') as anon,
