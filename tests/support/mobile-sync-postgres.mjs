@@ -1,6 +1,6 @@
-// Production SQL for the mobile delta and transaction page reads, loaded into
-// real PostgreSQL (PGlite) with minimal relational fixtures. Shared by the
-// regression tests and scripts/bench/mobile-delta-bench.mjs.
+// Production SQL for the mobile sync and transaction reads, loaded into
+// PostgreSQL (PGlite, or a real server for the concurrency tests) with
+// minimal relational fixtures.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
@@ -69,6 +69,13 @@ export const row = {
 export async function database(t) {
   const db = new PGlite();
   t?.after(() => db.close());
+  return prepare(db);
+}
+
+/// Loads the fixture schema, the production functions and the seed rows into
+/// any client with `exec(sql)` and `query(sql, params)`: PGlite, or a
+/// connection to a real PostgreSQL server.
+export async function prepare(db) {
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
     create schema auth;

@@ -2,7 +2,7 @@
 // production SQL against real PostgreSQL (PGlite).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { as, database, ids, migration, row } from "./support/mobile-sync-postgres.mjs";
+import { as, database, ids, migration, row, uuid } from "./support/mobile-sync-postgres.mjs";
 
 const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
 const sync = await migration("20261211130000_mobile_sync_revisions.sql");
@@ -422,3 +422,101 @@ test("a pull reads the index from the cursor, not the caller's history", async (
   assert.doesNotMatch(text, /Seq Scan|Sort/, text);
   assert.match(text, /rows=0 loops=1/, text);
 });
+
+test("a device older than the kept removal notes is told to recover; a new device is not", async (t) => {
+  const db = await fixture(t);
+  const alice = newDevice();
+  await pull(db, ids.alice, alice);
+  await db.exec(`delete from public.expenses where id = '${row.alicePersonal}'`);
+  // Nothing pruned yet: the removal arrives normally.
+  const stillKept = await pullPage(db, ids.alice, { cursor: alice.cursor });
+  assert.equal(stillKept.resync, undefined);
+  assert.ok(stillKept.removedTransactionIds.includes(row.alicePersonal));
+
+  await db.exec("update public.expense_sync_tombstones set recorded_at = now() - interval '91 days'");
+  const { rows: [{ pruned }] } = await db.query("select public.prune_mobile_sync_tombstones() as pruned");
+  assert.equal(Number(pruned), 1);
+  const { rows: [{ through }] } = await db.query(
+    "select pruned_through_revision as through from public.mobile_sync_retention",
+  );
+  assert.ok(Number(through) >= alice.cursor);
+
+  // The device's cursor predates the pruned note.
+  const stale = await pullPage(db, ids.alice, { cursor: alice.cursor });
+  assert.equal(stale.resync, true);
+  assert.equal(stale.transactions, undefined);
+  // So does a first sync that is resuming: it may hold rows the note named.
+  const resuming = await pullPage(db, ids.alice, {
+    cursor: 0,
+    after: { revision: 0, id: row.alicePersonal },
+  });
+  assert.equal(resuming.resync, true);
+  // A device starting from nothing needs no removals.
+  const fresh = await pullPage(db, ids.alice, { cursor: 0 });
+  assert.equal(fresh.resync, undefined);
+  assert.ok(fresh.transactions.length > 0);
+  // A device whose cursor is past every pruned note carries on.
+  const later = await pullPage(db, ids.alice, { cursor: Number(through) + 1 });
+  assert.equal(later.resync, undefined);
+});
+
+test("removals of a deleted account's shared transfers reach the rest of the Space", async (t) => {
+  // As in production before this release: notes and transfers cascade from
+  // the account, and the old trigger skipped notes for a deleted account.
+  const db = await database(t);
+  await db.exec(`
+    alter table public.account_transfer_sync_tombstones
+      alter column created_by_user_id set not null,
+      add constraint account_transfer_sync_tombstones_created_by_user_id_fkey
+      foreign key (created_by_user_id) references auth.users(id) on delete cascade;
+    alter table public.account_transfers
+      add foreign key (created_by_user_id) references auth.users(id) on delete cascade;
+    create function public.record_account_transfer_sync_delete() returns trigger
+    language plpgsql as $$ begin
+      if not exists (select 1 from auth.users where id = old.created_by_user_id) then
+        return old;
+      end if;
+      insert into public.account_transfer_sync_tombstones(id, created_by_user_id, household_id)
+      values (old.id, old.created_by_user_id, old.household_id);
+      return old;
+    end $$;
+    create trigger account_transfer_sync_delete after delete on public.account_transfers
+    for each row execute function public.record_account_transfer_sync_delete();
+  `);
+  await db.exec(privacy);
+  await db.exec(sync);
+  const alice = newDevice();
+  await pull(db, ids.alice, alice);
+  assert.ok(alice.transfers.has(`transfer:${ids.transferShared}:in`));
+
+  // Account deletion: the reset deletes the account's transfers, then the
+  // account itself goes.
+  await db.exec(`
+    delete from public.account_transfers where created_by_user_id = '${ids.bob}';
+    delete from auth.users where id = '${ids.bob}';
+  `);
+  await pull(db, ids.alice, alice);
+  assert.ok(!alice.transfers.has(`transfer:${ids.transferShared}:in`));
+  assert.ok(!alice.transfers.has(`transfer:${ids.transferShared}:out`));
+  // The note was written while the account still existed and outlives it.
+  const { rows: notes } = await db.query(
+    "select id, household_id from public.account_transfer_sync_tombstones",
+  );
+  assert.deepEqual(notes, [{ id: ids.transferShared, household_id: ids.shared }]);
+  const lateTransfer = uuid(52);
+  // A transfer deleted after the account is already gone is still noted.
+  await db.exec(`
+    insert into public.account_transfers(id, household_id, created_by_user_id, from_account_id, to_account_id, date, amount_cents, currency)
+    values ('${lateTransfer}', '${ids.shared}', '${ids.alice}', '${ids.wallet}', '${ids.wallet2}', '2026-11-03', 5, 'EUR');
+  `);
+  await pull(db, ids.alice, alice);
+  await db.exec(`
+    alter table public.account_transfers disable trigger all;
+    update public.account_transfers set created_by_user_id = '${ids.bob}' where id = '${lateTransfer}';
+    alter table public.account_transfers enable trigger all;
+    delete from public.account_transfers where id = '${lateTransfer}';
+  `);
+  await pull(db, ids.alice, alice);
+  assert.ok(!alice.transfers.has(`transfer:${lateTransfer}:in`));
+});
+

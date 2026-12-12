@@ -15,14 +15,28 @@
 --   mobile_sync_index_v1   id and revision of every record in one Space
 --   mobile_sync_rows_v1    records by id
 --
--- How the cursor stays correct. A revision is the id of the transaction that
--- wrote the row. A pull returns every visible row at or after the cursor and
--- reports the horizon: the oldest transaction still in progress. Everything
--- below the horizon is finished, so the device moves its cursor to the
--- horizon and no further. A write that commits late carries a revision at or
--- above the horizon and is returned by the next pull. Nothing depends on
--- clocks or on how long a transaction ran. A row's revision only ever grows,
--- so a device never replaces a row with an older copy of it.
+-- How the cursor stays correct. Every write stamps the row with the id of
+-- the database transaction that wrote it (pg_current_xact_id), raised to the
+-- row's previous revision plus one when that is higher, so a row's revision
+-- only ever grows. A pull reads one snapshot and reports its horizon: the
+-- snapshot's xmin, the oldest transaction id still in progress. Ids are
+-- handed out in increasing order, so:
+--   * a transaction id below the horizon belongs to a transaction that had
+--     finished when the snapshot was taken: its writes are visible to the
+--     pull (or were rolled back and never happened);
+--   * a transaction still in progress has an id at or above the horizon, and
+--     so does every transaction that starts later.
+-- The device applies every visible change at or after its cursor and then
+-- moves the cursor to the horizon of the pull's first page, never further.
+-- A write that commits late, in any order relative to other writes, carries a
+-- revision at or above that horizon and is returned by the next pull.
+-- Allocation order does not have to match commit order; nothing depends on
+-- clocks or on how long a transaction runs. A long-running transaction only
+-- holds the horizon back, so pulls repeat changes instead of missing them.
+--
+-- Removal notes are kept for 90 days. A device whose cursor is older than the
+-- newest note pruned is told to recover (`resync`) instead of being given an
+-- incomplete set of changes.
 --
 -- Two values in every reply tell a device that what it may hold changed
 -- without any row changing: `access` (the caller's Spaces and linked
@@ -132,6 +146,81 @@ $$;
 revoke all on function public.record_expense_sync_scope_exit()
   from public, anon, authenticated;
 
+-- Transfer removal notes referenced the creating account with a cascading
+-- foreign key, and skipped the note when that account was already gone.
+-- Deleting an account first deletes its transfers (writing notes) and then
+-- the account, which erased the very notes other members of a Shared Space
+-- needed. A note now outlives the account it names.
+alter table public.account_transfer_sync_tombstones
+  drop constraint if exists account_transfer_sync_tombstones_created_by_user_id_fkey;
+alter table public.account_transfer_sync_tombstones
+  alter column created_by_user_id drop not null;
+
+-- One note per transfer id was kept and overwritten on conflict, so a
+-- transfer that left one scope and then another kept only the last note: a
+-- device that had not pulled in between never learned it lost the transfer.
+-- Notes are now appended, like expense notes.
+alter table public.account_transfer_sync_tombstones
+  drop constraint if exists account_transfer_sync_tombstones_pkey;
+alter table public.account_transfer_sync_tombstones
+  add column if not exists seq bigint generated always as identity;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.account_transfer_sync_tombstones'::regclass
+      and contype = 'p'
+  ) then
+    alter table public.account_transfer_sync_tombstones add primary key (seq);
+  end if;
+end;
+$$;
+create index if not exists account_transfer_sync_tombstones_id_idx
+  on public.account_transfer_sync_tombstones (id);
+
+create or replace function public.record_account_transfer_sync_delete()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_owner uuid := old.created_by_user_id;
+  v_household uuid := old.household_id;
+begin
+  if v_owner is not null
+    and not exists (select 1 from auth.users where id = v_owner) then
+    v_owner := null;
+  end if;
+  if v_household is not null
+    and not exists (select 1 from public.households where id = v_household) then
+    v_household := null;
+  end if;
+  -- A Personal transfer of a deleted account has nobody left to tell.
+  if v_household is null and v_owner is null then
+    return old;
+  end if;
+  insert into public.account_transfer_sync_tombstones
+    (id, created_by_user_id, household_id)
+  values (old.id, v_owner, v_household);
+  return old;
+end;
+$$;
+
+revoke all on function public.record_account_transfer_sync_delete()
+  from public, anon, authenticated;
+
+-- A transfer that moves to another Space or creator leaves the old one, like
+-- a deleted transfer. No code path does this today; the sync does not depend
+-- on that staying true.
+drop trigger if exists account_transfer_sync_scope_change on public.account_transfers;
+create trigger account_transfer_sync_scope_change
+after update of household_id, created_by_user_id on public.account_transfers
+for each row
+when (
+  old.household_id is distinct from new.household_id
+  or old.created_by_user_id is distinct from new.created_by_user_id
+)
+execute function public.record_account_transfer_sync_delete();
+
 drop trigger if exists mobile_sync_record_delete on public.expenses;
 create trigger mobile_sync_record_delete
 after delete on public.expenses
@@ -148,25 +237,54 @@ when (
 )
 execute function public.record_expense_sync_scope_exit();
 
--- A device that was away longer than notes are kept learns of removals from
--- the digest comparison instead, which it runs before trusting its copy.
+-- Notes are pruned after 90 days. The highest revision ever pruned is kept:
+-- a device whose cursor is at or below it may have missed a removal, and the
+-- pull tells it to recover instead of answering.
+create table if not exists public.mobile_sync_retention (
+  id boolean primary key default true check (id),
+  pruned_through_revision bigint
+);
+insert into public.mobile_sync_retention (id) values (true)
+on conflict (id) do nothing;
+alter table public.mobile_sync_retention enable row level security;
+revoke all on table public.mobile_sync_retention
+  from public, anon, authenticated;
+
 create or replace function public.prune_mobile_sync_tombstones(
   p_keep interval default interval '90 days'
 ) returns bigint
-language sql
+language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_removed bigint := 0;
+  v_highest bigint;
+begin
+  -- The watermark row is locked first, so a pull either sees the notes or the
+  -- raised watermark, never neither.
+  perform 1 from public.mobile_sync_retention where id for update;
   with expenses_pruned as (
     delete from public.expense_sync_tombstones
     where recorded_at < now() - p_keep
-    returning 1
+    returning sync_revision
   ), transfers_pruned as (
     delete from public.account_transfer_sync_tombstones
     where deleted_at < now() - p_keep
-    returning 1
+    returning sync_revision
+  ), pruned as (
+    select sync_revision from expenses_pruned
+    union all
+    select sync_revision from transfers_pruned
   )
-  select (select count(*) from expenses_pruned) + (select count(*) from transfers_pruned);
+  select count(*), max(sync_revision) into v_removed, v_highest from pruned;
+  if v_highest is not null then
+    update public.mobile_sync_retention
+    set pruned_through_revision = greatest(coalesce(pruned_through_revision, v_highest), v_highest)
+    where id;
+  end if;
+  return v_removed;
+end;
 $$;
 
 revoke all on function public.prune_mobile_sync_tombstones(interval)
@@ -433,10 +551,28 @@ declare
   end;
   v_contact_ids uuid[];
   v_household_ids uuid[];
+  v_pruned_through bigint;
   v_payload jsonb;
 begin
   if (select auth.uid()) is null or (select auth.uid()) <> p_user_id then
     raise exception 'Unauthorized mobile sync access' using errcode = '42501';
+  end if;
+
+  -- A device that already holds records (a cursor above zero, or a first
+  -- sync that is resuming) needs every removal at or after its cursor. When
+  -- some of those notes were pruned, nothing in this reply could be trusted
+  -- to be complete: tell it to recover.
+  select retention.pruned_through_revision into v_pruned_through
+  from public.mobile_sync_retention retention
+  where retention.id;
+  if v_pruned_through is not null
+    and (coalesce(p_cursor, 0) > 0 or p_after_revision is not null)
+    and coalesce(p_cursor, 0) <= v_pruned_through then
+    return jsonb_build_object(
+      'resync', true,
+      'horizon', pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
+      'epoch', public.mobile_sync_epoch()
+    );
   end if;
 
   select coalesce(array_agg(contact.id), '{}'::uuid[]) into v_contact_ids
@@ -619,7 +755,15 @@ begin
       select jsonb_agg(distinct page.id)
       from page
       where page.kind = 'transfer_exit'
-        and not exists (select 1 from public.account_transfers transfer where transfer.id = page.id)
+        and not exists (
+          -- The transfer left one scope but the caller still sees it.
+          select 1 from public.account_transfers transfer
+          where transfer.id = page.id
+            and (
+              (transfer.household_id is null and transfer.created_by_user_id = p_user_id)
+              or transfer.household_id = any (v_household_ids)
+            )
+        )
     ), '[]'::jsonb),
     'hasMore', (select value from has_more),
     'next', (
