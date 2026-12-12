@@ -32,7 +32,7 @@ const languages = [
 ];
 
 test("every built-in category displays its catalog label in all supported non-English locales", () => {
-  assert.equal(Object.keys(notificationCategoryKeys).length, 127);
+  assert.equal(Object.keys(notificationCategoryKeys).length, 145);
   for (
     const category of [...getExpenseCategories(), ...getIncomeCategories()]
   ) {
@@ -55,6 +55,7 @@ test("every built-in category displays its catalog label in all supported non-En
     localizeNotificationCategory("health_insurance", "ja"),
     messages.notificationCategoryHealthInsurance.ja,
   );
+  assert.equal(localizeNotificationCategory("Dining_Out", "de"), "Essen gehen");
 });
 
 test("custom names and prototype property names are never interpreted as built-in categories", () => {
@@ -122,6 +123,22 @@ test(
     const pairs = [...block.matchAll(/'([^']+)': l10n\.(\w+)/g)].map((
       match,
     ) => [match[1], match[2]]);
+    // Defaults outside _categoryTranslationsFor (mobile's
+    // _defaultCategoryLabels) use the translated categoryDefault* strings.
+    const englishArb = JSON.parse(
+      readFileSync(new URL("lib/l10n/app_en.arb", mobileRoot), "utf8"),
+    );
+    const defaultLabels = source
+      .split("const _defaultCategoryLabels = <String, String>{\n")[1]
+      .split("\n};")[0].split("\n")
+      .map((line) => line.trim().slice(1, -2).split("': '"));
+    for (const [category, label] of defaultLabels) {
+      if (pairs.some(([known]) => known === category)) continue;
+      const key = "categoryDefault" + category.split(" ")
+        .map((word) => word[0].toUpperCase() + word.slice(1)).join("");
+      assert.equal(englishArb[key], label, key);
+      pairs.push([category, key]);
+    }
     const expected = Object.fromEntries(
       pairs.map((
         [category, key],

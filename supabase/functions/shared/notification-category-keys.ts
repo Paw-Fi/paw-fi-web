@@ -128,4 +128,25 @@ export const notificationCategoryKeys = {
   "miscellaneous": "notificationCategoryMiscellaneous",
   "other": "notificationCategoryOther",
   "uncategorized": "notificationCategoryUncategorized",
+  // Default categories without a registry label above use mobile's
+  // categoryDefault* strings. Transportation, business expenses and income
+  // keep their existing labels outside English, as on mobile.
+  "dining out": "notificationCategoryDefaultDiningOut",
+  "shopping": "notificationCategoryDefaultShopping",
+  "utilities": "notificationCategoryDefaultUtilities",
+  "household": "notificationCategoryDefaultHousehold",
+  "home maintenance": "notificationCategoryDefaultHomeMaintenance",
+  "fuel gas": "notificationCategoryDefaultFuelGas",
+  "car maintenance": "notificationCategoryDefaultCarMaintenance",
+  "healthcare": "notificationCategoryDefaultHealthcare",
+  "fitness": "notificationCategoryDefaultFitness",
+  "kids": "notificationCategoryDefaultKids",
+  "pets": "notificationCategoryDefaultPets",
+  "education": "notificationCategoryDefaultEducation",
+  "entertainment": "notificationCategoryDefaultEntertainment",
+  "subscriptions": "notificationCategoryDefaultSubscriptions",
+  "gifts and donations": "notificationCategoryDefaultGiftsAndDonations",
+  "taxes and fees": "notificationCategoryDefaultTaxesAndFees",
+  "bonus and tips": "notificationCategoryDefaultBonusAndTips",
+  "investment income": "notificationCategoryDefaultInvestmentIncome",
 } as const;
