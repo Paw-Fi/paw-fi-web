@@ -6,6 +6,7 @@ import ts from "typescript";
 import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-response-language.ts";
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
 import {
+  parseInteractiveDestinationPolicy,
   parseInteractiveRequest,
   parseInteractiveSource,
 } from "../supabase/functions/shared/interactive-transaction-contract.ts";
@@ -92,7 +93,11 @@ function harness({
       }),
     },
     "../shared/user-preferred-currency.ts": { loadLatestUserPreferredCurrency: async () => "JPY" },
-    "../shared/interactive-transaction-contract.ts": { parseInteractiveRequest, parseInteractiveSource },
+    "../shared/interactive-transaction-contract.ts": {
+      parseInteractiveDestinationPolicy,
+      parseInteractiveRequest,
+      parseInteractiveSource,
+    },
     "../shared/interactive-transaction-context.ts": {
       // The real loader adds the authorized Space and wallet catalogs.
       loadInteractiveTransactionContext: async ({ supabase: _supabase, catalog: _catalog, ...defaults }) => ({

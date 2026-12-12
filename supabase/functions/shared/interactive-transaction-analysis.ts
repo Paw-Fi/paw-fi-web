@@ -1,3 +1,4 @@
+import { destinationConflictCorrection } from "./interactive-destination-conflict.ts";
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
@@ -468,6 +469,14 @@ async function analyzeInteractiveProposal(
       params.context,
       supportedCategories,
     );
+    const destinationConflict = validated.issues.find((issue) =>
+      issue.code === "destination_conflict" && issue.conflict
+    );
+    if (destinationConflict) {
+      // Decided by the user from server data, never phrased by a model.
+      crossCheckAbort.abort(crossCheckNotNeeded());
+      return destinationConflictCorrection(destinationConflict, params.context);
+    }
     if (validated.issues.length) {
       crossCheckAbort.abort(crossCheckNotNeeded());
       return await correction(

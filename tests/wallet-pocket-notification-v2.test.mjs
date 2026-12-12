@@ -166,6 +166,13 @@ function fixture(options = {}) {
     },
     rpc(name, args) {
       calls.push({ table: name, args });
+      if (name === "pocket_scope_has_explicit_policies_v1") {
+        return Promise.resolve(
+          options.policyError
+            ? { data: null, error: new Error("policy check failed") }
+            : { data: options.hasExplicitPolicies === true, error: null },
+        );
+      }
       assert.equal(name, "pocket_envelope_members_v1");
       return Promise.resolve(
         options.membersError
@@ -239,4 +246,34 @@ test("a failed member read falls back to the category sum", async () => {
     membersError: true,
   });
   assert.equal((await insight()).pocket.spentCents, 29000);
+});
+
+test("a range with an expense saved with a Pocket computes even a legacy Pocket from its members", async () => {
+  const { calls, insight } = fixture({
+    hasExplicitPolicies: true,
+    members: [{ envelope_id: "pocket", contribution_cents: 4000 }],
+  });
+  const result = await insight();
+  assert.equal(result.pocket.spentCents, 4000);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(membersRpc(calls)[0].args.p_envelope_ids)),
+    ["pocket"],
+  );
+  const policyCheck = calls.find(
+    (call) => call.table === "pocket_scope_has_explicit_policies_v1",
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(policyCheck.args)), {
+    p_user_id: "actor",
+    p_scope: "household",
+    p_household_id: "space",
+    p_range_start: "2026-10-01",
+    p_range_end: "2026-11-01",
+  });
+});
+
+test("a failed policy check keeps the previous calculation", async () => {
+  const { calls, insight } = fixture({ policyError: true });
+  const result = await insight();
+  assert.equal(result.pocket.spentCents, 29000);
+  assert.equal(membersRpc(calls).length, 0);
 });

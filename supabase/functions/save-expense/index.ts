@@ -156,6 +156,9 @@ interface RequestBody {
   };
   payerUserId?: string; // Optional explicit payer for household split
   accountId?: string; // Optional financial account
+  // Pockets V2: stable id of a Pocket the user explicitly selected. The
+  // expense is added to it in the same transaction, or nothing is saved.
+  pocketId?: string | null;
   // Push confirmation for the saving user ({ version: 1 }, optionally with the
   // save keys of every ordinary item from the same receipt).
   actorNotification?: unknown;
@@ -529,6 +532,20 @@ Deno.serve(
         return errorResponse("Unable to resolve user identity", 400);
       }
 
+      // Pockets V2: an explicitly selected Pocket is part of the save's
+      // intent, so a retry replays it and reusing the key with another Pocket
+      // is a key conflict. The database validates the Pocket, its lifecycle
+      // and feature admission.
+      const requestedPocketIdRaw = body.pocketId;
+      const hasRequestedPocket = requestedPocketIdRaw != null &&
+        String(requestedPocketIdRaw).trim().length > 0;
+      const requestedPocketId = hasRequestedPocket
+        ? sanitizeUuid(String(requestedPocketIdRaw))
+        : null;
+      if (hasRequestedPocket && !requestedPocketId) {
+        return errorResponse("Invalid pocketId", 400, "VALIDATION_ERROR");
+      }
+
       const receiptRequest = buildSaveReceiptRequest(
         userId,
         normalizedIdempotencyKey,
@@ -540,10 +557,28 @@ Deno.serve(
           household_id: requestedHouseholdId,
         },
         body,
+        requestedPocketId,
       );
       if (receiptRequest) {
         const prior = await transactionSaveReceipt(supabase, receiptRequest);
         if (prior.response) return prior.response;
+      }
+
+      // A completed save replayed above keeps its original outcome. A new
+      // save with an explicit Pocket must be a keyed, ordinary expense.
+      if (requestedPocketId && (!receiptRequest || detection.isGpt)) {
+        return errorResponse(
+          "A Pocket selection requires a keyed save",
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
+      if (requestedPocketId && (body.isRecurring === true || isReminder)) {
+        return errorResponse(
+          "Recurring transactions cannot be added to a Pocket",
+          409,
+          "POCKET_INELIGIBLE",
+        );
       }
 
       // A confirmed create can be acknowledged even when an older queue serialized a local clock.
@@ -830,13 +865,17 @@ Deno.serve(
 
       // deno-lint-ignore no-explicit-any
       let expense: any;
+      // The committed explicit Pocket inclusion, reported with the saved row.
+      let confirmedPocketAssignment: unknown = null;
       if (receiptRequest) {
         const result = await transactionSaveReceipt(supabase, receiptRequest, {
           expense: expenseRecord,
           split: preparedHouseholdSplit,
+          pocketId: requestedPocketId,
         });
         if (result.response) return result.response;
         expense = result.expense;
+        confirmedPocketAssignment = result.pocketAssignment ?? null;
       } else {
         const atomicResult =
           preparedHouseholdSplit == null
@@ -900,6 +939,9 @@ Deno.serve(
           }),
         );
         if (pending) await pending;
+        if (confirmedPocketAssignment) {
+          payload = { ...payload, pocketAssignment: confirmedPocketAssignment };
+        }
         return new Response(JSON.stringify(payload), {
           status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },

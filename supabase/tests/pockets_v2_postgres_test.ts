@@ -294,8 +294,8 @@ async function activate(
 async function capable(db: PGlite, ...users: string[]) {
   for (const user of users) {
     await db.query(
-      `insert into pocket_client_capabilities(user_id, capability) values ($1, 1)
-      on conflict (user_id) do update set capability = 1`,
+      `insert into pocket_client_capabilities(user_id, capability) values ($1, 2)
+      on conflict (user_id) do update set capability = 2`,
       [user],
     );
   }
@@ -1026,6 +1026,21 @@ Deno.test(
           "select public.register_pocket_client_capability_v1(1,'android','5.1.0')",
         ),
       );
+      // Capability 1 clients cannot represent explicit-only membership.
+      const stale = await assign(db, actor, "cap-1", [
+        { expenseId: sharedFood, pocketId: shared, state: "include" },
+      ]);
+      assert(
+        stale.code === "CLIENT_UPGRADE_REQUIRED",
+        "capability 2 is required for every V2 write",
+      );
+      for (const [user, platform] of [[actor, "ios"], [member, "android"]]) {
+        await asUser(db, user, () =>
+          db.query(
+            `select public.register_pocket_client_capability_v1(2,'${platform}','5.2.0')`,
+          ),
+        );
+      }
       // Capability is admitted first (reveals nothing about Pockets); a
       // capable request for a personal Pocket still cannot take a shared row.
       const wrongScope = await assign(db, actor, "scope", [
@@ -1443,12 +1458,28 @@ Deno.test(
         kept.rows[0].t === "all",
         "a snapshot without the key keeps the policy",
       );
-      // Manual inclusion of a foreign row needs a multi-currency Pocket.
+      // A manual inclusion counts in any currency, converted into the base
+      // currency; the Pocket's automatic currency policy is unchanged.
       await activate(db, "transaction_assignments");
+      const groceriesBefore = named(usd, "Groceries").spent_cents;
       const baseOnly = await assign(db, actor, "fx-base", [
         { expenseId: myr, pocketId: groceries, state: "include" },
       ]);
-      assert(baseOnly.code === "CURRENCY_POLICY", JSON.stringify(baseOnly));
+      assert(baseOnly.success === true, JSON.stringify(baseOnly));
+      const usdAfter = await readAs(db, actor, { month: "2026-12-15" });
+      const groceriesAfter = named(usdAfter, "Groceries");
+      // MYR 400.00 dated 2026-12-16 at 1/4 (2026-12-10 capture) = USD 100.00.
+      assert(
+        groceriesAfter.spent_cents === groceriesBefore + 10000 &&
+          groceriesAfter.currency_tracking === "base" &&
+          groceriesAfter.calculation_mode === "v2",
+        JSON.stringify(groceriesAfter),
+      );
+      assert(
+        named(await readAs(db, actor, { month: "2026-12-15", currency: "EUR" }), "Travel")
+          .spent_cents === t.spent_cents,
+        "the multi-currency Pocket still counts its own members once",
+      );
       // Carry history uses the same converted contributions.
       const history = await asUser(db, actor, () =>
         json<Record<string, number>[]>(

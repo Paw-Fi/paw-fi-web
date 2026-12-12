@@ -7,6 +7,7 @@ function fakeClient(
   tables: Record<string, Rows | Error>,
   members: Rows | Error,
   calls: string[] = [],
+  hasExplicitOnly: boolean | Error = false,
 ) {
   const builder = (table: string) => {
     const result = tables[table];
@@ -30,6 +31,14 @@ function fakeClient(
       return builder(table);
     },
     rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "pocket_scope_has_explicit_policies_v1") {
+        calls.push(`rpc:${name}`);
+        return Promise.resolve(
+          hasExplicitOnly instanceof Error
+            ? { data: null, error: hasExplicitOnly }
+            : { data: hasExplicitOnly, error: null },
+        );
+      }
       calls.push(`rpc:${name}:${JSON.stringify(params.p_envelope_ids)}`);
       return Promise.resolve(
         members instanceof Error
@@ -67,7 +76,7 @@ Deno.test("legacy Pockets keep the caller's calculation", async () => {
   );
   assertEquals(result.size, 0);
   assertEquals(
-    calls.some((call) => call.startsWith("rpc:")),
+    calls.some((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
     false,
   );
 });
@@ -102,9 +111,38 @@ Deno.test(
     );
     assertEquals(Object.fromEntries(result), { assigned: 2000, travel: 8000 });
     assertEquals(
-      calls.find((call) => call.startsWith("rpc:")),
+      calls.find((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
       'rpc:pocket_envelope_members_v1:["assigned","travel"]',
     );
+  },
+);
+
+Deno.test(
+  "a range with an explicit-only expense computes every Pocket from members",
+  async () => {
+    const tables = {
+      budget_envelopes: [
+        { id: "legacy", rollover_group_id: "g1", currency_tracking: null },
+      ],
+      pocket_transaction_assignments: [],
+    };
+    const calls: string[] = [];
+    const result = await loadPocketV2SpentCents(
+      fakeClient(tables, [], calls, true),
+      { ...options, envelopeIds: ["legacy"] },
+    );
+    // The expense explicitly added elsewhere no longer counts here by category.
+    assertEquals(Object.fromEntries(result), { legacy: 0 });
+    assertEquals(
+      calls.find((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
+      'rpc:pocket_envelope_members_v1:["legacy"]',
+    );
+    // An undeployed policy helper keeps today's behaviour.
+    const fallback = await loadPocketV2SpentCents(
+      fakeClient(tables, [], [], new Error("function does not exist")),
+      { ...options, envelopeIds: ["legacy"] },
+    );
+    assertEquals(fallback.size, 0);
   },
 );
 
