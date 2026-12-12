@@ -1,12 +1,12 @@
 -- READ-ONLY. Checks for the coordinated mobile read release. Run with psql
 -- against production (or a restored copy) before and after the backend
 -- steps; every statement only reads. Expected results are in the comments.
--- Checks 9-11 read objects the release creates: before step 5 they fail, and
+-- Checks 9-11 read objects the release push creates: before it they fail, and
 -- psql then skips the rest of the transaction. That is expected.
 begin;
 set transaction read only;
 
-\echo '--- 1. Which release migrations are already applied (expect none before step 2)'
+\echo '--- 1. Which release migrations are already applied (expect none before the release push)'
 select version, name
 from supabase_migrations.schema_migrations
 where version >= '20261201000000'
@@ -26,7 +26,7 @@ select count(*) as shared_rows_without_privacy_scope
 from public.expenses
 where household_id is not null and privacy_scope is null and deleted_at is null;
 
-\echo '--- 4. Rows saved through a contact with no owner (normalized in step 4)'
+\echo '--- 4. Rows saved through a contact with no owner (normalized by 20261212121000_normalize_contact_owned_expenses)'
 select (c.user_id is not null) as contact_linked, count(*) as rows
 from public.expenses e
 left join public.user_contacts c on c.id = e.contact_id
@@ -69,18 +69,18 @@ order by xact_start nulls last
 limit 10;
 select count(*) as prepared_transactions from pg_prepared_xacts;
 
-\echo '--- 9. After step 5: the retention job exists and runs in this database'
+\echo '--- 9. After the push (20261212130000_mobile_sync_revisions): the retention job exists and runs in this database'
 select jobid, jobname, schedule, command, database, active
 from cron.job
 where jobname = 'prune-mobile-sync-tombstones';
 
-\echo '--- 10. After step 5: removal notes and the retention watermark'
+\echo '--- 10. After the push: removal notes and the retention watermark'
 select
   (select count(*) from public.expense_sync_tombstones) as expense_notes,
   (select count(*) from public.account_transfer_sync_tombstones) as transfer_notes,
   (select pruned_through_revision from public.mobile_sync_retention) as pruned_through;
 
-\echo '--- 11. After step 5: rows still at revision 0 (written before the release; delivered to every new device)'
+\echo '--- 11. After the push: rows still at revision 0 (written before the release; delivered to every new device)'
 select count(*) filter (where sync_revision = 0) as unstamped,
   count(*) as total
 from public.expenses;
