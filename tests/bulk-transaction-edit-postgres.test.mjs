@@ -189,6 +189,26 @@ test("after: formatting differences are not changes", async (t) => {
   assert.equal(Number(rows[0].amount_cents), 999);
 });
 
+test("after: a batch never moves transactions into a space the actor does not belong to", async (t) => {
+  const db = await database(t);
+  await db.exec(previous);
+  await db.exec(release);
+  const [AWAY, OTHER] = [id(101), id(102)];
+  await db.exec(`
+    insert into public.households values ('${AWAY}', false), ('${OTHER}', false);
+    insert into public.household_members values ('${AWAY}', '${BOB}'), ('${OTHER}', '${ALICE}');
+  `);
+  const before = await rowOf(db, ALICE_FULL);
+  await assert.rejects(
+    batch(db, ALICE, [ALICE_FULL], { household_id: AWAY, account_id: null }),
+    /permission to move transactions to this space/,
+  );
+  assert.deepEqual(await rowOf(db, ALICE_FULL), before);
+  // A Space the actor belongs to, or personal, is still a valid target.
+  await batch(db, ALICE, [ALICE_FULL], { household_id: OTHER, account_id: null });
+  assert.equal((await rowOf(db, ALICE_FULL)).household_id, OTHER);
+});
+
 test("the migration can be applied again", async (t) => {
   const db = await database(t);
   await db.exec(previous);
