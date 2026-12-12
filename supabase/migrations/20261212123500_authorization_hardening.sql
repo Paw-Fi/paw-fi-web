@@ -31,6 +31,11 @@
 --    through auth.users) and v_envelope_monthly_spend (every user's envelope
 --    spending) were readable with the anon key; invitation_reminder_stats by
 --    any signed-in user.
+-- 5. A transaction written directly with a user's token could name any Space:
+--    the insert and update policies of expenses checked only its owner, so a
+--    signed-in user could place a row in a Space they do not belong to, where
+--    its members would see it. No app writes expenses directly; every app write
+--    goes through an Edge Function with the service role.
 --
 -- After it:
 -- - whatsapp_verifications and cron_job_logs: service role only.
@@ -48,6 +53,8 @@
 -- - active_subscriptions and invitation_reminder_stats: service role only.
 --   v_envelope_monthly_spend reads with its caller's rights, so the web
 --   dashboard still sees its own envelopes' spending and nobody else's.
+-- - expenses: a row written with a user's token lands only in a Space the
+--   writer belongs to (or in no Space). Who may write which row is unchanged.
 -- - Executable by anon on purpose: the row-policy helpers
 --   is_member_of_household, is_owner_of_household and
 --   is_admin_or_owner_of_household, and track_download_attribution_session
@@ -358,5 +365,49 @@ begin
   end loop;
 end;
 $$;
+
+
+-- 7. Direct transaction writes land only in the writer's Spaces. The policies
+--    keep their names and their USING rules; only the new row is checked.
+drop policy if exists "Users can create their own transactions" on public.expenses;
+create policy "Users can create their own transactions" on public.expenses
+  for insert
+  with check (
+    user_id = (select auth.uid())
+    and (household_id is null or public.is_member_of_household(household_id))
+  );
+
+drop policy if exists "Users can update their own transactions" on public.expenses;
+create policy "Users can update their own transactions" on public.expenses
+  for update
+  using (
+    user_id = (select auth.uid())
+    or (
+      household_id is not null
+      and exists (
+        select 1
+        from public.household_members member
+        where member.household_id = expenses.household_id
+          and member.user_id = (select auth.uid())
+          and member.role in ('owner', 'admin')
+      )
+    )
+  )
+  with check (
+    (household_id is null or public.is_member_of_household(household_id))
+    and (
+      user_id = (select auth.uid())
+      or (
+        household_id is not null
+        and exists (
+          select 1
+          from public.household_members member
+          where member.household_id = expenses.household_id
+            and member.user_id = (select auth.uid())
+            and member.role in ('owner', 'admin')
+        )
+      )
+    )
+  );
 
 commit;
