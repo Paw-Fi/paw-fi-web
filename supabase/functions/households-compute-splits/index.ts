@@ -5,6 +5,10 @@ import {
   commitHouseholdSplitRecords,
   expectedSplitParentFromTransaction,
 } from "../shared/household-auto-split.ts";
+import {
+  isPrivateToAnotherMember,
+  isRestrictedTransaction,
+} from "../shared/transaction-privacy.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -240,12 +244,15 @@ serve(async (req) => {
     const { data: expense, error: expenseError } = await supabase
       .from("expenses")
       .select(
-        "id, user_id, household_id, amount_cents, currency, type, account_id, split_group_id",
+        "id, user_id, household_id, amount_cents, currency, type, account_id, split_group_id, privacy_scope",
       )
       .eq("id", expense_id)
       .is("deleted_at", null)
       .maybeSingle();
-    if (expenseError || !expense) {
+    // Another member's private transaction does not exist for the caller.
+    if (
+      expenseError || !expense || isPrivateToAnotherMember(expense, user.id)
+    ) {
       return new Response(JSON.stringify({ error: "Expense not found" }), {
         status: 404,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -569,7 +576,12 @@ serve(async (req) => {
       },
     }));
 
-    if (notificationRows.length > 0) {
+    // Notification rows are readable by every member of the Space, so a
+    // private transaction's split is never described in them.
+    if (
+      notificationRows.length > 0 &&
+      !isRestrictedTransaction(expense.privacy_scope)
+    ) {
       const { error: notificationError } = await supabase
         .from("notification_events")
         .insert(notificationRows);

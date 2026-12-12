@@ -237,6 +237,7 @@ function harness(options = {}) {
       fetchUserCustomCategories: async () => [],
       fetchUserHiddenCategories: async () => [],
       fetchUserCategoryPreferences: async () => [],
+      fetchUserCategoryRemaps: async () => [],
       mergeAllowedCategories: () => ({
         expenseCategories: ["groceries"],
         incomeCategories: ["salary"],

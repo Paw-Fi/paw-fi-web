@@ -1,5 +1,4 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { readWalletLedgerPages } from "../shared/wallet-ledger-pages.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
@@ -19,6 +18,56 @@ function jsonResponse(payload: unknown, status = 200) {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+interface WalletLedgerTotals {
+  expenseOut: Record<string, number>;
+  incomeIn: Record<string, number>;
+  transferOut: Record<string, number>;
+  transferIn: Record<string, number>;
+}
+
+interface WalletLedgerScope {
+  // deno-lint-ignore no-explicit-any
+  supabase: any;
+  userId: string;
+  householdId: string | null;
+  accountIds: string[];
+  today: string;
+}
+
+// One aggregate statement per request. The migration that adds it is applied
+// before this function is deployed; there is no row-by-row fallback.
+async function readWalletLedgerTotals(
+  scope: WalletLedgerScope & { selectedCurrency: string | null },
+): Promise<WalletLedgerTotals> {
+  const { data, error } = await scope.supabase.rpc(
+    "get_wallet_ledger_totals_v1",
+    {
+      p_user_id: scope.userId,
+      p_household_id: scope.householdId,
+      p_account_ids: scope.accountIds,
+      p_selected_currency: scope.selectedCurrency,
+      p_today: scope.today,
+    },
+  );
+  if (error) throw error;
+  if (!Array.isArray(data)) throw new Error("Wallet ledger totals missing");
+  const totals: WalletLedgerTotals = {
+    expenseOut: {},
+    incomeIn: {},
+    transferOut: {},
+    transferIn: {},
+  };
+  // deno-lint-ignore no-explicit-any
+  for (const row of data as any[]) {
+    const accountId = row.account_id as string;
+    totals.expenseOut[accountId] = Number(row.expense_out_cents || 0);
+    totals.incomeIn[accountId] = Number(row.income_in_cents || 0);
+    totals.transferOut[accountId] = Number(row.transfer_out_cents || 0);
+    totals.transferIn[accountId] = Number(row.transfer_in_cents || 0);
+  }
+  return totals;
 }
 
 function toMap(rows: Array<{ account_id: string; amount_cents: number }>) {
@@ -227,101 +276,14 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     const accountIds = (accounts ?? []).map((row: any) => row.id as string);
-    const accountCurrencyById = new Map<string, string>();
-    for (const row of (accounts ?? []) as any[]) {
-      accountCurrencyById.set(
-        row.id as string,
-        String(row.currency ?? selectedCurrency ?? "USD")
-          .trim()
-          .toUpperCase(),
-      );
-    }
     if (accountIds.length === 0) {
       return jsonResponse({ success: true, data: [] });
     }
 
-    const expenseRows = await readWalletLedgerPages((afterId) => {
-      let query = supabase
-        .from("expenses")
-        .select(
-          "id, account_id, amount_cents, type, is_recurring, currency, analytics_is_final",
-        )
-        .in("account_id", accountIds)
-        .eq("is_recurring", false)
-        .lte("date", new Date().toISOString().slice(0, 10))
-        .is("deleted_at", null)
-        .order("id", { ascending: true }).limit(500);
-      query = householdId
-        ? query.eq("household_id", householdId).or(
-          `user_id.eq.${userId},privacy_scope.in.(full,balances_only)`,
-        )
-        : query.is("household_id", null);
-      if (afterId) query = query.gt("id", afterId);
-      return query;
-    });
-
-    const expenseOut: Record<string, number> = {};
-    const incomeIn: Record<string, number> = {};
-    for (const row of (expenseRows ?? []) as any[]) {
-      if (row.is_recurring === true || row.analytics_is_final === false) {
-        continue;
-      }
-      const accountId = row.account_id as string;
-      const walletCurrency = accountCurrencyById.get(accountId);
-      const rowCurrency = String(row.currency ?? "")
-        .trim()
-        .toUpperCase();
-      if (walletCurrency && rowCurrency !== walletCurrency) continue;
-      const amount = Number(row.amount_cents || 0);
-      const type = String(row.type ?? "expense").toLowerCase();
-      if (type === "income") {
-        incomeIn[accountId] = (incomeIn[accountId] ?? 0) + amount;
-      } else {
-        expenseOut[accountId] = (expenseOut[accountId] ?? 0) + amount;
-      }
-    }
-
-    const transferOutRows = await readWalletLedgerPages((afterId) => {
-      let query = supabase
-        .from("account_transfers")
-        .select("id, from_account_id, amount_cents, currency")
-        .in("from_account_id", accountIds)
-        .order("id", { ascending: true }).limit(500);
-      if (afterId) query = query.gt("id", afterId);
-      return query;
-    });
-    const transferInRows = await readWalletLedgerPages((afterId) => {
-      let query = supabase
-        .from("account_transfers")
-        .select("id, to_account_id, amount_cents, currency")
-        .in("to_account_id", accountIds)
-        .order("id", { ascending: true }).limit(500);
-      if (afterId) query = query.gt("id", afterId);
-      return query;
-    });
-
-    const transferOut: Record<string, number> = {};
-    for (const row of (transferOutRows ?? []) as any[]) {
-      const key = row.from_account_id as string;
-      const walletCurrency = accountCurrencyById.get(key);
-      const rowCurrency = String(row.currency ?? "")
-        .trim()
-        .toUpperCase();
-      if (walletCurrency && rowCurrency !== walletCurrency) continue;
-      transferOut[key] = (transferOut[key] ?? 0) +
-        Number(row.amount_cents || 0);
-    }
-
-    const transferIn: Record<string, number> = {};
-    for (const row of (transferInRows ?? []) as any[]) {
-      const key = row.to_account_id as string;
-      const walletCurrency = accountCurrencyById.get(key);
-      const rowCurrency = String(row.currency ?? "")
-        .trim()
-        .toUpperCase();
-      if (walletCurrency && rowCurrency !== walletCurrency) continue;
-      transferIn[key] = (transferIn[key] ?? 0) + Number(row.amount_cents || 0);
-    }
+    const today = new Date().toISOString().slice(0, 10);
+    const ledger = { supabase, userId, householdId, accountIds, today };
+    const { expenseOut, incomeIn, transferOut, transferIn } =
+      await readWalletLedgerTotals({ ...ledger, selectedCurrency });
 
     const linkedBankAccountIds = (accounts ?? [])
       .map((row: any) => row.linked_bank_account_id as string | null)

@@ -32,7 +32,8 @@ function extract(path, names) {
     },
   ).outputText;
 }
-const code = extract("../supabase/functions/save-wallet-transaction/index.ts", [
+// These functions moved from save-wallet-transaction/index.ts in f96c254c.
+const code = extract("../supabase/functions/shared/wallet-pocket-notification.ts", [
   "requireWalletNotificationCents",
   "normalizePocketCategory",
   "resolveWalletBudgetScope",
@@ -50,6 +51,7 @@ const cycleCode = extract("../supabase/functions/shared/budgets-helpers.ts", [
   "parseFinancialPeriodRangeUtc",
   "resolveFinancialMonthStartDay",
   "resolveFinancialPeriodRangeForUser",
+  "loadPocketV2SpentCents",
 ]).replaceAll(
   'Object.defineProperty(exports, "__esModule", { value: true });',
   "",
@@ -111,6 +113,8 @@ function fixture(options = {}) {
     envelope_category_links: options.links ??
       [{ envelope_id: "pocket", category: "groceries" }],
     expenses: options.expenses ?? [expense(25000)],
+    // No explicit Pocket V2 decisions: every Pocket here is a legacy Pocket.
+    pocket_transaction_assignments: [],
   };
   const client = {
     from(table) {
@@ -143,6 +147,10 @@ function fixture(options = {}) {
         },
         in(key, values) {
           filters.push((row) => values.includes(row[key]));
+          return query;
+        },
+        neq(key, value) {
+          filters.push((row) => row[key] !== value);
           return query;
         },
         or(value) {
@@ -201,6 +209,10 @@ function fixture(options = {}) {
     },
     rpc(name, args) {
       calls.push({ table: name, args });
+      if (name === "pocket_scope_has_explicit_policies_v1") {
+        // No expense in these fixtures was saved with an explicit Pocket.
+        return Promise.resolve({ data: false, error: null });
+      }
       assert.equal(name, "calculate_pocket_rollover_carry_v2");
       return Promise.resolve({
         data: options.rollover ?? 0,

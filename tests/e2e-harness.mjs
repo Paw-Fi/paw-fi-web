@@ -125,6 +125,7 @@ export async function learningDatabase({ hold = true } = {}) {
       begin new.updated_at = now(); return new; end $$;
     create type public.transaction_type as enum ('expense', 'income');
     create type public.household_role as enum ('owner', 'admin', 'member');
+    create type public.privacy_scope as enum ('private', 'balances_only', 'full');
     create table public.households (
       id uuid primary key default gen_random_uuid(),
       name varchar(255) not null,
@@ -181,7 +182,8 @@ export async function learningDatabase({ hold = true } = {}) {
       classification_source text,
       idempotency_key text,
       import_request_key text,
-      import_semantic_key text
+      import_semantic_key text,
+      privacy_scope public.privacy_scope default 'full'
     );
   `);
   for (const name of [

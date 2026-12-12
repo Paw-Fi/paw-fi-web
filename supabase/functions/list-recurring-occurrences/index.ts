@@ -7,6 +7,9 @@ import { legacyReminderOccurrence } from "../shared/recurring-lifecycle-context.
 interface RequestBody {
   userId?: string;
   recurringId?: string;
+  // Several series in one request. Each is read exactly as a single request
+  // would read it; the reply holds one result per series.
+  recurringIds?: string[];
   beforeScheduledDate?: string;
   limit?: number;
   reminderHistoryVersion?: number;
@@ -15,6 +18,7 @@ const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const validUuid = (value?: string) =>
   value && uuid.test(value.trim()) ? value.trim() : null;
+const maxBatchSize = 50;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -49,7 +53,12 @@ Deno.serve(withCors(async (req) => {
   }
   try {
     const body: RequestBody = await req.json();
-    const recurringId = validUuid(body.recurringId);
+    const batch = body.recurringIds === undefined
+      ? null
+      : Array.isArray(body.recurringIds)
+      ? [...new Set(body.recurringIds.map((id) => validUuid(id)))]
+      : [null];
+    const recurringId = batch ? batch[0] : validUuid(body.recurringId);
     const beforeDate =
       body.beforeScheduledDate === undefined
         ? null
@@ -57,6 +66,10 @@ Deno.serve(withCors(async (req) => {
     const limit = body.limit === undefined ? 50 : Math.trunc(body.limit);
     if (
       !recurringId ||
+      (batch !== null &&
+        (batch.length > maxBatchSize || batch.includes(null) ||
+          body.recurringId !== undefined ||
+          body.beforeScheduledDate !== undefined)) ||
       (body.beforeScheduledDate !== undefined && !beforeDate) ||
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
@@ -88,35 +101,52 @@ Deno.serve(withCors(async (req) => {
         auth.statusCode ?? 401,
       );
     }
-    const { data, error } = await supabase.rpc(
-      "list_recurring_occurrences_v2",
-      {
-        p_actor_user_id: actorUserId,
-        p_recurring_id: recurringId,
-        p_before_scheduled_date: beforeDate,
-        p_limit: limit,
-      },
-    );
-    if (error) {
-      const code =
-        String(error.message).match(/OCCURRENCE_[A-Z_]+/)?.[0] ??
-        "OCCURRENCE_FAILED";
-      return json(
-        { success: false, code, error: error.message },
-        code === "OCCURRENCE_UNAUTHORIZED" ? 403 : 400,
+    const readSeries = async (id: string) => {
+      const { data, error } = await supabase.rpc(
+        "list_recurring_occurrences_v2",
+        {
+          p_actor_user_id: actorUserId,
+          p_recurring_id: id,
+          p_before_scheduled_date: beforeDate,
+          p_limit: limit,
+        },
       );
-    }
-    // Released clients predate reminders: show reminder slots as resolved,
-    // nonfinancial rows so they never offer a financial confirmation.
-    if (body.reminderHistoryVersion !== 1 && Array.isArray(data?.items)) {
-      const items = data.items.map((row: Record<string, unknown>) => {
-        return row.status !== "completed_no_transaction" && row.is_reminder !== true
-          ? row
-          : legacyReminderOccurrence(row);
+      if (error) {
+        const code =
+          String(error.message).match(/OCCURRENCE_[A-Z_]+/)?.[0] ??
+          "OCCURRENCE_FAILED";
+        return {
+          status: code === "OCCURRENCE_UNAUTHORIZED" ? 403 : 400,
+          body: { success: false, code, error: error.message },
+        };
+      }
+      // Released clients predate reminders: show reminder slots as resolved,
+      // nonfinancial rows so they never offer a financial confirmation.
+      if (body.reminderHistoryVersion !== 1 && Array.isArray(data?.items)) {
+        const items = data.items.map((row: Record<string, unknown>) => {
+          return row.status !== "completed_no_transaction" && row.is_reminder !== true
+            ? row
+            : legacyReminderOccurrence(row);
+        });
+        return { status: 200, body: { success: true, data: { ...data, items } } };
+      }
+      return { status: 200, body: { success: true, data } };
+    };
+
+    if (batch !== null) {
+      const ids = batch as string[];
+      const results = await Promise.all(ids.map(readSeries));
+      return json({
+        success: true,
+        data: {
+          series: Object.fromEntries(
+            ids.map((id, index) => [id, results[index].body]),
+          ),
+        },
       });
-      return json({ success: true, data: { ...data, items } });
     }
-    return json({ success: true, data });
+    const single = await readSeries(recurringId);
+    return json(single.body, single.status);
   } catch (error) {
     return json(
       {

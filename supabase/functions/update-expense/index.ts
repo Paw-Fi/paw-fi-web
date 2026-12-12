@@ -20,6 +20,10 @@ import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
+  isPrivateToAnotherMember,
+  isRestrictedTransaction,
+} from "../shared/transaction-privacy.ts";
+import {
   markServerErrorReported,
   recordServerErrorResponse,
   withServerErrorReporting,
@@ -1167,6 +1171,10 @@ Deno.serve(
               "UNAUTHORIZED",
               403,
             );
+          }
+          // Another member's private transaction does not exist for the caller.
+          if (isPrivateToAnotherMember(expense, userId)) {
+            return errorResponse("Expense not found", "NOT_FOUND", 404);
           }
         }
       } else {
@@ -2667,11 +2675,13 @@ Deno.serve(
         await categoryChoiceRecording;
 
       // For non-GPT requests, notify household members if this was a shared expense
+      // they can see.
       if (
         !detection.isGpt &&
         expense.household_id &&
         !isPortfolioHousehold &&
-        !isReplayOfAppliedEdit
+        !isReplayOfAppliedEdit &&
+        !isRestrictedTransaction(expense.privacy_scope)
       ) {
         console.log(
           `[update-expense] Notifying household members about edit for household ${expense.household_id}`,

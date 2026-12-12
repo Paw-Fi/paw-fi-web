@@ -26,6 +26,7 @@ import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -903,8 +904,14 @@ Deno.serve(
       )
         await categoryChoiceRecording;
 
-      // If household income, create notification for household members (portfolio skips sharing/notifications)
-      if (resolvedHouseholdId && !isPortfolio) {
+      // If household income, create notification for household members (portfolio skips sharing/notifications).
+      // An income other members cannot see is not announced to them: its
+      // notification rows would be readable by every member of the Space.
+      if (
+        resolvedHouseholdId &&
+        !isPortfolio &&
+        !isRestrictedTransaction(privacyScope)
+      ) {
         console.log(
           "[save-income] Creating household notifications for income:",
           resolvedHouseholdId,
