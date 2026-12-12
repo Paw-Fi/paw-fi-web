@@ -42,6 +42,11 @@ while (pending.length) {
   const module = pending.pop();
   if (compiled.has(module)) continue;
   const source = await readFile(new URL(module), "utf8");
+  if (module.endsWith(".json")) {
+    // JSON import attributes expose the parsed document as the default export.
+    compiled.set(module, { json: JSON.parse(source) });
+    continue;
+  }
   const ast = ts.createSourceFile(module, source, ts.ScriptTarget.Latest, true);
   for (const node of ast.statements.filter(ts.isImportDeclaration)) {
     if (!node.importClause || node.importClause.isTypeOnly) continue;
@@ -384,11 +389,20 @@ async function fixture(name, options = {}) {
     const key = resolveSpecifier(specifier, referencing.identifier);
     if (instances.has(key)) return instances.get(key);
     let module;
-    if (compiled.has(key)) {
+    if (typeof compiled.get(key) === "string") {
       module = new SourceTextModule(compiled.get(key), {
         context,
         identifier: key,
       });
+    } else if (compiled.has(key)) {
+      const { json } = compiled.get(key);
+      module = new SyntheticModule(
+        ["default"],
+        function () {
+          this.setExport("default", json);
+        },
+        { context, identifier: key },
+      );
     } else if (stubs.has(key)) {
       const names = [...importedNames.get(key)];
       module = new SyntheticModule(

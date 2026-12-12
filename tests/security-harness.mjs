@@ -35,6 +35,13 @@ async function compileGraph(entry, stubbedRelative) {
     const module = pending.pop();
     if (compiled.has(module)) continue;
     let record = compiledCache.get(module);
+    if (!record && module.endsWith(".json")) {
+      // JSON import attributes (`with { type: "json" }`) expose the parsed
+      // document as the default export, as Deno does.
+      const source = await readFile(new URL(module), "utf8");
+      record = { edges: [], output: { json: JSON.parse(source) } };
+      compiledCache.set(module, record);
+    }
     if (!record) {
       const source = await readFile(new URL(module), "utf8");
       const ast = ts.createSourceFile(module, source, ts.ScriptTarget.Latest, true);
@@ -300,6 +307,15 @@ export async function loadHandler(entry, options = {}) {
                   throw new Error(`Unexpected dependency ${key}#${name}`);
                 },
             );
+        },
+        { context, identifier: key },
+      );
+    } else if (typeof compiled.get(key) !== "string") {
+      const { json } = compiled.get(key);
+      module = new SyntheticModule(
+        ["default"],
+        function () {
+          this.setExport("default", json);
         },
         { context, identifier: key },
       );

@@ -29,6 +29,11 @@ const REAL_MODULES = [
   "shared/recurrence-due-time.ts",
   "shared/transaction-request-validation.ts",
   "shared/household-auto-split.ts",
+  "shared/recurring-occurrence-errors.ts",
+  "shared/recurring-lifecycle-context.ts",
+  "update-expense/replay-detection.ts",
+  "update-expense/server-error-reporting.ts",
+  "shared/transaction-privacy.ts",
 ].map((path) => new URL(path, functionsDir).href);
 
 /** Never reached by a personal, manually entered, non-recurring edit. */
