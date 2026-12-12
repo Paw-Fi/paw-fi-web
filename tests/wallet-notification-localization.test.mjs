@@ -33,11 +33,21 @@ const names = new Set([
   "sendFcmV1Notification",
   "fetchActiveDevices",
 ]);
-const functions = ast.statements.filter((node) =>
+// f96c254c moved the wallet notification functions into a shared module;
+// the household block below still lives in save-wallet-transaction.
+const sharedFile = "../supabase/functions/shared/wallet-pocket-notification.ts";
+const sharedAst = ts.createSourceFile(
+  sharedFile,
+  readFileSync(new URL(sharedFile, import.meta.url), "utf8"),
+  ts.ScriptTarget.Latest,
+  true,
+);
+const functions = sharedAst.statements.filter((node) =>
   ts.isFunctionDeclaration(node) && names.has(node.name?.text)
 );
+assert.equal(functions.length, names.size, "every notification function is found");
 const code =
-  ts.transpileModule(functions.map((node) => node.getText(ast)).join("\n"), {
+  ts.transpileModule(functions.map((node) => node.getText(sharedAst)).join("\n"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
@@ -138,6 +148,7 @@ function fixture(options = {}) {
       return Promise.resolve(Response.json({ name: "sent" }));
     },
     console: { log() {}, warn() {}, error: (...args) => errors.push(args) },
+    exports: {},
   };
   runInNewContext(code, scope);
   return {
@@ -184,9 +195,9 @@ test("all wallet-authored translation lookups are in the single notification cat
   for (const fn of functions) {
     const visit = (node) => {
       const value =
-        ts.isCallExpression(node) && node.expression.getText(ast) === "t"
+        ts.isCallExpression(node) && node.expression.getText(sharedAst) === "t"
           ? node.arguments[0]
-          : ts.isTaggedTemplateExpression(node) && node.tag.getText(ast) === "t"
+          : ts.isTaggedTemplateExpression(node) && node.tag.getText(sharedAst) === "t"
           ? node.template
           : null;
       if (value) {

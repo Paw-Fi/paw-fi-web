@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
+import { sameStoredValue } from "../shared/transaction-edit-baseline.ts";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -11,6 +12,25 @@ function json(body: Record<string, unknown>, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/** Per row with a baseline, the requested fields it kept as stored. */
+function keptNewerValues(
+  rows: unknown,
+  updates: Record<string, unknown>,
+  baselines: Record<string, unknown>,
+): Record<string, string[]> {
+  const kept: Record<string, string[]> = {};
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const record = row as Record<string, unknown>;
+    const id = String(record?.id ?? "");
+    if (!id || baselines[id] == null) continue;
+    const fields = Object.keys(updates).filter(
+      (field) => !sameStoredValue(field, updates[field], record[field]),
+    );
+    if (fields.length > 0) kept[id] = fields;
+  }
+  return kept;
 }
 
 async function enrichMerchantDomains(
@@ -149,6 +169,15 @@ Deno.serve(
       body?.descriptorsById && typeof body.descriptorsById === "object"
         ? body.descriptorsById
         : {};
+    // Per transaction, the stored values the client's edit was made from: a
+    // row someone changed since keeps the newer values (see
+    // shared/transaction-edit-baseline.ts and bulk_update_transactions).
+    const baselines =
+      body?.baselinesById &&
+        typeof body.baselinesById === "object" &&
+        !Array.isArray(body.baselinesById)
+        ? (body.baselinesById as Record<string, unknown>)
+        : null;
     const { data, error } = await supabase.rpc("bulk_update_transactions", {
       p_actor_user_id: auth.userId,
       p_transaction_ids: ids,
@@ -156,19 +185,27 @@ Deno.serve(
       p_currencies: currencies,
       p_updates: updates,
       p_descriptors_by_id: descriptors,
+      ...(baselines ? { p_baselines_by_id: baselines } : {}),
     });
     if (error) return json({ error: error.message }, 400);
+    const conflictsById = baselines
+      ? keptNewerValues(data, updates, baselines)
+      : {};
+    const conflicts = Object.keys(conflictsById).length > 0
+      ? { conflictsById }
+      : {};
     try {
       return json({
         success: true,
         data: await enrichMerchantDomains(supabase, data),
+        ...conflicts,
       });
     } catch (enrichmentError) {
       console.error(
         "[update-transactions-batch] Merchant enrichment failed",
         enrichmentError,
       );
-      return json({ success: true, data: data ?? [] });
+      return json({ success: true, data: data ?? [], ...conflicts });
     }
   }),
 );

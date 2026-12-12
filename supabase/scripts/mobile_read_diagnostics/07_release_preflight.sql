@@ -69,6 +69,40 @@ order by xact_start nulls last
 limit 10;
 select count(*) as prepared_transactions from pg_prepared_xacts;
 
+\echo '--- 8b. Batch edit function. Before the push: one 6-argument signature with fails_every_call = true (if false, it was fixed outside the migrations: tell the release owner). After: one 7-argument signature, fails_every_call = false.'
+select p.oid::regprocedure as signature,
+  position('return query select unnest(' in p.prosrc) > 0 as fails_every_call
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.proname = 'bulk_update_transactions';
+
+\echo '--- 8c. What clients reach past row level security: public tables without it, and views or materialized views reading with their owner''s rights, that anon or authenticated can read or write; and SECURITY DEFINER functions in public that anon can run. After the push of 20261212123500_authorization_hardening expect only: views high_performing_seo_pages and seo_optimization_opportunities (public SEO content); functions is_admin_or_owner_of_household, is_member_of_household, is_owner_of_household (row-policy helpers) and track_download_attribution_session (public website). Anything else: tell the release owner.'
+select case c.relkind when 'v' then 'view' when 'm' then 'materialized view' else 'table' end as kind,
+  c.oid::regclass::text as object,
+  has_table_privilege('anon', c.oid, 'select, insert, update, delete') as anon,
+  has_table_privilege('authenticated', c.oid, 'select, insert, update, delete') as authenticated
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public'
+  and (
+    (c.relkind in ('r', 'p') and not c.relrowsecurity)
+    or c.relkind = 'm'
+    or (c.relkind = 'v' and not exists (
+      select 1 from pg_options_to_table(c.reloptions) o
+      where o.option_name = 'security_invoker' and o.option_value in ('true', 'on', '1', 'yes')))
+  )
+  and (has_table_privilege('anon', c.oid, 'select, insert, update, delete')
+    or has_table_privilege('authenticated', c.oid, 'select, insert, update, delete'))
+union all
+select 'function', p.oid::regprocedure::text, true,
+  has_function_privilege('authenticated', p.oid, 'execute')
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.prosecdef and p.prokind = 'f'
+  and p.prorettype <> 'pg_catalog.trigger'::regtype
+  and has_function_privilege('anon', p.oid, 'execute')
+order by 1, 2;
+
 \echo '--- 9. After the push (20261212130000_mobile_sync_revisions): the retention job exists and runs in this database'
 select jobid, jobname, schedule, command, database, active
 from cron.job

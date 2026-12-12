@@ -4,6 +4,7 @@ import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeWalletTransferTime } from "../shared/wallet-transfer-time.ts";
+import * as editBaseline from "../shared/transaction-edit-baseline.ts";
 
 interface RequestBody {
   transferId: string;
@@ -15,6 +16,8 @@ interface RequestBody {
   time?: string | null;
   note?: string | null;
   userId?: string;
+  /** The stored values this edit was made from, keyed by column. */
+  baseline?: unknown;
 }
 
 function jsonResponse(payload: unknown, status = 200) {
@@ -27,6 +30,54 @@ function jsonResponse(payload: unknown, status = 200) {
 function normalizeCurrency(value?: string | null): string | null {
   const normalized = (value ?? "").trim().toUpperCase();
   return /^[A-Z]{3}$/.test(normalized) ? normalized : null;
+}
+
+/** Columns an edit's `baseline` may describe, in `conflicts` order. */
+const BASELINE_FIELDS = [
+  "from_account_id",
+  "to_account_id",
+  "amount_cents",
+  "currency",
+  "date",
+  "time",
+  "note",
+] as const;
+
+/** Equality as stored: formatting the database does not keep is ignored. */
+function sameTransferValue(field: string, left: unknown, right: unknown) {
+  if (field === "time") {
+    // The API's HH:MM:SS clock; no recorded time (null) equals null.
+    const clock = normalizeWalletTransferTime(left);
+    return clock !== undefined && clock === normalizeWalletTransferTime(right);
+  }
+  const rule =
+    field === "from_account_id" || field === "to_account_id"
+      ? "account_id"
+      : field;
+  return editBaseline.sameStoredValue(rule, left, right);
+}
+
+/**
+ * The baseline fields whose stored value changed after the client's
+ * baseline. A transfer moves money between two wallets as one unit, so any
+ * of them keeps the whole transfer as stored. Empty when the edit applies:
+ * every requested value is already stored (a replay), or nothing the edit
+ * was made from has changed since.
+ */
+function staleBaselineFields(
+  changes: Record<string, unknown>,
+  baseline: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): string[] {
+  const isReplay = Object.entries(changes).every(([field, value]) =>
+    sameTransferValue(field, value, stored[field]),
+  );
+  if (isReplay) return [];
+  return BASELINE_FIELDS.filter(
+    (field) =>
+      Object.hasOwn(baseline, field) &&
+      !sameTransferValue(field, baseline[field], stored[field]),
+  );
 }
 
 Deno.serve(withCors(async (req: Request) => {
@@ -248,18 +299,68 @@ Deno.serve(withCors(async (req: Request) => {
       }
     }
 
+    const changes = {
+      from_account_id: fromAccountId,
+      to_account_id: toAccountId,
+      amount_cents: amountCents,
+      currency,
+      date: normalizedDate,
+      // Older clients omit time; only an explicit value/null may replace it.
+      ...(body.time !== undefined ? { time } : {}),
+      note: body.note?.trim() || null,
+    };
+
+    // A late edit (a queued edit replayed after a lost reply, or an offline
+    // edit that arrives after another device's newer one) must not undo a
+    // newer confirmed change. Clients that queue edits send, as `baseline`,
+    // the stored values the edit was made from; requests without one write
+    // as before. Checked only after every authorization check above, so the
+    // stored transfer never reaches a caller those checks refuse.
+    const baseline =
+      typeof body.baseline === "object" &&
+      body.baseline !== null &&
+      !Array.isArray(body.baseline)
+        ? (body.baseline as Record<string, unknown>)
+        : null;
+    if (baseline) {
+      const { data: storedTransfer, error: storedError } = await supabase
+        .from("account_transfers")
+        .select()
+        .eq("id", transferId)
+        .maybeSingle();
+      if (storedError) {
+        console.error("[update-account-transfer] load transfer", storedError);
+        return jsonResponse(
+          {
+            success: false,
+            error: "Failed to load transfer",
+            code: "SERVER_ERROR",
+          },
+          500,
+        );
+      }
+      if (!storedTransfer) {
+        return jsonResponse(
+          { success: false, error: "Transfer not found", code: "NOT_FOUND" },
+          404,
+        );
+      }
+      const conflicts = staleBaselineFields(changes, baseline, storedTransfer);
+      if (conflicts.length > 0) {
+        // Nothing is written: the reply carries the transfer as stored, so
+        // the client shows the newer change instead of its late edit.
+        return jsonResponse({
+          success: true,
+          applied: false,
+          data: storedTransfer,
+          conflicts,
+        });
+      }
+    }
+
     const { data, error } = await supabase
       .from("account_transfers")
-      .update({
-        from_account_id: fromAccountId,
-        to_account_id: toAccountId,
-        amount_cents: amountCents,
-        currency,
-        date: normalizedDate,
-        // Older clients omit time; only an explicit value/null may replace it.
-        ...(body.time !== undefined ? { time } : {}),
-        note: body.note?.trim() || null,
-      })
+      .update(changes)
       .eq("id", transferId)
       .select()
       .single();

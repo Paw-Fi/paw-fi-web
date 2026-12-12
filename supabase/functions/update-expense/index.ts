@@ -12,6 +12,12 @@ import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-erro
 import { withRecurringLifecycleContext } from "../shared/recurring-lifecycle-context.ts";
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { isUnchangedReplay } from "./replay-detection.ts";
+import {
+  BASELINE_EXTRA_COLUMNS,
+  baselineNeedsExtraColumns,
+  canonicalEditField,
+  staleEditFields,
+} from "../shared/transaction-edit-baseline.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
@@ -1220,6 +1226,91 @@ Deno.serve(
           "UNAUTHORIZED",
           403,
         );
+      }
+
+      // A late edit (a queued edit replayed after a lost reply, or an offline
+      // edit that arrives after a newer one) never undoes a newer confirmed
+      // change: a group of fields someone changed after the client's baseline
+      // stays as stored. Requests without a baseline are unchanged. See
+      // shared/transaction-edit-baseline.ts.
+      const editBaseline = (body as any).baseline;
+      let staleFields: string[] = [];
+      if (editBaseline != null) {
+        let storedForBaseline = expense as Record<string, unknown>;
+        if (baselineNeedsExtraColumns(editBaseline)) {
+          const { data: extraColumns, error: extraColumnsError } =
+            await supabase
+              .from("expenses")
+              .select(BASELINE_EXTRA_COLUMNS.join(", "))
+              .eq("id", normalizedExpenseId)
+              .is("deleted_at", null)
+              .single();
+          if (extraColumnsError || !extraColumns) {
+            return errorResponse(
+              "Failed to load expense for update",
+              "SERVER_ERROR",
+              500,
+            );
+          }
+          storedForBaseline = {
+            ...storedForBaseline,
+            ...(extraColumns as unknown as Record<string, unknown>),
+          };
+        }
+        staleFields = staleEditFields({
+          updates: updates as Record<string, unknown>,
+          baseline: editBaseline,
+          stored: storedForBaseline,
+        }).map(canonicalEditField);
+        for (const key of Object.keys(updates)) {
+          if (staleFields.includes(canonicalEditField(key))) {
+            delete (updates as any)[key];
+          }
+        }
+      }
+      if (
+        staleFields.length > 0 &&
+        (Object.keys(updates).length === 0 ||
+          hasSplitPayload ||
+          rawSplitUpdate != null ||
+          parsedReSplitRequest.value === true ||
+          normalizedPayerUserId != null ||
+          hasCategoryRemap)
+      ) {
+        // Nothing of this edit can apply on its own (a split, payer or
+        // preference is tied to the values it was made from): answer with the
+        // row as stored so the client shows the newer change.
+        const { data: currentRow, error: currentRowError } = await supabase
+          .from("expenses")
+          .select()
+          .eq("id", normalizedExpenseId)
+          .is("deleted_at", null)
+          .single();
+        if (currentRowError || !currentRow) {
+          return errorResponse(
+            "Failed to load expense for update",
+            "SERVER_ERROR",
+            500,
+          );
+        }
+        let storedRow = currentRow as Record<string, unknown>;
+        if (storedRow.is_recurring === true) {
+          const [enriched] = (await withRecurringLifecycleContext(
+            supabase,
+            userId,
+            [storedRow],
+          )) ?? [];
+          if (enriched) storedRow = enriched;
+        }
+        const notAppliedReply: any = {
+          success: true,
+          applied: false,
+          data: storedRow,
+          conflicts: staleFields,
+          resolvedUserId: userId,
+          meta: { clientRecordId, clientMutationId },
+        };
+        return jsonResponse(notAppliedReply, 200);
       }
       if (isReminderTemplate && (hasSplitPayload || rawCustomSplits != null)) {
         return errorResponse(
@@ -2777,10 +2868,18 @@ Deno.serve(
         }
       }
 
+      // A merchant this edit did not apply (kept as stored because it had
+      // changed since) is not the user's choice: it teaches nothing.
+      const merchantKeptAsStored = staleFields.some((field) =>
+        field === "merchant" ||
+        field === "merchant_id" ||
+        field === "merchant_structured_name"
+      );
       if (
         typeof body.merchantEvidenceDescriptor === "string" &&
         body.merchantEvidenceDescriptor.trim().length > 0 &&
-        (updatedExpense as any)?.merchant_id
+        (updatedExpense as any)?.merchant_id &&
+        !merchantKeptAsStored
       ) {
         const { error } = await supabase.rpc(
           "record_confirmed_merchant_descriptor",
@@ -2826,6 +2925,7 @@ Deno.serve(
       const responseData: any = {
         success: true,
         data: updatedExpense,
+        ...(staleFields.length > 0 ? { conflicts: staleFields } : {}),
         resolvedUserId: userId,
         meta: {
           ...(resolvedIdentityMeta ?? {}),

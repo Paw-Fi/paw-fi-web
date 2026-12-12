@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
 
 serve(withCors(async (req) => {
   if (req.method === "OPTIONS") {
@@ -13,11 +14,37 @@ serve(withCors(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
-    const { sessionId, userId } = await req.json();
+    const { sessionId, userId: bodyUserId } = await req.json();
 
-    if (!sessionId || !userId) {
+    if (!sessionId) {
       return new Response(
-        JSON.stringify({ error: "Session ID and User ID are required" }),
+        JSON.stringify({ error: "Session ID is required" }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
+    }
+
+    // The guest session moves into the signed-in user's own account only; a
+    // userId in the body is a claim that must name that user.
+    const caller = await resolveBodyNamedCaller(req, supabase, {
+      isAssistantRequest: false,
+      bodyUserId: typeof bodyUserId === "string" ? bodyUserId : null,
+    });
+    if (!caller.ok) {
+      return new Response(
+        JSON.stringify({ error: caller.error }),
+        {
+          status: caller.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
+    }
+    const userId = caller.userId;
+    if (!userId) {
+      return new Response(
+        JSON.stringify({ error: "User ID is required" }),
         {
           status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
