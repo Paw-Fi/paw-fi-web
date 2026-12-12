@@ -17,7 +17,7 @@ select v.version,
   exists (select 1 from supabase_migrations.schema_migrations m where m.version = v.version) as applied
 from (values
   ('20261210120000'), ('20261210130000'),
-  ('20261211100000'), ('20261211101000'), ('20261211102000')
+  ('20261211100000'), ('20261211101000'), ('20261211102000'), ('20261212090000')
 ) as v(version)
 order by 1;
 

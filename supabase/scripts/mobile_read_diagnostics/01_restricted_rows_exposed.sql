@@ -1,7 +1,7 @@
 -- READ-ONLY. How many Shared-Space transactions were readable by other members
 -- despite being marked 'private' or 'balances_only'.
 --
--- Before migration 20261211120000_mobile_read_privacy_parity.sql the mobile
+-- Before migration 20261212120000_mobile_read_privacy_parity.sql the mobile
 -- delta returned such rows in full to every member of the Space, and the
 -- transaction page returned the 'private' ones. A row counts as exposed only
 -- if the Space has at least one other member.

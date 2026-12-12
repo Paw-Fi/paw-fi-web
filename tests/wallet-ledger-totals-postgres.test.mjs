@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migration = await readFile(
-  new URL("../supabase/migrations/20261211140000_wallet_ledger_totals.sql", import.meta.url),
+  new URL("../supabase/migrations/20261212140000_wallet_ledger_totals.sql", import.meta.url),
   "utf8",
 );
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

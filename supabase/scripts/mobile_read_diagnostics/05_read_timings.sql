@@ -28,22 +28,22 @@ select public.get_mobile_delta_v6(:'user_id'::uuid, null, null, 500);
 explain (analyze, buffers)
 select public.get_mobile_transfer_delta_v1(:'user_id'::uuid, now(), null, 500);
 
-\echo '--- AFTER 20261211130000: pull, nothing changed (cursor = the current horizon)'
+\echo '--- AFTER 20261212130000: pull, nothing changed (cursor = the current horizon)'
 explain (analyze, buffers)
 select public.mobile_sync_pull_v1(
   :'user_id'::uuid, pg_snapshot_xmin(pg_current_snapshot())::text::bigint);
 
-\echo '--- AFTER 20261211130000: pull, first page of an initial sync'
+\echo '--- AFTER 20261212130000: pull, first page of an initial sync'
 explain (analyze, buffers)
 select length(public.mobile_sync_pull_v1(:'user_id'::uuid, 0)::text) as reply_bytes;
 
-\echo '--- AFTER 20261211130000: pull with the digest of every Space (run every 12 hours per device)'
+\echo '--- AFTER 20261212130000: pull with the digest of every Space (run every 12 hours per device)'
 explain (analyze, buffers)
 select public.mobile_sync_pull_v1(
   :'user_id'::uuid, pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
   null, null, 500, true);
 
-\echo '--- AFTER 20261211130000: index of the Personal Space, first 5000 records'
+\echo '--- AFTER 20261212130000: index of the Personal Space, first 5000 records'
 explain (analyze, buffers)
 select length(public.mobile_sync_index_v1(:'user_id'::uuid)::text) as reply_bytes;
 

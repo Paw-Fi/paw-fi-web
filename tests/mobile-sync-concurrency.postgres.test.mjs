@@ -21,8 +21,8 @@ const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
 const pgModule = process.env.MONEKO_TEST_PG_MODULE;
 const skip = !binDir || !pgModule ? "set MONEKO_TEST_POSTGRES_BIN and MONEKO_TEST_PG_MODULE" : false;
 
-const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
-const sync = await migration("20261211130000_mobile_sync_revisions.sql");
+const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
+const sync = await migration("20261212130000_mobile_sync_revisions.sql");
 const prebuild = await (await import("node:fs/promises")).readFile(
   new URL("../supabase/scripts/mobile_sync_prebuild_indexes.sql", import.meta.url),
   "utf8",

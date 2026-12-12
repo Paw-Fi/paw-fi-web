@@ -22,11 +22,14 @@ const skip = !binDir || !pgModule ? "set MONEKO_TEST_POSTGRES_BIN and MONEKO_TES
 
 // The release, in deployment order. Files that do not exist yet are skipped.
 const release = [
-  "20261211120000_mobile_read_privacy_parity.sql",
-  "20261211121000_normalize_contact_owned_expenses.sql",
-  "20261211130000_mobile_sync_revisions.sql",
-  "20261211131000_transaction_read_contract.sql",
-  "20261211150000_drop_legacy_mobile_reads.sql",
+  "20261212120000_mobile_read_privacy_parity.sql",
+  "20261212121000_normalize_contact_owned_expenses.sql",
+  // 20261212122000_settlement_privacy.sql comes here; it needs the
+  // settlement schema, so tests/settlement-privacy-postgres.test.mjs applies
+  // it (twice) on the real settlement functions instead.
+  "20261212130000_mobile_sync_revisions.sql",
+  "20261212131000_transaction_read_contract.sql",
+  "20261212150000_drop_legacy_mobile_reads.sql",
 ];
 
 let pg;

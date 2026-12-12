@@ -22,9 +22,9 @@ if (!output) throw new Error("usage: write-mobile-feed-parity-fixture.mjs <outpu
 
 const db = await database();
 for (const name of [
-  "20261211120000_mobile_read_privacy_parity.sql",
-  "20261211130000_mobile_sync_revisions.sql",
-  "20261211131000_transaction_read_contract.sql",
+  "20261212120000_mobile_read_privacy_parity.sql",
+  "20261212130000_mobile_sync_revisions.sql",
+  "20261212131000_transaction_read_contract.sql",
 ]) {
   await db.exec(await migration(name));
 }

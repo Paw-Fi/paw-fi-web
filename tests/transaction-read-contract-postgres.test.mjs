@@ -12,10 +12,10 @@ import {
   seedHistory,
 } from "./support/transaction-read-cases.mjs";
 
-const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
-const sync = await migration("20261211130000_mobile_sync_revisions.sql");
-const contract = await migration("20261211131000_transaction_read_contract.sql");
-const dropLegacy = await migration("20261211150000_drop_legacy_mobile_reads.sql");
+const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
+const sync = await migration("20261212130000_mobile_sync_revisions.sql");
+const contract = await migration("20261212131000_transaction_read_contract.sql");
+const dropLegacy = await migration("20261212150000_drop_legacy_mobile_reads.sql");
 const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
 const summaryStart = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
 const oldSummary = summarySource.slice(summaryStart, summarySource.indexOf("\n$$;", summaryStart) + 4);

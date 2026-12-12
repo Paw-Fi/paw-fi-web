@@ -5,7 +5,7 @@
 // 20260716143000, the 20260417 allocation trigger, 20260717100500,
 // 20260724153000 and 20261012160000, the last three verbatim). It seeds one
 // Shared Space, records what every member can read with those definitions,
-// then applies 20261211122000_settlement_privacy.sql verbatim and reads again.
+// then applies 20261212122000_settlement_privacy.sql verbatim and reads again.
 //
 // Not loaded: the split write guards (households_guard_split_group_write_v3,
 // households_guard_expense_split_parent_v3 and the deleted-expense guards).
@@ -31,7 +31,7 @@ const src = {
     "20260724153000_exclude_recurring_split_templates_from_settlement_reads.sql",
   ),
   mobileReads: await migration("20261012160000_complete_mobile_settlement_reads.sql"),
-  privacy: await migration("20261211122000_settlement_privacy.sql"),
+  privacy: await migration("20261212122000_settlement_privacy.sql"),
 };
 
 function between(source, start, end) {
@@ -327,6 +327,13 @@ test("before the migration every disclosure is reproducible", async (t) => {
   // 3. C and D read the B->A settlement history.
   assert.deepEqual(before.history[C], { events: 1, allocations: 1, statuses: 1 });
   assert.deepEqual(before.history[D], { events: 1, allocations: 1, statuses: 1 });
+});
+
+test("the migration can be applied again without changing any answer", async (t) => {
+  const { db } = await preparedSpace(t);
+  const once = await readEverything(db);
+  await db.exec(src.privacy);
+  assert.deepEqual(await readEverything(db), once);
 });
 
 test("full transactions and the owner's view are unchanged for every member", async (t) => {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { database, ids, migration, row, uuid } from "./support/mobile-sync-postgres.mjs";
 
-const normalization = await migration("20261211121000_normalize_contact_owned_expenses.sql");
+const normalization = await migration("20261212121000_normalize_contact_owned_expenses.sql");
 const owner = async (db, id) =>
   (await db.query("select user_id from public.expenses where id = $1", [id])).rows[0].user_id;
 

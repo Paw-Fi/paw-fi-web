@@ -13,7 +13,7 @@ import {
   row,
 } from "./support/mobile-sync-postgres.mjs";
 
-const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
+const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
 
 const idsOf = (items) => items.map((item) => item.id).sort();
 

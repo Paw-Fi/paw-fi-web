@@ -1,4 +1,4 @@
--- Online prebuild for 20261211130000_mobile_sync_revisions.sql.
+-- Online prebuild for 20261212130000_mobile_sync_revisions.sql.
 --
 -- The indexes need the sync_revision columns, which the migration adds. For an
 -- online rollout run this file BEFORE the migration: it adds the columns the

@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { as, database, ids, migration, row, uuid } from "./support/mobile-sync-postgres.mjs";
 
-const privacy = await migration("20261211120000_mobile_read_privacy_parity.sql");
-const sync = await migration("20261211130000_mobile_sync_revisions.sql");
-const contract = await migration("20261211131000_transaction_read_contract.sql");
+const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
+const sync = await migration("20261212130000_mobile_sync_revisions.sql");
+const contract = await migration("20261212131000_transaction_read_contract.sql");
 const zero = "00000000-0000-0000-0000-000000000000";
 
 async function fixture(t) {

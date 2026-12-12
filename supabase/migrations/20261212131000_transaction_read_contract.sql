@@ -25,7 +25,7 @@
 --    income: the summary never counts them. Other callers keep the default.
 --
 -- Nothing here changes what a member may see of another member's restricted
--- rows; that is 20261211120000.
+-- rows; that is 20261212120000.
 begin;
 
 create or replace function public.transaction_matches_search(

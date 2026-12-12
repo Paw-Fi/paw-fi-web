@@ -10,7 +10,7 @@
 \echo 'mobile_sync_rollback.sql: nothing was executed. Run one block by hand.'
 \quit
 
--- 1. 20261211150000_drop_legacy_mobile_reads.sql
+-- 1. 20261212150000_drop_legacy_mobile_reads.sql
 --    The dropped functions and indexes are recreated by re-running, in this
 --    order, the function definitions in:
 --      20260507120000_mobile_delta_v1.sql
@@ -21,12 +21,12 @@
 --      20261001121000_account_transfer_time_read_sync.sql
 --      20260916130005_include_merchant_identity_in_user_analytics.sql
 --      20261210130000_transaction_save_key_read_payloads.sql
---    and then 20261211120000_mobile_read_privacy_parity.sql again, so the
+--    and then 20261212120000_mobile_read_privacy_parity.sql again, so the
 --    recreated delta and page functions keep the privacy rule.
 --    20261210130000 redefines get_user_transactions_page_v6 as the old
---    wrapper: re-run 20261211131000 afterwards unless block 2 is intended.
+--    wrapper: re-run 20261212131000 afterwards unless block 2 is intended.
 
--- 2. 20261211131000_transaction_read_contract.sql
+-- 2. 20261212131000_transaction_read_contract.sql
 --    Restores the previous page and summary: re-run the definitions of
 --    get_user_transactions_page_v6 from 20261210130000 and
 --    get_user_transactions_summary_v2 from 20260815120000 (the layers under
@@ -35,7 +35,7 @@
 -- drop function if exists public.get_user_profile_snapshot_v1(uuid);
 -- drop function if exists public.transaction_matches_search(text, text, text, text, bigint);
 
--- 3. 20261211130000_mobile_sync_revisions.sql
+-- 3. 20261212130000_mobile_sync_revisions.sql
 --    Only once no released build calls mobile_sync_pull_v1.
 begin;
 select cron.unschedule('prune-mobile-sync-tombstones');
@@ -63,7 +63,7 @@ alter table public.account_transfer_sync_tombstones drop column if exists sync_r
 notify pgrst, 'reload schema';
 commit;
 
--- 4. 20261211121000_normalize_contact_owned_expenses.sql
+-- 4. 20261212121000_normalize_contact_owned_expenses.sql
 --    Stops further normalization. Owners already set stay set: each was taken
 --    from the row's own contact link, and the mobile app that shipped before
 --    this release could not store a row without one.
@@ -75,6 +75,6 @@ commit;
 -- drop function if exists public.set_contact_owned_expense_owner();
 -- commit;
 
--- 5. 20261211120000_mobile_read_privacy_parity.sql
+-- 5. 20261212120000_mobile_read_privacy_parity.sql
 --    Do not roll back: it would let members read each other's restricted
 --    transactions again. If one of its functions misbehaves, fix forward.
