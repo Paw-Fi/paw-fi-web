@@ -9,7 +9,7 @@ const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 interface CheckFeatureRequest {
   feature_key: string;
-  user_id?: string;  // Optional: defaults to authenticated user
+  user_id?: string;  // Optional: must be the authenticated user
   environment?: 'development' | 'staging' | 'production';
 }
 
@@ -68,13 +68,23 @@ serve(async (req) => {
       );
     }
 
-    // Parse request body
+    // Parse request body. A flag is evaluated for the signed-in user only:
+    // a user_id in the body must be theirs.
     const body: CheckFeatureRequest = await req.json();
     const {
       feature_key,
-      user_id = user.id,
       environment = 'production'
     } = body;
+    if (body.user_id && body.user_id.toLowerCase() !== user.id.toLowerCase()) {
+      return new Response(
+        JSON.stringify({ error: 'user_id does not match the signed-in user' }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+    const user_id = user.id;
 
     if (!feature_key) {
       return new Response(

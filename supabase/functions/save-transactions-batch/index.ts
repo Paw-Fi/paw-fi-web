@@ -23,6 +23,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   ensureUserCategory,
   learnUserCategoryPreference,
@@ -1214,12 +1215,14 @@ export async function saveTransactionsBatchInternal(
 
   // Notifications are derived only from rows whose parent/split transaction
   // completed successfully. A rejected row never produces a user-visible
-  // "added" event.
+  // "added" event. A restricted transaction (privacy_scope not 'full') is its
+  // owner's alone: no member notification describes or counts it.
   if (resolvedHouseholdId && successfulHouseholdRows.length > 0) {
     for (const type of ["income", "expense"] as const) {
       const savedRows = successfulHouseholdRows
         .filter((saved) => saved.type === type)
-        .map((saved) => saved.row);
+        .map((saved) => saved.row)
+        .filter((row) => !isRestrictedTransaction(row.privacy_scope));
       if (savedRows.length === 1) {
         const row = savedRows[0];
         const { error: notifyError } = await notifyHouseholdTransactionMembers(

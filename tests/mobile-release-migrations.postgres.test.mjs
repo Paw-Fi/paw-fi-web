@@ -27,6 +27,12 @@ const release = [
   // 20261212122000_settlement_privacy.sql comes here; it needs the
   // settlement schema, so tests/settlement-privacy-postgres.test.mjs applies
   // it (twice) on the real settlement functions instead.
+  // 20261212123000_notification_privacy.sql and
+  // 20261212123500_authorization_hardening.sql come here; they need the
+  // notification, binding, category, chat and subscription objects this schema
+  // leaves out, so tests/notification-privacy-postgres.test.mjs and
+  // tests/authorization-hardening-postgres.test.mjs apply them (twice) on the
+  // real definitions instead.
   "20261212124000_transaction_edit_baselines.sql",
   "20261212130000_mobile_sync_revisions.sql",
   "20261212131000_transaction_read_contract.sql",
