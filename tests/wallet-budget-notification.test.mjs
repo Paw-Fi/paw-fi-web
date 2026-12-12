@@ -209,6 +209,10 @@ function fixture(options = {}) {
     },
     rpc(name, args) {
       calls.push({ table: name, args });
+      if (name === "pocket_scope_has_explicit_policies_v1") {
+        // No expense in these fixtures was saved with an explicit Pocket.
+        return Promise.resolve({ data: false, error: null });
+      }
       assert.equal(name, "calculate_pocket_rollover_carry_v2");
       return Promise.resolve({
         data: options.rollover ?? 0,
