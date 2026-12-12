@@ -10,7 +10,8 @@
 \echo 'mobile_sync_rollback.sql: nothing was executed. Run one block by hand.'
 \quit
 
--- 1. 20261212150000_drop_legacy_mobile_reads.sql
+-- 1. after_forced_update/drop_legacy_mobile_reads.sql, once pushed as a
+--    migration after the forced update.
 --    The dropped functions and indexes are recreated by re-running, in this
 --    order, the function definitions in:
 --      20260507120000_mobile_delta_v1.sql

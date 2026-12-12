@@ -7,6 +7,9 @@ import { PGlite } from "@electric-sql/pglite";
 
 export const migration = (name) =>
   readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8");
+// The cleanup that becomes a migration only after the forced update.
+export const dropLegacyMobileReads = () =>
+  readFile(new URL("../../supabase/scripts/after_forced_update/drop_legacy_mobile_reads.sql", import.meta.url), "utf8");
 
 export const sources = {
   deltaV2: await migration("20260719104623_mobile_delta_v2_classification_fields.sql"),

@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { ids, migration, prepare } from "./support/mobile-sync-postgres.mjs";
+import { dropLegacyMobileReads, ids, migration, prepare } from "./support/mobile-sync-postgres.mjs";
 import { filterCases, readSummary, seedHistory } from "./support/transaction-read-cases.mjs";
 
 const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
@@ -29,7 +29,6 @@ const release = [
   // it (twice) on the real settlement functions instead.
   "20261212130000_mobile_sync_revisions.sql",
   "20261212131000_transaction_read_contract.sql",
-  "20261212150000_drop_legacy_mobile_reads.sql",
 ];
 
 let pg;
@@ -126,11 +125,16 @@ test("the release applies in order, applies again, and keeps every total", { ski
     const summariesBefore = await summaries(client);
 
     const files = release.filter((name) => existsSync(new URL(`../supabase/migrations/${name}`, import.meta.url)));
-    for (const name of files) await client.query(await migration(name));
+    // The release, then (after the forced update) the cleanup.
+    const deploy = async () => {
+      for (const name of files) await client.query(await migration(name));
+      await client.query(await dropLegacyMobileReads());
+    };
+    await deploy();
     // A retry of the whole deployment (as after an interruption) succeeds and
     // changes nothing further.
     const afterFirst = await totals(client);
-    for (const name of files) await client.query(await migration(name));
+    await deploy();
     const afterRetry = await totals(client);
     assert.deepEqual(afterRetry, afterFirst);
 

@@ -1,3 +1,9 @@
+-- NOT A MIGRATION YET. Kept out of supabase/migrations so that the release's
+-- migration push cannot apply it together with the rest. Once the forced
+-- update has been adopted (see 07_release_preflight.sql, check 7), copy it
+-- into supabase/migrations with a timestamp later than every migration
+-- applied by then, and push it on its own.
+--
 -- Remove the transaction reads that only superseded mobile versions called.
 --
 -- Run this LAST, after the minimum app version has been raised and old
