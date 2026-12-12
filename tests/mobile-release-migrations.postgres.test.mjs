@@ -8,12 +8,12 @@
 //   node --test tests/mobile-release-migrations.postgres.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { dropLegacyMobileReads, ids, migration, prepare } from "./support/mobile-sync-postgres.mjs";
+import { as, delta, dropLegacyMobileReads, ids, migration, page, prepare } from "./support/mobile-sync-postgres.mjs";
 import { filterCases, readSummary, seedHistory } from "./support/transaction-read-cases.mjs";
 
 const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
@@ -57,8 +57,8 @@ after(() => {
   }
 });
 
-async function connect() {
-  const client = new pg.Client({ host: server.root, port: server.port, user: "postgres", database: "postgres" });
+async function connect(database = "postgres") {
+  const client = new pg.Client({ host: server.root, port: server.port, user: "postgres", database });
   await client.connect();
   return client;
 }
@@ -92,34 +92,41 @@ async function summaries(client) {
   return result;
 }
 
+/// What production has before the release: the schema, a seeded history, the
+/// summary read and the transfer removal notes as they were.
+async function productionBaseline(client) {
+  const db = { exec: (sql) => client.query(sql), query: (sql, params) => client.query(sql, params) };
+  await prepare(db);
+  await seedHistory(db);
+  // Production has these before the release.
+  const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
+  const start = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
+  await client.query(summarySource.slice(start, summarySource.indexOf("\n$$;", start) + 4));
+  await client.query(`
+    alter table public.account_transfer_sync_tombstones
+      alter column created_by_user_id set not null,
+      add constraint account_transfer_sync_tombstones_created_by_user_id_fkey
+      foreign key (created_by_user_id) references auth.users(id) on delete cascade;
+    create function public.record_account_transfer_sync_delete() returns trigger
+    language plpgsql as $$ begin
+      insert into public.account_transfer_sync_tombstones(id, created_by_user_id, household_id)
+      values (old.id, old.created_by_user_id, old.household_id)
+      on conflict (id) do update set deleted_at = now();
+      return old;
+    end $$;
+    create trigger account_transfer_sync_delete after delete on public.account_transfers
+    for each row execute function public.record_account_transfer_sync_delete();
+    grant execute on all functions in schema public to authenticated;
+  `);
+  // A removal note from before the release, under the old one-per-id key.
+  await client.query(`delete from public.account_transfers where id = '${ids.transferPersonal}'`);
+  return db;
+}
+
 test("the release applies in order, applies again, and keeps every total", { skip }, async () => {
   const client = await connect();
   try {
-    const db = { exec: (sql) => client.query(sql), query: (sql, params) => client.query(sql, params) };
-    await prepare(db);
-    await seedHistory(db);
-    // Production has these before the release.
-    const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
-    const start = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
-    await client.query(summarySource.slice(start, summarySource.indexOf("\n$$;", start) + 4));
-    await client.query(`
-      alter table public.account_transfer_sync_tombstones
-        alter column created_by_user_id set not null,
-        add constraint account_transfer_sync_tombstones_created_by_user_id_fkey
-        foreign key (created_by_user_id) references auth.users(id) on delete cascade;
-      create function public.record_account_transfer_sync_delete() returns trigger
-      language plpgsql as $$ begin
-        insert into public.account_transfer_sync_tombstones(id, created_by_user_id, household_id)
-        values (old.id, old.created_by_user_id, old.household_id)
-        on conflict (id) do update set deleted_at = now();
-        return old;
-      end $$;
-      create trigger account_transfer_sync_delete after delete on public.account_transfers
-      for each row execute function public.record_account_transfer_sync_delete();
-      grant execute on all functions in schema public to authenticated;
-    `);
-    // A removal note from before the release, under the old one-per-id key.
-    await client.query(`delete from public.account_transfers where id = '${ids.transferPersonal}'`);
+    await productionBaseline(client);
 
     const before = await totals(client);
     const summariesBefore = await summaries(client);
@@ -205,6 +212,88 @@ test("the release applies in order, applies again, and keeps every total", { ski
       assert.equal(table.rls, true, table.relname);
       assert.equal(table.readable, false, table.relname);
     }
+  } finally {
+    await client.end();
+  }
+});
+
+/// The SQL statements a rollback block gives as comments ("-- drop ...;").
+function commentedStatements(block) {
+  const statements = [];
+  let current = null;
+  for (const line of block.split("\n")) {
+    if (current === null && line.startsWith("-- drop ")) current = [];
+    if (current === null) continue;
+    current.push(line.slice(3));
+    if (line.trimEnd().endsWith(";")) {
+      statements.push(current.join("\n"));
+      current = null;
+    }
+  }
+  return statements;
+}
+
+test("rolling back the read contract and the sync revisions keeps older apps' reads", { skip }, async () => {
+  const admin = await connect();
+  await admin.query("create database rollback_check");
+  await admin.end();
+  const client = await connect("rollback_check");
+  try {
+    const db = await productionBaseline(client);
+    // Rollback happens before the final drop migration, which runs only
+    // after the forced update.
+    const applied = release.filter((name) => existsSync(new URL(`../supabase/migrations/${name}`, import.meta.url)));
+    for (const name of applied) await client.query(await migration(name));
+
+    // What an app from before the release reads, with its own calls.
+    const oldReads = async () => {
+      const result = {};
+      for (const userId of [ids.alice, ids.bob]) {
+        result[`${userId} page personal`] = (await page(db, userId, null)).map((item) => item.id).sort();
+        result[`${userId} page shared`] = (await page(db, userId, ids.shared)).map((item) => item.id).sort();
+        result[`${userId} delta`] = (await delta(db, "v6", userId)).transactions.map((item) => item.id).sort();
+        const [{ payload }] = await as(db, userId,
+          "select public.get_mobile_transfer_delta_v1($1) as payload", [userId]);
+        result[`${userId} transfers`] = JSON.stringify(payload.items ?? payload);
+      }
+      return result;
+    };
+    const readsBefore = await oldReads();
+    const summariesBefore = await summaries(client);
+
+    const script = readFileSync(new URL("../supabase/scripts/mobile_sync_rollback.sql", import.meta.url), "utf8");
+    const block = (n) => script.slice(script.indexOf(`\n-- ${n}. `), script.indexOf(`\n-- ${n + 1}. `));
+
+    // Block 3, steps a, b and c as written.
+    const [dropPage, ...dropHelpers] = commentedStatements(block(3));
+    assert.match(dropPage, /get_user_transactions_page_v6\([^)]*text, boolean\)/);
+    await client.query(dropPage);
+    const saveKey = (await migration("20261210130000_transaction_save_key_read_payloads.sql")).split("\n");
+    assert.match(saveKey[57], /^create or replace function public\.get_user_transactions_page_v6\(/);
+    assert.match(saveKey[92], /to authenticated;$/);
+    await client.query(saveKey.slice(57, 93).join("\n"));
+    const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
+    const start = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
+    await client.query(summarySource.slice(start, summarySource.indexOf("\n$$;", start) + 4));
+    assert.equal(dropHelpers.length, 2);
+    for (const statement of dropHelpers) await client.query(statement);
+
+    // Block 4 as written, with pg_cron's unschedule.
+    await client.query("create function cron.unschedule(text) returns boolean language sql as 'select true'");
+    const four = block(4);
+    await client.query(four.slice(four.indexOf("\nbegin;"), four.indexOf("\ncommit;") + "\ncommit;".length));
+
+    assert.deepEqual(await oldReads(), readsBefore);
+    assert.deepEqual(await summaries(client), summariesBefore);
+    const { rows: leftovers } = await client.query(`
+      select table_name, column_name from information_schema.columns
+      where table_schema = 'public' and column_name = 'sync_revision'`);
+    assert.deepEqual(leftovers, []);
+
+    // Writes keep working, transfer removal notes included.
+    await client.query(`update public.expenses set amount_cents = amount_cents + 1 where user_id = '${ids.alice}'`);
+    await client.query("delete from public.expenses where id = (select id from public.expenses limit 1)");
+    await client.query("delete from public.account_transfers where id = (select id from public.account_transfers limit 1)");
   } finally {
     await client.end();
   }

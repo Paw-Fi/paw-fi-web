@@ -80,7 +80,18 @@ export async function database(t) {
 /// connection to a real PostgreSQL server.
 export async function prepare(db) {
   await db.exec(`
-    create role anon; create role authenticated; create role service_role;
+    -- Roles belong to the whole server: a second database on the same
+    -- server finds them already there.
+    do $roles$
+    declare v_role text;
+    begin
+      foreach v_role in array array['anon', 'authenticated', 'service_role'] loop
+        if not exists (select 1 from pg_roles where rolname = v_role) then
+          execute format('create role %I', v_role);
+        end if;
+      end loop;
+    end
+    $roles$;
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('test.uid', true), '')::uuid $$;

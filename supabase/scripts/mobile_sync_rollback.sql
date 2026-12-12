@@ -2,7 +2,7 @@
 -- hand, one numbered block at a time, only for the step being rolled back.
 -- Blocks are ordered newest step first. None of them deletes a transaction.
 --
--- Before block 2 or 3, make sure no released app build depends on what the
+-- Before block 3 or 4, make sure no released app build depends on what the
 -- block removes: lower app_version_config.latest_version (or clear
 -- force_update) first if the new build must be withdrawn.
 
@@ -25,19 +25,39 @@
 --    and then 20261212120000_mobile_read_privacy_parity.sql again, so the
 --    recreated delta and page functions keep the privacy rule.
 --    20261210130000 redefines get_user_transactions_page_v6 as the old
---    wrapper: re-run 20261212131000 afterwards unless block 2 is intended.
+--    wrapper: re-run 20261212131000 afterwards unless block 3 is intended.
 
--- 2. 20261212131000_transaction_read_contract.sql
---    Restores the previous page and summary: re-run the definitions of
---    get_user_transactions_page_v6 from 20261210130000 and
---    get_user_transactions_summary_v2 from 20260815120000 (the layers under
---    v6 must exist: do this before block 1's drop, or after restoring them).
---    Then:
+-- 2. 20261212140000_wallet_ledger_totals.sql
+--    The list-wallets of this release calls the function and has no
+--    fallback: first redeploy the list-wallets from before commit e4daa608,
+--    which reads the ledger in pages when the function is missing. Then:
+-- drop function if exists public.get_wallet_ledger_totals_v1(uuid, uuid, uuid[], text, date);
+
+-- 3. 20261212131000_transaction_read_contract.sql
+--    Restores the previous page and summary, in this order. The layers under
+--    v6 must exist: do this before block 1's drop, or after restoring them.
+--    a. Drop the release's page first: its 17th argument has a default, so
+--       next to the old 16-argument page every call would be ambiguous.
+-- drop function if exists public.get_user_transactions_page_v6(
+--   uuid, uuid, text, text[], text, uuid, boolean, text[], text, text,
+--   date, date, integer, date, timestamptz, text, boolean);
+--    b. Re-run from 20261210130000_transaction_save_key_read_payloads.sql
+--       the get_user_transactions_page_v6 definition with its revoke and
+--       grant (lines 58-93), and from 20260815120000 the
+--       get_user_transactions_summary_v2 definition (same signature: it
+--       replaces in place and keeps its grants).
+--    c. Then:
 -- drop function if exists public.get_user_profile_snapshot_v1(uuid);
 -- drop function if exists public.transaction_matches_search(text, text, text, text, bigint);
 
--- 3. 20261212130000_mobile_sync_revisions.sql
+-- 4. 20261212130000_mobile_sync_revisions.sql
 --    Only once no released build calls mobile_sync_pull_v1.
+--    The transfer removal notes keep their new shape (no account foreign
+--    key, nullable creator, appended rows, the scope-change trigger and the
+--    rewritten record_account_transfer_sync_delete): the old function
+--    upserted on an id key that appended notes no longer satisfy. The old
+--    reader, get_mobile_transfer_delta_v1, reads them unchanged; a repeated
+--    id is a repeated removal.
 begin;
 select cron.unschedule('prune-mobile-sync-tombstones');
 drop trigger if exists mobile_sync_stamp_revision on public.expenses;
@@ -57,6 +77,7 @@ drop function if exists public.prune_mobile_sync_tombstones(interval);
 drop function if exists public.record_expense_sync_scope_exit();
 drop function if exists public.mobile_sync_stamp_revision();
 drop table if exists public.expense_sync_tombstones;
+drop table if exists public.mobile_sync_retention;
 -- Dropping a column drops the indexes built on it.
 alter table public.expenses drop column if exists sync_revision;
 alter table public.account_transfers drop column if exists sync_revision;
@@ -64,7 +85,16 @@ alter table public.account_transfer_sync_tombstones drop column if exists sync_r
 notify pgrst, 'reload schema';
 commit;
 
--- 4. 20261212121000_normalize_contact_owned_expenses.sql
+-- 5. 20261212122000_settlement_privacy.sql and the Edge Function guards
+--    (update-expense, delete-expense, households-compute-splits, save-income)
+--    Do not roll back: it would show members other members' private
+--    transactions through splits, settlements and notifications again, and
+--    let them edit or delete them. If a function misbehaves, fix forward.
+--    If a client turns out to insert split groups directly, recreate only
+--    the "Members can create split groups" policy from
+--    20251021_households_joint_accounts.sql.
+
+-- 6. 20261212121000_normalize_contact_owned_expenses.sql
 --    Stops further normalization. Owners already set stay set: each was taken
 --    from the row's own contact link, and the mobile app that shipped before
 --    this release could not store a row without one.
@@ -76,6 +106,6 @@ commit;
 -- drop function if exists public.set_contact_owned_expense_owner();
 -- commit;
 
--- 5. 20261212120000_mobile_read_privacy_parity.sql
+-- 7. 20261212120000_mobile_read_privacy_parity.sql
 --    Do not roll back: it would let members read each other's restricted
 --    transactions again. If one of its functions misbehaves, fix forward.
