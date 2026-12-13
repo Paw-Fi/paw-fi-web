@@ -10,6 +10,11 @@ import { after, before, beforeEach, describe, test } from "node:test";
 const { PGlite } = await import(process.env.PGLITE_MODULE || "@electric-sql/pglite");
 const migrationsDir = new URL("../../migrations/", import.meta.url);
 const LIFECYCLE_MIGRATION = "20261210120000_recurring_lifecycle.sql";
+// Later fixes to functions the lifecycle migration defines, applied after it.
+const FOLLOW_UP_MIGRATIONS = [
+  "20261212160000_recurring_confirmation_drops_series_import_key.sql",
+  "20261212161000_recurring_occurrence_edit_can_unassign_wallet.sql",
+];
 const BASE_CUTOFF = "20261204000000";
 
 const owner = "11111111-1111-4111-8111-111111111111";
@@ -127,6 +132,9 @@ before(async () => {
       raw_provider_payload jsonb, user_overrides jsonb not null default '{}'::jsonb,
       analytics_class text, analytics_is_final boolean, analytics_spending_multiplier integer,
       analytics_counts_toward_income boolean, breakdown jsonb, receipt_image_url text);
+    -- Production (20260411_import_dedupe_keys.sql).
+    create unique index idx_expenses_import_request_key on public.expenses (import_request_key)
+      where import_request_key is not null;
 
     create table public.recurring_occurrences (
       id uuid primary key default gen_random_uuid(),
@@ -192,6 +200,9 @@ before(async () => {
   ]);
   for (const definition of replaced) await db.exec(definition);
   await db.exec(await readFile(new URL(LIFECYCLE_MIGRATION, migrationsDir), "utf8"));
+  for (const file of FOLLOW_UP_MIGRATIONS) {
+    await db.exec(await readFile(new URL(file, migrationsDir), "utf8"));
+  }
   await db.exec(`
     create trigger suppress_resolved_recurring_reminder_event before insert on public.notification_events
       for each row execute function public.suppress_resolved_recurring_reminder_event_v1();
@@ -752,5 +763,77 @@ describe("notifications", () => {
     await db.query("select public.stop_recurring_series_v1($1, $2)", [owner, stopped]);
     await insertEvent(stopped, "2026-03-15");
     assert.equal((await rows("select 1 from public.notification_events")).length, 1);
+  });
+});
+
+describe("a series saved by a statement import or a batch save", () => {
+  // save-transactions-batch stores the request key of the save on the series.
+  async function importedSeries() {
+    const id = await createSeries();
+    await db.query("update public.expenses set import_request_key = 'trace-1:0' where id = $1", [id]);
+    return id;
+  }
+
+  test("confirming its payments leaves the series' import request key on the series", async () => {
+    const id = await importedSeries();
+    for (const date of ["2026-01-15", "2026-02-15"]) {
+      const result = await confirm(id, date);
+      assert.equal(result.duplicate, false);
+      const actual = await one("select import_request_key from public.expenses where id = $1",
+        [result.transaction.id]);
+      assert.equal(actual.import_request_key, null);
+    }
+    assert.equal((await one("select import_request_key from public.expenses where id = $1", [id]))
+      .import_request_key, "trace-1:0");
+  });
+
+  test("an occurrence override records its payment", async () => {
+    const id = await importedSeries();
+    const result = (await one(
+      `select public.save_recurring_occurrence_override_v1($1, $2, '2026-01-15', '2026-01-15', 10000, $3,
+         null, 'paid', null, null, false, null, 'utilities', 'EUR', null) as result`,
+      [owner, id, walletEur],
+    )).result;
+    assert.equal(result.duplicate, false);
+    assert.equal(result.transaction.category, "utilities");
+    assert.equal(result.transaction.import_request_key, null);
+  });
+});
+
+describe("editing the wallet of a recorded payment", () => {
+  async function edit(id, date, args) {
+    const names = Object.keys(args);
+    return (await one(
+      `select public.update_recurring_occurrence_v1(p_actor_user_id => $1, p_recurring_id => $2,
+         p_scheduled_occurrence_date => $3::date${names.map((name, i) => `, ${name} => $${i + 4}`).join("")})
+         as result`,
+      [owner, id, date, ...Object.values(args)],
+    )).result;
+  }
+  const walletOf = async (transactionId) =>
+    (await one("select account_id from public.expenses where id = $1", [transactionId])).account_id;
+
+  test("p_clear_account takes the payment out of its wallet", async () => {
+    const id = await createSeries();
+    const confirmed = await confirm(id, "2026-01-15");
+    assert.equal(await walletOf(confirmed.transaction.id), walletEur);
+    const result = await edit(id, "2026-01-15", { p_clear_account: true });
+    assert.equal(result.transaction.account_id, null);
+    assert.equal(await walletOf(confirmed.transaction.id), null);
+  });
+
+  test("a call that leaves the wallet out keeps it, as before", async () => {
+    const id = await createSeries();
+    const confirmed = await confirm(id, "2026-01-15");
+    await edit(id, "2026-01-15", { p_description: "January rent" });
+    await edit(id, "2026-01-15", { p_account_id: null, p_amount_cents: 12000 });
+    assert.equal(await walletOf(confirmed.transaction.id), walletEur);
+  });
+
+  test("clearing the wallet while naming one is refused", async () => {
+    const id = await createSeries();
+    await confirm(id, "2026-01-15");
+    await rejects(edit(id, "2026-01-15", { p_clear_account: true, p_account_id: walletEur }),
+      "OCCURRENCE_INVALID_INPUT");
   });
 });

@@ -26,6 +26,28 @@ export function recurringOccurrenceDatabaseFailure(
   };
 }
 
+// Recording a payment inserts its transaction. A unique violation there (a
+// client record id or key that a stored row already holds) repeats on every
+// retry of the same request, so it is a terminal rejection, not the retryable
+// 503 that kept clients retrying it forever. It is answered like the RPC's own
+// domain rejections, 400 with an OCCURRENCE_ code: released mobile builds
+// treat only 400/403 with such a code as final, and desktop retries every 409.
+export function recurringOccurrenceRecordFailure(
+  error: OccurrenceDatabaseError,
+) {
+  if (error.code === "23505") {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        code: "OCCURRENCE_DUPLICATE_RECORD",
+        error: "This payment conflicts with a transaction that is already recorded.",
+      },
+    };
+  }
+  return recurringOccurrenceDatabaseFailure(error);
+}
+
 export function isRecurringOccurrenceRequestBody(
   value: unknown,
 ): value is Record<string, unknown> & {

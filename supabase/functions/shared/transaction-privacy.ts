@@ -25,3 +25,13 @@ export function isPrivateToAnotherMember(
     transaction.user_id !== callerUserId
   );
 }
+
+/**
+ * The same rule for a service-role read of a Space's transactions, as a
+ * PostgREST `or` filter: the caller's own rows plus other members' rows whose
+ * privacy_scope is 'full'. Filtering in the query keeps counts and paging
+ * right. `callerUserId` must be the authenticated caller's id.
+ */
+export function visibleToCallerFilter(callerUserId: string): string {
+  return `user_id.eq.${callerUserId},privacy_scope.eq.full`;
+}

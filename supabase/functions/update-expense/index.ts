@@ -128,10 +128,9 @@ interface UpdateExpenseRequest {
   reSplitRequested?: boolean;
   resplitRequested?: boolean;
   resplit_requested?: boolean;
-  // Optional client timezone context for date validation (preferred over server UTC).
-  // Offset uses the Dart/JS convention: minutes east of UTC (e.g., UTC+08:00 => 480).
+  // Sent by mobile; ignored. Edits, like saves, accept any calendar date
+  // (the future-date check was removed in 39b66e2b).
   clientTimezoneOffsetMinutes?: number;
-  // Optional IANA timezone (e.g., "Asia/Singapore"). Used if offset is not provided.
   clientTimezone?: string;
   clientRecordId?: string;
   clientMutationId?: string;
@@ -197,73 +196,6 @@ function sanitizeUuid(value?: string | null): string | null {
   if (!value) return null;
   const trimmed = value.trim();
   return UUID_REGEX.test(trimmed) ? trimmed : null;
-}
-
-const MAX_UTC_OFFSET_MINUTES = 14 * 60;
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function parseUtcOffsetMinutes(timezone: string): number | null {
-  const trimmed = timezone.trim();
-  const match = /^UTC([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(trimmed);
-  if (!match) return null;
-
-  const sign = match[1] === "-" ? -1 : 1;
-  const hours = Number(match[2]);
-  const minutes = match[3] != null ? Number(match[3]) : 0;
-
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
-  if (hours < 0 || hours > 14) return null;
-  if (minutes < 0 || minutes > 59) return null;
-
-  const offset = sign * (hours * 60 + minutes);
-  if (Math.abs(offset) > MAX_UTC_OFFSET_MINUTES) return null;
-  return offset;
-}
-
-function getTodayYyyyMmDdInOffset(
-  offsetMinutes: number,
-  now: Date = new Date(),
-): string {
-  const safeOffset = Math.max(
-    -MAX_UTC_OFFSET_MINUTES,
-    Math.min(MAX_UTC_OFFSET_MINUTES, Math.trunc(offsetMinutes)),
-  );
-  const shifted = new Date(now.getTime() + safeOffset * 60_000);
-  const year = shifted.getUTCFullYear();
-  const month = pad2(shifted.getUTCMonth() + 1);
-  const day = pad2(shifted.getUTCDate());
-  return `${year}-${month}-${day}`;
-}
-
-function getTodayYyyyMmDdInIanaTimezone(
-  timeZone: string,
-  now: Date = new Date(),
-): string | null {
-  try {
-    const parts = new Intl.DateTimeFormat("en", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(now);
-
-    const year = parts.find((p) => p.type === "year")?.value;
-    const month = parts.find((p) => p.type === "month")?.value;
-    const day = parts.find((p) => p.type === "day")?.value;
-
-    if (!year || !month || !day) return null;
-    return `${year}-${month}-${day}`;
-  } catch (error) {
-    console.warn(
-      "[update-expense] Failed to resolve today for timeZone:",
-      timeZone,
-      error,
-    );
-    return null;
-  }
 }
 
 function allocateCentsByWeights(
@@ -949,84 +881,6 @@ Deno.serve(
         },
         global: { headers: { "X-Client-Info": "moneko-update-expense" } },
       });
-
-      // Prevent future dates (timezone-aware).
-      // IMPORTANT: The mobile client validates against the device's local calendar day.
-      // The edge runtime runs in UTC, so we must validate against the caller's timezone
-      // (client offset preferred; otherwise fall back to stored preferred_timezone).
-      if (updates.date !== undefined) {
-        let offsetMinutes: number | null = null;
-        let ianaTimezone: string | null = null;
-
-        const clientOffsetRaw = (body as any).clientTimezoneOffsetMinutes;
-        if (
-          typeof clientOffsetRaw === "number" &&
-          Number.isFinite(clientOffsetRaw)
-        ) {
-          const candidate = Math.trunc(clientOffsetRaw);
-          if (Math.abs(candidate) <= MAX_UTC_OFFSET_MINUTES) {
-            offsetMinutes = candidate;
-          }
-        }
-
-        const clientTimezoneRaw = (body as any).clientTimezone;
-        if (offsetMinutes == null && typeof clientTimezoneRaw === "string") {
-          const candidate = clientTimezoneRaw.trim();
-          if (candidate) {
-            ianaTimezone = candidate;
-          }
-        }
-
-        if (offsetMinutes == null && ianaTimezone == null) {
-          try {
-            const { data: contact, error: contactError } = await supabase
-              .from("user_contacts")
-              .select("preferred_timezone")
-              .eq("user_id", userId)
-              .order("id", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-
-            if (contactError) {
-              console.warn(
-                "[update-expense] Failed to load preferred_timezone; falling back to UTC",
-                contactError,
-              );
-            } else {
-              const preferredTimezone = (contact as any)?.preferred_timezone as
-                | string
-                | null
-                | undefined;
-              if (preferredTimezone) {
-                const offset = parseUtcOffsetMinutes(preferredTimezone);
-                if (offset != null) {
-                  offsetMinutes = offset;
-                } else {
-                  ianaTimezone = preferredTimezone;
-                }
-              }
-            }
-          } catch (error) {
-            console.warn(
-              "[update-expense] Failed to resolve contact timezone; falling back to UTC",
-              error,
-            );
-          }
-        }
-
-        const todayStr = (() => {
-          if (offsetMinutes != null) {
-            return getTodayYyyyMmDdInOffset(offsetMinutes);
-          }
-          if (ianaTimezone != null) {
-            return (
-              getTodayYyyyMmDdInIanaTimezone(ianaTimezone) ??
-              getTodayYyyyMmDdInOffset(0)
-            );
-          }
-          return getTodayYyyyMmDdInOffset(0);
-        })();
-      }
 
       // Fetch expense to verify ownership and obtain household info
       const { data: expense, error: fetchError } = await supabase

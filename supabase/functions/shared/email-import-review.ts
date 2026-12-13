@@ -378,3 +378,21 @@ function bytesToBase64Url(bytes: Uint8Array): string {
     .replaceAll("/", "_")
     .replaceAll("=", "");
 }
+
+/**
+ * The review item status for one save-transactions-batch result. A replay of
+ * the item's own save key (duplicateKind "request", for example a retried
+ * submission after a save whose status was never recorded) found the
+ * transaction an earlier attempt saved: the item is saved, not a duplicate of
+ * another transaction ("semantic").
+ */
+export function reviewItemSaveStatus(result: {
+  success?: boolean;
+  duplicate?: boolean;
+  duplicateKind?: string;
+}): "saved" | "duplicate" | "failed" {
+  if (result.duplicate) {
+    return result.duplicateKind === "request" ? "saved" : "duplicate";
+  }
+  return result.success ? "saved" : "failed";
+}

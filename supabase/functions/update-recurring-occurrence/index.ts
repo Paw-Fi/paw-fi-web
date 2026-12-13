@@ -79,6 +79,13 @@ Deno.serve(withCors(async (req) => {
       body.scheduledOccurrenceDate ?? "",
     );
     const accountId = body.accountId == null ? null : validUuid(body.accountId);
+    // An explicit `"accountId": null` takes the payment out of its wallet.
+    // An omitted accountId keeps the current wallet: released mobile builds
+    // leave it out whenever they have no wallet id to send.
+    const clearAccount = Object.prototype.hasOwnProperty.call(
+      parsed,
+      "accountId",
+    ) && body.accountId === null;
     const paidDate = body.paidDate === undefined
       ? null
       : normalizeCalendarDateString(body.paidDate);
@@ -131,6 +138,7 @@ Deno.serve(withCors(async (req) => {
         p_merchant: body.merchant,
         p_description: body.description,
         p_update_future_amount: body.updateFutureAmount === true,
+        ...(clearAccount ? { p_clear_account: true } : {}),
       },
     );
     if (error) {

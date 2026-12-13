@@ -1,6 +1,6 @@
 // Supabase Edge Function: update-preferred-timezone
 // Update user's preferred timezone in user_contacts (or create contact if missing).
-// Accepts IANA timezones (e.g., "Asia/Singapore") or UTC offsets (e.g., "UTC+08:00").
+// Accepts IANA timezones (e.g., "Asia/Singapore", "UTC") or UTC offsets (e.g., "UTC+08:00").
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
@@ -43,9 +43,23 @@ function normalizeTimezone(input?: string | null): string | null {
       (_m, h, m) => `${h}:${m}`,
     );
   }
-  // Permit common IANA-like strings (basic guard)
-  if (/^[A-Za-z_]+(?:\/[A-Za-z0-9_\-+]+)+$/.test(tz)) return tz;
-  return null;
+  return timeZoneName(tz);
+}
+
+// Any zone name the runtime's IANA database knows, with or without a slash
+// ("Asia/Singapore", "Japan", "UTC"). Names of UTC itself ("GMT", "Etc/UTC")
+// are stored as "UTC", the value both apps send for a zero offset.
+function timeZoneName(tz: string): string | null {
+  // A bare offset ("+08:00") is not a zone name, and PostgreSQL would read it
+  // with the POSIX sign convention (east as west).
+  if (tz.startsWith("+") || tz.startsWith("-")) return null;
+  try {
+    const resolved = new Intl.DateTimeFormat("en-US", { timeZone: tz })
+      .resolvedOptions().timeZone;
+    return resolved === "UTC" ? "UTC" : tz;
+  } catch {
+    return null; // RangeError: not a time zone
+  }
 }
 
 Deno.serve(withCors(async (req: Request) => {

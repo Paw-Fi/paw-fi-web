@@ -20,6 +20,7 @@ import {
 import {
   loadPocketReviewContactContext,
   loadPocketReviewEvidence,
+  PocketReviewCycleAnchorError,
 } from "./review-evidence.ts";
 import {
   overlayPocketReviewActuals,
@@ -1840,6 +1841,16 @@ const handler = withCors(async (req) => {
       stage,
       ...errorLogDetails(error),
     });
+    if (error instanceof PocketReviewCycleAnchorError) {
+      return jsonResponse(
+        {
+          success: false,
+          code: "POCKET_REVIEW_CYCLE_START_MISMATCH",
+          error: "cycleStart must be the first day of one of your financial months",
+        },
+        400,
+      );
+    }
     return jsonResponse(
       {
         success: false,
