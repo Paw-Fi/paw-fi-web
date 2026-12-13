@@ -13,6 +13,7 @@ const LIFECYCLE_MIGRATION = "20261210120000_recurring_lifecycle.sql";
 // Later fixes to functions the lifecycle migration defines, applied after it.
 const FOLLOW_UP_MIGRATIONS = [
   "20261212160000_recurring_confirmation_drops_series_import_key.sql",
+  "20261212161000_recurring_occurrence_edit_can_unassign_wallet.sql",
 ];
 const BASE_CUTOFF = "20261204000000";
 
@@ -796,5 +797,43 @@ describe("a series saved by a statement import or a batch save", () => {
     assert.equal(result.duplicate, false);
     assert.equal(result.transaction.category, "utilities");
     assert.equal(result.transaction.import_request_key, null);
+  });
+});
+
+describe("editing the wallet of a recorded payment", () => {
+  async function edit(id, date, args) {
+    const names = Object.keys(args);
+    return (await one(
+      `select public.update_recurring_occurrence_v1(p_actor_user_id => $1, p_recurring_id => $2,
+         p_scheduled_occurrence_date => $3::date${names.map((name, i) => `, ${name} => $${i + 4}`).join("")})
+         as result`,
+      [owner, id, date, ...Object.values(args)],
+    )).result;
+  }
+  const walletOf = async (transactionId) =>
+    (await one("select account_id from public.expenses where id = $1", [transactionId])).account_id;
+
+  test("p_clear_account takes the payment out of its wallet", async () => {
+    const id = await createSeries();
+    const confirmed = await confirm(id, "2026-01-15");
+    assert.equal(await walletOf(confirmed.transaction.id), walletEur);
+    const result = await edit(id, "2026-01-15", { p_clear_account: true });
+    assert.equal(result.transaction.account_id, null);
+    assert.equal(await walletOf(confirmed.transaction.id), null);
+  });
+
+  test("a call that leaves the wallet out keeps it, as before", async () => {
+    const id = await createSeries();
+    const confirmed = await confirm(id, "2026-01-15");
+    await edit(id, "2026-01-15", { p_description: "January rent" });
+    await edit(id, "2026-01-15", { p_account_id: null, p_amount_cents: 12000 });
+    assert.equal(await walletOf(confirmed.transaction.id), walletEur);
+  });
+
+  test("clearing the wallet while naming one is refused", async () => {
+    const id = await createSeries();
+    await confirm(id, "2026-01-15");
+    await rejects(edit(id, "2026-01-15", { p_clear_account: true, p_account_id: walletEur }),
+      "OCCURRENCE_INVALID_INPUT");
   });
 });
