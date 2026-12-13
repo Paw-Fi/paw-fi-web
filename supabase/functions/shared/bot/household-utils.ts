@@ -4,7 +4,7 @@ type SupabaseLike = {
   from: (table: string) => any;
 };
 
-type HouseholdMemberLite = {
+export type HouseholdMemberLite = {
   user_id: string;
   users?: { full_name?: string | null; email?: string | null } | null;
 };
@@ -240,6 +240,50 @@ export function normalizeNameForMatch(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+// The members of a Space with their names, for matching a name the user gave.
+// household_members.user_id references auth.users, so public.users cannot be
+// embedded from it; the profiles are read separately. Null when either read
+// fails.
+export async function loadHouseholdMembersWithNames(
+  supabase: SupabaseLike,
+  householdId: string,
+): Promise<HouseholdMemberLite[] | null> {
+  const { data: rows, error } = await supabase
+    .from("household_members")
+    .select("user_id")
+    .eq("household_id", householdId);
+  if (error) {
+    console.error("[bot-household] Failed to load space members", error);
+    return null;
+  }
+  const userIds: string[] = [
+    ...new Set<string>(
+      (rows || [])
+        .map((row: any) => row?.user_id)
+        .filter((id: unknown): id is string => typeof id === "string" && !!id),
+    ),
+  ];
+  if (userIds.length === 0) return [];
+  const { data: profiles, error: profilesError } = await supabase
+    .from("users")
+    .select("id, full_name, email")
+    .in("id", userIds);
+  if (profilesError) {
+    console.error("[bot-household] Failed to load member names", profilesError);
+    return null;
+  }
+  const byId = new Map<string, { full_name?: string | null; email?: string | null }>(
+    (profiles || []).map((profile: any) => [profile?.id, profile]),
+  );
+  return userIds.map((user_id) => ({
+    user_id,
+    users: {
+      full_name: byId.get(user_id)?.full_name ?? null,
+      email: byId.get(user_id)?.email ?? null,
+    },
+  }));
+}
+
 export function resolveMemberIdByName(
   members: HouseholdMemberLite[],
   query: string,
@@ -290,11 +334,8 @@ export async function resolveHouseholdSplitConfig(
     ? args.member_splits
     : [];
 
-  const { data: members, error } = await supabase
-    .from("household_members")
-    .select("user_id, users(full_name, email)")
-    .eq("household_id", householdId);
-  if (error || !members || members.length === 0) return {};
+  const members = await loadHouseholdMembersWithNames(supabase, householdId);
+  if (!members || members.length === 0) return {};
 
   const memberIds = members
     .map((member: any) => member.user_id as string)

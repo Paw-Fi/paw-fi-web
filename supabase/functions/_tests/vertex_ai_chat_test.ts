@@ -443,6 +443,76 @@ Deno.test("createVertexBotChatSession maps bot-style inputs onto the shared adap
   assertEquals(response.text(), "ok");
 });
 
+Deno.test("createVertexBotChatSession resends a forced request Vertex refuses, unforced and otherwise unchanged", async () => {
+  // deno-lint-ignore no-explicit-any
+  const bodies: any[] = [];
+  const json = (payload: unknown, status = 200) =>
+    Promise.resolve(
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+  const chat = createVertexBotChatSession({
+    structuredReplies: true,
+    modelName: "gemini-3.1-flash-lite",
+    systemInstruction: "Bot system prompt",
+    history: [],
+    tools: [{ function_declarations: [{ name: "noop" }] }],
+    vertexConfig: {
+      project: "moneko-prod",
+      location: "global",
+      accessToken: "access-token",
+    },
+    fetchImpl: (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      // What Vertex answers when it cannot force a call over the tool set.
+      if (body.toolConfig.functionCallingConfig.mode === "ANY") {
+        return json({
+          error: {
+            code: 400,
+            message: "Request contains an invalid argument.",
+            status: "INVALID_ARGUMENT",
+          },
+        }, 400);
+      }
+      return json({
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                {
+                  functionCall: {
+                    name: "reply_to_user",
+                    args: { kind: "conversation", text: "こんにちは！" },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    },
+  });
+
+  const response = await (await chat.sendMessage("こんにちは")).response;
+
+  assertEquals(response.text(), "こんにちは！");
+  assertEquals(response.replyKind, "conversation");
+  assertEquals(
+    bodies.map((body) => body.toolConfig.functionCallingConfig.mode),
+    ["ANY", "AUTO"],
+  );
+  const { toolConfig: _forced, ...refused } = bodies[0];
+  const { toolConfig: _unforced, ...accepted } = bodies[1];
+  assertEquals(accepted, refused);
+  // The refused request left nothing in the conversation.
+  assertEquals(chat.getHistory().length, 2);
+});
+
 Deno.test("createVertexGenerativeAI maps generateContent onto Vertex generateContent", async () => {
   const fetchCalls: Array<{ input: string; init?: RequestInit }> = [];
 

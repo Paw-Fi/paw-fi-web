@@ -515,25 +515,28 @@ export function createVertexBotChatSession(
   options: VertexBotChatSessionOptions,
 ): VertexChatSession {
   const tools = normalizeTools(options.tools) ?? [];
+  const declarations = [
+    ...tools.flatMap((tool) => tool.functionDeclarations ?? []),
+    REPLY_TOOL_DECLARATION,
+  ];
   const session = createVertexChatSession({
     model: options.modelName,
     systemInstruction: options.systemInstruction,
     history: options.history as VertexContent[],
     tools: options.structuredReplies
-      ? [
-        {
-          functionDeclarations: [
-            ...tools.flatMap((tool) => tool.functionDeclarations ?? []),
-            REPLY_TOOL_DECLARATION,
-          ],
-        },
-      ]
+      ? [{ functionDeclarations: declarations }]
       : options.tools,
     timeoutMs: options.timeoutMs ?? DEFAULT_VERTEX_BOT_TIMEOUT_MS,
     vertex: options.vertexConfig,
     fetchImpl: options.fetchImpl,
   });
-  return options.structuredReplies ? withStructuredReplies(session) : session;
+  if (!options.structuredReplies) return session;
+  return withStructuredReplies(session, {
+    forcingKey: [
+      options.modelName,
+      ...declarations.map((declaration) => declaration.name).sort(),
+    ].join("|"),
+  });
 }
 
 export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {

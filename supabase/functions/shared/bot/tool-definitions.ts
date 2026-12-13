@@ -104,6 +104,45 @@ const splitTypeSchema = {
   type: "STRING",
   enum: ["equal", "amount", "percentage", "shares"],
 };
+
+// An explicit recurrence rule. Only these keys are read from the model.
+const recurrenceRuleSchema = {
+  type: "OBJECT",
+  description: "Optional explicit recurrence rule",
+  properties: {
+    frequency: {
+      type: "STRING",
+      enum: ["daily", "weekly", "biweekly", "monthly", "yearly"],
+    },
+    interval: { type: "INTEGER", description: "Repeat every N periods" },
+    anchor_date: { type: "STRING", description: "First date, YYYY-MM-DD" },
+    end_date: { type: "STRING", description: "Optional last date, YYYY-MM-DD" },
+  },
+  required: ["frequency"],
+};
+
+// A Space's default split for new shared expenses, by member name.
+const defaultSplitConfigSchema = {
+  type: "OBJECT",
+  description:
+    "Default split for new shared expenses. For percentage or shares, list every member once, by the name or email get_space_info shows.",
+  properties: {
+    split_type: { type: "STRING", enum: ["equal", "percentage", "shares"] },
+    member_splits: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          member_name: { type: "STRING" },
+          percentage: { type: "NUMBER" },
+          shares: { type: "NUMBER" },
+        },
+        required: ["member_name"],
+      },
+    },
+  },
+  required: ["split_type"],
+};
 const ownerTypeSchema = {
   type: "STRING",
   enum: ["me", "partner", "space"],
@@ -313,10 +352,7 @@ function buildTransactionProperties(
     reminder_unit: mode === "rich"
       ? { type: "STRING", enum: ["days", "hours"] }
       : stringSchema,
-    recurrence_rule: {
-      type: "OBJECT",
-      description: "Optional explicit recurrence rule payload",
-    },
+    recurrence_rule: recurrenceRuleSchema,
   };
 }
 
@@ -568,11 +604,7 @@ export function buildCreateSpaceTool(): BotToolDeclaration {
         currency: stringSchema,
         cover_image_url: stringSchema,
         ai_use_default_split: booleanSchema,
-        ai_default_split_config: {
-          type: "OBJECT",
-          description:
-            "Optional default split config with splitType and memberSplits.",
-        },
+        ai_default_split_config: defaultSplitConfigSchema,
       },
       required: ["name"],
     },
@@ -645,11 +677,7 @@ export function buildUpdateSpaceSettingsTool(): BotToolDeclaration {
         },
         cover_image_url: stringSchema,
         ai_use_default_split: booleanSchema,
-        ai_default_split_config: {
-          type: "OBJECT",
-          description:
-            "Optional default split config with splitType and memberSplits.",
-        },
+        ai_default_split_config: defaultSplitConfigSchema,
       },
     },
   };
@@ -734,10 +762,7 @@ export function buildUpdateTransactionTool(
             end_date: { type: "STRING", description: "YYYY-MM-DD" },
             reminder_value: numberSchema,
             reminder_unit: { type: "STRING", enum: ["days", "hours"] },
-            recurrence_rule: {
-              type: "OBJECT",
-              description: "Optional explicit recurrence rule payload",
-            },
+            recurrence_rule: recurrenceRuleSchema,
           },
         },
       },
@@ -1310,10 +1335,7 @@ export function buildManageRecurringTool(
           : stringSchema,
         ...(options.includeRecurrenceRule
           ? {
-            recurrence_rule: {
-              type: "OBJECT",
-              description: "Optional explicit recurrence rule payload",
-            },
+            recurrence_rule: recurrenceRuleSchema,
           }
           : {}),
         ...(options.includeScheduleFields

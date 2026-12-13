@@ -9,6 +9,7 @@ import {
   assert,
   assertEquals,
   assertNotEquals,
+  assertRejects,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import { isWriteMutationToolName } from "../shared/bot/mutation-claim-guard.ts";
@@ -421,7 +422,15 @@ Deno.test(
 
 // -------------------------------------------------------- structured replies
 
-function scriptedSession(responses: Array<Array<Record<string, unknown>>>) {
+// deno-lint-ignore no-explicit-any
+const sentMode = (options: any): string =>
+  options?.toolConfig?.functionCallingConfig?.mode ?? "";
+
+function scriptedSession(
+  responses: Array<Array<Record<string, unknown>>>,
+  // The HTTP status the provider answers a function-calling mode with.
+  refusals: Record<string, number> = {},
+) {
   const history: Array<{ role: string; parts: unknown[] }> = [];
   const sent: Array<{ content: unknown; options: unknown }> = [];
   return {
@@ -429,6 +438,12 @@ function scriptedSession(responses: Array<Array<Record<string, unknown>>>) {
     session: {
       sendMessage(content: unknown, options?: unknown) {
         sent.push({ content, options });
+        const status = refusals[sentMode(options)];
+        if (status) {
+          return Promise.reject(
+            Object.assign(new Error("refused"), { status }),
+          );
+        }
         const parts = responses.shift() ?? [];
         history.push({ role: "user", parts: [] }, { role: "model", parts });
         // deno-lint-ignore no-explicit-any
@@ -526,6 +541,100 @@ Deno.test(
     const fourth = await (await chat.sendMessage("again")).response;
     assertEquals(fourth.text(), "plain");
     assertEquals(fourth.replyKind ?? null, null);
+  },
+);
+
+Deno.test(
+  "structured replies: a tool set the provider refuses to force is sent again unforced, and the session stops forcing",
+  async () => {
+    const script = scriptedSession(
+      [[{ text: "plain" }], [replyCall("information", "Two wallets.")]],
+      { ANY: 400 },
+    );
+    const chat = withStructuredReplies(script.session) as unknown as {
+      sendMessage: (content: unknown) => Promise<{
+        response: Promise<{ text: () => string; replyKind?: string | null }>;
+      }>;
+    };
+
+    // The refused request is repeated unchanged, without the forced call.
+    // The text answer it allows is an undeclared reply.
+    const first = await (await chat.sendMessage("hi")).response;
+    assertEquals(first.text(), "plain");
+    assertEquals(first.replyKind ?? null, null);
+    assertEquals(
+      script.sent.map((request) => request.content),
+      ["hi", "hi"],
+    );
+
+    // The model can still declare its reply, and nothing is forced again.
+    const second = await (await chat.sendMessage("again")).response;
+    assertEquals(second.text(), "Two wallets.");
+    assertEquals(second.replyKind, REPLY_KINDS.information);
+    assertEquals(
+      script.sent.map((request) => sentMode(request.options)),
+      ["ANY", "AUTO", "AUTO"],
+    );
+  },
+);
+
+Deno.test(
+  "structured replies: once unforced succeeds, later sessions of the same tool set skip the refused request",
+  async () => {
+    const forcingKey = `test|${crypto.randomUUID()}`;
+    const first = scriptedSession([[{ text: "one" }]], { ANY: 400 });
+    await (await withStructuredReplies(first.session, { forcingKey })
+      .sendMessage("hi")).response;
+    assertEquals(first.sent.map((r) => sentMode(r.options)), ["ANY", "AUTO"]);
+
+    const later = scriptedSession([[{ text: "two" }]], { ANY: 400 });
+    await (await withStructuredReplies(later.session, { forcingKey })
+      .sendMessage("hi")).response;
+    assertEquals(later.sent.map((r) => sentMode(r.options)), ["AUTO"]);
+
+    // Another tool set is still forced first.
+    const other = scriptedSession([[{ text: "three" }]]);
+    await (await withStructuredReplies(other.session, {
+      forcingKey: `${forcingKey}|other`,
+    }).sendMessage("hi")).response;
+    assertEquals(other.sent.map((r) => sentMode(r.options)), ["ANY"]);
+
+    // A request refused in both modes is invalid in itself: nothing is kept.
+    const invalidKey = `test|${crypto.randomUUID()}`;
+    const invalid = scriptedSession([], { ANY: 400, AUTO: 400 });
+    await assertRejects(() =>
+      withStructuredReplies(invalid.session, { forcingKey: invalidKey })
+        .sendMessage("hi")
+    );
+    const after = scriptedSession([[{ text: "four" }]]);
+    await (await withStructuredReplies(after.session, {
+      forcingKey: invalidKey,
+    }).sendMessage("hi")).response;
+    assertEquals(after.sent.map((r) => sentMode(r.options)), ["ANY"]);
+  },
+);
+
+Deno.test(
+  "structured replies: only a refused forced request is repeated unforced",
+  async () => {
+    // An overloaded provider is the caller's to retry, in the same mode.
+    const overloaded = scriptedSession([], { ANY: 503 });
+    const unavailable = await assertRejects(() =>
+      withStructuredReplies(overloaded.session).sendMessage("hi")
+    );
+    assertEquals((unavailable as { status?: number }).status, 503);
+    assertEquals(overloaded.sent.length, 1);
+
+    // Refused in both modes: the request is invalid, and the error is kept.
+    const invalid = scriptedSession([], { ANY: 400, AUTO: 400 });
+    const refused = await assertRejects(() =>
+      withStructuredReplies(invalid.session).sendMessage("hi")
+    );
+    assertEquals((refused as { status?: number }).status, 400);
+    assertEquals(
+      invalid.sent.map((request) => sentMode(request.options)),
+      ["ANY", "AUTO"],
+    );
   },
 );
 

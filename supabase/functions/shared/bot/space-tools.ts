@@ -2,7 +2,9 @@ import {
   type BotSpaceMeta,
   ensureHouseholdMember,
   hasExplicitBotSpaceScope,
+  loadHouseholdMembersWithNames,
   resolveBotSpaceScope,
+  resolveMemberIdByName,
 } from "./household-utils.ts";
 import { createHouseholdInvite } from "../household-invites.ts";
 import { resolveUserDisplayName } from "../user-display-name.ts";
@@ -35,11 +37,98 @@ function normalizeSpaceType(args: Record<string, unknown>): boolean {
   return ["private", "private_space", "portfolio"].includes(rawType);
 }
 
-function normalizeSplitConfig(value: unknown): unknown | undefined {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value;
+type DefaultSplitResult = { value: Record<string, unknown> | null } | {
+  error: string;
+};
+
+const readSplitNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+
+// A Space's default split, stored the way the app stores it: split type and
+// one entry per member, keyed by user id. The model names members; every
+// member must be named once, because a template the save functions cannot
+// apply would make every later save to the Space fail. Equal is stored as no
+// template. Fixed amounts are refused: each expense has its own total.
+async function resolveDefaultSplitConfig(params: {
+  supabase: SupabaseLike;
+  householdId: string | null;
+  raw: unknown;
+}): Promise<DefaultSplitResult> {
+  if (params.raw === null) return { value: null };
+  if (!params.raw || typeof params.raw !== "object" || Array.isArray(params.raw)) {
+    return { error: "ai_default_split_config must be an object." };
   }
-  return undefined;
+  const raw = params.raw as Record<string, unknown>;
+  const splitType = String(raw.split_type ?? raw.splitType ?? "")
+    .trim()
+    .toLowerCase();
+  if (splitType === "equal") return { value: null };
+  if (splitType === "amount") {
+    return {
+      error:
+        "A default split cannot use fixed amounts, because each expense has a different total. Ask for percentages or shares.",
+    };
+  }
+  if (splitType !== "percentage" && splitType !== "shares") {
+    return { error: "split_type must be equal, percentage or shares." };
+  }
+  if (!params.householdId) {
+    return {
+      error:
+        "A new space has only its creator as member. Create it with an equal default, and set a custom default split after the members have joined.",
+    };
+  }
+  const members = await loadHouseholdMembersWithNames(
+    params.supabase,
+    params.householdId,
+  );
+  if (!members) return { error: "Could not load the space members." };
+  const memberNames = members
+    .map((member) => member.users?.full_name || member.users?.email || "")
+    .filter(Boolean)
+    .join(", ");
+  const entries = Array.isArray(raw.member_splits ?? raw.memberSplits)
+    ? (raw.member_splits ?? raw.memberSplits) as Array<Record<string, unknown>>
+    : [];
+  const valueKey = splitType;
+  const memberSplits: Array<Record<string, unknown>> = [];
+  for (const entry of entries) {
+    const name = String(
+      entry?.member_name ?? entry?.member ?? entry?.name ?? "",
+    ).trim();
+    const userId = name ? resolveMemberIdByName(members, name) : null;
+    if (!userId) {
+      return {
+        error: `"${name}" does not match exactly one member of this space. Members: ${memberNames}.`,
+      };
+    }
+    if (memberSplits.some((split) => split.userId === userId)) {
+      return { error: `"${name}" is listed more than once.` };
+    }
+    const value = readSplitNumber(entry?.[valueKey]);
+    if (value === null) {
+      return { error: `Give a ${valueKey} value of 0 or more for "${name}".` };
+    }
+    memberSplits.push({ userId, [valueKey]: value });
+  }
+  if (memberSplits.length !== members.length) {
+    return {
+      error: `A default split must give a ${valueKey} value for every member of this space: ${memberNames}.`,
+    };
+  }
+  const total = memberSplits.reduce(
+    (sum, split) => sum + Number(split[valueKey]),
+    0,
+  );
+  if (splitType === "percentage" && Math.abs(total - 100) > 0.01) {
+    return { error: "The percentages of a default split must total 100." };
+  }
+  if (splitType === "shares" && total <= 0) {
+    return { error: "At least one member must have a share." };
+  }
+  return { value: { splitType, memberSplits } };
 }
 
 export async function createBotSpace(params: {
@@ -64,8 +153,15 @@ export async function createBotSpace(params: {
   if (coverImageUrl) payload.cover_image_url = coverImageUrl;
   const autoSplit = readBoolean(params.args.ai_use_default_split);
   if (autoSplit !== undefined) payload.ai_use_default_split = autoSplit;
-  const splitConfig = normalizeSplitConfig(params.args.ai_default_split_config);
-  if (splitConfig !== undefined) payload.ai_default_split_config = splitConfig;
+  if (params.args.ai_default_split_config !== undefined) {
+    const splitConfig = await resolveDefaultSplitConfig({
+      supabase: params.supabase,
+      householdId: null,
+      raw: params.args.ai_default_split_config,
+    });
+    if ("error" in splitConfig) return { error: splitConfig.error };
+    payload.ai_default_split_config = splitConfig.value;
+  }
 
   const { data, error } = await params.supabase
     .from("households")
@@ -300,7 +396,7 @@ export async function updateBotSpaceSettings(params: {
     return { error: "You do not have access to that space." };
   }
 
-  const role = String((membership as any).role || "").toLowerCase();
+  const role = String((membership as any)?.role || "").toLowerCase();
   if (!isOwner && !["owner", "admin"].includes(role)) {
     return { error: "Only space owners or admins can update settings." };
   }
@@ -322,8 +418,13 @@ export async function updateBotSpaceSettings(params: {
   const autoSplit = readBoolean(params.args.ai_use_default_split);
   if (autoSplit !== undefined) updates.ai_use_default_split = autoSplit;
   if (params.args.ai_default_split_config !== undefined) {
-    updates.ai_default_split_config =
-      normalizeSplitConfig(params.args.ai_default_split_config) || null;
+    const splitConfig = await resolveDefaultSplitConfig({
+      supabase: params.supabase,
+      householdId,
+      raw: params.args.ai_default_split_config,
+    });
+    if ("error" in splitConfig) return { error: splitConfig.error };
+    updates.ai_default_split_config = splitConfig.value;
   }
 
   if (Object.keys(updates).length === 1) {

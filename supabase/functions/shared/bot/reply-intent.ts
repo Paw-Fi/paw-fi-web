@@ -51,6 +51,29 @@ export const STRUCTURED_REPLY_TOOL_CONFIG = {
   functionCallingConfig: { mode: "ANY" },
 } as const;
 
+// The provider refuses to force a call over a tool set it cannot constrain.
+// The request is then sent unforced: the model may also answer in text,
+// which is an undeclared reply and is read by the verifier.
+const UNFORCED_REPLY_TOOL_CONFIG = {
+  functionCallingConfig: { mode: "AUTO" },
+} as const;
+
+// HTTP 400: the provider refused the request itself and ran nothing.
+const isRefusedRequest = (error: unknown): boolean =>
+  (error as { status?: unknown } | null)?.status === 400;
+
+// Model and tool sets whose forced request was refused and whose unforced
+// request then succeeded, with when to try forcing again. Remembered per
+// isolate, so later turns do not repeat the refused request.
+const REFUSED_FORCING_TTL_MS = 30 * 60 * 1000;
+const refusedForcing = new Map<string, number>();
+const forcingRefused = (key: string | undefined): boolean => {
+  if (!key) return false;
+  const until = refusedForcing.get(key);
+  if (until !== undefined && until <= Date.now()) refusedForcing.delete(key);
+  return until !== undefined && until > Date.now();
+};
+
 // True when a reply says, by its own declaration, that a change was made.
 export function declaresChange(kind: unknown): boolean {
   return kind === REPLY_KINDS.action || kind === REPLY_KINDS.mixed;
@@ -146,14 +169,41 @@ function readReply(response: ChatResponse): ChatResponse {
 
 // Wraps a chat session so the rest of the bot keeps reading a response as
 // "tool calls or text", with the declared kind beside the text.
-export function withStructuredReplies<T extends ChatSession>(session: T): T {
+export function withStructuredReplies<T extends ChatSession>(
+  session: T,
+  // Identifies the model and tool set, to remember a refused forced request.
+  memory: { forcingKey?: string } = {},
+): T {
+  // Forced until the provider refuses it; then unforced for the session.
+  let toolConfig: unknown = forcingRefused(memory.forcingKey)
+    ? UNFORCED_REPLY_TOOL_CONFIG
+    : STRUCTURED_REPLY_TOOL_CONFIG;
   return {
     ...session,
     async sendMessage(content: unknown, options?: Record<string, unknown>) {
-      const result = await session.sendMessage(
-        answerReplyCalls(content, unansweredCalls(session.getHistory())),
-        { toolConfig: STRUCTURED_REPLY_TOOL_CONFIG, ...options },
+      const answered = answerReplyCalls(
+        content,
+        unansweredCalls(session.getHistory()),
       );
+      const send = () =>
+        session.sendMessage(answered, { toolConfig, ...options });
+      const result = await send().catch(async (error: unknown) => {
+        const forced = toolConfig === STRUCTURED_REPLY_TOOL_CONFIG;
+        if (!forced || !isRefusedRequest(error)) throw error;
+        console.warn(
+          "[bot-reply-intent] forced function calling refused; sending the request unforced",
+          { message: error instanceof Error ? error.message : String(error) },
+        );
+        toolConfig = UNFORCED_REPLY_TOOL_CONFIG;
+        const unforced = await send();
+        if (memory.forcingKey) {
+          refusedForcing.set(
+            memory.forcingKey,
+            Date.now() + REFUSED_FORCING_TTL_MS,
+          );
+        }
+        return unforced;
+      });
       return { response: Promise.resolve(readReply(await result.response)) };
     },
   };
