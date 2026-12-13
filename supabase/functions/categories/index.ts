@@ -4,6 +4,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 
 function json(body: unknown, status = 200) {
@@ -29,6 +30,15 @@ Deno.serve(withCors(async (req) => {
     auth: { autoRefreshToken: false, persistSession: false },
     global: { headers: { "X-Client-Info": "moneko-categories" } },
   });
+
+  // The phone number comes from the body and every write uses the service
+  // role, so only Moneko's own services may call this. A signed-in user, or
+  // anyone with the public key, must not read or write another number's
+  // categories. No app or website calls it.
+  const auth = await authenticateUserOrInternalSecret(req, supabase);
+  if (!auth.success || !auth.isInternalService) {
+    return json({ error: "Forbidden" }, 403);
+  }
 
   let payload: any;
   try {
