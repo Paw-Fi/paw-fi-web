@@ -37,6 +37,16 @@ interface EvidenceRow extends HouseholdEconomicTransaction {
   category: string | null;
 }
 
+// The requested cycleStart is not the first day of one of the user's
+// financial months (their financial_month_start_day): the caller sent a wrong
+// date, which no retry can fix.
+export class PocketReviewCycleAnchorError extends Error {
+  constructor() {
+    super("Invalid review cycle anchor");
+    this.name = "PocketReviewCycleAnchorError";
+  }
+}
+
 export function pocketReviewCycleKeys(
   cycleStart: string,
   configuredStartDay: number,
@@ -61,7 +71,7 @@ export function pocketReviewCycleKeys(
     first.setUTCDate(Math.min(configuredStartDay, lastDay));
     return first.toISOString().slice(0, 10);
   };
-  if (anchor(0) !== cycleStart) throw new Error("Invalid review cycle anchor");
+  if (anchor(0) !== cycleStart) throw new PocketReviewCycleAnchorError();
   return { previousCycleStart: anchor(-1), nextCycleStart: anchor(1) };
 }
 
