@@ -127,9 +127,11 @@ export async function getAccountOrNull(
     .eq("id", accountId)
     .maybeSingle();
 
+  // A failed read is not a missing wallet: answering 404 would make clients
+  // undo a queued change that a retry would save. Callers answer 500.
   if (error) {
     console.error("[accounts] Failed to load account", error);
-    return null;
+    throw new Error("Failed to load the wallet");
   }
 
   return data;

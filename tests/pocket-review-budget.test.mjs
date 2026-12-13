@@ -23,7 +23,7 @@ const proposals = [
   {
     envelope_id: "draft-3",
     pocket_name: "تنقل",
-    categories: ["public transport"],
+    categories: ["transportation"],
     suggested_amount_cents: 10000,
   },
 ];

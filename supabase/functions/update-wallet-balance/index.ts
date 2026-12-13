@@ -142,69 +142,31 @@ Deno.serve(withCors(async (req: Request) => {
       }
     }
 
-    const { data: expenseRows } = await supabase
-      .from("expenses")
-      .select("amount_cents, type, currency, analytics_is_final")
-      .eq("account_id", accountId)
-      .eq("is_recurring", false)
-      .eq("analytics_is_final", true)
-      .lte("date", new Date().toISOString().slice(0, 10))
-      .is("deleted_at", null);
-
-    const { data: transferOutRows } = await supabase
-      .from("account_transfers")
-      .select("amount_cents, currency")
-      .eq("from_account_id", accountId);
-    const { data: transferInRows } = await supabase
-      .from("account_transfers")
-      .select("amount_cents, currency")
-      .eq("to_account_id", accountId);
-
-    let incomeIn = 0;
-    let expenseOut = 0;
-    const accountCurrency = String(account.currency ?? "USD")
-      .trim()
-      .toUpperCase();
-    for (const row of (expenseRows ?? []) as any[]) {
-      const rowCurrency = String(row.currency ?? "")
-        .trim()
-        .toUpperCase();
-      if (rowCurrency !== accountCurrency) continue;
-      const cents = Number(row.amount_cents || 0);
-      if (String(row.type ?? "expense").toLowerCase() === "income") {
-        incomeIn += cents;
-      } else {
-        expenseOut += cents;
-      }
-    }
-
-    const transferOut = (transferOutRows ?? []).reduce(
-      (sum: number, row: any) => {
-        const rowCurrency = String(row.currency ?? "")
-          .trim()
-          .toUpperCase();
-        if (rowCurrency !== accountCurrency) return sum;
-        return sum + Number(row.amount_cents || 0);
+    // The balance the caller sees in list-wallets, from the same aggregate:
+    // every ledger row (not a 1,000-row page) and, in a Shared Space, the
+    // caller's own rows plus other members' rows that are not private.
+    const { data: ledgerRows, error: ledgerError } = await supabase.rpc(
+      "get_wallet_ledger_totals_v1",
+      {
+        p_user_id: userId,
+        p_household_id: account.household_id ?? null,
+        p_account_ids: [accountId],
+        p_selected_currency: null,
+        p_today: new Date().toISOString().slice(0, 10),
       },
-      0,
     );
-    const transferIn = (transferInRows ?? []).reduce(
-      (sum: number, row: any) => {
-        const rowCurrency = String(row.currency ?? "")
-          .trim()
-          .toUpperCase();
-        if (rowCurrency !== accountCurrency) return sum;
-        return sum + Number(row.amount_cents || 0);
-      },
-      0,
+    if (ledgerError) throw ledgerError;
+    const ledger = (Array.isArray(ledgerRows) ? ledgerRows : []).find(
+      (row: Record<string, unknown>) => row.account_id === accountId,
     );
+    if (!ledger) throw new Error("Wallet ledger totals missing");
 
     const currentBalanceCents =
       Number(account.opening_balance_cents || 0) +
-      incomeIn -
-      expenseOut +
-      transferIn -
-      transferOut;
+      Number(ledger.income_in_cents || 0) -
+      Number(ledger.expense_out_cents || 0) +
+      Number(ledger.transfer_in_cents || 0) -
+      Number(ledger.transfer_out_cents || 0);
     const delta = targetBalanceCents - currentBalanceCents;
     const newOpeningBalanceCents =
       Number(account.opening_balance_cents || 0) + delta;

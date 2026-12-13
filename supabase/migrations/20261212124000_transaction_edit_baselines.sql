@@ -212,6 +212,18 @@ begin
     end if;
   end if;
 
+  -- A move lands only in a Space the actor belongs to, as for a single edit
+  -- (update-expense): otherwise its members would see rows the actor placed
+  -- there.
+  if nullif(p_updates ->> 'household_id', '') is not null and not exists (
+    select 1
+    from public.household_members member
+    where member.household_id = (p_updates ->> 'household_id')::uuid
+      and member.user_id = p_actor_user_id
+  ) then
+    raise exception 'You do not have permission to move transactions to this space';
+  end if;
+
   v_updates := jsonb_populate_record(null::public.expenses, p_updates);
 
   select count(*) into v_scoped_count

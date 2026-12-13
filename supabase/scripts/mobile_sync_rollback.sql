@@ -89,10 +89,13 @@ commit;
 --    Do not roll back: the previous bulk_update_transactions failed on every
 --    call (`return query select unnest(...)` does not match setof
 --    public.expenses) and let a batch reach another member's private
---    transaction. Fix forward. The late-edit guards in update-expense,
---    update-transactions-batch and update-wallet-transfer can be reverted
---    on their own by redeploying the previous Edge Functions: they ignore
---    `baseline`, so edits are then last-writer-wins again, as before.
+--    transaction. Fix forward. The late-edit checks in update-expense,
+--    update-transactions-batch and update-wallet-transfer act only on
+--    requests that carry a `baseline`, which only this release's mobile and
+--    desktop builds send: if they misbehave, halt those builds and fix
+--    forward. Do not redeploy the previous update-expense or
+--    update-transactions-batch to remove them: the same deployments carry
+--    the privacy fixes of block 8 (for the batch, in the same commit).
 
 -- 6. 20261212123500_authorization_hardening.sql (and the feature-flags-check,
 --    update_guest_session and save-transactions-batch changes)

@@ -34,7 +34,8 @@ import {
  * A model that follows the strongest past choice it is shown, else answers a
  * specific category ("other" would start the classifier's recovery pass).
  */
-const NO_HISTORY_ANSWER = "household supplies";
+// A current default category (189dfc81 retired "household supplies" from them).
+const NO_HISTORY_ANSWER = "household";
 const followsEvidence = modelAnswering(
   (transaction) => transaction.pastChoices?.[0]?.category ?? NO_HISTORY_ANSWER,
 );
@@ -419,9 +420,9 @@ test("step 6: renaming and deleting a category carries or removes what was learn
     assert.deepEqual(await learned(), { choices: [], preferences: [] });
     const afterDelete = await capture(pg, {
       transaction: { merchantName: "Blue Bottle", note: "espresso" },
-      model: modelAnswering((transaction) => transaction.pastChoices?.[0]?.category ?? "coffee & tea"),
+      model: modelAnswering((transaction) => transaction.pastChoices?.[0]?.category ?? "dining out"),
     });
     assert.equal(afterDelete.categoryCalls.length, 1);
     assert.equal("pastChoices" in afterDelete.categoryCalls[0].body.transactions[0], false);
-    assert.equal(afterDelete.saved.category, "coffee & tea");
+    assert.equal(afterDelete.saved.category, "dining out");
   }));

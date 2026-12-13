@@ -109,6 +109,29 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     if (!existingTransfer) {
+      // A delete replayed after a lost reply finds its transfer gone. Its
+      // removal note (kept for device sync) shows this caller deleted it, so
+      // the replay succeeds instead of making the client restore it.
+      const { data: removed, error: removedError } = await supabase
+        .from("account_transfer_sync_tombstones")
+        .select("id")
+        .eq("id", transferId)
+        .eq("created_by_user_id", userId)
+        .maybeSingle();
+      if (removedError) {
+        console.error("[delete-account-transfer] load removal", removedError);
+        return jsonResponse(
+          {
+            success: false,
+            error: "Failed to load transfer",
+            code: "SERVER_ERROR",
+          },
+          500,
+        );
+      }
+      if (removed) {
+        return jsonResponse({ success: true, data: { id: transferId } });
+      }
       return jsonResponse(
         { success: false, error: "Transfer not found", code: "NOT_FOUND" },
         404,

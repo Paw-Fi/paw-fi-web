@@ -21,8 +21,10 @@ import { removePlaidConnection } from "../shared/plaid-remove.ts";
 import {
   findMissingPlaidSelectedAccountIds,
   normalizePlaidSelectedAccountIds,
+  PLAID_NO_ACCOUNTS_RELINK_STATE,
   requiresPlaidAccountSelectionForRelinkState,
   resolvePlaidAccountsToDisableAfterUpdate,
+  resolvePlaidRelinkStateForError,
 } from "../shared/plaid-update-mode.ts";
 import {
   loadLinkedWalletsForBankAccounts,
@@ -767,6 +769,39 @@ Deno.serve(withCors(async (req) => {
           },
         );
         if (releaseError) throw releaseError;
+        // As in plaid-sync-transactions: an item whose login expired (or
+        // that shares no accounts) needs Plaid Link update mode, not a
+        // retry. Mark it so every client shows Reconnect, and say so.
+        const relinkState = resolvePlaidRelinkStateForError(refreshError.code);
+        if (relinkState) {
+          const message = relinkState === PLAID_NO_ACCOUNTS_RELINK_STATE
+            ? "No eligible bank accounts are shared. Please reconnect and select an account."
+            : "Bank re-authentication is required";
+          const { error: relinkUpdateError } = await supabase
+            .from("bank_connections")
+            .update({
+              status: "needs_reauth",
+              item_status: "pending_relink",
+              item_health_state: "unhealthy",
+              relink_state: relinkState,
+              error_code: refreshError.code,
+              error_message: message,
+            })
+            .eq("id", connection.id);
+          if (relinkUpdateError) throw relinkUpdateError;
+          return new Response(
+            JSON.stringify({
+              error: message,
+              errorCode: refreshError.code,
+              reason: "reconnect_required",
+              relinkState,
+            }),
+            {
+              status: 409,
+              headers: { ...headers, "Content-Type": "application/json" },
+            },
+          );
+        }
       }
       throw refreshError;
     }

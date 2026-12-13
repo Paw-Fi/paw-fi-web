@@ -265,6 +265,7 @@ begin
       'breakdown', e.breakdown,
       'receipt_image_url', e.receipt_image_url,
       'split_group_id', e.split_group_id,
+      'bank_account_id', e.bank_account_id,
       'account_id', e.account_id,
       'type', lower(coalesce(e.type::text, 'expense')),
       'is_recurring', e.is_recurring,
@@ -330,6 +331,10 @@ begin
       'receipt_image_url', null,
       'split_group_id', null,
       'account_id', case when right(page.sort_id, 3) = ':in' then t.to_account_id else t.from_account_id end,
+      -- As in the sync shape: a page row replaces the stored one on mobile.
+      'account_name', account.name,
+      'account_icon', account.icon,
+      'account_color', account.color,
       'type', case when right(page.sort_id, 3) = ':in' then 'income' else 'expense' end,
       'is_recurring', false,
       'analytics_class', case when right(page.sort_id, 3) = ':in' then 'transfer_in' else 'transfer_out' end,
@@ -350,6 +355,8 @@ begin
     ) as item
     from page
     join public.account_transfers t on t.id = page.transfer_id
+    left join public.accounts account
+      on account.id = case when right(page.sort_id, 3) = ':in' then t.to_account_id else t.from_account_id end
   )
   select jsonb_build_object(
     'items', coalesce((

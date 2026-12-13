@@ -13,6 +13,7 @@ import {
   resolveStoredReviewDecision,
   reviewAmountEvidence,
   reviewDecisionOptionIds,
+  reviewItemSaveStatus,
   validateStoredReviewDecisions,
 } from "../shared/email-import-review.ts";
 import { sanitizeTransactionSourceGrounding } from "../shared/analyze-core.ts";
@@ -240,11 +241,7 @@ serve(async (request) => {
         await supabase
           .from("email_import_review_items")
           .update({
-            save_status: resultItem.duplicate
-              ? "duplicate"
-              : resultItem.success
-                ? "saved"
-                : "failed",
+            save_status: reviewItemSaveStatus(resultItem),
             save_result: resultItem,
             evidence_expires_at: new Date(
               Date.now() + 60 * 60 * 1000,

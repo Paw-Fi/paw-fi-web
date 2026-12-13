@@ -30,7 +30,18 @@ async function before(t) {
   return db;
 }
 
-const withoutRevision = (items) => items.map(({ sync_revision: _, ...item }) => item);
+// Fields the five-layer chain never returned: the sync revision, and the bank
+// account and transfer wallet label the sync shape carries (pinned by "a page
+// row carries every field the sync delivers for it").
+const withoutRevision = (items) =>
+  items.map(({
+    sync_revision: _revision,
+    bank_account_id: _bankAccount,
+    account_name: _walletName,
+    account_icon: _walletIcon,
+    account_color: _walletColor,
+    ...item
+  }) => item);
 
 test("the single function returns what the five-layer chain returned", async (t) => {
   const db = await before(t);
@@ -101,6 +112,29 @@ test("the mobile feed lists a Space's transfers as two rows; summaries never cou
   assert.ok(!shared.some((item) => item.id.includes(ids.transferPersonal)));
   // The summary counts the same rows the feed lists without transfers.
   assert.equal((await readSummary(db, ids.alice, all)).transaction_count, without.length);
+});
+
+test("a page row carries every field the sync delivers for it", async (t) => {
+  // Mobile stores page rows over synced ones: a field only the sync carries
+  // would be erased (a transfer's wallet label, a bank row's account).
+  const db = await before(t);
+  await db.exec(contract);
+  const page = await readPages(db, ids.alice, filterCases["personal, all time"], 200, true);
+  const [{ payload }] = await as(db, ids.alice, "select public.mobile_sync_pull_v1($1) as payload", [ids.alice]);
+  const synced = new Map([...payload.transactions, ...payload.transfers].map((item) => [item.id, item]));
+  let compared = 0;
+  for (const item of page) {
+    const delivered = synced.get(item.id);
+    if (!delivered) continue;
+    compared++;
+    const missing = Object.keys(delivered).filter((key) => !(key in item) && key !== "idempotency_key");
+    assert.deepEqual(missing, [], item.id);
+    for (const key of ["account_name", "account_icon", "account_color", "bank_account_id"]) {
+      if (key in delivered) assert.deepEqual(item[key], delivered[key], `${item.id} ${key}`);
+    }
+  }
+  assert.ok(compared > 3, `only ${compared} rows compared`);
+  assert.ok(page.some((item) => item.id.startsWith("transfer:")));
 });
 
 test("search matches category, description, merchant and amount, literally and without case", async (t) => {

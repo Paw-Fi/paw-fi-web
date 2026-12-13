@@ -5,6 +5,7 @@
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
+import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -274,7 +275,7 @@ Deno.serve(withCors(async (req: Request) => {
         "analytics_counts_toward_income.eq.true,and(provider.eq.plaid,provider_pending.eq.true,analytics_class.eq.income)",
       )
       .is("deleted_at", null)
-      .or(`user_id.eq.${callerId},privacy_scope.in.(full,balances_only)`)
+      .or(visibleToCallerFilter(callerId))
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
       .range(offset, offset + limit - 1);
@@ -345,7 +346,7 @@ Deno.serve(withCors(async (req: Request) => {
       .eq("analytics_is_final", true)
       .eq("analytics_counts_toward_income", true)
       .is("deleted_at", null)
-      .or(`user_id.eq.${callerId},privacy_scope.in.(full,balances_only)`);
+      .or(visibleToCallerFilter(callerId));
     if (body.includeRecurring === true) {
       summaryQuery = summaryQuery.eq("is_recurring", true);
     } else if (body.excludeRecurring === true) {

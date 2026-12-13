@@ -44,6 +44,7 @@ const src = {
   envelopes: sources.get("20260430_expenses_amount_cents_bigint.sql"),
   invites: sources.get("20260120_invitation_reminders.sql"),
   hardening: sources.get("20261212123500_authorization_hardening.sql"),
+  income: sources.get("20251104_income_support.sql"),
   preflight: await readFile(new URL(
     "../supabase/scripts/mobile_read_diagnostics/07_release_preflight.sql", import.meta.url), "utf8"),
 };
@@ -533,6 +534,40 @@ test("views: subscriber emails and statistics are service-only; envelope spendin
   // The web dashboard's own read is unchanged.
   assert.equal(Number(await scalar(db, A,
     "select spent_cents as value from public.v_envelope_monthly_spend where envelope_id = $1", [ENVELOPE])), -5000);
+});
+
+test("a transaction written with a user's token lands only in a Space its writer belongs to", async (t) => {
+  const db = await productionSpace(t);
+  // The production insert and update policies (20251104_income_support).
+  await db.exec(between(src.income, 'CREATE POLICY "Users can create their own transactions"', "-- Delete policy"));
+  let n = 900;
+  const write = (user, household) => {
+    const rowId = id(++n);
+    return rows(db, user,
+      `insert into public.expenses(id, user_id, household_id, amount_cents, currency, category, date)
+       values ($1, $2, $3, 500, 'EUR', 'groceries', '2026-12-01')`, [rowId, user, household]).then(() => rowId);
+  };
+  const move = (user, rowId, household) =>
+    rows(db, user, "update public.expenses set household_id = $1 where id = $2", [household, rowId]);
+  const spaceOf = async (rowId) =>
+    (await db.query("select household_id from public.expenses where id = $1", [rowId])).rows[0]?.household_id ?? null;
+
+  // Before: an outsider places a row in a Space and moves their own row there.
+  assert.equal(await spaceOf(await write(X, H)), H);
+  const outsiders = await write(X, null);
+  await move(X, outsiders, H);
+  assert.equal(await spaceOf(outsiders), H);
+
+  await db.exec(src.hardening);
+  await assert.rejects(write(X, H), /row-level security/);
+  const personal = await write(X, null);
+  await assert.rejects(move(X, personal, H), /row-level security/);
+  assert.equal(await spaceOf(personal), null);
+  // Members still write in their Space; their own rows still move there.
+  assert.equal(await spaceOf(await write(A, H)), H);
+  const own = await write(A, null);
+  await move(A, own, H);
+  assert.equal(await spaceOf(own), H);
 });
 
 test("the release preflight lists what this migration closes, and afterwards only the deliberate exceptions", async (t) => {
