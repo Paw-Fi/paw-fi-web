@@ -254,6 +254,7 @@ export const CATEGORY_COLOR_MAP: Record<string, string> = {
   "utilities": REGISTERED_CATEGORY_COLORS["electricity"],
   "household": REGISTERED_CATEGORY_COLORS["household supplies"],
   "home maintenance": REGISTERED_CATEGORY_COLORS["home repairs"],
+  "transportation": REGISTERED_CATEGORY_COLORS["public transport"],
   "fuel gas": REGISTERED_CATEGORY_COLORS["fuel / gas"],
   "car maintenance": REGISTERED_CATEGORY_COLORS["car repairs"],
   "healthcare": REGISTERED_CATEGORY_COLORS["medical care"],
