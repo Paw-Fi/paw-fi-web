@@ -30,7 +30,7 @@ const [OWNER, MEMBER] = [id(1), id(2)];
 const SPACE = id(100);
 const [SPACE_BUDGET, OWNER_PERSONAL, MEMBER_PERSONAL] = [id(11), id(12), id(13)];
 
-async function database(t) {
+async function database(t, { withTypeAware = true } = {}) {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`
@@ -51,7 +51,7 @@ async function database(t) {
       ('${OWNER_PERSONAL}', '${SPACE}', '${OWNER}', 'personal', 50000),
       ('${MEMBER_PERSONAL}', '${SPACE}', '${MEMBER}', 'personal', 30000);
   `);
-  await db.exec(typeAware);
+  if (withTypeAware) await db.exec(typeAware);
   await db.exec(spaceWide);
   return db;
 }
@@ -101,4 +101,17 @@ test("after: personal budgets are their owner's; the Space's budget is every mem
   );
   await db.exec(release);
   assert.deepEqual(await visible(db, OWNER), [SPACE_BUDGET, OWNER_PERSONAL]);
+});
+
+test("after, on a database that never got the type-aware rules: they are created", async (t) => {
+  const db = await database(t, { withTypeAware: false });
+  await db.exec(release);
+  assert.deepEqual(await visible(db, MEMBER), [SPACE_BUDGET, MEMBER_PERSONAL]);
+  await as(db, OWNER, "update public.shared_budgets set amount_cents = 120000 where id = $1", [SPACE_BUDGET]);
+  assert.equal(await amountOf(db, SPACE_BUDGET), 120000);
+  await as(db, MEMBER, "update public.shared_budgets set amount_cents = 35000 where id = $1", [MEMBER_PERSONAL]);
+  assert.equal(await amountOf(db, MEMBER_PERSONAL), 35000);
+  const { rows } = await db.query(
+    "select count(*)::int as n from pg_policies where tablename = 'shared_budgets'");
+  assert.equal(rows[0].n, 4);
 });

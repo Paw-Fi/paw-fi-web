@@ -34,8 +34,12 @@
 -- 5. A transaction written directly with a user's token could name any Space:
 --    the insert and update policies of expenses checked only its owner, so a
 --    signed-in user could place a row in a Space they do not belong to, where
---    its members would see it. No app writes expenses directly; every app write
---    goes through an Edge Function with the service role.
+--    its members would see it. The mobile and desktop apps write through
+--    service-role Edge Functions; the web dashboard updates and deletes its
+--    own rows directly. After this, a row that names a Space can be written
+--    directly only by a member of that Space, as update-expense already
+--    requires: someone who left a Space can no longer re-categorise rows
+--    still filed under it from the web dashboard.
 --
 -- After it:
 -- - whatsapp_verifications and cron_job_logs: service role only.
