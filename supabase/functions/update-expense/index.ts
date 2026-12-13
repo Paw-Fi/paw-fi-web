@@ -658,6 +658,9 @@ Deno.serve(
         }
       }
 
+      // Set when the structured name below is derived from the display
+      // merchant rather than sent.
+      let merchantStructuredNameDerived = false;
       if (updates.merchant !== undefined) {
         if (updates.merchant !== null && typeof updates.merchant !== "string") {
           return errorResponse(
@@ -684,6 +687,7 @@ Deno.serve(
         // return after changing Starbucks to Tesco.
         if (updates.merchant_structured_name === undefined) {
           updates.merchant_structured_name = updates.merchant;
+          merchantStructuredNameDerived = true;
         }
       }
 
@@ -1028,7 +1032,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -1054,6 +1058,21 @@ Deno.serve(
 
       if (!expense) {
         return errorResponse("Expense not found", "NOT_FOUND", 404);
+      }
+
+      // A merchant sent unchanged changes nothing. Desktop and some mobile
+      // edit paths resend the shown merchant with every edit; deriving its
+      // structured name would overwrite the resolved one, and the identity
+      // trigger would then drop the merchant identity and its logo.
+      if (
+        merchantStructuredNameDerived &&
+        (updates.merchant ?? null) ===
+          ((typeof (expense as any).merchant === "string" &&
+            (expense as any).merchant.trim()) ||
+            null)
+      ) {
+        delete updates.merchant;
+        delete updates.merchant_structured_name;
       }
 
       if (updates.category !== undefined) {

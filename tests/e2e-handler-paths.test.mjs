@@ -202,6 +202,63 @@ test("3. a bank-managed edit records evidence, writes overrides as before, and s
 
 // ── 4. Recurring ─────────────────────────────────────────────────────────────
 
+test("3b. editing one field of a bank transaction keeps its merchant through the next sync", () =>
+  withDatabase(async (pg) => {
+    const id = await insertExpense(pg, BANK_ROW);
+    // Desktop resends the merchant it shows with every edit; mobile sends only
+    // what changed. Neither may change the merchant.
+    for (const updates of [{ amount_cents: 1500 }, { amount_cents: 1600, merchant: BANK_ROW.merchant }]) {
+      const { result } = await edit(pg, id, updates);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    }
+    const row = await expenseRow(pg, id);
+    assert.equal(row.amount_cents, 1600);
+    assert.equal(row.merchant, BANK_ROW.merchant);
+    assert.ok(!("merchant" in (row.user_overrides ?? {})), JSON.stringify(row.user_overrides));
+    const projection = await loadModule("shared/bank-expense-projection.ts");
+    const plan = projection.exports.buildBankExpenseMutationPlan({
+      records: [{
+        ...BANK_ROW.providerFields,
+        provider_transaction_id: BANK_ROW.providerTransactionId,
+        bank_account_id: BANK_ROW.bankAccountId,
+        user_id: ALICE,
+        contact_id: null,
+      }],
+      transactions: [],
+      existingRows: [row],
+      providerPendingTransactionIds: new Map(),
+      cursorGeneration: 2,
+    });
+    for (const update of plan.updates) {
+      assert.equal(update.merchant ?? BANK_ROW.merchant, BANK_ROW.merchant, "the sync keeps the merchant");
+      assert.equal(update.amount_cents ?? 1600, 1600, "the sync keeps the user's amount");
+    }
+  }));
+
+test("3c. an edit that resends the merchant unchanged keeps its resolved identity", () =>
+  withDatabase(async (pg) => {
+    const merchantId = "a0000000-0000-4000-8000-0000000000c1";
+    await pg.query("insert into public.merchants(id) values ($1)", [merchantId]);
+    const id = await insertExpense(pg, { merchant: "Starbucks", description: "latte" });
+    await pg.query(
+      "update public.expenses set merchant_structured_name = 'Starbucks Coffee', merchant_id = $1 where id = $2",
+      [merchantId, id],
+    );
+    // Desktop resends the merchant it shows with every edit.
+    const { result } = await edit(pg, id, { amount_cents: 1500, merchant: "Starbucks" });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    let row = await expenseRow(pg, id);
+    assert.equal(row.amount_cents, 1500);
+    assert.equal(row.merchant, "Starbucks");
+    assert.equal(row.merchant_structured_name, "Starbucks Coffee");
+    assert.equal(row.merchant_id, merchantId);
+    // A real merchant change still replaces the identity evidence.
+    assert.equal((await edit(pg, id, { merchant: "Tesco" })).result.status, 200);
+    row = await expenseRow(pg, id);
+    assert.equal(row.merchant, "Tesco");
+    assert.equal(row.merchant_structured_name, "Tesco");
+  }));
+
 test("4. recurring: a series edit is evidence; confirming never re-classifies; an override is sanitised and not learned", () =>
   withDatabase(async (pg) => {
     const series = await insertExpense(pg, {
