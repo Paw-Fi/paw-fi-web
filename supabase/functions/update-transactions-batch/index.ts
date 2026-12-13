@@ -89,6 +89,33 @@ async function enrichMerchantDomains(
   });
 }
 
+// Clients retry 5xx and give up on 4xx, so the status must say which this
+// is. bulk_update_transactions refuses requests with its own messages
+// (SQLSTATE P0001), written for users; any other database detail stays here.
+function batchRpcError(error: { code?: string; message?: string }) {
+  const code = String(error?.code ?? "");
+  console.error("[update-transactions-batch] bulk_update_transactions failed:", code, error?.message);
+  if (code === "P0001") {
+    return json({ error: error.message, code: "REJECTED" }, 400);
+  }
+  if (code === "42501") {
+    return json({ error: "You do not have permission to edit these transactions", code: "FORBIDDEN" }, 403);
+  }
+  if (code.startsWith("22")) {
+    return json({ error: "The edit contains an invalid value", code: "VALIDATION_ERROR" }, 400);
+  }
+  if (code.startsWith("23")) {
+    return json({ error: "The edit conflicts with stored data", code: "CONFLICT" }, 409);
+  }
+  if (
+    code === "40001" || code === "40P01" || code === "55P03" || code === "57014" ||
+    code.startsWith("08") || code.startsWith("53") || code.startsWith("PGRST") || code === ""
+  ) {
+    return json({ error: "Temporarily unable to save the edit", code: "RETRYABLE" }, 503);
+  }
+  return json({ error: "Unable to save the edit", code: "SERVER_ERROR" }, 500);
+}
+
 Deno.serve(
   withCors(async (req) => {
     if (req.method === "OPTIONS") {
@@ -187,7 +214,7 @@ Deno.serve(
       p_descriptors_by_id: descriptors,
       ...(baselines ? { p_baselines_by_id: baselines } : {}),
     });
-    if (error) return json({ error: error.message }, 400);
+    if (error) return batchRpcError(error);
     const conflictsById = baselines
       ? keptNewerValues(data, updates, baselines)
       : {};

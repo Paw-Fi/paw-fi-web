@@ -175,6 +175,30 @@ async function bulkUpdateReturning(rows) {
   return { client, send: (body) => send({ transactionIds: [TRANSACTION], ...body }, sessionHeaders(TOKEN)) };
 }
 
+test("bulk update failures say whether a retry can succeed, without database detail", async () => {
+  const cases = [
+    [{ code: "P0001", message: "updates contains an unsupported field" }, 400, "updates contains an unsupported field"],
+    [{ code: "22P02", message: "invalid input syntax for type uuid: \"x\"" }, 400, null],
+    [{ code: "23505", message: "duplicate key value violates unique constraint \"idx\"" }, 409, null],
+    [{ code: "42501", message: "permission denied for function bulk_update_transactions" }, 403, null],
+    [{ code: "40P01", message: "deadlock detected" }, 503, null],
+    [{ code: "57014", message: "canceling statement due to statement timeout" }, 503, null],
+    [{ code: "PGRST202", message: "Could not find the function" }, 503, null],
+    [{ code: "XX000", message: "internal error at relation \"expenses\"" }, 500, null],
+  ];
+  for (const [error, status, message] of cases) {
+    const client = createScriptedClient({
+      sessions: { [TOKEN]: USER },
+      rpc: () => ({ data: null, error }),
+    });
+    const { send } = await loadHandler("update-transactions-batch/index.ts", { client });
+    const response = await send({ transactionIds: [TRANSACTION], updates: { category: "groceries" } }, sessionHeaders(TOKEN));
+    assert.equal(response.status, status, error.code);
+    if (message) assert.equal(response.body.error, message);
+    else assert.ok(!JSON.stringify(response.body).includes(error.message), error.code);
+  }
+});
+
 test("bulk update forwards per-row baselines and names the rows that kept newer values", async () => {
   const { client, send } = await bulkUpdateReturning([
     { id: TRANSACTION, category: "drinks", merchant: "Blue Bottle" },
