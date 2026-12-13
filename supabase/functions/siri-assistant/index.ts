@@ -280,20 +280,26 @@ async function queryExpenseRows(
   return data ?? [];
 }
 
-function summarizeCategories(
-  rows: Array<{
-    amount_cents: number;
-    category: string | null;
-    analytics_spending_multiplier: number;
-  }>,
-) {
+interface SpendingRow {
+  amount_cents: number;
+  category: string | null;
+  analytics_spending_multiplier: number;
+}
+
+// What a transaction adds to spending: its amount weighted by the spending
+// multiplier (1 for spending, 0 for income, transfers and unknowns, -1 for
+// refunds; amounts are stored positive).
+function spendingCents(row: SpendingRow): number {
+  return Math.abs(Number(row.amount_cents) || 0) *
+    Number(row.analytics_spending_multiplier || 0);
+}
+
+function summarizeCategories(rows: SpendingRow[]) {
   const totals = new Map<string, number>();
   let total = 0;
 
   for (const row of rows) {
-    const amount =
-      Math.abs(Number(row.amount_cents) || 0) *
-      Number(row.analytics_spending_multiplier || 0);
+    const amount = spendingCents(row);
     if (amount === 0) continue;
     total += amount;
     const category = (row.category || "other").trim().toLowerCase() || "other";
@@ -392,14 +398,16 @@ async function buildSpendTotalResponse(
         }
       : await buildDateRangeFromPeriodLabel(supabase, userId, body.periodLabel);
 
-  const rows = await queryExpenseRows(
+  // Only rows that move spending, by the rule of the category breakdown:
+  // income, transfers and other zero-weight rows are not expenses.
+  const rows = (await queryExpenseRows(
     supabase,
     userId,
     scope,
     period.startDate,
     period.endDate,
     normalizedCurrency,
-  );
+  )).filter((row: SpendingRow) => spendingCents(row) !== 0);
 
   if (rows.length === 0) {
     return {
@@ -432,12 +440,10 @@ async function buildSpendTotalResponse(
   const currency =
     normalizedCurrency || currencies[0] || preferredCurrency || "USD";
   const totalCents = rows.reduce(
-    (sum: number, row: any) => sum + (Number(row.amount_cents) || 0),
+    (sum: number, row: SpendingRow) => sum + spendingCents(row),
     0,
   );
-  const categories = summarizeCategories(
-    rows as Array<{ amount_cents: number; category: string | null }>,
-  );
+  const categories = summarizeCategories(rows);
   const topCategory = categories[0];
   let speech = `${period.label[0].toUpperCase()}${period.label.slice(
     1,
@@ -525,9 +531,7 @@ async function buildSpendAnalysisResponse(
     period.endDate,
     totalData.currency as string,
   );
-  const categories = summarizeCategories(
-    rows as Array<{ amount_cents: number; category: string | null }>,
-  ).slice(0, 3);
+  const categories = summarizeCategories(rows).slice(0, 3);
 
   let budgetMessage = "";
   const budgetStatus = await getBudgetStatusDirect(

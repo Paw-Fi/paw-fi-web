@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule, scriptedSupabase } from "./verify-harness.mjs";
+import { applyPostgrestFilters } from "./support/postgrest-filters.mjs";
 
 const CALLER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -52,75 +53,6 @@ function seed(type) {
   }));
 }
 
-// ── A PostgREST filter evaluator for the operators these handlers use ──────
-
-function splitTopLevel(text) {
-  const parts = [];
-  let depth = 0;
-  let current = "";
-  for (const character of text) {
-    if (character === "(") depth++;
-    if (character === ")") depth--;
-    if (character === "," && depth === 0) {
-      parts.push(current);
-      current = "";
-    } else current += character;
-  }
-  if (current) parts.push(current);
-  return parts;
-}
-
-function compare(actual, operator, expected) {
-  switch (operator) {
-    case "eq":
-      return actual != null && String(actual) === String(expected);
-    case "is":
-      return expected === null || expected === "null"
-        ? actual == null
-        : actual === (String(expected) === "true");
-    case "in":
-      return actual != null && expected.map(String).includes(String(actual));
-    case "gte":
-      return actual != null && String(actual) >= String(expected);
-    case "lte":
-      return actual != null && String(actual) <= String(expected);
-    default:
-      throw new Error(`Unsupported operator ${operator}`);
-  }
-}
-
-function matches(row, condition) {
-  if (condition.startsWith("and(")) {
-    return splitTopLevel(condition.slice(4, -1)).every((part) => matches(row, part));
-  }
-  const [column, operator, ...rest] = condition.split(".");
-  const value = rest.join(".");
-  return compare(row[column], operator, operator === "in" ? value.slice(1, -1).split(",") : value);
-}
-
-function query(rows, filters) {
-  let result = rows;
-  let range = null;
-  for (const [method, ...args] of filters) {
-    if (method === "or") {
-      result = result.filter((row) => splitTopLevel(args[0]).some((part) => matches(row, part)));
-    } else if (method === "not") {
-      result = result.filter((row) => !compare(row[args[0]], args[1], args[2]));
-    } else if (["eq", "is", "in", "gte", "lte"].includes(method)) {
-      result = result.filter((row) => compare(row[args[0]], method, args[1]));
-    } else if (method === "range") {
-      range = args;
-    } else if (method !== "order" && method !== "limit") {
-      throw new Error(`Unsupported filter ${method}`);
-    }
-  }
-  return {
-    data: range ? result.slice(range[0], range[1] + 1) : result,
-    count: result.length,
-    error: null,
-  };
-}
-
 const filtered = (request, column) =>
   request.filters.some(([method, name]) => method === "eq" && name === column);
 
@@ -130,7 +62,7 @@ function database(transactions) {
     if (request.kind !== "table") throw new Error(`Unexpected ${request.kind} ${request.name}`);
     switch (request.name) {
       case "expenses":
-        return query(transactions, request.filters);
+        return applyPostgrestFilters(transactions, request.filters);
       case "household_members":
         // Membership lists, and siri-assistant's membership check.
         return request.single
