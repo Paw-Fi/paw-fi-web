@@ -6,6 +6,7 @@ import { completeRecurringOccurrenceSplitMembers } from "../shared/recurring-occ
 import {
   isRecurringOccurrenceRequestBody,
   recurringOccurrenceDatabaseFailure,
+  recurringOccurrenceRecordFailure,
 } from "../shared/recurring-occurrence-errors.ts";
 
 interface RequestBody {
@@ -198,7 +199,7 @@ Deno.serve(withCors(async (req) => {
       },
     );
     if (error) {
-      const failure = recurringOccurrenceDatabaseFailure(error);
+      const failure = recurringOccurrenceRecordFailure(error);
       return response(failure.body, failure.status);
     }
     return response({ success: true, data });

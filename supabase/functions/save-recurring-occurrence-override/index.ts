@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import {
   isRecurringOccurrenceRequestBody,
   recurringOccurrenceDatabaseFailure,
+  recurringOccurrenceRecordFailure,
 } from "../shared/recurring-occurrence-errors.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
@@ -152,7 +153,7 @@ Deno.serve(withCors(async (req) => {
       },
     );
     if (error) {
-      const failure = recurringOccurrenceDatabaseFailure(error);
+      const failure = recurringOccurrenceRecordFailure(error);
       return response(failure.body, failure.status);
     }
     return response({ success: true, data });
