@@ -11,6 +11,7 @@ import {
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -260,9 +261,9 @@ async function queryExpenseRows(
 
   if (scope.householdId) {
     query = query.eq("household_id", scope.householdId);
-    if (scope.isPortfolio) {
-      query = query.eq("user_id", userId);
-    }
+    query = scope.isPortfolio
+      ? query.eq("user_id", userId)
+      : query.or(visibleToCallerFilter(userId));
   } else {
     query = query.eq("user_id", userId).is("household_id", null);
   }
@@ -276,12 +277,7 @@ async function queryExpenseRows(
     throw new Error(`Failed to load spending data: ${error.message}`);
   }
 
-  return (data ?? []).filter(
-    (row) =>
-      !scope.householdId ||
-      row.user_id === userId ||
-      row.privacy_scope !== "balances_only",
-  );
+  return data ?? [];
 }
 
 function summarizeCategories(

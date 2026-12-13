@@ -13,6 +13,7 @@ import {
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
+import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -322,13 +323,17 @@ Deno.serve(withCors(async (req: Request) => {
     } else if (body.householdOnly === true) {
       // ONLY regular (non-portfolio) shared space expenses
       if (nonPortfolioSpaceIds.length) {
-        query = query.in("household_id", nonPortfolioSpaceIds);
+        query = query
+          .in("household_id", nonPortfolioSpaceIds)
+          .or(visibleToCallerFilter(userId));
       } else {
         query = query.eq("id", "00000000-0000-0000-0000-000000000000");
       }
     } else if (safeHouseholdId) {
       // Specific space
-      query = query.eq("household_id", safeHouseholdId);
+      query = query
+        .eq("household_id", safeHouseholdId)
+        .or(visibleToCallerFilter(userId));
     } else {
       if (body.isPortfolio === true) {
         // Portfolio-only view (still user-scoped)
