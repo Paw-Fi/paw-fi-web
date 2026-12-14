@@ -3,11 +3,11 @@
 // category breakdown weighted each row by analytics_spending_multiplier
 // (1 spending, 0 income/transfers, -1 refunds). The total and the count now
 // use the breakdown's rule. These run the real handler against a scripted
-// database that applies the PostgREST filters it sends to seeded rows.
+// database that provides the spending snapshot for seeded rows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule, scriptedSupabase } from "./verify-harness.mjs";
-import { applyPostgrestFilters } from "./support/postgrest-filters.mjs";
+import { siriSpendingFixture } from "./support/siri-spending-fixture.mjs";
 
 const CALLER = "11111111-1111-4111-8111-111111111111";
 const env = {
@@ -31,8 +31,8 @@ async function spendTotal(transactions) {
     if (request.kind === "auth") return { data: { user: { id: CALLER } }, error: null };
     if (request.kind === "table" && request.name === "user_contacts")
       return { data: { id: "contact", preferred_currency: "EUR" }, error: null };
-    if (request.kind === "table" && request.name === "expenses")
-      return applyPostgrestFilters(transactions, request.filters);
+    if (request.kind === "rpc" && request.name === "siri_spending_snapshot_v1")
+      return siriSpendingFixture(transactions, request.args);
     throw new Error(`Unexpected request ${request.kind} ${request.name}`);
   });
   const fn = await loadModule("siri-assistant/index.ts", {

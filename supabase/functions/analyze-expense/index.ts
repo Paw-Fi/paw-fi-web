@@ -74,6 +74,7 @@ import {
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 import { formatDateInTimeZone } from "../shared/bot/date-utils.ts";
+import { loadHouseholdMembersWithNames } from "../shared/bot/household-utils.ts";
 
 import {
   type AiCaptureDefaults,
@@ -1224,15 +1225,16 @@ Deno.serve(withCors(async (req: Request) => {
           })
           : supabaseAuthed;
 
-        const { data: members, error: membersError } = await reader
-          .from("household_members")
-          .select("user_id, users(full_name)")
-          .eq("household_id", body.householdId);
-
-        if (!membersError && Array.isArray(members) && members.length > 0) {
-          body.householdMembers = members.map((m: any) => ({
-            userId: m.user_id,
-            userName: m.users?.full_name ?? null,
+        // household_members.user_id references auth.users, so the names
+        // cannot be embedded from it; the helper reads them separately.
+        const members = await loadHouseholdMembersWithNames(
+          reader,
+          body.householdId,
+        );
+        if (members && members.length > 0) {
+          body.householdMembers = members.map((member) => ({
+            userId: member.user_id,
+            userName: member.users?.full_name ?? null,
           }));
         }
         logStage("household_enrichment", requestStartedAt);

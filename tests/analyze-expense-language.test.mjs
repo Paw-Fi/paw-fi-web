@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-response-language.ts";
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
+import { loadHouseholdMembersWithNames } from "../supabase/functions/shared/bot/household-utils.ts";
 import {
   parseInteractiveDestinationPolicy,
   parseInteractiveRequest,
@@ -22,6 +23,9 @@ function harness({
   resolverSession = null,
   // Whether the caller is a member of the requested household.
   member = true,
+  // The household's member rows and their public profiles.
+  members = [],
+  profiles = [],
 } = {}) {
   let handler;
   const queries = [];
@@ -38,6 +42,7 @@ function harness({
       const builder = {
         select: (fields) => { query.fields = fields; return builder; },
         eq: (field, value) => { query[field] = value; return builder; },
+        in: (field, values) => { query[field] = values; return builder; },
         order: () => builder,
         limit: () => builder,
         maybeSingle: async () => table === "household_members"
@@ -46,8 +51,17 @@ function harness({
             data: { preferred_language: preferredLanguage, preferred_timezone: "Asia/Tokyo" },
             error: preferenceError ?? null,
           },
-        // The member list read for household enrichment.
-        then: (resolve) => resolve({ data: [], error: null }),
+        // The member list read for household enrichment. As in PostgREST,
+        // public.users cannot be embedded from household_members.
+        then: (resolve) => resolve(
+          table === "household_members" && /\busers\s*\(/.test(query.fields ?? "")
+            ? { data: null, error: { code: "PGRST200", message: "no relationship" } }
+            : table === "household_members"
+            ? { data: members.map((user_id) => ({ user_id })), error: null }
+            : table === "users"
+            ? { data: profiles.filter((row) => (query.id ?? []).includes(row.id)), error: null }
+            : { data: [], error: null },
+        ),
       };
       return builder;
     },
@@ -127,6 +141,7 @@ function harness({
     "../shared/currency-validator.ts": { VALID_CURRENCIES: ["JPY", "USD"] },
     "../shared/ai-response-language.ts": { resolveAiResponseLanguage },
     "../shared/bot/date-utils.ts": { formatDateInTimeZone: () => "2026-10-08" },
+    "../shared/bot/household-utils.ts": { loadHouseholdMembersWithNames },
     "../shared/ai-capture-defaults.ts": {
       parseAiCaptureDefaults: () => null,
       applyAiCaptureDefaults: (body) => body,
@@ -233,6 +248,23 @@ test("resolver off: analysis runs without a session and with today's reads only"
     assert.equal("categoryResolver" in fixture.enriched[0].execution, false);
     assert.equal(fixture.membershipChecks().length, checks);
   }
+});
+
+test("a shared household's members reach the analysis with their names", async () => {
+  const fixture = harness({
+    members: ["actor", "bob"],
+    profiles: [
+      { id: "actor", full_name: "Akira Sato", email: "akira@example.com" },
+      { id: "bob", full_name: "Bob Tanaka", email: "bob@example.com" },
+    ],
+  });
+  const response = await fixture.analyze({ householdId: HOUSEHOLD });
+  assert.equal(response.status, 200, fixture.errors.join("\n"));
+  // Compared as JSON: the handler's objects come from the sandbox's realm.
+  assert.equal(JSON.stringify(fixture.enriched[0].body.householdMembers), JSON.stringify([
+    { userId: "actor", userName: "Akira Sato" },
+    { userId: "bob", userName: "Bob Tanaka" },
+  ]));
 });
 
 for (const [name, body, member, expected, checks] of [

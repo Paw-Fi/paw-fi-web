@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule, scriptedSupabase } from "./verify-harness.mjs";
 import { applyPostgrestFilters } from "./support/postgrest-filters.mjs";
+import { siriSpendingFixture } from "./support/siri-spending-fixture.mjs";
 
 const CALLER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -59,6 +60,9 @@ const filtered = (request, column) =>
 function database(transactions) {
   return scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: CALLER } }, error: null };
+    if (request.kind === "rpc" && request.name === "siri_spending_snapshot_v1") {
+      return siriSpendingFixture(transactions, request.args);
+    }
     if (request.kind !== "table") throw new Error(`Unexpected ${request.kind} ${request.name}`);
     switch (request.name) {
       case "expenses":

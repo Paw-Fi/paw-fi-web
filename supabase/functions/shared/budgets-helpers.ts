@@ -692,16 +692,11 @@ export async function createOrUpdateBudget(
   currency: string,
   total_budget_cents: number,
   _isPortfolio: boolean = false,
+  resolvedPeriodStart?: string,
 ) {
-  const financialMonthStartDay = await resolveFinancialMonthStartDay(
-    supabase,
-    userId,
-  );
-  const financialPeriodStart = parseFinancialPeriodRangeUtc(
-    period_month,
-    financialMonthStartDay,
-    { fullDateIsDateInPeriod: true },
-  ).monthStartStr;
+  const financialPeriodStart = resolvedPeriodStart ??
+    (await resolveFinancialPeriodRangeForUser(supabase, userId, period_month))
+      .monthStartStr;
   const normalizedPeriodMonth = budgetAnchorMonth(financialPeriodStart);
   const updatedAt = new Date().toISOString();
   const payload: any = {
@@ -927,16 +922,14 @@ export async function getBudgetStatusDirect(
   currency: string,
   isPortfolio: boolean = false,
   contactId?: string,
+  resolved?: {
+    monthStartStr: string;
+    nextMonthStr: string;
+    spending: { totalCents: number; byCategory: Record<string, number> };
+  },
 ) {
-  const financialMonthStartDay = await resolveFinancialMonthStartDay(
-    supabase,
-    userId,
-  );
-  const { monthStartStr, nextMonthStr } = parseFinancialPeriodRangeUtc(
-    period_month,
-    financialMonthStartDay,
-    { fullDateIsDateInPeriod: true },
-  );
+  const { monthStartStr, nextMonthStr } = resolved ??
+    await resolveFinancialPeriodRangeForUser(supabase, userId, period_month);
   const budgetPeriodMonth = budgetAnchorMonth(monthStartStr);
 
   const loadBudget = async (storageMonth: string) => {
@@ -1006,56 +999,65 @@ export async function getBudgetStatusDirect(
     categoryToEnvelope[cat] = list;
   });
 
-  // Fetch expenses for the month to compute spending
-  let expensesQuery = supabase
-    .from("expenses")
-    .select(
-      "amount_cents, category, currency, date, household_id, user_id, contact_id, type, privacy_scope, analytics_is_final, analytics_spending_multiplier",
-    )
-    .eq("currency", currency)
-    .eq("analytics_is_final", true)
-    .is("deleted_at", null)
-    .gte("date", monthStartStr)
-    .lt("date", nextMonthStr);
-
-  if (householdId) {
-    expensesQuery = expensesQuery.eq("household_id", householdId);
-    // Portfolio spaces behave like personal (user-scoped), regular household spaces aggregate by household.
-    if (isPortfolio === true) {
-      expensesQuery = expensesQuery.eq("user_id", userId);
+  const spentMap: Record<string, number> = {};
+  let totalSpent = resolved?.spending.totalCents ?? 0;
+  if (resolved) {
+    for (
+      const [category, cents] of Object.entries(resolved.spending.byCategory)
+    ) {
+      for (const envelopeId of categoryToEnvelope[category] ?? []) {
+        spentMap[envelopeId] = (spentMap[envelopeId] ?? 0) + cents;
+      }
     }
   } else {
-    expensesQuery = expensesQuery
-      .eq("contact_id", contactId ?? userId)
-      .is("household_id", null);
+    // Fetch expenses for the month to compute spending
+    let expensesQuery = supabase
+      .from("expenses")
+      .select(
+        "amount_cents, category, currency, date, household_id, user_id, contact_id, type, privacy_scope, analytics_is_final, analytics_spending_multiplier",
+      )
+      .eq("currency", currency)
+      .eq("analytics_is_final", true)
+      .is("deleted_at", null)
+      .gte("date", monthStartStr)
+      .lt("date", nextMonthStr);
+
+    if (householdId) {
+      expensesQuery = expensesQuery.eq("household_id", householdId);
+      // Portfolio spaces behave like personal (user-scoped), regular household spaces aggregate by household.
+      if (isPortfolio === true) {
+        expensesQuery = expensesQuery.eq("user_id", userId);
+      }
+    } else {
+      expensesQuery = expensesQuery
+        .eq("contact_id", contactId ?? userId)
+        .is("household_id", null);
+    }
+
+    const { data: expenses, error: expErr } = await expensesQuery;
+    if (expErr) return { error: expErr };
+
+    (expenses || []).forEach((e: any) => {
+      const amt = Math.abs(Number(e.amount_cents) || 0) *
+        Number(e.analytics_spending_multiplier || 0);
+      if (amt === 0) return;
+      totalSpent += amt;
+      if (
+        householdId &&
+        e.user_id !== userId &&
+        e.privacy_scope === "balances_only"
+      ) {
+        return;
+      }
+      const cat = String(e.category || "").toLowerCase();
+      const envList = categoryToEnvelope[cat];
+      if (envList && envList.length) {
+        envList.forEach((envId) => {
+          spentMap[envId] = (spentMap[envId] || 0) + amt;
+        });
+      }
+    });
   }
-
-  const { data: expenses, error: expErr } = await expensesQuery;
-  if (expErr) return { error: expErr };
-
-  const spentMap: Record<string, number> = {};
-  let totalSpent = 0;
-  (expenses || []).forEach((e: any) => {
-    const amt =
-      Math.abs(Number(e.amount_cents) || 0) *
-      Number(e.analytics_spending_multiplier || 0);
-    if (amt === 0) return;
-    totalSpent += amt;
-    if (
-      householdId &&
-      e.user_id !== userId &&
-      e.privacy_scope === "balances_only"
-    ) {
-      return;
-    }
-    const cat = String(e.category || "").toLowerCase();
-    const envList = categoryToEnvelope[cat];
-    if (envList && envList.length) {
-      envList.forEach((envId) => {
-        spentMap[envId] = (spentMap[envId] || 0) + amt;
-      });
-    }
-  });
 
   // Pockets V2: Pockets with explicit transaction decisions or all-currency
   // tracking use the authoritative server membership; legacy Pockets keep

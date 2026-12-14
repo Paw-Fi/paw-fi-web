@@ -5,13 +5,23 @@ import { authenticateUser } from "../shared/auth.ts";
 import {
   createOrUpdateBudget,
   getBudgetStatusDirect,
-  resolveFinancialPeriodRangeForUser,
   type SupabaseClient as BudgetSupabaseClient,
 } from "../shared/budgets-helpers.ts";
+import { amountPrecisionIssue } from "../shared/currency-precision.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
-import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
+import {
+  makeBudgetConfirmation,
+  readBudgetConfirmation,
+  type SiriBudgetTarget,
+} from "./budget-confirmation.ts";
+import {
+  resolveSiriRequest,
+  type SiriAssistantRequest,
+  type SiriPeriod,
+  SiriResolutionError,
+} from "./request-resolution.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -22,16 +32,8 @@ type SiriAssistantAction =
   | "spend.total"
   | "spend.analysis";
 
-interface SiriAssistantRequestBody {
-  action?: SiriAssistantAction;
-  householdId?: string;
-  isPortfolio?: boolean;
-  currency?: string;
-  amount?: number;
-  periodMonth?: string;
-  periodLabel?: string;
-  startDate?: string;
-  endDate?: string;
+interface SiriAssistantRequestBody extends SiriAssistantRequest {
+  resolvedPeriod?: SiriPeriod;
 }
 
 interface ResolvedScope {
@@ -51,31 +53,37 @@ function errorResponse(message: string, status = 400, details?: unknown) {
   return jsonResponse({ success: false, error: message, details }, status);
 }
 
+function currencyCode(value: unknown): string | null {
+  if (value == null) return null;
+  if (
+    typeof value !== "string" ||
+    !VALID_CURRENCIES.includes(value.trim().toUpperCase())
+  ) {
+    throw new SiriResolutionError("Provide a supported ISO currency code.");
+  }
+  return value.trim().toUpperCase();
+}
+
 function sanitizeUuid(value?: string | null): string | null {
-  if (!value) return null;
+  if (value == null) return null;
+  if (typeof value !== "string") {
+    throw new SiriResolutionError("Invalid destination Space.");
+  }
   const trimmed = value.trim();
-  return UUID_REGEX.test(trimmed) ? trimmed : null;
-}
-
-function normalizeDateInput(value?: string | null): string | null {
-  if (!value) return null;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString().slice(0, 10);
-}
-
-function normalizePeriodMonth(value?: string | null): string {
-  const now = new Date();
-  const fallback = now.toISOString().slice(0, 10);
-  if (typeof value !== "string") return fallback;
-  const trimmed = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  return /^\d{4}-\d{2}$/.test(trimmed) ? trimmed : fallback;
+  if (!UUID_REGEX.test(trimmed)) {
+    throw new SiriResolutionError("Invalid destination Space.");
+  }
+  return trimmed;
 }
 
 function formatMoney(amountCents: number, currency: string): string {
   const symbol = getCurrencySymbol(currency) || currency.toUpperCase();
-  return `${symbol}${(amountCents / 100).toFixed(2)}`;
+  if (!Number.isSafeInteger(amountCents)) {
+    throw new Error("Amount exceeds supported precision.");
+  }
+  const absolute = BigInt(Math.abs(amountCents));
+  const minor = String(absolute % 100n).padStart(2, "0");
+  return `${symbol}${amountCents < 0 ? "-" : ""}${absolute / 100n}.${minor}`;
 }
 
 function titleCaseCategory(value: string): string {
@@ -87,80 +95,12 @@ function titleCaseCategory(value: string): string {
     .join(" ");
 }
 
-function currentMonthLabel(): string {
-  return "this month";
-}
-
-async function buildDateRangeFromPeriodLabel(
-  supabase: BudgetSupabaseClient,
-  userId: string,
-  periodLabel?: string | null,
-): Promise<{
-  startDate: string;
-  endDate: string;
-  label: string;
-}> {
-  const now = new Date();
-  const label = (periodLabel || "").trim().toLowerCase();
-  const end = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-
-  if (label === "today") {
-    const day = end.toISOString().slice(0, 10);
-    return { startDate: day, endDate: day, label: "today" };
-  }
-
-  if (label === "this week") {
-    const weekday = end.getUTCDay();
-    const offset = weekday === 0 ? 6 : weekday - 1;
-    const start = new Date(end);
-    start.setUTCDate(start.getUTCDate() - offset);
-    return {
-      startDate: start.toISOString().slice(0, 10),
-      endDate: end.toISOString().slice(0, 10),
-      label: "this week",
-    };
-  }
-
-  if (label === "last month") {
-    const currentPeriod = await resolveFinancialPeriodRangeForUser(
-      supabase,
-      userId,
-      end.toISOString().slice(0, 10),
-    );
-    const previousPeriodDate = new Date(
-      `${currentPeriod.monthStartStr}T00:00:00Z`,
-    );
-    previousPeriodDate.setUTCDate(previousPeriodDate.getUTCDate() - 1);
-    const previousPeriod = await resolveFinancialPeriodRangeForUser(
-      supabase,
-      userId,
-      previousPeriodDate.toISOString().slice(0, 10),
-    );
-    return {
-      startDate: previousPeriod.monthStartStr,
-      endDate: previousPeriodDate.toISOString().slice(0, 10),
-      label: "last month",
-    };
-  }
-
-  const period = await resolveFinancialPeriodRangeForUser(
-    supabase,
-    userId,
-    end.toISOString().slice(0, 10),
-  );
-  return {
-    startDate: period.monthStartStr,
-    endDate: end.toISOString().slice(0, 10),
-    label: currentMonthLabel(),
-  };
-}
-
 async function loadUserContext(supabase: BudgetSupabaseClient, userId: string) {
   const { data, error } = await supabase
     .from("user_contacts")
-    .select("id, preferred_currency")
+    .select(
+      "id, preferred_currency, preferred_timezone, preferred_language, financial_month_start_day",
+    )
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(1)
@@ -177,9 +117,18 @@ async function loadUserContext(supabase: BudgetSupabaseClient, userId: string) {
 
   return {
     contactId: (data?.id as string | undefined) ?? null,
-    preferredCurrency: validateCurrency(
+    preferredCurrency: currencyCode(
       data?.preferred_currency as string | undefined,
     ),
+    timezone: typeof data?.preferred_timezone === "string"
+      ? data.preferred_timezone
+      : null,
+    language: typeof data?.preferred_language === "string"
+      ? data.preferred_language
+      : "en",
+    financialStartDay: typeof data?.financial_month_start_day === "number"
+      ? data.financial_month_start_day
+      : 1,
   };
 }
 
@@ -230,8 +179,9 @@ async function resolveScope(
     }
   }
 
-  const displayName =
-    typeof household.name === "string" ? household.name : "that space";
+  const displayName = typeof household.name === "string"
+    ? household.name
+    : "that space";
 
   return {
     householdId,
@@ -240,79 +190,108 @@ async function resolveScope(
   };
 }
 
-async function queryExpenseRows(
+interface SpendingCategory {
+  currency: string;
+  category: string;
+  transactionCount: number;
+  spendingCents: bigint;
+  cycleCents: bigint;
+}
+
+function safeCents(value: bigint): number {
+  const cents = Number(value);
+  if (!Number.isSafeInteger(cents)) {
+    throw new Error("Spending total exceeds supported precision.");
+  }
+  return cents;
+}
+
+async function spendingSnapshot(
   supabase: BudgetSupabaseClient,
   userId: string,
   scope: ResolvedScope,
-  startDate: string,
-  endDate: string,
-  currency?: string | null,
+  period: SiriPeriod,
+  currency: string | null,
+  includeBudget: boolean,
+): Promise<SpendingCategory[]> {
+  const { data, error } = await supabase.rpc("siri_spending_snapshot_v1", {
+    p_actor: userId,
+    p_space: scope.householdId,
+    p_start: period.startDate,
+    p_end: period.endDate,
+    p_budget_end: includeBudget ? period.budgetEndDate : null,
+    p_currency: currency,
+  });
+  if (!error && data === null) {
+    throw new Error("You do not have access to that space.");
+  }
+  if (error || !Array.isArray(data)) {
+    throw new Error("Unable to load complete spending data.");
+  }
+  return data.map((row) => {
+    const code = currencyCode(row.currency);
+    if (
+      !code || row.valid !== true ||
+      typeof row.category !== "string" ||
+      typeof row.spending_cents !== "string" ||
+      typeof row.cycle_cents !== "string" ||
+      !Number.isSafeInteger(row.transaction_count) || row.transaction_count < 0
+    ) {
+      throw new Error("Invalid spending data.");
+    }
+    return {
+      currency: code,
+      category: row.category,
+      transactionCount: row.transaction_count,
+      spendingCents: BigInt(row.spending_cents),
+      cycleCents: BigInt(row.cycle_cents),
+    };
+  });
+}
+
+function budgetReadOptions(
+  period: SiriPeriod,
+  rows: SpendingCategory[],
+  currency: string,
 ) {
-  let query = supabase
-    .from("expenses")
-    .select(
-      "amount_cents, currency, category, date, user_id, privacy_scope, analytics_is_final, analytics_spending_multiplier",
-    )
-    .eq("analytics_is_final", true)
-    .is("deleted_at", null)
-    .gte("date", startDate)
-    .lte("date", endDate)
-    .order("date", { ascending: false });
-
-  if (scope.householdId) {
-    query = query.eq("household_id", scope.householdId);
-    query = scope.isPortfolio
-      ? query.eq("user_id", userId)
-      : query.or(visibleToCallerFilter(userId));
-  } else {
-    query = query.eq("user_id", userId).is("household_id", null);
-  }
-
-  if (currency) {
-    query = query.eq("currency", currency);
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(`Failed to load spending data: ${error.message}`);
-  }
-
-  return data ?? [];
-}
-
-interface SpendingRow {
-  amount_cents: number;
-  category: string | null;
-  analytics_spending_multiplier: number;
-}
-
-// What a transaction adds to spending: its amount weighted by the spending
-// multiplier (1 for spending, 0 for income, transfers and unknowns, -1 for
-// refunds; amounts are stored positive).
-function spendingCents(row: SpendingRow): number {
-  return Math.abs(Number(row.amount_cents) || 0) *
-    Number(row.analytics_spending_multiplier || 0);
-}
-
-function summarizeCategories(rows: SpendingRow[]) {
-  const totals = new Map<string, number>();
-  let total = 0;
-
+  const next = new Date(`${period.budgetEndDate}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const byCategory: Record<string, number> = Object.create(null);
+  let total = 0n;
   for (const row of rows) {
-    const amount = spendingCents(row);
-    if (amount === 0) continue;
-    total += amount;
-    const category = (row.category || "other").trim().toLowerCase() || "other";
-    totals.set(category, (totals.get(category) || 0) + amount);
+    if (row.currency !== currency) continue;
+    total += row.cycleCents;
+    byCategory[row.category] = safeCents(row.cycleCents);
   }
+  return {
+    monthStartStr: period.budgetPeriod!,
+    nextMonthStr: next.toISOString().slice(0, 10),
+    spending: { totalCents: safeCents(total), byCategory },
+  };
+}
 
-  return Array.from(totals.entries())
-    .map(([category, amountCents]) => ({
-      category,
-      amountCents,
-      share: total > 0 ? amountCents / total : 0,
-    }))
-    .sort((left, right) => right.amountCents - left.amountCents);
+function requestedCurrency(body: SiriAssistantRequest) {
+  // A saved Set Budget action with a blank currency still targets USD after
+  // either the backend or the app is upgraded. Untargeted v2 spending can
+  // describe multiple currencies without changing a budget.
+  return currencyCode(body.currency) ??
+    (body.resolutionVersion == null || body.action?.startsWith("budget.")
+      ? "USD"
+      : null);
+}
+
+function budgetAmountCents(amount: unknown, currency: string) {
+  if (
+    typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0 ||
+    !Number.isSafeInteger(Math.round(amount * 100)) ||
+    Math.round(amount * 100) <= 0 ||
+    amountPrecisionIssue(amount, currency)
+  ) {
+    throw new SiriResolutionError(
+      "Provide a positive budget amount that can be recorded exactly in that currency.",
+    );
+  }
+  return Math.round(amount * 100);
 }
 
 async function buildBudgetStatusResponse(
@@ -323,9 +302,17 @@ async function buildBudgetStatusResponse(
   contactId: string | null,
   body: SiriAssistantRequestBody,
 ) {
-  const currency =
-    validateCurrency(body.currency) || preferredCurrency || "USD";
-  const periodMonth = normalizePeriodMonth(body.periodMonth);
+  const currency = requestedCurrency(body) || preferredCurrency || "USD";
+  const period = body.resolvedPeriod!;
+  const periodMonth = period.budgetPeriod!;
+  const rows = await spendingSnapshot(
+    supabase,
+    userId,
+    scope,
+    period,
+    currency,
+    true,
+  );
   const budgetStatus = await getBudgetStatusDirect(
     supabase,
     userId,
@@ -334,6 +321,7 @@ async function buildBudgetStatusResponse(
     currency,
     scope.isPortfolio,
     contactId ?? undefined,
+    budgetReadOptions(period, rows, currency),
   );
 
   if ((budgetStatus as { error?: { message?: string } }).error) {
@@ -347,7 +335,10 @@ async function buildBudgetStatusResponse(
     return {
       success: true,
       data: {
-        speech: `You do not have a ${currency} budget set for ${scope.displayName} this month yet.`,
+        speech:
+          `You do not have a ${currency} budget set for ${scope.displayName} ${
+            body.resolvedPeriod!.label
+          }.`,
         shouldOpenApp: false,
       },
     };
@@ -361,7 +352,9 @@ async function buildBudgetStatusResponse(
     .slice()
     .sort((left: any, right: any) => right.spent_cents - left.spent_cents)[0];
 
-  let speech = `For ${scope.displayName}, you have ${remaining} left out of ${budget} this month. You have spent ${spent} so far.`;
+  let speech = `For ${scope.displayName} ${
+    body.resolvedPeriod!.label
+  }, you have ${remaining} left out of ${budget}. You have spent ${spent}.`;
   if (leadEnvelope?.name) {
     speech += ` ${leadEnvelope.name} is your biggest pocket right now.`;
   }
@@ -384,44 +377,31 @@ async function buildSpendTotalResponse(
   preferredCurrency: string | null,
   body: SiriAssistantRequestBody,
 ) {
-  const normalizedCurrency = validateCurrency(body.currency);
-  const explicitStartDate = normalizeDateInput(body.startDate);
-  const explicitEndDate = normalizeDateInput(body.endDate);
-  const period =
-    explicitStartDate && explicitEndDate
-      ? {
-          startDate: explicitStartDate,
-          endDate: explicitEndDate,
-          label:
-            (body.periodLabel || currentMonthLabel()).trim() ||
-            currentMonthLabel(),
-        }
-      : await buildDateRangeFromPeriodLabel(supabase, userId, body.periodLabel);
-
-  // Only rows that move spending, by the rule of the category breakdown:
-  // income, transfers and other zero-weight rows are not expenses.
-  const rows = (await queryExpenseRows(
+  const normalizedCurrency = requestedCurrency(body);
+  const period = body.resolvedPeriod!;
+  const snapshot = await spendingSnapshot(
     supabase,
     userId,
     scope,
-    period.startDate,
-    period.endDate,
+    period,
     normalizedCurrency,
-  )).filter((row: SpendingRow) => spendingCents(row) !== 0);
-
+    body.action === "spend.analysis",
+  );
+  const rows = snapshot.filter((row) => row.transactionCount > 0);
   if (rows.length === 0) {
     return {
-      success: true,
-      data: {
-        speech: `I could not find any expenses for ${scope.displayName} ${period.label}.`,
-        shouldOpenApp: false,
+      response: {
+        success: true,
+        data: {
+          speech:
+            `I could not find any expenses for ${scope.displayName} ${period.label}.`,
+          shouldOpenApp: false,
+        },
       },
     };
   }
 
-  const currencies = Array.from(
-    new Set(rows.map((row: any) => String(row.currency || "USD"))),
-  );
+  const currencies = Array.from(new Set(rows.map((row) => row.currency)));
   if (!normalizedCurrency && currencies.length > 1) {
     const fallbackCurrency =
       preferredCurrency && currencies.includes(preferredCurrency)
@@ -429,44 +409,61 @@ async function buildSpendTotalResponse(
         : currencies[0];
 
     return {
-      success: true,
-      data: {
-        speech: `You spent in ${currencies.length} currencies for ${scope.displayName} ${period.label}. Open Moneko for the full breakdown, or ask again in ${fallbackCurrency}.`,
-        shouldOpenApp: false,
+      response: {
+        success: true,
+        data: {
+          speech:
+            `You spent in ${currencies.length} currencies for ${scope.displayName} ${period.label}. Open Moneko for the full breakdown, or ask again in ${fallbackCurrency}.`,
+          shouldOpenApp: false,
+        },
       },
     };
   }
 
-  const currency =
-    normalizedCurrency || currencies[0] || preferredCurrency || "USD";
-  const totalCents = rows.reduce(
-    (sum: number, row: SpendingRow) => sum + spendingCents(row),
+  const currency = normalizedCurrency || currencies[0];
+  const totalCents = safeCents(
+    rows.reduce((sum, row) => sum + row.spendingCents, 0n),
+  );
+  const transactionCount = rows.reduce(
+    (sum, row) => sum + row.transactionCount,
     0,
   );
-  const categories = summarizeCategories(rows);
+  const categories = rows.map((row) => {
+    const amountCents = safeCents(row.spendingCents);
+    return {
+      category: row.category,
+      amountCents,
+      share: totalCents > 0 ? amountCents / totalCents : 0,
+    };
+  }).sort((left, right) => right.amountCents - left.amountCents);
   const topCategory = categories[0];
-  let speech = `${period.label[0].toUpperCase()}${period.label.slice(
-    1,
-  )} you spent ${formatMoney(
-    totalCents,
-    currency,
-  )} across ${rows.length} expense${
-    rows.length == 1 ? "" : "s"
+  let speech = `${period.label} you spent ${
+    formatMoney(
+      totalCents,
+      currency,
+    )
+  } across ${transactionCount} expense${
+    transactionCount == 1 ? "" : "s"
   } in ${scope.displayName}.`;
   if (topCategory) {
-    speech += ` ${titleCaseCategory(
-      topCategory.category,
-    )} was your top category.`;
+    speech += ` ${
+      titleCaseCategory(topCategory.category)
+    } was your top category.`;
   }
 
   return {
-    success: true,
-    data: {
-      speech,
-      shouldOpenApp: false,
-      totalCents,
-      currency,
-      transactionCount: rows.length,
+    snapshot,
+    total: { currency, totalCents, categories },
+    response: {
+      success: true,
+      data: {
+        speech,
+        shouldOpenApp: false,
+        totalCents,
+        currency,
+        transactionCount,
+        categories,
+      },
     },
   };
 }
@@ -479,70 +476,36 @@ async function buildSpendAnalysisResponse(
   contactId: string | null,
   body: SiriAssistantRequestBody,
 ) {
-  const totalResponse = await buildSpendTotalResponse(
+  const { total, response, snapshot } = await buildSpendTotalResponse(
     supabase,
     userId,
     scope,
     preferredCurrency,
-    {
-      ...body,
-      periodLabel: body.periodLabel || currentMonthLabel(),
-    },
+    body,
   );
-
-  const totalData = (totalResponse as { data?: Record<string, unknown> }).data;
-  if (
-    !totalData ||
-    typeof totalData.currency !== "string" ||
-    typeof totalData.totalCents !== "number"
-  ) {
+  if (!total || !snapshot) {
     return {
       success: true,
-      data: {
-        speech:
-          totalData?.speech ??
-          `I could not analyze spending for ${scope.displayName}.`,
-        shouldOpenApp: true,
-      },
+      data: { speech: response.data.speech, shouldOpenApp: true },
     };
   }
 
-  const explicitStartDate = normalizeDateInput(body.startDate);
-  const explicitEndDate = normalizeDateInput(body.endDate);
-  const period =
-    explicitStartDate && explicitEndDate
-      ? {
-          startDate: explicitStartDate,
-          endDate: explicitEndDate,
-          label:
-            (body.periodLabel || currentMonthLabel()).trim() ||
-            currentMonthLabel(),
-        }
-      : await buildDateRangeFromPeriodLabel(
-          supabase,
-          userId,
-          body.periodLabel || currentMonthLabel(),
-        );
-  const rows = await queryExpenseRows(
-    supabase,
-    userId,
-    scope,
-    period.startDate,
-    period.endDate,
-    totalData.currency as string,
-  );
-  const categories = summarizeCategories(rows).slice(0, 3);
+  const period = body.resolvedPeriod!;
+  const categories = total.categories.slice(0, 3);
 
   let budgetMessage = "";
-  const budgetStatus = await getBudgetStatusDirect(
-    supabase,
-    userId,
-    scope.householdId,
-    normalizePeriodMonth(body.periodMonth),
-    totalData.currency as string,
-    scope.isPortfolio,
-    contactId ?? undefined,
-  );
+  const budgetStatus = period.budgetPeriod
+    ? await getBudgetStatusDirect(
+      supabase,
+      userId,
+      scope.householdId,
+      period.budgetPeriod,
+      total.currency,
+      scope.isPortfolio,
+      contactId ?? undefined,
+      budgetReadOptions(period, snapshot, total.currency),
+    )
+    : {};
   const analysisBudget = budgetStatus as {
     budget?: { id: string } | null;
     totals?: { remaining_cents: number };
@@ -550,7 +513,7 @@ async function buildSpendAnalysisResponse(
   if (analysisBudget.budget && analysisBudget.totals) {
     const remaining = formatMoney(
       analysisBudget.totals.remaining_cents,
-      totalData.currency as string,
+      total.currency,
     );
     budgetMessage = ` You have ${remaining} left in budget.`;
   }
@@ -558,18 +521,24 @@ async function buildSpendAnalysisResponse(
   const categoryMessage = categories
     .map(
       (entry) =>
-        `${titleCaseCategory(entry.category)} at ${Math.round(
-          entry.share * 100,
-        )}%`,
+        `${titleCaseCategory(entry.category)} at ${
+          Math.round(
+            entry.share * 100,
+          )
+        }%`,
     )
     .join(", ");
 
-  let speech = `${period.label[0].toUpperCase()}${period.label.slice(
-    1,
-  )} you spent ${formatMoney(
-    totalData.totalCents as number,
-    totalData.currency as string,
-  )} in ${scope.displayName}.`;
+  let speech = `${period.label[0].toUpperCase()}${
+    period.label.slice(
+      1,
+    )
+  } you spent ${
+    formatMoney(
+      total.totalCents,
+      total.currency,
+    )
+  } in ${scope.displayName}.`;
   if (categoryMessage) {
     speech += ` Your top categories were ${categoryMessage}.`;
   }
@@ -580,8 +549,8 @@ async function buildSpendAnalysisResponse(
     data: {
       speech,
       shouldOpenApp: true,
-      currency: totalData.currency,
-      totalCents: totalData.totalCents,
+      currency: total.currency,
+      totalCents: total.totalCents,
     },
   };
 }
@@ -626,65 +595,183 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Invalid JSON body", 400);
   }
 
-  const action = body.action;
-  if (!action) {
-    return errorResponse("'action' is required", 400);
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    typeof body.action !== "string"
+  ) {
+    return errorResponse("Invalid Siri request", 400);
   }
+  const versioned = body.action.startsWith("v2.");
+  const action = versioned ? body.action.slice(3) : body.action;
+  const actions: SiriAssistantAction[] = [
+    "budget.set_total",
+    "budget.status",
+    "spend.total",
+    "spend.analysis",
+  ];
+  if (
+    !actions.includes(action as SiriAssistantAction) ||
+    (versioned && body.resolutionVersion !== 1) ||
+    (!versioned && body.resolutionVersion != null)
+  ) {
+    return errorResponse("Unsupported Siri assistant contract", 400);
+  }
+  body = { ...body, action };
 
   try {
+    const userId = authResult.userId;
+    if (
+      !versioned &&
+      [body.periodText, body.scopeText, body.answers, body.deviceTimeZone]
+        .some((value) => value != null)
+    ) {
+      throw new SiriResolutionError(
+        "Use the versioned Siri contract for unstructured requests.",
+      );
+    }
+    let target: SiriBudgetTarget | undefined;
+    if (body.budgetConfirmation != null) {
+      if (
+        !versioned || action !== "budget.set_total" ||
+        [
+          body.householdId,
+          body.scopeText,
+          body.periodText,
+          body.amount,
+          body.currency,
+          body.answers,
+        ]
+          .some((value) => value != null)
+      ) {
+        throw new SiriResolutionError("Invalid budget confirmation.");
+      }
+      target = await readBudgetConfirmation(
+        body.budgetConfirmation,
+        userId,
+        serviceRoleKey,
+      );
+    }
+    if (
+      versioned &&
+      [body.startDate, body.endDate, body.periodMonth, body.periodLabel].some(
+        (value) => value != null,
+      )
+    ) {
+      throw new SiriResolutionError(
+        "Use the original period text with this Siri contract.",
+      );
+    }
+    const explicitCurrency = requestedCurrency(body);
+    sanitizeUuid(body.householdId);
+    const profile = target
+      ? null
+      : await loadUserContext(budgetSupabase, userId);
+    const contactId = profile?.contactId ?? null;
+    const preferredCurrency = profile?.preferredCurrency ?? null;
+    const resolved = profile
+      ? await resolveSiriRequest({ body, profile, supabase, userId })
+      : target!;
+    if ("clarification" in resolved && resolved.clarification) {
+      if (!versioned) {
+        return errorResponse(resolved.clarification.question, 422);
+      }
+      return jsonResponse({
+        success: true,
+        data: {
+          resolutionVersion: 1,
+          status: "needs_clarification",
+          field: resolved.clarification.field,
+          question: resolved.clarification.question,
+        },
+      });
+    }
+    if (!resolved.period) throw new Error("Missing resolved period.");
+    const period = resolved.period;
+    body.resolvedPeriod = period;
     const scope = await resolveScope(
       budgetSupabase,
-      authResult.userId,
-      body.householdId,
+      userId,
+      resolved.spaceId === "personal" ? undefined : resolved.spaceId,
     );
-    const { contactId, preferredCurrency } = await loadUserContext(
-      budgetSupabase,
-      authResult.userId,
-    );
+    const respond = (payload: { success: boolean; data: object }) =>
+      jsonResponse({
+        ...payload,
+        data: {
+          ...payload.data,
+          resolutionVersion: 1,
+          status: "complete",
+          startDate: period.startDate,
+          endDate: period.endDate,
+        },
+      });
 
     switch (action) {
       case "budget.set_total": {
-        const amount =
-          typeof body.amount === "number" && Number.isFinite(body.amount)
-            ? body.amount
-            : NaN;
-        if (!Number.isFinite(amount) || amount <= 0) {
-          return errorResponse("A positive budget amount is required", 400);
+        const currency = target?.currency ?? explicitCurrency ??
+          preferredCurrency ?? "USD";
+        const amountCents = target?.amountCents ??
+          budgetAmountCents(body.amount, currency);
+        const periodMonth = period.budgetPeriod!;
+        if (
+          !target && versioned && "usesInterpretation" in resolved &&
+          resolved.usesInterpretation
+        ) {
+          const confirmation = await makeBudgetConfirmation({
+            actor: userId,
+            spaceId: resolved.spaceId,
+            period,
+            currency,
+            amountCents,
+          }, serviceRoleKey);
+          return jsonResponse({
+            success: true,
+            data: {
+              resolutionVersion: 1,
+              status: "needs_confirmation",
+              question:
+                `Set the ${currency} budget for ${scope.displayName} to ${
+                  formatMoney(
+                    amountCents,
+                    currency,
+                  )
+                } for ${period.label}?`,
+              budgetConfirmation: confirmation,
+            },
+          });
         }
-
-        const currency =
-          validateCurrency(body.currency) || preferredCurrency || "USD";
-        const periodMonth = normalizePeriodMonth(body.periodMonth);
         const budgetResponse = await createOrUpdateBudget(
           budgetSupabase,
-          authResult.userId,
+          userId,
           scope.householdId,
           periodMonth,
           currency,
-          Math.round(amount * 100),
+          amountCents,
           scope.isPortfolio,
+          periodMonth,
         );
 
-        if (budgetResponse.error) {
-          throw new Error(
-            `Failed to save budget: ${budgetResponse.error.message}`,
-          );
+        if (budgetResponse.error || !budgetResponse.data?.id) {
+          throw new Error("Failed to save budget.");
         }
 
-        return jsonResponse({
+        return respond({
           success: true,
           data: {
-            speech: `Set the ${currency} budget for ${scope.displayName} to ${formatMoney(
-              Math.round(amount * 100),
-              currency,
-            )} this month.`,
+            speech: `Set the ${currency} budget for ${scope.displayName} to ${
+              formatMoney(
+                amountCents,
+                currency,
+              )
+            } for ${period.label}.`,
             shouldOpenApp: false,
-            budgetId: budgetResponse.data?.id ?? null,
+            budgetId: budgetResponse.data.id,
           },
         });
       }
       case "budget.status":
-        return jsonResponse(
+        return respond(
           await buildBudgetStatusResponse(
             budgetSupabase,
             authResult.userId,
@@ -695,17 +782,17 @@ Deno.serve(async (req: Request) => {
           ),
         );
       case "spend.total":
-        return jsonResponse(
-          await buildSpendTotalResponse(
+        return respond(
+          (await buildSpendTotalResponse(
             budgetSupabase,
             authResult.userId,
             scope,
             preferredCurrency,
             body,
-          ),
+          )).response,
         );
       case "spend.analysis":
-        return jsonResponse(
+        return respond(
           await buildSpendAnalysisResponse(
             budgetSupabase,
             authResult.userId,
@@ -719,11 +806,19 @@ Deno.serve(async (req: Request) => {
         return errorResponse("Unsupported Siri assistant action", 400);
     }
   } catch (error) {
-    console.error("[siri-assistant] request failed", error);
+    console.error(
+      "[siri-assistant] request failed",
+      error instanceof SiriResolutionError
+        ? "invalid_resolution"
+        : "request_failed",
+    );
     let safeMessage = "I could not complete that Siri request right now.";
     let status = 500;
 
-    if (error instanceof Error) {
+    if (error instanceof SiriResolutionError) {
+      safeMessage = error.message;
+      status = 422;
+    } else if (error instanceof Error) {
       if (error.message == "You do not have access to that space.") {
         safeMessage = error.message;
         status = 403;
