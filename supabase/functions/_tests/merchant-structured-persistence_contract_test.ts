@@ -70,8 +70,9 @@ Deno.test(
     );
     // The same statement, however the formatter wraps it.
     assertEquals(
-      /const structuredMerchantForStorage =\s*typeof tx\.merchantName === "string"/
-        .test(wallet),
+      /const structuredMerchantForStorage =\s*typeof tx\.merchantName === "string"/.test(
+        wallet,
+      ),
       true,
     );
     assertStringIncludes(bank, "record.merchant_structured_name ?? null");
@@ -89,10 +90,15 @@ Deno.test(
     const migration = await read(
       "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     );
+    const start = income.indexOf("merchant_structured_name:");
+    const end = income.indexOf("merchant_id:", start);
+    assertEquals(start >= 0 && end > start, true);
+    const mapping = income.slice(start, end);
     assertStringIncludes(
-      income,
-      "merchant_structured_name: normalizedMerchant",
+      mapping,
+      "body.merchantStructuredName.trim().slice(0, 255)",
     );
+    assertStringIncludes(mapping, ": normalizedMerchant");
     assertStringIncludes(
       migration,
       "new.merchant_structured_name := nullif(btrim(new.merchant), '')",

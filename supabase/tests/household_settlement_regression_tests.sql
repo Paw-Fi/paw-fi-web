@@ -105,13 +105,9 @@ begin
   on conflict (household_id, user_id) do update
   set role = excluded.role;
 
-  select account.id
-  into strict v_account_id
-  from public.accounts account
-  where account.household_id = v_household_id
-    and account.is_system = true
-    and account.is_archived = false
-    and lower(trim(account.name)) = 'spending';
+  insert into public.accounts (user_id, household_id, name, icon, color, currency)
+  values (v_owner_id, v_household_id, 'Settlement fixture wallet', 'wallet', '#6B7280', 'USD')
+  returning id into v_account_id;
 
   insert into public.expenses (
     id, user_id, household_id, account_id, date, amount_cents,
@@ -151,6 +147,12 @@ begin
     v_provider_removed_expense_id,
     v_settled_expense_id
   );
+
+  -- Model imported, already-finalized legacy splits with a single member line.
+  insert into public.household_settlement_finalized_split_groups (split_group_id, validation_profile)
+  select id, 'legacy_structural'
+  from public.expense_split_groups
+  where expense_id in (v_deleted_expense_id, v_provider_removed_expense_id, v_settled_expense_id);
 
   update public.expenses
   set deleted_at = now(), deleted_reason = 'user_deleted'
@@ -260,52 +262,31 @@ reset role;
 do $$
 declare
   v_new_expense_id uuid := current_setting('test.new_expense_id')::uuid;
-  v_split_group_id uuid := gen_random_uuid();
+  v_owner_id uuid := current_setting('test.settlement_owner_id')::uuid;
+  v_household_id uuid := current_setting('test.settlement_household_id')::uuid;
+  v_account_id uuid;
 begin
-  insert into public.expenses (
-    id, user_id, household_id, account_id, date, amount_cents,
-    currency, category, raw_text, type
-  ) values (
-    v_new_expense_id,
-    current_setting('test.settlement_owner_id')::uuid,
-    current_setting('test.settlement_household_id')::uuid,
-    (
-      select id
-      from public.accounts
-      where household_id = current_setting('test.settlement_household_id')::uuid
-        and currency = 'USD'
-      limit 1
+  select id into strict v_account_id from public.accounts
+  where household_id = v_household_id and currency = 'USD';
+
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.households_create_transaction_with_split_v1(
+    v_owner_id,
+    jsonb_build_object(
+      'id', v_new_expense_id, 'user_id', v_owner_id,
+      'household_id', v_household_id, 'account_id', v_account_id,
+      'date', current_date, 'amount_cents', 2500, 'currency', 'USD',
+      'category', 'other', 'raw_text', 'Post-settlement expense', 'type', 'expense'
     ),
-    current_date,
-    2500,
-    'USD',
-    'other',
+    gen_random_uuid(), v_household_id, v_owner_id, 'equal', 'USD', 2500,
     'Post-settlement expense',
-    'expense'
+    jsonb_build_array(
+      jsonb_build_object('user_id', current_setting('test.settlement_member_id')::uuid, 'amount_cents', 2500),
+      jsonb_build_object('user_id', v_owner_id, 'amount_cents', 0)
+    ),
+    v_account_id
   );
-
-  insert into public.expense_split_groups (
-    id, household_id, expense_id, payer_user_id, split_type,
-    currency, total_amount_cents, description
-  ) values (
-    v_split_group_id,
-    current_setting('test.settlement_household_id')::uuid,
-    v_new_expense_id,
-    current_setting('test.settlement_owner_id')::uuid,
-    'equal',
-    'USD',
-    2500,
-    'Post-settlement expense'
-  );
-
-  insert into public.expense_split_lines (
-    split_group_id, user_id, amount_cents, is_settled
-  ) values (
-    v_split_group_id,
-    current_setting('test.settlement_member_id')::uuid,
-    2500,
-    false
-  );
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
 end;
 $$;
 

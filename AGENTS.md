@@ -57,6 +57,12 @@ Testing
 • Generate test cases as needed.
 • Apply behavioral testing principles (test output and behavior, not implementation).
 
+For changes to financial writes, shared RPCs, access controls, or migrations,
+trace client consumers and run the matching behavioral checks described in
+[`supabase/tests/local/README.md`](supabase/tests/local/README.md) on an approved
+local test host. Reuse its synthetic fixtures and register new live Edge
+coverage in the inventory. Keep harness command restrictions in force.
+
 ⸻
 
 Project Structure and Conventions

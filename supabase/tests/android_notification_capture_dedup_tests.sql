@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(13);
+SELECT plan(14);
 
 DO $$
 DECLARE
@@ -18,6 +18,7 @@ DECLARE
   v_ai_retry_two JSONB;
   v_ai_retry_three JSONB;
   v_ai_exhausted JSONB;
+  v_ai_after_window JSONB;
   v_stale_owner_status TEXT;
 BEGIN
   INSERT INTO auth.users (
@@ -261,6 +262,23 @@ BEGIN
     3
   );
 
+  PERFORM set_config('test.android_ai_attempts_before_window', (
+    SELECT count(*)::text FROM public.notification_capture_ai_attempts WHERE user_id = v_user_id
+  ), FALSE);
+  PERFORM set_config('test.android_ai_still_retryable', (
+    SELECT result ->> 'retryable' FROM public.notification_capture_classifications
+    WHERE id = (v_ai_retry_three ->> 'eventId')::UUID
+  ), FALSE);
+
+  UPDATE public.notification_capture_ai_attempts
+  SET created_at = NOW() - INTERVAL '61 minutes'
+  WHERE user_id = v_user_id;
+  v_ai_after_window := public.claim_notification_capture_classification_v2(
+    v_user_id, 'classification-event-key', 'com.bank.app', 'Bank', 100,
+    'android_notification_classifier_v8', repeat('b', 64), 3
+  );
+  PERFORM set_config('test.android_ai_after_window', v_ai_after_window::TEXT, FALSE);
+
   PERFORM set_config('test.android_bank_claim', v_bank_claim::TEXT, FALSE);
   PERFORM set_config('test.android_sms_processing', v_sms_processing::TEXT, FALSE);
   PERFORM set_config('test.android_sms_duplicate', v_sms_duplicate::TEXT, FALSE);
@@ -343,24 +361,26 @@ SELECT is(
 
 SELECT is(
   current_setting('test.android_ai_exhausted')::JSONB ->> 'status',
-  'cached',
-  'a fourth same-context transient attempt is terminally cached'
+  'rate_limited',
+  'a fourth same-context transient attempt is blocked during the rolling hour'
 );
 
 SELECT is(
-  current_setting('test.android_ai_exhausted')::JSONB -> 'result' ->> 'diagnosticCode',
-  'CLASSIFICATION_RETRY_EXHAUSTED',
-  'retry exhaustion records a stable terminal diagnostic'
+  current_setting('test.android_ai_still_retryable'),
+  'true',
+  'a transient provider failure is not made terminal when the attempt budget is reached'
 );
 
 SELECT is(
-  (
-    SELECT COUNT(*)::INTEGER
-    FROM public.notification_capture_ai_attempts
-    WHERE user_id = current_setting('test.android_user_id')::UUID
-  ),
+  current_setting('test.android_ai_attempts_before_window')::INTEGER,
   4,
-  'terminal caching and retry exhaustion bound AI attempts per context'
+  'permanent caching and transient rate limiting do not consume additional attempts'
+);
+
+SELECT is(
+  current_setting('test.android_ai_after_window')::JSONB ->> 'attemptNumber',
+  '1',
+  'the same notification can be retried after the rolling window without losing the underlying event'
 );
 
 SELECT * FROM finish();

@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { loopbackDockerArgs } from "../supabase/tests/local/loopback-docker.mjs";
+import { edgeInventory, liveSuites } from "../supabase/tests/local/backend-inventory.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections } from "../supabase/tests/local/stack-config.mjs";
+
+const config = await readFile(new URL("../supabase/config.toml", import.meta.url), "utf8");
+
+test("the private Docker adapter publishes Supabase service ports only on loopback", () => {
+  assert.deepEqual(loopbackDockerArgs([
+    "container", "create", "-p", "41000:8000", "--publish", "0.0.0.0:41001:5432/tcp", "supabase-image",
+  ]), [
+    "container", "create", "-p", "127.0.0.1:41000:8000", "--publish", "127.0.0.1:41001:5432/tcp", "supabase-image",
+  ]);
+  assert.deepEqual(loopbackDockerArgs(["network", "inspect", "synthetic"]), ["network", "inspect", "synthetic"]);
+  assert.throws(() => loopbackDockerArgs(["create", "-p", "192.0.2.1:41000:8000"]));
+});
+
+test("the disposable project rewrites all current container ports and preserves handler settings", () => {
+  const first = isolatedConfig(config, "moneko-test-one", 41000);
+  const second = isolatedConfig(config, "moneko-test-two", 42000);
+  const options = (text) => text.split("\n").filter((line) => line.startsWith("[functions."));
+  assert(first.includes('project_id = "moneko-test-one"'));
+  for (let offset = 0; offset < 8; offset++) {
+    assert(first.includes(`= ${41000 + offset}\n`));
+    assert(second.includes(`= ${42000 + offset}\n`));
+    assert(!second.includes(`= ${41000 + offset}\n`));
+  }
+  assert.deepEqual(options(first), options(config));
+  assert.throws(() => isolatedConfig(`${config}\n[other]\nport = 9000`, "moneko-test-one", 41000));
+  assert.throws(() => isolatedConfig(`${config}\n[remotes.production]`, "moneko-test-one", 41000));
+  assert.throws(() => isolatedConfig(config.replace("shadow_port = 54320", ""), "moneko-test-one", 41000));
+});
+
+test("only the runner's allocated loopback API and database URLs are accepted", () => {
+  const status = {
+    API_URL: "http://127.0.0.1:41000",
+    DB_URL: "postgresql://postgres:fixture@127.0.0.1:41001/postgres",
+    ANON_KEY: "synthetic-anon-key",
+  };
+  assert.deepEqual(localConnections(status, 41000), {
+    api: status.API_URL, db: status.DB_URL, anonKey: status.ANON_KEY,
+  });
+  for (const [field, value] of [
+    ["API_URL", "https://project.supabase.co"],
+    ["API_URL", "http://127.0.0.1:42000"],
+    ["API_URL", "http://127.0.0.1:41000/?target=remote"],
+    ["DB_URL", "postgresql://project.example.org:5432/postgres"],
+    ["DB_URL", `${status.DB_URL}?host=project.example.org`],
+    ["DB_URL", `${status.DB_URL}#localhost`],
+  ]) {
+    assert.throws(() => localConnections({ ...status, [field]: value }, 41000), undefined, field);
+  }
+});
+
+test("the local stack environment drops hosted configuration and rejects remote Docker endpoints", () => {
+  const source = {
+    PATH: "/usr/bin",
+    SUPABASE_ACCESS_TOKEN: "synthetic",
+    GROQ_API_KEY: "synthetic",
+    DATABASE_URL: "postgresql://example.invalid/db",
+    PGHOST: "example.invalid",
+    DOCKER_CONTEXT: "production",
+    NODE_OPTIONS: "--require unsafe.cjs",
+    DOCKER_HOST: "unix:///var/run/docker.sock",
+  };
+  assert.deepEqual(isolatedEnvironment(source, "/disposable-home"), {
+    PATH: "/usr/bin",
+    HOME: "/disposable-home",
+    TMPDIR: "/disposable-home",
+    DOCKER_HOST: source.DOCKER_HOST,
+    SUPABASE_TELEMETRY_DISABLED: "true",
+  });
+  assert.throws(() => isolatedEnvironment({ ...source, DOCKER_HOST: "ssh://example.invalid" }, "/local"));
+});
+
+test("Edge Function inventory tracks every registered local endpoint without treating references as executed", async () => {
+  const entries = edgeInventory();
+  const byName = new Map(entries.map((entry) => [entry.endpoint, entry]));
+  assert.equal(byName.size, entries.length);
+  assert(entries.length >= 100, "endpoint discovery unexpectedly returned a partial inventory");
+  assert.equal(byName.get("list-wallets").verifyJwt, false);
+  assert.equal(byName.get("creator-notification-delivery-health").verifyJwt, true);
+  for (const [suite, endpoints] of Object.entries(liveSuites)) {
+    const text = await readFile(new URL(`../supabase/tests/local/${suite}`, import.meta.url), "utf8");
+    for (const endpoint of endpoints) {
+      assert(text.includes(`"${endpoint}"`));
+      assert(byName.get(endpoint).registeredLocalSuites.includes(suite));
+    }
+  }
+  assert.deepEqual(byName.get("analyze-expense").registeredLocalSuites, []);
+  assert(byName.get("analyze-expense").existingTestReferences.length > 0);
+});
+
+test("native catalog query preserves overloads, role grants, constraints, triggers and storage policy inventory", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role;
+    create schema storage;
+    create table storage.buckets(id text primary key, public boolean not null);
+    create table storage.objects(id uuid);
+    insert into storage.buckets values ('synthetic', false);
+    alter table storage.objects enable row level security;
+    create policy test_receipts on storage.objects for select to authenticated using (true);
+    create table public.fixture(id integer primary key, amount bigint not null check(amount > 0));
+    alter table public.fixture enable row level security;
+    create policy owners on public.fixture for select to authenticated using (id > 0);
+    create function public.fixture_total(p_id integer) returns bigint security definer
+      language sql as 'select amount from public.fixture where id = $1';
+    revoke execute on function public.fixture_total(integer) from public;
+    grant execute on function public.fixture_total(integer) to authenticated;
+    create function public.fixture_total(p_id text) returns bigint
+      language sql as 'select null::bigint';
+    create function public.fixture_touch() returns trigger language plpgsql
+      as 'begin return new; end';
+    create trigger touch_fixture before insert on public.fixture
+      for each row execute function public.fixture_touch();
+  `);
+  const catalog = await readFile(new URL("../supabase/tests/local/catalog.sql", import.meta.url), "utf8");
+  const { rows: [{ jsonb_build_object: inventory }] } = await db.query(catalog);
+  assert.deepEqual(inventory.relations.map(({ name, rls }) => [name, rls]), [["fixture", true]]);
+  assert(inventory.columns.some(({ name, not_null }) => name === "amount" && not_null));
+  assert.deepEqual(
+    inventory.routines.filter(({ name }) => name === "fixture_total")
+      .map(({ arguments: args, security_definer, anon_execute, authenticated_execute }) =>
+        [args, security_definer, anon_execute, authenticated_execute]),
+    [["p_id integer", true, false, true], ["p_id text", false, true, true]],
+  );
+  assert.deepEqual(inventory.constraints.map(({ kind }) => kind).sort(), ["c", "p"]);
+  assert.deepEqual(inventory.triggers.map(({ name }) => name), ["touch_fixture"]);
+  assert.deepEqual(inventory.rlsPolicies.map(({ name }) => name), ["owners", "test_receipts"]);
+  assert.deepEqual(inventory.storageBuckets, [{ id: "synthetic", public: false }]);
+});

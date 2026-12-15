@@ -230,8 +230,8 @@ select is(
 );
 
 select has_column('public', 'merchant_user_overrides', 'action', 'overrides model map versus suppress');
-select hasnt_table_privilege(
-  'authenticated', 'public.merchant_resolution_jobs', 'select',
+select ok(
+  not has_table_privilege('authenticated', 'public.merchant_resolution_jobs', 'select'),
   'authenticated users cannot read resolver jobs directly'
 );
 

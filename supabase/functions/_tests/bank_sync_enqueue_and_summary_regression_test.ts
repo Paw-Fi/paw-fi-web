@@ -13,8 +13,8 @@ const migrationUrl = new URL(
   import.meta.url,
 );
 const helperUrl = new URL("../shared/plaid-sync-jobs.ts", import.meta.url);
-const selectedMigrationsUrl = new URL(
-  "../../../scripts/run_selected_migrations.sh",
+const activeBaselineUrl = new URL(
+  "../../migrations/20261205000000_production_schema_baseline.sql",
   import.meta.url,
 );
 
@@ -111,14 +111,11 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "selected migrations include the Plaid sync enqueue RPC migration",
-  async () => {
-    const selectedMigrations = await Deno.readTextFile(selectedMigrationsUrl);
+Deno.test("a fresh install exposes the Plaid sync enqueue RPC", async () => {
+  const baseline = await Deno.readTextFile(activeBaselineUrl);
 
-    assertStringIncludes(
-      selectedMigrations,
-      '"supabase/migrations-archive/20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql"',
-    );
-  },
-);
+  assertStringIncludes(
+    baseline,
+    "CREATE FUNCTION public.enqueue_bank_sync_job_v1(",
+  );
+});

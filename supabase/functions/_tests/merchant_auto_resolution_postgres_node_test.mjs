@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { webcrypto } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import ts from "typescript";
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 
 // Run the same isolated SQL fixtures through Node without invoking Deno.
 const sourceUrl = new URL(
@@ -35,6 +36,7 @@ runInNewContext(
     Error,
     require: (specifier) => {
       if (specifier === "npm:@electric-sql/pglite@0.3.14") return { PGlite };
+      if (specifier === "../../tests/migration-fixture.mjs") return { migrationFixtureURL };
       if (specifier.endsWith("/assert/mod.ts"))
         return {
           assertEquals: (actual, expected) =>
