@@ -36,7 +36,7 @@ Deno.test(
   async () => {
     const sql = await Deno.readTextFile(
       new URL(
-        "../../migrations/20261007130000_ai_merchant_auto_resolution_block.sql",
+        "../../migrations-archive/20261007130000_ai_merchant_auto_resolution_block.sql",
         import.meta.url,
       ),
     );
@@ -117,7 +117,7 @@ Deno.test(
   async () => {
     const sql = await Deno.readTextFile(
       new URL(
-        "../../migrations/20261007130000_ai_merchant_auto_resolution_block.sql",
+        "../../migrations-archive/20261007130000_ai_merchant_auto_resolution_block.sql",
         import.meta.url,
       ),
     );
@@ -140,7 +140,7 @@ Deno.test(
   async () => {
     const sql = await Deno.readTextFile(
       new URL(
-        "../../migrations/20261007130000_ai_merchant_auto_resolution_block.sql",
+        "../../migrations-archive/20261007130000_ai_merchant_auto_resolution_block.sql",
         import.meta.url,
       ),
     );

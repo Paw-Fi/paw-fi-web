@@ -4,6 +4,12 @@ TypeScript, Node.js, TanStack Router/Query, React and Tailwind CSS conventions f
 
 - Never run `npm`, Docker, or Supabase commands in this workspace, including through `npx`, scripts, package runners, or deployment tools.
 
+## Database migrations
+
+- Create new migrations only in the actual `moneko-web/supabase/migrations/` checkout. Use a unique UTC `YYYYMMDDHHMMSS_description.sql` filename and add a forward migration for changes to already applied SQL.
+- `moneko-web/supabase/migrations-archive/` preserves historical SQL as reference and test fixtures. Keep it outside the deployment chain. Keep temporary audit workspaces and Dev credentials outside migration discovery.
+- For authorized Dev verification, run `supabase-dev migration list` and `supabase-dev db push --dry-run` from outside this checkout. `moneko-db` reads the real repository and uses the existing private Dev credentials.
+
 ⸻
 
 Implementation

@@ -179,7 +179,7 @@ test("verified recipient resolution deduplicates accounts and fails closed on er
 test("migration preserves legacy grants but only service-role verification can authorize new senders", () => {
   const sql = readFileSync(
     new URL(
-      "../supabase/migrations/20261003200000_email_sender_verification.sql",
+      "../supabase/migrations-archive/20261003200000_email_sender_verification.sql",
       import.meta.url,
     ),
     "utf8",

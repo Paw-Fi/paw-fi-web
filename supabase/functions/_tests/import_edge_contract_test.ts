@@ -327,7 +327,7 @@ Deno.test(
   async () => {
     const source = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260519103000_plaid_financial_activity_tracking.sql",
+        "../../migrations-archive/20260519103000_plaid_financial_activity_tracking.sql",
         import.meta.url,
       ),
     );

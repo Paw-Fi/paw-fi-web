@@ -6,6 +6,7 @@
 //   MONEKO_TEST_POSTGRES_BIN=<dir with initdb, pg_ctl, postgres> \
 //   MONEKO_TEST_PG_MODULE=<path to the `pg` package directory> \
 //   node --test tests/mobile-release-migrations.postgres.test.mjs
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -138,7 +139,7 @@ test("the release applies in order, applies again, and keeps every total", { ski
     const before = await totals(client);
     const summariesBefore = await summaries(client);
 
-    const files = release.filter((name) => existsSync(new URL(`../supabase/migrations/${name}`, import.meta.url)));
+    const files = release.filter((name) => existsSync(migrationFixtureURL(name)));
     // The release, then (after the forced update) the cleanup.
     const deploy = async () => {
       for (const name of files) await client.query(await migration(name));
@@ -251,7 +252,7 @@ test("rolling back the read contract and the sync revisions keeps older apps' re
     const db = await productionBaseline(client);
     // Rollback happens before the final drop migration, which runs only
     // after the forced update.
-    const applied = release.filter((name) => existsSync(new URL(`../supabase/migrations/${name}`, import.meta.url)));
+    const applied = release.filter((name) => existsSync(migrationFixtureURL(name)));
     for (const name of applied) await client.query(await migration(name));
 
     // What an app from before the release reads, with its own calls.

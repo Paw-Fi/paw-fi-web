@@ -23,7 +23,7 @@ Deno.test("actual classification claim throttles temporary outages without termi
     await db.exec(
       await Deno.readTextFile(
         new URL(
-          "../../migrations/20261006183000_notification_capture_transient_retry_cooldown.sql",
+          "../../migrations-archive/20261006183000_notification_capture_transient_retry_cooldown.sql",
           import.meta.url,
         ),
       ),
@@ -90,7 +90,7 @@ Deno.test("actual classification claim preserves processing, terminal domain fai
     await db.exec(
       await Deno.readTextFile(
         new URL(
-          "../../migrations/20261006183000_notification_capture_transient_retry_cooldown.sql",
+          "../../migrations-archive/20261006183000_notification_capture_transient_retry_cooldown.sql",
           import.meta.url,
         ),
       ),

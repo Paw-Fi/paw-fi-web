@@ -11,7 +11,7 @@ Deno.test(
   async () => {
     const migration = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260808120000_email_import_human_review.sql",
+        "../../migrations-archive/20260808120000_email_import_human_review.sql",
         import.meta.url,
       ),
     );

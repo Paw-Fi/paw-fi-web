@@ -16,6 +16,7 @@
 // The handlers themselves, and every shared module they import, are the real
 // source loaded by verify-harness.mjs; only the Supabase client factory, the
 // model client and remote imports are replaced.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import { readFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import vm from "node:vm";
@@ -88,7 +89,7 @@ export const NEW_TABLES = ["user_category_choices", "user_classification_prefere
 export const NEW_RPCS = [...ROUTED_RPCS];
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 
 export const CHOICES = "20261209120000_user_category_choices.sql";
 export const LEARNING = "20261209130000_category_learning.sql";

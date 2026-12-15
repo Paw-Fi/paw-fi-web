@@ -542,7 +542,7 @@ test("6e. a late edit that cannot apply answers with the row as stored and chang
 // (its projection helper needs merchant columns this database leaves out).
 async function applyCategoryIcon(pg) {
   const sql = await readFile(
-    new URL("../supabase/migrations/20261201120000_transaction_category_icon.sql", import.meta.url),
+    new URL("../supabase/migrations-archive/20261201120000_transaction_category_icon.sql", import.meta.url),
     "utf8",
   );
   const end = sql.indexOf("create or replace function public.enrich_merchant_identity_items");

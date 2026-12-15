@@ -3,7 +3,7 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 const migrationPath = new URL(
-  "../../migrations/20260720120000_protect_cross_provider_lifetime_entitlements.sql",
+  "../../migrations-archive/20260720120000_protect_cross_provider_lifetime_entitlements.sql",
   import.meta.url,
 );
 const migration = await Deno.readTextFile(migrationPath);

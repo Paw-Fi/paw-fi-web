@@ -4,35 +4,35 @@ import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.t
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260915130000_merchant_identity_resolution.sql",
+    "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     import.meta.url,
   ),
 );
 
 const analyticsReadMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260916130005_include_merchant_identity_in_user_analytics.sql",
+    "../../migrations-archive/20260916130005_include_merchant_identity_in_user_analytics.sql",
     import.meta.url,
   ),
 );
 
 const remainingExpenseReadsMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260916130006_complete_merchant_identity_expense_reads.sql",
+    "../../migrations-archive/20260916130006_complete_merchant_identity_expense_reads.sql",
     import.meta.url,
   ),
 );
 
 const plaidMerchantMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260918120000_plaid_merchant_identity_enrichment.sql",
+    "../../migrations-archive/20260918120000_plaid_merchant_identity_enrichment.sql",
     import.meta.url,
   ),
 );
 
 const atomicExpensePatchMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260924130000_allow_merchant_identity_in_atomic_expense_patch.sql",
+    "../../migrations-archive/20260924130000_allow_merchant_identity_in_atomic_expense_patch.sql",
     import.meta.url,
   ),
 );

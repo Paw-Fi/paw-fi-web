@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migrationUrl = new URL(
-  "../supabase/migrations/20261120100000_financial_reset_jobs.sql",
+  "../supabase/migrations-archive/20261120100000_financial_reset_jobs.sql",
   import.meta.url,
 );
 const migration = await readFile(migrationUrl, "utf8");

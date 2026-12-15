@@ -235,7 +235,7 @@ Deno.test(
   async () => {
     const migration = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260718100000_unify_notification_internal_auth.sql",
+        "../../migrations-archive/20260718100000_unify_notification_internal_auth.sql",
         import.meta.url,
       ),
     );

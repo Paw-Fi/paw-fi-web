@@ -1,12 +1,13 @@
 // Receipt storage policies (20251107_fix_receipt_storage_policies, then
 // 20261212150000_receipt_reads_own_folder) on PGlite with Supabase's
 // storage.foldername.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const read = (name) => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+const read = (name) => readFile(migrationFixtureURL(name), "utf8");
 const previous = await read("20251107_fix_receipt_storage_policies.sql");
 const release = await read("20261212150000_receipt_reads_own_folder.sql");
 const [ALICE, BOB] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];

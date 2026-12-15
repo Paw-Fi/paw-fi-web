@@ -6,7 +6,7 @@ import {
 const migration = (
   await Deno.readTextFile(
     new URL(
-      "../../migrations/20260801130000_perform_user_financial_data_reset.sql",
+      "../../migrations-archive/20260801130000_perform_user_financial_data_reset.sql",
       import.meta.url,
     ),
   )

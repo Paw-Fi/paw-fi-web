@@ -6,6 +6,7 @@
 // migration files, and the API roles start with the table and function rights
 // Supabase gives them by default. A revoke that a migration forgets is
 // therefore visible instead of being hidden by an empty grant list.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -26,7 +27,7 @@ const LEARNING = "20261209130000_category_learning.sql";
 const HOLD = "20261209140000_hold_legacy_category_rules.sql";
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 
 /** The rollback statements a migration documents in its header comment. */
 function rollbackStatements(sql) {

@@ -14,7 +14,7 @@ test("the transaction owns its icon through snapshots, edits and authorized proj
       create function expense_merchant_logo_url(text) returns text language sql as 'select $1';
       insert into expenses(id, category) values ('00000000-0000-0000-0000-000000000001', 'fuel for car');
     `);
-    await db.exec(await readFile(new URL("../supabase/migrations/20261201120000_transaction_category_icon.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations-archive/20261201120000_transaction_category_icon.sql", import.meta.url), "utf8"));
     const user = "00000000-0000-0000-0000-000000000010";
     const expense = "00000000-0000-0000-0000-000000000002";
     await db.query("insert into user_transaction_categories values ($1, 'fuel for car', 'expense', 'gas')", [user]);

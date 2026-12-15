@@ -1,5 +1,6 @@
 // Isolated PostgreSQL execution. No connection to a deployed database.
 // Run with Deno's cached @electric-sql/pglite 0.3.14 runtime.
+import { migrationFixtureURL } from "migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 
 const actor = "00000000-0000-0000-0000-000000000001";
@@ -35,7 +36,7 @@ async function fixture(withCarry = false) {
     select set_config('request.jwt.claim.sub', '${actor}', false);
   `);
   const initial = await Deno.readTextFile(
-    new URL("20251009_envelopes.sql", migrations),
+    migrationFixtureURL("20251009_envelopes.sql"),
   );
   await db.exec(initial.slice(0, initial.indexOf("-- Row Level Security:")));
   await db.exec(`alter table public.budget_envelopes
@@ -57,7 +58,7 @@ async function fixture(withCarry = false) {
     returns jsonb language sql stable as $$ select jsonb_build_object('selected_currency', p_currency) $$;`,
   );
   const deletion = await Deno.readTextFile(
-    new URL("20260708093000_pocket_delete_cleanup.sql", migrations),
+    migrationFixtureURL("20260708093000_pocket_delete_cleanup.sql"),
   );
   const start = deletion.indexOf(
     "create or replace function public.delete_pocket_envelope_with_allocations(",
@@ -69,7 +70,7 @@ async function fixture(withCarry = false) {
       "20261004143000_pocket_month_revision_rpc.sql",
     ]
   ) {
-    await db.exec(await Deno.readTextFile(new URL(file, migrations)));
+    await db.exec(await Deno.readTextFile(migrationFixtureURL(file)));
   }
   if (withCarry) {
     await db.exec(`
@@ -132,15 +133,13 @@ async function fixture(withCarry = false) {
       $$;
     `);
     const calendar = await Deno.readTextFile(
-      new URL("20260715120000_restore_financial_month_helpers.sql", migrations),
+      migrationFixtureURL("20260715120000_restore_financial_month_helpers.sql"),
     );
     await db.exec(calendar.slice(
       calendar.indexOf("create or replace function public.normalize_financial_month_start_day"),
       calendar.indexOf("create or replace function public.previous_financial_cycle_start"),
     ));
-    await db.exec(await Deno.readTextFile(new URL(
-      "20261203141500_pocket_carry_override_and_rollover_actuals.sql", migrations,
-    )));
+    await db.exec(await Deno.readTextFile(migrationFixtureURL("20261203141500_pocket_carry_override_and_rollover_actuals.sql")));
   }
   return db;
 }
@@ -175,7 +174,7 @@ const plan = (pockets: object[], total = 10000) => ({
 
 
 async function executeDefinition(db: PGlite, file: string, startText: string) {
-  const sql = await Deno.readTextFile(new URL(file, migrations));
+  const sql = await Deno.readTextFile(migrationFixtureURL(file));
   const start = sql.indexOf(startText);
   const end = sql.indexOf("$$;", start);
   assert(start >= 0 && end > start, file + " definition missing");
@@ -207,12 +206,12 @@ async function realReaderFixture() {
     "create or replace function public.previous_financial_cycle_start");
   await executeDefinition(db, "20260709123000_financial_month_cycle_pocket_rpcs.sql",
     "create or replace function public.get_pockets_month_v1");
-  const legacySql = await Deno.readTextFile(new URL("20260709123000_financial_month_cycle_pocket_rpcs.sql", migrations));
+  const legacySql = await Deno.readTextFile(migrationFixtureURL("20260709123000_financial_month_cycle_pocket_rpcs.sql"));
   const start = legacySql.indexOf("create or replace function public.get_pockets_month_v2(");
   await db.exec(legacySql.slice(start, legacySql.indexOf("$$;", start) + 3)
     .replace("public.get_pockets_month_v2(", "public.get_pockets_month_v2_legacy_impl("));
-  await db.exec(await Deno.readTextFile(new URL("20260910103000_pockets_actuals_without_envelopes.sql", migrations)));
-  const policyFile = await Deno.readTextFile(new URL("20260716230000_plaid_analytics_classification.sql", migrations));
+  await db.exec(await Deno.readTextFile(migrationFixtureURL("20260910103000_pockets_actuals_without_envelopes.sql")));
+  const policyFile = await Deno.readTextFile(migrationFixtureURL("20260716230000_plaid_analytics_classification.sql"));
   const policy = policyFile.indexOf('create policy "Users can view expenses and income with privacy"');
   await db.exec(policyFile.slice(policy, policyFile.indexOf(";", policy) + 1));
   return db;

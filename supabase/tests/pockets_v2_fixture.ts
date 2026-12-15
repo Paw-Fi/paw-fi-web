@@ -2,6 +2,7 @@
 // database. Pocket, rollover, revision and financial-read SQL is executed from
 // the repository migrations; only auth, calendar and projection
 // infrastructure is stubbed (same approach as pocket_carry_audit_regression_test).
+import { migrationFixtureURL } from "migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 
 export const actor = "00000000-0000-0000-0000-000000000001";
@@ -20,7 +21,7 @@ async function definition(
   startText: string,
   rename?: [string, string],
 ) {
-  const sql = await Deno.readTextFile(new URL(file, migrations));
+  const sql = await Deno.readTextFile(migrationFixtureURL(file));
   const start = sql.indexOf(startText);
   const end = sql.indexOf("$$;", start);
   assert(start >= 0 && end > start, `${file} definition missing`);
@@ -83,7 +84,7 @@ export async function legacyFixture(): Promise<PGlite> {
     $$;
   `);
   const initial = await Deno.readTextFile(
-    new URL("20251009_envelopes.sql", migrations),
+    migrationFixtureURL("20251009_envelopes.sql"),
   );
   await db.exec(initial.slice(0, initial.indexOf("-- Row Level Security:")));
   await db.exec(`alter table public.budget_envelopes
@@ -105,10 +106,10 @@ export async function legacyFixture(): Promise<PGlite> {
     "20260518120000_currency_rate_snapshots.sql",
     "20261008113500_fix_pockets_month_v4_read_only_transaction.sql",
   ]) {
-    await db.exec(await Deno.readTextFile(new URL(file, migrations)));
+    await db.exec(await Deno.readTextFile(migrationFixtureURL(file)));
   }
   const calendar = await Deno.readTextFile(
-    new URL("20260715120000_restore_financial_month_helpers.sql", migrations),
+    migrationFixtureURL("20260715120000_restore_financial_month_helpers.sql"),
   );
   await db.exec(
     calendar.slice(
@@ -141,18 +142,12 @@ export async function legacyFixture(): Promise<PGlite> {
   );
   await db.exec(
     await Deno.readTextFile(
-      new URL(
-        "20260910103000_pockets_actuals_without_envelopes.sql",
-        migrations,
-      ),
+      migrationFixtureURL("20260910103000_pockets_actuals_without_envelopes.sql"),
     ),
   );
   await db.exec(
     await Deno.readTextFile(
-      new URL(
-        "20261203141500_pocket_carry_override_and_rollover_actuals.sql",
-        migrations,
-      ),
+      migrationFixtureURL("20261203141500_pocket_carry_override_and_rollover_actuals.sql"),
     ),
   );
   await definition(
@@ -161,7 +156,7 @@ export async function legacyFixture(): Promise<PGlite> {
     "create or replace function public.get_pockets_month_v2(",
   );
   const policyFile = await Deno.readTextFile(
-    new URL("20260716230000_plaid_analytics_classification.sql", migrations),
+    migrationFixtureURL("20260716230000_plaid_analytics_classification.sql"),
   );
   const policy = policyFile.indexOf(
     'create policy "Users can view expenses and income with privacy"',
@@ -193,7 +188,7 @@ export const V2_MIGRATIONS = [
 export async function applyV2(db: PGlite, files: string[] = V2_MIGRATIONS) {
   await db.exec("reset role");
   for (const file of files) {
-    await db.exec(await Deno.readTextFile(new URL(file, migrations)));
+    await db.exec(await Deno.readTextFile(migrationFixtureURL(file)));
   }
 }
 
@@ -212,7 +207,7 @@ export async function withTransactionSaveReceipts(db: PGlite) {
       alter column analytics_is_final set default true,
       alter column analytics_spending_multiplier set default 1;`);
   const sql = await Deno.readTextFile(
-    new URL("20261127120000_transaction_save_receipts.sql", migrations),
+    migrationFixtureURL("20261127120000_transaction_save_receipts.sql"),
   );
   for (const start of [
     "create function public.lookup_transaction_save_v1(",

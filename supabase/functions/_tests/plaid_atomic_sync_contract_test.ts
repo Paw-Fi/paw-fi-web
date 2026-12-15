@@ -6,7 +6,7 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 const migrationUrl = new URL(
-  "../../migrations/20260717120000_plaid_atomic_sync_and_review.sql",
+  "../../migrations-archive/20260717120000_plaid_atomic_sync_and_review.sql",
   import.meta.url,
 );
 
@@ -180,7 +180,7 @@ Deno.test("review pagination uses a stable keyset cursor", async () => {
 Deno.test("balances-only household rows are totals only", async () => {
   const analyticsMigration = await Deno.readTextFile(
     new URL(
-      "../../migrations/20260716230000_plaid_analytics_classification.sql",
+      "../../migrations-archive/20260716230000_plaid_analytics_classification.sql",
       import.meta.url,
     ),
   );

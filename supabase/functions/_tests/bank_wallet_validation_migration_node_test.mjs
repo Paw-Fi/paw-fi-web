@@ -1,10 +1,11 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 const { PGlite } = await import(process.env.PGLITE_MODULE_PATH ?? "@electric-sql/pglite");
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const user = id(1), wallet = id(2), expense = id(3);
-const migration = (name) => readFile(new URL(`../../migrations/${name}`, import.meta.url), "utf8");
+const migration = (name) => readFile(migrationFixtureURL(name), "utf8");
 const fix = "20261002104000_preserve_archived_expense_wallet_bindings.sql";
 
 async function fixture(applyFix = true) {

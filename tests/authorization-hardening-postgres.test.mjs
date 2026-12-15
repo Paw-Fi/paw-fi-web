@@ -17,14 +17,14 @@
 // verbatim (twice in the idempotency test).
 //
 // Other tables keep only the columns these definitions read.
+import { migrationFixtureNames, migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migrationsDir = new URL("../supabase/migrations/", import.meta.url);
-const read = (name) => readFile(new URL(name, migrationsDir), "utf8");
-const chain = (await readdir(migrationsDir)).filter((name) => /^\d+_.*\.sql$/.test(name)).sort();
+const read = (name) => readFile(migrationFixtureURL(name), "utf8");
+const chain = migrationFixtureNames().filter((name) => /^\d+_.*\.sql$/.test(name)).sort();
 const sources = new Map(await Promise.all(chain.map(async (name) => [name, await read(name)])));
 const src = {
   joint: sources.get("20251021_households_joint_accounts.sql"),

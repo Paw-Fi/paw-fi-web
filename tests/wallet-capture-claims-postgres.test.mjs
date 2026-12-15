@@ -1,9 +1,9 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migrations = new URL("../supabase/migrations/", import.meta.url);
 const user = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
 const wallet = "33333333-3333-4333-8333-333333333333";
@@ -32,10 +32,7 @@ before(async () => {
   ]) {
     if (file === "20261022090000_wallet_capture_claim_lifecycle.sql") {
       const sourceClasses = await readFile(
-        new URL(
-          "20260715120000_ai_android_notification_capture.sql",
-          migrations,
-        ),
+        migrationFixtureURL("20260715120000_ai_android_notification_capture.sql"),
         "utf8",
       );
       const sourceClassStart = sourceClasses.indexOf(
@@ -47,10 +44,7 @@ before(async () => {
       // Apply the production follow-up for this RPC; unrelated wallet snapshot
       // functions in that migration are outside this isolated fixture.
       const followup = await readFile(
-        new URL(
-          "20260723131000_keep_unassigned_transactions_out_of_wallet_balances.sql",
-          migrations,
-        ),
+        migrationFixtureURL("20260723131000_keep_unassigned_transactions_out_of_wallet_balances.sql"),
         "utf8",
       );
       const start = followup.indexOf(
@@ -62,7 +56,7 @@ before(async () => {
         `do $$ declare v_definition text; v_updated text; begin ${followup.slice(start, end)} end; $$;`,
       );
     }
-    await db.exec(await readFile(new URL(file, migrations), "utf8"));
+    await db.exec(await readFile(migrationFixtureURL(file), "utf8"));
   }
 });
 after(async () => db?.close());

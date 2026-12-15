@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
@@ -7,7 +8,6 @@ import { after, before, beforeEach, test } from "node:test";
 const { PGlite } = await import(
   process.env.PGLITE_MODULE || "@electric-sql/pglite"
 );
-const migrations = new URL("../../migrations/", import.meta.url);
 const owner = "11111111-1111-4111-8111-111111111111";
 const member = "22222222-2222-4222-8222-222222222222";
 const household = "33333333-3333-4333-8333-333333333333";
@@ -15,7 +15,7 @@ const series = "44444444-4444-4444-8444-444444444444";
 let database;
 
 async function functionSource(file, name) {
-  const source = await readFile(new URL(file, migrations), "utf8");
+  const source = await readFile(migrationFixtureURL(file), "utf8");
   const start = source.indexOf(`create or replace function public.${name}(`);
   const end = source.indexOf("\n$$;", start);
   assert.ok(start >= 0 && end > start, `Production function ${name} exists`);
@@ -120,9 +120,7 @@ before(async () => {
     ["20260716170000_restore_notification_fallback_processing.sql", "claim_notification_event"],
   ]) await database.exec(await functionSource(file, name));
   await database.exec("revoke execute on function claim_notification_event(uuid) from public, anon, authenticated");
-  await database.exec(await readFile(new URL(
-    "20261003130000_recurring_overdue_confirmation_nudges.sql", migrations,
-  ), "utf8"));
+  await database.exec(await readFile(migrationFixtureURL("20261003130000_recurring_overdue_confirmation_nudges.sql"), "utf8"));
 });
 
 after(async () => { await database?.close(); });

@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -5,7 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 
 const migration = (name) =>
   readFile(
-    new URL(`../supabase/migrations/${name}.sql`, import.meta.url),
+    migrationFixtureURL(`${name}.sql`),
     "utf8",
   );
 const walletSource = await migration(

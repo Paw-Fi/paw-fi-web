@@ -9,7 +9,7 @@ import {
 import { enqueuePlaidSyncJob } from "../shared/plaid-sync-jobs.ts";
 
 const migrationUrl = new URL(
-  "../../migrations/20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql",
+  "../../migrations-archive/20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql",
   import.meta.url,
 );
 const helperUrl = new URL("../shared/plaid-sync-jobs.ts", import.meta.url);
@@ -118,7 +118,7 @@ Deno.test(
 
     assertStringIncludes(
       selectedMigrations,
-      '"supabase/migrations/20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql"',
+      '"supabase/migrations-archive/20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql"',
     );
   },
 );

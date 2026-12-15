@@ -13,13 +13,14 @@
 // valid groups directly, and no read or settlement tested here calls them.
 // extensions.digest is PostgreSQL's built-in sha256(), which is exactly what
 // pgcrypto's digest(data, 'sha256') returns.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 const src = {
   joint: await migration("20251021_households_joint_accounts.sql"),
   partial: await migration("20260312_partial_settlements.sql"),

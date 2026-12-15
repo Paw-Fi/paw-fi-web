@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -12,7 +13,7 @@ const otherUser = id(2);
 const household = id(21);
 
 async function migration(name) {
-  return readFile(new URL(`../../migrations/${name}`, import.meta.url), "utf8");
+  return readFile(migrationFixtureURL(name), "utf8");
 }
 
 async function loadFunction(file, name) {

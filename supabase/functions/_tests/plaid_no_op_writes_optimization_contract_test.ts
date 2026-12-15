@@ -7,15 +7,15 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 const phaseOneUrl = new URL(
-  "../../migrations/20260722120000_optimize_plaid_transfer_reconciliation_set_based.sql",
+  "../../migrations-archive/20260722120000_optimize_plaid_transfer_reconciliation_set_based.sql",
   import.meta.url,
 );
 const phaseTwoUrl = new URL(
-  "../../migrations/20260723120000_eliminate_plaid_sync_no_op_writes.sql",
+  "../../migrations-archive/20260723120000_eliminate_plaid_sync_no_op_writes.sql",
   import.meta.url,
 );
 const historicalV2Url = new URL(
-  "../../migrations/20260718160000_plaid_lifecycle_atomicity_followup.sql",
+  "../../migrations-archive/20260718160000_plaid_lifecycle_atomicity_followup.sql",
   import.meta.url,
 );
 const regressionTestUrl = new URL(

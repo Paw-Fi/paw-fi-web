@@ -165,7 +165,7 @@ Deno.test(
   async () => {
     const migration = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260921130000_protect_creator_privilege.sql",
+        "../../migrations-archive/20260921130000_protect_creator_privilege.sql",
         import.meta.url,
       ),
     );

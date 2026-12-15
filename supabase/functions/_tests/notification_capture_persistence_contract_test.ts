@@ -16,19 +16,19 @@ const specialMessageSource = await Deno.readTextFile(
 );
 const provenanceMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260728120000_notification_capture_field_provenance.sql",
+    "../../migrations-archive/20260728120000_notification_capture_field_provenance.sql",
     import.meta.url,
   ),
 );
 const terminalFailureMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260802100000_cache_terminal_notification_classification_failures.sql",
+    "../../migrations-archive/20260802100000_cache_terminal_notification_classification_failures.sql",
     import.meta.url,
   ),
 );
 const capturePlusEventMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260924120000_add_capture_plus_required_notification_event.sql",
+    "../../migrations-archive/20260924120000_add_capture_plus_required_notification_event.sql",
     import.meta.url,
   ),
 );

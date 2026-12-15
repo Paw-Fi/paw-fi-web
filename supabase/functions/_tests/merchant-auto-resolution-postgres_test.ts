@@ -1,13 +1,13 @@
 /// <reference lib="deno.ns" />
 
 // Cached embedded PostgreSQL only; no deployed database or package installation.
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 import {
   assertEquals,
   assertRejects,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
-const migrations = new URL("../../migrations/", import.meta.url);
 const owner = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
 const merchantId = "33333333-3333-4333-8333-333333333333";
@@ -16,7 +16,7 @@ const account = "55555555-5555-4555-8555-555555555555";
 const blocked = { merchant_auto_resolution_blocked: true };
 
 async function functionSource(file: string, name: string) {
-  const source = await Deno.readTextFile(new URL(file, migrations));
+  const source = await Deno.readTextFile(migrationFixtureURL(file));
   const start = source.indexOf(`create or replace function public.${name}(`);
   const end = source.indexOf("\n$$;", start);
   if (start < 0 || end < start) {
@@ -53,7 +53,7 @@ async function fixture() {
       create function is_member_of_household(uuid, uuid) returns boolean language sql as $$ select false $$;
     `);
     const baseline = await Deno.readTextFile(
-      new URL("20260915130000_merchant_identity_resolution.sql", migrations),
+      migrationFixtureURL("20260915130000_merchant_identity_resolution.sql"),
     );
     for (const table of [
       "merchants",
@@ -131,10 +131,7 @@ async function fixture() {
     }
     // Execute the production confirmation patch that clears bank provenance/overrides.
     const confirmationPatch = await Deno.readTextFile(
-      new URL(
-        "20260930160000_reconcile_bank_recurring_occurrences.sql",
-        migrations,
-      ),
+      migrationFixtureURL("20260930160000_reconcile_bank_recurring_occurrences.sql"),
     );
     const anchor = confirmationPatch.indexOf("v_guard text :=");
     const start = confirmationPatch.lastIndexOf("do $$", anchor);
@@ -166,10 +163,7 @@ async function fixture() {
     );
     await db.exec(
       await Deno.readTextFile(
-        new URL(
-          "20261007130000_ai_merchant_auto_resolution_block.sql",
-          migrations,
-        ),
+        migrationFixtureURL("20261007130000_ai_merchant_auto_resolution_block.sql"),
       ),
     );
     await db.query("insert into auth.users values ($1), ($2)", [owner, other]);

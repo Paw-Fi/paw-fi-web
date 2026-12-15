@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -13,7 +14,7 @@ const connection = id(7);
 const fix = "20261002090000_fix_bank_recurring_connection_scope.sql";
 
 async function migration(name) {
-  return readFile(new URL(`../../migrations/${name}`, import.meta.url), "utf8");
+  return readFile(migrationFixtureURL(name), "utf8");
 }
 
 async function fixture() {

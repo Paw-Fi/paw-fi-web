@@ -87,7 +87,7 @@ Deno.test(
   async () => {
     const income = await read("../save-income/index.ts");
     const migration = await read(
-      "../../migrations/20260915130000_merchant_identity_resolution.sql",
+      "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     );
     assertStringIncludes(
       income,

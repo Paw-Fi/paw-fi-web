@@ -30,7 +30,7 @@ async function fixture() {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20261023090000_notification_capture_analysis_checkpoint.sql",
+        "../../migrations-archive/20261023090000_notification_capture_analysis_checkpoint.sql",
         import.meta.url,
       ),
     ),

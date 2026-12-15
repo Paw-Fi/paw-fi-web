@@ -3,7 +3,7 @@ import { assertStringIncludes } from "https://deno.land/std@0.168.0/testing/asse
 const coreMigration = (
   await Deno.readTextFile(
     new URL(
-      "../../migrations/20260801130000_perform_user_financial_data_reset.sql",
+      "../../migrations-archive/20260801130000_perform_user_financial_data_reset.sql",
       import.meta.url,
     ),
   )
@@ -11,7 +11,7 @@ const coreMigration = (
 const schemaMigration = (
   await Deno.readTextFile(
     new URL(
-      "../../migrations/20260801140000_complete_main_pages_financial_reset.sql",
+      "../../migrations-archive/20260801140000_complete_main_pages_financial_reset.sql",
       import.meta.url,
     ),
   )
@@ -19,7 +19,7 @@ const schemaMigration = (
 const finalMigration = (
   await Deno.readTextFile(
     new URL(
-      "../../migrations/20260801180000_finalize_financial_data_reset.sql",
+      "../../migrations-archive/20260801180000_finalize_financial_data_reset.sql",
       import.meta.url,
     ),
   )

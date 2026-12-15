@@ -1,10 +1,10 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const migrations = new URL('../supabase/migrations/', import.meta.url);
-const read = name => readFile(new URL(name, migrations), 'utf8');
+const read = name => readFile(migrationFixtureURL(name), 'utf8');
 const core = await read('20260801130000_perform_user_financial_data_reset.sql');
 const settlement = await read('20260716143000_harden_settlement_cycles_and_breakdown.sql');
 const wallets = await read('20260723130000_remove_automatic_spending_wallets.sql');

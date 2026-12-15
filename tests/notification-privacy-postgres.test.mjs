@@ -16,13 +16,14 @@
 // pushed here: the insert trigger only forwards the new row's id to
 // households-send-push-notification, which accepts the service role alone and
 // rereads the row, so what a row says is what gets pushed.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 const src = {
   joint: await migration("20251021_households_joint_accounts.sql"),
   autoAccept: await migration("20250124_auto_accept_splits.sql"),

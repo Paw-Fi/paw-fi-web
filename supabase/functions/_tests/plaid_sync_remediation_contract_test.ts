@@ -27,7 +27,7 @@ const itemControlSourceUrl = new URL(
   import.meta.url,
 );
 const noAccountsMigrationUrl = new URL(
-  "../../migrations/20260923130000_classify_plaid_no_accounts_for_repair.sql",
+  "../../migrations-archive/20260923130000_classify_plaid_no_accounts_for_repair.sql",
   import.meta.url,
 );
 

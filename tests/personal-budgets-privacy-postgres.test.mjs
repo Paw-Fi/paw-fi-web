@@ -1,12 +1,13 @@
 // Personal budgets (shared_budgets): the policies of
 // 20250122_add_personal_budgets and 20251021_households_joint_accounts, then
 // 20261212151000_personal_budgets_stay_personal, on PGlite.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const read = (name) => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+const read = (name) => readFile(migrationFixtureURL(name), "utf8");
 const between = (source, start, end) => {
   const from = source.indexOf(start);
   const to = source.indexOf(end, from + start.length);

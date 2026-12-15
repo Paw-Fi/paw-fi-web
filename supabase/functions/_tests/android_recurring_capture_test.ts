@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 import {
   assertEquals,
@@ -39,7 +40,7 @@ async function calendarFixture() {
     ]
   ) {
     const sql = await Deno.readTextFile(
-      new URL(`../../migrations/${file}`, import.meta.url),
+      migrationFixtureURL(file),
     );
     await db.exec(sql.slice(0, sql.indexOf("$$;") + 3));
   }

@@ -6,7 +6,7 @@ function assert(condition: boolean, message: string) {
 
 const producerMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260910120000_harden_pockets_month_review_notification_delivery.sql",
+    "../../migrations-archive/20260910120000_harden_pockets_month_review_notification_delivery.sql",
     import.meta.url,
   ),
 );

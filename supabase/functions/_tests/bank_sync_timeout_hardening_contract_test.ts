@@ -20,13 +20,13 @@ const maintenanceSource = await Deno.readTextFile(
 );
 const migrationSource = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260801200000_harden_bank_sync_timeout_paths.sql",
+    "../../migrations-archive/20260801200000_harden_bank_sync_timeout_paths.sql",
     import.meta.url,
   ),
 );
 const loadControlMigrationSource = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260802210000_serialize_bank_sync_recovery_load.sql",
+    "../../migrations-archive/20260802210000_serialize_bank_sync_recovery_load.sql",
     import.meta.url,
   ),
 );

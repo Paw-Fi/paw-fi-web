@@ -2,12 +2,13 @@
 // confirmed change, and a batch never reaches another member's private
 // transaction. Runs the previous production definition first, then
 // 20261212124000_transaction_edit_baselines.sql, on PGlite.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const read = (name) => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+const read = (name) => readFile(migrationFixtureURL(name), "utf8");
 const previousAsWritten = await read("20260923150000_fix_bulk_transaction_update_scope.sql");
 // The previous scope rules with only the broken return corrected, to show
 // what the new scope changes.

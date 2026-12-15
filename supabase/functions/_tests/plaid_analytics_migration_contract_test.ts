@@ -4,13 +4,13 @@ import { assertStringIncludes } from "https://deno.land/std@0.168.0/testing/asse
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260716230000_plaid_analytics_classification.sql",
+    "../../migrations-archive/20260716230000_plaid_analytics_classification.sql",
     import.meta.url,
   ),
 );
 const constraintsMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260716233000_plaid_analytics_constraints.sql",
+    "../../migrations-archive/20260716233000_plaid_analytics_constraints.sql",
     import.meta.url,
   ),
 );

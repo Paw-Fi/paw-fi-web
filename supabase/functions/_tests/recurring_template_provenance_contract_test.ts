@@ -6,7 +6,7 @@ Deno.test(
   async () => {
     const migration = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260930150000_preserve_recurring_template_provenance.sql",
+        "../../migrations-archive/20260930150000_preserve_recurring_template_provenance.sql",
         import.meta.url,
       ),
     );

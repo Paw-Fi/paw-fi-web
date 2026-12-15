@@ -1,12 +1,12 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
-const migrationsUrl = new URL("../../migrations/", import.meta.url);
 
 async function readMigration(name: string): Promise<string> {
-  return await Deno.readTextFile(new URL(name, migrationsUrl));
+  return await Deno.readTextFile(migrationFixtureURL(name));
 }
 
 Deno.test(

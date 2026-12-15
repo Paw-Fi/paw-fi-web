@@ -151,7 +151,7 @@ Deno.test("different currencies do not match authoritative fallback signatures",
 Deno.test("database guard serializes and blocks mixed persistent-ID signatures", async () => {
   const migration = await Deno.readTextFile(
     new URL(
-      "../../migrations/20260719148000_complete_plaid_duplicate_identity.sql",
+      "../../migrations-archive/20260719148000_complete_plaid_duplicate_identity.sql",
       import.meta.url,
     ),
   );

@@ -19,13 +19,13 @@ const exportCenter = await Deno.readTextFile(
 );
 const incomeMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260726180000_exclude_recurring_templates_from_income_summary.sql",
+    "../../migrations-archive/20260726180000_exclude_recurring_templates_from_income_summary.sql",
     import.meta.url,
   ),
 );
 const reminderMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260726190000_guard_resolved_recurring_reminder_events.sql",
+    "../../migrations-archive/20260726190000_guard_resolved_recurring_reminder_events.sql",
     import.meta.url,
   ),
 );

@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -11,7 +12,7 @@ const housemateExpense = "00000000-0000-0000-0000-0000000000c2";
 const housemateOwnExpense = "00000000-0000-0000-0000-0000000000c3";
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 const RESET_MIGRATION = "20261209135000_reset_category_learning.sql";
 
 function rollbackStatements(sql) {

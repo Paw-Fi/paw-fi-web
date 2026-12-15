@@ -24,10 +24,10 @@ test("actual wallet migration permits unassigned expense/income and never create
         language sql as $$ select 'SGD'::text $$;
     `);
     await database.exec(await readFile(new URL(
-      "../supabase/migrations/20260723130000_remove_automatic_spending_wallets.sql", import.meta.url,
+      "../supabase/migrations-archive/20260723130000_remove_automatic_spending_wallets.sql", import.meta.url,
     ), "utf8"));
     await database.exec(await readFile(new URL(
-      "../supabase/migrations/20261002104000_preserve_archived_expense_wallet_bindings.sql", import.meta.url,
+      "../supabase/migrations-archive/20261002104000_preserve_archived_expense_wallet_bindings.sql", import.meta.url,
     ), "utf8"));
     await database.exec(`create trigger expense_wallet before insert or update on public.expenses
       for each row execute function public.ensure_expense_account_id();`);

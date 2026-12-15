@@ -36,7 +36,7 @@ before(async () => {
   await db.exec(
     await readFile(
       new URL(
-        "../supabase/migrations/20261120120000_file_import_jobs.sql",
+        "../supabase/migrations-archive/20261120120000_file_import_jobs.sql",
         import.meta.url,
       ),
       "utf8",
@@ -59,7 +59,7 @@ before(async () => {
   await db.exec(
     await readFile(
       new URL(
-        "../supabase/migrations/20261122120000_harden_file_import_jobs.sql",
+        "../supabase/migrations-archive/20261122120000_harden_file_import_jobs.sql",
         import.meta.url,
       ),
       "utf8",

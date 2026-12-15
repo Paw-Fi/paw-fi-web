@@ -4,6 +4,7 @@
 // A test marked `todo` asserts the behaviour the contract asks for and fails
 // today: it documents a defect in source that this workstream reports and
 // does not fix.
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { mock, test } from "node:test";
@@ -24,7 +25,7 @@ const shared = "00000000-0000-0000-0000-0000000000c1";
 const personal = "00000000-0000-0000-0000-0000000000c2";
 
 const migration = (name) =>
-  readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 
 async function database() {
   const db = new PGlite();

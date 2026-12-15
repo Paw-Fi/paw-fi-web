@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -9,7 +10,7 @@ const activeRule = "00000000-0000-0000-0000-0000000000e1";
 const otherRule = "00000000-0000-0000-0000-0000000000e2";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const migration = (name) => read(`../supabase/migrations/${name}`);
+const migration = (name) => readFile(migrationFixtureURL(name), "utf8");
 const holdMigration = "20261209140000_hold_legacy_category_rules.sql";
 
 /** The rollback statements a migration documents in its header comment. */

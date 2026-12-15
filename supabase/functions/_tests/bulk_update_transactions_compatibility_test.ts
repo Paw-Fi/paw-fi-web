@@ -19,7 +19,7 @@ Deno.test(
   async () => {
     const migration = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260923150000_fix_bulk_transaction_update_scope.sql",
+        "../../migrations-archive/20260923150000_fix_bulk_transaction_update_scope.sql",
         import.meta.url,
       ),
     );

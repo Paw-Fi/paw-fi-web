@@ -4,7 +4,7 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migration = new URL(
-  "../supabase/migrations/20261204120000_daily_app_activity.sql",
+  "../supabase/migrations-archive/20261204120000_daily_app_activity.sql",
   import.meta.url,
 );
 const creator = "00000000-0000-0000-0000-000000000001";

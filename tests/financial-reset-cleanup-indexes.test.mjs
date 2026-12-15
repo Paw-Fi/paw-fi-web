@@ -1,18 +1,15 @@
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migrations = new URL("../supabase/migrations/", import.meta.url);
 const migration = await readFile(
-  new URL(
-    "20261013140000_index_financial_reset_plaid_dependencies.sql",
-    migrations,
-  ),
+  migrationFixtureURL("20261013140000_index_financial_reset_plaid_dependencies.sql"),
   "utf8",
 );
 const reset = await readFile(
-  new URL("20260801180000_finalize_financial_data_reset.sql", migrations),
+  migrationFixtureURL("20260801180000_finalize_financial_data_reset.sql"),
   "utf8",
 );
 const personal = "11111111-1111-4111-8111-111111111111";

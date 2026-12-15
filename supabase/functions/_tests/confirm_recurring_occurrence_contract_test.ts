@@ -4,7 +4,7 @@ import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.t
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260726120000_recurring_occurrence_rpcs.sql",
+    "../../migrations-archive/20260726120000_recurring_occurrence_rpcs.sql",
     import.meta.url,
   ),
 );
@@ -16,13 +16,13 @@ const updateFunctionSource = await Deno.readTextFile(
 );
 const optionalWalletMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260729120000_allow_unassigned_recurring_occurrences.sql",
+    "../../migrations-archive/20260729120000_allow_unassigned_recurring_occurrences.sql",
     import.meta.url,
   ),
 );
 const preconfirmationMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260923120000_allow_next_recurring_occurrence_preconfirmation.sql",
+    "../../migrations-archive/20260923120000_allow_next_recurring_occurrence_preconfirmation.sql",
     import.meta.url,
   ),
 );

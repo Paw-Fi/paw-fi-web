@@ -4,19 +4,19 @@ import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.t
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260726130000_recurring_occurrence_lifecycle_rpcs.sql",
+    "../../migrations-archive/20260726130000_recurring_occurrence_lifecycle_rpcs.sql",
     import.meta.url,
   ),
 );
 const followUpMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260726200000_task14_recurring_lifecycle_fixes.sql",
+    "../../migrations-archive/20260726200000_task14_recurring_lifecycle_fixes.sql",
     import.meta.url,
   ),
 );
 const recurringDeleteMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260908180000_delete_recurring_series_and_occurrences.sql",
+    "../../migrations-archive/20260908180000_delete_recurring_series_and_occurrences.sql",
     import.meta.url,
   ),
 );
@@ -31,7 +31,7 @@ const overrideFunction = await Deno.readTextFile(
 );
 const overrideMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260811130000_atomic_recurring_occurrence_override.sql",
+    "../../migrations-archive/20260811130000_atomic_recurring_occurrence_override.sql",
     import.meta.url,
   ),
 );

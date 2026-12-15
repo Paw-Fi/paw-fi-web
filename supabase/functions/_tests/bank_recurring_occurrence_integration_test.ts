@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 import {
   assertEquals,
@@ -18,7 +19,7 @@ const imported = "00000000-0000-4000-8000-000000000005";
 const actual = "00000000-0000-4000-8000-000000000006";
 const connection = "00000000-0000-4000-8000-000000000007";
 const migrationUrl = new URL(
-  "../../migrations/20260930160000_reconcile_bank_recurring_occurrences.sql",
+  "../../migrations-archive/20260930160000_reconcile_bank_recurring_occurrences.sql",
   import.meta.url,
 );
 
@@ -89,7 +90,7 @@ async function fixture(realWriter = false) {
   `);
   const schedule = await Deno.readTextFile(
     new URL(
-      "../../migrations/20260716150000_fix_recurring_reminder_occurrence_selection.sql",
+      "../../migrations-archive/20260716150000_fix_recurring_reminder_occurrence_selection.sql",
       import.meta.url,
     ),
   );
@@ -97,7 +98,7 @@ async function fixture(realWriter = false) {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20260726120000_recurring_occurrence_rpcs.sql",
+        "../../migrations-archive/20260726120000_recurring_occurrence_rpcs.sql",
         import.meta.url,
       ),
     ),
@@ -105,7 +106,7 @@ async function fixture(realWriter = false) {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20260726150000_allow_recurring_confirmation_from_reminder.sql",
+        "../../migrations-archive/20260726150000_allow_recurring_confirmation_from_reminder.sql",
         import.meta.url,
       ),
     ),
@@ -113,21 +114,21 @@ async function fixture(realWriter = false) {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20260923120000_allow_next_recurring_occurrence_preconfirmation.sql",
+        "../../migrations-archive/20260923120000_allow_next_recurring_occurrence_preconfirmation.sql",
         import.meta.url,
       ),
     ),
   );
   const nextOccurrence = await Deno.readTextFile(
     new URL(
-      "../../migrations/20260923140000_allow_all_recurring_occurrence_confirmation.sql",
+      "../../migrations-archive/20260923140000_allow_all_recurring_occurrence_confirmation.sql",
       import.meta.url,
     ),
   );
   await db.exec(nextOccurrence.slice(0, nextOccurrence.indexOf("$$;") + 3));
   const classification = await Deno.readTextFile(
     new URL(
-      "../../migrations/20260716230000_plaid_analytics_classification.sql",
+      "../../migrations-archive/20260716230000_plaid_analytics_classification.sql",
       import.meta.url,
     ),
   );
@@ -198,7 +199,7 @@ async function fixture(realWriter = false) {
     `);
     const writer = await Deno.readTextFile(
       new URL(
-        "../../migrations/20260723120000_eliminate_plaid_sync_no_op_writes.sql",
+        "../../migrations-archive/20260723120000_eliminate_plaid_sync_no_op_writes.sql",
         import.meta.url,
       ),
     );
@@ -228,7 +229,7 @@ async function fixture(realWriter = false) {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20260930170000_guard_distinct_recurring_bank_payments.sql",
+        "../../migrations-archive/20260930170000_guard_distinct_recurring_bank_payments.sql",
         import.meta.url,
       ),
     ),
@@ -236,7 +237,7 @@ async function fixture(realWriter = false) {
   await db.exec(
     await Deno.readTextFile(
       new URL(
-        "../../migrations/20261002090000_fix_bank_recurring_connection_scope.sql",
+        "../../migrations-archive/20261002090000_fix_bank_recurring_connection_scope.sql",
         import.meta.url,
       ),
     ),
@@ -250,7 +251,7 @@ async function fixture(realWriter = false) {
   ]) {
     await db.exec(
       await Deno.readTextFile(
-        new URL(`../../migrations/${name}`, import.meta.url),
+        migrationFixtureURL(name),
       ),
     );
   }
@@ -969,7 +970,7 @@ Deno.test(
 const replacementSeries = "00000000-0000-4000-8000-000000000014";
 const replacementBank = "00000000-0000-4000-8000-000000000013";
 const associationMigrationUrl = new URL(
-  "../../migrations/20261002110000_associate_recurring_series.sql",
+  "../../migrations-archive/20261002110000_associate_recurring_series.sql",
   import.meta.url,
 );
 

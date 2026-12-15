@@ -2,11 +2,11 @@ import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 const original = new URL(
-  "../../migrations/20260719147000_close_plaid_audit_followups.sql",
+  "../../migrations-archive/20260719147000_close_plaid_audit_followups.sql",
   import.meta.url,
 );
 const fix = new URL(
-  "../../migrations/20261119091000_preserve_plaid_webhooks_waiting_for_sync.sql",
+  "../../migrations-archive/20261119091000_preserve_plaid_webhooks_waiting_for_sync.sql",
   import.meta.url,
 );
 

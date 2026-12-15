@@ -4,7 +4,7 @@ import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.t
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260730140000_include_pending_recurring_occurrence_history.sql",
+    "../../migrations-archive/20260730140000_include_pending_recurring_occurrence_history.sql",
     import.meta.url,
   ),
 );

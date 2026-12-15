@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 
 const source = await readFile(
   new URL(
-    "../supabase/migrations/20260716143000_harden_settlement_cycles_and_breakdown.sql",
+    "../supabase/migrations-archive/20260716143000_harden_settlement_cycles_and_breakdown.sql",
     import.meta.url,
   ),
   "utf8",
@@ -87,7 +87,7 @@ async function fixture(t) {
   await db.exec(
     await readFile(
       new URL(
-        "../supabase/migrations/20261024120000_fix_split_space_move_wallet_fallback.sql",
+        "../supabase/migrations-archive/20261024120000_fix_split_space_move_wallet_fallback.sql",
         import.meta.url,
       ),
       "utf8",

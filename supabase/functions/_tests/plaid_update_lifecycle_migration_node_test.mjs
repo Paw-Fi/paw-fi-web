@@ -1,3 +1,4 @@
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -9,7 +10,7 @@ const selected = id(6), deselected = id(7);
 const fix = "20261002100000_preserve_plaid_update_resync.sql";
 
 async function migration(name) {
-  return readFile(new URL(`../../migrations/${name}`, import.meta.url), "utf8");
+  return readFile(migrationFixtureURL(name), "utf8");
 }
 
 async function loadFunction(db, file, name) {

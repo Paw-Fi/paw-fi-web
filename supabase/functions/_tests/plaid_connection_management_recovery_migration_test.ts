@@ -3,7 +3,7 @@ import { assertStringIncludes } from "https://deno.land/std@0.168.0/testing/asse
 const migration = (
   await Deno.readTextFile(
     new URL(
-      "../../migrations/20260731150000_plaid_connection_management_recovery.sql",
+      "../../migrations-archive/20260731150000_plaid_connection_management_recovery.sql",
       import.meta.url,
     ),
   )

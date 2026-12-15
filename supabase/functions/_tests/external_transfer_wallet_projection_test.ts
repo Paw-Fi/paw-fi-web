@@ -1,4 +1,5 @@
 /// <reference lib="deno.ns" />
+import { migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 import {
   assertEquals,
@@ -8,7 +9,6 @@ import {
 const user = "00000000-0000-4000-8000-000000000001";
 const otherUser = "00000000-0000-4000-8000-000000000002";
 const household = "00000000-0000-4000-8000-000000000003";
-const migrations = new URL("../../migrations/", import.meta.url);
 
 async function fixture() {
   const db = new PGlite();
@@ -50,7 +50,7 @@ async function fixture() {
       returns jsonb language sql as $$select '{"income_total_cents":999,"spent_total_cents":999,"net_worth_cents":12345,"wallet_balances":{"wallet":12345}}'::jsonb$$;
   `);
   const analytics = await Deno.readTextFile(
-    new URL("20260716230000_plaid_analytics_classification.sql", migrations),
+    migrationFixtureURL("20260716230000_plaid_analytics_classification.sql"),
   );
   const start = analytics.indexOf(
     "create or replace function public.set_expense_analytics_classification_v1()",
@@ -64,10 +64,7 @@ async function fixture() {
   // Apply the actual additive migration, including its privileges.
   await db.exec(
     await Deno.readTextFile(
-      new URL(
-        "20261006170000_external_transfer_wallet_projection.sql",
-        migrations,
-      ),
+      migrationFixtureURL("20261006170000_external_transfer_wallet_projection.sql"),
     ),
   );
   return db;

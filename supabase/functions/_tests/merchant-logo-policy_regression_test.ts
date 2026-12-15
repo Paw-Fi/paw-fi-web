@@ -38,7 +38,7 @@ const resolver = await Deno.readTextFile(
 );
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260915130000_merchant_identity_resolution.sql",
+    "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     import.meta.url,
   ),
 );

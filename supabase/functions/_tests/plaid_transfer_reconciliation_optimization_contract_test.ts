@@ -7,19 +7,19 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 const historicalMigrationUrl = new URL(
-  "../../migrations/20260717120000_plaid_atomic_sync_and_review.sql",
+  "../../migrations-archive/20260717120000_plaid_atomic_sync_and_review.sql",
   import.meta.url,
 );
 const optimizedMigrationUrl = new URL(
-  "../../migrations/20260722120000_optimize_plaid_transfer_reconciliation_set_based.sql",
+  "../../migrations-archive/20260722120000_optimize_plaid_transfer_reconciliation_set_based.sql",
   import.meta.url,
 );
 const lifecycleMigrationUrl = new URL(
-  "../../migrations/20260718160000_plaid_lifecycle_atomicity_followup.sql",
+  "../../migrations-archive/20260718160000_plaid_lifecycle_atomicity_followup.sql",
   import.meta.url,
 );
 const wrapperMigrationUrl = new URL(
-  "../../migrations/20260719143000_plaid_not_ready_atomic_wrapper.sql",
+  "../../migrations-archive/20260719143000_plaid_not_ready_atomic_wrapper.sql",
   import.meta.url,
 );
 const regressionTestUrl = new URL(

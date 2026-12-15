@@ -6,7 +6,7 @@ function assert(condition: boolean, message: string) {
 
 const migration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20261003130000_recurring_overdue_confirmation_nudges.sql",
+    "../../migrations-archive/20261003130000_recurring_overdue_confirmation_nudges.sql",
     import.meta.url,
   ),
 );

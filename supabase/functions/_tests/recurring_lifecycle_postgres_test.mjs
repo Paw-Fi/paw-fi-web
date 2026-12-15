@@ -3,12 +3,12 @@
 // functions are loaded from their latest pre-branch migrations; Supabase
 // infrastructure (auth, households, clocks, splits) is represented by fixtures.
 // No database connection or Supabase service is used.
+import { migrationFixtureNames, migrationFixtureURL } from "../../tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, describe, test } from "node:test";
 
 const { PGlite } = await import(process.env.PGLITE_MODULE || "@electric-sql/pglite");
-const migrationsDir = new URL("../../migrations/", import.meta.url);
 const LIFECYCLE_MIGRATION = "20261210120000_recurring_lifecycle.sql";
 // Later fixes to functions the lifecycle migration defines, applied after it.
 const FOLLOW_UP_MIGRATIONS = [
@@ -76,12 +76,12 @@ function splitStatements(sql) {
 
 async function latestBaseDefinitions(names) {
   const latest = new Map();
-  const files = (await readdir(migrationsDir))
+  const files = migrationFixtureNames()
     .filter((file) => /^\d{14}_/.test(file) && file < BASE_CUTOFF)
     .sort();
   const nameRe = /^create\s+(?:or\s+replace\s+)?function\s+public\.([a-z0-9_]+)\s*\(/i;
   for (const file of files) {
-    const sql = await readFile(new URL(file, migrationsDir), "utf8");
+    const sql = await readFile(migrationFixtureURL(file), "utf8");
     for (const statement of splitStatements(sql)) {
       const body = statement.replace(/^(\s*--[^\n]*\n)+/, "");
       const match = nameRe.exec(body);
@@ -199,9 +199,9 @@ before(async () => {
     "has_actionable_recurring_occurrences_v1",
   ]);
   for (const definition of replaced) await db.exec(definition);
-  await db.exec(await readFile(new URL(LIFECYCLE_MIGRATION, migrationsDir), "utf8"));
+  await db.exec(await readFile(migrationFixtureURL(LIFECYCLE_MIGRATION), "utf8"));
   for (const file of FOLLOW_UP_MIGRATIONS) {
-    await db.exec(await readFile(new URL(file, migrationsDir), "utf8"));
+    await db.exec(await readFile(migrationFixtureURL(file), "utf8"));
   }
   await db.exec(`
     create trigger suppress_resolved_recurring_reminder_event before insert on public.notification_events

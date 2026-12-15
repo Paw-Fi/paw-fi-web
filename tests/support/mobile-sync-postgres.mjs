@@ -1,12 +1,13 @@
 // Production SQL for the mobile sync and transaction reads, loaded into
 // PostgreSQL (PGlite, or a real server for the concurrency tests) with
 // minimal relational fixtures.
+import { migrationFixtureURL } from "../../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
 export const migration = (name) =>
-  readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8");
+  readFile(migrationFixtureURL(name), "utf8");
 // The cleanup that becomes a migration only after the forced update.
 export const dropLegacyMobileReads = () =>
   readFile(new URL("../../supabase/scripts/after_forced_update/drop_legacy_mobile_reads.sql", import.meta.url), "utf8");

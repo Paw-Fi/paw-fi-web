@@ -5,8 +5,8 @@ import { PGlite } from "@electric-sql/pglite";
 
 const household = "99999999-9999-4999-8999-999999999999";
 const [A, B, C, D] = [1, 2, 3, 4].map(n => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
-const source = await readFile(new URL("../supabase/migrations/20260716143000_harden_settlement_cycles_and_breakdown.sql", import.meta.url), "utf8");
-const readMigration = await readFile(new URL("../supabase/migrations/20261012160000_complete_mobile_settlement_reads.sql", import.meta.url), "utf8");
+const source = await readFile(new URL("../supabase/migrations-archive/20260716143000_harden_settlement_cycles_and_breakdown.sql", import.meta.url), "utf8");
+const readMigration = await readFile(new URL("../supabase/migrations-archive/20261012160000_complete_mobile_settlement_reads.sql", import.meta.url), "utf8");
 function productionFunction(name) {
   const start = source.indexOf(`create or replace function public.${name}(`);
   const end = source.indexOf("\n$$;", start);

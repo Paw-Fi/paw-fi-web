@@ -34,7 +34,7 @@ before(async () => {
   `);
   const originalMigration = await readFile(
     new URL(
-      "../supabase/migrations/20251021_households_joint_accounts.sql",
+      "../supabase/migrations-archive/20251021_households_joint_accounts.sql",
       import.meta.url,
     ),
     "utf8",
@@ -66,7 +66,7 @@ before(async () => {
   await db.exec(
     await readFile(
       new URL(
-        "../supabase/migrations/20261012120000_reusable_household_invites.sql",
+        "../supabase/migrations-archive/20261012120000_reusable_household_invites.sql",
         import.meta.url,
       ),
       "utf8",

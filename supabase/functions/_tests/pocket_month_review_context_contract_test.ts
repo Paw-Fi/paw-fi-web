@@ -20,7 +20,7 @@ const evidenceSource = await Deno.readTextFile(
 const reviewSource = `${functionSource}\n${analysisSource}`;
 const emptyMonthActualsMigration = await Deno.readTextFile(
   new URL(
-    "../../migrations/20260910103000_pockets_actuals_without_envelopes.sql",
+    "../../migrations-archive/20260910103000_pockets_actuals_without_envelopes.sql",
     import.meta.url,
   ),
 );

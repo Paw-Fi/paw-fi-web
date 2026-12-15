@@ -3,6 +3,7 @@
 // institution_logo_url, the key the server stores the institution logo under
 // and mobile reads, so connection cards never showed a logo. Runs the latest
 // definition in real PostgreSQL (PGlite).
+import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
@@ -15,7 +16,7 @@ const db = new PGlite();
 
 before(async () => {
   await db.exec("create role anon; create role authenticated;");
-  const sql = await readFile(new URL(`../supabase/migrations/${MIGRATION}`, import.meta.url), "utf8");
+  const sql = await readFile(migrationFixtureURL(MIGRATION), "utf8");
   const start = sql.indexOf("create or replace function public.sanitize_bank_connection_metadata(");
   const end = sql.indexOf("\n$$;", start) + 4;
   await db.exec(sql.slice(start, end));
