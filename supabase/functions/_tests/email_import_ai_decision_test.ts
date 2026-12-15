@@ -525,7 +525,6 @@ Deno.test(
 
 Deno.test("email import AI decision has a stable fallback model", () => {
   assertEquals(EMAIL_IMPORT_DECISION_MODELS, [
-    "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
   ]);

@@ -11,12 +11,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import { AI_PROMPT } from "./prompt.ts";
 import { prompt as FA_PROMPT } from "./fa-prompt.ts";
 import { AI_ROLES } from "../shared/ai-roles/ai-roles.ts";
-import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
+import {
+  GEMINI_FALLBACK_MODEL,
+  GEMINI_FAST_MODEL,
+} from "../shared/gemini-models.ts";
 import { processGoalTrackingRequest } from "./goal-tracker.ts";
 
 // Configuration constants
-const AI_MODEL = "gemini-3.1-flash-lite";
-const AI_MODEL_COMPREHENSIVE = GEMINI_MODEL_FALLBACKS[2];
+const AI_MODEL = GEMINI_FAST_MODEL;
+const AI_MODEL_COMPREHENSIVE = GEMINI_FALLBACK_MODEL;
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_OUTPUT_TOKENS = 8000;
 const MAX_JSON_COMPLETION_ATTEMPTS = 5;

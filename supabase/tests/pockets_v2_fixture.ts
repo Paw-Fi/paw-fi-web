@@ -184,9 +184,10 @@ export const V2_MIGRATIONS = [
   ...V2_BASE_MIGRATIONS,
   V2_EXPLICIT_SELECTION_MIGRATION,
 ];
-/** One Pocket system (applied) and its forward fix. */
+/** One Pocket system (applied), the period-rows cast fix and the follow-up. */
 export const UNIFIED_POCKETS_MIGRATIONS = [
   "20261215120000_pockets_unified_system.sql",
+  "20261215122000_pocket_period_privacy_result_type.sql",
   "20261215123000_pockets_unified_followup.sql",
 ];
 

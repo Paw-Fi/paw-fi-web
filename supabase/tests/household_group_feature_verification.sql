@@ -115,6 +115,9 @@ begin
       '{}'::jsonb, now(), now()
     );
 
+  insert into public.subscriptions (user_id, plan, status, provider, current_period_end)
+  values (v_creator_id, 'plus', 'active', 'stripe', now() + interval '30 days');
+
   insert into public.households (id, name, owner_id, currency)
   values
     (v_household_id, 'Disposable household split verification', v_creator_id, 'USD'),
@@ -131,16 +134,13 @@ begin
   on conflict (household_id, user_id) do update
   set role = excluded.role;
 
-  v_account_id := public.ensure_spending_account_for_currency(
-    v_creator_id,
-    v_household_id,
-    'USD'
-  );
-  v_secondary_account_id := public.ensure_spending_account_for_currency(
-    v_creator_id,
-    v_secondary_household_id,
-    'USD'
-  );
+  insert into public.accounts (user_id, household_id, name, icon, color, currency)
+  values (v_creator_id, v_household_id, 'Expense fixture wallet', 'wallet', '#6B7280', 'USD')
+  returning id into v_account_id;
+
+  insert into public.accounts (user_id, household_id, name, icon, color, currency)
+  values (v_creator_id, v_secondary_household_id, 'Income fixture wallet', 'wallet', '#6B7280', 'USD')
+  returning id into v_secondary_account_id;
 
   insert into public.expenses (
     id, user_id, household_id, account_id, date, amount_cents,
@@ -245,7 +245,9 @@ begin
         'amount_cents', 3000, 'currency', 'USD', 'category', 'salary',
         'raw_text', 'Recurring income template verification', 'type', 'income',
         'is_recurring', true,
-        'recurrence_rule', jsonb_build_object('frequency', 'monthly')
+        'recurrence_rule', jsonb_build_object(
+          'frequency', 'monthly', 'interval', 1, 'anchor_date', current_date
+        )
       ),
       v_recurring_income_group_id, v_secondary_household_id, v_creator_id,
       'equal', 'USD', 3000, 'Recurring income template verification',
@@ -322,9 +324,8 @@ select ok(
       and analytics_class is not null
       and analytics_direction is not null
       and analytics_is_final is not null
-      and analytics_spending_multiplier is not null
-      and analytics_counts_toward_income is not null
-      and exclude_from_analytics is false
+      and analytics_spending_multiplier = 1
+      and analytics_counts_toward_income is false
     from public.expenses
     where id = current_setting('test.household_verify_atomic_expense_id')::uuid),
   'atomic creation preserves database defaults and analytics-required fields'

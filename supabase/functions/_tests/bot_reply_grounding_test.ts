@@ -983,27 +983,32 @@ Deno.test("member names match in any script and without diacritics", () => {
 // ------------------------------------------------------ source contracts
 
 Deno.test("every chat path is gated by the reply verifier", async () => {
-  const [telegram, whatsapp, guard, finalizer] = await Promise.all(
+  const [telegram, whatsapp, turn, guard, finalizer] = await Promise.all(
     [
       "../telegram-ai-bot/index.ts",
       "../twilio-whatsapp-ai-bot/index.ts",
+      "../shared/bot/bot-turn.ts",
       "../shared/bot/mutation-claim-guard.ts",
       "../shared/bot/response-finalization.ts",
     ].map((path) => Deno.readTextFile(new URL(path, import.meta.url))),
   );
   const count = (source: string, needle: string) =>
     source.split(needle).length - 1;
-  assertEquals(count(telegram, "await groundBotReply({"), 1);
-  assertEquals(count(whatsapp, "await groundBotReply({"), 2);
-  assertEquals(count(telegram, "recordBotToolExecution("), 1);
-  assertEquals(count(whatsapp, "recordBotToolExecution("), 2);
-  assertEquals(count(telegram, "annotateUnsavedAnalysisResult(toolResult)"), 1);
-  assertEquals(count(whatsapp, "annotateUnsavedAnalysisResult(toolResult)"), 2);
-  assertEquals(count(telegram, "appendTurnStatus({"), 1);
-  assertEquals(count(whatsapp, "appendTurnStatus({"), 2);
+  // Every chat path (Telegram, WhatsApp webhook, in-app chat) runs the shared
+  // turn, which holds the one verifier gate, ledger and status lines.
+  assertEquals(count(telegram, "runBotTurn({"), 1);
+  assertEquals(count(whatsapp, "runBotTurn({"), 2);
+  for (const bot of [telegram, whatsapp]) {
+    assertEquals(count(bot, "await groundBotReply({"), 0);
+    assertEquals(count(bot, "recordBotToolExecution("), 0);
+  }
+  assertEquals(count(turn, "await groundBotReply({"), 1);
+  assertEquals(count(turn, "recordBotToolExecution("), 1);
+  assertEquals(count(turn, "annotateUnsavedAnalysisResult(toolResult)"), 1);
+  assertEquals(count(turn, "appendTurnStatus({"), 1);
 
   // Truthfulness is no longer decided by word lists or by forcing a write.
-  for (const source of [telegram, whatsapp, guard, finalizer]) {
+  for (const source of [telegram, whatsapp, turn, guard, finalizer]) {
     for (
       const removed of [
         "diagnoseUnsafeTransactionMutationClaim",

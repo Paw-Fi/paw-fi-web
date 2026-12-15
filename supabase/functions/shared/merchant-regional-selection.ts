@@ -1,4 +1,4 @@
-import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import { GEMINI_FAST_MODEL } from "./gemini-models.ts";
 import { getGeminiFunctionCalls } from "./gemini-function-calls.ts";
 import { runWithTimeout } from "./async-timeout.ts";
 import {
@@ -180,7 +180,7 @@ export async function selectMerchantCandidateByRegionalContext(params: {
     },
   } as any;
   const genAI = createVertexGenerativeAI(getVertexAiConfigFromEnv());
-  const modelName = GEMINI_MODEL_FALLBACKS[1];
+  const modelName = GEMINI_FAST_MODEL;
   const model = genAI.getGenerativeModel({
     model: modelName,
     tools,

@@ -19,6 +19,7 @@ const [
   notification,
   plaid,
   bankProjection,
+  botTurn,
 ] = await Promise.all([
   read("../save-expense/index.ts"),
   read("../save-transactions-batch/index.ts"),
@@ -31,6 +32,7 @@ const [
   read("../classify-notification-capture/index.ts"),
   read("../shared/plaid-client.ts"),
   read("../shared/bank-expense-projection.ts"),
+  read("../shared/bot/bot-turn.ts"),
 ]);
 
 Deno.test(
@@ -50,8 +52,10 @@ Deno.test(
       batch,
       "tx.merchantStructuredName.trim().slice(0, 255)",
     );
-    assertStringIncludes(whatsapp, "save-transactions-batch");
-    assertStringIncludes(telegram, "save-transactions-batch");
+    // Both bots save batches through the shared turn.
+    assertStringIncludes(whatsapp, "runBotTurn({");
+    assertStringIncludes(telegram, "runBotTurn({");
+    assertStringIncludes(botTurn, "save-transactions-batch");
     assertStringIncludes(notification, "save-wallet-transaction");
   },
 );
@@ -70,8 +74,9 @@ Deno.test(
     );
     // The same statement, however the formatter wraps it.
     assertEquals(
-      /const structuredMerchantForStorage =\s*typeof tx\.merchantName === "string"/
-        .test(wallet),
+      /const structuredMerchantForStorage =\s*typeof tx\.merchantName === "string"/.test(
+        wallet,
+      ),
       true,
     );
     assertStringIncludes(bank, "record.merchant_structured_name ?? null");
@@ -89,10 +94,15 @@ Deno.test(
     const migration = await read(
       "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     );
+    const start = income.indexOf("merchant_structured_name:");
+    const end = income.indexOf("merchant_id:", start);
+    assertEquals(start >= 0 && end > start, true);
+    const mapping = income.slice(start, end);
     assertStringIncludes(
-      income,
-      "merchant_structured_name: normalizedMerchant",
+      mapping,
+      "body.merchantStructuredName.trim().slice(0, 255)",
     );
+    assertStringIncludes(mapping, ": normalizedMerchant");
     assertStringIncludes(
       migration,
       "new.merchant_structured_name := nullif(btrim(new.merchant), '')",

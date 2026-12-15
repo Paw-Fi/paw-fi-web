@@ -104,8 +104,11 @@ for (const periodText of ["先月", "el mes pasado", "گزشتہ ماہ", "เ�
     assert.equal(result.body.data.startDate, "2026-01-25");
     assert.equal(result.body.data.endDate, "2026-02-24");
     assert.equal(result.body.data.totalCents, 100);
-    assert.equal(app.modelCalls.length, 2);
-    assert.notEqual(app.modelCalls[0].model, app.modelCalls[1].model);
+    // Two separate readings, both on the fast model.
+    assert.deepEqual(
+      app.modelCalls.map((call) => call.model),
+      ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"],
+    );
     for (const call of app.modelCalls) {
       assert.equal(call.payload.source.periodText, periodText);
       assert.equal(call.payload.context.today, "2026-02-28");
@@ -165,13 +168,27 @@ test("clarification retains the period, exact answer, and original capture time"
 });
 
 test("independent disagreement requests clarification without financial reads", async () => {
-  const app = await setup({ proposal: (_, model) => ready({
-    period: model.endsWith("3.1-flash-lite") ? "today" : "yesterday",
+  let reading = 0;
+  const app = await setup({ proposal: () => ready({
+    period: reading++ === 0 ? "today" : "yesterday",
   }) });
   const result = await app.send({ periodText: "ambiguous period" });
   assert.equal(result.body.data.status, "needs_clarification");
   assert.equal(result.body.data.field, "period");
   assert.equal(app.reads(), 0);
+});
+
+test("a reading whose fast model fails is answered by the fallback model", async () => {
+  const app = await setup({ proposal: (_, model) => {
+    if (model === "gemini-3.5-flash-lite") throw new Error("unavailable");
+    return ready();
+  } });
+  const result = await app.send({ periodText: "explicit period" });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(
+    app.modelCalls.map((call) => call.model),
+    ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.8-flash"],
+  );
 });
 
 test("invented IDs, invalid dates and model outages fail closed", async () => {

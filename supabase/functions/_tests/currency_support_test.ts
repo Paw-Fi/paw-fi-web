@@ -11,12 +11,25 @@ Deno.test("currency support: accepts Iraqi dinar code and symbol", () => {
   assertEquals(normalizeCurrencyCode("د.ع"), "IQD");
   assertEquals(
     resolveCurrencyFromOCR({
+      rawOcrText: "١٠٠ IQD",
       detectedCurrencyCode: "IQD",
       userPreferredCurrency: "USD",
     }).finalCurrencyCode,
     "IQD",
   );
 });
+
+Deno.test(
+  "an uncorroborated OCR currency prediction preserves the user's fallback",
+  () => {
+    const result = resolveCurrencyFromOCR({
+      detectedCurrencyCode: "IQD",
+      userPreferredCurrency: "USD",
+    });
+    assertEquals(result.finalCurrencyCode, "USD");
+    assertEquals(result.confidence, "low");
+  },
+);
 
 Deno.test("currency support: accepts MDL and MUR", () => {
   assertEquals(validateCurrency("mdl"), "MDL");

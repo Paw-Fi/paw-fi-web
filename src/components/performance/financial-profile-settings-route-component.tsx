@@ -2619,5 +2619,3 @@ export function FinancialProfileSettingsRouteComponent() {
     </div>
   );
 }
-
-export default FinancialProfileSettings;

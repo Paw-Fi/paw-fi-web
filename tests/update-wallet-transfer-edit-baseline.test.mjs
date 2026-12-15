@@ -99,6 +99,7 @@ function scriptedDatabase({
   wallets,
   members = [],
   afterOwnershipRead,
+  beforeUpdate,
 }) {
   const tables = {
     account_transfers: [structuredClone(transfer)],
@@ -133,26 +134,27 @@ function scriptedDatabase({
           filters.push([column, value]);
           return query;
         },
+        is(column, value) {
+          return query.eq(column, value);
+        },
         update(value) {
           patch = structuredClone(value);
           return query;
         },
         async maybeSingle() {
+          if (patch) {
+            beforeUpdate?.(tables);
+            const [row] = matching();
+            if (!row) return { data: null, error: null };
+            updates.push(patch);
+            Object.assign(row, patch);
+            return { data: project(row), error: null };
+          }
           const [row] = matching();
           if (table === "account_transfers" && ++transferReads === 1) {
             afterOwnershipRead?.(tables);
           }
           return { data: row ? project(row) : null, error: null };
-        },
-        // Only the transfer update ends in single().
-        async single() {
-          updates.push(patch);
-          const [row] = matching();
-          if (!row) {
-            return { data: null, error: { code: "PGRST116", message: "0 rows" } };
-          }
-          Object.assign(row, patch);
-          return { data: project(row), error: null };
         },
       };
       return query;
@@ -293,6 +295,18 @@ test("a replay of an edit that already applied is not a conflict", async () => {
   assert.equal(reply.status, 200);
   assert.deepEqual(reply.body, { success: true, data: applied });
   assert.deepEqual(db.updates(), [editPatch]);
+});
+
+test("a concurrent duplicate confirms the stored edit without a second write", async () => {
+  const db = scriptedDatabase({
+    transfer: original,
+    wallets: personalWallets,
+    beforeUpdate: ({ account_transfers }) => Object.assign(account_transfers[0], editPatch),
+  });
+  const reply = await editAs(asOwner, db, { ...edit, baseline });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body, { success: true, data: { ...original, ...editPatch } });
+  assert.deepEqual(db.updates(), []);
 });
 
 test("an edit made before another device's newer change leaves that change", async () => {

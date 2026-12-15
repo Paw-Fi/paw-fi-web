@@ -138,10 +138,10 @@ Deno.test(
 );
 
 Deno.test("subscription required message always links pricing", () => {
-  assertEquals(PRICING_URL, "https://www.moneko.io/pricing");
+  assertEquals(PRICING_URL, "https://moneko.io/pricing");
   assertEquals(isSubscriptionRequired(null), true);
   assertEquals(
     buildSubscriptionRequiredMessage("Telegram capture"),
-    "Moneko Plus is required to use Telegram capture. Subscribe to continue: https://www.moneko.io/pricing",
+    "To use Telegram capture, you'll need an active Moneko Plus plan. If your trial or subscription has ended, you can continue here: https://moneko.io/pricing",
   );
 });

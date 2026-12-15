@@ -148,7 +148,20 @@ function backendCatalogue() {
     for (const m of sql.matchAll(new RegExp(String.raw`alter\s+table\s+(?:if\s+exists\s+)?${id}\s+rename\s+to\s+"?([a-z0-9_]+)"?`, "gi"))) {
       events.push({ at: m.index, kind: "rename", name: m[1].toLowerCase(), to: m[2].toLowerCase() });
     }
-    for (const m of sql.matchAll(/storage\.buckets\s*\([^)]*\)\s*values\s*\(\s*'([^']+)'/gi)) buckets.add(m[1]);
+    for (const m of sql.matchAll(/storage\.buckets\s*\(([^)]*)\)\s*values\s*/gi)) {
+      const idColumn = m[1].split(",").findIndex((column) => column.trim().toLowerCase() === "id");
+      if (idColumn < 0) continue;
+      let tuple = sql.slice(m.index + m[0].length);
+      while (tuple.startsWith("(")) {
+        const end = balancedEnd(tuple, 0);
+        if (end < 0) break;
+        const bucket = splitTopLevel(tuple.slice(1, end))[idColumn]?.trim();
+        if (bucket?.startsWith("'") && bucket.endsWith("'")) buckets.add(bucket.slice(1, -1));
+        tuple = tuple.slice(end + 1).trimStart();
+        if (!tuple.startsWith(",")) break;
+        tuple = tuple.slice(1).trimStart();
+      }
+    }
     for (const event of events.sort((a, b) => a.at - b.at)) {
       if (event.kind === "create") {
         const params = parseParams(event.args).filter((p) => p.mode !== "out");
@@ -286,6 +299,13 @@ const appCalls = present.map((c) => scan(c.platform, c.root, c.ext, c.dart));
 const functionCalls = scan("edge-function", functionsDir, [".ts"], false);
 const merge = (kind, sources) => sources.flatMap((calls) => calls[kind]);
 
+// Report Web separately so legacy candidate mismatches can be triaged before
+// becoming a release gate. Retain call sites and dynamic RPC argument markers.
+if (process.env.MONEKO_CONTRACT_INVENTORY === "1") {
+  const webCalls = scan("web", join(web, "src"), [".ts", ".tsx"], false);
+  console.log(JSON.stringify({ apps: appCalls, web: webCalls, edge: functionCalls }, null, 2));
+}
+
 function rpcProblems(calls) {
   const problems = [];
   for (const call of calls) {
@@ -316,7 +336,9 @@ test("the catalogue parser sees the backend", () => {
   assert.ok(catalogue.edgeFunctions.has("update-expense"));
   assert.ok(catalogue.functions.has("get_user_transactions_page_v6"));
   assert.ok(catalogue.relations.has("expenses"));
-  assert.ok(catalogue.buckets.has("expense-receipts"));
+  for (const bucket of ["avatars", "expense-receipts", "public", "file-imports"]) {
+    assert.ok(catalogue.buckets.has(bucket), `missing Storage bucket ${bucket} from the active migration chain`);
+  }
 });
 
 test("every Edge Function the apps call exists", { skip: present.length === 0 && "app checkouts absent" }, () => {

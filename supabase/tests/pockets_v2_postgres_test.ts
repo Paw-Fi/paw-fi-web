@@ -1620,7 +1620,7 @@ Deno.test(
 // capability rows, persistence from each Space's cycle at the rollout.
 // ---------------------------------------------------------------------------
 async function applyUnified(db: PGlite, rolloutAt: string) {
-  const [system, followup] = UNIFIED_POCKETS_MIGRATIONS;
+  const [system, ...later] = UNIFIED_POCKETS_MIGRATIONS;
   await applyV2(db, [...V2_MIGRATIONS, system]);
   // The fixture clock answers "now" with audit.wall_time; any other instant
   // (the rollout) reads as its UTC wall time.
@@ -1636,7 +1636,7 @@ async function applyUnified(db: PGlite, rolloutAt: string) {
     "update pocket_system_rollout set created_at = $1::timestamptz",
     [rolloutAt],
   );
-  await applyV2(db, [followup]);
+  await applyV2(db, later);
 }
 
 async function countRows(db: PGlite, table: string) {

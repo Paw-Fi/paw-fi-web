@@ -23,11 +23,9 @@ $$;
 
 set local role authenticated;
 
-select ok(
-  has_function(
-    'public', 'save_pockets_month_v1',
-    array['uuid', 'text', 'uuid', 'date', 'text', 'bigint', 'text', 'jsonb']
-  ),
+select has_function(
+  'public', 'save_pockets_month_v1',
+  array['uuid', 'text', 'uuid', 'date', 'text', 'bigint', 'text', 'jsonb'],
   'the authenticated Pocket month compare-and-set RPC is installed'
 );
 

@@ -28,9 +28,13 @@ async function loadHandler(endpoint, existing = null) {
       const query = {
         select() { return query; },
         eq() { return query; },
+        is() { return query; },
         insert(value) { patch = value; return query; },
         update(value) { patch = value; return query; },
-        async maybeSingle() { return { data: saved, error: null }; },
+        async maybeSingle() {
+          if (patch) return query.single();
+          return { data: saved, error: null };
+        },
         async single() {
           saved = { id: "transfer", ...saved, ...patch };
           return { data: saved, error: null };

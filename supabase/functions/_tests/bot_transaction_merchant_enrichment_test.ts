@@ -87,19 +87,22 @@ Deno.test("bot transaction merchant enrichment is non-blocking", async () => {
 Deno.test(
   "Telegram and WhatsApp enrich batch saves and merchant updates",
   async () => {
-    const sources = await Promise.all([
+    const [telegram, whatsapp, turn] = await Promise.all([
       Deno.readTextFile(
         new URL("../telegram-ai-bot/index.ts", import.meta.url),
       ),
       Deno.readTextFile(
         new URL("../twilio-whatsapp-ai-bot/index.ts", import.meta.url),
       ),
+      Deno.readTextFile(new URL("../shared/bot/bot-turn.ts", import.meta.url)),
     ]);
 
-    for (const source of sources) {
-      assertStringIncludes(source, "resolveBotMerchantIdentityFields");
-      assertStringIncludes(source, "merchant_id = merchantIdentity.merchantId");
-      assertStringIncludes(source, "merchant_structured_name =");
+    // Both bots run their tools through the shared turn.
+    for (const bot of [telegram, whatsapp]) {
+      assertStringIncludes(bot, "runBotTurn({");
     }
+    assertStringIncludes(turn, "resolveBotMerchantIdentityFields");
+    assertStringIncludes(turn, "merchant_id = merchantIdentity.merchantId");
+    assertStringIncludes(turn, "merchant_structured_name =");
   },
 );

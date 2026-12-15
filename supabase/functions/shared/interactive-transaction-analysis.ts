@@ -3,7 +3,7 @@ import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
 } from "./vertex-ai-chat.ts";
-import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import { GEMINI_FALLBACK_MODEL, GEMINI_FAST_MODEL } from "./gemini-models.ts";
 import { runWithTimeout } from "./async-timeout.ts";
 import { buildAiResponseLanguageInstruction } from "./ai-response-language.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
@@ -118,9 +118,9 @@ export const INTERACTIVE_ANALYSIS_REVISION = "quorum-4";
 export type InteractivePhase = "read" | "clarify";
 
 /** Reads every entry, twice. */
-export const INTERACTIVE_READER_MODEL: string = GEMINI_MODEL_FALLBACKS[1];
+export const INTERACTIVE_READER_MODEL: string = GEMINI_FAST_MODEL;
 /** Reads only when the reader model fails or does not answer in time. */
-export const INTERACTIVE_FALLBACK_MODEL: string = GEMINI_MODEL_FALLBACKS[2];
+export const INTERACTIVE_FALLBACK_MODEL: string = GEMINI_FALLBACK_MODEL;
 /**
  * The two readings of one entry. The first one's category and wording
  * (description, line items) are the ones saved; the second is not asked to

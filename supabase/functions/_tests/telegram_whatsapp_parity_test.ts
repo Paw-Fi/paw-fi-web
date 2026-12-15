@@ -21,11 +21,18 @@ Deno.test("telegram and whatsapp route recurring mutations through one shared ex
   const whatsappSource = await Deno.readTextFile(
     new URL("../twilio-whatsapp-ai-bot/index.ts", testsUrl),
   );
+  const turnSource = await Deno.readTextFile(
+    new URL("../shared/bot/bot-turn.ts", testsUrl),
+  );
 
+  // Both bots run their tools through the shared turn.
+  for (const source of [telegramSource, whatsappSource]) {
+    assert(source.includes("runBotTurn({"));
+    assertEquals(source.includes("executeManageRecurringTool({"), false);
+  }
   for (
     const [channel, source] of [
-      ["Telegram", telegramSource],
-      ["WhatsApp", whatsappSource],
+      ["Shared turn", turnSource],
     ] as const
   ) {
     assert(

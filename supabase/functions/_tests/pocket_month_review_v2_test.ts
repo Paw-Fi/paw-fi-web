@@ -1,5 +1,13 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildContext } from "../generate-pocket-month-review/index.ts";
+
+// This suite uses the real context builder without starting its HTTP listener.
+const originalServe = Deno.serve;
+Deno.serve = (() => {}) as typeof Deno.serve;
+const { buildContext } = await import(
+  "../generate-pocket-month-review/index.ts"
+).finally(() => {
+  Deno.serve = originalServe;
+});
 
 const month = (envelope: Record<string, unknown>) => ({
   selected_currency: "EUR",

@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+
+const portSettings = [
+  ["api", "port"],
+  ["db", "port"],
+  ["db", "shadow_port"],
+  ["db.pooler", "port"],
+  ["studio", "port"],
+  ["inbucket", "port"],
+  ["analytics", "port"],
+  ["analytics", "vector_port"],
+];
+
+export function isolatedConfig(source, projectId, basePort) {
+  assert(projectId.startsWith("moneko-test-"), "Expected a disposable project ID");
+  assert(Number.isInteger(basePort) && basePort >= 1024 && basePort <= 65528);
+  const pending = new Map(
+    portSettings.map(([section, key], offset) => [`${section}.${key}`, basePort + offset]),
+  );
+  let section = "";
+  let foundProject = false;
+  const lines = source.split("\n").map((line) => {
+    const text = line.trim();
+    if (text.startsWith("[") && text.endsWith("]")) section = text.slice(1, -1);
+    assert(section !== "remotes" && !section.startsWith("remotes."), "Remote CLI configuration cannot be staged");
+    const key = text.split("=", 1)[0].trim();
+    if (!section && key === "project_id") {
+      foundProject = true;
+      return `project_id = ${JSON.stringify(projectId)}`;
+    }
+    const setting = `${section}.${key}`;
+    if (!pending.has(setting)) {
+      if (text.includes("=") && !text.startsWith("#")) {
+        assert(key !== "port" && !key.endsWith("_port"), `Review isolation for new port setting: ${setting}`);
+      }
+      return line;
+    }
+    const port = pending.get(setting);
+    pending.delete(setting);
+    return `${key} = ${port}`;
+  });
+  assert(foundProject && pending.size === 0, "Local config layout changed; review port isolation");
+  return lines.join("\n");
+}
+
+export function localConnections(status, basePort) {
+  const api = new URL(status.API_URL);
+  const db = new URL(status.DB_URL);
+  assert.equal(api.origin, `http://127.0.0.1:${basePort}`, "Unexpected local API origin");
+  assert.equal(api.href, `${api.origin}/`, "Unexpected local API URL");
+  assert.equal(db.protocol, "postgresql:");
+  assert.equal(db.host, `127.0.0.1:${basePort + 1}`, "Unexpected local database host");
+  assert.equal(db.pathname, "/postgres");
+  assert.equal(db.search, "", "Database URL cannot override connection settings");
+  assert.equal(db.hash, "");
+  const anonKey = status.ANON_KEY;
+  assert(typeof anonKey === "string" && anonKey.length > 0, "Local legacy anon key is required");
+  return { api: api.origin, db: db.href, anonKey };
+}
+
+export function isolatedEnvironment(source, home) {
+  const socket = source.DOCKER_HOST;
+  if (socket) {
+    assert(socket.startsWith("unix:///"), "Use a local Docker Unix socket");
+  }
+  // In particular, do not forward hosted credentials, .env loaders, PG* settings,
+  // external provider keys, HTTP proxies, or a Docker context pointing elsewhere.
+  return {
+    PATH: source.PATH,
+    HOME: home,
+    TMPDIR: home,
+    SUPABASE_TELEMETRY_DISABLED: "true",
+    ...(socket ? { DOCKER_HOST: socket } : {}),
+  };
+}

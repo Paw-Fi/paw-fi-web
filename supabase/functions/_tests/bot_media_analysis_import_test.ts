@@ -37,18 +37,21 @@ Deno.test(
 );
 
 Deno.test("Telegram and WhatsApp share the media analysis helper", async () => {
-  const sources = await Promise.all([
+  const [telegram, whatsapp, turn] = await Promise.all([
     Deno.readTextFile(new URL("../telegram-ai-bot/index.ts", import.meta.url)),
     Deno.readTextFile(
       new URL("../twilio-whatsapp-ai-bot/index.ts", import.meta.url),
     ),
+    Deno.readTextFile(new URL("../shared/bot/bot-turn.ts", import.meta.url)),
   ]);
 
-  for (const source of sources) {
-    assert(source.includes("runAnalyzeExpenseWithTimeout"));
-    assert(source.includes("preferredTimezone: userTimezone"));
-    assert(source.includes("merchantEnrichment: { supabase }"));
+  // Both bots analyze through the shared turn.
+  for (const bot of [telegram, whatsapp]) {
+    assert(bot.includes("runBotTurn({"));
   }
+  assert(turn.includes("runAnalyzeExpenseWithTimeout"));
+  assert(turn.includes("preferredTimezone: userTimezone"));
+  assert(turn.includes("merchantEnrichment: { supabase }"));
 });
 
 Deno.test(

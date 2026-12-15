@@ -63,11 +63,7 @@ import {
 
 const MAX_REQUEST_BYTES = 2_000;
 const MAX_SUGGESTIONS = 30;
-const POCKET_REVIEW_MODELS = [
-  GEMINI_MODEL_FALLBACKS[1],
-  GEMINI_MODEL_FALLBACKS[0],
-  GEMINI_MODEL_FALLBACKS[2],
-] as const;
+const POCKET_REVIEW_MODELS = GEMINI_MODEL_FALLBACKS;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

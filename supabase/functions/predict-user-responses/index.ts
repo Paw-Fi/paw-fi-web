@@ -2,6 +2,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { GEMINI_FAST_MODEL } from "../shared/gemini-models.ts";
 import { CHAT_SUGGESTION_PROMPT_INSTRUCTIONS } from "./prompt.ts";
 
 // We'll define the AI_PROMPT directly in this file for clarity
@@ -104,7 +105,7 @@ serve(withCors(async (req: Request): Promise<Response> => {
       },
     ];
 
-    const model = genAI.getGenerativeModel({ model: "gemini-3.1-flash-lite" });
+    const model = genAI.getGenerativeModel({ model: GEMINI_FAST_MODEL });
     const generationConfig = {
       responseMimeType: "text/plain", // We expect plain text containing JSON
       maxOutputTokens: 500, // Reduced max tokens as suggestions are short

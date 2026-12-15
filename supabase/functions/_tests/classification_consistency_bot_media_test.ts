@@ -422,9 +422,14 @@ test("bot analysis, resolver on: unreadable rules fail the analysis as the bot's
 });
 
 test("both bots pass their default save space to every analysis call", async () => {
+  // Both bots analyze through the shared turn, which makes the one call.
+  for (const bot of ["../telegram-ai-bot/index.ts", "../twilio-whatsapp-ai-bot/index.ts"]) {
+    const source = await Deno.readTextFile(new URL(bot, import.meta.url));
+    assertEquals(source.includes("runAnalyzeExpenseWithTimeout("), false, bot);
+    assert(source.includes("runBotTurn({"), bot);
+  }
   for (const [path, expected] of [
-    ["../telegram-ai-bot/index.ts", 4],
-    ["../twilio-whatsapp-ai-bot/index.ts", 5],
+    ["../shared/bot/bot-turn.ts", 1],
   ] as const) {
     const source = await Deno.readTextFile(new URL(path, import.meta.url));
     const calls = source.split("runAnalyzeExpenseWithTimeout(").length - 1;

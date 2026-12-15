@@ -605,7 +605,7 @@ test("handler subtracts context time from AI budget and logs saved, ignored, fai
     classify: async (params) => {
       assert.equal(params.deadlineAt, 21_000);
       assert.equal(params.deadlineAt - FixtureDate.now(), 16_000);
-      params.onModelAttempt({ phase: "classification", model: "gemini-3.1-flash-lite", latencyMs: 10, outcome: "response" });
+      params.onModelAttempt({ phase: "classification", model: "gemini-3.5-flash-lite", latencyMs: 10, outcome: "response" });
       return proposal;
     },
   });

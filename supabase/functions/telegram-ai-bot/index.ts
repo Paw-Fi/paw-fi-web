@@ -1,8 +1,3 @@
-import { loadFinanceSpaces } from "../shared/bot/finance-rpc.ts";
-import {
-  executeFinancialRead,
-  financialReadTool,
-} from "../shared/bot/financial-reads.ts";
 /// <reference lib="deno.ns" />
 
 // Supabase Edge Function: telegram-ai-bot
@@ -10,29 +5,13 @@ import {
 
 import {
   createClient,
-  type SupabaseClient as SupabaseJsClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { hasPlusEntitlement, PRICING_URL } from "../shared/plus-entitlement.ts";
 import {
-  buildCategoryChart,
   formatInvokeError,
-  formatInvokeErrorWithResponseBody,
-  normalizeExpensesForTool,
 } from "../shared/formatting-helpers.ts";
-import { fetchExpensesDirect } from "../shared/expenses-helpers.ts";
-import {
-  createOrUpdateBudget,
-  getBudgetStatusDirect,
-  resolveFinancialPeriodStartForUser,
-  upsertEnvelope,
-  upsertEnvelopeAllocation,
-  upsertEnvelopeCategoryLink,
-} from "../shared/budgets-helpers.ts";
 import { insertChatMessage } from "../shared/chat-helpers.ts";
-import {
-  isRetryableGeminiError,
-} from "../shared/gemini-retry.ts";
 import {
   reserveIdempotency,
   updateIdempotency,
@@ -41,15 +20,11 @@ import {
   buildTelegramVerificationUrl,
   REQUIRED_TELEGRAM_TOOL_NAMES,
 } from "../shared/telegram-parity.ts";
-import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
-import { upsertUserCustomCategory } from "../shared/user-categories.ts";
 import {
-  buildLanguageOverride,
   getReplyLanguagePromptLabel,
   resolvePreferredReplyLanguage,
 } from "../shared/detect-language.ts";
 import {
-  buildInternalInvokeHeaders,
   resolveInternalFunctionKey,
 } from "../shared/auth.ts";
 import {
@@ -57,170 +32,42 @@ import {
   prewarmVertexAccessToken,
 } from "../shared/vertex-ai-chat.ts";
 import { BOT_CHAT_MODEL } from "../shared/bot/bot-models.ts";
-import { startBotChatTurn } from "../shared/bot/chat-turn.ts";
 import {
-  normalizeAiToolAmount,
-  normalizeAiToolMoneyCents,
-  normalizeAiToolPercentage,
-  normalizeRequiredAiToolString,
-} from "../shared/bot/ai-tool-validation.ts";
-import {
-  buildRecurrenceRule,
-  formatDateInTimeZone,
-} from "../shared/bot/date-utils.ts";
+  type BotTurnMedia,
+  buildBotTurnSystemInstruction,
+  buildBotTurnTools,
+  describeBotSpacesForPrompt,
+  runBotTurn,
+} from "../shared/bot/bot-turn.ts";
 import {
   reportBotBackendError,
-  reportBotToolInvokeFailure,
-  shouldReportBotToolResult,
 } from "../shared/bot/error-reporting.ts";
 import {
-  buildGeminiHighDemandMessage as buildGeminiBusyMessage,
   buildProcessingFailureMessage,
-  createQuickChartShortUrl,
-  decodeBase64,
-  extractChartMediaUrlFromToolResult,
-  extractQuickChartUrl,
-  normalizeQuickChartMediaUrl,
-  runAnalyzeExpenseWithTimeout,
   runBackgroundTask,
   truncateTextByCodePoints,
   uint8ToBase64,
 } from "../shared/bot/media-utils.ts";
 import {
   loadBotPreferredSpaceId,
-  setBotPreferredCurrency,
-  setBotPreferredLanguage,
-  setBotPreferredSpace,
 } from "../shared/bot/preference-tools.ts";
-import { setBotPocketFromToolCall } from "../shared/bot/pocket-tools.ts";
-import { executeManageRecurringTool } from "../shared/bot/recurring-tool.ts";
-import {
-  invokeTransactionDelete,
-  executeTransactionSave,
-  merchantIdentitySaveFields,
-  normalizeTransactionToolArgs,
-  resolveBotMerchantIdentityFields,
-} from "../shared/bot/transaction-tool.ts";
-import {
-  resolveBotTransactionSelection,
-  validateActiveBotTransactionId,
-} from "../shared/bot/transaction-selection.ts";
-import {
-  buildAddTransactionsBatchTool,
-  buildAddTransactionTool,
-  buildConfirmBudgetTool,
-  buildCreateCustomCategoryTool,
-  buildCreateSpaceInviteTool,
-  buildCreateSpaceTool,
-  buildDeletePocketTool,
-  buildDeleteTransactionTool,
-  buildDraftBudgetTool,
-  buildFinancialInsightTool,
-  buildGenerateChartUrlTool,
-  buildGetBudgetTool,
-  buildGetSpaceInfoTool,
-  buildListExpensesTool,
-  buildManageRecurringTool,
-  buildSetBudgetTool,
-  buildSetCurrencyTool,
-  buildSetDefaultSpaceTool,
-  buildSetLanguageTool,
-  buildSetPocketTool,
-  buildUpdateSpaceSettingsTool,
-  buildUpdateTransactionTool,
-  buildWalletTools,
-} from "../shared/bot/tool-definitions.ts";
-import {
-  hasExplicitTransactionCurrency,
-  resolveWalletForTransactionToolCall,
-  resolveWalletTransactionCurrency,
-} from "../shared/bot/wallet-scope.ts";
-import {
-  createBotWalletFromToolCall,
-  createBotWalletTransferFromToolCall,
-  listBotWallets,
-  updateBotWalletFromToolCall,
-} from "../shared/bot/wallet-tools.ts";
-import { routeWalletMutationToolCall } from "../shared/bot/wallet-intent.ts";
 import { buildBotSystemInstruction } from "../shared/bot/system-instruction.ts";
 import {
-  createBotSpace,
-  createBotSpaceInvite,
-  getBotSpaceInfo,
-  updateBotSpaceSettings,
-} from "../shared/bot/space-tools.ts";
-import { annotateUnsavedAnalysisResult } from "../shared/bot/mutation-claim-guard.ts";
-import {
-  buildGroundingRecord,
-  createVertexReplyAssessor,
-  backendAuthoredAudit,
-  groundBotReply,
-  type ReplyGroundingAudit,
-  resolveReplyGroundingMode,
-} from "../shared/bot/reply-grounding.ts";
-import {
   type BotTurnLedger,
-  createBotTurnLedger,
-  recordBotToolExecution,
-  recordUnexecutedToolCalls,
-  summarizeBotTurn,
 } from "../shared/bot/turn-ledger.ts";
 import {
-  appendTurnStatus,
-  buildBackendTurnReply,
   buildInterruptedTurnText,
-  coversWholeRequest,
 } from "../shared/bot/save-receipt.ts";
-import { createBotOperationKeys } from "../shared/bot/operation-key.ts";
-import {
-  type BotOperationClaim,
-  claimBotToolCall,
-} from "../shared/bot/operation-guard.ts";
 import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
-import {
-  consolidateDuplicateEnvelopesForBudget,
-  normalizeEnvelopeName,
-} from "../shared/bot/budget-utils.ts";
-import {
-  applyPreferredSpaceDefaultToToolCall,
-  ensureHouseholdMember,
-  hasExplicitBotSpaceScope,
-  hasUnknownReadSpace,
-  resolveBotSpaceScope,
-  resolveHouseholdSplitConfig,
-  sanitizeBotToolResultForModel,
-  upsertBotSpaceMetaFromToolResult,
-} from "../shared/bot/household-utils.ts";
 import { jsonResponse } from "../shared/bot/http-utils.ts";
 import {
   loadBotCategoryContext,
   loadGeminiChatHistory,
   startBotRead,
 } from "../shared/bot/conversation-context.ts";
-import { finalizeBotResponseText } from "../shared/bot/response-finalization.ts";
 import {
-  buildFinancialInsightArgs,
-  isFinancialInsightChartRequested,
-  orderFinancialInsightAfterWrites,
-  shouldRouteListExpensesToFinancialInsight,
-} from "../shared/bot/financial-insight-intent.ts";
-import { executeBotFinancialInsight } from "../shared/bot/financial-insight-tool.ts";
-import {
-  buildChoiceSummary,
-  buildListedTransactionRows,
-  clearLastListedTransactions,
-  type LastListedTransaction,
   loadSessionState,
-  normalizeLastListedTransactionFromRow,
-  normalizeMatchString,
-  normalizeSessionState,
-  readActiveRecurringContext,
-  readLastListedTransactions,
-  saveSessionState,
-  type SessionState,
-  setActiveRecurringContext,
-  setLastListedTransactions,
 } from "../shared/bot/session-state.ts";
 import {
   loadLatestUserPreferredCurrency,
@@ -231,6 +78,66 @@ import {
 // fallback and the time limits live with it in shared/bot/chat-turn.ts.
 const MODEL_NAME = BOT_CHAT_MODEL;
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("Telegram");
+
+// Telegram refers to attachments by file id.
+const TELEGRAM_ANALYZE_EXPENSE_TOOL = {
+  name: "analyze_expense",
+  description:
+    "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Pass the user's caption as text together with the file reference when there is one.",
+  parameters: {
+    type: "OBJECT",
+    properties: {
+      text: { type: "STRING" },
+      telegram_file_id: { type: "STRING" },
+      media: {
+        type: "OBJECT",
+        properties: {
+          kind: {
+            type: "STRING",
+            enum: ["image", "audio", "file"],
+          },
+          file_id: { type: "STRING" },
+        },
+      },
+    },
+  },
+};
+
+function inferTelegramFileKind(filePath: string): "image" | "audio" | "file" {
+  const lower = (filePath || "").toLowerCase();
+  const extension = lower.includes(".") ? lower.split(".").pop() || "" : "";
+  if (["jpg", "jpeg", "png", "gif", "webp", "bmp"].includes(extension)) {
+    return "image";
+  }
+  if (["oga", "ogg", "mp3", "m4a", "wav", "aac"].includes(extension)) {
+    return "audio";
+  }
+  return "file";
+}
+
+function guessTelegramContentType(filePath: string, kind: string): string {
+  const lower = (filePath || "").toLowerCase();
+  if (kind === "image") {
+    if (lower.endsWith(".png")) return "image/png";
+    if (lower.endsWith(".webp")) return "image/webp";
+    if (lower.endsWith(".gif")) return "image/gif";
+    return "image/jpeg";
+  }
+  if (kind === "audio") {
+    if (lower.endsWith(".mp3")) return "audio/mpeg";
+    if (lower.endsWith(".wav")) return "audio/wav";
+    if (lower.endsWith(".m4a")) return "audio/mp4";
+    return "audio/ogg";
+  }
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".xlsx")) {
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  }
+  if (lower.endsWith(".csv")) return "text/csv";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".txt")) return "text/plain";
+  return "application/octet-stream";
+}
 
 const PROCESSING_ACK_MESSAGES = [
   "I’m looking into that for you now.",
@@ -502,45 +409,6 @@ function normalizeText(input?: string | null) {
   return (input || "").trim();
 }
 
-function sanitizeArgs(args: unknown): unknown {
-  const seen = new WeakMap<object, unknown>();
-
-  const shouldRedact = (path: string[]) => {
-    const last = path[path.length - 1];
-    const prev = path[path.length - 2];
-    return (
-      last === "telegram_file_id" || (prev === "media" && last === "file_id")
-    );
-  };
-
-  const walk = (value: unknown, path: string[]): unknown => {
-    if (shouldRedact(path)) return "[redacted]";
-    if (value == null) return value;
-    if (typeof value !== "object") return value;
-
-    if (value instanceof Uint8Array) {
-      return `[uint8array:${value.byteLength}]`;
-    }
-
-    if (Array.isArray(value)) {
-      return value.map((item, idx) => walk(item, [...path, String(idx)]));
-    }
-
-    const obj = value as Record<string, unknown>;
-    const cached = seen.get(obj);
-    if (cached) return cached;
-
-    const out: Record<string, unknown> = {};
-    seen.set(obj, out);
-    for (const [key, child] of Object.entries(obj)) {
-      out[key] = walk(child, [...path, key]);
-    }
-    return out;
-  };
-
-  return walk(args, []);
-}
-
 function resolvePublicBaseUrl() {
   const explicitBaseUrl =
     Deno.env.get("TELEGRAM_VERIFICATION_BASE_URL") ||
@@ -610,37 +478,6 @@ function resolveTextFromCallbackChoice(
   const option = options.find((item) => item.index === index);
   if (!option) return null;
   return `${option.index}. ${option.label}`;
-}
-
-function normalizeSpaceScope(
-  value: unknown,
-): "personal" | "private" | "shared" | null {
-  const normalized = normalizeMatchString(value).replace(/\s+/g, "_");
-  if (!normalized) return null;
-  if (normalized === "personal" || normalized === "personal_account") {
-    return "personal";
-  }
-  if (normalized === "private" || normalized === "private_space") {
-    return "private";
-  }
-  if (normalized === "shared" || normalized === "shared_space") {
-    return "shared";
-  }
-  return null;
-}
-
-async function reportTelegramToolInvokeFailure(params: {
-  traceId: string;
-  toolName: string;
-  targetFunction: string;
-  formatted: string;
-  error?: unknown;
-  context?: Record<string, unknown>;
-}) {
-  return await reportBotToolInvokeFailure({
-    functionName: "telegram-ai-bot",
-    ...params,
-  });
 }
 
 Deno.serve(async (req: Request) => {
@@ -1118,13 +955,7 @@ Deno.serve(async (req: Request) => {
               ),
           }));
 
-        const {
-          categoryPreferences,
-          categoryRemaps,
-          allowedExpenseCategories,
-          allowedIncomeCategories,
-          categoryGuideForUser,
-        } = await (earlyReads?.categories ??
+        const categoryContext = await (earlyReads?.categories ??
           loadBotCategoryContext({ supabase, userId }));
         const chatHouseholds = contextData?.households || [];
         const spaceMap = new Map<
@@ -1142,13 +973,7 @@ Deno.serve(async (req: Request) => {
           }
           if (name) spaceMap.set(name.toLowerCase(), { id, name, isPortfolio });
         }
-        const chatSpacesForPrompt = (chatHouseholds as any[]).map((h: any) => ({
-          space_id: String(h?.household_id || ""),
-          name: String(h?.name || "Space"),
-          space_type:
-            h?.is_portfolio === true ? "private_space" : "shared_space",
-        }));
-        let preferredSpaceId = await loadBotPreferredSpaceId({
+        const preferredSpaceId = await loadBotPreferredSpaceId({
           supabase,
           userId,
           contactId: contact.id as string,
@@ -1212,15 +1037,10 @@ Deno.serve(async (req: Request) => {
         const historyRead =
           (sessionReadsStarted ? earlyReads?.history : null) ??
             startBotRead(loadGeminiChatHistory({ supabase, sessionId }));
-        let sessionState = await (
+        const sessionState = await (
           (sessionReadsStarted ? earlyReads?.sessionState : null) ??
             loadSessionState(supabase, sessionId, debugNotes)
         );
-        const lastListedRead = readLastListedTransactions(sessionState);
-        if (!lastListedRead.items && lastListedRead.expired) {
-          sessionState = clearLastListedTransactions(sessionState);
-          await saveSessionState(supabase, sessionId, sessionState, debugNotes);
-        }
 
         let userMessageContent = incomingText;
 
@@ -1249,2283 +1069,121 @@ Deno.serve(async (req: Request) => {
 
         const rawHistory = await historyRead;
 
-        const telegramSystemInstruction =
-          SYSTEM_INSTRUCTION.replace(
-            "{{DATE}}",
-            formatDateInTimeZone(userTimezone),
-          )
-            .replace("{{CURRENCY}}", userCurrency)
-            .replace("{{HOUSEHOLDS}}", JSON.stringify(chatSpacesForPrompt))
-            .replace(
-              "{{WALLETS}}",
-              "Available on request for the selected space only",
-            )
-            .replace("{{CATEGORIES}}", categoryGuideForUser)
-            .replace("{{LANGUAGE}}", userLangLabel) +
-          buildLanguageOverride(userLang);
-
-        const tools = [
+        const telegramSystemInstruction = buildBotTurnSystemInstruction(
+          SYSTEM_INSTRUCTION,
           {
-            name: "analyze_expense",
-            description:
-              "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Provide either text or a Telegram file reference, not both.",
-            parameters: {
-              type: "OBJECT",
-              properties: {
-                text: { type: "STRING" },
-                telegram_file_id: { type: "STRING" },
-                media: {
-                  type: "OBJECT",
-                  properties: {
-                    kind: {
-                      type: "STRING",
-                      enum: ["image", "audio", "file"],
-                    },
-                    file_id: { type: "STRING" },
-                  },
-                },
-              },
-            },
+            timezone: userTimezone,
+            currency: userCurrency,
+            spacesText: describeBotSpacesForPrompt(chatHouseholds as any[]),
+            categoryGuide: categoryContext.categoryGuideForUser,
+            language: userLang,
+            languageLabel: userLangLabel,
           },
-          buildCreateCustomCategoryTool(),
-          buildAddTransactionTool({
-            descriptionMode: "minimal",
-            includeMerchant: true,
-          }),
-          buildAddTransactionsBatchTool({
-            descriptionMode: "minimal",
-            includeMerchant: true,
-          }),
-          buildCreateSpaceTool(),
-          buildCreateSpaceInviteTool({ descriptionMode: "minimal" }),
-          buildGetSpaceInfoTool(),
-          buildUpdateSpaceSettingsTool(),
-          ...buildWalletTools({ descriptionMode: "minimal" }),
-          buildUpdateTransactionTool({
-            descriptionMode: "minimal",
-            includeMerchant: true,
-          }),
-          buildDeleteTransactionTool({ descriptionMode: "minimal" }),
-          buildListExpensesTool({
-            descriptionMode: "minimal",
-            includeSpaceScope: true,
-          }),
-          buildGenerateChartUrlTool({ descriptionMode: "minimal" }),
-          financialReadTool,
-          buildFinancialInsightTool({ descriptionMode: "minimal" }),
-          buildGetBudgetTool({ descriptionMode: "minimal" }),
-          buildDraftBudgetTool({ descriptionMode: "minimal" }),
-          buildConfirmBudgetTool({
-            descriptionMode: "minimal",
-            requireAmountOnConfirm: true,
-          }),
-          buildSetBudgetTool({ descriptionMode: "minimal" }),
-          buildSetPocketTool({
-            descriptionMode: "minimal",
-            includeNewName: true,
-            includeColorIcon: true,
-          }),
-          buildDeletePocketTool({ descriptionMode: "minimal" }),
-          buildSetCurrencyTool({ descriptionMode: "minimal" }),
-          buildSetLanguageTool({ descriptionMode: "minimal" }),
-          buildSetDefaultSpaceTool({ descriptionMode: "minimal" }),
-          buildManageRecurringTool({
-            descriptionMode: "minimal",
-            includeDateField: true,
-            includeRecurrenceRule: true,
-          }),
-        ];
-
+        );
+        const tools = buildBotTurnTools(TELEGRAM_ANALYZE_EXPENSE_TOOL);
         if (REQUIRED_TELEGRAM_TOOL_NAMES.length > tools.length) {
           debugNotes.push("telegram tool set is below parity baseline");
         }
 
-        const botChat = startBotChatTurn({
-      logPrefix: "telegram-ai-bot",
-      systemInstruction: telegramSystemInstruction,
-      history: rawHistory as any,
-      tools: tools,
-      vertexConfig,
-    });
-        let response: any = null;
-        let functionCalls: any[] = [];
-        let finalResponseText = "";
-        let modelReplyUnavailable = false;
-
-        try {
-          const result = await botChat.send(userMessageContent);
-          response = await result.response;
-          functionCalls = (response.functionCalls() as any[]) || [];
-          finalResponseText = response.text();
-          if (functionCalls.length > 0) {
-            finalResponseText = "";
-          }
-
-          console.log("[telegram-ai-bot] model response", {
-            traceId,
-            functionCalls: functionCalls.map((c: any) => ({
-              name: c?.name,
-              argsKeys: Object.keys(
-                c?.args && typeof c.args === "object" && !Array.isArray(c.args)
-                  ? c.args
-                  : {},
-              ),
-            })),
-            hasText: !!(response.text() || "").trim(),
-          });
-        } catch (error) {
-          console.error(
-            "[telegram-ai-bot] Failed to get initial AI response:",
-            error,
-          );
-
-          await reportVertexAiFailure({
-            functionName: "telegram-ai-bot",
-            error,
-            phase: "initial_ai_response",
-            modelName: MODEL_NAME,
-            context: {
-              message: incomingText,
-              hasAttachment: !!(
-                message?.photo ||
-                message?.document ||
-                message?.audio ||
-                message?.voice
-              ),
-            },
-          });
-
-          debugNotes.push(
-            `initial Gemini failure: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-          finalResponseText = isRetryableGeminiError(error)
-            ? buildGeminiBusyMessage(replyLanguage)
-            : buildProcessingFailureMessage(replyLanguage);
-          modelReplyUnavailable = true;
-        }
-
-        try {
-          const walletRouting = await routeWalletMutationToolCall({
-            chat: botChat.chat as any,
-            response,
-            functionCalls,
-          });
-          response = walletRouting.response;
-          functionCalls = walletRouting.functionCalls || [];
-          if (walletRouting.routed && functionCalls.length > 0) {
-            finalResponseText = "";
-            debugNotes.push(
-              `forced wallet mutation tool call (${walletRouting.routeMethod})`,
-            );
-            console.log("[telegram-ai-bot] wallet mutation tool routed", {
-              traceId,
-              routeMethod: walletRouting.routeMethod,
-              allowedToolNames: walletRouting.allowedToolNames,
-              functionCalls: functionCalls.map((c: any) => c?.name),
-              reason: walletRouting.reason,
-            });
-          }
-        } catch (error) {
-          console.error("[telegram-ai-bot] wallet tool routing failed:", error);
-          await reportBotBackendError({
-            functionName: "telegram-ai-bot",
-            phase: "wallet_tool_routing",
-            error,
-            traceId,
-          });
-          debugNotes.push(`wallet-routing-error: ${String(error)}`);
-        }
-
-        functionCalls = orderFinancialInsightAfterWrites(functionCalls);
-
-        let toolSucceededAny = false;
-        // Ground truth for this turn, built only from tool results.
-        const turnLedger = createBotTurnLedger();
-        let remainderPending = false;
-        // One stable identity per requested save, so this message can never
-        // store the same transaction twice.
-        const operationKeys = createBotOperationKeys(idempotencyKey);
-        interruptedLedger = turnLedger;
-        const assessReply = createVertexReplyAssessor({ vertexConfig });
-        const groundingMode = resolveReplyGroundingMode(
-          Deno.env.get("BOT_REPLY_GROUNDING_MODE"),
-        );
-        let groundingAudit: ReplyGroundingAudit | null = null;
-        let groundingCorrections = 0;
-        let toolIterationBudget = 3;
-        let lastToolResult: any = null;
-        let lastToolCallName: string | null = null;
-        const toolErrorTexts: string[] = [];
-        let lastGeneratedChartUrl: string | null = null;
-        let lastBudgetPockets: Array<{
-          name: string;
-          percentage: number;
-        }> | null = null;
-        let toolIterations = 0;
-
-        while (true) {
-          if (
-            !functionCalls ||
-            functionCalls.length === 0 ||
-            toolIterations >= toolIterationBudget
-          ) {
-            if (functionCalls && functionCalls.length > 0) {
-              // The turn's tool limit was reached. These calls never ran: they
-              // are recorded as not executed, and the text the model wrote
-              // alongside them, before anything happened, is not a reply.
-              recordUnexecutedToolCalls(turnLedger, functionCalls);
-              finalResponseText = "";
-            }
-            // No reply reaches the user until an independent multilingual
-            // verifier has compared it with what the tools actually did.
-            const grounding = await groundBotReply({
-              replyText: finalResponseText,
-              userMessage: incomingText,
-              ledger: turnLedger,
-              assess: assessReply,
-              chat: botChat.chat as any,
-              language: replyLanguage,
-              languageLabel: userLangLabel,
-              // A correction is a new user turn, which the model protocol
-              // does not allow while tool calls are still unanswered.
-              canCorrect:
-                groundingCorrections < 1 &&
-                !(functionCalls && functionCalls.length > 0),
-              mode: groundingMode,
-              modelReplyUnavailable,
-              declaredKind: response?.replyKind,
-            });
-            groundingAudit = grounding.audit;
-            if (grounding.status === "tool_calls") {
-              groundingCorrections++;
-              response = grounding.response;
-              functionCalls = grounding.functionCalls;
-              finalResponseText = "";
-              toolIterationBudget = Math.max(
-                toolIterationBudget,
-                toolIterations + 1,
-              );
-              continue;
-            }
-            finalResponseText = grounding.text;
-            break;
-          }
-          const toolResponses: any[] = [];
-          operationKeys.beginModelResponse();
-          // Text the model wrote alongside tool calls was written before any of
-          // them ran. It is never delivered.
-          finalResponseText = "";
-          for (const call of functionCalls) {
-            let toolResult: any = {};
-            applyPreferredSpaceDefaultToToolCall(call, preferredSpaceId);
-            const executionToolName =
-              call.name === "list_expenses" &&
-              shouldRouteListExpensesToFinancialInsight(call.args)
-                ? "financial_insight"
-                : call.name;
-
-            console.log("[telegram-ai-bot] tool call", {
-              traceId,
-              name: call.name,
-              args: sanitizeArgs(call.args),
-            });
-
-            // Every exit from this dispatch reaches the bookkeeping below, so each
-            // call gets exactly one tool response and one entry in the turn ledger.
-            // A change runs only under a durable claim of its operation, so a
-            // repeat of this message can never send it a second time.
-            let operationClaim: BotOperationClaim | null = null;
-            toolDispatch: try {
-              operationClaim = await claimBotToolCall({
-                supabase,
-                operationKeys,
-                call,
-              });
-              if (!operationClaim.run) {
-                toolResult = operationClaim.result ?? {};
-                break toolDispatch;
-              }
-              writeTransport.begin();
-              if (
-                [
-                  "list_expenses",
-                  "financial_insight",
-                  "get_budget",
-                  "list_wallets",
-                  "get_space_info",
-                ].includes(call.name) &&
-                hasUnknownReadSpace(call.args, spaceMap)
-              ) {
-                toolResult = { error: "Unknown space." };
-              } else if (
-                call.name === "read_finances" || call.name === "get_budget"
-              ) {
-                toolResult = await executeFinancialRead({
-                  supabase,
-                  userId,
-                  currency: userCurrency,
-                  timezone: userTimezone,
-                  args: call.name === "get_budget"
-                    ? { ...call.args, view: "pockets", include_chart: true }
-                    : call.args || {},
-                });
-              } else if (call.name === "analyze_expense") {
-                const text = typeof call.args?.text === "string"
-                  ? call.args.text.trim()
-                  : "";
-                const fileId = (typeof call.args?.telegram_file_id === "string"
-                  ? call.args.telegram_file_id.trim()
-                  : "") ||
-                  (typeof call.args?.media?.file_id === "string"
-                    ? call.args.media.file_id.trim()
-                    : "");
-                const kindHintRaw =
-                  typeof call.args?.media?.kind === "string"
-                    ? call.args.media.kind
-                    : "";
-                const kindHint = ["image", "audio", "file"].includes(
-                  kindHintRaw,
-                )
-                  ? kindHintRaw
-                  : "";
-
-                const inferKindFromPath = (filePath: string) => {
-                  const lower = (filePath || "").toLowerCase();
-                  if (/(\.jpg|\.jpeg|\.png|\.gif|\.webp|\.bmp)$/i.test(lower)) {
-                    return "image";
-                  }
-                  if (/(\.oga|\.ogg|\.mp3|\.m4a|\.wav|\.aac)$/i.test(lower)) {
-                    return "audio";
-                  }
-                  return "file";
-                };
-
-                const XLSX_CONTENT_TYPE =
-                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-                const guessContentType = (filePath: string, kind: string) => {
-                  const lower = (filePath || "").toLowerCase();
-
-                  if (kind === "image") {
-                    if (lower.endsWith(".png")) {
-                      return "image/png";
-                    }
-                    if (lower.endsWith(".webp")) {
-                      return "image/webp";
-                    }
-                    if (lower.endsWith(".gif")) {
-                      return "image/gif";
-                    }
-                    return "image/jpeg";
-                  }
-
-                  if (kind === "audio") {
-                    if (lower.endsWith(".mp3")) {
-                      return "audio/mpeg";
-                    }
-                    if (lower.endsWith(".wav")) {
-                      return "audio/wav";
-                    }
-                    if (lower.endsWith(".m4a")) {
-                      return "audio/mp4";
-                    }
-                    return "audio/ogg";
-                  }
-
-                  if (lower.endsWith(".pdf")) {
-                    return "application/pdf";
-                  }
-                  if (lower.endsWith(".xlsx")) {
-                    return XLSX_CONTENT_TYPE;
-                  }
-                  if (lower.endsWith(".csv")) {
-                    return "text/csv";
-                  }
-                  if (lower.endsWith(".json")) {
-                    return "application/json";
-                  }
-                  if (lower.endsWith(".txt")) {
-                    return "text/plain";
-                  }
-                  return "application/octet-stream";
-                };
-
-                const guessFilename = (filePath: string) => {
-                  const last = (filePath || "").split("/").pop() || "";
-                  return last || "attachment";
-                };
-
-                if (fileId && text) {
-                  toolResult = {
-                    error:
-                      "Provide either text or telegram_file_id/media.file_id, not both.",
-                  };
-                } else if (!fileId && !text) {
-                  toolResult = {
-                    error:
-                      "Provide either text or telegram_file_id/media.file_id to analyze.",
-                  };
-                } else if (!fileId) {
-                  toolResult = await runAnalyzeExpenseWithTimeout(
-                    {
-                      userId,
-                      text,
-                      currency: userCurrency,
-                      allowedExpenseCategories,
-                      allowedIncomeCategories,
-                      categoryPreferences,
-                      categoryRemaps,
-                    },
-                    GEMINI_API_KEY,
-                    30000,
-                    "Analysis is taking longer than expected. Please try again.",
-                    {
-                      preferredTimezone: userTimezone,
-                      merchantEnrichment: { supabase },
-                      categorySpaceId: preferredSpaceId,
-                    },
-                  );
-                } else {
-                  const fileMeta = await getTelegramFile(
-                    TELEGRAM_BOT_TOKEN,
-                    fileId,
-                  );
-                  if (!fileMeta?.file_path) {
-                    toolResult = {
-                      error:
-                        "Could not fetch the Telegram file. Ask the user to resend it.",
-                    };
-                  } else if (
-                    typeof fileMeta.file_size === "number" &&
-                    fileMeta.file_size > MAX_MEDIA_BYTES
-                  ) {
-                    toolResult = {
-                      error:
-                        "The attachment is too large to process. Ask the user to send a smaller file.",
-                    };
-                  } else {
-                    const buf = await downloadTelegramFile(
-                      TELEGRAM_BOT_TOKEN,
-                      fileMeta.file_path,
-                    );
-                    if (!buf) {
-                      toolResult = {
-                        error:
-                          "Failed to download the Telegram file. Ask the user to resend it.",
-                      };
-                    } else if (buf.byteLength > MAX_MEDIA_BYTES) {
-                      toolResult = {
-                        error:
-                          "The attachment is too large to process. Ask the user to send a smaller file.",
-                      };
-                    } else {
-                      const kind =
-                        kindHint || inferKindFromPath(fileMeta.file_path);
-                      const base64Data = uint8ToBase64(buf);
-                      const contentType = guessContentType(
-                        fileMeta.file_path,
-                        kind,
-                      );
-                      const filename = guessFilename(fileMeta.file_path);
-
-                      if (kind === "image") {
-                        toolResult = await runAnalyzeExpenseWithTimeout(
-                          {
-                            userId,
-                            image: {
-                              data: base64Data,
-                              contentType,
-                              bytes: buf,
-                            },
-                            currency: userCurrency,
-                            allowedExpenseCategories,
-                            allowedIncomeCategories,
-                            categoryPreferences,
-                            categoryRemaps,
-                          },
-                          GEMINI_API_KEY,
-                          30000,
-                          "The image is taking longer than expected to process. Please try again with a clearer photo.",
-                          {
-                            preferredTimezone: userTimezone,
-                            merchantEnrichment: { supabase },
-                            categorySpaceId: preferredSpaceId,
-                          },
-                        );
-                      } else if (kind === "audio") {
-                        toolResult = await runAnalyzeExpenseWithTimeout(
-                          {
-                            userId,
-                            audio: {
-                              data: base64Data,
-                              contentType,
-                              bytes: buf,
-                            },
-                            currency: userCurrency,
-                            allowedExpenseCategories,
-                            allowedIncomeCategories,
-                            categoryPreferences,
-                            categoryRemaps,
-                          },
-                          GEMINI_API_KEY,
-                          30000,
-                          "The audio is taking longer than expected to process. Please try again by speaking clearly.",
-                          {
-                            preferredTimezone: userTimezone,
-                            merchantEnrichment: { supabase },
-                            categorySpaceId: preferredSpaceId,
-                          },
-                        );
-                      } else {
-                        toolResult = await runAnalyzeExpenseWithTimeout(
-                          {
-                            userId,
-                            currency: userCurrency,
-                            allowedExpenseCategories,
-                            allowedIncomeCategories,
-                            categoryPreferences,
-                            categoryRemaps,
-                            attachments: [
-                              {
-                                filename,
-                                contentType,
-                                data: base64Data,
-                              },
-                            ],
-                          },
-                          GEMINI_API_KEY,
-                          30000,
-                          "The file is taking longer than expected to process. Please try again with a smaller file or send a clear photo instead.",
-                          {
-                            preferredTimezone: userTimezone,
-                            merchantEnrichment: { supabase },
-                            categorySpaceId: preferredSpaceId,
-                          },
-                        );
-                      }
-                    }
-                  }
-                }
-                toolResult = annotateUnsavedAnalysisResult(toolResult);
-              } else if (executionToolName === "list_expenses") {
-                const { householdId, spaceMeta } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                if (
-                  householdId &&
-                  !(await ensureHouseholdMember(supabase, householdId, userId))
-                ) {
-                  toolResult = {
-                    error: "You do not have access to that space",
-                  };
-                  break toolDispatch;
-                }
-                const normalizedScope = String(
-                  normalizeSpaceScope(call.args.space_scope) ||
-                    normalizeSpaceScope(call.args.scope) ||
-                    "",
-                );
-                const wantsPersonalOnly =
-                  !householdId &&
-                  ["personal", "personal_account"].includes(normalizedScope);
-                const wantsSharedOnly =
-                  !householdId &&
-                  ["shared", "shared_space"].includes(normalizedScope);
-                const isPortfolioQuery =
-                  spaceMeta?.isPortfolio === true ||
-                  call.args.is_portfolio === true ||
-                  normalizedScope === "private_space";
-                const { data, error, hasMore } = await fetchExpensesDirect(
-                  supabase,
-                  userId,
-                  {
-                    limit: call.args.limit || 50,
-                    startDate: call.args.start_date,
-                    endDate: call.args.end_date,
-                    householdId,
-                    isPortfolio: isPortfolioQuery,
-
-                    personalOnly: wantsPersonalOnly,
-                    sharedOnly: wantsSharedOnly,
-                    currency: call.args.currency,
-                    type: call.args.type,
-                  },
-                );
-                if (error) {
-                  toolResult = { error };
-                } else {
-                  const memoryItems = (data || [])
-                    .map((row: any) =>
-                      normalizeLastListedTransactionFromRow(row),
-                    )
-                    .filter(Boolean) as LastListedTransaction[];
-
-                  sessionState = setLastListedTransactions(
-                    sessionState,
-                    memoryItems,
-                  );
-                  await saveSessionState(
-                    supabase,
-                    sessionId,
-                    sessionState,
-                    debugNotes,
-                  );
-
-                  const normalized = normalizeExpensesForTool(
-                    data || [],
-                    userCurrency,
-                  );
-                  const chartUrl = buildCategoryChart(normalized);
-                  const safeExpenses = buildListedTransactionRows(
-                    memoryItems,
-                    spaceMap,
-                  );
-                  const isTruncated =
-                    memoryItems.length > safeExpenses.length ||
-                    hasMore;
-                  toolResult = {
-                    expenses: safeExpenses,
-                    returned_count: safeExpenses.length,
-                    truncated: isTruncated,
-                    ...(isTruncated
-                      ? {
-                          note: "This list is incomplete. Narrow start_date and end_date before concluding that a transaction is missing, and never compute totals from it.",
-                        }
-                      : {}),
-                    chart_url: chartUrl,
-                    has_selection_memory: true,
-                  };
-                }
-              } else if (call.name === "create_custom_category") {
-                const transactionType =
-                  String(
-                    call.args?.transaction_type || "expense",
-                  ).toLowerCase() === "income"
-                    ? "income"
-                    : "expense";
-                try {
-                  const created = await upsertUserCustomCategory({
-                    supabase,
-                    userId,
-                    categoryName: String(call.args?.name || ""),
-                    transactionType,
-                    colorArgb: Number.isFinite(Number(call.args?.color_argb))
-                      ? Number(call.args?.color_argb)
-                      : null,
-                    iconKey:
-                      typeof call.args?.icon_key === "string"
-                        ? call.args.icon_key
-                        : null,
-                  });
-                  const targetList =
-                    transactionType === "income"
-                      ? allowedIncomeCategories
-                      : allowedExpenseCategories;
-                  if (!targetList.includes(created.name)) {
-                    targetList.push(created.name);
-                    targetList.sort();
-                  }
-                  toolResult = {
-                    success: true,
-                    category: created.name,
-                    transaction_type: created.transactionType,
-                  };
-                } catch (error) {
-                  toolResult = { error: formatInvokeError(error) };
-                }
-              } else if (call.name === "add_transaction") {
-                const transactionResult = normalizeTransactionToolArgs(
-                  call.args,
-                  {
-                    date: call.args.date || formatDateInTimeZone(userTimezone),
-                    currency: userCurrency,
-                    currencyEvidenceText: userMessageContent,
-                  },
-                );
-                if (!transactionResult.ok) {
-                  toolResult = { error: transactionResult.error };
-                  break toolDispatch;
-                }
-                const transaction = transactionResult.transaction;
-                const { householdId, spaceMeta } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                if (
-                  householdId &&
-                  !(await ensureHouseholdMember(supabase, householdId, userId))
-                ) {
-                  toolResult = {
-                    error: "You do not have access to that space",
-                  };
-                  break toolDispatch;
-                }
-                const splitConfig =
-                  householdId && !spaceMeta?.isPortfolio
-                    ? await resolveHouseholdSplitConfig(
-                        supabase,
-                        householdId!,
-                        userId,
-                        transaction.amount,
-                        call.args,
-                      )
-                    : {};
-                const requestedWallet =
-                  await resolveWalletForTransactionToolCall(
-                    supabase,
-                    userId,
-                    householdId,
-                    call.args,
-                    "telegram-ai-bot",
-                  );
-                if (requestedWallet.error) {
-                  toolResult = { error: requestedWallet.error };
-                  break toolDispatch;
-                }
-                const currencyResult = resolveWalletTransactionCurrency({
-                  wallet: requestedWallet,
-                  walletName: call.args.wallet_name,
-                  transactionCurrency: transaction.currency,
-                  fallbackCurrency: userCurrency,
-                  hasExplicitCurrency: hasExplicitTransactionCurrency(
-                    call.args,
-                  ),
-                });
-                if (currencyResult.error || !currencyResult.currency) {
-                  toolResult = { error: currencyResult.error };
-                  break toolDispatch;
-                }
-                const saved = await executeTransactionSave(
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  {
-                    recurrence_rule:
-                      call.args.is_recurring === true
-                        ? buildRecurrenceRule(call.args, transaction.date!) || {
-                            frequency: "monthly",
-                            interval: 1,
-                            anchor_date: transaction.date!,
-                          }
-                        : undefined,
-                    amount: transaction.amount,
-                    category: transaction.category,
-                    description: transaction.description,
-                    merchant: transaction.merchant,
-                    merchantSourceText: userMessageContent,
-                    ...merchantIdentitySaveFields(transaction),
-                    date: transaction.date!,
-                    currency: currencyResult.currency,
-                    type: transaction.type,
-                    householdId,
-                    isPortfolio:
-                      spaceMeta?.isPortfolio ?? call.args.is_portfolio === true,
-                    accountId: requestedWallet.accountId ?? undefined,
-                    isRecurring: call.args.is_recurring === true,
-                    payerUserId: splitConfig.payerUserId,
-                    customSplits: splitConfig.customSplits,
-                    source: call.args.source,
-                    ownerType: call.args.owner_type,
-                    privacyScope: call.args.privacy_scope,
-                    preferredTimezone: userTimezone,
-                    notifyActor: true,
-                    idempotencyKey: await operationKeys.saveKey({
-                      item: call.args.request_item,
-                      type: transaction.type,
-                      amount: transaction.amount,
-                      currency: currencyResult.currency,
-                      date: transaction.date!,
-                      householdId,
-                      accountId: requestedWallet.accountId,
-                      isRecurring: call.args.is_recurring === true,
-                    }),
-                  },
-                );
-                const { data, error } = saved;
-                const success = "success" in saved.result;
-                const formatted = success
-                  ? ""
-                  : (await formatInvokeErrorWithResponseBody(
-                      error ?? data?.error,
-                    )) || "Failed to save transaction";
-                // The model is given what the persistence function reported,
-                // never the transport error.
-                toolResult = saved.result;
-                if (success && call.args.is_recurring === true) {
-                  const newRecurringId = data?.data?.id || data?.id;
-                  if (newRecurringId) {
-                    sessionState = setActiveRecurringContext(sessionState, {
-                      recurring_id: String(newRecurringId),
-                      description: transaction.description,
-                      category: transaction.category,
-                      amount: transaction.amount,
-                      currency: currencyResult.currency,
-                    });
-                    await saveSessionState(
-                      supabase,
-                      sessionId,
-                      sessionState,
-                      debugNotes,
-                    );
-                  }
-                }
-                if (!success) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "add_transaction",
-                    targetFunction:
-                      transaction.type === "income"
-                        ? "save-income"
-                        : "save-expense",
-                    formatted,
-                    error: error ?? data?.error,
-                    context: {
-                      amount: transaction.amount,
-                      category: transaction.category,
-                      householdId,
-                    },
-                  });
-                }
-              } else if (call.name === "add_transactions_batch") {
-                const rows = Array.isArray(call.args.transactions)
-                  ? call.args.transactions
-                  : [];
-                if (rows.length === 0) {
-                  toolResult = { error: "No transactions provided" };
-                  break toolDispatch;
-                }
-                const { householdId, spaceMeta } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                if (
-                  householdId &&
-                  !(await ensureHouseholdMember(supabase, householdId, userId))
-                ) {
-                  toolResult = {
-                    error: "You do not have access to that space",
-                  };
-                  break toolDispatch;
-                }
-                const isPortfolio =
-                  spaceMeta?.isPortfolio ?? call.args.is_portfolio === true;
-                const batchTransactions: any[] = [];
-                let batchBuildError: string | null = null;
-
-                for (const [index, row] of rows.entries()) {
-                  if (!row || typeof row !== "object") {
-                    batchBuildError = `Transaction ${
-                      index + 1
-                    }: Invalid transaction row.`;
-                    break;
-                  }
-                  const transactionResult = normalizeTransactionToolArgs(row, {
-                    date: row.date || formatDateInTimeZone(userTimezone),
-                    currency: userCurrency,
-                    currencyEvidenceText: userMessageContent,
-                  });
-                  if (!transactionResult.ok) {
-                    batchBuildError = `Transaction ${
-                      index + 1
-                    }: ${transactionResult.error}`;
-                    break;
-                  }
-                  const transaction = transactionResult.transaction;
-                  const requestedWallet =
-                    await resolveWalletForTransactionToolCall(
-                      supabase,
-                      userId,
-                      householdId,
-                      row,
-                      "telegram-ai-bot",
-                    );
-                  if (requestedWallet.error) {
-                    batchBuildError = `Transaction ${
-                      index + 1
-                    }: ${requestedWallet.error}`;
-                    break;
-                  }
-                  const currencyResult = resolveWalletTransactionCurrency({
-                    wallet: requestedWallet,
-                    walletName: row.wallet_name,
-                    transactionCurrency: transaction.currency,
-                    fallbackCurrency: userCurrency,
-                    hasExplicitCurrency: hasExplicitTransactionCurrency(row),
-                  });
-                  if (currencyResult.error || !currencyResult.currency) {
-                    batchBuildError = `Transaction ${
-                      index + 1
-                    }: ${currencyResult.error}`;
-                    break;
-                  }
-                  const merchantIdentity =
-                    await resolveBotMerchantIdentityFields({
-                      transaction: {
-                        ...transaction,
-                        currency: currencyResult.currency,
-                      },
-                      supabase,
-                      userId,
-                      preferredTimezone: userTimezone,
-                      sourceText: userMessageContent,
-                    });
-                  const splitConfig =
-                    householdId && !isPortfolio
-                      ? await resolveHouseholdSplitConfig(
-                          supabase,
-                          householdId,
-                          userId,
-                          transaction.amount,
-                          row,
-                        )
-                      : {};
-
-                  batchTransactions.push({
-                    idempotencyKey: await operationKeys.saveKey({
-                      item: row.request_item,
-                      type: transaction.type,
-                      amount: transaction.amount,
-                      currency: currencyResult.currency,
-                      date: transaction.date!,
-                      householdId,
-                      accountId: requestedWallet.accountId,
-                      isRecurring: row.is_recurring === true,
-                    }),
-                    type: transaction.type,
-                    amount: transaction.amount,
-                    category: transaction.category,
-                    description: transaction.description || "",
-                    merchant: transaction.merchant,
-                    ...merchantIdentity,
-                    date: transaction.date!,
-                    currency: currencyResult.currency,
-                    accountId: requestedWallet.accountId ?? undefined,
-                    source: row.source,
-                    ownerType:
-                      row.owner_type === "space"
-                        ? "household"
-                        : row.owner_type || "me",
-                    privacyScope: row.privacy_scope || "full",
-                    payerUserId: splitConfig.payerUserId,
-                    customSplits: splitConfig.customSplits,
-                    isRecurring: row.is_recurring === true,
-                    recurrence_rule:
-                      row.is_recurring === true
-                        ? buildRecurrenceRule(row, transaction.date!) || {
-                            frequency: "monthly",
-                            interval: 1,
-                            anchor_date: transaction.date!,
-                          }
-                        : undefined,
-                  });
-                }
-
-                if (batchBuildError) {
-                  toolResult = { error: batchBuildError };
-                  break toolDispatch;
-                }
-
-                const { data, error } = await supabase.functions.invoke(
-                  "save-transactions-batch",
-                  {
-                    body: {
-                      userId,
-                      householdId,
-                      isPortfolio,
-                      transactions: batchTransactions,
-                      actorNotification: { version: 1 },
-                    },
-                    headers: buildInternalInvokeHeaders(internalFunctionKey),
-                  },
-                );
-
-                const success = !error && data?.success === true;
-                const formatted = success
-                  ? ""
-                  : formatInvokeError(error ?? data?.error) ||
-                    "Failed to save transactions";
-                toolResult = success
-                  ? {
-                      success: true,
-                      summary: data?.summary,
-                      results: data?.results,
-                    }
-                  : {
-                      error: formatted,
-                      ...(data?.summary
-                        ? { summary: data.summary, results: data.results }
-                        : {}),
-                    };
-                if (!success) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "add_transactions_batch",
-                    targetFunction: "save-transactions-batch",
-                    formatted,
-                    error: error ?? data?.error,
-                    context: {
-                      count: batchTransactions.length,
-                      householdId,
-                      isPortfolio,
-                    },
-                  });
-                }
-              } else if (call.name === "list_wallets") {
-                const { householdId } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                const walletResult = await listBotWallets({
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  householdId,
-                  includeArchived: call.args.include_archived === true,
-                });
-                toolResult = walletResult.result;
-                if (walletResult.failure) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "list_wallets",
-                    targetFunction: walletResult.failure.targetFunction,
-                    formatted: walletResult.failure.formatted,
-                    error: walletResult.failure.error,
-                    context: walletResult.failure.context,
-                  });
-                }
-              } else if (call.name === "create_wallet") {
-                const { householdId } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                const walletResult = await createBotWalletFromToolCall({
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  householdId,
-                  args: call.args,
-                });
-                toolResult = walletResult.result;
-                if (walletResult.failure) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "create_wallet",
-                    targetFunction: walletResult.failure.targetFunction,
-                    formatted: walletResult.failure.formatted,
-                    error: walletResult.failure.error,
-                    context: walletResult.failure.context,
-                  });
-                }
-              } else if (call.name === "update_wallet") {
-                const { householdId } = resolveBotSpaceScope(
-                  call.args,
-                  spaceMap,
-                );
-                const walletResult = await updateBotWalletFromToolCall({
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  householdId,
-                  args: call.args || {},
-                  logPrefix: "telegram-ai-bot",
-                });
-                toolResult = walletResult.result;
-                if (walletResult.failure) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "update_wallet",
-                    targetFunction: walletResult.failure.targetFunction,
-                    formatted: walletResult.failure.formatted,
-                    error: walletResult.failure.error,
-                    context: walletResult.failure.context,
-                  });
-                }
-              } else if (call.name === "create_wallet_transfer") {
-                const walletResult = await createBotWalletTransferFromToolCall({
-                  operationKey: operationClaim?.key,
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  spaceMap,
-                  args: call.args || {},
-                  defaultDate: formatDateInTimeZone(userTimezone),
-                  logPrefix: "telegram-ai-bot",
-                });
-                toolResult = walletResult.result;
-                if (walletResult.failure) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "create_wallet_transfer",
-                    targetFunction: walletResult.failure.targetFunction,
-                    formatted: walletResult.failure.formatted,
-                    error: walletResult.failure.error,
-                    context: walletResult.failure.context,
-                  });
-                }
-              } else if (call.name === "generate_chart_url") {
-                const chartConfig = {
-                  type: call.args.chart_type || "bar",
-                  data: {
-                    labels: call.args.labels || [],
-                    datasets: [
-                      {
-                        label: call.args.title || "Chart",
-                        data: call.args.data || [],
-                      },
-                    ],
-                  },
-                };
-                const longUrl = `https://quickchart.io/chart?c=${encodeURIComponent(
-                  JSON.stringify(chartConfig),
-                )}`;
-                const chartUrl =
-                  (await createQuickChartShortUrl(chartConfig)) || longUrl;
-                toolResult = { url: chartUrl };
-                lastGeneratedChartUrl = chartUrl;
-              } else if (executionToolName === "financial_insight") {
-                toolResult = await executeBotFinancialInsight({
-                  supabase,
-                  userId,
-                  currency: userCurrency,
-                  timezone: userTimezone,
-                  args: call.name === "list_expenses"
-                    ? buildFinancialInsightArgs(call.args)
-                    : call.args || {},
-                  spaceMap: await loadFinanceSpaces(supabase, userId),
-                  logPrefix: "telegram-ai-bot",
-                  chartRequested: isFinancialInsightChartRequested(call.args),
-                  includeRecurringSelectionItems: true,
-                });
-                const recurringSelectionItems = Array.isArray(
-                  toolResult?._recurring_selection_items,
-                )
-                  ? toolResult._recurring_selection_items
-                  : [];
-                if (
-                  toolResult &&
-                  typeof toolResult === "object" &&
-                  "_recurring_selection_items" in toolResult
-                ) {
-                  sessionState = setLastListedTransactions(
-                    sessionState,
-                    recurringSelectionItems,
-                  );
-                  await saveSessionState(
-                    supabase,
-                    sessionId,
-                    sessionState,
-                    debugNotes,
-                  );
-                }
-                if (toolResult && typeof toolResult === "object") {
-                  delete toolResult._recurring_selection_items;
-                }
-              } else if (call.name === "set_currency") {
-                const currency = (call.args.currency || "")
-                  .toString()
-                  .toUpperCase();
-                const preferenceResult = await setBotPreferredCurrency({
-                  supabase,
-                  contactId: contact.id,
-                  currency,
-                });
-                toolResult = preferenceResult.result;
-                if ((toolResult as any)?.success) {
-                  userCurrency = normalizePreferredCurrency(
-                    (toolResult as any).currency || currency || userCurrency,
-                    userCurrency,
-                  );
-                }
-              } else if (call.name === "set_language") {
-                const language = (call.args.language || "").toString().trim();
-                const preferenceResult = await setBotPreferredLanguage({
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  language,
-                });
-                toolResult = preferenceResult.result;
-                if (preferenceResult.failure) {
-                  await reportTelegramToolInvokeFailure({
-                    traceId,
-                    toolName: "set_language",
-                    targetFunction:
-                      preferenceResult.failure.targetFunction ||
-                      "update-preferred-language",
-                    formatted: preferenceResult.failure.formatted,
-                    error: preferenceResult.failure.error,
-                    context: preferenceResult.failure.context,
-                  });
-                }
-              } else if (call.name === "set_default_space") {
-                const preferenceResult = await setBotPreferredSpace({
-                  supabase,
-                  userId,
-                  contactId: contact.id as string,
-                  args: call.args || {},
-                  spaceMap,
-                });
-                toolResult = preferenceResult.result;
-                if ((toolResult as any)?.success) {
-                  preferredSpaceId =
-                    ((toolResult as any).preferred_space_id as string | null) ||
-                    null;
-                }
-              } else if (call.name === "create_space") {
-                toolResult = await createBotSpace({
-                  supabase,
-                  userId,
-                  args: call.args || {},
-                  defaultCurrency: userCurrency,
-                });
-                upsertBotSpaceMetaFromToolResult(toolResult, spaceMap);
-              } else if (call.name === "create_space_invite") {
-                toolResult = await createBotSpaceInvite({
-                  supabase,
-                  userId,
-                  args: call.args || {},
-                  spaceMap,
-                });
-              } else if (call.name === "get_space_info") {
-                toolResult = await getBotSpaceInfo({
-                  supabase,
-                  userId,
-                  args: call.args || {},
-                  spaceMap,
-                });
-              } else if (call.name === "update_space_settings") {
-                toolResult = await updateBotSpaceSettings({
-                  supabase,
-                  userId,
-                  args: call.args || {},
-                  spaceMap,
-                });
-                upsertBotSpaceMetaFromToolResult(toolResult, spaceMap);
-              } else if (call.name === "update_transaction") {
-                const updatesArgs =
-                  call.args?.updates &&
-                  typeof call.args.updates === "object" &&
-                  !Array.isArray(call.args.updates)
-                    ? call.args.updates
-                    : null;
-                if (!updatesArgs) {
-                  toolResult = { error: "updates is required" };
-                } else {
-                  let lastRead = readLastListedTransactions(sessionState);
-                  let bootstrappedListForUpdate = false;
-                  if (!lastRead.items && lastRead.expired) {
-                    sessionState = clearLastListedTransactions(sessionState);
-                    await saveSessionState(
-                      supabase,
-                      sessionId,
-                      sessionState,
-                      debugNotes,
-                    );
-                    lastRead = { items: null, expired: false };
-                  }
-
-                  if (!lastRead.items || lastRead.items.length === 0) {
-                    const requestedIndex = Math.trunc(
-                      Number(call.args?.selection_index),
-                    );
-                    const fallbackLimit =
-                      Number.isFinite(requestedIndex) && requestedIndex > 0
-                        ? Math.min(25, Math.max(10, requestedIndex))
-                        : 10;
-
-                    const matchTypeRaw =
-                      typeof call.args?.match?.type === "string"
-                        ? call.args.match.type.toLowerCase()
-                        : "";
-                    const fallbackType =
-                      matchTypeRaw === "income"
-                        ? "income"
-                        : matchTypeRaw === "expense"
-                          ? "expense"
-                          : undefined;
-
-                    const { data: fallbackData, error: fallbackError } =
-                      await fetchExpensesDirect(supabase, userId, {
-                        limit: fallbackLimit,
-                        ...(fallbackType ? { type: fallbackType } : {}),
-                      });
-
-                    if (!fallbackError && Array.isArray(fallbackData)) {
-                      const fallbackItems = fallbackData
-                        .map((row: any) =>
-                          normalizeLastListedTransactionFromRow(row),
-                        )
-                        .filter(Boolean) as LastListedTransaction[];
-
-                      if (fallbackItems.length > 0) {
-                        sessionState = setLastListedTransactions(
-                          sessionState,
-                          fallbackItems,
-                        );
-                        await saveSessionState(
-                          supabase,
-                          sessionId,
-                          sessionState,
-                          debugNotes,
-                        );
-                        lastRead = { items: fallbackItems, expired: false };
-                        bootstrappedListForUpdate = true;
-                        debugNotes.push(
-                          `update_transaction bootstrapped selection memory with ${fallbackItems.length} recent transactions`,
-                        );
-                      }
-                    } else if (fallbackError) {
-                      debugNotes.push(
-                        `update_transaction fallback list failed: ${fallbackError}`,
-                      );
-                    }
-                  }
-
-                  const spaceNameByHouseholdId = (
-                    householdId: string | null | undefined,
-                  ) =>
-                    householdId
-                      ? spaceMap.get(householdId)?.name || null
-                      : null;
-
-                  const requestedSelectionIndex = Number(
-                    call.args?.selection_index,
-                  );
-                  if (
-                    bootstrappedListForUpdate &&
-                    Number.isFinite(requestedSelectionIndex)
-                  ) {
-                    const choiceCount = Math.min(
-                      25,
-                      Math.max(8, Math.trunc(requestedSelectionIndex) || 0),
-                    );
-                    const choices = (lastRead.items || [])
-                      .slice(0, choiceCount)
-                      .map((item, i) => ({
-                        index: i + 1,
-                        summary: buildChoiceSummary(
-                          item,
-                          spaceNameByHouseholdId(item.household_id),
-                        ).slice(0, 60),
-                      }));
-
-                    toolResult = {
-                      needs_disambiguation: true,
-                      choices,
-                      choices_text: [
-                        botMessage("pickFromLatest", replyLanguage),
-                        ...choices.map((c) => `${c.index}. ${c.summary}`),
-                        botMessage(
-                          "pickNumber",
-                          replyLanguage,
-                          Math.max(choices.length, 1),
-                        ),
-                      ].join("\n"),
-                    };
-                    break toolDispatch;
-                  }
-
-                  const resolved = await resolveBotTransactionSelection({
-                    supabase,
-                    userId,
-                    args: call.args,
-                    items: lastRead.items || [],
-                    spaceNameByHouseholdId,
-                  });
-                  if ("needs_disambiguation" in resolved) {
-                    const truncateLabel = (value: string, maxLen = 60) => {
-                      const cleaned = String(value || "")
-                        .replace(/\s+/g, " ")
-                        .trim();
-                      if (cleaned.length <= maxLen) return cleaned;
-                      if (maxLen <= 3) return cleaned.slice(0, maxLen);
-                      return cleaned.slice(0, maxLen - 3).trimEnd() + "...";
-                    };
-
-                    const choicesRaw = Array.isArray((resolved as any).choices)
-                      ? ((resolved as any).choices as any[])
-                      : [];
-                    const choices = choicesRaw
-                      .map((c) => ({
-                        index: Math.trunc(Number(c?.index)),
-                        summary: String(c?.summary || ""),
-                      }))
-                      .filter((c) => Number.isFinite(c.index) && c.index > 0)
-                      .slice(0, 8)
-                      .map((c) => ({
-                        index: c.index,
-                        summary: truncateLabel(c.summary, 60),
-                      }));
-
-                    const choices_text = [
-                      botMessage("whichOne", replyLanguage),
-                      ...choices.map((c) => `${c.index}. ${c.summary}`),
-                    ].join("\n");
-
-                    toolResult = {
-                      needs_disambiguation: true,
-                      choices,
-                      choices_text,
-                    };
-                  } else if ("error" in resolved) {
-                    toolResult = { error: resolved.error };
-                  } else {
-                    const updates: Record<string, unknown> = {};
-                    if ((updatesArgs as any).amount != null) {
-                      const amount = Number((updatesArgs as any).amount);
-                      if (!Number.isFinite(amount) || amount <= 0) {
-                        toolResult = {
-                          error: "Invalid amount. Use a value greater than 0.",
-                        };
-                      } else {
-                        updates.amount_cents = Math.round(amount * 100);
-                      }
-                    }
-                    if ((updatesArgs as any).category != null) {
-                      updates.category = (updatesArgs as any).category;
-                    }
-                    if ((updatesArgs as any).description != null) {
-                      updates.raw_text = (updatesArgs as any).description;
-                    }
-                    if ((updatesArgs as any).merchant !== undefined) {
-                      const normalizedMerchant =
-                        typeof (updatesArgs as any).merchant === "string"
-                          ? (updatesArgs as any).merchant.trim()
-                          : "";
-                      updates.merchant = normalizedMerchant || null;
-                      const merchantIdentity =
-                        await resolveBotMerchantIdentityFields({
-                          transaction: {
-                            merchant: normalizedMerchant,
-                            currency: String(
-                              (updatesArgs as any).currency ??
-                                resolved.candidate.currency ??
-                                userCurrency,
-                            ),
-                          },
-                          supabase,
-                          userId,
-                          preferredTimezone: userTimezone,
-                        });
-                      updates.merchant_id = merchantIdentity.merchantId ?? null;
-                      updates.merchant_structured_name =
-                        merchantIdentity.merchantStructuredName ??
-                        (normalizedMerchant || null);
-                    }
-                    if ((updatesArgs as any).currency != null) {
-                      const currency = String(
-                        (updatesArgs as any).currency || "",
-                      )
-                        .trim()
-                        .toUpperCase();
-                      if (!/^[A-Z]{3}$/.test(currency)) {
-                        toolResult = {
-                          error:
-                            "Invalid currency. Use a 3-letter code like USD or EUR.",
-                        };
-                      } else {
-                        updates.currency = currency;
-                      }
-                    }
-                    if ((updatesArgs as any).date != null) {
-                      const dateValue = String((updatesArgs as any).date || "")
-                        .trim()
-                        .slice(0, 10);
-                      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
-                        toolResult = {
-                          error: "Invalid date. Use YYYY-MM-DD.",
-                        };
-                      } else {
-                        updates.date = dateValue;
-                      }
-                    }
-                    if ((updatesArgs as any).source != null) {
-                      updates.source = (updatesArgs as any).source;
-                    }
-
-                    const updateRequestBody: Record<string, unknown> = {
-                      userId,
-                      expenseId: resolved.candidate.id,
-                      updates,
-                    };
-                    const hasScopeUpdate =
-                      hasExplicitBotSpaceScope(updatesArgs);
-                    const scopeResult = hasScopeUpdate
-                      ? resolveBotSpaceScope(updatesArgs, spaceMap)
-                      : {
-                          householdId: resolved.candidate.household_id || null,
-                          spaceMeta: undefined,
-                        };
-                    if (hasScopeUpdate) {
-                      updates.household_id = scopeResult.householdId;
-                      updateRequestBody.householdId = scopeResult.householdId;
-                    }
-
-                    if (
-                      (updatesArgs as any).wallet_id !== undefined ||
-                      (updatesArgs as any).account_id !== undefined ||
-                      (updatesArgs as any).wallet_name !== undefined
-                    ) {
-                      const walletResolution =
-                        await resolveWalletForTransactionToolCall(
-                          supabase,
-                          userId,
-                          scopeResult.householdId,
-                          updatesArgs as Record<string, unknown>,
-                          "telegram-ai-bot",
-                        );
-                      if (walletResolution.error) {
-                        toolResult = { error: walletResolution.error };
-                      } else {
-                        updates.account_id = walletResolution.accountId || null;
-                        const currencyResult = resolveWalletTransactionCurrency(
-                          {
-                            wallet: walletResolution,
-                            walletName:
-                              (updatesArgs as any).wallet_name ||
-                              (updatesArgs as any).wallet_id ||
-                              (updatesArgs as any).account_id,
-                            transactionCurrency:
-                              updates.currency || resolved.candidate.currency,
-                            fallbackCurrency: userCurrency,
-                            hasExplicitCurrency: hasExplicitTransactionCurrency(
-                              updatesArgs as Record<string, unknown>,
-                            ),
-                          },
-                        );
-                        if (currencyResult.error || !currencyResult.currency) {
-                          toolResult = { error: currencyResult.error };
-                        } else if (walletResolution.accountId) {
-                          updates.currency = currencyResult.currency;
-                        }
-                      }
-                    }
-
-                    const targetHouseholdId = scopeResult.householdId;
-                    if (
-                      !toolResult?.error &&
-                      targetHouseholdId &&
-                      ((updatesArgs as any).payer_name !== undefined ||
-                        (updatesArgs as any).paid_by !== undefined ||
-                        Array.isArray((updatesArgs as any).member_splits))
-                    ) {
-                      const splitConfig = await resolveHouseholdSplitConfig(
-                        supabase,
-                        targetHouseholdId,
-                        userId,
-                        typeof (updatesArgs as any).amount === "number"
-                          ? Number((updatesArgs as any).amount)
-                          : resolved.candidate.amountMajor || 0,
-                        updatesArgs,
-                      );
-                      if (splitConfig.payerUserId) {
-                        updates.payer_user_id = splitConfig.payerUserId;
-                        updateRequestBody.payerUserId = splitConfig.payerUserId;
-                      }
-                      if (splitConfig.customSplits) {
-                        const isScopeMove =
-                          targetHouseholdId !==
-                          (resolved.candidate.household_id || null);
-                        if (isScopeMove) {
-                          updateRequestBody.customSplits =
-                            splitConfig.customSplits;
-                          updateRequestBody.householdId = targetHouseholdId;
-                        } else {
-                          updateRequestBody.splitUpdate =
-                            splitConfig.customSplits;
-                        }
-                      }
-                    }
-                    if ((updatesArgs as any).is_recurring === true) {
-                      updates.is_recurring = true;
-                      updates.recurrence_rule = buildRecurrenceRule(
-                        updatesArgs,
-                        typeof updates.date === "string"
-                          ? updates.date
-                          : resolved.candidate.date ||
-                              formatDateInTimeZone(userTimezone),
-                      ) || {
-                        frequency: "monthly",
-                        interval: 1,
-                        anchor_date:
-                          typeof updates.date === "string"
-                            ? updates.date
-                            : resolved.candidate.date ||
-                              formatDateInTimeZone(userTimezone),
-                      };
-                    } else if ((updatesArgs as any).is_recurring === false) {
-                      updates.is_recurring = false;
-                      updates.recurrence_rule = null;
-                    } else if ((updatesArgs as any).recurrence_rule) {
-                      updates.is_recurring = true;
-                      updates.recurrence_rule = buildRecurrenceRule(
-                        updatesArgs,
-                        typeof updates.date === "string"
-                          ? updates.date
-                          : resolved.candidate.date ||
-                              formatDateInTimeZone(userTimezone),
-                      ) || {
-                        frequency: "monthly",
-                        interval: 1,
-                        anchor_date:
-                          typeof updates.date === "string"
-                            ? updates.date
-                            : resolved.candidate.date ||
-                              formatDateInTimeZone(userTimezone),
-                      };
-                    }
-
-                    if (toolResult?.error) {
-                      // validation error already set in toolResult
-                    } else if (
-                      Object.keys(updates).length === 0 &&
-                      !(updateRequestBody as any).customSplits &&
-                      !(updateRequestBody as any).splitUpdate &&
-                      !(updateRequestBody as any).payerUserId
-                    ) {
-                      toolResult = { error: "No updates provided" };
-                    } else {
-                      const candidateSummary = [
-                        resolved.candidate.date,
-                        `${resolved.candidate.amountMajor || 0} ${
-                          resolved.candidate.currency || ""
-                        }`.trim(),
-                        resolved.candidate.category,
-                        resolved.candidate.description,
-                        resolved.candidate.household_id
-                          ? `(${
-                              spaceMap.get(resolved.candidate.household_id)
-                                ?.name || ""
-                            })`
-                          : "",
-                      ]
-                        .filter((v) => String(v || "").trim().length > 0)
-                        .join(" | ")
-                        .slice(0, 180);
-
-                      const expenseId = resolved.candidate.id;
-
-                      if (!internalFunctionKey) {
-                        console.error(
-                          "[telegram-ai-bot] update-expense invoke skipped: missing internal key",
-                          {
-                            traceId,
-                            updatesKeys: Object.keys(updates),
-                            candidateSummary,
-                            expenseId,
-                            internalKeyConfigured: false,
-                          },
-                        );
-                        await reportBotBackendError({
-                          functionName: "telegram-ai-bot",
-                          phase: "tool:update_transaction",
-                          traceId,
-                          error: new Error(
-                            "update-expense skipped: missing internal key",
-                          ),
-                          context: {
-                            tool: "update-expense",
-                            internalKeyConfigured: false,
-                            updatesKeys: Object.keys(updates),
-                            candidateSummary,
-                            expenseId,
-                          },
-                        });
-                        toolResult = { error: "Internal key not configured" };
-                      } else {
-                        const { data, error } = await supabase.functions.invoke(
-                          "update-expense",
-                          {
-                            body: updateRequestBody,
-                            headers:
-                              buildInternalInvokeHeaders(internalFunctionKey),
-                          },
-                        );
-
-                        const success = !error && data?.success === true;
-                        if (success) {
-                          // The stored row, as the update function returned it.
-                          toolResult = { success: true, updated: data?.data };
-                        } else {
-                          const status = (error as any)?.status;
-                          const httpStatus =
-                            typeof (error as any)?.context?.status === "number"
-                              ? (error as any).context.status
-                              : typeof status === "number"
-                                ? status
-                                : undefined;
-                          const formattedBase = error
-                            ? formatInvokeError(error)
-                            : typeof (data as any)?.error === "string"
-                              ? (data as any).error
-                              : "Failed to update transaction";
-                          const code = (data as any)?.code;
-                          const formatted = code
-                            ? `${formattedBase} (code: ${code})`
-                            : formattedBase;
-
-                          console.error(
-                            "[telegram-ai-bot] update-expense invoke failed",
-                            {
-                              traceId,
-                              status,
-                              httpStatus,
-                              formatted,
-                              hasData: !!data,
-                              code: (data as any)?.code,
-                              message: (data as any)?.error,
-                              updatesKeys: Object.keys(updates),
-                              candidateSummary,
-                              expenseId,
-                              internalKeyConfigured: true,
-                            },
-                          );
-                          debugNotes.push(
-                            `update_transaction update-expense failed: ${formattedBase} (status: ${
-                              httpStatus ?? status ?? "unknown"
-                            }, code: ${code ?? "none"})`,
-                          );
-                          const backendFailureReported =
-                            await reportBotToolInvokeFailure({
-                              functionName: "telegram-ai-bot",
-                              traceId,
-                              toolName: "update_transaction",
-                              targetFunction: "update-expense",
-                              formatted,
-                              error: error ?? data?.error,
-                              context: {
-                                tool: "update-expense",
-                                internalKeyConfigured:
-                                  Boolean(internalFunctionKey),
-                                httpStatus,
-                                status,
-                                code,
-                                updatesKeys: Object.keys(updates),
-                                candidateSummary,
-                                expenseId,
-                              },
-                            });
-                          toolResult = {
-                            error: formatted,
-                            ...(backendFailureReported
-                              ? { _backend_failure_reported: true }
-                              : {}),
-                          };
-                        }
-                      }
-                    }
-                  }
-                }
-              } else if (call.name === "delete_transaction") {
-                const lastRead = readLastListedTransactions(sessionState);
-                if (!lastRead.items && lastRead.expired) {
-                  sessionState = clearLastListedTransactions(sessionState);
-                  await saveSessionState(
-                    supabase,
-                    sessionId,
-                    sessionState,
-                    debugNotes,
-                  );
-                }
-
-                const spaceNameByHouseholdId = (
-                  householdId: string | null | undefined,
-                ) =>
-                  householdId ? spaceMap.get(householdId)?.name || null : null;
-
-                const resolved = await resolveBotTransactionSelection({
-                  supabase,
-                  userId,
-                  args: call.args,
-                  items: lastRead.items || [],
-                  spaceNameByHouseholdId,
-                });
-                if ("needs_disambiguation" in resolved) {
-                  toolResult = resolved;
-                } else if ("error" in resolved) {
-                  toolResult = { error: resolved.error };
-                } else {
-                  const deleteResult = await invokeTransactionDelete(
-                    supabase,
-                    internalFunctionKey,
-                    userId,
-                    resolved.candidate.id,
-                  );
-                  toolResult = deleteResult.success
-                    ? { success: true, deleted: resolved.candidate }
-                    : { error: deleteResult.formatted };
-                  if (!deleteResult.success) {
-                    await reportTelegramToolInvokeFailure({
-                      traceId,
-                      toolName: "delete_transaction",
-                      targetFunction: "delete-expense",
-                      formatted: deleteResult.formatted,
-                      error: deleteResult.error,
-                      context: { expenseId: resolved.candidate.id },
-                    });
-                  }
-                }
-              } else if (
-                call.name === "draft_budget" ||
-                call.name === "confirm_budget" ||
-                call.name === "set_budget"
-              ) {
-                if (
-                  call.name === "confirm_budget" &&
-                  call.args.confirm === false
-                ) {
-                  toolResult = { error: "Confirmation required" };
-                } else {
-                  const amountResult = normalizeAiToolAmount(call.args.amount);
-                  if (!amountResult.ok) {
-                    toolResult = { error: amountResult.error };
-                  } else {
-                    const amount = amountResult.amount;
-                    const { householdId, spaceMeta } = resolveBotSpaceScope(
-                      call.args,
-                      spaceMap,
-                    );
-
-                    if (
-                      householdId &&
-                      !(await ensureHouseholdMember(
-                        supabase,
-                        householdId,
-                        userId,
-                      ))
-                    ) {
-                      toolResult = {
-                        error: "You do not have access to that space",
-                      };
-                      break toolDispatch;
-                    }
-
-                    const dateStr = (
-                      call.args.date || formatDateInTimeZone(userTimezone)
-                    ).slice(0, 10);
-                    const periodMonth =
-                      await resolveFinancialPeriodStartForUser(
-                        supabase,
-                        userId,
-                        dateStr,
-                      );
-                    const totalBudgetCents = Math.round(amount * 100);
-
-                    if (call.name === "draft_budget") {
-                      toolResult = {
-                        success: true,
-                        pending_budget: {
-                          amount,
-                          currency: userCurrency,
-                          period_month: periodMonth,
-                          pockets: Array.isArray(call.args.pockets)
-                            ? call.args.pockets
-                            : [],
-                        },
-                      };
-                    } else {
-                      const budgetRes = await createOrUpdateBudget(
-                        supabase,
-                        userId,
-                        householdId,
-                        periodMonth,
-                        userCurrency,
-                        totalBudgetCents,
-                        spaceMeta?.isPortfolio ??
-                          call.args.is_portfolio === true,
-                      );
-                      if (budgetRes.error || !budgetRes.data) {
-                        toolResult = {
-                          error: budgetRes.error || "Failed to save budget",
-                        };
-                      } else {
-                        const envelopeNameMap =
-                          await consolidateDuplicateEnvelopesForBudget(
-                            supabase,
-                            budgetRes.data.id,
-                            periodMonth,
-                            debugNotes,
-                          );
-                        const pockets = Array.isArray(call.args.pockets)
-                          ? call.args.pockets
-                          : [];
-                        const savedPockets: any[] = [];
-                        const updatedPockets: Array<{
-                          name: string;
-                          percentage: number;
-                        }> = [];
-                        // Pockets the database did not store. They are
-                        // reported, never listed as updated.
-                        const pocketsNotSaved: string[] = [];
-                        let pocketBuildError: string | null = null;
-                        for (const pocket of pockets) {
-                          const pocketName = (pocket?.name || "")
-                            .toString()
-                            .trim();
-                          if (!pocketName) continue;
-                          const pctResult = normalizeAiToolPercentage(
-                            pocket?.percentage,
-                            "percentage",
-                          );
-                          if (!pctResult.ok) {
-                            pocketBuildError = `${pocketName}: ${pctResult.error}`;
-                            break;
-                          }
-                          const clampedPct = pctResult.percentage;
-                          const canonical = envelopeNameMap.get(
-                            normalizeEnvelopeName(pocketName),
-                          );
-                          const nameToUse = canonical?.name || pocketName;
-                          const envRes = await upsertEnvelope(
-                            supabase,
-                            budgetRes.data.id,
-                            userId,
-                            householdId,
-                            nameToUse,
-                            clampedPct,
-                            userCurrency,
-                            budgetRes.data.total_budget_cents,
-                            { color: pocket?.color, icon: pocket?.icon },
-                          );
-                          if (envRes.error || !envRes.data?.id) {
-                            pocketsNotSaved.push(nameToUse);
-                            continue;
-                          }
-                          updatedPockets.push({
-                            name: nameToUse,
-                            percentage: clampedPct,
-                          });
-                          savedPockets.push(envRes.data);
-                          await upsertEnvelopeAllocation(
-                            supabase,
-                            envRes.data.id,
-                            periodMonth,
-                            Math.round(
-                              (clampedPct / 100) *
-                                budgetRes.data.total_budget_cents,
-                            ),
-                          );
-                          const categories = Array.isArray(pocket?.categories)
-                            ? pocket.categories
-                            : [];
-                          for (const category of categories) {
-                            await upsertEnvelopeCategoryLink(
-                              supabase,
-                              envRes.data.id,
-                              String(category),
-                            );
-                          }
-                        }
-                        toolResult = pocketBuildError
-                          ? { error: pocketBuildError }
-                          : {
-                              success: true,
-                              budget: budgetRes.data,
-                              pockets: savedPockets,
-                              updated_pockets: updatedPockets,
-                              ...(pocketsNotSaved.length > 0
-                                ? { not_saved: pocketsNotSaved }
-                                : {}),
-                            };
-                      }
-                    }
-                  }
-                }
-              } else if (call.name === "set_pocket") {
-                const pocketResult = await setBotPocketFromToolCall({
-                  supabase,
-                  userId,
-                  contactId: contact.id,
-                  userCurrency,
-                  currentDate: formatDateInTimeZone(userTimezone),
-                  args: call.args,
-                  spaceMap,
-                  debugNotes,
-                });
-                toolResult = pocketResult.result;
-              } else if (call.name === "delete_pocket") {
-                const name = (call.args.name || "").toString().trim();
-                if (!name) {
-                  toolResult = { error: "Pocket name is required" };
-                } else {
-                  const dateStr = (
-                    call.args.date || formatDateInTimeZone(userTimezone)
-                  ).slice(0, 10);
-                  const periodMonth = await resolveFinancialPeriodStartForUser(
-                    supabase,
-                    userId,
-                    dateStr,
-                  );
-                  const { householdId, spaceMeta } = resolveBotSpaceScope(
-                    call.args,
-                    spaceMap,
-                  );
-                  if (
-                    householdId &&
-                    !(await ensureHouseholdMember(
-                      supabase,
-                      householdId,
-                      userId,
-                    ))
-                  ) {
-                    toolResult = {
-                      error: "You do not have access to that space",
-                    };
-                    break toolDispatch;
-                  }
-                  const budgetRes = await getBudgetStatusDirect(
-                    supabase,
-                    userId,
-                    householdId,
-                    periodMonth,
-                    userCurrency,
-                    spaceMeta?.isPortfolio ?? call.args.is_portfolio === true,
-                    contact.id,
-                  );
-                  const budgetId = (budgetRes as any)?.budget?.id;
-                  if ((budgetRes as any)?.error) {
-                    // A failed read is not a missing budget.
-                    toolResult = { error: "Failed to load budget" };
-                  } else if (!budgetId) {
-                    toolResult = {
-                      error: "Please set a budget first for this month",
-                    };
-                  } else {
-                    const { data: envelope } = await supabase
-                      .from("budget_envelopes")
-                      .select("id")
-                      .eq("budget_id", budgetId)
-                      .ilike("name", name)
-                      .maybeSingle();
-                    if (!envelope?.id) {
-                      toolResult = { error: "Pocket not found" };
-                    } else {
-                      const { error } = await supabase
-                        .from("budget_envelopes")
-                        .delete()
-                        .eq("id", envelope.id);
-                      toolResult = error ? { error } : { success: true };
-                    }
-                  }
-                }
-              } else if (call.name === "manage_recurring") {
-                toolResult = await executeManageRecurringTool({
-                  operationKeys,
-                  supabase,
-                  internalFunctionKey,
-                  userId,
-                  userCurrency,
-                  userTimezone,
-                  userMessageContent,
-                  args: call.args || {},
-                  spaceMap,
-                  lastListedTransactions:
-                    readLastListedTransactions(sessionState).items || [],
-                  logPrefix: "telegram-ai-bot",
-                  reportFailure: async (failure) =>
-                    await reportTelegramToolInvokeFailure({
-                      traceId,
-                      ...failure,
-                    }),
-                  rememberListedTransactions: async (items) => {
-                    sessionState = setLastListedTransactions(
-                      sessionState,
-                      items,
-                    );
-                    await saveSessionState(
-                      supabase,
-                      sessionId,
-                      sessionState,
-                      debugNotes,
-                    );
-                  },
-                });
-              }
-            } catch (e) {
-              toolResult = { error: String(e) };
-              writeTransport.threw();
-            }
-            if (operationClaim?.run) {
-              toolResult = await operationClaim.settle(
-                toolResult ?? {},
-                writeTransport.uncertain(),
-              );
-            }
-
-            if (shouldReportBotToolResult(toolResult)) {
-              await reportBotBackendError({
-                functionName: "telegram-ai-bot",
-                phase: "tool_result",
-                error: toolResult.error,
-                traceId,
-                context: { toolName: call.name },
-              });
-            }
-
-            const succeeded = recordBotToolExecution(
-              turnLedger,
-              call.name,
-              toolResult,
-              call.args,
-            );
-            console.log("[telegram-ai-bot] tool result", {
-              traceId,
-              name: call.name,
-              ok: succeeded,
-              hasError: Boolean(toolResult?.error),
+        // Reads the Telegram file an analyze_expense call refers to.
+        const loadTelegramMedia = async (
+          args: Record<string, any>,
+        ): Promise<BotTurnMedia | { error: string } | null> => {
+          const fileId = (typeof args.telegram_file_id === "string"
+            ? args.telegram_file_id.trim()
+            : "") ||
+            (typeof args.media?.file_id === "string"
+              ? args.media.file_id.trim()
+              : "");
+          if (!fileId) return null;
+          const kindHint = args.media?.kind;
+          const fileMeta = await getTelegramFile(TELEGRAM_BOT_TOKEN, fileId);
+          if (!fileMeta?.file_path) {
+            return {
               error:
-                typeof toolResult?.error === "string"
-                  ? toolResult.error.slice(0, 200)
-                  : undefined,
-            });
-
-            lastToolResult = toolResult;
-            lastToolCallName =
-              typeof call?.name === "string" ? call.name : null;
-            if (typeof toolResult?.error === "string") {
-              toolErrorTexts.push(toolResult.error);
-            }
-
-            if (succeeded) {
-              toolSucceededAny = true;
-              if (
-                call.name === "confirm_budget" ||
-                call.name === "set_budget"
-              ) {
-                const pocketsRaw = Array.isArray(toolResult?.updated_pockets)
-                  ? toolResult.updated_pockets
-                  : Array.isArray(call.args?.pockets)
-                    ? call.args.pockets
-                    : [];
-                lastBudgetPockets = (pocketsRaw || []).map((p: any) => ({
-                  name: String(p?.name || "").trim(),
-                  percentage: Number(p?.percentage) || 0,
-                }));
-              }
-            }
-            const chartFromTool =
-              extractChartMediaUrlFromToolResult(toolResult);
-            if (chartFromTool) {
-              // Persist chart from tool payload even when the model doesn't print it.
-              lastGeneratedChartUrl = chartFromTool;
-            }
-            toolResponses.push({
-              functionResponse: {
-                name: call.name,
-                response: sanitizeBotToolResultForModel(toolResult),
-              },
-            });
+                "Could not fetch the Telegram file. Ask the user to resend it.",
+            };
           }
-
-          // When the turn only asked to save transactions and code can state the
-          // outcome by itself, the reply is written by the backend from the
-          // stored rows. No model writes it and none needs to review it.
-          const backendReply = buildBackendTurnReply(turnLedger, replyLanguage);
-          // The model said these calls are not the whole request. It answers
-          // the rest; if no such answer is delivered, the user is told so.
-          if (backendReply && !coversWholeRequest(functionCalls)) {
-            remainderPending = true;
+          if (
+            typeof fileMeta.file_size === "number" &&
+            fileMeta.file_size > MAX_MEDIA_BYTES
+          ) {
+            return {
+              error:
+                "The attachment is too large to process. Ask the user to send a smaller file.",
+            };
           }
-          if (backendReply && !remainderPending) {
-            finalResponseText = backendReply.text;
-            groundingAudit = backendAuthoredAudit(
-              groundingMode,
-              backendReply.replacesStatus,
-            );
-            break;
+          const buf = await downloadTelegramFile(
+            TELEGRAM_BOT_TOKEN,
+            fileMeta.file_path,
+          );
+          if (!buf) {
+            return {
+              error:
+                "Failed to download the Telegram file. Ask the user to resend it.",
+            };
           }
-          try {
-            const nextResult = await botChat.send(toolResponses);
-            response = await nextResult.response;
-            functionCalls = (response.functionCalls() as any[]) || [];
-            const candidate = response.text();
-            if (candidate && candidate.trim()) {
-              finalResponseText = candidate;
-            }
-          } catch (e) {
-            console.error(
-              "[telegram-ai-bot] Failed to get final AI response:",
-              e,
-            );
-
-            await reportVertexAiFailure({
-              functionName: "telegram-ai-bot",
-              error: e,
-              phase: "final_ai_response",
-              modelName: MODEL_NAME,
-              context: {
-                toolIterations,
-                lastToolCalls: functionCalls?.length || 0,
-              },
-            });
-
-            finalResponseText = isRetryableGeminiError(e)
-              ? buildGeminiBusyMessage(replyLanguage)
-              : buildProcessingFailureMessage(replyLanguage);
-            modelReplyUnavailable = true;
-            functionCalls = [];
+          if (buf.byteLength > MAX_MEDIA_BYTES) {
+            return {
+              error:
+                "The attachment is too large to process. Ask the user to send a smaller file.",
+            };
           }
+          const kind = kindHint === "image" || kindHint === "audio" ||
+              kindHint === "file"
+            ? kindHint
+            : inferTelegramFileKind(fileMeta.file_path);
+          return {
+            kind,
+            data: uint8ToBase64(buf),
+            bytes: buf,
+            contentType: guessTelegramContentType(fileMeta.file_path, kind),
+            filename: fileMeta.file_path.split("/").pop() || "attachment",
+          };
+        };
 
-          toolIterations++;
-        }
-
-        if (
-          (!finalResponseText || !finalResponseText.trim()) &&
-          lastToolResult?.needs_disambiguation === true &&
-          typeof lastToolResult?.choices_text === "string" &&
-          lastToolResult.choices_text.trim()
-        ) {
-          finalResponseText = lastToolResult.choices_text;
-        }
-
-        const turnFacts = summarizeBotTurn(turnLedger);
-        finalResponseText = finalizeBotResponseText({
-          finalResponseText,
-          toolSucceededAny,
-          lastBudgetPockets,
-          lastToolCallName,
-          lastToolResult,
-          toolErrorTexts,
-          writeSucceeded: turnFacts.writeSucceeded,
-          writeFailed: turnFacts.writeFailed,
-          language: replyLanguage,
-        });
-
-        // Persist the incoming user message AFTER Gemini/tool flow so history doesn't echo it.
-        const chartFromText = extractQuickChartUrl(finalResponseText);
-        // A chart belongs to the reply that explained it. When that reply was
-        // replaced by a notice, the chart is not sent either.
-        let mediaUrl: string | null = groundingAudit?.replaced
-          ? null
-          : chartFromText.url || lastGeneratedChartUrl;
-        let cleanedText = chartFromText.cleanedText || finalResponseText;
-
-        if (mediaUrl) {
-          mediaUrl = await normalizeQuickChartMediaUrl(mediaUrl);
-        }
-
-        // What was and was not stored is stated by code from the tool
-        // outcomes, in the user's own language, number and date format.
-        cleanedText = appendTurnStatus({
+        const {
           text: cleanedText,
-          ledger: turnLedger,
-          language: replyLanguage,
-          replyWasReplaced: groundingAudit?.replaced === true,
-          remainderUnanswered:
-            remainderPending &&
-            (groundingAudit?.replaced === true || modelReplyUnavailable),
-        });
-        const groundingRecord = buildGroundingRecord({
-          audit: groundingAudit,
-          ledger: turnLedger,
-          mode: groundingMode,
-          corrections: groundingCorrections,
+          mediaUrl,
+          groundingRecord,
+        } = await runBotTurn({
+          logPrefix: "telegram-ai-bot",
           traceId,
+          supabase,
+          writeTransport,
+          vertexConfig,
+          internalFunctionKey,
+          geminiApiKey: GEMINI_API_KEY,
+          userId,
+          contactId: contact.id as string,
+          sessionId,
+          operationKeyBase: idempotencyKey,
+          userCurrency,
+          userTimezone,
+          userLang: replyLanguage,
+          userLangLabel,
+          spaceMap,
+          preferredSpaceId,
+          sessionState,
+          categories: categoryContext,
+          systemInstruction: telegramSystemInstruction,
+          history: rawHistory as any,
+          tools,
+          userMessageContent,
+          userMessage: incomingText,
+          hasAttachment: !!(
+            message?.photo ||
+            message?.document ||
+            message?.audio ||
+            message?.voice
+          ),
+          loadMedia: loadTelegramMedia,
+          debugEnabled: false,
+          debugNotes,
+          onLedger: (ledger) => {
+            interruptedLedger = ledger;
+          },
         });
-        console.log("[telegram-ai-bot] grounding", groundingRecord.log);
 
         // The turn is written to the conversation history while the reply is
         // on its way, so the user does not wait for two inserts. Both rows are
