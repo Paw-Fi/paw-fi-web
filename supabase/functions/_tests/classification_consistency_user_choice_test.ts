@@ -209,45 +209,42 @@ async function interactive(params: {
   spaceId?: string;
 }) {
   const phases: string[] = [];
-  let overrides: unknown;
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "source text" },
     request: { version: 1, answers: [] },
     context: interactiveContext,
     categoryContext: params.ctx,
     categoryResolver: params.session,
-    complete: (phase, _model, payload) => {
+    // Two independent readers return the same reading; neither is ever asked
+    // for, or able to supply, the category the server resolves afterwards.
+    complete: (phase) => {
       phases.push(phase);
-      if (phase === "extract") {
-        return Promise.resolve({
-          decision: "ready",
-          items: [
-            {
-              type: "expense",
-              amount: 20,
-              category: params.category,
-              description: params.description,
-              merchant: params.merchant,
-              ...(params.spaceId ? { spaceId: params.spaceId } : {}),
-              explicitFields: [
-                "merchant",
-                ...(params.spaceId ? ["spaceId"] : []),
-                ...(params.explicitCategory ? ["category"] : []),
-              ],
-            },
-          ],
-        });
-      }
-      // No cross-check agreement, so the verifier sees the overrides.
-      if (phase === "crosscheck") {
-        return Promise.resolve({ decision: "correction" });
-      }
-      overrides = payload.categoryOverrides;
-      // The verifier can approve or reject; it never supplies a category.
-      return Promise.resolve({ approved: true, category: ELSEWHERE });
+      return Promise.resolve({
+        decision: "ready",
+        sourceReview: { transactionCount: 1, unrepresented: [] },
+        items: [
+          {
+            type: "expense",
+            amount: 20,
+            category: params.category,
+            description: params.description,
+            merchant: params.merchant,
+            ...(params.spaceId ? { spaceId: params.spaceId } : {}),
+            explicitFields: [
+              "merchant",
+              ...(params.spaceId ? ["spaceId"] : []),
+              ...(params.explicitCategory ? ["category"] : []),
+            ],
+          },
+        ],
+      });
     },
   });
   if (result.requireCorrection) throw new Error("unexpected clarification");
+  // What the server changed from the label the models returned.
+  const overrides = result.items[0].category === params.category
+    ? []
+    : [{ itemIndex: 0, category: result.items[0].category }];
   return { category: result.items[0].category, overrides, phases };
 }
 
@@ -273,7 +270,7 @@ for (const [script, stated, merchant, description] of STATED) {
       });
       assertEquals(run.category, stated);
       assertEquals(run.overrides, []);
-      assertEquals(run.phases, ["extract", "crosscheck", "verify"]);
+      assertEquals(run.phases, ["read", "read"]);
     });
 
     test(`interactive, resolver on, ${script}, ${where}: a stated category beats preference, memory, rule and model, and reads nothing`, async () => {
@@ -301,7 +298,7 @@ for (const [script, stated, merchant, description] of STATED) {
       assertEquals(run.category, stated);
       assertEquals(run.overrides, []);
       // The same two model calls as with the resolver off, and no lookup.
-      assertEquals(run.phases, ["extract", "crosscheck", "verify"]);
+      assertEquals(run.phases, ["read", "read"]);
       assertEquals(db.reads.length, readsAfterOpening);
       assertEquals(db.rpcCalls, []);
     });

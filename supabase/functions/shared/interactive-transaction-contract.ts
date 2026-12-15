@@ -406,6 +406,12 @@ export function validateInteractiveItems(
       item.walletId === context.defaultWalletId &&
       !explicitFields.includes("walletId")
     ) delete item.walletId;
+    // The caller paying is what an omitted payer already means: echoed
+    // without being stated, it is that default, not an instruction.
+    if (
+      item.payerUserId === context.userId &&
+      !explicitFields.includes("payerUserId")
+    ) delete item.payerUserId;
     for (const field of Object.keys(item)) {
       if (field !== "explicitFields" && !INTERACTIVE_FIELDS.includes(field)) {
         issue(
@@ -628,6 +634,17 @@ export function validateInteractiveItems(
         !item.breakdown.every((line) => boundedText(line, 4000)))
     ) issue("breakdown", "Invalid receipt line-item details");
     const memberIds = new Set(space?.members.map((member) => member.userId));
+    // Outside a shared Space the caller is the only possible payer, so
+    // naming them changes nothing that is saved.
+    if (
+      item.payerUserId === context.userId &&
+      (space?.isPortfolio || spaceId === "personal")
+    ) {
+      delete item.payerUserId;
+      explicitFields = explicitFields.filter((field) =>
+        field !== "payerUserId"
+      );
+    }
     if (
       item.payerUserId != null &&
       (!memberIds.has(String(item.payerUserId)) || space?.isPortfolio ||

@@ -5,11 +5,32 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { createVertexGenerativeAI } from "../shared/vertex-ai-chat.ts";
 
+// Every model reads the same transaction, merchant included.
+const defaultReading = {
+  decision: "ready",
+  sourceReview: { transactionCount: 1, unrepresented: [] },
+  items: [
+    {
+      type: "expense",
+      amount: 50,
+      category: "groceries",
+      merchant: "小商店",
+      explicitFields: ["merchant"],
+    },
+  ],
+};
+// Every entry is read twice by the fast model; the slower one only reads
+// when the fast one fails.
+const READER = "gemini-3.5-flash-lite";
+const FALLBACK = "gemini-3.8-flash";
+const READERS = [READER, READER];
+
 function fixture({
   preferenceError = false,
   providerFailure,
-  modelReplies,
-  crossCheckReply = { decision: "correction" },
+  // One reply for every reading, or `(reading, attempt) => reply`, where
+  // reading is "first" or "second".
+  reading,
   merchantDelayMs = 0,
   internalMerchant = {
     descriptorKey: "小商店",
@@ -23,10 +44,11 @@ function fixture({
   const events = [];
   const contactUserIds = [];
   const categoryUserIds = [];
-  const merchantCalls = { lookups: [], deferred: [], blocking: [], budgets: [] };
+  const merchantCalls = { lookups: [], deferred: [], blocking: [], budgets: [], evidence: [] };
   let handler;
   const requests = [];
-  const crossChecks = [];
+  const models = [];
+  const slots = [];
   const loaded = [];
   const logs = [];
   const errors = [];
@@ -154,8 +176,6 @@ function fixture({
               ({
                 SUPABASE_URL: "https://example.invalid",
                 SUPABASE_ANON_KEY: "test",
-                // Most cases here exercise the opt-in parallel cross-check.
-                INTERACTIVE_CROSS_CHECK: "on",
                 ...env,
               })[key],
           },
@@ -201,18 +221,20 @@ function fixture({
             };
           if (specifier.endsWith("merchant-source-verification.ts"))
             return {
-              // The independent check's verdicts reach the evidence validator.
+              // A separate source check, never part of a reading and never
+              // handed model output by the endpoint.
               verifyMerchantSources: async (params) => {
-                const result = await params.complete([], undefined);
-                if (params.items.some((item) => item.merchant)) {
-                  assert.equal(result.verdicts[0].evidence, "小商店");
-                }
-                return params.items.map((item, index) => {
-                  const verdict = result.verdicts.find((row) => row.itemIndex === index);
-                  return verdict?.approved
-                    ? { approved: true, merchant: item.merchant, evidence: verdict.evidence }
-                    : null;
+                assert.equal(params.complete, undefined);
+                merchantCalls.evidence.push({
+                  merchants: params.items.map((item) => item.merchant ?? null),
+                  modelCalls: models.length,
                 });
+                events.push("merchant:evidence");
+                return params.items.map((item) =>
+                  item.merchant
+                    ? { approved: true, merchant: item.merchant, evidence: item.merchant }
+                    : null
+                );
               },
               resolveInteractiveMerchantIdentity: async ({ items, verdicts, lookup, budgetMs }) => {
                 merchantCalls.budgets.push(budgetMs);
@@ -230,10 +252,9 @@ function fixture({
               },
               // The previous in-request pipeline (merchant deferral off).
               enrichSourceVerifiedMerchantItems: async (params) => {
-                const reused = await params.complete([], params.signal);
                 merchantCalls.blocking.push({
                   budgetMs: params.deadlineAt - Date.now(),
-                  verdicts: reused.verdicts,
+                  ownSourceCheck: params.complete === undefined,
                 });
                 return params.items.map((item) => ({
                   ...item,
@@ -259,21 +280,17 @@ function fixture({
                   project: "test",
                   location: "global",
                   accessToken: "test",
-                  fetchImpl: async (_url, init) => {
-                    if (
-                      JSON.parse(init.body).systemInstruction?.parts?.[0]?.text
-                        ?.includes("INDEPENDENT second extractor")
-                    ) {
-                      crossChecks.push(JSON.parse(init.body));
-                      return Response.json({
-                        candidates: [{
-                          content: {
-                            parts: [{ text: JSON.stringify(crossCheckReply) }],
-                          },
-                        }],
-                      });
-                    }
-                    requests.push(JSON.parse(init.body));
+                  fetchImpl: async (url, init) => {
+                    const model = String(url).split("/models/")[1].split(":")[0];
+                    const body = JSON.parse(init.body);
+                    requests.push(body);
+                    models.push(model);
+                    // The second reading is told to leave the wording out.
+                    const slot = body.systemInstruction?.parts?.[0]?.text
+                        ?.includes("Omit description and breakdown")
+                      ? "second"
+                      : "first";
+                    slots.push(slot);
                     if (providerFailure === "timeout")
                       throw new Error(
                         "Analysis timed out: request deadline exceeded",
@@ -283,32 +300,9 @@ function fixture({
                         { error: { message: "Resource exhausted" } },
                         { status: 429 },
                       );
-                    const result = modelReplies
-                      ? modelReplies.shift()
-                      : requests.length === 1
-                        ? {
-                            decision: "ready",
-                            sourceReview: { transactionCount: 1, unrepresented: [] },
-                            items: [
-                              {
-                                type: "expense",
-                                amount: 50,
-                                category: "groceries",
-                                merchant: "小商店",
-                                explicitFields: ["merchant"],
-                              },
-                            ],
-                          }
-                        : {
-                            approved: true,
-                            merchantVerdicts: [
-                              {
-                                itemIndex: 0,
-                                approved: true,
-                                evidence: "小商店",
-                              },
-                            ],
-                          };
+                    const result = typeof reading === "function"
+                      ? reading(slot, slots.filter((entry) => entry === slot).length)
+                      : reading ?? defaultReading;
                     return Response.json({
                       candidates: [
                         {
@@ -339,7 +333,7 @@ function fixture({
   return {
     handler,
     requests,
-    crossChecks,
+    models,
     loaded,
     logs,
     errors,
@@ -353,7 +347,7 @@ function fixture({
 
 for (const stream of [false, true]) {
   test(`voice handler (${stream ? "SSE" : "JSON"}) needs only Vertex credentials and returns the unchanged public contract`, async () => {
-    const { handler, requests, loaded } = fixture();
+    const { handler, requests, models, loaded } = fixture();
     const data = Buffer.from("\0\0\0\x18ftypM4A \0\0\0\0M4A isom").toString(
       "base64",
     );
@@ -383,12 +377,12 @@ for (const stream of [false, true]) {
     assert.equal(result.data.items[0].currency, "JPY");
     assert.equal(result.data.merchantVerdicts, undefined);
     assert.equal(result.data.isAnalyzed, true);
-    assert.equal(requests.length, 2);
-    // Primary extraction (3.5 Flash-Lite, MINIMAL); no cross-check agreement
-    // here, so the disagreement verifier (3.8 Flash, its lowest LOW) decides.
+    // The recording is read twice in parallel by the fast model at its
+    // lowest thinking level; agreement needs no further call.
+    assert.deepEqual(models, READERS);
     assert.deepEqual(
       requests.map((request) => request.generationConfig.thinkingConfig),
-      [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "LOW" }],
+      [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "MINIMAL" }],
     );
     assert.ok(
       requests.every(
@@ -432,7 +426,7 @@ for (const stream of [false, true]) {
   ]) {
     test(`exhausted ${providerFailure} (${stream ? "SSE" : "JSON"}) returns no items and correlates the terminal failure`, async () => {
       const { handler, requests, logs, errors } = fixture({ providerFailure });
-      const response = await handler(
+            const response = await handler(
         new Request(
           `https://example.invalid/analyze-expense${stream ? "?stream=true" : ""}`,
           {
@@ -458,11 +452,15 @@ for (const stream of [false, true]) {
       assert.equal(result.items, undefined);
       assert.equal(result.data, undefined);
       assert.equal(text.includes("event: complete"), false);
-      assert.equal(requests.length, 2);
+      // Each reading is tried on the fast model, then on the fallback.
+      assert.equal(requests.length, 4);
       const attempts = logs
         .map((entry) => entry[1])
         .filter((entry) => entry?.outcome === "provider_error");
-      assert.equal(attempts.length, 2);
+      assert.equal(attempts.length, 4);
+      for (const model of [READER, FALLBACK]) {
+        assert.equal(attempts.filter((entry) => entry.model === model).length, 2);
+      }
       const terminal = errors.find((entry) =>
         entry[0].includes("analysis failed"),
       )[1];
@@ -477,14 +475,19 @@ for (const stream of [false, true]) {
 for (const stream of [false, true]) {
   test(`clarification decisions (${stream ? "SSE" : "JSON"}) are correlated without source or question data`, async () => {
     const secret = "private-source-wallet-name-and-answer";
-    const question = { question: `Which wallet: ${secret}?`, choices: [`First ${secret}`, `Second ${secret}`] };
-    // Exercise the observed failure mode: an incorrect semantic verdict can
-    // still approve a destination question. Diagnostics must expose the verdict
-    // and originating phase, without pretending it is proof of correctness.
-    const { handler, logs, requests } = fixture({ modelReplies: [
-      { decision: "correction", ...question },
-      { decision: "ask", field: "amount", reason: "missing_required", asksForDestination: false },
-    ] });
+    // Exercise the remaining failure mode: two readers that both classify a
+    // destination question as an amount question get it shown. Diagnostics
+    // must expose each reader's decision without pretending it is proof of
+    // correctness, and without the question.
+    const question = {
+      decision: "correction",
+      question: `Which wallet: ${secret}?`,
+      choices: [`First ${secret}`, `Second ${secret}`],
+      field: "amount",
+      reason: "missing_required",
+      asksForDestination: false,
+    };
+    const { handler, logs, requests, models } = fixture({ reading: question });
     const response = await handler(new Request(
       `https://example.invalid/analyze-expense${stream ? "?stream=true" : ""}`, {
         method: "POST",
@@ -499,15 +502,13 @@ for (const stream of [false, true]) {
       : JSON.parse(text);
     assert.equal(result.data.correction.question, question.question);
     assert.equal(result.data.requireCorrection, true);
+    assert.deepEqual(result.data.items, []);
     assert.equal(requests.length, 2, "diagnostics must not add model calls");
-    assert.deepEqual(
-      requests.map((request) => request.generationConfig.thinkingConfig),
-      [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "LOW" }],
-    );
+    assert.deepEqual(models, READERS);
     assert.equal(JSON.stringify(logs).includes(secret), false);
     const events = logs.filter(entry => entry[0] === "[analyze-expense][interactive]").map(entry => entry[1]);
     assert.equal(new Set(events.map(entry => entry.requestId)).size, 1);
-    assert.ok(events.every(entry => entry.analysisRevision === "cross-check-2"));
+    assert.ok(events.every(entry => entry.analysisRevision === "quorum-4"));
     const incoming = events.find(entry => entry.stage === "request");
     assert.equal(incoming.accountIdProvided, true);
     assert.equal(incoming.walletSelected, false);
@@ -516,29 +517,17 @@ for (const stream of [false, true]) {
     assert.equal(context.selectedWalletAvailable, true);
     assert.equal(context.selectedSpaceAvailable, true);
     assert.equal(context.personalSpace, true);
-    assert.equal(events.find(entry => entry.phase === "extract").extractionDecision, "correction");
-    const review = events.find(entry => entry.phase === "review");
-    assert.equal(review.reviewDecision, "ask");
-    assert.equal(review.reviewField, "amount");
-    assert.equal(review.reviewReason, "missing_required");
-    assert.equal(review.asksForDestination, "no");
-    assert.equal(review.analysisAttempt, 1);
+    const readings = events.filter(entry => entry.phase === "read");
+    assert.deepEqual(readings.map(entry => entry.readingDecision), ["correction", "correction"]);
+    assert.deepEqual(
+      events.filter(entry => entry.stage === "approval_check").map(entry => [entry.check, entry.outcome, entry.fields]),
+      [["reading", "question", ""], ["reading", "question", ""]],
+    );
     assert.equal(events.at(-1).correction, true);
+    assert.equal(events.at(-1).modelCalls, 2);
   });
 }
 
-const agreeingItem = {
-  type: "expense",
-  amount: 50,
-  category: "groceries",
-  merchant: "小商店",
-  explicitFields: ["merchant"],
-};
-const agreeingCrossCheck = {
-  decision: "ready",
-  sourceReview: { transactionCount: 1, unrepresented: [] },
-  items: [{ ...agreeingItem, merchantSource: { approved: true, evidence: "小商店" } }],
-};
 const textRequest = (authorization = "Bearer test", extra = {}) =>
   new Request("https://example.invalid/analyze-expense", {
     method: "POST",
@@ -559,10 +548,8 @@ const jwtFor = (sub, claims = {}) =>
     })).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_")
   }.signature`;
 
-test("an agreeing cross-check returns the unchanged public contract without the serial verifier", async () => {
-  const { handler, requests, crossChecks, logs } = fixture({
-    crossCheckReply: agreeingCrossCheck,
-  });
+test("two agreeing readers return the unchanged public contract in one round of model calls", async () => {
+  const { handler, requests, models, logs } = fixture();
   const response = await handler(textRequest());
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -576,23 +563,26 @@ test("an agreeing cross-check returns the unchanged public contract without the 
   assert.equal(result.data.interactiveVersion, 1);
   assert.equal(result.data.requireCorrection, false);
   assert.equal(result.data.isAnalyzed, true);
-  assert.equal(requests.length, 1, "only the primary extraction is serial");
-  assert.equal(crossChecks.length, 1);
+  assert.deepEqual(models, READERS, "no serial second call");
   assert.deepEqual(
-    crossChecks[0].generationConfig.thinkingConfig,
-    { thinkingLevel: "MINIMAL" },
+    requests.map((request) => request.generationConfig.thinkingConfig),
+    [{ thinkingLevel: "MINIMAL" }, { thinkingLevel: "MINIMAL" }],
   );
   const complete = logs.map((entry) => entry[1]).find((entry) =>
     entry?.stage === "complete"
   );
-  assert.equal(complete.approvalPath, "cross_check");
+  assert.equal(complete.approvalPath, "quorum");
   assert.equal(complete.merchantOutcome, "completed");
+  // Where the time went, as numbers only.
+  assert.equal(complete.modelCalls, 2);
+  for (const stage of ["setupElapsedMs", "contextElapsedMs", "analysisElapsedMs", "merchantElapsedMs", "requestElapsedMs"]) {
+    assert.equal(Number.isInteger(complete[stage]) && complete[stage] >= 0, true, stage);
+  }
 });
 
 test("merchant discovery never delays the verified transaction and completes in the background", async () => {
   const { handler, logs, events, merchantCalls } = fixture({
-    crossCheckReply: agreeingCrossCheck,
-    merchantDelayMs: 2500,
+        merchantDelayMs: 2500,
     internalMerchant: { descriptorKey: "小商店", resolution: { merchantId: null, suppressed: false, source: "unresolved" } },
   });
   const started = Date.now();
@@ -614,14 +604,16 @@ test("merchant discovery never delays the verified transaction and completes in 
   assert.equal(complete.merchantOutcome, "deferred");
 });
 
-test("internal merchant identity is prefetched during the independent checks", async () => {
+test("internal merchant identity is prefetched during the independent readings", async () => {
   const { handler, events, merchantCalls } = fixture({
-    crossCheckReply: agreeingCrossCheck,
-  });
+      });
   const result = await (await handler(textRequest())).json();
   assert.equal(result.data.items[0].merchant_id, "merchant-1");
   // One read-only lookup, started from the validated proposal and reused.
   assert.equal(merchantCalls.lookups.length, 1);
+  // The merchant source check is one separate call for the proposed
+  // merchants; it is not part of either reading.
+  assert.equal(JSON.stringify(merchantCalls.evidence.map((call) => call.merchants)), '[["小商店"]]');
   assert.deepEqual(merchantCalls.deferred, []);
   assert.ok(events.indexOf("merchant:lookup") >= 0);
 });
@@ -680,16 +672,16 @@ const completeLog = (logs) =>
 
 test("the merchant switch restores the previous in-request pipeline, budget and candidate review, with nothing in the background", async () => {
   const { handler, logs, events, merchantCalls } = fixture({
-    crossCheckReply: agreeingCrossCheck,
-    env: { INTERACTIVE_MERCHANT_DEFERRAL: "off" },
+        env: { INTERACTIVE_MERCHANT_DEFERRAL: "off" },
   });
   const result = await (await handler(textRequest())).json();
   assert.equal(result.success, true);
   assert.equal(merchantCalls.blocking.length, 1);
   assert.ok(merchantCalls.blocking[0].budgetMs > 2500);
   assert.ok(merchantCalls.blocking[0].budgetMs <= 3000);
-  // The independent check's verdicts are reused: no further model call.
-  assert.equal(merchantCalls.blocking[0].verdicts[0].evidence, "小商店");
+  // The in-request pipeline runs its own source check.
+  assert.equal(merchantCalls.blocking[0].ownSourceCheck, true);
+  assert.deepEqual(merchantCalls.evidence, []);
   assert.equal(result.data.items[0].merchant_auto_resolution_blocked, true);
   assert.deepEqual(result.data.items[0].merchant_candidates, [
     { name: "小商店", domain: "shop.example" },
@@ -702,7 +694,7 @@ test("the merchant switch restores the previous in-request pipeline, budget and 
 });
 
 test("merchant identity inside the request is bounded and never reaches the public contract unfiltered", async () => {
-  const { handler, merchantCalls } = fixture({ crossCheckReply: agreeingCrossCheck });
+  const { handler, merchantCalls } = fixture();
   const result = await (await handler(textRequest())).json();
   assert.equal(merchantCalls.budgets.length, 1);
   assert.ok(merchantCalls.budgets[0] > 0 && merchantCalls.budgets[0] <= 1500);
@@ -724,36 +716,47 @@ const simpleReply = {
 };
 const simpleRequest = () => textRequest("Bearer test", { text: "パン 50" });
 
-test("no entry skips its independent check, however short the input", async () => {
-  // A one-word, one-number entry still gets the parallel cross-check: no
-  // code decides from the user's words that an input is too simple to verify.
-  const { handler, requests, crossChecks, logs } = fixture({
-    modelReplies: [simpleReply],
-    crossCheckReply: { ...simpleReply },
-    env: { INTERACTIVE_SINGLE_PASS: "on" },
-  });
-  const result = await (await handler(simpleRequest())).json();
-  assert.equal(result.data.requireCorrection, false);
-  assert.equal(requests.length, 1);
-  assert.equal(crossChecks.length, 1);
-  assert.equal(completeLog(logs).approvalPath, "cross_check");
+test("no entry skips its independent reading, however short the input", async () => {
+  // A one-word, one-number entry is still read by two models: no code decides
+  // from the user's words that an input is too simple to check, and no
+  // environment value turns the second reading off.
+  for (
+    const env of [
+      {},
+      { INTERACTIVE_SINGLE_PASS: "on" },
+      { INTERACTIVE_CROSS_CHECK: "off" },
+      { INTERACTIVE_CROSS_CHECK: "" },
+    ]
+  ) {
+    const { handler, models, logs } = fixture({ reading: simpleReply, env });
+    const result = await (await handler(simpleRequest())).json();
+    assert.equal(result.data.requireCorrection, false);
+    assert.deepEqual(models, READERS);
+    assert.equal(completeLog(logs).approvalPath, "quorum");
+  }
 });
 
 test("approval diagnostics log field names only, never a value from the input", async () => {
-  const { handler, logs } = fixture({
-    crossCheckReply: {
-      ...agreeingCrossCheck,
-      items: [{ ...agreeingCrossCheck.items[0], amount: 500 }],
-    },
+  const { handler, logs, models } = fixture({
+    reading: (slot, attempt) =>
+      slot === "second" && attempt === 1
+        ? { ...defaultReading, items: [{ ...defaultReading.items[0], amount: 500 }] }
+        : defaultReading,
   });
-  await handler(textRequest());
+  const result = await (await handler(textRequest())).json();
+  // Both readings are taken again; the saved amount is the one they then
+  // share. The slower model is never involved.
+  assert.deepEqual(models, [READER, READER, READER, READER]);
+  assert.equal(result.data.items[0].amount, 50);
   const check = logs.map((entry) => entry[1]).find((entry) =>
     entry?.stage === "approval_check"
   );
   assert.deepEqual(
     { check: check.check, outcome: check.outcome, fields: check.fields },
-    { check: "cross_check", outcome: "disagreed", fields: "amount" },
+    { check: "quorum", outcome: "disagreed", fields: "amount" },
   );
+  assert.equal(completeLog(logs).approvalPath, "quorum_second_look");
+  assert.equal(completeLog(logs).modelCalls, 4);
   const logged = JSON.stringify(logs);
   for (const secret of ["小商店", "500", "\"amount\":50"]) {
     assert.ok(!logged.includes(secret), secret);
@@ -767,19 +770,19 @@ test("the desktop capture clock is honoured under its own name and an unusable o
     date: "2026-10-04",
     currency: "JPY",
   };
-  const desktop = fixture({ crossCheckReply: agreeingCrossCheck });
+  const desktop = fixture();
   const ok = await desktop.handler(textRequest("Bearer test", { captureDefaults: clock }));
   assert.equal(ok.status, 200);
   assert.equal(desktop.contextParams[0].date, "2026-10-04");
   // The mobile field keeps precedence when both are present.
-  const both = fixture({ crossCheckReply: agreeingCrossCheck });
+  const both = fixture();
   await both.handler(textRequest("Bearer test", {
     captureContext: { ...clock, date: "2026-10-03" },
     captureDefaults: clock,
   }));
   assert.equal(both.contextParams[0].date, "2026-10-03");
   // It was ignored before, so a malformed value is not a new rejection.
-  const malformed = fixture({ crossCheckReply: agreeingCrossCheck });
+  const malformed = fixture();
   const response = await malformed.handler(
     textRequest("Bearer test", { captureDefaults: { version: 9, date: "yesterday" } }),
   );
@@ -787,38 +790,24 @@ test("the desktop capture clock is honoured under its own name and an unusable o
   assert.notEqual(malformed.contextParams[0].date, "yesterday");
 });
 
-test("with no switch set, approval is exactly the previous verifier-only pipeline", async () => {
-  for (const unset of [undefined, "", "off", "true", "1"]) {
-    const { handler, requests, crossChecks, logs } = fixture({
-      env: { INTERACTIVE_CROSS_CHECK: unset },
-    });
-    const result = await (await handler(simpleRequest())).json();
-    assert.equal(result.success, true);
-    assert.equal(result.data.requireCorrection, false);
-    // Extraction then the serial verifier; no parallel extraction.
-    assert.equal(crossChecks.length, 0, String(unset));
-    assert.equal(requests.length, 2);
-    assert.equal(completeLog(logs).approvalPath, "verifier");
-    const extraction = requests[0].systemInstruction.parts[0].text;
-    // The previous extraction prompt: full instructions, no source review.
-    assert.ok(extraction.includes("During verification, categoryOverrides"));
-    assert.ok(extraction.includes("For images, inspect the ORIGINAL image"));
-    assert.ok(!extraction.includes("sourceReview"));
-  }
-});
-
-test("the opt-in extraction prompt asks for the source review and drops rules that cannot apply", async () => {
-  const { handler, requests, crossChecks } = fixture({
-    crossCheckReply: agreeingCrossCheck,
-  });
+test("a text entry's readers get the source review and no image or verification rules", async () => {
+  const { handler, requests } = fixture();
   await handler(textRequest());
-  for (const prompt of [
-    requests[0].systemInstruction.parts[0].text,
-    crossChecks[0].systemInstruction.parts[0].text,
-  ]) {
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    const prompt = request.systemInstruction.parts[0].text;
     assert.ok(prompt.includes("sourceReview"));
-    assert.ok(!prompt.includes("During verification, categoryOverrides"));
+    assert.ok(!prompt.includes("During verification"));
     // A text entry carries no image guidance.
     assert.ok(!prompt.includes("For images, inspect the ORIGINAL image"));
+    assert.equal(request.generationConfig.responseSchema, undefined);
   }
+  // Only the first reader is asked to write the category and wording, and
+  // neither is asked for merchant evidence.
+  const [first, second] = requests.map((request) => request.systemInstruction.parts[0].text);
+  assert.ok(first.includes("Category selection:"));
+  assert.ok(!second.includes("Category selection:"));
+  assert.ok(second.includes("Omit description and breakdown"));
+  assert.ok(!first.includes("merchantSource") && !second.includes("merchantSource"));
+  assert.ok(second.length < first.length);
 });

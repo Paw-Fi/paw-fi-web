@@ -118,6 +118,10 @@ type VertexGenerativeAIOptions = {
   deadlineAt?: number;
   requestTimeoutMs?: number;
   thinkingLevelForModel?: VertexThinkingLevelForModel;
+  /** Call a regional location on that region's own host. */
+  regionalHost?: boolean;
+  /** Extra request headers, such as the provider's capacity selection. */
+  requestHeaders?: Record<string, string>;
 };
 
 type VertexGenerativeModelOptions = {
@@ -356,11 +360,15 @@ function normalizeSendMessageInput(content: unknown): VertexContent {
 
 function buildEndpoint(
   model: string,
-  vertex: { project: string; location: string },
+  vertex: { project: string; location: string; regionalHost?: boolean },
 ): string {
   const modelPath = `projects/${vertex.project}/locations/${vertex.location}` +
     `/publishers/google/models/${model}`;
-  return `https://aiplatform.googleapis.com/v1/${modelPath}:generateContent`;
+  // A region is served by its own host; the shared host serves `global`.
+  const host = vertex.regionalHost && vertex.location !== "global"
+    ? `${vertex.location}-aiplatform.googleapis.com`
+    : "aiplatform.googleapis.com";
+  return `https://${host}/v1/${modelPath}:generateContent`;
 }
 
 function buildResponseWrapper(payload: any): VertexChatResponse {
@@ -577,6 +585,7 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
                 method: "POST",
                 signal,
                 headers: {
+                  ...options.requestHeaders,
                   Authorization: `Bearer ${accessToken}`,
                   "Content-Type": "application/json",
                 },

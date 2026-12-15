@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  INTERACTIVE_FALLBACK_MODEL,
+  INTERACTIVE_READER_MODEL,
   runInteractiveTransactionAnalysis,
   InteractiveClarificationError,
 } from "../shared/interactive-transaction-analysis.ts";
@@ -45,100 +47,117 @@ const question = {
 };
 const request = { version: 1, answers: [] };
 
+// Wallet and Space are chosen in the app. A model may never ask the user for
+// them: a reader's own classification refuses such a question outright, and
+// a question a reader mislabels is still not shown while other models can
+// record the transaction.
+
+// The two readings of one entry.
+const FIRST = "first";
+const SECOND = "second";
+/** A reply for the first reading and another for the hinted second look. */
+const then = (first, again) => (payload) => payload.serverFeedback ? again : first;
+const ready = (...items) => ({
+  decision: "ready",
+  sourceReview: { transactionCount: items.length, unrepresented: [] },
+  items,
+});
+/** A reader asking for the destination, classified as it chooses. */
+const destinationQuestion = (classification = {}) => ({
+  decision: "correction",
+  ...question,
+  field: "walletId",
+  reason: "ambiguous_explicit",
+  asksForDestination: true,
+  ...classification,
+});
+
+function readers(script, observe = () => {}) {
+  const models = [];
+  return {
+    models,
+    complete: async (phase, served, payload, options) => {
+      assert.equal(phase, "read");
+      // Only the usual model reads here; nothing in this file fails.
+      assert.equal(served, INTERACTIVE_READER_MODEL);
+      const model = options?.slim ? SECOND : FIRST;
+      models.push(model);
+      observe(model, payload);
+      const scripted = script[model] ?? script.others;
+      const reply = typeof scripted === "function" ? scripted(payload) : scripted;
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  };
+}
+
 for (const defaultWalletId of ["selected", null]) {
-  for (const phaseToReject of ["extract", "verify"]) {
+  for (const asker of [FIRST, SECOND]) {
     for (const source of [
       { text: "午餐20" },
       { audio: { data: "YXVkaW8=", contentType: "audio/mp4" } },
     ]) {
-      test(`${phaseToReject} redundant destination question is repaired for ${defaultWalletId} and ${source.text ? "text" : "audio"}`, async () => {
-        const phases = [];
+      test(`a redundant destination question from ${asker} is discarded for ${defaultWalletId} and ${source.text ? "text" : "audio"}`, async () => {
         const selectedContext = { ...context, defaultWalletId };
-        let rejected = false;
-        const result = await runInteractiveTransactionAnalysis({
-          source,
-          request,
-          context: selectedContext,
-          complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-            phases.push(phase);
+        const feedback = [];
+        const { models, complete } = readers(
+          { [asker]: then(destinationQuestion(), ready(item)), others: ready(item) },
+          (_model, payload) => {
             assert.deepEqual(payload.context, selectedContext);
             assert.deepEqual(payload.answers, []);
-            if (phase === phaseToReject && !rejected) {
-              rejected = true;
-              return phase === "extract"
-                ? { decision: "correction", ...question }
-                : { approved: false, ...question };
-            }
-            if (phase === "review")
-              return {
-                decision: "ask", asksForDestination: false,
-                field: "walletId",
-                reason: "ambiguous_explicit",
-                evidence: {
-                  source: source.text ? "text" : "audio",
-                  quote: source.text ?? "午餐20",
-                },
-                ...question,
-              };
-            if (phase === "extract") {
-              if (rejected) assert.ok(payload.clarificationReview);
-              return { decision: "ready", items: [item] };
-            }
-            assert.equal(phase, "verify");
-            assert.equal(payload.items[0].destination.householdId, "family");
-            assert.equal(
-              payload.items[0].destination.accountId,
-              defaultWalletId,
-            );
-            return { approved: true };
+            feedback.push(payload.serverFeedback);
           },
+        );
+        const result = await runInteractiveTransactionAnalysis({
+          source, request, context: selectedContext, complete,
         });
         assert.equal(result.requireCorrection, false);
+        assert.equal(result.items[0].destination.householdId, "family");
         assert.equal(result.items[0].destination.accountId, defaultWalletId);
-        assert.deepEqual(
-          phases,
-          phaseToReject === "extract"
-            ? ["extract", "review", "extract", "verify"]
-            : ["extract", "verify", "review", "extract", "verify"],
-        );
+        // One second look by the model that asked, instead of a review, a
+        // second extraction and a verification.
+        assert.deepEqual(models, [FIRST, SECOND, asker]);
+        assert.equal(feedback[0], undefined);
+        assert.equal(feedback[1], undefined);
+        assert.ok(feedback[2].notes[0].includes("wallet or Space"));
+        assert.equal(JSON.stringify(feedback[2]).includes(question.question), false);
       });
     }
   }
 }
 
-test("a reviewer cannot demand a missing wallet or Space, or use catalog/question text as evidence", () => {
+test("a question cannot demand a missing wallet or Space, or use catalog/question text as evidence", () => {
   for (const field of ["walletId", "spaceId"]) {
     assert.equal(
       canAskInteractiveClarification(
-        { field, reason: "missing_required" },
+        { field, reason: "missing_required", asksForDestination: false },
         { text: "午餐20" },
         request,
       ),
       false,
     );
-    for (const quote of ["現金", question.question]) {
-      assert.equal(
-        canAskInteractiveClarification(
-          {
-            field,
-            reason: "ambiguous_explicit",
-            evidence: { source: "text", quote },
-          },
-          { text: "午餐20" },
-          {
-            ...request,
-            answers: [{ question: question.question, answer: "20" }],
-          },
-        ),
-        false,
-      );
-    }
+  }
+  for (const quote of ["現金", question.question]) {
+    assert.equal(
+      canAskInteractiveClarification(
+        {
+          field: "amount",
+          asksForDestination: false,
+          reason: "ambiguous_explicit",
+          evidence: { source: "text", quote },
+        },
+        { text: "午餐20" },
+        {
+          ...request,
+          answers: [{ question: question.question, answer: "20" }],
+        },
+      ),
+      false,
+    );
   }
   assert.equal(
     canAskInteractiveClarification(
-      { field: "walletId", reason: "unavailable_default" },
+      { field: "walletId", reason: "unavailable_default", asksForDestination: false },
       { text: "午餐20" },
       request,
     ),
@@ -146,64 +165,35 @@ test("a reviewer cannot demand a missing wallet or Space, or use catalog/questio
   );
 });
 
-test("repeated unnecessary questions exhaust one repair, never return questions or unverified items", async () => {
-  const phases = [];
+test("repeated unnecessary questions never return questions or unverified items", async () => {
+  const { models, complete } = readers({ others: destinationQuestion() });
   await assert.rejects(
-    runInteractiveTransactionAnalysis({
-      source: { text: "午餐20" },
-      request,
-      context,
-      complete: async (phase) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-        phases.push(phase);
-        if (phase === "extract") return { decision: "correction", ...question };
-        return {
-          decision: "ask", asksForDestination: false,
-          field: "walletId",
-          reason: "missing_required",
-          ...question,
-        };
-      },
-    }),
+    runInteractiveTransactionAnalysis({ source: { text: "午餐20" }, request, context, complete }),
     InteractiveClarificationError,
   );
-  assert.deepEqual(phases, ["extract", "review", "extract", "review"]);
+  // Each model was heard, and heard once more; nothing loops.
+  assert.deepEqual(models, [FIRST, SECOND, FIRST, SECOND]);
 });
 
-test("accepted wallet answer and unrelated latest amount answer survive every repair phase", async () => {
+test("accepted wallet answer and unrelated latest amount answer reach every reader", async () => {
   const answers = [
     { question: question.question, answer: "旅行" },
     { question: "金額？", answer: "20美元" },
   ];
-  let first = true;
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "午餐" },
-    request: { ...request, answers },
-    context,
-    complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-      assert.deepEqual(payload.answers, answers);
-      if (phase === "extract" && first) {
-        first = false;
-        return { decision: "correction", ...question };
-      }
-      if (phase === "review") return { decision: "retry" };
-      if (phase === "extract")
-        return {
-          decision: "ready",
-          items: [
-            {
-              ...item,
-              walletId: "other",
-              explicitFields: ["amount", "walletId"],
-            },
-          ],
-        };
-      return { approved: true };
+  const { models, complete } = readers(
+    {
+      [FIRST]: then(
+        destinationQuestion(),
+        ready({ ...item, walletId: "other", explicitFields: ["amount", "walletId"] }),
+      ),
+      others: ready({ ...item, walletId: "other", explicitFields: ["amount", "walletId"] }),
     },
+    (_model, payload) => assert.deepEqual(payload.answers, answers),
+  );
+  const result = await runInteractiveTransactionAnalysis({
+    source: { text: "午餐" }, request: { ...request, answers }, context, complete,
   });
+  assert.deepEqual(models, [FIRST, SECOND, FIRST]);
   assert.equal(result.items[0].destination.accountId, "other");
   assert.equal(result.items[0].destination.householdId, null);
   assert.equal(result.items[0].currency, "USD");
@@ -247,68 +237,63 @@ test("wallet/Space questions are ineligible for every reason and source, includi
 
 test("unresolved explicit wallet instructions do not become a confirmation or an unverified save", async () => {
   const source = { text: "午餐20，用現金還是旅行錢包" };
-  await assert.rejects(
-    runInteractiveTransactionAnalysis({
-      source,
-      request,
-      context,
-      complete: async (phase) =>
-        phase === "extract"
-          ? { decision: "correction", ...question }
-          : {
-              decision: "ask", asksForDestination: false,
-              field: "walletId",
-              reason: "ambiguous_explicit",
-              evidence: { source: "text", quote: source.text },
-              ...question,
-            },
-    }),
-    InteractiveClarificationError,
-  );
+  for (
+    const reading of [
+      // Asked honestly as a wallet question, even with a grounded quote.
+      destinationQuestion({
+        asksForDestination: false,
+        evidence: { source: "text", quote: source.text },
+      }),
+      // Or reported as an instruction the reading could not represent.
+      {
+        ...ready(item),
+        sourceReview: { transactionCount: 1, unrepresented: ["用現金還是旅行錢包"] },
+      },
+    ]
+  ) {
+    const { models, complete } = readers({ others: reading });
+    await assert.rejects(
+      runInteractiveTransactionAnalysis({ source, request, context, complete }),
+      InteractiveClarificationError,
+    );
+    assert.deepEqual(models, [FIRST, SECOND, FIRST, SECOND]);
+  }
 });
 
 test("an unavailable selected wallet cannot be silently replaced or trigger a destination question", async () => {
+  const feedback = [];
+  const { models, complete } = readers(
+    { others: then(ready(item), destinationQuestion()) },
+    (_model, payload) => feedback.push(payload.serverFeedback),
+  );
   await assert.rejects(
     runInteractiveTransactionAnalysis({
       source: { text: "午餐20" },
       request,
       context: { ...context, defaultWalletId: "deleted" },
-      complete: async (phase) =>
-        phase === "extract"
-          ? { decision: "ready", items: [item] }
-          : phase === "review"
-            ? {
-                decision: "ask", asksForDestination: false,
-                field: "walletId",
-                reason: "unavailable_default",
-                ...question,
-              }
-            : question,
+      complete,
     }),
     InteractiveClarificationError,
   );
+  assert.deepEqual(models, [FIRST, SECOND, FIRST, SECOND]);
+  assert.equal(feedback[2].issues[0].field, "walletId");
 });
 
 test("a real missing amount retains the existing localized clarification contract", async () => {
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "Lunch" },
-    request,
-    context,
-    complete: async (phase) =>
-      phase === "extract"
-        ? {
-            decision: "correction",
-            question: "How much?",
-            choices: ["10", "20"],
-          }
-        : {
-            decision: "ask", asksForDestination: false,
-            field: "amount",
-            reason: "missing_required",
-            question: "How much?",
-            choices: ["10", "20"],
-          },
+  const { models, complete } = readers({
+    others: {
+      decision: "correction",
+      question: "How much?",
+      choices: ["10", "20"],
+      field: "amount",
+      reason: "missing_required",
+      asksForDestination: false,
+    },
   });
+  const result = await runInteractiveTransactionAnalysis({
+    source: { text: "Lunch" }, request, context, complete,
+  });
+  assert.deepEqual(models, [FIRST, SECOND]);
   assert.equal(result.requireCorrection, true);
   assert.deepEqual(result.items, []);
   assert.deepEqual(result.correction, {
@@ -317,28 +302,13 @@ test("a real missing amount retains the existing localized clarification contrac
 });
 
 test("an explicitly named authorized wallet still overrides the passed destination without asking", async () => {
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "Lunch 20 from the travel wallet" },
-    request,
-    context,
-    complete: async (phase) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-      if (phase === "extract")
-        return {
-          decision: "ready",
-          items: [
-            {
-              ...item,
-              walletId: "other",
-              explicitFields: ["amount", "walletId"],
-            },
-          ],
-        };
-      assert.equal(phase, "verify");
-      return { approved: true };
-    },
+  const { models, complete } = readers({
+    others: ready({ ...item, walletId: "other", explicitFields: ["amount", "walletId"] }),
   });
+  const result = await runInteractiveTransactionAnalysis({
+    source: { text: "Lunch 20 from the travel wallet" }, request, context, complete,
+  });
+  assert.deepEqual(models, [FIRST, SECOND]);
   assert.equal(result.requireCorrection, false);
   assert.equal(result.items[0].destination.accountId, "other");
   assert.equal(result.items[0].destination.householdId, null);
@@ -366,48 +336,21 @@ for (const type of ["expense", "income"]) {
   });
 }
 
-test("repair still requires independent approval and never rewrites explicit wallet/currency conflicts", async () => {
-  let extraction = 0;
+test("agreement never rewrites an explicit wallet/currency conflict into something saveable", async () => {
   const source = { text: "午餐20美元，使用家人現金錢包" };
+  // Every model reads USD into the EUR wallet the user named.
+  const conflicting = ready({
+    ...item,
+    currency: "USD",
+    walletId: "selected",
+    explicitFields: ["amount", "currency", "walletId"],
+  });
+  const { models, complete } = readers({ [FIRST]: destinationQuestion(), others: conflicting });
   await assert.rejects(
-    runInteractiveTransactionAnalysis({
-      source,
-      request,
-      context,
-      complete: async (phase) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-        if (phase === "extract") {
-          if (++extraction === 1)
-            return { decision: "correction", ...question };
-          return {
-            decision: "ready",
-            items: [
-              {
-                ...item,
-                currency: "USD",
-                walletId: "selected",
-                explicitFields: ["amount", "currency", "walletId"],
-              },
-            ],
-          };
-        }
-        if (phase === "review")
-          return extraction === 1
-            ? { decision: "retry" }
-            : {
-                decision: "ask", asksForDestination: false,
-                field: "walletId",
-                reason: "ambiguous_explicit",
-                evidence: { source: "text", quote: source.text },
-                ...question,
-              };
-        assert.equal(phase, "clarify");
-        return question;
-      },
-    }),
+    runInteractiveTransactionAnalysis({ source, request, context, complete }),
     InteractiveClarificationError,
   );
+  assert.deepEqual(models, [FIRST, SECOND, FIRST, SECOND]);
 });
 
 for (const [language, questionText, choices] of [
@@ -417,32 +360,29 @@ for (const [language, questionText, choices] of [
   ["ar", "أي محفظة ومساحة تريد استخدامها؟", ["المحفظة الشخصية", "مساحة العائلة"]],
 ]) {
   for (const defaultWalletId of ["selected", null]) {
-    test(`destination wording mislabeled as items is rejected for ${language}/${defaultWalletId}`, async () => {
+    test(`destination wording mislabeled as items is not shown while other models can record it: ${language}/${defaultWalletId}`, async () => {
       const scopedContext = {
         ...context, language, defaultWalletId, currency: "KRW",
         wallets: context.wallets.map(wallet => ({ ...wallet, currency: "KRW" })),
       };
-      const proposed = { question: questionText, choices };
-      let extracts = 0;
-      const result = await runInteractiveTransactionAnalysis({
-        source: { text: "daiso, 15000 krw" }, request, context: scopedContext,
-        complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-          if (phase === "extract") {
-            return ++extracts === 1
-              ? { decision: "correction", ...proposed }
-              : { decision: "ready", items: [{ ...item, merchant: "daiso", amount: 15000, currency: "KRW", explicitFields: ["amount", "merchant", "currency"] }] };
-          }
-          if (phase === "review") {
-            assert.deepEqual(payload.proposedClarification, { ...proposed, allowCustomResponse: true });
-            assert.equal(payload.context.language, language);
-            return { decision: "ask", field: "items", reason: "missing_required", asksForDestination: true };
-          }
-          assert.equal(phase, "verify");
-          return { approved: true };
+      // The server never reads the wording: this reader's own (wrong)
+      // classification would let the question through, so a question only
+      // the first reader wants is reconsidered before it can be shown.
+      const mislabeled = {
+        decision: "correction", question: questionText, choices,
+        field: "items", reason: "missing_required", asksForDestination: false,
+      };
+      const { models, complete } = readers(
+        {
+          [FIRST]: then(mislabeled, ready({ ...item, merchant: "daiso", amount: 15000, currency: "KRW", explicitFields: ["amount", "merchant", "currency"] })),
+          others: ready({ ...item, merchant: "daiso", amount: 15000, currency: "KRW", explicitFields: ["amount", "merchant", "currency"] }),
         },
+        (_model, payload) => assert.equal(payload.context.language, language),
+      );
+      const result = await runInteractiveTransactionAnalysis({
+        source: { text: "daiso, 15000 krw" }, request, context: scopedContext, complete,
       });
+      assert.deepEqual(models, [FIRST, SECOND, FIRST]);
       assert.equal(result.requireCorrection, false);
       assert.equal(result.items[0].amount, 15000);
       assert.equal(result.items[0].currency, "KRW");
@@ -452,73 +392,78 @@ for (const [language, questionText, choices] of [
   }
 }
 
-test("review cannot replace an assessed amount question with an unreviewed wallet question", async () => {
-  const proposed = { question: "금액이 얼마인가요?", choices: ["15,000원", "50,000원"] };
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "다이소" }, request, context,
-    complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-      if (phase === "extract") return { decision: "correction", ...proposed };
-      assert.equal(phase, "review");
-      assert.deepEqual(payload.proposedClarification, { ...proposed, allowCustomResponse: true });
-      return { decision: "ask", field: "amount", reason: "missing_required", asksForDestination: false, ...question };
-    },
+test("a question is shown exactly as one reader worded and classified it, never blended with another", async () => {
+  const proposed = {
+    decision: "correction", question: "금액이 얼마인가요?", choices: ["15,000원", "50,000원"],
+    field: "amount", reason: "missing_required", asksForDestination: false,
+  };
+  // The other asker's wallet wording is refused and cannot leak into it.
+  const { complete } = readers({
+    [FIRST]: proposed,
+    [SECOND]: then(destinationQuestion(), proposed),
   });
-  assert.deepEqual(result.correction, { ...proposed, allowCustomResponse: true });
+  const result = await runInteractiveTransactionAnalysis({
+    source: { text: "다이소" }, request, context, complete,
+  });
+  assert.deepEqual(result.correction, {
+    question: proposed.question, choices: proposed.choices, allowCustomResponse: true,
+  });
 });
 
 for (const asksForDestination of [undefined, null, "false", true]) {
   test(`missing or non-false destination assessment cannot authorize UI: ${asksForDestination}`, async () => {
+    const { models, complete } = readers({
+      others: {
+        decision: "correction", ...question,
+        field: "amount", reason: "missing_required", asksForDestination,
+      },
+    });
     await assert.rejects(runInteractiveTransactionAnalysis({
-      source: { text: "daiso, 15000 krw" }, request, context,
-      complete: async phase => phase === "extract"
-        ? { decision: "correction", ...question }
-        : { decision: "ask", field: "amount", reason: "missing_required", asksForDestination },
+      source: { text: "daiso, 15000 krw" }, request, context, complete,
     }), InteractiveClarificationError);
+    assert.deepEqual(models, [FIRST, SECOND, FIRST, SECOND]);
   });
 }
 
-test("a destination hidden in the choices is rejected without rewriting amounts or defaults", async () => {
-  const proposed = { question: "금액이 얼마인가요?", choices: ["15,000원, 개인 지갑", "15,000원, 가족 지갑"] };
+test("a destination hidden in the choices is refused without rewriting amounts or defaults", async () => {
+  const hidden = {
+    decision: "correction", question: "금액이 얼마인가요?",
+    choices: ["15,000원, 개인 지갑", "15,000원, 가족 지갑"],
+    field: "amount", reason: "missing_required", asksForDestination: true,
+  };
+  const { complete } = readers({ others: hidden });
   await assert.rejects(runInteractiveTransactionAnalysis({
-    source: { text: "daiso, 15000 krw" }, request, context,
-    complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-      if (phase === "extract") return { decision: "correction", ...proposed };
-      assert.deepEqual(payload.proposedClarification.choices, proposed.choices);
-      return { decision: "ask", field: "amount", reason: "missing_required", asksForDestination: true };
-    },
+    source: { text: "daiso, 15000 krw" }, request, context, complete,
   }), InteractiveClarificationError);
 });
 
-test("client clock clarification is also reviewed and cannot ask for a destination", async () => {
+test("client clock clarification cannot ask for a destination either", async () => {
   const clockRequest = { ...request, clientIssue: { itemIndex: 0, field: "transactionTime", reason: "ambiguous_wall_time" } };
-  const phases = [];
+  const calls = [];
   await assert.rejects(runInteractiveTransactionAnalysis({
     source: { text: "Coffee at 01:30" }, request: clockRequest, context,
-    complete: async (phase, _model, payload) => {
-            // No cross-check agreement: these cases exercise the verifier/review path.
-            if (phase === "crosscheck") return { decision: "correction" };
-      phases.push(phase);
-      if (phase === "clarify") return question;
-      assert.equal(phase, "review");
+    complete: async (phase, model, payload) => {
+      calls.push(`${phase}:${model}`);
       assert.deepEqual(payload.issues, [clockRequest.clientIssue]);
-      assert.deepEqual(payload.proposedClarification, { ...question, allowCustomResponse: true });
-      return { decision: "ask", field: "transactionTime", reason: "client_clock", asksForDestination: true };
+      return { ...question, field: "transactionTime", reason: "client_clock", asksForDestination: true };
     },
   }), InteractiveClarificationError);
-  assert.deepEqual(phases, ["clarify", "review", "clarify", "review"]);
+  assert.deepEqual(calls, [
+    `clarify:${INTERACTIVE_READER_MODEL}`,
+    `clarify:${INTERACTIVE_FALLBACK_MODEL}`,
+  ]);
 });
 
 test("an ordinary purchase of a physical wallet can retain an amount question", async () => {
   const proposed = { question: "皮夾花了多少錢？", choices: ["15,000韓元", "50,000韓元"] };
+  const { complete } = readers({
+    others: {
+      decision: "correction", ...proposed,
+      field: "amount", reason: "missing_required", asksForDestination: false,
+    },
+  });
   const result = await runInteractiveTransactionAnalysis({
-    source: { text: "買了一個皮夾" }, request, context,
-    complete: async phase => phase === "extract"
-      ? { decision: "correction", ...proposed }
-      : { decision: "ask", field: "amount", reason: "missing_required", asksForDestination: false },
+    source: { text: "買了一個皮夾" }, request, context, complete,
   });
   assert.deepEqual(result.correction, { ...proposed, allowCustomResponse: true });
 });

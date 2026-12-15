@@ -64,6 +64,7 @@ import {
   completeDeferredMerchantIdentity,
   enrichSourceVerifiedMerchantItems,
   type InteractiveMerchantLookup,
+  type MerchantSourceVerdict,
   resolveInteractiveMerchantIdentity,
   verifyMerchantSources,
 } from "../shared/merchant-source-verification.ts";
@@ -144,31 +145,61 @@ function bearerTokenSubject(authorization: string): string | null {
 // that needs discovery is finished in the background. Internal lookups
 // (reads only) start as soon as the primary proposal is validated.
 const INTERACTIVE_MERCHANT_INLINE_BUDGET_MS = 1500;
+// How long an approved transaction waits for merchant evidence that is not in
+// yet. Beyond it the transaction is answered and identity follows.
+const INTERACTIVE_MERCHANT_EVIDENCE_GRACE_MS = 150;
 const INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS = 10_000;
 // The previous behaviour (INTERACTIVE_MERCHANT_DEFERRAL=off): the whole
 // pipeline, discovery included, inside the request for at most this long.
 const INTERACTIVE_MERCHANT_BLOCKING_BUDGET_MS = 3000;
 
 /**
- * Operational switches for interactive analysis. Each controls exactly the
+ * Operational switch for interactive analysis. It controls exactly the
  * behaviour it names and nothing else.
- *
- * - INTERACTIVE_CROSS_CHECK=on: an independent parallel extraction approves
- *   when it agrees on every saved field and both attest the source is fully
- *   represented; anything else still goes to the verifier. It replaces the
- *   serial verifier, so it is OFF until a live accuracy check has been run
- *   against production models (_evals/interactive-approval-smoke.ts). When
- *   off, approval is the previous verifier-only pipeline: same models,
- *   extraction prompt and retry policy.
- *
- * Every approval decision comes from what the models understood, compared
- * and validated as structured data. Nothing here inspects the user's words.
  *
  * - INTERACTIVE_MERCHANT_DEFERRAL=off: merchant discovery inside the request
  *   with the previous three second budget, nothing in the background.
+ *
+ * Approval itself has no switch: the input is read twice in parallel and the
+ * server saves only what both readings agree on (see
+ * shared/interactive-transaction-analysis.ts). Every decision comes from what
+ * the models understood, compared and validated as structured data. Nothing
+ * here inspects the user's words.
  */
 function interactiveSwitch(name: string): string {
   return (Deno.env.get(name) ?? "").trim().toLowerCase();
+}
+
+/**
+ * Where, and on which capacity, the interactive readers run. Both are opt-in
+ * and change nothing for any other function:
+ *
+ * - INTERACTIVE_VERTEX_PRIORITY=on asks the provider for priority
+ *   pay-as-you-go capacity (billed at a premium; any Provisioned Throughput
+ *   is still used first). The provider serves it on the global endpoint only.
+ * - INTERACTIVE_VERTEX_LOCATION=<region> calls that region's own endpoint
+ *   instead of the configured location.
+ *
+ * Which capacity actually served a call is the `traffic` value in the logs.
+ */
+function interactiveVertexOptions() {
+  const location = (Deno.env.get("INTERACTIVE_VERTEX_LOCATION") ?? "").trim()
+    .toLowerCase();
+  const priority = !location &&
+    interactiveSwitch("INTERACTIVE_VERTEX_PRIORITY") === "on";
+  return {
+    client: {
+      ...(location ? { location, regionalHost: true } : {}),
+      ...(priority
+        ? {
+          requestHeaders: {
+            "X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+          },
+        }
+        : {}),
+    },
+    log: { location: location || "configured", priority: priority ? 1 : 0 },
+  };
 }
 
 function runInBackground(task: Promise<unknown>) {
@@ -308,24 +339,57 @@ async function interactiveAnalysisResponse(
     });
     signal.throwIfAborted();
     const source = parseInteractiveSource(body);
-    const crossCheck = interactiveSwitch("INTERACTIVE_CROSS_CHECK") === "on";
     const deferMerchantDiscovery =
       interactiveSwitch("INTERACTIVE_MERCHANT_DEFERRAL") !== "off";
     const merchantLookup = deferMerchantDiscovery
       ? memoizedMerchantLookup(merchantContext)
       : undefined;
+    const contextElapsedMs = Date.now() - startedAt;
+    const analysisStartedAt = Date.now();
+    const vertex = interactiveVertexOptions();
+    const readerCalls: Array<Record<string, string | number>> = [];
+    const merchantOf = (item: Record<string, unknown>) =>
+      typeof item.merchant === "string" ? item.merchant.trim() : "";
+    // Whether a merchant is really named by the source is read by a separate
+    // fast call. It starts with the first validated reading and overlaps the
+    // slower reader, so neither reading is lengthened by it.
+    let evidence:
+      | {
+        merchants: string[];
+        startedAtMs: number;
+        elapsedMs?: number;
+        verdicts: Promise<Array<MerchantSourceVerdict | null>>;
+      }
+      | undefined;
     const result = await runInteractiveTransactionAnalysis({
       source,
-      includeMerchantVerification: true,
-      // Read-only internal merchant lookups overlap the independent checks.
+      timing: { deadlineAt: execution.deadlineAt },
+      signal,
+      // Read-only work on the unapproved first reading; nothing it produces
+      // is used unless the same merchants are approved.
       onProposal: (items) => {
-        for (const item of items) {
-          if (typeof item.merchant === "string" && item.merchant.trim()) {
-            merchantLookup?.(item.merchant.trim());
-          }
+        const merchants = items.map(merchantOf);
+        for (const merchant of merchants) {
+          if (merchant) merchantLookup?.(merchant);
         }
+        if (!deferMerchantDiscovery || !merchants.some(Boolean)) return;
+        const started = Date.now();
+        const entry: NonNullable<typeof evidence> = {
+          merchants,
+          startedAtMs: started - analysisStartedAt,
+          verdicts: verifyMerchantSources({
+            body,
+            items,
+            answers: request.answers,
+            thinkingLevelForModel: analyzeExpenseThinkingLevel,
+            signal,
+          }),
+        };
+        entry.verdicts.then(() => {
+          entry.elapsedMs = Date.now() - started;
+        }, () => {});
+        evidence = entry;
       },
-      crossCheck,
       // Stage, outcome and field names only; never a value from the input.
       onDiagnostic: (diagnostic) =>
         console.log("[analyze-expense][interactive]", {
@@ -339,20 +403,38 @@ async function interactiveAnalysisResponse(
         source,
         createVertexGenerativeAI({
           ...getVertexAiConfigFromEnv(),
+          ...vertex.client,
           signal,
           deadlineAt: execution.deadlineAt,
+          // Outer cap only: each reading has its own, source-dependent
+          // budget (interactiveTiming).
           requestTimeoutMs: 45000,
           thinkingLevelForModel: analyzeExpenseThinkingLevel,
         }),
         {
           signal,
           deadlineAt: execution.deadlineAt,
-          onAttempt: (diagnostic) =>
+          onAttempt: (diagnostic) => {
+            readerCalls.push({
+              reading: diagnostic.reading ?? "",
+              model: diagnostic.model,
+              doneAtMs: Date.now() - analysisStartedAt,
+              ms: diagnostic.elapsedMs,
+              outcome: diagnostic.outcome,
+              ...(diagnostic.hinted ? { secondLook: 1 } : {}),
+              systemChars: diagnostic.systemChars,
+              promptTokens: diagnostic.promptTokenCount ?? -1,
+              cachedTokens: diagnostic.cachedContentTokenCount ?? 0,
+              outputTokens: diagnostic.candidatesTokenCount ?? -1,
+              thoughtTokens: diagnostic.thoughtsTokenCount ?? 0,
+              traffic: diagnostic.trafficType ?? "unreported",
+            });
             console.log("[analyze-expense][interactive]", {
               ...diagnosticContext,
               source: source.audio ? "audio" : source.image ? "image" : "text",
               ...diagnostic,
-            }),
+            });
+          },
         },
       ),
       request,
@@ -368,20 +450,18 @@ async function interactiveAnalysisResponse(
         remaps: body.categoryRemaps ?? [],
       },
     });
-    const { merchantVerdicts, approvalPath, ...publicResult } = {
-      merchantVerdicts: [],
+    const { approvalPath, ...publicResult } = {
       approvalPath: undefined,
       ...result,
     };
     const merchantStartedAt = Date.now();
+    const analysisElapsedMs = merchantStartedAt - analysisStartedAt;
     let merchant: { items: Record<string, unknown>[]; outcome: string };
-    // The independent check (cross-check extraction or verifier) already read
-    // the original merchant source. Its verdicts pass through the same
-    // evidence validator; no further model call.
-    const reuseVerdicts = async () => ({ verdicts: merchantVerdicts });
+    let evidenceUse = "none";
     if (result.requireCorrection) {
       merchant = { items: [], outcome: "none" };
     } else if (!deferMerchantDiscovery) {
+      // The previous in-request pipeline, with its own source check.
       merchant = {
         items: await enrichVerifiedInteractiveItems(
           result.items,
@@ -391,7 +471,6 @@ async function interactiveAnalysisResponse(
               items,
               answers: request.answers,
               merchantContext,
-              complete: reuseVerdicts,
               deadlineAt: Math.min(
                 execution.deadlineAt - 1000,
                 Date.now() + INTERACTIVE_MERCHANT_BLOCKING_BUDGET_MS,
@@ -403,59 +482,140 @@ async function interactiveAnalysisResponse(
         outcome: "blocking",
       };
     } else {
-      const verdicts = await verifyMerchantSources({
-        body,
-        items: result.items,
-        answers: request.answers,
-        complete: reuseVerdicts,
-      });
-      let deferred: number[] = [];
-      const items = await enrichVerifiedInteractiveItems(
-        result.items,
-        async (items) => {
-          const resolved = await resolveInteractiveMerchantIdentity({
-            items,
-            verdicts,
+      const approved = result.items.map(merchantOf);
+      const named = approved.flatMap((merchant, index) => merchant ? [index] : []);
+      // Evidence counts only for exactly the merchants that were approved.
+      const overlapped = evidence !== undefined &&
+        evidence.merchants.length === approved.length &&
+        evidence.merchants.every((merchant, index) => merchant === approved[index]);
+      const verdictsPromise = !named.length
+        ? Promise.resolve(result.items.map(() => null))
+        : overlapped
+        ? evidence!.verdicts
+        : verifyMerchantSources({
+          body,
+          items: result.items,
+          answers: request.answers,
+          thinkingLevelForModel: analyzeExpenseThinkingLevel,
+        });
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const verdicts = await Promise.race([
+        verdictsPromise,
+        new Promise<null>((resolve) => {
+          graceTimer = setTimeout(
+            () => resolve(null),
+            INTERACTIVE_MERCHANT_EVIDENCE_GRACE_MS,
+          );
+        }),
+      ]);
+      clearTimeout(graceTimer);
+      evidenceUse = !named.length
+        ? "none"
+        : verdicts === null
+        ? "background"
+        : overlapped
+        ? "overlapped"
+        : "after_approval";
+      const since = new Date(requestStartedAt).toISOString();
+      if (verdicts === null) {
+        // The transaction is answered now; its merchant identity is settled
+        // on the saved row once the evidence is in.
+        runInBackground(verdictsPromise.then((late) =>
+          completeDeferredMerchantIdentity({
+            items: result.items,
+            verdicts: late,
+            deferred: named,
             merchantContext,
             lookup: merchantLookup,
-            budgetMs: Math.min(
-              INTERACTIVE_MERCHANT_INLINE_BUDGET_MS,
-              execution.deadlineAt - 1000 - Date.now(),
-            ),
-          });
-          deferred = resolved.deferred;
-          return resolved.items;
-        },
-        true,
-      );
-      if (deferred.length) {
-        runInBackground(completeDeferredMerchantIdentity({
-          items: result.items,
-          verdicts,
-          deferred,
-          merchantContext,
-          lookup: merchantLookup,
-          since: new Date(requestStartedAt).toISOString(),
-          timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
-        }));
+            since,
+            timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
+          })
+        ));
+        merchant = { items: result.items, outcome: "deferred" };
+      } else {
+        let deferred: number[] = [];
+        const items = await enrichVerifiedInteractiveItems(
+          result.items,
+          async (items) => {
+            const resolved = await resolveInteractiveMerchantIdentity({
+              items,
+              verdicts,
+              merchantContext,
+              lookup: merchantLookup,
+              budgetMs: Math.min(
+                INTERACTIVE_MERCHANT_INLINE_BUDGET_MS,
+                execution.deadlineAt - 1000 - Date.now(),
+              ),
+            });
+            deferred = resolved.deferred;
+            return resolved.items;
+          },
+          true,
+        );
+        if (deferred.length) {
+          runInBackground(completeDeferredMerchantIdentity({
+            items: result.items,
+            verdicts,
+            deferred,
+            merchantContext,
+            lookup: merchantLookup,
+            since,
+            timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
+          }));
+        }
+        merchant = {
+          items,
+          outcome: deferred.length ? "deferred" : "completed",
+        };
       }
-      merchant = {
-        items,
-        outcome: deferred.length ? "deferred" : "completed",
-      };
     }
     const items = merchant.items;
+    const path = typeof approvalPath === "string" ? approvalPath : "none";
     console.log("[analyze-expense][interactive]", {
       ...diagnosticContext,
       stage: "complete",
       elapsedMs: Date.now() - startedAt,
       requestElapsedMs: Date.now() - requestStartedAt,
+      // Where the time went: setup before this handler, the destination
+      // context, the model readings, then merchant identity.
+      setupElapsedMs: startedAt - requestStartedAt,
+      contextElapsedMs,
+      analysisElapsedMs,
+      modelCalls: readerCalls.length,
       merchantElapsedMs: Date.now() - merchantStartedAt,
       merchantOutcome: merchant.outcome,
-      approvalPath: typeof approvalPath === "string" ? approvalPath : "none",
+      approvalPath: path,
       itemCount: items.length,
       correction: result.requireCorrection,
     });
+    // TEMPORARY (speed check): one line per request showing whether each
+    // speed measure did its part. Numbers and fixed enums only; never input,
+    // output or names. Remove once the timings are confirmed.
+    console.log(
+      "[analyze-expense][speed]",
+      JSON.stringify({
+        requestId,
+        source: source.audio ? "audio" : source.image ? "image" : "text",
+        totalMs: Date.now() - requestStartedAt,
+        setupMs: startedAt - requestStartedAt,
+        contextMs: contextElapsedMs,
+        analysisMs: analysisElapsedMs,
+        merchantMs: Date.now() - merchantStartedAt,
+        path,
+        // Per model call: when it finished, how long it took, how large its
+        // rules and token counts were, and which capacity served it.
+        readers: readerCalls,
+        // The merchant side call: started this long into the analysis, took
+        // this long, and whether it was ready when the readers agreed.
+        merchantEvidence: {
+          use: evidenceUse,
+          startedAtMs: evidence?.startedAtMs ?? -1,
+          ms: evidence?.elapsedMs ?? -1,
+          outcome: merchant.outcome,
+        },
+        vertex: vertex.log,
+      }),
+    );
     return {
       success: true,
       data: { ...publicResult, items, isAnalyzed: !result.requireCorrection },

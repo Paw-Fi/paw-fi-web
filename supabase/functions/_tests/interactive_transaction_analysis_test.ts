@@ -16,7 +16,8 @@ import {
 } from "../shared/household-auto-split.ts";
 import {
   enrichVerifiedInteractiveItems,
-  runInteractiveTransactionAnalysis,
+  INTERACTIVE_READER_MODEL,
+  runInteractiveTransactionAnalysis as analyzeEntry,
 } from "../shared/interactive-transaction-analysis.ts";
 
 const context: InteractiveContext = {
@@ -51,6 +52,31 @@ const context: InteractiveContext = {
     { id: "usd-wallet", name: "旅行", currency: "USD", spaceId: "family" },
   ],
 };
+// The two readings of one entry. Tests script each reading by name: for a
+// reading that is the first or the second one, for the clock question the
+// usual model or the fallback.
+const FIRST = "first";
+const SECOND = "second";
+const runInteractiveTransactionAnalysis: typeof analyzeEntry = (params) =>
+  analyzeEntry({
+    ...params,
+    complete: params.complete &&
+      ((phase, model, payload, options) =>
+        params.complete!(
+          phase,
+          (phase === "read" ? options?.slim : model !== INTERACTIVE_READER_MODEL)
+            ? SECOND
+            : FIRST,
+          payload,
+          options,
+        )),
+  });
+// A reading that accounts for everything in the source.
+const ready = (...items: unknown[]) => ({
+  decision: "ready",
+  sourceReview: { transactionCount: items.length, unrepresented: [] },
+  items,
+});
 const transaction = (overrides = {}) => ({
   type: "expense",
   amount: 70,
@@ -157,34 +183,58 @@ Deno.test("interactive: unresolved DST clock requests produce only a localized q
       reason: "ambiguous_wall_time",
     },
   })!;
-  const phases: string[] = [];
+  const question = {
+    question: "どの時刻を記録しますか？",
+    choices: ["別の時刻を指定", "日付のみを記録"],
+    field: "transactionTime",
+    reason: "client_clock",
+    asksForDestination: false,
+  };
+  const calls: string[] = [];
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "家族と、時計が重なる時間" },
     request,
     context: { ...context, language: "ja" },
-    complete: async (phase, _model, payload) => {
-      phases.push(phase);
+    complete: async (phase, model, payload) => {
+      calls.push(`${phase}:${model}`);
       assertEquals(payload.issues, [request.clientIssue]);
-      if (phase === "review") {
-        assertEquals(payload.proposedClarification, {
-          question: "どの時刻を記録しますか？",
-          choices: ["別の時刻を指定", "日付のみを記録"],
-          allowCustomResponse: true,
-        });
-        return { decision: "ask", field: "transactionTime", reason: "client_clock", asksForDestination: false };
-      }
-      return {
-        question: "どの時刻を記録しますか？",
-        choices: ["別の時刻を指定", "日付のみを記録"],
-      };
+      return question;
     },
   });
-  assertEquals(phases, ["clarify", "review"]);
+  // The clock problem is a server-known fact: one model words the question.
+  assertEquals(calls, [`clarify:${FIRST}`]);
   assertEquals(result.requireCorrection, true);
   assertEquals(result.items, []);
   assertEquals(
     "correction" in result && result.correction.allowCustomResponse,
     true,
+  );
+  // A wording that may not be shown is written again by the next model, and
+  // nothing is shown when none of them can.
+  const fallback: string[] = [];
+  const reworded = await runInteractiveTransactionAnalysis({
+    source: { text: "家族と、時計が重なる時間" },
+    request,
+    context: { ...context, language: "ja" },
+    complete: async (_phase, model) => {
+      fallback.push(model);
+      return model === FIRST
+        ? { ...question, asksForDestination: true }
+        : question;
+    },
+  });
+  assertEquals(fallback, [FIRST, SECOND]);
+  assertEquals(reworded.requireCorrection, true);
+  await assertRejects(
+    () =>
+      runInteractiveTransactionAnalysis({
+        source: { text: "家族と、時計が重なる時間" },
+        request,
+        context: { ...context, language: "ja" },
+        complete: async () => ({ ...question, reason: "missing_required" }),
+      }),
+    Error,
+    "couldn't check the transaction details",
   );
   for (
     const clientIssue of [
@@ -457,22 +507,29 @@ Deno.test("interactive: recurrence uses the existing save contract", () => {
   assertEquals(result.items[0].recurrence_rule, recurrence_rule);
 });
 
-Deno.test("interactive: independent verification disagreement returns no saveable items", async () => {
+Deno.test("interactive: an independent reading that disagrees returns no saveable items", async () => {
+  const asks = {
+    decision: "correction",
+    asksForDestination: false,
+    field: "customSplits",
+    reason: "ambiguous_explicit",
+    evidence: { source: "text", quote: "أليس ٥٠ وأنا ٢٠" },
+    question: "كيف نوزع المبلغ المتبقي؟",
+    choices: ["٣٠ لي", "٣٠ لأليس"],
+  };
+  const models: string[] = [];
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "١٠٠ للعشاء، أليس ٥٠ وأنا ٢٠" },
     request: { version: 1, answers: [] },
     context,
-    complete: (phase) =>
-      Promise.resolve(
-        phase === "extract" ? { decision: "ready", items: [transaction()] } : {
-          approved: false,
-          decision: "ask", asksForDestination: false, field: "customSplits", reason: "ambiguous_explicit",
-          evidence: { source: "text", quote: "أليس ٥٠ وأنا ٢٠" },
-          question: "كيف نوزع المبلغ المتبقي؟",
-          choices: ["٣٠ لي", "٣٠ لأليس"],
-        },
-      ),
+    complete: (_phase, model) => {
+      models.push(model);
+      return Promise.resolve(model === FIRST ? ready(transaction()) : asks);
+    },
   });
+  // One reading alone is never saved; the reading that asked looks once
+  // more before its question is shown.
+  assertEquals(models, [FIRST, SECOND, SECOND]);
   assertEquals(result.requireCorrection, true);
   assertEquals(result.items, []);
 });
@@ -482,76 +539,85 @@ Deno.test("interactive: multilingual clarification is replayed with the original
     text: "家族で夕食70米ドル、アリス50、自分20、9月30日18時30分",
   };
   const answers = [{ question: "どの財布ですか？", answer: "旅行" }];
-  const phases: string[] = [];
+  const calls: string[] = [];
   const result = await runInteractiveTransactionAnalysis({
     source,
     request: { version: 1, answers },
     context,
-    complete: (phase, _model, payload) => {
-      phases.push(phase);
+    complete: (phase, model, payload) => {
+      calls.push(`${phase}:${model}`);
       assertEquals(payload.source, source.text);
       assertEquals(payload.answers, answers);
-      return Promise.resolve(
-        phase === "extract"
-          ? { decision: "ready", items: [transaction()] }
-          : { approved: true },
-      );
+      // No reader is told anything about another reading.
+      assertEquals("serverFeedback" in payload, false);
+      return Promise.resolve(ready(transaction()));
     },
   });
   assertEquals(result.requireCorrection, false);
-  // The cross-check (a non-extraction reply here, so no agreement) receives
-  // the same original source and answers; the verifier then decides.
-  assertEquals(phases, ["extract", "crosscheck", "verify"]);
+  // Two different models read the same original source and answers.
+  assertEquals(calls, [`read:${FIRST}`, `read:${SECOND}`]);
 });
 
 Deno.test("interactive: invalid arithmetic asks a question, never self-repairs", async () => {
-  const phases: string[] = [];
+  const unbalanced = ready(transaction({
+    amount: 100,
+    customSplits: {
+      splitType: "amount",
+      memberSplits: [{ userId: "alice", amount: 50 }, {
+        userId: "me",
+        amount: 20,
+      }],
+    },
+    explicitFields: [
+      "date",
+      "customSplits",
+      "spaceId",
+      "walletId",
+      "currency",
+      "transactionTime",
+    ],
+  }));
+  const calls: Array<{ model: string; payload: Record<string, unknown> }> = [];
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "100 dinner, Alice 50, me 20" },
     request: { version: 1, answers: [] },
     context,
-    complete: (phase) => {
-      phases.push(phase);
+    complete: (_phase, model, payload) => {
+      calls.push({ model, payload });
       return Promise.resolve(
-        phase === "extract"
+        "serverFeedback" in payload
           ? {
-            decision: "ready",
-            items: [transaction({
-              amount: 100,
-              customSplits: {
-                splitType: "amount",
-                memberSplits: [{ userId: "alice", amount: 50 }, {
-                  userId: "me",
-                  amount: 20,
-                }],
-              },
-              explicitFields: [
-                "date",
-                "customSplits",
-                "spaceId",
-                "walletId",
-                "currency",
-                "transactionTime",
-              ],
-            })],
-          }
-          : {
-            decision: "ask", asksForDestination: false, field: "customSplits", reason: "ambiguous_explicit",
+            decision: "correction",
+            asksForDestination: false,
+            field: "customSplits",
+            reason: "ambiguous_explicit",
             evidence: { source: "text", quote: "Alice 50, me 20" },
             question: "Who gets the remaining 30?",
             choices: [
               "Give the remaining 30 to me",
               "Give the remaining 30 to Alice",
             ],
-          },
+          }
+          : unbalanced,
       );
     },
   });
   assertEquals(result.requireCorrection, true);
   assertEquals(result.items, []);
-  // The parallel cross-check starts with extraction and is abandoned once
-  // validation requires a question.
-  assertEquals(phases, ["extract", "crosscheck", "clarify", "review"]);
+  assertEquals(calls.map((call) => call.model), [FIRST, SECOND, FIRST, SECOND]);
+  // The second look is told which field the server could not record, in
+  // fixed server text, and never a value a model returned.
+  const feedback = calls[2].payload.serverFeedback as {
+    issues: Array<Record<string, unknown>>;
+  };
+  assertEquals(feedback.issues, [{
+    itemIndex: 0,
+    field: "customSplits",
+    reason:
+      "Explicit allocations do not equal the total; ask who receives the remainder or which value to correct",
+  }]);
+  assertEquals(JSON.stringify(feedback).includes("50"), false);
+  assertEquals("serverFeedback" in calls[0].payload, false);
 });
 
 Deno.test("interactive: legacy requests remain outside the opt-in contract", () => {
@@ -789,6 +855,56 @@ Deno.test("interactive: recurrence cannot drop extra schedule details or change 
   }
 });
 
+Deno.test("interactive: the caller as payer is the default; anyone else still needs a shared Space", () => {
+  const personal = (fields: Record<string, unknown>) =>
+    validateInteractiveItems([{
+      type: "expense",
+      amount: 20,
+      category: "groceries",
+      explicitFields: [],
+      ...fields,
+    }], { ...context, defaultWalletId: null });
+  // Stated or merely echoed, in Personal it is what an omitted payer means.
+  for (
+    const fields of [
+      { payerUserId: "me" },
+      { payerUserId: "me", explicitFields: ["payerUserId"] },
+    ]
+  ) {
+    const accepted = personal(fields);
+    assertEquals(accepted.issues, []);
+    assertEquals("payerUserId" in accepted.items[0], false);
+    assertEquals(accepted.items[0].explicitFields, []);
+  }
+  // Another person can never be the payer of a personal entry.
+  assertEquals(
+    personal({ payerUserId: "alice", explicitFields: ["payerUserId"] })
+      .issues.map((issue) => issue.field),
+    ["payerUserId"],
+  );
+  // In a shared Space an echoed self-payer is the default too, a stated one
+  // is kept, and another member still has to be stated.
+  const shared = (fields: Record<string, unknown>) =>
+    personal({ spaceId: "family", currency: "USD", ...fields });
+  const base = ["spaceId", "currency"];
+  assertEquals(
+    "payerUserId" in
+      shared({ payerUserId: "me", explicitFields: base }).items[0],
+    false,
+  );
+  assertEquals(
+    shared({ payerUserId: "me", explicitFields: [...base, "payerUserId"] })
+      .items[0].payerUserId,
+    "me",
+  );
+  assertEquals(
+    shared({ payerUserId: "alice", explicitFields: base }).issues.map((
+      issue,
+    ) => issue.field),
+    ["payerUserId"],
+  );
+});
+
 Deno.test("interactive: explicit payer cannot be lost when the Space has no automatic split", () => {
   const disabled = {
     ...context,
@@ -973,76 +1089,76 @@ Deno.test("interactive: approved allocations survive the actual save resolver wi
   }
 });
 
-Deno.test("interactive: split verification requires both independent approvals", async () => {
-  let verifications = 0;
-  const models: string[] = [];
-  const complete = (phase: string, model: string): Promise<unknown> => {
-      if (phase === "extract") {
-        return Promise.resolve({
-          decision: "ready",
-          items: [transaction({
-            customSplits: {
-              splitType: "amount",
-              memberSplits: [{ userId: "alice", amount: 50 }, {
-                userId: "me",
-                amount: 20,
-              }],
-            },
-            explicitFields: [
-              "date",
-              "spaceId",
-              "walletId",
-              "currency",
-              "customSplits",
-              "transactionTime",
-            ],
-          })],
-        });
-      }
-      if (phase === "review") return Promise.resolve({
-        decision: "ask", asksForDestination: false, field: "customSplits", reason: "ambiguous_explicit",
-        evidence: { source: "text", quote: "アリス50、自分20" },
-        question: "どの配分にしますか？", choices: ["アリス50、自分20", "均等に配分"],
-      });
-      // An identical independent extraction never replaces either split
-      // verifier: explicit allocations keep both approvals.
-      if (phase === "crosscheck") return complete("extract", model);
-      models.push(model);
-      return Promise.resolve(
-        ++verifications === 1 ? { approved: true } : {
-          approved: false,
-          question: "どの配分にしますか？",
-          choices: ["アリス50、自分20", "均等に配分"],
-        },
-      );
+Deno.test("interactive: an explicit split is saved only when every model reads it the same way", async () => {
+  const split = ready(transaction({
+    customSplits: {
+      splitType: "amount",
+      memberSplits: [{ userId: "alice", amount: 50 }, {
+        userId: "me",
+        amount: 20,
+      }],
+    },
+    explicitFields: [
+      "date",
+      "spaceId",
+      "walletId",
+      "currency",
+      "customSplits",
+      "transactionTime",
+    ],
+  }));
+  const asks = {
+    decision: "correction",
+    asksForDestination: false,
+    field: "customSplits",
+    reason: "ambiguous_explicit",
+    evidence: { source: "text", quote: "アリス50、自分20" },
+    question: "どの配分にしますか？",
+    choices: ["アリス50、自分20", "均等に配分"],
   };
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "夕食70米ドル、アリス50、自分20" },
-    request: { version: 1, answers: [] },
-    context,
-    complete,
-  });
-  assertEquals(verifications, 2);
-  assertEquals(new Set(models).size, 2);
-  assertEquals(result.items, []);
-  assertEquals(result.requireCorrection, true);
+  for (const second of [split, asks]) {
+    const models: string[] = [];
+    const result = await runInteractiveTransactionAnalysis({
+      source: { text: "夕食70米ドル、アリス50、自分20" },
+      request: { version: 1, answers: [] },
+      context,
+      complete: (_phase, model) => {
+        models.push(model);
+        return Promise.resolve(model === SECOND ? second : split);
+      },
+    });
+    // Both readings must hold the same allocation; a lone question is
+    // reconsidered once.
+    assertEquals(
+      models,
+      second === asks ? [FIRST, SECOND, SECOND] : [FIRST, SECOND],
+    );
+    assertEquals(result.requireCorrection, second === asks);
+    assertEquals(result.items.length, second === asks ? 0 : 1);
+  }
 });
 
 Deno.test("interactive: provider failure cannot return unverified ready items", async () => {
+  const models: string[] = [];
   await assertRejects(
     () =>
       runInteractiveTransactionAnalysis({
         source: { audio: { data: "recording", contentType: "audio/mp4" } },
         request: { version: 1, answers: [] },
         context,
-        complete: (phase) =>
-          phase === "extract"
-            ? Promise.resolve({ decision: "ready", items: [transaction()] })
-            : Promise.reject(new Error("provider unavailable")),
+        complete: (_phase, model) => {
+          models.push(model);
+          return model === FIRST
+            ? Promise.resolve(ready(transaction()))
+            : Promise.reject(new Error("provider unavailable"));
+        },
       }),
     Error,
     "provider unavailable",
   );
+  // One reading saves nothing: the failed one was also tried on the
+  // fallback model, and then the request fails.
+  assertEquals(models, [FIRST, SECOND, SECOND]);
 });
 
 Deno.test("interactive: typed and bounded sources reject malformed requests before AI", () => {
@@ -1127,13 +1243,12 @@ Deno.test("interactive: clarification choices are trimmed and remain distinct", 
 });
 
 Deno.test(
-  "interactive categories: saved corrections precede verification without rewriting financial fields",
+  "interactive categories: saved corrections apply to the agreed reading without rewriting financial fields",
   async () => {
     const original = transaction({
       description: "パンと牛乳",
       category: "restaurants",
     });
-    const verifiedPayloads: Array<Record<string, unknown>> = [];
     const result = await runInteractiveTransactionAnalysis({
       source: { text: "パンと牛乳 70 USD" },
       request: { version: 1, answers: [] },
@@ -1154,15 +1269,10 @@ Deno.test(
           },
         ],
       },
-      // No cross-check agreement: the verifier receives the server-applied
-      // saved correction as a category override.
-      complete: async (phase, _model, payload) => {
-        if (phase === "extract")
-          return { decision: "ready", items: [original] };
-        if (phase === "crosscheck") return { decision: "correction" };
-        verifiedPayloads.push(payload);
-        return { approved: true };
-      },
+      // The second reader infers another label: two inferred labels never
+      // block, and the user's saved correction decides the category.
+      complete: async (_phase, model) =>
+        ready(model === FIRST ? original : { ...original, category: "other" }),
     });
     assertEquals(result.requireCorrection, false);
     if (result.requireCorrection) throw new Error("unexpected clarification");
@@ -1172,9 +1282,6 @@ Deno.test(
     assertEquals(result.items[0].merchant, original.merchant);
     assertEquals(result.items[0].transactionTime, original.transactionTime);
     assertEquals(result.items[0].destination.accountId, "usd-wallet");
-    assertEquals(verifiedPayloads[0].categoryOverrides, [
-      { itemIndex: 0, category: "groceries" },
-    ]);
   },
 );
 
@@ -1185,48 +1292,71 @@ Deno.test(
       category: "other",
       explicitFields: [...transaction().explicitFields, "category"],
     });
+    const categoryContext = {
+      allowedExpenseSet: new Set(context.expenseCategories),
+      allowedIncomeSet: new Set(context.incomeCategories),
+      preferences: [],
+      confirmedPreferences: [
+        {
+          transaction_type: "expense",
+          match_key: "晚餐",
+          category_name: "restaurants",
+          use_count: 1,
+          last_used_at: null,
+          is_user_confirmed: true,
+        },
+      ],
+      remaps: [
+        {
+          transaction_type: "expense",
+          from_category_name: "other",
+          to_category_name: "groceries",
+          use_count: 1,
+          last_used_at: null,
+        },
+      ],
+    };
     const result = await runInteractiveTransactionAnalysis({
       source: { text: "Use other for this transaction" },
       request: { version: 1, answers: [] },
       context,
-      categoryContext: {
-        allowedExpenseSet: new Set(context.expenseCategories),
-        allowedIncomeSet: new Set(context.incomeCategories),
-        preferences: [],
-        confirmedPreferences: [
-          {
-            transaction_type: "expense",
-            match_key: "晚餐",
-            category_name: "restaurants",
-            use_count: 1,
-            last_used_at: null,
-            is_user_confirmed: true,
-          },
-        ],
-        remaps: [
-          {
-            transaction_type: "expense",
-            from_category_name: "other",
-            to_category_name: "groceries",
-            use_count: 1,
-            last_used_at: null,
-          },
-        ],
-      },
-      complete: async (phase, _model, payload) => {
-        if (phase === "extract")
-          return { decision: "ready", items: [original] };
-        assertEquals(payload.categoryOverrides, []);
-        return { approved: true };
-      },
+      categoryContext,
+      complete: async () => ready(original),
     });
     if (result.requireCorrection) throw new Error("unexpected clarification");
     assertEquals(result.items[0].category, "other");
+    // A category the user stated is an instruction: a reader that reads a
+    // different one disagrees, and both take a second look.
+    const models: string[] = [];
+    const contested = await runInteractiveTransactionAnalysis({
+      source: { text: "Use other for this transaction" },
+      request: { version: 1, answers: [] },
+      context,
+      categoryContext,
+      complete: async (_phase, model, payload) => {
+        models.push(model);
+        const again = "serverFeedback" in payload;
+        if (again) {
+          assertEquals(
+            (payload.serverFeedback as { disagreement: string[] }).disagreement,
+            ["category"],
+          );
+        }
+        return ready(
+          model === SECOND && !again
+            ? { ...original, category: "groceries" }
+            : original,
+        );
+      },
+    });
+    assertEquals(models, [FIRST, SECOND, FIRST, SECOND]);
+    if (contested.requireCorrection) throw new Error("unexpected clarification");
+    assertEquals(contested.items[0].category, "other");
   },
 );
 
 Deno.test(
-  "interactive categories: opposite remaps apply exactly once and rejection withholds every item",
+  "interactive categories: opposite remaps apply exactly once and a question withholds every item",
   async () => {
     for (const approved of [true, false]) {
       const result = await runInteractiveTransactionAnalysis({
@@ -1254,35 +1384,25 @@ Deno.test(
             },
           ],
         },
-        complete: async (phase, _model, payload) => {
-          if (phase === "extract")
-            return {
-              decision: "ready",
-              items: [transaction(), transaction({ category: "restaurants" })],
-            };
-          assertEquals(
-            (payload.items as Array<{ category: string }>).map(
-              (item) => item.category,
-            ),
-            ["restaurants", "groceries"],
-          );
-          assertEquals(payload.categoryOverrides, [
-            { itemIndex: 0, category: "restaurants" },
-            { itemIndex: 1, category: "groceries" },
-          ]);
-          return approved
-            ? { approved: true }
+        complete: async (_phase, model) =>
+          approved || model === FIRST
+            ? ready(transaction(), transaction({ category: "restaurants" }))
             : {
-                approved: false,
-                decision: "ask", asksForDestination: false, field: "category", reason: "ambiguous_explicit",
-                evidence: { source: "text", quote: "食料品と夕食" },
-                question: "どの分類にしますか？",
-                choices: ["食料品に分類する", "外食に分類する"],
-              };
-        },
+              decision: "correction",
+              asksForDestination: false,
+              field: "category",
+              reason: "ambiguous_explicit",
+              evidence: { source: "text", quote: "食料品と夕食" },
+              question: "どの分類にしますか？",
+              choices: ["食料品に分類する", "外食に分類する"],
+            },
       });
       assertEquals(result.requireCorrection, !approved);
-      assertEquals(result.items.length, approved ? 2 : 0);
+      assertEquals(
+        result.items.map((item) => (item as { category: string }).category),
+        approved ? ["restaurants", "groceries"] : [],
+      );
     }
   },
 );
+

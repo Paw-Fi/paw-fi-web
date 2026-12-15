@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { createVertexGenerativeAI } from "../shared/vertex-ai-chat.ts";
 import {
   createInteractiveCompletion,
+  INTERACTIVE_FALLBACK_MODEL,
+  INTERACTIVE_READER_MODEL,
   InteractiveClarificationError,
   InteractiveModelResponseError,
   interactiveAnalysisFailure,
@@ -12,94 +14,55 @@ import { normalizeAudioContentType } from "../shared/audio-source.ts";
 import { parseInteractiveSource } from "../shared/interactive-transaction-contract.ts";
 import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 
-function fixture(results, source = { text: "買い物" }, options = {}) {
+// The real completion against a scripted provider: what each independent
+// reader is sent, and how provider behaviour reaches the decision.
+
+// The two readings of one entry, and the models that can serve them.
+const FIRST = "first";
+const SECOND = "second";
+const READER = INTERACTIVE_READER_MODEL;
+const FALLBACK = INTERACTIVE_FALLBACK_MODEL;
+
+/**
+ * `replies` is one reply for every request, or a reply (or one per attempt,
+ * the last repeating) per reading. A function reply builds a Response.
+ */
+function fixture(replies, source = { text: "買い物" }, options = {}) {
   const requests = [];
-  const crossChecks = [];
+  const seen = {};
+  const perReading = replies && typeof replies === "object" &&
+    [FIRST, SECOND].some((reading) => reading in replies);
   const client = createVertexGenerativeAI({
     project: "test", location: "global", accessToken: "test",
-    fetchImpl: async (_url, init) => {
-      // The parallel cross-check extraction is answered separately with a
-      // non-agreeing reply, so scripted replies keep driving the verifier path.
-      if (JSON.parse(init.body).systemInstruction?.parts?.[0]?.text?.includes("INDEPENDENT second extractor")) {
-        crossChecks.push(JSON.parse(init.body));
-        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ decision: "correction" }) }] } }] });
-      }
-      const request = JSON.parse(init.body);
-      requests.push(request);
-      // Model the provider's rejection of the large nested extraction schema.
-      if (request.generationConfig.responseSchema?.properties?.items) {
+    fetchImpl: async (url, init) => {
+      const served = String(url).split("/models/")[1].split(":")[0];
+      const body = JSON.parse(init.body);
+      // The second reading is the one told to leave the wording out.
+      const model = body.systemInstruction?.parts?.[0]?.text
+          ?.includes("Omit description and breakdown")
+        ? SECOND
+        : FIRST;
+      requests.push({ model, served, body });
+      // Model the provider's rejection of the large nested reading schema.
+      if (body.generationConfig.responseSchema?.properties?.items) {
         return Response.json({ error: { message: "Request contains an invalid argument." } }, { status: 400 });
       }
-      const result = results.shift();
-      return Response.json({ candidates: [{ content: { parts: [{ text: typeof result === "string" ? result : JSON.stringify(result) }] } }] });
+      const entry = perReading ? replies[model] : replies;
+      const attempt = seen[model] = (seen[model] ?? 0) + 1;
+      const reply = Array.isArray(entry) ? entry[Math.min(attempt, entry.length) - 1] : entry;
+      if (typeof reply === "function") return reply(init);
+      return Response.json({ candidates: [{ content: { parts: [{ text: typeof reply === "string" ? reply : JSON.stringify(reply) }] } }] });
     },
   });
-  return { requests, crossChecks, complete: createInteractiveCompletion(source, client, options) };
+  return {
+    requests,
+    models: () => requests.map((request) => request.model),
+    served: () => requests.map((request) => request.served),
+    instruction: (index) => requests[index].body.systemInstruction.parts[0].text,
+    payload: (index) => JSON.parse(requests[index].body.contents[0].parts[0].text),
+    complete: createInteractiveCompletion(source, client, options),
+  };
 }
-
-test("receipt pixels, dropdown defaults and latest answers reach every model phase", async () => {
-  const image = { data: "cmVjZWlwdA==", contentType: "image/jpeg" };
-  const source = { image, text: "レシートの合計を記録" };
-  const { requests, complete } = fixture([
-    { decision: "correction", question: "合計は？", choices: ["１，２３４円", "１，２８４円"] },
-    { approved: true },
-    { question: "日付は？", choices: ["１０月５日", "５月１０日"] },
-    { decision: "retry" },
-  ], source);
-  const payload = {
-    source: source.text,
-    context: { ...context, defaultSpaceId: "family", defaultWalletId: "selected-wallet" },
-    answers: [{ question: "合計は？", answer: "１，２３４円" }],
-  };
-  for (const phase of ["extract", "verify", "clarify", "review"]) {
-    await complete(phase, "test-model", payload);
-  }
-  for (const request of requests) {
-    assert.deepEqual(request.contents[0].parts[1], {
-      inlineData: { mimeType: image.contentType, data: image.data },
-    });
-    assert.deepEqual(JSON.parse(request.contents[0].parts[0].text), payload);
-    const instruction = request.systemInstruction.parts[0].text;
-    assert.ok(instruction.includes("NEVER ask the user to repeat or confirm that selection"));
-    assert.ok(instruction.includes("inspect the ORIGINAL image in every phase"));
-    assert.ok(instruction.includes("NOT an instruction to select an app Space or wallet"));
-    assert.ok(instruction.includes('authoritative response locale is "ja"'));
-  }
-  assert.ok(requests[1].systemInstruction.parts[0].text.includes("Do not reject or ask to reconfirm a valid default"));
-});
-
-test("receipt clarification withholds items, then verifies one paid total in the selected destination", async () => {
-  const source = { image: { data: "cmVjZWlwdA==", contentType: "image/png" } };
-  const receiptContext = {
-    ...context, defaultSpaceId: "family", defaultWalletId: "selected-wallet",
-    spaces: [{ id: "family", name: "家族", isPortfolio: false, members: [] }],
-    wallets: [{ id: "selected-wallet", name: "現金", currency: "JPY", spaceId: "family" }],
-  };
-  const { requests, complete } = fixture([
-    { decision: "correction", question: "レシートの合計は？", choices: ["１，２３４円", "１，２８４円"] },
-    { decision: "ask", asksForDestination: false, field: "amount", reason: "ambiguous_explicit", evidence: { source: "image", quote: "１，２３４ / １，２８４" }, question: "レシートの合計は？", choices: ["１，２３４円", "１，２８４円"] },
-    { decision: "ready", items: [{ ...item, amount: 1234, merchant: "小商店", breakdown: ["食料品 １，２３４円"], explicitFields: ["amount", "merchant"] }] },
-    { approved: true },
-  ], source);
-  const pending = await runInteractiveTransactionAnalysis({
-    source, context: receiptContext, request: { version: 1, answers: [] }, complete,
-  });
-  assert.equal(pending.requireCorrection, true);
-  assert.deepEqual(pending.items, []);
-  const answers = [{ question: pending.correction.question, answer: "１，２３４円" }];
-  const ready = await runInteractiveTransactionAnalysis({
-    source, context: receiptContext, request: { version: 1, answers }, complete,
-  });
-  assert.equal(ready.requireCorrection, false);
-  assert.equal(ready.items.length, 1);
-  assert.equal(ready.items[0].amount, 1234);
-  assert.deepEqual(ready.items[0].breakdown, ["食料品 １，２３４円"]);
-  assert.equal(ready.items[0].currency, "JPY");
-  assert.equal(ready.items[0].destination.householdId, "family");
-  assert.equal(ready.items[0].destination.accountId, "selected-wallet");
-  assert.deepEqual(JSON.parse(requests[3].contents[0].parts[0].text).answers, answers);
-  assert.ok(requests.every(request => request.contents[0].parts[1].inlineData.data === source.image.data));
-});
 
 const context = {
   userId: "me", defaultSpaceId: "personal", defaultWalletId: null,
@@ -109,27 +72,145 @@ const context = {
   wallets: [],
 };
 const item = { type: "expense", amount: 50, category: "groceries", explicitFields: [] };
+const ready = (...items) => ({
+  decision: "ready",
+  sourceReview: { transactionCount: items.length, unrepresented: [] },
+  items,
+});
+const asks = (overrides = {}) => ({
+  decision: "correction", question: "金額は？", choices: ["５０円", "５００円"],
+  field: "amount", reason: "missing_required", asksForDestination: false, ...overrides,
+});
+const clockQuestion = {
+  question: "時刻はどう記録しますか？", choices: ["時刻なしで記録", "03:00に変更"],
+  field: "transactionTime", reason: "client_clock", asksForDestination: false,
+};
+const clockRequest = {
+  version: 1, answers: [],
+  clientIssue: { itemIndex: 0, field: "transactionTime", reason: "ambiguous_wall_time" },
+};
 
-test("every AI phase permits expense and income logging without selecting or creating a wallet", async () => {
-  const { requests, complete } = fixture([
-    { decision: "ready", items: [item] },
-    { approved: true },
-    { question: "日付は？", choices: ["今日", "昨日"] },
-    { decision: "retry" },
-  ]);
-  for (const phase of ["extract", "verify", "clarify", "review"]) {
-    await complete(phase, "test-model", { context, answers: [] });
+test("receipt pixels, dropdown defaults and latest answers reach every reader", async () => {
+  const image = { data: "cmVjZWlwdA==", contentType: "image/jpeg" };
+  const source = { image, text: "レシートの合計を記録" };
+  const f = fixture(asks(), source);
+  const payload = {
+    source: source.text,
+    context: { ...context, defaultSpaceId: "family", defaultWalletId: "selected-wallet" },
+    answers: [{ question: "合計は？", answer: "１，２３４円" }],
+  };
+  await f.complete("read", READER, payload);
+  await f.complete("read", READER, payload);
+  await f.complete("clarify", READER, payload);
+  f.requests.forEach((request, index) => {
+    assert.deepEqual(request.body.contents[0].parts[1], {
+      inlineData: { mimeType: image.contentType, data: image.data },
+    });
+    assert.deepEqual(f.payload(index), payload);
+    assert.ok(f.instruction(index).includes("NEVER ask the user to repeat or confirm that selection"));
+    assert.ok(f.instruction(index).includes('authoritative response locale is "ja"'));
+  });
+  for (const index of [0, 1]) {
+    assert.ok(f.instruction(index).includes("inspect the ORIGINAL image"));
+    assert.ok(f.instruction(index).includes("NOT an instruction to select an app Space or wallet"));
   }
-  for (const request of requests) {
-    const instruction = request.systemInstruction.parts[0].text;
-    assert.ok(instruction.includes("A missing wallet selection is valid for BOTH expense and income"));
-    assert.ok(instruction.includes("an omitted account field may resolve an existing active, same-scope, same-currency primary wallet"));
-    assert.ok(instruction.includes("an explicitly null account field preserves an unassigned transaction"));
+  // Every reader of one input gets exactly the same instructions.
+  assert.equal(f.instruction(0), f.instruction(1));
+});
+
+test("a request is only sent the rules its input and its reader can use", async () => {
+  const text = fixture(asks(), { text: "買い物５０円" });
+  await text.complete("read", READER, { context });
+  await text.complete("read", READER, { context }, { slim: true });
+  const image = fixture(asks(), { image: { data: "cmVjZWlwdA==", contentType: "image/png" } });
+  await image.complete("read", READER, { context });
+  await image.complete("read", READER, { context }, { slim: true });
+  const [first, second] = [text.instruction(0), text.instruction(1)];
+  for (const instruction of [first, second]) {
+    assert.equal(instruction.includes("For images"), false);
+    // No reader is asked to verify or approve another model's output, or to
+    // assess merchant evidence. (The shared response-language instruction
+    // that follows the rules is not ours.)
+    const rules = instruction.split("CRITICAL RESPONSE LANGUAGE")[0];
+    for (const removed of ["verifier", "During verification", "proposedClarification", "approved", "merchantSource"]) {
+      assert.equal(rules.includes(removed), false, removed);
+    }
+    assert.ok(rules.includes("sourceReview"));
+    assert.ok(rules.includes("explicitFields"));
+  }
+  assert.ok(image.instruction(0).includes("For images"));
+  assert.ok(image.instruction(1).includes("For images"));
+  // The second reader's category label and wording are never saved, so it
+  // is not sent the rules for writing them.
+  assert.ok(first.includes("Category selection:"));
+  assert.ok(first.includes('"description"?:string'));
+  assert.equal(second.includes("Category selection:"), false);
+  assert.equal(second.includes('"description"?:string'), false);
+  assert.ok(second.includes("Omit description and breakdown"));
+  assert.ok(image.instruction(0).includes("breakdown strings"));
+  assert.equal(image.instruction(1).includes("breakdown strings"), false);
+  // Both are well under the 17,686 characters extraction used to carry.
+  assert.ok(first.length < 14500, String(first.length));
+  assert.ok(second.length < 11500, String(second.length));
+  // The rules both readers share are one identical prefix, in any language.
+  const urdu = fixture(asks(), { text: "خریداری" });
+  await urdu.complete("read", READER, { context: { ...context, language: "ur" } }, { slim: true });
+  const shared = first.split("Category selection:")[0];
+  assert.ok(shared.length > 7000, String(shared.length));
+  assert.ok(second.startsWith(shared));
+  assert.ok(urdu.instruction(0).startsWith(second.split("CRITICAL RESPONSE LANGUAGE")[0]));
+});
+
+test("receipt clarification withholds items, then two readers agree on one paid total in the selected destination", async () => {
+  const source = { image: { data: "cmVjZWlwdA==", contentType: "image/png" } };
+  const receiptContext = {
+    ...context, defaultSpaceId: "family", defaultWalletId: "selected-wallet",
+    spaces: [{ id: "family", name: "家族", isPortfolio: false, members: [] }],
+    wallets: [{ id: "selected-wallet", name: "現金", currency: "JPY", spaceId: "family" }],
+  };
+  const unclear = asks({
+    question: "レシートの合計は？", choices: ["１，２３４円", "１，２８４円"],
+    reason: "ambiguous_explicit", evidence: { source: "image", quote: "１，２３４ / １，２８４" },
+  });
+  const paid = ready({ ...item, amount: 1234, merchant: "小商店", breakdown: ["食料品 １，２３４円"], explicitFields: ["amount", "merchant"] });
+  const f = fixture({ [FIRST]: [unclear, paid], [SECOND]: [unclear, paid] }, source);
+  const pending = await runInteractiveTransactionAnalysis({
+    source, context: receiptContext, request: { version: 1, answers: [] }, complete: f.complete,
+  });
+  assert.equal(pending.requireCorrection, true);
+  assert.deepEqual(pending.items, []);
+  const answers = [{ question: pending.correction.question, answer: "１，２３４円" }];
+  const saved = await runInteractiveTransactionAnalysis({
+    source, context: receiptContext, request: { version: 1, answers }, complete: f.complete,
+  });
+  assert.equal(saved.requireCorrection, false);
+  assert.equal(saved.items.length, 1);
+  assert.equal(saved.items[0].amount, 1234);
+  assert.deepEqual(saved.items[0].breakdown, ["食料品 １，２３４円"]);
+  assert.equal(saved.items[0].currency, "JPY");
+  assert.equal(saved.items[0].destination.householdId, "family");
+  assert.equal(saved.items[0].destination.accountId, "selected-wallet");
+  assert.deepEqual(f.models(), [FIRST, SECOND, FIRST, SECOND]);
+  assert.deepEqual(f.payload(2).answers, answers);
+  assert.deepEqual(f.payload(3).answers, answers);
+  assert.ok(f.requests.every((request) => request.body.contents[0].parts[1].inlineData.data === source.image.data));
+});
+
+test("every reader permits expense and income logging without selecting or creating a wallet", async () => {
+  const f = fixture(asks());
+  await f.complete("read", READER, { context, answers: [] });
+  await f.complete("read", READER, { context, answers: [] }, { slim: true });
+  await f.complete("clarify", READER, { context, answers: [] });
+  f.requests.forEach((_request, index) => {
+    const instruction = f.instruction(index);
+    assert.ok(instruction.includes("valid for BOTH expense and income"));
     assert.ok(instruction.includes("not a request to create a wallet"));
-    assert.ok(instruction.includes("Neither analysis nor saving automatically creates a Spending wallet"));
+    assert.ok(instruction.includes("NEVER ask the user to repeat or confirm that selection"));
+    assert.ok(instruction.includes('An explicit "no wallet" is walletId:null with walletId in explicitFields'));
+    assert.ok(instruction.includes("Wallet and Space are never something to ask about"));
     assert.ok(instruction.includes("Never change expense to income or income to expense to work around wallet selection"));
     assert.ok(instruction.includes("do not generate cancellation choices that would instead be submitted as clarification answers"));
-  }
+  });
 });
 
 for (const type of ["expense", "income"]) {
@@ -139,26 +220,28 @@ for (const type of ["expense", "income"]) {
         ...context, currency: "SGD", defaultWalletId: selected ? "posb" : null,
         wallets: [{ id: "posb", name: "POSB", currency: "SGD", spaceId: "personal" }],
       };
-      const proposal = { ...item, type, category: type === "income" ? "salary" : "groceries" };
-      const { requests, complete } = fixture([{ decision: "ready", items: [proposal] }, { approved: true }]);
+      const reading = { ...item, type, category: type === "income" ? "salary" : "groceries" };
+      const f = fixture(ready(reading));
       const result = await runInteractiveTransactionAnalysis({
         source: { text: type === "income" ? "收到薪水５０新元" : "شراء طعام بـ ٥٠ دولار سنغافوري" },
-        request: { version: 1, answers: [] }, context: scopedContext, complete,
+        request: { version: 1, answers: [] }, context: scopedContext, complete: f.complete,
       });
       assert.equal(result.requireCorrection, false);
       assert.equal(result.items[0].type, type);
       assert.equal(result.items[0].currency, "SGD");
       assert.equal(result.items[0].destination.accountId, selected ? "posb" : null);
-      assert.equal(requests.length, 2);
-      assert.deepEqual(JSON.parse(requests[0].contents[0].parts[0].text).context.wallets, scopedContext.wallets);
+      // Two requests, to two different models, with the same wallet catalog.
+      assert.deepEqual(f.models(), [FIRST, SECOND]);
+      assert.deepEqual(f.payload(0).context.wallets, scopedContext.wallets);
+      assert.deepEqual(f.payload(1), f.payload(0));
     });
   }
   test(`${type} preserves native currency when no matching wallet exists`, async () => {
-    const proposal = { ...item, type, category: type === "income" ? "salary" : "groceries", currency: "EUR", explicitFields: ["currency"] };
-    const { complete } = fixture([{ decision: "ready", items: [proposal] }, { approved: true }]);
+    const reading = { ...item, type, category: type === "income" ? "salary" : "groceries", currency: "EUR", explicitFields: ["currency"] };
+    const f = fixture(ready(reading));
     const result = await runInteractiveTransactionAnalysis({
       source: { text: type === "income" ? "Gehalt 50,00 €" : "食費５０ユーロ" },
-      request: { version: 1, answers: [] }, context, complete,
+      request: { version: 1, answers: [] }, context, complete: f.complete,
     });
     assert.equal(result.requireCorrection, false);
     assert.equal(result.items[0].currency, "EUR");
@@ -169,14 +252,14 @@ for (const type of ["expense", "income"]) {
       ...context, currency: "SGD",
       wallets: [{ id: "posb", name: "POSB", currency: "SGD", spaceId: "personal" }],
     };
-    const proposal = {
+    const reading = {
       ...item, type, category: type === "income" ? "salary" : "groceries",
       walletId: "posb", explicitFields: ["walletId"],
     };
-    const { complete } = fixture([{ decision: "ready", items: [proposal] }, { approved: true }]);
+    const f = fixture(ready(reading));
     const result = await runInteractiveTransactionAnalysis({
       source: { text: type === "income" ? "POSB 收到薪水５０新元" : "POSBで食費５０シンガポールドル" },
-      request: { version: 1, answers: [] }, context: scopedContext, complete,
+      request: { version: 1, answers: [] }, context: scopedContext, complete: f.complete,
     });
     assert.equal(result.requireCorrection, false);
     assert.equal(result.items[0].destination.accountId, "posb");
@@ -184,189 +267,123 @@ for (const type of ["expense", "income"]) {
   });
 }
 
-test("extraction avoids complex constrained schema but retains independent verification", async () => {
-  const { requests, complete } = fixture([{ decision: "ready", items: [item] }, { approved: true }]);
+test("readers avoid the complex constrained schema; the server and a second model check every reading", async () => {
+  const f = fixture(ready(item));
   const result = await runInteractiveTransactionAnalysis({
-    source: { text: "買い物５０円" }, request: { version: 1, answers: [] }, context, complete,
+    source: { text: "買い物５０円" }, request: { version: 1, answers: [] }, context, complete: f.complete,
   });
   assert.equal(result.requireCorrection, false);
   assert.equal(result.items[0].amount, 50);
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].generationConfig.responseMimeType, "application/json");
-  assert.equal(requests[0].generationConfig.responseSchema, undefined);
-  assert.match(requests[0].systemInstruction.parts[0].text, /explicitFields/);
-  assert.equal(requests[1].generationConfig.responseSchema.properties.approved.type, "BOOLEAN");
+  assert.deepEqual(f.models(), [FIRST, SECOND]);
+  for (const request of f.requests) {
+    assert.equal(request.body.generationConfig.responseMimeType, "application/json");
+    assert.equal(request.body.generationConfig.responseSchema, undefined);
+    assert.equal(request.body.generationConfig.maxOutputTokens, 12000);
+  }
+  assert.match(f.instruction(0), /explicitFields/);
+  assert.ok(f.instruction(0).length > 10000 && f.instruction(1).length < f.instruction(0).length);
+  // The question-only reply is flat enough for the provider to enforce.
+  const clock = fixture(clockQuestion);
+  await clock.complete("clarify", READER, { context });
+  assert.deepEqual(
+    clock.requests[0].body.generationConfig.responseSchema.required,
+    ["question", "choices", "field", "asksForDestination", "reason"],
+  );
+  assert.ok(clock.requests[0].body.generationConfig.responseSchema.properties.field.enum.includes("walletId"));
 });
 
-test("a truncated extraction is retried once with more output tokens before validation", async () => {
-  const requests = [];
-  const client = createVertexGenerativeAI({
-    project: "test",
-    location: "global",
-    accessToken: "test",
-    fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
-      if (requests.length === 1) {
-        return Response.json({
-          candidates: [
-            {
-              finishReason: "MAX_TOKENS",
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({ decision: "ready", items: [item] }),
-                  },
-                ],
-              },
-            },
-          ],
-        });
-      }
-      return Response.json({
-        candidates: [
-          {
-            finishReason: "STOP",
-            content: {
-              parts: [
-                { text: JSON.stringify({ decision: "ready", items: [item] }) },
-              ],
-            },
-          },
-        ],
-      });
-    },
+const truncated = (finishReason) => () =>
+  Response.json({
+    candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(ready(item)) }] } }],
   });
-  const complete = createInteractiveCompletion(
-    { text: "買い物５０円" },
-    client,
-  );
+
+test("a truncated reading is retried once on the same model with more output tokens", async () => {
+  const f = fixture([truncated("MAX_TOKENS"), truncated("STOP")], { text: "買い物５０円" });
+  assert.deepEqual(await f.complete("read", READER, { context, answers: [] }), ready(item));
+  assert.deepEqual(f.models(), [FIRST, FIRST]);
   assert.deepEqual(
-    await complete("extract", "test-model", { context, answers: [] }),
-    {
-      decision: "ready",
-      items: [item],
-    },
-  );
-  assert.deepEqual(
-    requests.map((request) => request.generationConfig.maxOutputTokens),
+    f.requests.map((request) => request.body.generationConfig.maxOutputTokens),
     [12000, 24000],
   );
-  assert.deepEqual(requests[1].contents, requests[0].contents);
+  assert.deepEqual(f.requests[1].body.contents, f.requests[0].body.contents);
 });
 
 test("repeated truncation fails closed after the bounded retry", async () => {
-  const requests = [];
-  const client = createVertexGenerativeAI({
-    project: "test",
-    location: "global",
-    accessToken: "test",
-    fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
-      return Response.json({
-        candidates: [
-          {
-            finishReason: "MAX_TOKENS",
-            content: {
-              parts: [
-                { text: JSON.stringify({ decision: "ready", items: [item] }) },
-              ],
-            },
-          },
-        ],
-      });
-    },
-  });
-  const complete = createInteractiveCompletion(
-    { text: "買い物５０円" },
-    client,
-  );
-  await assert.rejects(
-    complete("verify", "test-model", { context, answers: [] }),
-    /MODEL_OUTPUT_TRUNCATED/,
-  );
+  const f = fixture(truncated("MAX_TOKENS"), { text: "買い物５０円" });
+  await assert.rejects(f.complete("clarify", READER, { context, answers: [] }), /MODEL_OUTPUT_TRUNCATED/);
   assert.deepEqual(
-    requests.map((request) => request.generationConfig.maxOutputTokens),
+    f.requests.map((request) => request.body.generationConfig.maxOutputTokens),
     [4096, 8192],
   );
+  // No model is asked to read again once every reading stays truncated.
+  const all = fixture(truncated("MAX_TOKENS"), { text: "買い物５０円" });
+  await assert.rejects(runInteractiveTransactionAnalysis({
+    source: { text: "買い物５０円" }, request: { version: 1, answers: [] }, context, complete: all.complete,
+  }), /MODEL_OUTPUT_TRUNCATED/);
+  // Each reading is tried on the usual model and on the fallback, and each
+  // of those repeats a truncated response once.
+  assert.deepEqual(all.models().sort(), [...Array(4).fill(FIRST), ...Array(4).fill(SECOND)].sort());
+  assert.equal(all.served().filter((model) => model === FALLBACK).length, 4);
 });
 
-test("uncertain extraction returns an MCQ and no saveable transactions", async () => {
-  const { complete } = fixture([{ decision: "correction", question: "金額は？", choices: ["５０円", "５００円"] }, { decision: "ask", asksForDestination: false, field: "amount", reason: "missing_required", question: "金額は？", choices: ["５０円", "５００円"] }]);
+test("uncertain readings return an MCQ and no saveable transactions", async () => {
+  const f = fixture(asks());
   const result = await runInteractiveTransactionAnalysis({
-    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete,
+    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete: f.complete,
   });
   assert.equal(result.requireCorrection, true);
   assert.deepEqual(result.items, []);
-  assert.deepEqual(result.correction.choices, ["５０円", "５００円"]);
+  assert.deepEqual(result.correction, { question: "金額は？", choices: ["５０円", "５００円"], allowCustomResponse: true });
+  assert.deepEqual(f.models(), [FIRST, SECOND]);
 });
 
 test("JSON-mode invalid amounts are still withheld and clarified", async () => {
-  const { requests, complete } = fixture([
-    { decision: "ready", items: [{ ...item, amount: -50 }] },
-    { question: "金額は？", choices: ["５０円", "５００円"] },
-    { decision: "ask", asksForDestination: false, field: "amount", reason: "missing_required", question: "金額は？", choices: ["５０円", "５００円"] },
-  ]);
+  const invalid = ready({ ...item, amount: -50 });
+  // Each model's second look (its second request) asks instead.
+  const f = fixture({ [FIRST]: [invalid, asks()], [SECOND]: [invalid, asks()] });
   const result = await runInteractiveTransactionAnalysis({
-    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete,
+    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete: f.complete,
   });
   assert.equal(result.requireCorrection, true);
   assert.deepEqual(result.items, []);
-  assert.equal(requests[1].generationConfig.responseSchema.required.includes("question"), true);
+  assert.deepEqual(f.models(), [FIRST, SECOND, FIRST, SECOND]);
+  // The second look is told what the server could not record, not the value.
+  assert.deepEqual(f.payload(2).serverFeedback.issues, [
+    { itemIndex: 0, field: "amount", reason: "A positive finite amount is required" },
+  ]);
+  assert.equal(JSON.stringify(f.payload(2).serverFeedback).includes("50"), false);
 });
 
-test("a verifier disagreement withholds every extracted item", async () => {
-  const { complete } = fixture([
-    { decision: "ready", items: [item] },
-    { approved: false, question: "金額は？", choices: ["５０円", "５００円"] },
-    { decision: "ask", asksForDestination: false, field: "amount", reason: "missing_required", question: "金額は？", choices: ["５０円", "５００円"] },
-  ]);
+test("a disagreeing reading withholds every item", async () => {
+  const f = fixture({ [FIRST]: ready(item), [SECOND]: asks() });
   const result = await runInteractiveTransactionAnalysis({
-    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete,
+    source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete: f.complete,
   });
   assert.equal(result.requireCorrection, true);
   assert.deepEqual(result.items, []);
 });
 
-for (const [name, initial, request, details] of [
-  ["extraction correction", [{ decision: "correction", question: "金額は？" }], { version: 1, answers: [] }, {}],
-  ["verifier rejection", [{ decision: "ready", items: [item] }, { approved: false }], { version: 1, answers: [] }, { items: true }],
-  ["validation clarification", [{ decision: "ready", items: [{ ...item, amount: -50 }] }, { question: "金額は？", choices: ["５０円", "５０円"] }], { version: 1, answers: [] }, { issues: true }],
-  ["clock clarification", [{ question: "時刻は？", choices: [] }], { version: 1, answers: [], clientIssue: { itemIndex: 0, field: "transactionTime", reason: "ambiguous_wall_time" } }, { issues: true }],
-]) {
-  test(`malformed ${name} is regenerated once without releasing transactions`, async () => {
-    const source = { text: "買い物５０円", image: { data: "cmVjZWlwdA==", contentType: "image/png" } };
-    const answers = [{ question: "日付は？", answer: "１０月５日" }];
-    const repaired = request.clientIssue
-      ? { question: "時刻はどう記録しますか？", choices: ["時刻なしで記録", "03:00に変更"] }
-      : { question: "記録する金額は？", choices: ["５０円を記録", "５００円を記録"] };
-    const review = { decision: "ask", asksForDestination: false, field: request.clientIssue ? "transactionTime" : "amount", reason: request.clientIssue ? "client_clock" : "ambiguous_explicit", evidence: { source: "image", quote: "５０ / ５００" } };
-    const { requests, complete } = fixture([...initial, repaired, review], source);
-    const result = await runInteractiveTransactionAnalysis({
-      source, request: { ...request, answers }, context, complete,
+test("a clock question that cannot be shown is worded again by the next model, with the original input", async () => {
+  const source = { text: "買い物５０円", image: { data: "cmVjZWlwdA==", contentType: "image/png" } };
+  const answers = [{ question: "日付は？", answer: "１０月５日" }];
+  const f = fixture([{ question: "時刻は？", choices: [] }, clockQuestion], source);
+  const result = await runInteractiveTransactionAnalysis({
+    source, request: { ...clockRequest, answers }, context, complete: f.complete,
+  });
+  assert.equal(result.requireCorrection, true);
+  assert.deepEqual(result.items, []);
+  assert.deepEqual(result.correction, {
+    question: clockQuestion.question, choices: clockQuestion.choices, allowCustomResponse: true,
+  });
+  assert.deepEqual(f.served(), [READER, FALLBACK]);
+  for (const index of [0, 1]) {
+    assert.deepEqual(f.payload(index), {
+      source: source.text, answers, context, issues: [clockRequest.clientIssue],
     });
-    assert.equal(result.requireCorrection, true);
-    assert.deepEqual(result.items, []);
-    assert.deepEqual(result.correction, { ...repaired, allowCustomResponse: true });
-    assert.equal(requests.length, initial.length + 2);
-    const recovery = requests.at(-2);
-    const recoveryPayload = JSON.parse(recovery.contents[0].parts[0].text);
-    assert.deepEqual(recoveryPayload.answers, answers);
-    assert.deepEqual(recoveryPayload.context, context);
-    assert.equal(recoveryPayload.source, source.text);
-    assert.deepEqual(recoveryPayload.invalidClarification, initial.at(-1));
-    if (details.items) assert.equal(recoveryPayload.items.length, 1);
-    if (details.issues) assert.ok(recoveryPayload.issues.length > 0);
-    assert.equal(recovery.contents[0].parts[1].inlineData.data, source.image.data);
-    assert.deepEqual(recovery.generationConfig.responseSchema.required, ["question", "choices"]);
-    const assessment = requests.at(-1);
-    assert.deepEqual(JSON.parse(assessment.contents[0].parts[0].text).proposedClarification, { ...repaired, allowCustomResponse: true });
-    assert.deepEqual(assessment.generationConfig.responseSchema.required, ["decision", "asksForDestination"]);
-    assert.equal(assessment.generationConfig.responseSchema.properties.question, undefined);
-    assert.equal(assessment.generationConfig.responseSchema.properties.choices, undefined);
-    assert.ok(assessment.generationConfig.responseSchema.properties.field.enum.includes("walletId"));
-    assert.equal(assessment.generationConfig.responseSchema.properties.asksForDestination.type, "BOOLEAN");
-  });
-}
+    assert.equal(f.requests[index].body.contents[0].parts[1].inlineData.data, source.image.data);
+    assert.ok(f.instruction(index).includes("ambiguous_wall_time"));
+  }
+});
 
 for (const malformed of [
   {},
@@ -375,28 +392,35 @@ for (const malformed of [
   { question: "金額は？", choices: ["５０円", "５０円"] },
   { question: "金額は？", choices: ["５０円", 500] },
 ]) {
-  test(`invalid regenerated clarification fails closed: ${JSON.stringify(malformed)}`, async () => {
-    const { requests, complete } = fixture([{ decision: "correction" }, { decision: "ask", asksForDestination: false, field: "amount", reason: "missing_required", ...malformed }]);
+  test(`a malformed clarification fails closed: ${JSON.stringify(malformed)}`, async () => {
+    const question = { ...asks(), question: undefined, choices: undefined, ...malformed };
+    const f = fixture(question);
     await assert.rejects(runInteractiveTransactionAnalysis({
-      source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete,
+      source: { text: "買い物" }, request: { version: 1, answers: [] }, context, complete: f.complete,
     }), InteractiveClarificationError);
-    assert.equal(requests.length, 2);
+    // Each model was heard, and heard once more; none is asked again and again.
+    assert.deepEqual(f.models(), [FIRST, SECOND, FIRST, SECOND]);
+    const clock = fixture({ ...clockQuestion, question: undefined, choices: undefined, ...malformed });
+    await assert.rejects(runInteractiveTransactionAnalysis({
+      source: { text: "買い物" }, request: clockRequest, context, complete: clock.complete,
+    }), InteractiveClarificationError);
+    assert.deepEqual(clock.served(), [READER, FALLBACK]);
   });
 }
 
-test("clarification recovery propagates provider failure without retrying indefinitely", async () => {
-  const phases = [];
+test("a provider failure after one reading is reported, without retrying indefinitely", async () => {
+  const calls = [];
   await assert.rejects(runInteractiveTransactionAnalysis({
     source: { text: "خریداری ١٬٢٣٤٫٥٠" },
     request: { version: 1, answers: [] }, context: { ...context, language: "ur" },
-    complete: async (phase) => {
-      phases.push(phase);
-      if (phase === "extract") return { decision: "correction" };
+    complete: async (_phase, model, _payload, options) => {
+      calls.push([options?.slim ? SECOND : FIRST, model]);
+      if (!options?.slim) return asks({ question: "رقم کیا ہے؟", choices: ["١٬٢٣٤٫٥٠", "١٢٣٫٤٥"] });
       throw new Error("provider unavailable");
     },
   }), /provider unavailable/);
-  // The optional cross-check failing is not the reported failure; clarify is.
-  assert.deepEqual(phases, ["extract", "crosscheck", "clarify"]);
+  // The failed reading was also tried on the fallback model, once.
+  assert.deepEqual(calls, [[FIRST, READER], [SECOND, READER], [SECOND, FALLBACK]]);
 });
 
 test("interactive errors expose safe actionable codes rather than internal exceptions", () => {
@@ -419,30 +443,29 @@ test("interactive errors expose safe actionable codes rather than internal excep
   });
 });
 
-for (const [phase, initial, repaired] of [
-  ["extract", [], { decision: "correction", question: "金額は？", choices: ["５０円", "５００円"] }],
-  ["verify", [{ decision: "ready", items: [item] }], { approved: true }],
-  ["clarify", [{ decision: "ready", items: [{ ...item, amount: -50 }] }], { question: "金額は？", choices: ["５０円", "５００円"] }],
-]) {
-  test(`truncated ${phase} JSON retries only the same phase once`, async () => {
-    const source = { text: "買い物５０円", audio: { data: "YXVkaW8=", contentType: "audio/mpeg" } };
-    const { requests, complete } = fixture([...initial, '{"question":"unterminated', repaired, ...(phase === "verify" ? [] : [{ decision: "ask", asksForDestination: false, field: "amount", reason: "ambiguous_explicit", evidence: { source: "audio", quote: "５０ / ５００" }, question: "金額は？", choices: ["５０円", "５００円"] }])], source);
-    const result = await runInteractiveTransactionAnalysis({ source, request: { version: 1, answers: [] }, context, complete });
-    assert.equal(result.requireCorrection, phase !== "verify");
-    assert.equal(requests.length, initial.length + (phase === "verify" ? 2 : 3));
-    assert.deepEqual(requests[initial.length], requests[initial.length + 1]);
-    assert.equal(requests.at(-1).contents[0].parts[1].inlineData.data, source.audio.data);
+test("a malformed reading is read by the fallback model with the identical request", async () => {
+  const source = { text: "買い物５０円", audio: { data: "YXVkaW8=", contentType: "audio/mpeg" } };
+  const f = fixture({ [FIRST]: ['{"decision":"ready","items":[', ready(item)], [SECOND]: ready(item) }, source);
+  const result = await runInteractiveTransactionAnalysis({
+    source, request: { version: 1, answers: [] }, context, complete: f.complete,
   });
-}
+  assert.equal(result.requireCorrection, false);
+  assert.equal(result.approvalPath, "quorum_fallback");
+  // Only the reading that came back malformed is read again, and the
+  // fallback model is told nothing more than the first attempt was.
+  assert.deepEqual(f.models(), [FIRST, SECOND, FIRST]);
+  assert.deepEqual(f.served(), [READER, READER, FALLBACK]);
+  assert.deepEqual(f.requests[2].body, f.requests[0].body);
+  assert.equal(f.requests[2].body.contents[0].parts[1].inlineData.data, source.audio.data);
+});
 
-test("repeated malformed verifier JSON remains a structured failure, never approval", async () => {
-  const { requests, complete } = fixture([
-    { decision: "ready", items: [item] }, '{"approved":', '{"approved":',
-  ]);
+test("repeated malformed readings remain a structured failure, never approval", async () => {
+  const f = fixture({ [FIRST]: ready(item), [SECOND]: '{"decision":' });
   await assert.rejects(runInteractiveTransactionAnalysis({
-    source: { text: "買い物５０円" }, request: { version: 1, answers: [] }, context, complete,
+    source: { text: "買い物５０円" }, request: { version: 1, answers: [] }, context, complete: f.complete,
   }), InteractiveModelResponseError);
-  assert.equal(requests.length, 3);
+  // One valid reading saves nothing; the other was tried on both models.
+  assert.deepEqual(f.models().sort(), [FIRST, SECOND, SECOND].sort());
 });
 
 test("stored language wins over a conflicting request locale", () => {
@@ -464,64 +487,47 @@ test("missing language uses a valid app locale before English", () => {
 });
 
 for (const language of ["ja", "ur", "zh-TW", "ko", "fr-CA"]) {
-  test(`all model phases constrain questions, choices and descriptions to ${language}`, async () => {
-    const { requests, complete } = fixture([
-      { decision: "correction", question: "q", choices: ["a", "b"] },
-      { approved: true },
-      { question: "q", choices: ["a", "b"] },
-      { decision: "retry" },
-    ]);
+  test(`every model call constrains questions, choices and descriptions to ${language}`, async () => {
+    const f = fixture(asks({ question: "q", choices: ["a", "b"] }));
     const payload = {
       source: "20 dinner yesterday / 合計２０ / الإجمالي ٢٠",
       answers: [{ question: "Which wallet?", answer: "現金" }],
       context: { ...context, language },
     };
-    for (const phase of ["extract", "verify", "clarify", "review"]) {
-      await complete(phase, "test-model", payload);
+    for (const [phase, model] of [["read", READER], ["read", FALLBACK], ["clarify", READER]]) {
+      await f.complete(phase, model, payload);
     }
-    assert.equal(requests.length, 4);
-    for (const request of requests) {
-      const instruction = request.systemInstruction.parts[0].text;
+    assert.equal(f.requests.length, 3);
+    f.requests.forEach((_request, index) => {
+      const instruction = f.instruction(index);
       assert.ok(instruction.includes(`authoritative response locale is "${language}"`));
       assert.ok(instruction.includes("EVERY clarification question, EVERY answer choice, transaction description"));
       assert.ok(instruction.includes("Never choose the response language from the input, audio, earlier questions/answers"));
       assert.ok(instruction.includes("Keep JSON keys, enum/category identifiers, IDs, ISO currency codes, dates, times and numeric values"));
-      assert.deepEqual(JSON.parse(request.contents[0].parts[0].text), payload);
-    }
+      assert.ok(instruction.includes("Interpret financial meaning semantically in ALL languages"));
+      assert.deepEqual(f.payload(index), payload);
+    });
   });
 }
 
 test("M4A mislabeled by Mobile is normalized without altering the original audio", async () => {
-  const data = Buffer.from("\0\0\0\x18ftypM4A \0\0\0\0M4A isom").toString(
-    "base64",
-  );
+  const data = Buffer.from("\0\0\0\x18ftypM4A \0\0\0\0M4A isom").toString("base64");
   const audio = { data, contentType: "audio/aac" };
+  assert.equal(parseInteractiveSource({ audio }).audio.contentType, "audio/mp4");
   assert.equal(
-    parseInteractiveSource({ audio }).audio.contentType,
-    "audio/mp4",
-  );
-  assert.equal(
-    normalizeAudioContentType(
-      Buffer.from([255, 241, 80, 128]).toString("base64"),
-      "audio/aac",
-    ),
+    normalizeAudioContentType(Buffer.from([255, 241, 80, 128]).toString("base64"), "audio/aac"),
     "audio/x-aac",
   );
-  const { requests, complete } = fixture(
-    [{ decision: "ready", items: [item] }, { approved: true }],
-    { audio },
-  );
+  const f = fixture(ready(item), { audio });
   await runInteractiveTransactionAnalysis({
-    source: { audio },
-    context,
-    request: { version: 1, answers: [] },
-    complete,
+    source: { audio }, context, request: { version: 1, answers: [] }, complete: f.complete,
   });
-  assert.equal(requests.length, 2);
-  for (const request of requests)
-    assert.deepEqual(request.contents[0].parts[1], {
+  assert.deepEqual(f.models(), [FIRST, SECOND]);
+  for (const request of f.requests) {
+    assert.deepEqual(request.body.contents[0].parts[1], {
       inlineData: { mimeType: "audio/mp4", data },
     });
+  }
 });
 
 for (const [header, mime] of [
@@ -531,179 +537,108 @@ for (const [header, mime] of [
   ["ID3xxxxx", "audio/mpeg"],
 ]) {
   test(`audio container header selects ${mime}`, () => {
-    assert.equal(
-      normalizeAudioContentType(
-        Buffer.from(header).toString("base64"),
-        "audio/aac",
-      ),
-      mime,
-    );
+    assert.equal(normalizeAudioContentType(Buffer.from(header).toString("base64"), "audio/aac"), mime);
   });
 }
 
-test("merchant source review shares the independent financial verifier and original speech", async () => {
+test("merchant evidence is not part of a reading: a reader that returns it anyway is not counted", async () => {
   const audio = { data: "c3BlZWNo", contentType: "audio/mp4" };
-  const merchantVerdicts = [{ itemIndex: 0, approved: false, evidence: "" }];
-  const { requests, complete } = fixture(
-    [
-      {
-        decision: "ready",
-        items: [{ ...item, merchant: "小商店", explicitFields: ["merchant"] }],
-      },
-      { approved: true, merchantVerdicts },
-    ],
-    { audio },
-  );
+  const heard = { ...item, merchant: "小商店", explicitFields: ["merchant"] };
+  const f = fixture({
+    [FIRST]: [ready({ ...heard, merchantSource: { approved: true, evidence: "小商店" } }), ready(heard)],
+    [SECOND]: ready(heard),
+  }, { audio });
   const result = await runInteractiveTransactionAnalysis({
-    source: { audio },
-    context,
-    request: { version: 1, answers: [] },
-    complete,
-    includeMerchantVerification: true,
+    source: { audio }, context, request: { version: 1, answers: [] }, complete: f.complete,
   });
+  // The reading with a field outside the contract is read again.
+  assert.deepEqual(f.models(), [FIRST, SECOND, FIRST]);
   assert.equal(result.requireCorrection, false);
-  assert.equal(result.items[0].amount, 50);
-  assert.deepEqual(result.merchantVerdicts, merchantVerdicts);
-  assert.equal(requests.length, 2);
-  assert.equal(
-    JSON.parse(requests[1].contents[0].parts[0].text).merchantProposals[0]
-      .merchant,
-    "小商店",
-  );
-  assert.equal(requests[1].contents[0].parts[1].inlineData.data, audio.data);
-  assert.equal(
-    requests[1].generationConfig.responseSchema.properties.merchantVerdicts
-      .type,
-    "ARRAY",
-  );
-  assert.equal(requests[1].generationConfig.maxOutputTokens, 8192);
-});
-
-test("merchant approval cannot override a financial verifier rejection", async () => {
-  const { complete } = fixture([
-    { decision: "ready", items: [{ ...item, merchant: "小商店" }] },
-    {
-      approved: false,
-      question: "金額は？",
-      choices: ["５０円", "５００円"],
-      merchantVerdicts: [{ itemIndex: 0, approved: true, evidence: "小商店" }],
-    },
-    { decision: "ask", asksForDestination: false, field: "amount", reason: "missing_required", question: "金額は？", choices: ["５０円", "５００円"] },
-  ]);
-  const result = await runInteractiveTransactionAnalysis({
-    source: { text: "小商店" },
-    context,
-    request: { version: 1, answers: [] },
-    complete,
-    includeMerchantVerification: true,
-  });
-  assert.equal(result.requireCorrection, true);
-  assert.deepEqual(result.items, []);
+  assert.equal(result.items[0].merchant, "小商店");
+  assert.equal(result.items[0].merchantSource, undefined);
   assert.equal(result.merchantVerdicts, undefined);
+  for (const index of [0, 1]) {
+    assert.equal(f.requests[index].body.contents[0].parts[1].inlineData.data, audio.data);
+    assert.equal(f.instruction(index).includes("merchantSource"), false);
+  }
 });
 
 for (const status of [400, 401, 403, 408, 429, 500, 502, 503, 504]) {
-  test(`provider HTTP ${status} has a bounded appropriate retry policy`, async () => {
-    let calls = 0;
+  test(`provider HTTP ${status} is one failed attempt: the fallback model reads instead`, async () => {
     const diagnostics = [];
-    const client = createVertexGenerativeAI({
-      project: "test",
-      location: "global",
-      accessToken: "test",
-      fetchImpl: async () => {
-        calls++;
-        if (calls === 1)
-          return Response.json(
-            { error: { message: "private provider message" } },
-            { status },
-          );
-        return Response.json({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  { thought: true, text: "private reasoning" },
-                  { text: '{"approved":true}' },
-                ],
-              },
-            },
-          ],
-          usageMetadata: {
-            promptTokenCount: 100,
-            candidatesTokenCount: 8,
-            privateData: "secret",
-          },
-        });
-      },
+    const failure = () => Response.json({ error: { message: "private provider message" } }, { status });
+    const answer = () => Response.json({
+      candidates: [{ content: { parts: [
+        { thought: true, text: "private reasoning" },
+        { text: JSON.stringify(ready(item)) },
+      ] } }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 8, privateData: "secret", trafficType: "ON_DEMAND" },
     });
-    const complete = createInteractiveCompletion(
-      { text: "private source" },
-      client,
-      { retryDelayMs: 0, onAttempt: (value) => diagnostics.push(value) },
-    );
-    if ([400, 401, 403].includes(status)) {
-      await assert.rejects(
-        complete("verify", "test-model", { context }),
-        /private provider message/,
-      );
-      assert.equal(calls, 1);
-    } else {
-      assert.deepEqual(await complete("verify", "test-model", { context }), {
-        approved: true,
-      });
-      assert.equal(calls, 2);
-      assert.equal(diagnostics.at(-1).promptTokenCount, 100);
-    }
+    // One call is one provider request: the completion never retries it.
+    const single = fixture(failure, { text: "private source" });
+    await assert.rejects(single.complete("read", READER, { context }), /private provider message/);
+    assert.equal(single.requests.length, 1);
+    const f = fixture({ [FIRST]: [failure, answer], [SECOND]: answer }, { text: "private source" }, {
+      onAttempt: (value) => diagnostics.push(value),
+    });
+    const result = await runInteractiveTransactionAnalysis({
+      source: { text: "private source" }, request: { version: 1, answers: [] }, context, complete: f.complete,
+    });
+    assert.equal(result.requireCorrection, false);
+    assert.deepEqual(f.models(), [FIRST, SECOND, FIRST]);
+    assert.deepEqual(f.served(), [READER, READER, FALLBACK]);
     assert.equal(diagnostics[0].status, status);
+    assert.equal(diagnostics.at(-1).promptTokenCount, 100);
+    assert.equal(diagnostics.at(-1).thoughtPartCount, 1);
+    assert.equal(diagnostics.at(-1).trafficType, "ON_DEMAND");
     assert.equal(JSON.stringify(diagnostics).includes("private"), false);
     assert.equal(JSON.stringify(diagnostics).includes("secret"), false);
   });
 }
 
-test("expired requests and cancelled retry backoff do not send another provider request", async () => {
-  let calls = 0;
+test("expired, cancelled and overlong provider requests stop without another request", async () => {
+  const busy = () => Response.json({ error: { message: "busy" } }, { status: 503 });
+  const expired = fixture(busy, { text: "text" }, { deadlineAt: Date.now() - 1 });
+  await assert.rejects(expired.complete("read", READER, { context }), /deadline/);
+  assert.equal(expired.requests.length, 0);
   const controller = new AbortController();
-  const client = createVertexGenerativeAI({
-    project: "test",
-    location: "global",
-    accessToken: "test",
-    fetchImpl: async () => {
-      calls++;
-      return Response.json({ error: { message: "busy" } }, { status: 503 });
-    },
+  const hangs = (init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
   });
-  await assert.rejects(
-    createInteractiveCompletion({ text: "text" }, client, {
-      deadlineAt: Date.now() - 1,
-    })("extract", "test", { context }),
-    /deadline/,
-  );
-  assert.equal(calls, 0);
-  const complete = createInteractiveCompletion({ text: "text" }, client, {
+  const cancelled = fixture(hangs, { text: "text" }, {
     signal: controller.signal,
-    retryDelayMs: 10000,
-    onAttempt: () =>
-      setTimeout(
-        () => controller.abort(new DOMException("cancelled", "AbortError")),
-        0,
-      ),
   });
-  await assert.rejects(complete("extract", "test", { context }), /cancelled/);
-  assert.equal(calls, 1);
+  const pending = cancelled.complete("read", READER, { context });
+  setTimeout(() => controller.abort(new DOMException("cancelled", "AbortError")), 0);
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(cancelled.requests.length, 1);
+  // A reading has its own budget, well inside the request deadline.
+  const diagnostics = [];
+  const slow = fixture(hangs, { text: "text" }, {
+    attemptTimeoutMs: 20, onAttempt: (value) => diagnostics.push(value),
+  });
+  await assert.rejects(slow.complete("read", READER, { context }), /timed out/);
+  assert.equal(slow.requests.length, 1);
+  assert.equal(diagnostics[0].outcome, "provider_error");
+  assert.equal(diagnostics[0].errorType, "timeout");
 });
 
-test("review diagnostics whitelist model metadata and never emit malformed field contents", async () => {
+test("reading diagnostics whitelist model metadata and never emit model output", async () => {
   const secret = "private input, wallet ID, name and evidence";
   const diagnostics = [];
-  const result = { decision: secret, field: secret, reason: secret, asksForDestination: secret,
+  const reading = { decision: secret, field: secret, reason: secret, asksForDestination: secret,
     question: secret, choices: [secret], evidence: { quote: secret } };
-  const { complete } = fixture([result], { text: secret }, { onAttempt: value => diagnostics.push(value) });
-  assert.deepEqual(await complete("review", "test-model", { clarificationReview: {}, context }), result);
+  const f = fixture(reading, { text: secret }, { onAttempt: (value) => diagnostics.push(value) });
+  assert.deepEqual(await f.complete("read", READER, { context }, { hinted: true }), reading);
   assert.equal(diagnostics.length, 1);
   assert.equal(JSON.stringify(diagnostics).includes(secret), false);
-  assert.equal(diagnostics[0].reviewDecision, "invalid");
-  assert.equal(diagnostics[0].reviewField, "invalid");
-  assert.equal(diagnostics[0].reviewReason, "invalid");
-  assert.equal(diagnostics[0].asksForDestination, "invalid");
-  assert.equal(diagnostics[0].analysisAttempt, 2);
+  assert.deepEqual(
+    { ...diagnostics[0], elapsedMs: 0 },
+    {
+      phase: "read", model: READER, attempt: 1, reading: "first", hinted: 1, elapsedMs: 0,
+      systemChars: diagnostics[0].systemChars,
+      outcome: "success", maxOutputTokens: 12000, readingDecision: "invalid",
+      candidateCount: 1, partCount: 1, thoughtPartCount: 0,
+    },
+  );
 });

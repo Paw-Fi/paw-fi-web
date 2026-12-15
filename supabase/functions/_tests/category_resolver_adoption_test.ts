@@ -1026,25 +1026,33 @@ async function interactive(params: {
   session?: CategoryResolverSession | null;
 }) {
   const phases: string[] = [];
-  let overrides: unknown;
   const result = await runInteractiveTransactionAnalysis({
     source: { text: "source text" },
     request: { version: 1, answers: [] },
     context: spaces,
     categoryContext: context(params.ctx),
     categoryResolver: params.session,
-    complete: (phase, _model, payload) => {
+    // Two independent readers return the same reading; the server then
+    // resolves the category of what they agreed on.
+    complete: (phase) => {
       phases.push(phase);
-      if (phase === "extract")
-        return Promise.resolve({ decision: "ready", items: params.items });
-      // No cross-check agreement, so the verifier sees the overrides.
-      if (phase === "crosscheck")
-        return Promise.resolve({ decision: "correction" });
-      overrides = payload.categoryOverrides;
-      return Promise.resolve({ approved: true });
+      return Promise.resolve({
+        decision: "ready",
+        sourceReview: {
+          transactionCount: params.items.length,
+          unrepresented: [],
+        },
+        items: params.items,
+      });
     },
   });
   if (result.requireCorrection) throw new Error("unexpected clarification");
+  // What the server changed from the label the models returned.
+  const overrides = result.items.flatMap((item, itemIndex) =>
+    item.category !== params.items[itemIndex].category
+      ? [{ itemIndex, category: item.category }]
+      : []
+  );
   return { categories: categories(result.items), phases, overrides };
 }
 
@@ -1100,7 +1108,7 @@ test("interactive on: preference, then remembered description, then one rule; mo
   // The same two model calls as with the resolver off, and no evidence read:
   // this step asks no model.
   const off = await interactive({ items, ctx });
-  assertEquals(on.phases, ["extract", "crosscheck", "verify"]);
+  assertEquals(on.phases, ["read", "read"]);
   assertEquals(on.phases, off.phases);
   assertEquals(db.evidenceCalls().length, 0);
   // Rules once, the personal space's preferences once, for four items.
