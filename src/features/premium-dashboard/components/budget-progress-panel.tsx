@@ -6,17 +6,25 @@ import { cn } from "@/lib/utils";
 
 interface BudgetProgressPanelProps {
   budgets: PremiumDashboardSummary["budgetProgress"];
+  isUnavailable?: boolean;
 }
 
-export function BudgetProgressPanel({ budgets }: BudgetProgressPanelProps) {
-  if (!budgets || budgets.length === 0) {
+export function BudgetProgressPanel({
+  budgets,
+  isUnavailable = false,
+}: BudgetProgressPanelProps) {
+  if (isUnavailable || !budgets || budgets.length === 0) {
     return (
       <Card className="col-span-1 h-full border-slate-200/60 dark:border-slate-800/60 shadow-sm rounded-2xl">
         <CardHeader className="pb-4">
           <CardTitle className="text-sm font-medium text-slate-500 dark:text-slate-400">Budgets & Pockets</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col items-center justify-center h-48 text-center text-slate-400">
-          <p>No active budgets found.</p>
+          <p>
+            {isUnavailable
+              ? "Budgets couldn't be loaded right now."
+              : "No active budgets found."}
+          </p>
         </CardContent>
       </Card>
     );

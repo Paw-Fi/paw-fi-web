@@ -51,7 +51,8 @@ const cycleCode = extract("../supabase/functions/shared/budgets-helpers.ts", [
   "parseFinancialPeriodRangeUtc",
   "resolveFinancialMonthStartDay",
   "resolveFinancialPeriodRangeForUser",
-  "loadPocketV2SpentCents",
+  "loadPocketSpentCents",
+  "ensurePocketMonthsForSpace",
 ]).replaceAll(
   'Object.defineProperty(exports, "__esModule", { value: true });',
   "",
@@ -96,6 +97,78 @@ function expense(amount, extra = {}) {
     analytics_is_final: true,
     analytics_spending_multiplier: 1,
     ...extra,
+  };
+}
+
+// The server month read (get_pocket_month_for_actor_v1 → get_pockets_month_v3,
+// no forecasts) for these
+// fixtures: the budget month's Pockets in that currency, each with its
+// native-currency category matches on normalized links in the financial
+// cycle, within the Space and visibility, other members' balance-only rows
+// as "uncategorized", one contribution per row and Pocket.
+function coreMonth(tables, args) {
+  const startDay = tables.user_contacts.find((row) =>
+    row.user_id === args.p_actor
+  )?.financial_month_start_day ?? 1;
+  const cycleStart = (year, month) => {
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month - 1, Math.min(startDay, last)))
+      .toISOString().slice(0, 10);
+  };
+  const [year, month] = args.p_budget_month.split("-").map(Number);
+  const rangeStart = cycleStart(year, month);
+  const rangeEnd = month === 12
+    ? cycleStart(year + 1, 1)
+    : cycleStart(year, month + 1);
+  const inScope = (row) =>
+    args.p_scope === "household"
+      ? row.household_id === args.p_household_id
+      : args.p_scope === "portfolio"
+      ? row.household_id === args.p_household_id &&
+        row.user_id === args.p_actor
+      : row.household_id == null && row.user_id === args.p_actor;
+  const budgetIds = tables.budgets
+    .filter((row) =>
+      row.period_month === args.p_budget_month &&
+      String(row.currency).toUpperCase() === args.p_currency &&
+      (args.p_scope === "personal"
+        ? row.household_id == null && row.user_id === args.p_actor
+        : row.household_id === args.p_household_id)
+    )
+    .map((row) => row.id);
+  const envelopes = tables.budget_envelopes.filter((row) =>
+    budgetIds.includes(row.budget_id)
+  );
+  return {
+    envelopes: envelopes.map((envelope) => {
+      const links = new Set(
+        tables.envelope_category_links
+          .filter((link) => link.envelope_id === envelope.id)
+          .map((link) => String(link.category ?? "").trim().toLowerCase()),
+      );
+      let spent = 0;
+      for (const row of tables.expenses) {
+        if (row.deleted_at != null || row.is_recurring === true) continue;
+        if (row.analytics_is_final !== true) continue;
+        if (!row.analytics_spending_multiplier) continue;
+        if (row.date < rangeStart || row.date >= rangeEnd) continue;
+        if (
+          String(row.currency ?? "").toUpperCase() !==
+            String(envelope.currency ?? "").toUpperCase()
+        ) continue;
+        if (!inScope(row)) continue;
+        const own = row.user_id === args.p_actor;
+        if (!own && !["full", "balances_only"].includes(row.privacy_scope)) {
+          continue;
+        }
+        const category = !own && row.privacy_scope === "balances_only"
+          ? "uncategorized"
+          : String(row.category ?? "uncategorized").trim().toLowerCase();
+        if (!links.has(category)) continue;
+        spent += Math.abs(row.amount_cents) * row.analytics_spending_multiplier;
+      }
+      return { id: envelope.id, spent_cents: spent };
+    }),
   };
 }
 
@@ -209,9 +282,11 @@ function fixture(options = {}) {
     },
     rpc(name, args) {
       calls.push({ table: name, args });
-      if (name === "pocket_scope_has_explicit_policies_v1") {
-        // No expense in these fixtures was saved with an explicit Pocket.
-        return Promise.resolve({ data: false, error: null });
+      if (name === "ensure_pocket_months_for_space_v1") {
+        return Promise.resolve({ data: 0, error: null });
+      }
+      if (name === "get_pocket_month_for_actor_v1") {
+        return Promise.resolve({ data: coreMonth(tables, args), error: null });
       }
       assert.equal(name, "calculate_pocket_rollover_carry_v2");
       return Promise.resolve({

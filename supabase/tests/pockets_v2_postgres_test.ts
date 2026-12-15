@@ -14,6 +14,8 @@ import {
   type PocketDraft,
   savePlan,
   space,
+  UNIFIED_POCKETS_MIGRATIONS,
+  V2_MIGRATIONS,
   withoutV2Keys,
 } from "./pockets_v2_fixture.ts";
 
@@ -1608,6 +1610,492 @@ Deno.test(
           (jan.budget as Record<string, unknown>).is_continuation === true,
         "the assignment follows the stable Pocket identity into the continued month",
       );
+    } finally {
+      await db.close();
+    }
+  },
+);
+// ---------------------------------------------------------------------------
+// One Pocket system (20261215120000 + 20261215123000): no activation rows, no
+// capability rows, persistence from each Space's cycle at the rollout.
+// ---------------------------------------------------------------------------
+async function applyUnified(db: PGlite, rolloutAt: string) {
+  const [system, ...later] = UNIFIED_POCKETS_MIGRATIONS;
+  await applyV2(db, [...V2_MIGRATIONS, system]);
+  // The fixture clock answers "now" with audit.wall_time; any other instant
+  // (the rollout) reads as its UTC wall time.
+  await db.exec(`create or replace function public.recurring_recipient_wall_now_v1(uuid, timestamptz)
+    returns timestamp language sql stable as $$
+      select case when $2 = now()
+        then coalesce(nullif(current_setting('audit.wall_time', true), ''), '2026-12-17')::timestamp
+        else ($2 at time zone 'UTC') end
+    $$;`);
+  // The rollout instant as recorded by 20261215120000; the follow-up records
+  // each existing Space's boundary from it.
+  await db.query(
+    "update pocket_system_rollout set created_at = $1::timestamptz",
+    [rolloutAt],
+  );
+  await applyV2(db, later);
+}
+
+async function countRows(db: PGlite, table: string) {
+  return Number(
+    (await db.query<{ n: number }>(`select count(*)::int n from ${table}`))
+      .rows[0].n,
+  );
+}
+
+async function scopeMonths(db: PGlite, household: string | null) {
+  const rows = await db.query<{ month: string; continued: boolean }>(
+    `select to_char(period_month,'YYYY-MM') as month, continued_from_budget_id is not null as continued
+     from budgets where ($1::uuid is null and household_id is null and user_id = $2)
+       or household_id = $1::uuid
+     order by period_month`,
+    [household, actor],
+  );
+  return rows.rows.map((r) => `${r.month}:${r.continued}`).join();
+}
+
+async function fromMonth(db: PGlite, kind: string, id: string) {
+  return await json<string>(
+    db,
+    "select public.pocket_feature_from_month_v1('persistent_pockets',$1,$2::uuid)::text value",
+    [kind, id],
+  );
+}
+
+Deno.test(
+  "unified system: existing Pockets keep every result and every stored value",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      const before = await captureReads(db);
+      // Columns that exist before the V2 migrations.
+      const stored = `select b.id, b.period_month, b.total_budget_cents, e.id as envelope_id,
+           e.name, e.icon, e.color, e.rollover_group_id, e.budget_amount_cents,
+           e.rollover_enabled, e.rollover_cap_cents, e.opening_rollover_cents,
+           (select string_agg(l.category, ',' order by l.category)
+            from envelope_category_links l where l.envelope_id = e.id) as categories,
+           (select string_agg(a.amount_cents::text, ',' order by a.period_month)
+            from envelope_allocations a where a.envelope_id = e.id) as allocations
+         from budgets b left join budget_envelopes e on e.budget_id = b.id
+         order by b.id, e.id`;
+      const storedBefore = await db.query(stored);
+      // Fixture clock 2026-12-17, start day 15: December is the current cycle.
+      await applyUnified(db, "2026-12-17T08:00:00Z");
+      const after = await captureReads(db);
+      // Every Pocket now uses the membership core. On this dataset the only
+      // result that changes is the bug fix: November's Groceries links one
+      // category twice ("groceries", "Groceries") and the previous month
+      // view counted its spending twice (11000); now once (5500), as
+      // carry-over always did. Everything else is identical.
+      const changed = Object.keys(before).filter((key) =>
+        before[key] !== after[key]
+      );
+      assert(
+        canonical(changed) ===
+          canonical([
+            'v4:{"month":"2026-11-15","forecast":true}',
+            'v2:{"month":"2026-11-15","forecast":true}',
+            'v4:{"month":"2026-11-15","forecast":false}',
+            'v2:{"month":"2026-11-15","forecast":false}',
+          ]),
+        `${Object.keys(before).length} reads, changed: ${changed}`,
+      );
+      for (const key of changed) {
+        const spent = (capture: string) =>
+          (JSON.parse(capture).envelopes as Envelope[])
+            .map((e) => `${e.name}:${e.spent_cents}:${e.remaining_cents}`)
+            .join();
+        assert(
+          spent(before[key]) === "Dining:5500:4500,Groceries:11000:44000" &&
+            spent(after[key]) === "Dining:5500:4500,Groceries:5500:49500",
+          `${key}: ${spent(before[key])} -> ${spent(after[key])}`,
+        );
+      }
+      assert(
+        canonical((await db.query(stored)).rows) ===
+          canonical(storedBefore.rows),
+        "no saved month, Pocket, link or allocation is rewritten",
+      );
+      assert(
+        (await countRows(
+          db,
+          "budget_envelopes where currency_tracking is not null",
+        )) === 0,
+        "native-only currency tracking is kept for every existing Pocket",
+      );
+      for (const read of [
+        { month: "2026-12-15" },
+        { month: "2026-09-15" },
+        { month: "2026-12-15", scope: "household", household: space },
+      ]) {
+        const features = (await readAs(db, member, read))
+          .pocket_features as Record<string, unknown>;
+        assert(
+          features.transaction_assignments === true &&
+            features.multi_currency_pockets === true &&
+            features.members_capable === true &&
+            features.required_client_capability === 2,
+          `${JSON.stringify(read)}: ${JSON.stringify(features)}`,
+        );
+      }
+      const row = named(
+        await readAs(db, actor, { month: "2026-12-15" }),
+        "Groceries",
+      );
+      assert(
+        row.currency_tracking === "base" && row.calculation_mode === "v2",
+        `native tracking kept, one calculation for every Pocket: ${JSON.stringify(row)}`,
+      );
+      for (const table of [
+        "pocket_feature_activations",
+        "pocket_client_capabilities",
+        "pocket_transaction_assignments",
+        "pocket_transaction_policies",
+      ]) {
+        assert((await countRows(db, table)) === 0, `${table} stays empty`);
+      }
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: persistence starts at each Space's cycle at the rollout, never in a finished one",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      // Actor: start day 15, so 2027-02-10 lies in the January cycle.
+      // Member: start day 1, so it lies in February. The shared Space
+      // starts where every member's cycle had not ended: February.
+      await db.query(
+        "insert into test_start_days values ($1, 1) on conflict (user_id) do update set start_day = 1",
+        [member],
+      );
+      await applyUnified(db, "2027-02-10T12:00:00Z");
+      assert((await fromMonth(db, "personal", actor)) === "2027-01-01", "personal boundary");
+      assert((await fromMonth(db, "household", space)) === "2027-02-01", "shared boundary: latest member");
+      // Recorded once: later settings or membership changes never move it.
+      await db.exec(
+        `update test_start_days set start_day = 1; insert into test_start_days values ('${actor}', 1) on conflict (user_id) do update set start_day = 1`,
+      );
+      await db.query(
+        "delete from household_members where household_id = $1 and user_id = $2",
+        [space, member],
+      );
+      assert((await fromMonth(db, "personal", actor)) === "2027-01-01", "personal boundary is recorded");
+      assert((await fromMonth(db, "household", space)) === "2027-02-01", "shared boundary is recorded");
+      await db.query(
+        "insert into household_members values ($1, $2, 'member')",
+        [space, member],
+      );
+      await db.exec(`delete from test_start_days where user_id = '${actor}'`);
+      // An existing activation row still moves a Space's start earlier.
+      await activate(db, "persistent_pockets", "2026-12-01", "household", space);
+      assert((await fromMonth(db, "household", space)) === "2026-12-01", "an activation row lowers the boundary");
+      await db.exec("delete from pocket_feature_activations");
+      // A Space without a recorded boundary uses the rollout's UTC+14 month.
+      assert(
+        (await fromMonth(db, "personal", outsider)) ===
+          (await json<string>(
+            db,
+            "select persistent_from_month::text value from pocket_system_rollout",
+          )),
+        "a Space without a recorded boundary uses the UTC+14 month",
+      );
+      // Wall clock 2027-03-10: the actor's current cycle is February.
+      await db.query("select set_config('audit.wall_time','2027-03-10',false)");
+      const september = await readAs(db, actor, { month: "2026-09-15" });
+      assert(envelopesOf(september).length === 0, "history stays empty");
+      const february = await readAs(db, actor, { month: "2027-02-15" });
+      assert(
+        envelopesOf(february)
+          .map((e) => e.name)
+          .join() === "Dining,Groceries",
+        "February continued without an activation row",
+      );
+      assert(
+        (await scopeMonths(db, null)) ===
+          "2026-10:false,2026-11:false,2026-12:false,2027-01:true,2027-02:true",
+        await scopeMonths(db, null),
+      );
+      await readAs(db, actor, {
+        month: "2027-02-15",
+        scope: "household",
+        household: space,
+      });
+      assert(
+        (await scopeMonths(db, space)) ===
+          "2026-10:false,2026-11:false,2026-12:false,2027-02:true",
+        `January had ended for a member at the rollout: ${await scopeMonths(db, space)}`,
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: a month saved ahead before the rollout keeps its carry-over",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      await asUser(db, actor, () =>
+        savePlan(db, {
+          key: "planned-april",
+          revision: 0,
+          month: "2027-04-15",
+          total: 60000,
+          pockets: [
+            pocket("optimistic-g-apr", "Groceries", 45000, ["groceries"], {
+              rolloverGroupId: groceries,
+              rolloverEnabled: true,
+            }),
+          ],
+        }),
+      );
+      await db.exec("update budgets set created_at = '2026-12-01T00:00:00Z'");
+      await db.exec(`update budgets set created_at = '2026-12-20T00:00:00Z'
+        where household_id is null and period_month = '2027-04-01'`);
+      await applyUnified(db, "2027-01-05T12:00:00Z");
+      const aprilHistory = async () =>
+        canonical(
+          withoutV2Keys(
+            await asUser(db, actor, () =>
+              json(
+                db,
+                "select public.get_pocket_rollover_history_v2(auth.uid(),'personal',null,'USD',$1::uuid,'2027-04-15',12) value",
+                [groceries],
+              ),
+            ),
+          ),
+        );
+      await db.query("select set_config('audit.wall_time','2027-03-10',false)");
+      const plannedCarry = await aprilHistory();
+      await readAs(db, actor, { month: "2027-02-15" });
+      assert(
+        (await scopeMonths(db, null)) ===
+          "2026-10:false,2026-11:false,2026-12:false,2027-04:false",
+        `no month before the saved April is filled in: ${await scopeMonths(db, null)}`,
+      );
+      assert(
+        (await aprilHistory()) === plannedCarry,
+        "April's carry-over is unchanged",
+      );
+      // A month saved ahead after the rollout is ordinary: the gap fills.
+      await db.exec(`update budgets set created_at = '2027-01-10T00:00:00Z'
+        where household_id is null and period_month = '2027-04-01'`);
+      await readAs(db, actor, { month: "2027-02-15" });
+      assert(
+        (await scopeMonths(db, null)) ===
+          "2026-10:false,2026-11:false,2026-12:false,2027-01:true,2027-02:true,2027-04:false",
+        await scopeMonths(db, null),
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: decisions need no capability rows; the kill switch still stops them",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      await applyUnified(db, "2026-12-17T08:00:00Z");
+      const sharedGames = (
+        await db.query<{ id: string }>(
+          "select id from expenses where category = 'games'",
+        )
+      ).rows[0].id;
+      const ok = await assign(db, member, "unified-ok", [
+        { expenseId: sharedGames, pocketId: shared, state: "include" },
+      ]);
+      assert(ok.success === true, JSON.stringify(ok));
+      // A period before the rollout still takes explicit decisions.
+      const novemberGroceries = (
+        await db.query<{ id: string }>(
+          "select id from expenses where date = '2026-11-20'",
+        )
+      ).rows[0].id;
+      const history = await assign(db, actor, "unified-history", [
+        { expenseId: novemberGroceries, pocketId: dining, state: "exclude" },
+      ]);
+      assert(history.success === true, JSON.stringify(history));
+
+      await db.exec(
+        "update pocket_feature_controls set writes_enabled = false where feature = 'transaction_assignments'",
+      );
+      const stopped = await assign(db, actor, "unified-stopped", [
+        { expenseId: sharedGames, pocketId: shared, state: "exclude" },
+      ]);
+      assert(stopped.code === "FEATURE_NOT_ACTIVE", JSON.stringify(stopped));
+      const features = (await readAs(db, actor, { month: "2026-12-15" }))
+        .pocket_features as Record<string, unknown>;
+      assert(
+        features.transaction_assignments === false,
+        "clients hide new decisions while writes are stopped",
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: readers that cannot write continue a Space on demand, without a job",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      await applyUnified(db, "2027-01-05T12:00:00Z");
+      assert(
+        (await json<string | null>(
+          db,
+          "select to_regprocedure('public.continue_due_pocket_months_v1(integer)')::text value",
+        )) === null,
+        "the hourly job's function is gone",
+      );
+      // As in Supabase, auth.role() is the request's JWT role, also inside
+      // security-definer functions (the fixture default is current_user).
+      await db.exec(`create or replace function auth.role() returns text language sql stable as
+        $$ select coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), current_user::text) $$;`);
+      await db.query("select set_config('audit.wall_time','2027-03-10',false)");
+      const continueFor = async (
+        role: string,
+        user: string,
+        space_: string | null,
+        caller = role === "authenticated" ? user : "",
+      ) => {
+        await db.query(
+          "select set_config('request.jwt.claim.sub', $1, false), set_config('request.jwt.claim.role', $2, false)",
+          [caller, role],
+        );
+        await db.exec(`set role ${role}`);
+        try {
+          return await json<number>(
+            db,
+            "select public.ensure_pocket_months_for_space_v1($1::uuid, $2::uuid) value",
+            [user, space_],
+          );
+        } finally {
+          await db.exec("reset role");
+          await db.query(
+            "select set_config('request.jwt.claim.sub', $1, false), set_config('request.jwt.claim.role', '', false)",
+            [actor],
+          );
+        }
+      };
+      // Another user cannot continue someone else's Space.
+      assert((await continueFor("authenticated", outsider, space)) === 0, "a non-member continues nothing");
+      assert((await continueFor("authenticated", member, space, actor)) === 0, "a caller acting for another user continues nothing");
+      assert(
+        (await scopeMonths(db, space)) ===
+          "2026-10:false,2026-11:false,2026-12:false",
+        "nothing continued for a caller acting for another user",
+      );
+      // The bots and Siri use the service role for the member.
+      assert((await continueFor("service_role", member, space)) === 2, "the service role continues the member's Space");
+      assert(
+        (await scopeMonths(db, space)) ===
+          "2026-10:false,2026-11:false,2026-12:false,2027-01:true,2027-02:true",
+        await scopeMonths(db, space),
+      );
+      assert(
+        (await continueFor("service_role", member, space)) === 0,
+        "idempotent",
+      );
+      assert((await continueFor("authenticated", actor, null)) === 2, "a user continues their own Space");
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: service-role readers get exactly the app's month read for a user",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await seedLegacy(db);
+      await applyUnified(db, "2026-12-17T08:00:00Z");
+      const shown = async (payload: Record<string, unknown>) =>
+        (payload.envelopes as Record<string, unknown>[])
+          .map((e) => `${e.id}:${e.spent_cents}`)
+          .sort()
+          .join();
+      for (const read of [
+        { user: actor, month: "2026-11-15", scope: "personal", household: null },
+        { user: member, month: "2026-12-15", scope: "household", household: space },
+      ]) {
+        const app = await readAs(db, read.user, { ...read, forecast: false });
+        // Bots, Siri and notifications: the service role, no user claims.
+        await db.query("select set_config('request.jwt.claim.sub', '', false)");
+        await db.exec("set role service_role");
+        let viaService: Record<string, unknown>;
+        let after: { role: string; sub: string | null };
+        try {
+          viaService = await json<Record<string, unknown>>(
+            db,
+            "select public.get_pocket_month_for_actor_v1($1::uuid, $2, $3::date, $4::uuid, 'usd') value",
+            [read.user, read.scope, read.month, read.household],
+          );
+          after = (
+            await db.query<{ role: string; sub: string | null }>(
+              "select current_user::text as role, nullif(current_setting('request.jwt.claim.sub', true), '') as sub",
+            )
+          ).rows[0];
+        } finally {
+          await db.exec("reset role");
+          await db.query(
+            "select set_config('request.jwt.claim.sub', $1, false)",
+            [actor],
+          );
+        }
+        assert(
+          after.role === "service_role" && after.sub === null,
+          `the caller's role and claims are restored: ${JSON.stringify(after)}`,
+        );
+        assert((await shown(app)).length > 0, "the read has Pockets");
+        assert(
+          (await shown(viaService)) === (await shown(app)),
+          `${JSON.stringify(read)}: ${await shown(viaService)} vs ${await shown(app)}`,
+        );
+      }
+      // The month read of another user's personal Space is still refused.
+      await db.exec("set role service_role");
+      let refused = false;
+      try {
+        await db.query(
+          "select public.get_pocket_month_for_actor_v1($1::uuid, 'household', '2026-12-15'::date, $2::uuid, 'USD')",
+          [outsider, space],
+        );
+      } catch {
+        refused = true;
+      } finally {
+        await db.exec("reset role");
+      }
+      assert(refused, "a non-member gets nothing through the service role");
+      // Clients cannot call it.
+      let blocked = false;
+      try {
+        await asUser(db, actor, () =>
+          db.query(
+            "select public.get_pocket_month_for_actor_v1($1::uuid, 'personal', '2026-12-15'::date, null, 'USD')",
+            [actor],
+          ),
+        );
+      } catch {
+        blocked = true;
+      }
+      assert(blocked, "service role only");
     } finally {
       await db.close();
     }

@@ -3,7 +3,10 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
 import { getUserPremiumAccessByUserId } from "../shared/premium-access.ts";
-import { resolveFinancialPeriodStartForUser } from "../shared/budgets-helpers.ts";
+import {
+  getBudgetStatusDirect,
+  resolveFinancialPeriodStartForUser,
+} from "../shared/budgets-helpers.ts";
 
 interface DashboardSummaryRequest {
   startDate?: string;
@@ -45,19 +48,13 @@ interface AccountRow {
   opening_balance_cents: number | null;
 }
 
-interface BudgetRow {
+interface BudgetProgressItem {
   id: string;
-  total_budget_cents: number | null;
-  currency: string | null;
-}
-
-interface EnvelopeRow {
-  id: string;
-  budget_id: string;
   name: string;
-  currency: string | null;
-  budget_amount_cents: number | null;
-  budget_percentage: number | null;
+  allocatedCents: number;
+  spentCents: number;
+  remainingCents: number;
+  currency: string;
 }
 
 interface DashboardActionItem {
@@ -164,15 +161,13 @@ Deno.serve(async (req: Request) => {
     const [
       transactions,
       accounts,
-      budgets,
-      envelopes,
+      budgetProgress,
       recurring,
       emailAttachmentCount,
     ] = await Promise.all([
       fetchTransactions(supabase, auth.userId, filters),
       fetchAccounts(supabase, auth.userId, filters),
-      fetchBudgets(supabase, auth.userId, filters),
-      fetchEnvelopes(supabase, auth.userId, filters),
+      fetchBudgetProgress(supabase, auth.userId, filters),
       fetchRecurring(supabase, auth.userId, filters),
       fetchEmailAttachmentCount(supabase, auth.userId, filters),
     ]);
@@ -247,12 +242,9 @@ Deno.serve(async (req: Request) => {
         recurringCount: recurring.length,
         emailAttachmentCount,
       }),
-      budgetProgress: buildBudgetProgress({
-        budgets,
-        envelopes,
-        expenseRows: detailExpenseRows,
-        displayCurrency: filters.displayCurrency,
-      }),
+      budgetProgress: budgetProgress.items,
+      // Pocket figures could not be read: say so, never show a guess.
+      budgetProgressUnavailable: budgetProgress.isUnavailable,
       topCategories: buildTopCategories(
         detailExpenseRows,
         filters.displayCurrency,
@@ -439,47 +431,56 @@ async function fetchAccounts(
   return (data ?? []) as AccountRow[];
 }
 
-async function fetchBudgets(
+/**
+ * The period's Pockets in the display currency with the spending the apps
+ * show, not a match of Pocket names to categories. A failed read marks only
+ * this section unavailable; the rest of the summary is unaffected.
+ */
+async function fetchBudgetProgress(
   supabase: any,
   userId: string,
   filters: NormalizedFilters,
-): Promise<BudgetRow[]> {
-  const financialPeriodStart = await resolveFinancialPeriodStartForUser(
-    supabase,
-    userId,
-    filters.startDate,
-  );
-  const periodStart = `${financialPeriodStart.slice(0, 7)}-01`;
-  let query = supabase
-    .from("budgets")
-    .select("id, total_budget_cents, currency")
-    .eq("period_month", periodStart)
-    .in("currency", filters.selectedCurrencies);
-  query = filters.householdId
-    ? query.eq("household_id", filters.householdId)
-    : query.eq("user_id", userId).is("household_id", null);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []) as BudgetRow[];
-}
-
-async function fetchEnvelopes(
-  supabase: any,
-  userId: string,
-  filters: NormalizedFilters,
-): Promise<EnvelopeRow[]> {
-  let query = supabase
-    .from("budget_envelopes")
-    .select(
-      "id, budget_id, name, currency, budget_amount_cents, budget_percentage",
-    )
-    .in("currency", filters.selectedCurrencies);
-  query = filters.householdId
-    ? query.eq("household_id", filters.householdId)
-    : query.eq("user_id", userId).is("household_id", null);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []) as EnvelopeRow[];
+): Promise<{ items: BudgetProgressItem[]; isUnavailable: boolean }> {
+  try {
+    let isPortfolio = false;
+    if (filters.householdId) {
+      const { data, error } = await supabase
+        .from("households")
+        .select("is_portfolio")
+        .eq("id", filters.householdId)
+        .maybeSingle();
+      if (error) throw error;
+      isPortfolio = data?.is_portfolio === true;
+    }
+    const status: any = await getBudgetStatusDirect(
+      supabase,
+      userId,
+      filters.householdId,
+      filters.startDate,
+      filters.displayCurrency,
+      isPortfolio,
+    );
+    if (status.error) throw status.error;
+    if (!status.budget) return { items: [], isUnavailable: false };
+    const items = (status.envelopes ?? []).slice(0, 12).map((envelope: any) => {
+      const allocated = Number(envelope.allocated_cents ?? 0);
+      const spent = Number(envelope.spent_cents ?? 0);
+      return {
+        id: envelope.id,
+        name: envelope.name,
+        allocatedCents: allocated,
+        spentCents: spent,
+        remainingCents: allocated - spent,
+        currency: filters.displayCurrency,
+      };
+    });
+    return { items, isUnavailable: false };
+  } catch (error) {
+    console.warn("[premium-dashboard-summary] Pockets unavailable", {
+      message: error instanceof Error ? error.message : "unknown",
+    });
+    return { items: [], isUnavailable: true };
+  }
 }
 
 async function fetchEmailAttachmentCount(
@@ -603,47 +604,6 @@ function buildActionItems(params: {
     actionHref: "#export-center",
   });
   return items;
-}
-
-function buildBudgetProgress(params: {
-  budgets: BudgetRow[];
-  envelopes: EnvelopeRow[];
-  expenseRows: TransactionRow[];
-  displayCurrency: string;
-}) {
-  const budgetById = new Map(
-    params.budgets.map((budget) => [budget.id, budget]),
-  );
-  return params.envelopes
-    .filter(
-      (envelope) =>
-        normalizeCurrency(envelope.currency) === params.displayCurrency,
-    )
-    .slice(0, 12)
-    .map((envelope) => {
-      const budget = budgetById.get(envelope.budget_id);
-      const allocated = Number(envelope.budget_amount_cents ?? 0) ||
-        Math.round(
-          (Number(budget?.total_budget_cents ?? 0) *
-            Number(envelope.budget_percentage ?? 0)) /
-            100,
-        );
-      const spent = params.expenseRows
-        .filter(
-          (row) =>
-            normalizeCategory(row.category) ===
-              normalizeCategory(envelope.name),
-        )
-        .reduce((sum, row) => sum + canonicalSpendingCents(row), 0);
-      return {
-        id: envelope.id,
-        name: envelope.name,
-        allocatedCents: allocated,
-        spentCents: spent,
-        remainingCents: allocated - spent,
-        currency: params.displayCurrency,
-      };
-    });
 }
 
 function buildTopCategories(

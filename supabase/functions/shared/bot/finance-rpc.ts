@@ -12,6 +12,19 @@ export async function readChatFinance(
   space: string | null,
   args: Record<string, unknown> = {},
 ) {
+  if (view === "pockets") {
+    // The finance read cannot write. Continue the Space's saved Pocket plan
+    // into the current cycle first, as opening the app would (best effort).
+    try {
+      const { error } = await supabase.rpc(
+        "ensure_pocket_months_for_space_v1",
+        { p_user_id: userId, p_space_id: space },
+      );
+      if (error) console.warn("[pockets] continuation skipped");
+    } catch {
+      console.warn("[pockets] continuation skipped");
+    }
+  }
   const { data, error } = await supabase.rpc("read_chat_finance_v1", {
     p_actor: userId,
     p_read: view,

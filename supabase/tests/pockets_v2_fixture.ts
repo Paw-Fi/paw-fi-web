@@ -2,7 +2,7 @@
 // database. Pocket, rollover, revision and financial-read SQL is executed from
 // the repository migrations; only auth, calendar and projection
 // infrastructure is stubbed (same approach as pocket_carry_audit_regression_test).
-import { migrationFixtureURL } from "migration-fixture.mjs";
+import { migrationFixtureURL } from "./migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 
 export const actor = "00000000-0000-0000-0000-000000000001";
@@ -183,6 +183,12 @@ export const V2_EXPLICIT_SELECTION_MIGRATION =
 export const V2_MIGRATIONS = [
   ...V2_BASE_MIGRATIONS,
   V2_EXPLICIT_SELECTION_MIGRATION,
+];
+/** One Pocket system (applied), the period-rows cast fix and the follow-up. */
+export const UNIFIED_POCKETS_MIGRATIONS = [
+  "20261215120000_pockets_unified_system.sql",
+  "20261215122000_pocket_period_privacy_result_type.sql",
+  "20261215123000_pockets_unified_followup.sql",
 ];
 
 export async function applyV2(db: PGlite, files: string[] = V2_MIGRATIONS) {

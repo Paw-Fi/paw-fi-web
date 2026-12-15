@@ -1,6 +1,6 @@
 // Isolated PostgreSQL execution. No connection to a deployed database.
 // Run with Deno's cached @electric-sql/pglite 0.3.14 runtime.
-import { migrationFixtureURL } from "migration-fixture.mjs";
+import { migrationFixtureURL } from "./migration-fixture.mjs";
 import { PGlite } from "npm:@electric-sql/pglite@0.3.14";
 
 const actor = "00000000-0000-0000-0000-000000000001";
