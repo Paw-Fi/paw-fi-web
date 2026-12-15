@@ -1,29 +1,29 @@
--- Checks for 20261215120000_pockets_unified_system.sql.
+-- Checks for 20261215120000_pockets_unified_system.sql and
+-- 20261215123000_pockets_unified_followup.sql.
 --
--- Run every block as the database owner (SQL editor). Nothing here persists:
--- blocks that call Pocket functions run inside BEGIN ... ROLLBACK.
+-- Run every block as the database owner (SQL editor). Nothing persists:
+-- blocks that call Pocket functions run inside BEGIN ... ROLLBACK. Output is
+-- counts and digests only, never amounts per user, names or identifiers.
 --
---   §1  Preflight (before): data shapes the migration has to live with.
---   §2  Snapshot: run BEFORE and AFTER the migration and compare the output.
---   §3  After: the gates are gone, the safety switches and grants are right.
---   §4  The continuation job: preview and dry run.
+--   §1  Preflight: data shapes the migrations live with.
+--   §2  Snapshot: run BEFORE and AFTER; the output must be identical.
+--   §3  After: gates retired, job removed, grants, boundaries.
+--   §4  Impact (BEFORE 20261215123000 only): Pockets whose month-view
+--       spending the one calculation corrects (same category linked twice).
 --
--- In §2 keep the window literals identical in both runs.
+-- Keep the window literals of §2 and §4 identical between runs.
 
 -- ===========================================================================
--- §1 Preflight (before the migration). Expected values are in the comments;
--- anything else is a question to answer before production, not a blocker
--- the migration silently resolves.
+-- §1 Preflight
 -- ===========================================================================
 
--- 1.1 Rollout state. Expect: three controls, writes_enabled true; activations
--- empty (non-empty rows move the persistence start earlier for their scope).
+-- 1.1 Controls and retired activation rows. Expect three controls with
+-- writes_enabled true. Activation rows no longer have any effect.
 select feature, writes_enabled from public.pocket_feature_controls order by 1;
-select feature, scope_kind, count(*), min(activated_from_month)
-from public.pocket_feature_activations group by 1, 2 order by 1, 2;
+select count(*) as retired_activation_rows from public.pocket_feature_activations;
 
 -- 1.2 Two instances of one Pocket in the same month. Continuation copies the
--- source month as it is, so duplicates would be continued too. Expect 0.
+-- source month as it is. Expect 0.
 select count(*) as duplicate_lineages
 from (
   select e.budget_id, e.rollover_group_id
@@ -31,16 +31,17 @@ from (
   group by 1, 2 having count(*) > 1
 ) d;
 
--- 1.3 Case/space variants of one category on a Pocket. Pockets without V2
--- state keep the pre-V2 calculation for these (decision D8); a Pocket that
--- gains V2 state counts such a row once. Informational.
-select count(*) as envelopes_with_duplicate_links
+-- 1.3 Pockets with the same category linked twice (case or spaces). Today's
+-- month view counts their spending twice; carry-over and the core count it
+-- once. These are the Pockets whose month view changes when the unified
+-- calculation is switched on (§4 quantifies it).
+select count(distinct l.envelope_id) as envelopes_with_duplicate_links
 from (
   select l.envelope_id
   from public.envelope_category_links l
   group by l.envelope_id, lower(trim(coalesce(l.category, '')))
   having count(*) > 1
-) d;
+) l;
 
 -- 1.4 Legacy custom-date keyed months and two rows for one anchor month.
 -- Continuation never writes over either. Informational.
@@ -55,8 +56,8 @@ select
    ) x) as anchors_with_two_rows
 from public.budgets b;
 
--- 1.5 Latest saved month without Pockets (an explicit "remove all"). These
--- scopes are never continued. Informational.
+-- 1.5 Latest saved month without Pockets (an explicit "remove all"). Never
+-- continued. Informational.
 with latest as (
   select distinct on (coalesce(b.household_id, b.user_id), upper(b.currency))
     b.id
@@ -68,40 +69,26 @@ select count(*) as scopes_ending_without_pockets
 from latest l
 where not exists (select 1 from public.budget_envelopes e where e.budget_id = l.id);
 
--- 1.6 Months saved ahead of the current calendar month with a missing month
--- between now and them. Continuation fills that gap, which changes the
--- carry-over into the saved future month: the only existing months whose
--- values can move. Expect 0; otherwise decide before production.
-select count(*) as future_months_behind_a_gap
+-- 1.6 Months saved ahead of the current month. Saved before the rollout,
+-- they keep their carry-over: the missing months before them are not filled
+-- in automatically, and those users see the existing month setup until the
+-- saved month arrives. Informational.
+select count(*) as saved_future_months,
+  count(distinct (coalesce(b.household_id, b.user_id), upper(b.currency)))
+    as scopes_with_saved_future_months
 from public.budgets b
 where date_trunc('month', b.period_month) > date_trunc('month', now())
-  and exists (select 1 from public.budget_envelopes e where e.budget_id = b.id)
-  and exists (
-    select 1
-    from generate_series(
-      date_trunc('month', now()),
-      date_trunc('month', b.period_month) - interval '1 month',
-      interval '1 month'
-    ) gap(month)
-    where not exists (
-      select 1 from public.budgets o
-      where ((b.household_id is null and o.household_id is null and o.user_id = b.user_id)
-          or (b.household_id is not null and o.household_id = b.household_id))
-        and upper(o.currency) = upper(b.currency)
-        and date_trunc('month', o.period_month) = gap.month
-    )
-  );
+  and b.continued_from_budget_id is null
+  and exists (select 1 from public.budget_envelopes e where e.budget_id = b.id);
 
 -- ===========================================================================
--- §2 Snapshot (run BEFORE and AFTER; the output must be identical).
--- Rows created by continuation after the migration are excluded through the
--- cutoff, so only pre-existing data is compared.
--- BEFORE: cutoff = now().
--- AFTER:  cutoff = (select created_at from public.pocket_system_rollout).
--- In a live database, user edits between the two runs also show up here.
+-- §2 Snapshot (BEFORE and AFTER; identical output expected)
+-- Rows created by continuation after the migrations are excluded through the
+-- cutoff. BEFORE: cutoff = now(). AFTER: cutoff = the BEFORE run's time.
+-- In a live database, user edits between the runs also show up here.
 -- ===========================================================================
 
--- 2.1 Stored configuration: counts and a digest per table.
+-- 2.1 Stored configuration and transactions.
 with params as (select now() as cutoff)
 select 'budgets' as item, count(*) as rows, md5(string_agg(concat_ws(',',
     b.id, b.user_id, b.household_id, b.period_month, b.currency,
@@ -137,35 +124,30 @@ select 'pocket_transaction_policies', count(*), md5(string_agg(concat_ws(',',
     t.expense_id, t.mode), '|' order by t.expense_id))
 from public.pocket_transaction_policies t
 union all
-select 'expenses (non-deleted)', count(*), md5(string_agg(concat_ws(',',
+select 'expenses', count(*), md5(string_agg(concat_ws(',',
     x.id, x.amount_cents, x.currency, x.date, x.category, x.user_id,
     x.household_id, x.privacy_scope, x.deleted_at), '|' order by x.id))
 from public.expenses x, params p where x.created_at < p.cutoff
 order by 1;
 
--- 2.2 Permissions on the Pocket tables (policies are not touched).
-select md5(string_agg(concat_ws(',', tablename, policyname, cmd, roles::text,
-    qual, with_check), '|' order by tablename, policyname)) as policy_digest,
-  count(*) as policies
+-- 2.2 Permissions on the Pocket tables (not touched by the migrations).
+select count(*) as policies,
+  md5(string_agg(concat_ws(',', tablename, policyname, cmd, roles::text,
+    qual, with_check), '|' order by tablename, policyname)) as policy_digest
 from pg_policies
 where schemaname = 'public'
   and tablename in ('budgets', 'budget_envelopes', 'envelope_allocations',
     'envelope_category_links', 'pocket_transaction_assignments',
     'pocket_transaction_policies', 'expenses', 'households', 'household_members');
 
--- 2.3 Computed values: spending, remaining and carry of every pre-existing
--- Pocket in a window of months, read exactly as the apps read them.
--- Rolled back: a read after the migration may continue months, which must
--- not persist here. Edit the window and the scope limit, keep them identical
--- in both runs. Months at or after the rollout month can differ only where
--- §1.6 listed a saved future month behind a gap.
+-- 2.3 What the apps show: spending, remaining and carry of every
+-- pre-existing Pocket in a window of months. Read-only months only: months
+-- before the current one, so no read here can continue anything.
 begin;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 with params as (
-  select now() as cutoff,
-    date '2026-09-01' as window_from,
-    date '2026-12-01' as window_to,
-    500 as scope_limit
+  select now() as cutoff, date '2026-09-01' as window_from,
+    date '2026-11-01' as window_to, 500 as scope_limit
 ),
 scopes as (
   select distinct b.user_id,
@@ -197,9 +179,6 @@ values_read as (
       env ->> 'automatic_incoming_cents', env ->> 'base_budget_amount_cents') as v
   from reads r
   cross join lateral jsonb_array_elements(coalesce(r.payload -> 'envelopes', '[]'::jsonb)) env
-  join public.budget_envelopes e on e.id = (env ->> 'id')::uuid
-  cross join params p
-  where e.created_at < p.cutoff
 )
 select count(distinct (user_id, scope, household_id, currency, month)) as months_read,
   count(*) as pockets_read,
@@ -210,89 +189,129 @@ from values_read;
 rollback;
 
 -- ===========================================================================
--- §3 After the migration
+-- §3 After the migrations
 -- ===========================================================================
 
--- 3.1 Rollout month: the calendar month of UTC+14 when the migration ran.
-select persistent_from_month, created_at from public.pocket_system_rollout;
+-- 3.1 Rollout instant and the start month of Spaces without a recorded one.
+select created_at as rolled_out_at, persistent_from_month as default_from_month
+from public.pocket_system_rollout;
+-- Every Pocket uses one calculation. Expect true.
+select public.pocket_envelope_is_v2_v1(gen_random_uuid()) as one_calculation;
 
--- 3.2 Availability without activation rows. Expect '-infinity',
--- '-infinity', the rollout month, and true.
+-- 3.2 The hourly job is gone. Expect no row and a null function.
+select to_regprocedure('public.continue_due_pocket_months_v1(integer)') as job_function;
+select jobname from cron.job where jobname = 'continue-pocket-months';
+
+-- 3.3 Availability without activation rows: '-infinity' for decisions and
+-- multi-currency; persistence starts per Space (personal: the user's cycle
+-- at the rollout; shared: the latest member's). Distribution only.
 select
-  public.pocket_feature_from_month_v1('transaction_assignments', 'personal', gen_random_uuid()),
-  public.pocket_feature_from_month_v1('multi_currency_pockets', 'household', gen_random_uuid()),
-  public.pocket_feature_from_month_v1('persistent_pockets', 'personal', gen_random_uuid()),
-  public.pocket_household_members_capable_v1(gen_random_uuid(), 2);
+  public.pocket_feature_from_month_v1('transaction_assignments', 'personal', gen_random_uuid()) as decisions_from,
+  public.pocket_feature_from_month_v1('multi_currency_pockets', 'household', gen_random_uuid()) as multi_currency_from,
+  public.pocket_household_members_capable_v1(gen_random_uuid(), 2) as members_capable;
+select scope_kind, from_month, count(*) as spaces
+from public.pocket_persistence_boundaries
+group by 1, 2 order by 1, 2;
+-- Right after the migration every Space with budgets has a recorded
+-- boundary: expect 0. Later, Spaces created afterwards appear here and use
+-- the rollout's UTC+14 month.
+select count(*) as spaces_without_boundary
+from (
+  select distinct 'personal' as kind, b.user_id as id from public.budgets b where b.household_id is null
+  union
+  select distinct 'household', b.household_id from public.budgets b
+  where b.household_id is not null
+    and exists (select 1 from public.household_members m where m.household_id = b.household_id)
+) s
+where not exists (
+  select 1 from public.pocket_persistence_boundaries pb
+  where pb.scope_kind = s.kind and pb.scope_id = s.id
+);
 
--- 3.3 What the apps receive for one real user. Replace the uuid. Expect
--- persistent_pockets true for the current month, transaction_assignments,
--- multi_currency_pockets and members_capable true, required 2.
-begin;
-select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-select public.get_pockets_month_v3(
-  '00000000-0000-0000-0000-000000000000'::uuid, 'personal',
-  date_trunc('month', now())::date, null, 'EUR', true, false
-) -> 'pocket_features' as pocket_features;
-rollback;
-
--- 3.4 Grants. Expect false everywhere.
+-- 3.4 Grants. Expect: false, false, false, false, true, true, false, true.
 select
-  has_function_privilege('authenticated', 'public.continue_due_pocket_months_v1(integer)', 'execute') as job_by_clients,
-  has_function_privilege('anon', 'public.continue_due_pocket_months_v1(integer)', 'execute') as job_by_anon,
   has_function_privilege('authenticated', 'public.ensure_pocket_months_unchecked_v1(uuid,text,uuid,date)', 'execute') as unchecked_by_clients,
-  has_table_privilege('authenticated', 'public.pocket_system_rollout', 'select') as rollout_by_clients;
+  has_function_privilege('authenticated', 'public.pocket_anchor_month_at_v1(uuid,timestamptz)', 'execute') as anchor_at_by_clients,
+  has_function_privilege('anon', 'public.ensure_pocket_months_for_space_v1(uuid,uuid)', 'execute') as continue_by_anon,
+  has_table_privilege('authenticated', 'public.pocket_system_rollout', 'select') as rollout_by_clients,
+  has_function_privilege('authenticated', 'public.ensure_pocket_months_for_space_v1(uuid,uuid)', 'execute') as continue_by_clients,
+  has_function_privilege('service_role', 'public.ensure_pocket_months_for_space_v1(uuid,uuid)', 'execute') as continue_by_service,
+  has_function_privilege('authenticated', 'public.get_pocket_month_for_actor_v1(uuid,text,date,uuid,text)', 'execute') as month_for_actor_by_clients,
+  has_function_privilege('service_role', 'public.get_pocket_month_for_actor_v1(uuid,text,date,uuid,text)', 'execute') as month_for_actor_by_service;
 
--- 3.5 The scheduled job (needs pg_cron). Expect one row, hourly at :23.
-select jobname, schedule, command, active from cron.job
-where jobname = 'continue-pocket-months';
-
--- ===========================================================================
--- §4 The continuation job
--- ===========================================================================
-
--- 4.1 Preview: an upper bound of the scopes the next run would continue (no
--- writes). It leaves out the job's "nearest earlier month has Pockets" rule;
--- 4.2 gives the exact numbers.
-with readers as (
-  select b.user_id, 'personal'::text as scope, null::uuid as household_id,
-    upper(b.currency) as currency
-  from public.budgets b where b.household_id is null
-  union
-  select b.user_id, 'portfolio', b.household_id, upper(b.currency)
-  from public.budgets b
-  join public.households h on h.id = b.household_id and h.is_portfolio
-  join public.household_members m on m.household_id = b.household_id and m.user_id = b.user_id
-  union
-  select m.user_id, 'household', b.household_id, upper(b.currency)
-  from public.budgets b
-  join public.households h on h.id = b.household_id and not h.is_portfolio
-  join public.household_members m on m.household_id = b.household_id
-),
-anchors as (
-  select u.user_id, public.pocket_current_anchor_month_v1(u.user_id) as anchor
-  from (select distinct user_id from readers) u
-)
-select r.scope, count(*) as due_readers, min(a.anchor), max(a.anchor)
-from readers r
-join anchors a on a.user_id = r.user_id
-where a.anchor >= public.pocket_feature_from_month_v1('persistent_pockets',
-    case when r.scope = 'personal' then 'personal' else 'household' end,
-    coalesce(r.household_id, r.user_id))
-  and not exists (
-    select 1 from public.budgets t
-    where ((r.scope = 'personal' and t.household_id is null and t.user_id = r.user_id)
-        or (r.scope <> 'personal' and t.household_id = r.household_id))
-      and upper(t.currency) = r.currency
-      and date_trunc('month', t.period_month)::date = a.anchor)
-group by 1 order by 1;
-
--- 4.2 Dry run: what one run does, rolled back. Expect failed = 0.
-begin;
-select public.continue_due_pocket_months_v1(200);
-rollback;
-
--- 4.3 After real runs: continued rows by month.
+-- 3.5 Continued months so far, by month (continuation on read).
 select date_trunc('month', period_month)::date as month, count(*) as continued_months
 from public.budgets
 where continued_from_budget_id is not null
 group by 1 order by 1;
+
+-- ===========================================================================
+-- §4 Impact, run BEFORE applying 20261215123000 (afterwards every Pocket
+-- already uses the core and the two columns agree). Per Pocket of the
+-- window: today's month-view spending versus the membership core. Every
+-- difference is expected to come from a category linked twice. Rolled back;
+-- past months only.
+-- ===========================================================================
+begin;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+with params as (
+  select date '2026-09-01' as window_from, date '2026-11-01' as window_to,
+    500 as scope_limit
+),
+scopes as (
+  select distinct b.user_id,
+    case when b.household_id is null then 'personal'
+      when h.is_portfolio then 'portfolio' else 'household' end as scope,
+    b.household_id, upper(b.currency) as currency,
+    date_trunc('month', b.period_month)::date as month
+  from public.budgets b
+  left join public.households h on h.id = b.household_id
+  cross join params p
+  where date_trunc('month', b.period_month) between p.window_from and p.window_to
+    and (b.household_id is null or exists (
+      select 1 from public.household_members m
+      where m.household_id = b.household_id and m.user_id = b.user_id))
+  order by 1, 2, 3, 4, 5
+  limit (select scope_limit from params)
+),
+reads as (
+  select s.*, public.get_pockets_month_v3(
+    s.user_id, s.scope, s.month, s.household_id, s.currency, true, false
+  ) as payload
+  from scopes s
+),
+current_values as (
+  select r.user_id, r.scope, r.household_id,
+    (r.payload ->> 'period_month')::date as period_start,
+    (env ->> 'id')::uuid as envelope_id,
+    (env ->> 'spent_cents')::bigint as current_spent,
+    coalesce(env ->> 'calculation_mode', 'legacy') as mode
+  from reads r
+  cross join lateral jsonb_array_elements(coalesce(r.payload -> 'envelopes', '[]'::jsonb)) env
+),
+core_values as (
+  select c.*, coalesce((
+    select sum(m.contribution_cents)
+    from public.pocket_envelope_members_v1(
+      c.user_id, c.scope, c.household_id, array[c.envelope_id], c.period_start,
+      public.next_financial_cycle_start(
+        c.period_start, public.user_financial_month_start_day(c.user_id)),
+      true
+    ) m
+  ), 0)::bigint as core_spent,
+  exists (
+    select 1 from public.envelope_category_links l
+    where l.envelope_id = c.envelope_id
+    group by lower(trim(coalesce(l.category, ''))) having count(*) > 1
+  ) as has_duplicate_links
+  from current_values c
+)
+select mode,
+  count(*) as pockets_compared,
+  count(*) filter (where current_spent <> core_spent) as pockets_different,
+  count(*) filter (where current_spent <> core_spent and has_duplicate_links)
+    as different_with_duplicate_links,
+  coalesce(sum(abs(current_spent - core_spent)), 0) as total_abs_difference_cents
+from core_values
+group by mode order by mode;
+rollback;

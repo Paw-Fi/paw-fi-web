@@ -24,6 +24,7 @@ import { fetchExpensesDirect } from "../shared/expenses-helpers.ts";
 import type { CustomSplits } from "../shared/expenses-helpers.ts";
 import {
   createOrUpdateBudget,
+  ensurePocketMonthsForSpace,
   resolveFinancialPeriodStartForUser,
   upsertEnvelope,
   upsertEnvelopeAllocation,
@@ -587,6 +588,8 @@ async function resolveBudgetForScope(
   _isPortfolio: boolean,
 ) {
   const budgetMonth = `${period_month.slice(0, 7)}-01`;
+  // Persistent Pockets: a Space nobody opened this cycle still has its plan.
+  await ensurePocketMonthsForSpace(supabase as any, userId, householdId);
   let query = supabase
     .from("budgets")
     .select("id, total_budget_cents, currency, period_month")

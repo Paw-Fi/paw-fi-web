@@ -931,6 +931,8 @@ export async function getBudgetStatusDirect(
   const { monthStartStr, nextMonthStr } = resolved ??
     await resolveFinancialPeriodRangeForUser(supabase, userId, period_month);
   const budgetPeriodMonth = budgetAnchorMonth(monthStartStr);
+  // Persistent Pockets: a Space nobody opened this cycle still has its plan.
+  await ensurePocketMonthsForSpace(supabase, userId, householdId);
 
   const loadBudget = async (storageMonth: string) => {
     let query = supabase
@@ -980,36 +982,8 @@ export async function getBudgetStatusDirect(
     : { data: [], error: null };
   if (allocErr) return { error: allocErr };
 
-  // Fetch category links for envelopes to calculate spend per pocket
-  const { data: links, error: linksErr } = envIds.length
-    ? await supabase
-        .from("envelope_category_links")
-        .select("envelope_id, category")
-        .in("envelope_id", envIds)
-    : { data: [], error: null };
-  if (linksErr) return { error: linksErr };
-  const categoryToEnvelope: Record<string, string[]> = {};
-  (links || []).forEach((l: any) => {
-    const cat = String(l.category || "").toLowerCase();
-    if (!cat) return;
-    const envId = String(l.envelope_id || "");
-    if (!envId) return;
-    const list = categoryToEnvelope[cat] || [];
-    list.push(envId);
-    categoryToEnvelope[cat] = list;
-  });
-
-  const spentMap: Record<string, number> = {};
   let totalSpent = resolved?.spending.totalCents ?? 0;
-  if (resolved) {
-    for (
-      const [category, cents] of Object.entries(resolved.spending.byCategory)
-    ) {
-      for (const envelopeId of categoryToEnvelope[category] ?? []) {
-        spentMap[envelopeId] = (spentMap[envelopeId] ?? 0) + cents;
-      }
-    }
-  } else {
+  if (!resolved) {
     // Fetch expenses for the month to compute spending
     let expensesQuery = supabase
       .from("expenses")
@@ -1042,37 +1016,36 @@ export async function getBudgetStatusDirect(
         Number(e.analytics_spending_multiplier || 0);
       if (amt === 0) return;
       totalSpent += amt;
-      if (
-        householdId &&
-        e.user_id !== userId &&
-        e.privacy_scope === "balances_only"
-      ) {
-        return;
-      }
-      const cat = String(e.category || "").toLowerCase();
-      const envList = categoryToEnvelope[cat];
-      if (envList && envList.length) {
-        envList.forEach((envId) => {
-          spentMap[envId] = (spentMap[envId] || 0) + amt;
-        });
-      }
     });
   }
 
-  // Pockets V2: Pockets with explicit transaction decisions or all-currency
-  // tracking use the authoritative server membership; legacy Pockets keep
-  // the calculation above unchanged.
-  const v2Spent = await loadPocketV2SpentCents(supabase, {
-    userId,
-    scope: householdId ? (isPortfolio ? "portfolio" : "household") : "personal",
-    householdId,
-    envelopeIds: envIds,
-    rangeStart: monthStartStr,
-    rangeEnd: nextMonthStr,
-  });
-  for (const [envelopeId, cents] of v2Spent) {
-    spentMap[envelopeId] = cents;
+  // The Pockets and spending the app shows for this month. Unavailable is an
+  // error, never a guess.
+  const pocketSpent = envIds.length === 0
+    ? { ok: true as const, spentByEnvelopeId: new Map<string, number>() }
+    : await loadPocketSpentCents(supabase, {
+      userId,
+      scope: householdId
+        ? (isPortfolio ? "portfolio" : "household")
+        : "personal",
+      householdId,
+      budgetMonth: budgetPeriodMonth,
+      currency,
+    });
+  if (!pocketSpent.ok) {
+    console.error("[budgets] Pocket spending unavailable", {
+      budgetId: budget.id,
+    });
+    return { error: pocketSpent.error };
   }
+  const spentMap: Record<string, number> = Object.fromEntries(
+    pocketSpent.spentByEnvelopeId,
+  );
+  // Only the Pockets the app shows (stray rows of another currency or owner
+  // are not part of this month's Pockets).
+  const shownEnvelopes = (envelopes || []).filter((e: any) =>
+    pocketSpent.spentByEnvelopeId.has(e.id)
+  );
 
   const allocMap: Record<string, number> = {};
   for (const a of allocs || []) {
@@ -1087,7 +1060,7 @@ export async function getBudgetStatusDirect(
       : "household"
     : "personal";
   const envelopeStatus: any[] = [];
-  for (const e of envelopes || []) {
+  for (const e of shownEnvelopes) {
     // Read precedence: allocation(period_month) -> budget_amount_cents -> derived from percentage
     const alloc =
       allocMap[e.id] != null
@@ -1256,87 +1229,74 @@ export function buildBudgetGauge(
 }
 
 /**
- * Spending of Pockets V2 instances (explicit assignments, all-currency
- * tracking, or any Pocket of a range that contains an expense saved with an
- * explicit Pocket) from `pocket_envelope_members_v1`. Returns an empty map for
- * legacy Pockets or when the V2 schema is not deployed, so callers keep their
- * existing behaviour.
+ * The Pockets the apps show for a month and currency, with their actual
+ * spending exactly as the apps compute it (`get_pockets_month_v3` without
+ * forecasts, run for the user by `get_pocket_month_for_actor_v1`; service
+ * role only). It applies explicit decisions, expenses saved with a Pocket and
+ * currency conversion, counts each transaction once per Pocket and continues
+ * the Space's plan. A failed read is reported, never replaced by another
+ * calculation.
  */
-export async function loadPocketV2SpentCents(
+export async function loadPocketSpentCents(
   supabase: SupabaseClient,
   options: {
     userId: string;
     scope: "personal" | "portfolio" | "household";
     householdId: string | null;
-    envelopeIds: string[];
-    rangeStart: string;
-    rangeEnd: string;
+    budgetMonth: string;
+    currency: string;
   },
-): Promise<Map<string, number>> {
-  const result = new Map<string, number>();
-  if (options.envelopeIds.length === 0) return result;
-  const { data: envelopes, error: envelopeError } = await supabase
-    .from("budget_envelopes")
-    .select("id, rollover_group_id, currency_tracking")
-    .in("id", options.envelopeIds);
-  if (envelopeError || !envelopes?.length) return result;
-  const lineages = envelopes
-    .map((row: Record<string, unknown>) => String(row.rollover_group_id ?? ""))
-    .filter((id: string) => id.length > 0);
-  const { data: decisions, error: decisionError } = lineages.length
-    ? await supabase
-      .from("pocket_transaction_assignments")
-      .select("pocket_id")
-      .in("pocket_id", lineages)
-      .neq("state", "automatic")
-      .limit(1000)
-    : { data: [], error: null };
-  if (decisionError) return result;
-  const decided = new Set(
-    (decisions ?? []).map((row: Record<string, unknown>) =>
-      String(row.pocket_id ?? "")
-    ),
-  );
-  // An expense saved with an explicit Pocket counts only where it was added:
-  // a range that contains one uses the membership core for every Pocket.
-  const { data: hasExplicitOnly, error: policyError } = await supabase.rpc(
-    "pocket_scope_has_explicit_policies_v1",
-    {
-      p_user_id: options.userId,
-      p_scope: options.scope,
-      p_household_id: options.householdId,
-      p_range_start: options.rangeStart,
-      p_range_end: options.rangeEnd,
-    },
-  );
-  const promoteAll = !policyError && hasExplicitOnly === true;
-  const v2Ids = envelopes
-    .filter((row: Record<string, unknown>) =>
-      promoteAll ||
-      row.currency_tracking === "all" ||
-      decided.has(String(row.rollover_group_id ?? ""))
-    )
-    .map((row: Record<string, unknown>) => String(row.id));
-  if (v2Ids.length === 0) return result;
-  const { data: members, error: memberError } = await supabase.rpc(
-    "pocket_envelope_members_v1",
-    {
-      p_user_id: options.userId,
-      p_scope: options.scope,
-      p_household_id: options.householdId,
-      p_envelope_ids: v2Ids,
-      p_range_start: options.rangeStart,
-      p_range_end: options.rangeEnd,
-      p_include_projected: false,
-    },
-  );
-  if (memberError) return result;
-  for (const id of v2Ids) result.set(id, 0);
-  for (const member of (members ?? []) as Record<string, unknown>[]) {
-    const envelopeId = String(member.envelope_id ?? "");
-    const contribution = member.contribution_cents;
-    if (!result.has(envelopeId) || typeof contribution !== "number") continue;
-    result.set(envelopeId, (result.get(envelopeId) ?? 0) + contribution);
+): Promise<
+  | { ok: true; spentByEnvelopeId: Map<string, number> }
+  | { ok: false; error: unknown }
+> {
+  const { data, error } = await supabase.rpc("get_pocket_month_for_actor_v1", {
+    p_actor: options.userId,
+    p_scope: options.scope,
+    p_budget_month: options.budgetMonth,
+    p_household_id: options.householdId,
+    p_currency: options.currency.toUpperCase(),
+  });
+  if (error) return { ok: false, error };
+  const envelopes = (data as { envelopes?: unknown } | null)?.envelopes;
+  if (!Array.isArray(envelopes)) {
+    return { ok: false, error: new Error("Missing Pocket month") };
   }
-  return result;
+  const spentByEnvelopeId = new Map<string, number>();
+  for (const envelope of envelopes as Record<string, unknown>[]) {
+    const cents = Number(envelope.spent_cents);
+    if (typeof envelope.id !== "string" || !Number.isFinite(cents)) {
+      return { ok: false, error: new Error("Invalid Pocket month") };
+    }
+    spentByEnvelopeId.set(envelope.id, cents);
+  }
+  return { ok: true, spentByEnvelopeId };
+}
+
+/**
+ * Continues a Space's saved Pocket configuration into the reader's current
+ * financial cycle, as opening the app would. For readers that otherwise read
+ * without writing (bots, Siri, notifications). Best effort: without it the
+ * read shows the months that exist.
+ */
+export async function ensurePocketMonthsForSpace(
+  supabase: SupabaseClient,
+  userId: string,
+  spaceId: string | null,
+): Promise<void> {
+  try {
+    const { error } = await supabase.rpc("ensure_pocket_months_for_space_v1", {
+      p_user_id: userId,
+      p_space_id: spaceId,
+    });
+    if (error) {
+      console.warn("[pockets] continuation skipped", {
+        code: (error as { code?: string }).code ?? null,
+      });
+    }
+  } catch (error) {
+    console.warn("[pockets] continuation skipped", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

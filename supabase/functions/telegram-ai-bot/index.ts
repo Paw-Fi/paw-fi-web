@@ -3286,7 +3286,10 @@ Deno.serve(async (req: Request) => {
                     contact.id,
                   );
                   const budgetId = (budgetRes as any)?.budget?.id;
-                  if (!budgetId) {
+                  if ((budgetRes as any)?.error) {
+                    // A failed read is not a missing budget.
+                    toolResult = { error: "Failed to load budget" };
+                  } else if (!budgetId) {
                     toolResult = {
                       error: "Please set a budget first for this month",
                     };

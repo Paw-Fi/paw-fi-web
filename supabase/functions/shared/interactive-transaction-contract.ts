@@ -45,10 +45,12 @@ export function parseInteractiveDestinationPolicy(
   ) {
     throw new Error("Invalid destination policy");
   }
+  const pocketLocked = input.pocketLocked === true;
   return {
-    spaceLocked: input.spaceLocked,
+    // A selected Pocket belongs to one Space: it locks that Space on its own.
+    spaceLocked: input.spaceLocked || pocketLocked,
     walletLocked: input.walletLocked,
-    pocketLocked: input.pocketLocked === true,
+    pocketLocked,
   };
 }
 

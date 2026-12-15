@@ -6,9 +6,9 @@ import ts from "typescript";
 import { householdSpendingEffectCents } from "../supabase/functions/shared/household-summary-economics.ts";
 import { readWalletLedgerPages } from "../supabase/functions/shared/wallet-ledger-pages.ts";
 
-// Pockets V2 in the wallet-capture Pocket insight: legacy Pockets keep the
-// category sum; Pockets with decisions or all-currency tracking report the
-// authoritative server membership.
+// The wallet-capture Pocket insight reports every linked Pocket's spending
+// as the app's month read shows it. A failed read leaves the Pocket out of
+// the push instead of falling back to a category sum.
 
 function extract(path, names) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
@@ -46,7 +46,8 @@ const helpers = extract("../supabase/functions/shared/budgets-helpers.ts", [
   "parseFinancialPeriodRangeUtc",
   "resolveFinancialMonthStartDay",
   "resolveFinancialPeriodRangeForUser",
-  "loadPocketV2SpentCents",
+  "loadPocketSpentCents",
+  "ensurePocketMonthsForSpace",
 ]);
 
 const pocket = {
@@ -166,18 +167,18 @@ function fixture(options = {}) {
     },
     rpc(name, args) {
       calls.push({ table: name, args });
-      if (name === "pocket_scope_has_explicit_policies_v1") {
-        return Promise.resolve(
-          options.policyError
-            ? { data: null, error: new Error("policy check failed") }
-            : { data: options.hasExplicitPolicies === true, error: null },
-        );
+      if (name === "ensure_pocket_months_for_space_v1") {
+        return Promise.resolve({ data: 0, error: null });
       }
-      assert.equal(name, "pocket_envelope_members_v1");
+      assert.equal(name, "get_pocket_month_for_actor_v1");
+      const spent = (options.members ?? []).reduce(
+        (sum, member) => sum + (member.contribution_cents ?? 0),
+        0,
+      );
       return Promise.resolve(
         options.membersError
           ? { data: null, error: new Error("members failed") }
-          : { data: options.members ?? [], error: null },
+          : { data: { envelopes: [{ id: "pocket", spent_cents: spent }] }, error: null },
       );
     },
   };
@@ -197,15 +198,20 @@ function fixture(options = {}) {
 }
 
 const membersRpc = (calls) =>
-  calls.filter((call) => call.table === "pocket_envelope_members_v1");
+  calls.filter((call) => call.table === "get_pocket_month_for_actor_v1");
 
-test("a legacy Pocket keeps the category sum and never asks for members", async () => {
-  const { calls, insight } = fixture();
+test("a Pocket without decisions reports its authoritative members", async () => {
+  const { calls, insight } = fixture({
+    members: [
+      { envelope_id: "pocket", contribution_cents: 25000 },
+      { envelope_id: "pocket", contribution_cents: 4000 },
+    ],
+  });
   const result = await insight();
   assert.equal(result.scenario, "linked");
   assert.equal(result.pocket.spentCents, 29000);
   assert.equal(result.pocket.remainingCents, 21000);
-  assert.equal(membersRpc(calls).length, 0);
+  assert.equal(membersRpc(calls).length, 1);
 });
 
 test("an all-currency Pocket reports its authoritative members", async () => {
@@ -221,13 +227,11 @@ test("an all-currency Pocket reports its authoritative members", async () => {
   assert.equal(result.pocket.remainingCents, 16463);
   // Arguments are built inside the VM realm; compare their plain shape.
   assert.deepEqual(JSON.parse(JSON.stringify(membersRpc(calls)[0].args)), {
-    p_user_id: "actor",
+    p_actor: "actor",
     p_scope: "household",
+    p_budget_month: "2026-10-01",
     p_household_id: "space",
-    p_envelope_ids: ["pocket"],
-    p_range_start: "2026-10-01",
-    p_range_end: "2026-11-01",
-    p_include_projected: false,
+    p_currency: "EUR",
   });
   assert.equal(result.monthTotalSpentCents, 29000, "Space total is unchanged");
 });
@@ -240,40 +244,24 @@ test("a Pocket with an exclusion no longer counts the removed transaction", asyn
   assert.equal((await insight()).pocket.spentCents, 25000);
 });
 
-test("a failed member read falls back to the category sum", async () => {
-  const { insight } = fixture({
-    pocket: { currency_tracking: "all" },
-    membersError: true,
-  });
-  assert.equal((await insight()).pocket.spentCents, 29000);
+test("a failed month read leaves the Pocket out instead of guessing", async () => {
+  const { insight } = fixture({ membersError: true });
+  const result = await insight();
+  assert.equal(result.scenario, "category_unlinked");
+  assert.equal(result.pocket, undefined);
+  assert.equal(result.monthTotalSpentCents, 29000, "the month is still reported");
 });
 
-test("a range with an expense saved with a Pocket computes even a legacy Pocket from its members", async () => {
+test("the Space's plan is continued before its budget is read", async () => {
   const { calls, insight } = fixture({
-    hasExplicitPolicies: true,
-    members: [{ envelope_id: "pocket", contribution_cents: 4000 }],
+    members: [{ envelope_id: "pocket", contribution_cents: 29000 }],
   });
-  const result = await insight();
-  assert.equal(result.pocket.spentCents, 4000);
+  await insight();
+  const names = calls.map((call) => call.table);
+  const continued = names.indexOf("ensure_pocket_months_for_space_v1");
+  assert.ok(continued >= 0 && continued < names.indexOf("budgets"));
   assert.deepEqual(
-    JSON.parse(JSON.stringify(membersRpc(calls)[0].args.p_envelope_ids)),
-    ["pocket"],
+    JSON.parse(JSON.stringify(calls[continued].args)),
+    { p_user_id: "actor", p_space_id: "space" },
   );
-  const policyCheck = calls.find(
-    (call) => call.table === "pocket_scope_has_explicit_policies_v1",
-  );
-  assert.deepEqual(JSON.parse(JSON.stringify(policyCheck.args)), {
-    p_user_id: "actor",
-    p_scope: "household",
-    p_household_id: "space",
-    p_range_start: "2026-10-01",
-    p_range_end: "2026-11-01",
-  });
-});
-
-test("a failed policy check keeps the previous calculation", async () => {
-  const { calls, insight } = fixture({ policyError: true });
-  const result = await insight();
-  assert.equal(result.pocket.spentCents, 29000);
-  assert.equal(membersRpc(calls).length, 0);
 });

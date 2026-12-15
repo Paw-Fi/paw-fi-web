@@ -72,7 +72,10 @@ export function PremiumDashboardHome() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <CashflowChart trends={data.trends} currency={data.period.displayCurrency} />
-          <BudgetProgressPanel budgets={data.budgetProgress} />
+          <BudgetProgressPanel
+            budgets={data.budgetProgress}
+            isUnavailable={data.budgetProgressUnavailable === true}
+          />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">

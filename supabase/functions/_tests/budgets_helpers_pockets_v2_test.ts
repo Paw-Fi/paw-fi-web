@@ -1,13 +1,17 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { loadPocketV2SpentCents } from "../shared/budgets-helpers.ts";
+import {
+  getBudgetStatusDirect,
+  loadPocketSpentCents,
+} from "../shared/budgets-helpers.ts";
 
 type Rows = Record<string, unknown>[];
 
+// Every Pocket's spending is the app's own month read. A failed or
+// incomplete read is an error, never a category-only guess.
 function fakeClient(
   tables: Record<string, Rows | Error>,
-  members: Rows | Error,
+  rpcs: Record<string, unknown | Error>,
   calls: string[] = [],
-  hasExplicitOnly: boolean | Error = false,
 ) {
   const builder = (table: string) => {
     const result = tables[table];
@@ -18,7 +22,17 @@ function fakeClient(
           ? { data: null, error: result }
           : { data: result ?? [], error: null },
       );
-    for (const method of ["select", "in", "neq", "limit"]) {
+    for (const method of [
+      "select",
+      "in",
+      "eq",
+      "is",
+      "neq",
+      "order",
+      "limit",
+      "gte",
+      "lt",
+    ]) {
       chain[method] = () => chain;
     }
     chain.then = (resolve: (value: unknown) => unknown) =>
@@ -31,19 +45,14 @@ function fakeClient(
       return builder(table);
     },
     rpc: (name: string, params: Record<string, unknown>) => {
-      if (name === "pocket_scope_has_explicit_policies_v1") {
-        calls.push(`rpc:${name}`);
-        return Promise.resolve(
-          hasExplicitOnly instanceof Error
-            ? { data: null, error: hasExplicitOnly }
-            : { data: hasExplicitOnly, error: null },
-        );
-      }
-      calls.push(`rpc:${name}:${JSON.stringify(params.p_envelope_ids)}`);
+      calls.push(
+        `rpc:${name}:${JSON.stringify(params.p_envelope_ids ?? null)}`,
+      );
+      const result = rpcs[name];
       return Promise.resolve(
-        members instanceof Error
-          ? { data: null, error: members }
-          : { data: members, error: null },
+        result instanceof Error
+          ? { data: null, error: result }
+          : { data: result ?? null, error: null },
       );
     },
     // deno-lint-ignore no-explicit-any
@@ -54,107 +63,165 @@ const options = {
   userId: "u1",
   scope: "personal" as const,
   householdId: null,
-  envelopeIds: ["legacy", "assigned", "travel"],
-  rangeStart: "2026-12-15",
-  rangeEnd: "2027-01-15",
+  budgetMonth: "2026-12-01",
+  currency: "eur",
 };
+const month = (envelopes: Rows) => ({ envelopes });
 
-Deno.test("legacy Pockets keep the caller's calculation", async () => {
+Deno.test("Pocket spending is the month read the apps show", async () => {
   const calls: string[] = [];
-  const result = await loadPocketV2SpentCents(
-    fakeClient(
-      {
-        budget_envelopes: [
-          { id: "legacy", rollover_group_id: "g1", currency_tracking: null },
-        ],
-        pocket_transaction_assignments: [],
-      },
-      [],
-      calls,
-    ),
-    { ...options, envelopeIds: ["legacy"] },
-  );
-  assertEquals(result.size, 0);
-  assertEquals(
-    calls.some((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
-    false,
-  );
+  const params: Record<string, unknown>[] = [];
+  const client = fakeClient({}, {
+    get_pocket_month_for_actor_v1: month([
+      { id: "groceries", spent_cents: 2000, calculation_mode: "legacy" },
+      { id: "travel", spent_cents: 8000, calculation_mode: "v2" },
+    ]),
+  }, calls);
+  const rpc = client.rpc;
+  client.rpc = (name: string, args: Record<string, unknown>) => {
+    params.push(args);
+    return rpc(name, args);
+  };
+  const result = await loadPocketSpentCents(client, options);
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(Object.fromEntries(result.spentByEnvelopeId), {
+    groceries: 2000,
+    travel: 8000,
+  });
+  assertEquals(calls, ["rpc:get_pocket_month_for_actor_v1:null"]);
+  assertEquals(params[0], {
+    p_actor: "u1",
+    p_scope: "personal",
+    p_budget_month: "2026-12-01",
+    p_household_id: null,
+    p_currency: "EUR",
+  });
 });
 
-Deno.test(
-  "V2 Pockets use authoritative members; missing rates excluded",
-  async () => {
-    const calls: string[] = [];
-    const result = await loadPocketV2SpentCents(
-      fakeClient(
-        {
-          budget_envelopes: [
-            { id: "legacy", rollover_group_id: "g1", currency_tracking: null },
-            {
-              id: "assigned",
-              rollover_group_id: "g2",
-              currency_tracking: "base",
-            },
-            { id: "travel", rollover_group_id: "g3", currency_tracking: "all" },
-          ],
-          pocket_transaction_assignments: [{ pocket_id: "g2" }],
-        },
-        [
-          { envelope_id: "assigned", contribution_cents: 2500 },
-          { envelope_id: "assigned", contribution_cents: -500 },
-          { envelope_id: "travel", contribution_cents: 8000 },
-          { envelope_id: "travel", contribution_cents: null },
-        ],
-        calls,
-      ),
+Deno.test("a failed or malformed month read is reported, not replaced", async () => {
+  for (
+    const reply of [
+      new Error("statement timeout"),
+      null,
+      month([
+        { id: "groceries", spent_cents: 2000 },
+        { id: "travel", spent_cents: "oops" },
+      ]),
+    ]
+  ) {
+    const result = await loadPocketSpentCents(
+      fakeClient({}, { get_pocket_month_for_actor_v1: reply }),
       options,
     );
-    assertEquals(Object.fromEntries(result), { assigned: 2000, travel: 8000 });
-    assertEquals(
-      calls.find((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
-      'rpc:pocket_envelope_members_v1:["assigned","travel"]',
+    assertEquals(result.ok, false);
+  }
+});
+
+const budgetTables = (): Record<string, Rows> => ({
+  budgets: [
+    {
+      id: "b1",
+      total_budget_cents: 60000,
+      currency: "EUR",
+      period_month: "2026-12-01",
+    },
+  ],
+  budget_envelopes: [
+    {
+      id: "groceries",
+      name: "Groceries",
+      budget_amount_cents: 30000,
+      currency: "EUR",
+      rollover_enabled: false,
+    },
+    {
+      id: "dining",
+      name: "Dining",
+      budget_amount_cents: 10000,
+      currency: "EUR",
+      rollover_enabled: false,
+    },
+    {
+      id: "stray",
+      name: "Old USD row",
+      budget_amount_cents: 5000,
+      currency: "USD",
+      rollover_enabled: false,
+    },
+  ],
+  envelope_allocations: [],
+  // Case variants of one category used to count an expense twice.
+  envelope_category_links: [
+    { envelope_id: "groceries", category: "groceries" },
+    { envelope_id: "groceries", category: "Groceries" },
+  ],
+});
+const resolved = {
+  monthStartStr: "2026-12-15",
+  nextMonthStr: "2027-01-15",
+  spending: { totalCents: 4200, byCategory: { groceries: 4200 } },
+};
+
+Deno.test(
+  "bots and Siri report the app's Pocket spending and continue the plan",
+  async () => {
+    const calls: string[] = [];
+    const status = await getBudgetStatusDirect(
+      fakeClient(
+        budgetTables(),
+        {
+          ensure_pocket_months_for_space_v1: 0,
+          // A stray row the app does not show is left out, not an error.
+          get_pocket_month_for_actor_v1: month([
+            { id: "groceries", spent_cents: 4200 },
+            { id: "dining", spent_cents: 0 },
+          ]),
+        },
+        calls,
+      ),
+      "u1",
+      null,
+      "2026-12-20",
+      "EUR",
+      false,
+      undefined,
+      resolved,
     );
+    // deno-lint-ignore no-explicit-any
+    const envelopes = (status as any).envelopes as Record<string, unknown>[];
+    assertEquals(
+      envelopes.map((e) => [e.id, e.spent_cents, e.remaining_cents]),
+      [
+        ["groceries", 4200, 25800],
+        ["dining", 0, 10000],
+      ],
+    );
+    // The plan is continued before the read; links are no longer matched here.
+    assertEquals(calls[0], "rpc:ensure_pocket_months_for_space_v1:null");
+    assertEquals(calls.includes("from:envelope_category_links"), false);
   },
 );
 
 Deno.test(
-  "a range with an explicit-only expense computes every Pocket from members",
+  "unavailable Pocket spending is an error for the reader",
   async () => {
-    const tables = {
-      budget_envelopes: [
-        { id: "legacy", rollover_group_id: "g1", currency_tracking: null },
-      ],
-      pocket_transaction_assignments: [],
-    };
-    const calls: string[] = [];
-    const result = await loadPocketV2SpentCents(
-      fakeClient(tables, [], calls, true),
-      { ...options, envelopeIds: ["legacy"] },
+    const status = await getBudgetStatusDirect(
+      fakeClient(budgetTables(), {
+        ensure_pocket_months_for_space_v1: new Error("read only"),
+        get_pocket_month_for_actor_v1: new Error("statement timeout"),
+      }),
+      "u1",
+      null,
+      "2026-12-20",
+      "EUR",
+      false,
+      undefined,
+      resolved,
     );
-    // The expense explicitly added elsewhere no longer counts here by category.
-    assertEquals(Object.fromEntries(result), { legacy: 0 });
-    assertEquals(
-      calls.find((call) => call.startsWith("rpc:pocket_envelope_members_v1")),
-      'rpc:pocket_envelope_members_v1:["legacy"]',
-    );
-    // An undeployed policy helper keeps today's behaviour.
-    const fallback = await loadPocketV2SpentCents(
-      fakeClient(tables, [], [], new Error("function does not exist")),
-      { ...options, envelopeIds: ["legacy"] },
-    );
-    assertEquals(fallback.size, 0);
+    // deno-lint-ignore no-explicit-any
+    assertEquals(Boolean((status as any).error), true);
+    // deno-lint-ignore no-explicit-any
+    assertEquals((status as any).envelopes, undefined);
   },
 );
-
-Deno.test("an undeployed V2 schema leaves the legacy behaviour", async () => {
-  const result = await loadPocketV2SpentCents(
-    fakeClient(
-      {
-        budget_envelopes: new Error("column currency_tracking does not exist"),
-      },
-      [],
-    ),
-    options,
-  );
-  assertEquals(result.size, 0);
-});

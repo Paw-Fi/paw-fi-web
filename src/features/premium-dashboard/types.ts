@@ -27,6 +27,8 @@ export interface PremiumDashboardSummary {
     actionLabel?: string;
     actionHref?: string;
   }>;
+  /** True when Pocket figures could not be read (never a guess). */
+  budgetProgressUnavailable?: boolean;
   budgetProgress: Array<{
     id: string;
     name: string;

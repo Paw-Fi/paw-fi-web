@@ -14,7 +14,8 @@ import {
   localizeNotificationCategory,
 } from "./notification-localization.ts";
 import {
-  loadPocketV2SpentCents,
+  ensurePocketMonthsForSpace,
+  loadPocketSpentCents,
   resolveFinancialPeriodRangeForUser,
 } from "./budgets-helpers.ts";
 import {
@@ -395,7 +396,6 @@ async function buildWalletPocketInsight(params: {
     },
   );
   let monthTotalSpentCents = 0;
-  const spendByCategory = new Map<string, number>();
   for (const row of expenseRows) {
     const isOtherMember = scope === "household" && row.user_id !== userId;
     if (
@@ -410,18 +410,10 @@ async function buildWalletPocketInsight(params: {
     monthTotalSpentCents = requireWalletNotificationCents(
       monthTotalSpentCents + spentCents,
     );
-    // Balance-only activity contributes to the Space total without exposing
-    // another member's categories through a pocket-specific notification.
-    if (isOtherMember && row.privacy_scope === "balances_only") continue;
-    const normalized = normalizePocketCategory(row.category || "uncategorized");
-    spendByCategory.set(
-      normalized,
-      requireWalletNotificationCents(
-        (spendByCategory.get(normalized) ?? 0) + spentCents,
-      ),
-    );
   }
 
+  // Persistent Pockets: a Space nobody opened this cycle still has its plan.
+  await ensurePocketMonthsForSpace(supabase, userId, householdId);
   let budgetQuery = supabase
     .from("budgets")
     .select("id,total_budget_cents,currency")
@@ -531,32 +523,37 @@ async function buildWalletPocketInsight(params: {
     categoriesByEnvelopeId.set(envelopeId, current);
   }
 
-  // Pockets V2: Pockets with explicit transaction decisions or all-currency
-  // tracking report the authoritative server membership; legacy Pockets keep
-  // the category sum below unchanged. A just-saved transaction has no
-  // decisions yet, so the category link still decides which Pockets match.
-  const v2SpentByEnvelopeId = await loadPocketV2SpentCents(supabase, {
+  // The category link decides which Pockets this capture is about (it has no
+  // decisions yet); their spending is the app's month read. An unavailable
+  // read leaves the Pocket out of the push instead of guessing.
+  const pocketSpent = await loadPocketSpentCents(supabase, {
     userId,
     scope,
     householdId,
-    envelopeIds: envelopeIds.filter((id) =>
-      (categoriesByEnvelopeId.get(id) ?? []).includes(normalizedCategory)
-    ),
-    rangeStart: monthStart,
-    rangeEnd: monthEndExclusive,
+    budgetMonth: periodMonth,
+    currency: budgetCurrency,
   });
+  if (!pocketSpent.ok) {
+    // The push still reports the month; it never names a Pocket figure the
+    // server could not confirm.
+    console.warn("[wallet-pocket-notification] Pocket spending unavailable");
+    return {
+      scenario: "category_unlinked",
+      monthTotalBudgetCents,
+      monthTotalSpentCents,
+      monthTotalRemainingCents,
+    };
+  }
 
   const linkedPocketSummaries: PocketSummary[] = [];
   for (const row of envelopes) {
     const id = String(row.id);
     const linkedCategories = categoriesByEnvelopeId.get(id) ?? [];
     if (!linkedCategories.includes(normalizedCategory)) continue;
+    // Only Pockets the app shows for this month.
+    if (!pocketSpent.spentByEnvelopeId.has(id)) continue;
     const spentCents = requireWalletNotificationCents(
-      v2SpentByEnvelopeId.get(id) ??
-        linkedCategories.reduce(
-          (sum, linked) => sum + (spendByCategory.get(linked) ?? 0),
-          0,
-        ),
+      pocketSpent.spentByEnvelopeId.get(id) ?? 0,
     );
     const baseLimit = requireWalletNotificationCents(
       allocationByEnvelopeId.get(id) ??

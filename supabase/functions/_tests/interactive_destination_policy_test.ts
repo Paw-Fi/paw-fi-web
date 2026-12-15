@@ -276,3 +276,24 @@ Deno.test("request and policy parsing is strict", () => {
     parseInteractiveDestinationPolicy({ version: 1, spaceLocked: "yes" }),
   );
 });
+
+Deno.test("a selected Pocket locks its Space on its own", () => {
+  const parsed = parseInteractiveDestinationPolicy({
+    version: 1,
+    spaceLocked: false,
+    walletLocked: false,
+    pocketLocked: true,
+  });
+  assertEquals(parsed, {
+    spaceLocked: true,
+    walletLocked: false,
+    pocketLocked: true,
+  });
+  const result = validateInteractiveItems(
+    [item({ spaceId: "family", explicitFields: ["spaceId"] })],
+    context({ destinationPolicy: { ...parsed!, resolved: false } }),
+  );
+  // A Space named in the input never moves an expense out of the Pocket's Space.
+  assertEquals(result.issues, []);
+  assertEquals(result.items[0].destination.householdId, null);
+});
