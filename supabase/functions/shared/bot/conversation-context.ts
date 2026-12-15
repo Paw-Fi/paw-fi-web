@@ -11,6 +11,16 @@ type SupabaseLike = {
   from: (table: string) => any;
 };
 
+/**
+ * Starts a read whose result is awaited later, so independent reads of one
+ * turn overlap instead of running one after another. A failure is surfaced
+ * where the read is awaited, not as an unhandled rejection before then.
+ */
+export function startBotRead<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => {});
+  return read;
+}
+
 export async function loadBotCategoryContext(params: {
   supabase: SupabaseLike;
   userId: string;

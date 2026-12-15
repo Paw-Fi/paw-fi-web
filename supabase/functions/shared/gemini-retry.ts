@@ -30,8 +30,8 @@ const DEFAULT_OPTIONS: Omit<
 
 /**
  * Pause before each bot model turn. The bots used to sleep 1.2 s before every
- * turn as a blanket guard against rate limits; a throttled call is already
- * retried with backoff and then moved to the fallback model, so there is no
+ * turn as a blanket guard against rate limits; a throttled call already
+ * moves to the fallback model, which is retried with backoff, so there is no
  * pause by default. BOT_GEMINI_PRE_REQUEST_DELAY_MS (milliseconds, at most
  * 5000) restores one without a deploy.
  */
@@ -155,54 +155,54 @@ export async function sendGeminiMessageWithRetry(
     try {
       return await activeChat.sendMessage(content);
     } catch (error) {
+      // A caller that names a fallback model gets it at once, whatever the
+      // failure was: waiting to retry a model that is throttled, timing out
+      // or no longer served only delays the answer. Retries with backoff are
+      // for the model that is left.
+      const canFallback =
+        !usedFallbackModel &&
+        Boolean(config.fallbackModelName) &&
+        Boolean(config.fallbackChatFactory);
+
+      if (canFallback) {
+        let history: any[] = [];
+        if (typeof (activeChat as any)?.getHistory === "function") {
+          try {
+            const loaded = await (activeChat as any).getHistory();
+            if (!Array.isArray(loaded)) {
+              throw new Error("Gemini chat history is not an array");
+            }
+            history = loaded;
+          } catch {
+            throw error;
+          }
+        }
+        console.warn(
+          `[${config.logPrefix}] switching Gemini model fallback`,
+          {
+            from: "primary",
+            to: config.fallbackModelName,
+            statusCode: extractStatusCode(error),
+            error:
+              error instanceof Error
+                ? `${error.name}: ${error.message}`
+                : String(error),
+          },
+        );
+        activeChat = config.fallbackChatFactory!(
+          config.fallbackModelName!,
+          history,
+        );
+        usedFallbackModel = true;
+        if (typeof config.onChatSwitched === "function") {
+          config.onChatSwitched(activeChat, config.fallbackModelName!);
+        }
+        continue;
+      }
+
       const shouldRetry =
         attempt < config.maxRetries && isRetryableGeminiError(error);
-
-      if (!shouldRetry) {
-        const canFallback =
-          !usedFallbackModel &&
-          Boolean(config.fallbackModelName) &&
-          Boolean(config.fallbackChatFactory) &&
-          isRetryableGeminiError(error);
-
-        if (canFallback) {
-          let history: any[] = [];
-          if (typeof (activeChat as any)?.getHistory === "function") {
-            try {
-              const loaded = await (activeChat as any).getHistory();
-              if (!Array.isArray(loaded)) {
-                throw new Error("Gemini chat history is not an array");
-              }
-              history = loaded;
-            } catch {
-              throw error;
-            }
-          }
-          console.warn(
-            `[${config.logPrefix}] switching Gemini model fallback`,
-            {
-              from: "primary",
-              to: config.fallbackModelName,
-              statusCode: extractStatusCode(error),
-              error:
-                error instanceof Error
-                  ? `${error.name}: ${error.message}`
-                  : String(error),
-            },
-          );
-          activeChat = config.fallbackChatFactory!(
-            config.fallbackModelName!,
-            history,
-          );
-          usedFallbackModel = true;
-          if (typeof config.onChatSwitched === "function") {
-            config.onChatSwitched(activeChat, config.fallbackModelName!);
-          }
-          continue;
-        }
-
-        throw error;
-      }
+      if (!shouldRetry) throw error;
 
       const backoffBase = Math.min(
         config.initialRetryDelayMs * 2 ** attempt,

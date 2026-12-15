@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 
-import { GEMINI_MODEL_FALLBACKS } from "../gemini-models.ts";
+import { BOT_REPLY_VERIFIER_MODELS } from "./bot-models.ts";
 import { createVertexGenerativeAI } from "../vertex-ai-chat.ts";
 import { botMessage, type BotMessageKey } from "./bot-messages.ts";
 import { declaresChange, REPLY_KINDS } from "./reply-intent.ts";
@@ -142,12 +142,11 @@ const REPLY_GROUNDING_SCHEMA = {
 const MAX_ASSESSED_REPLY_CHARS = 6000;
 const MAX_ASSESSED_USER_MESSAGE_CHARS = 2000;
 const DEFAULT_ASSESSOR_TIMEOUT_MS = 6000;
-// The verifier deliberately starts on a different model than the one that
-// wrote the draft, so one model's blind spot is not checked by itself.
-const DEFAULT_ASSESSOR_MODELS: readonly string[] = [
-  GEMINI_MODEL_FALLBACKS[1],
-  GEMINI_MODEL_FALLBACKS[0],
-];
+// The verifier runs on the fast model, like the chat itself, so checking a
+// reply costs little time; the fallback model only steps in when the fast
+// one fails. It is a separate call with its own instructions and the tool
+// results, not a second opinion from a different model.
+const DEFAULT_ASSESSOR_MODELS: readonly string[] = BOT_REPLY_VERIFIER_MODELS;
 
 export function buildReplyGroundingPrompt(
   replyText: string,

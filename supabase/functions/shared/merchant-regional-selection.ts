@@ -180,7 +180,7 @@ export async function selectMerchantCandidateByRegionalContext(params: {
     },
   } as any;
   const genAI = createVertexGenerativeAI(getVertexAiConfigFromEnv());
-  const modelName = GEMINI_MODEL_FALLBACKS[0];
+  const modelName = GEMINI_MODEL_FALLBACKS[1];
   const model = genAI.getGenerativeModel({
     model: modelName,
     tools,

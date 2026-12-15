@@ -39,13 +39,13 @@ import {
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
 import {
   isRetryableGeminiError,
-  botPreRequestDelayMs,
-  sendGeminiMessageWithRetry,
 } from "../shared/gemini-retry.ts";
 import {
-  createVertexBotChatSession,
   getVertexAiConfigFromEnv,
+  prewarmVertexAccessToken,
 } from "../shared/vertex-ai-chat.ts";
+import { BOT_CHAT_MODEL } from "../shared/bot/bot-models.ts";
+import { startBotChatTurn } from "../shared/bot/chat-turn.ts";
 import { upsertUserCustomCategory } from "../shared/user-categories.ts";
 import {
   buildLanguageOverride,
@@ -124,7 +124,6 @@ import {
   buildUpdateSpaceSettingsTool,
   buildUpdateTransactionTool,
   buildWalletTools,
-  cloneBotToolDeclarations,
 } from "../shared/bot/tool-definitions.ts";
 import {
   hasExplicitTransactionCurrency,
@@ -195,6 +194,7 @@ import { jsonResponse } from "../shared/bot/http-utils.ts";
 import {
   loadBotCategoryContext,
   loadGeminiChatHistory,
+  startBotRead,
 } from "../shared/bot/conversation-context.ts";
 import { finalizeBotResponseText } from "../shared/bot/response-finalization.ts";
 import {
@@ -229,9 +229,9 @@ import {
 
 // --- Constants & Types ---
 
-const MODEL_NAME = "gemini-3.1-flash-lite";
-// The next supported model after the primary; gemini-2.5-flash is deprecated.
-const FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite";
+// The model that answers a turn, shared with every other chat channel. The
+// fallback and the time limits live with it in shared/bot/chat-turn.ts.
+const MODEL_NAME = BOT_CHAT_MODEL;
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("WhatsApp");
 
 const PROCESSING_ACK_DELAY_MS = 1000;
@@ -240,9 +240,6 @@ const TWILIO_WHATSAPP_BACKLOG_CUTOFF_MS = Date.parse("2026-12-08T00:00:00Z");
 const TWILIO_MESSAGE_LOOKUP_TIMEOUT_MS = 2000;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const TYPING_FOLLOW_UP_DELAY_MS = 24000;
-const GEMINI_PRE_REQUEST_DELAY_MS = botPreRequestDelayMs();
-const GEMINI_MAX_RETRIES = 1;
-const GEMINI_REQUEST_TIMEOUT_MS = 30000;
 const WHATSAPP_CHUNK_TARGET_CHARS = 1450;
 
 type IdempotencyRecord = {
@@ -849,6 +846,8 @@ Deno.serve(async (req: Request) => {
 
   try {
     vertexConfig = getVertexAiConfigFromEnv();
+    // The sign-in token is fetched while the turn's context loads.
+    prewarmVertexAccessToken(vertexConfig);
   } catch (error) {
     console.error("[twilio-whatsapp-ai-bot] Vertex AI config error", error);
     await reportBotBackendError({
@@ -1267,14 +1266,11 @@ Deno.serve(async (req: Request) => {
       buildFinancialInsightTool(),
     ];
 
-    let activeChat = createVertexBotChatSession({
-      structuredReplies: true,
-      modelName: MODEL_NAME,
+    const botChat = startBotChatTurn({
+      logPrefix: "twilio-whatsapp-ai-bot",
       systemInstruction: appSystemInstruction,
       history: rawHistory as any,
-      tools: [
-        { function_declarations: cloneBotToolDeclarations(toolsApp) },
-      ] as any,
+      tools: toolsApp,
       vertexConfig,
     });
     let response: any = null;
@@ -1304,31 +1300,7 @@ Deno.serve(async (req: Request) => {
     let toolIterations = 0;
 
     try {
-      const result = await sendGeminiMessageWithRetry(
-        activeChat as any,
-        userMessageContent,
-        {
-          preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-          maxRetries: GEMINI_MAX_RETRIES,
-          logPrefix: "twilio-whatsapp-ai-bot",
-          fallbackModelName: FALLBACK_MODEL_NAME,
-          fallbackChatFactory: (modelName, history) => {
-            return createVertexBotChatSession({
-              structuredReplies: true,
-              modelName,
-              systemInstruction: appSystemInstruction,
-              history,
-              tools: [
-                { function_declarations: cloneBotToolDeclarations(toolsApp) },
-              ] as any,
-              vertexConfig,
-            });
-          },
-          onChatSwitched: (chatSession) => {
-            activeChat = chatSession as any;
-          },
-        },
-      );
+      const result = await botChat.send(userMessageContent);
       response = await result.response;
       functionCalls = (response.functionCalls() as any[]) || [];
       finalResponseText = response.text();
@@ -1378,7 +1350,7 @@ Deno.serve(async (req: Request) => {
           userMessage: messageText,
           ledger: turnLedger,
           assess: assessReply,
-          chat: activeChat as any,
+          chat: botChat.chat as any,
           language: userLang,
           languageLabel: userLangLabel,
           // A correction is a new user turn, which the model protocol does
@@ -2527,31 +2499,7 @@ Deno.serve(async (req: Request) => {
         break;
       }
       try {
-        const finalResult = await sendGeminiMessageWithRetry(
-          activeChat as any,
-          toolResponses,
-          {
-            preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-            maxRetries: GEMINI_MAX_RETRIES,
-            logPrefix: "twilio-whatsapp-ai-bot",
-            fallbackModelName: FALLBACK_MODEL_NAME,
-            fallbackChatFactory: (modelName, history) => {
-              return createVertexBotChatSession({
-                structuredReplies: true,
-                modelName,
-                systemInstruction: appSystemInstruction,
-                history,
-                tools: [
-                  { function_declarations: cloneBotToolDeclarations(toolsApp) },
-                ] as any,
-                vertexConfig,
-              });
-            },
-            onChatSwitched: (chatSession) => {
-              activeChat = chatSession as any;
-            },
-          },
-        );
+        const finalResult = await botChat.send(toolResponses);
         response = await finalResult.response;
         functionCalls = (response.functionCalls() as any[]) || [];
         const candidate = response.text();
@@ -2817,7 +2765,9 @@ Deno.serve(async (req: Request) => {
     return xmlResponse(buildTwimlMessage(null));
   }
 
-  await sendTwilioWhatsAppTypingIndicator(
+  // Shown while the turn starts; the turn does not wait for Twilio to
+  // acknowledge it (the helper reports its own failures).
+  void sendTwilioWhatsAppTypingIndicator(
     twilioAccountSid,
     twilioAuthToken,
     messageSid,
@@ -3192,6 +3142,11 @@ Deno.serve(async (req: Request) => {
   const userTimezone = contact.preferred_timezone || "UTC";
   const contactId = contact.id;
 
+  // The category read needs nothing from the currency read, so the two run
+  // together.
+  const categoryContextRead = startBotRead(
+    loadBotCategoryContext({ supabase, userId }),
+  );
   userCurrency = await loadLatestUserPreferredCurrency({
     supabase,
     userId,
@@ -3206,7 +3161,7 @@ Deno.serve(async (req: Request) => {
     allowedExpenseCategories,
     allowedIncomeCategories,
     categoryGuideForUser,
-  } = await loadBotCategoryContext({ supabase, userId });
+  } = await categoryContextRead;
 
   // 3. Session Management - use session from context or create new
   let session = contextData?.chat_session_id
@@ -3317,6 +3272,14 @@ Deno.serve(async (req: Request) => {
       }
     });
 
+    // The session state and the conversation history are read while the
+    // preferred Space loads.
+    const sessionStateRead = startBotRead(
+      loadSessionState(supabase, sessionId, debugNotes, WHATSAPP_DEBUG),
+    );
+    const historyRead = startBotRead(
+      loadGeminiChatHistory({ supabase, sessionId }),
+    );
     let preferredSpaceId = await loadBotPreferredSpaceId({
       supabase,
       userId,
@@ -3329,12 +3292,7 @@ Deno.serve(async (req: Request) => {
       householdId: string | null,
     ) => resolveWalletIdInScope(supabase, userId, householdId, walletName);
 
-    let sessionState = await loadSessionState(
-      supabase,
-      sessionId,
-      debugNotes,
-      WHATSAPP_DEBUG,
-    );
+    let sessionState = await sessionStateRead;
     const pendingBudgetDraft = getPendingBudget(sessionState);
     if (!pendingBudgetDraft && sessionState?.moneko_state?.pending_budget) {
       sessionState = clearPendingBudget(sessionState);
@@ -3518,7 +3476,7 @@ Deno.serve(async (req: Request) => {
       return { budgetRow, pockets: created, notSaved };
     };
 
-    const historyParts = await loadGeminiChatHistory({ supabase, sessionId });
+    const historyParts = await historyRead;
 
     const whatsappSystemInstruction =
       SYSTEM_INSTRUCTION.replace("{{DATE}}", formatDateInTimeZone(userTimezone))
@@ -3588,22 +3546,17 @@ Deno.serve(async (req: Request) => {
     ];
 
     // 6. Chat Loop (Model Turn)
-    // Image/receipt analysis on Vertex (Gemini) routinely takes 30-60s, and
-    // can spike past 60s under load. Use a longer timeout when the user
-    // attached media; keep the default for fast text-only chats.
+    // The first model answer is bounded here as well, so a turn that cannot
+    // start still gets the busy message. The limit leaves room for the fast
+    // model and then the fallback (shared/bot/chat-turn.ts).
     const hasAttachment = numMedia > 0;
-    const aiInnerTimeoutMs = hasAttachment ? 110000 : 60000;
     const aiOuterTimeoutMs = hasAttachment ? 120000 : 60000;
 
-    let activeChat = createVertexBotChatSession({
-      structuredReplies: true,
-      modelName: MODEL_NAME,
+    const botChat = startBotChatTurn({
+      logPrefix: "twilio-whatsapp-ai-bot",
       systemInstruction: whatsappSystemInstruction,
       history: historyParts as any,
-      tools: [
-        { function_declarations: cloneBotToolDeclarations(tools) },
-      ] as any,
-      timeoutMs: aiInnerTimeoutMs,
+      tools: tools,
       vertexConfig,
     });
 
@@ -3612,32 +3565,7 @@ Deno.serve(async (req: Request) => {
     let finalResponseText = "";
     let modelReplyUnavailable = false;
     try {
-      const messagePromise = sendGeminiMessageWithRetry(
-        activeChat as any,
-        userMessageContent,
-        {
-          preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-          maxRetries: GEMINI_MAX_RETRIES,
-          logPrefix: "twilio-whatsapp-ai-bot",
-          fallbackModelName: FALLBACK_MODEL_NAME,
-          fallbackChatFactory: (modelName, history) => {
-            return createVertexBotChatSession({
-              structuredReplies: true,
-              modelName,
-              systemInstruction: whatsappSystemInstruction,
-              history,
-              tools: [
-                { function_declarations: cloneBotToolDeclarations(tools) },
-              ] as any,
-              timeoutMs: aiInnerTimeoutMs,
-              vertexConfig,
-            });
-          },
-          onChatSwitched: (chatSession) => {
-            activeChat = chatSession as any;
-          },
-        },
-      );
+      const messagePromise = botChat.send(userMessageContent);
       const timeoutPromise = new Promise<never>((_, reject) =>
         setTimeout(
           () =>
@@ -3683,7 +3611,7 @@ Deno.serve(async (req: Request) => {
       : null;
     try {
       const walletRouting = await routeWalletMutationToolCall({
-        chat: activeChat as any,
+        chat: botChat.chat as any,
         response,
         functionCalls,
       });
@@ -3768,7 +3696,7 @@ Deno.serve(async (req: Request) => {
           userMessage: body,
           ledger: turnLedger,
           assess: assessReply,
-          chat: activeChat as any,
+          chat: botChat.chat as any,
           language: userLang,
           languageLabel: userLangLabel,
           // A correction is a new user turn, which the model protocol does
@@ -5535,31 +5463,7 @@ Deno.serve(async (req: Request) => {
         break;
       }
       try {
-        const nextResult = await sendGeminiMessageWithRetry(
-          activeChat as any,
-          toolResponses,
-          {
-            preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-            maxRetries: GEMINI_MAX_RETRIES,
-            logPrefix: "twilio-whatsapp-ai-bot",
-            fallbackModelName: FALLBACK_MODEL_NAME,
-            fallbackChatFactory: (modelName, history) => {
-              return createVertexBotChatSession({
-                structuredReplies: true,
-                modelName,
-                systemInstruction: whatsappSystemInstruction,
-                history,
-                tools: [
-                  { function_declarations: cloneBotToolDeclarations(tools) },
-                ] as any,
-                vertexConfig,
-              });
-            },
-            onChatSwitched: (chatSession) => {
-              activeChat = chatSession as any;
-            },
-          },
-        );
+        const nextResult = await botChat.send(toolResponses);
         response = await nextResult.response;
         functionCalls = (response.functionCalls() as any[]) || [];
         const candidate = response.text();

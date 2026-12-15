@@ -32,8 +32,6 @@ import {
 import { insertChatMessage } from "../shared/chat-helpers.ts";
 import {
   isRetryableGeminiError,
-  botPreRequestDelayMs,
-  sendGeminiMessageWithRetry,
 } from "../shared/gemini-retry.ts";
 import {
   reserveIdempotency,
@@ -55,9 +53,11 @@ import {
   resolveInternalFunctionKey,
 } from "../shared/auth.ts";
 import {
-  createVertexBotChatSession,
   getVertexAiConfigFromEnv,
+  prewarmVertexAccessToken,
 } from "../shared/vertex-ai-chat.ts";
+import { BOT_CHAT_MODEL } from "../shared/bot/bot-models.ts";
+import { startBotChatTurn } from "../shared/bot/chat-turn.ts";
 import {
   normalizeAiToolAmount,
   normalizeAiToolMoneyCents,
@@ -129,7 +129,6 @@ import {
   buildUpdateSpaceSettingsTool,
   buildUpdateTransactionTool,
   buildWalletTools,
-  cloneBotToolDeclarations,
 } from "../shared/bot/tool-definitions.ts";
 import {
   hasExplicitTransactionCurrency,
@@ -197,6 +196,7 @@ import { jsonResponse } from "../shared/bot/http-utils.ts";
 import {
   loadBotCategoryContext,
   loadGeminiChatHistory,
+  startBotRead,
 } from "../shared/bot/conversation-context.ts";
 import { finalizeBotResponseText } from "../shared/bot/response-finalization.ts";
 import {
@@ -227,9 +227,9 @@ import {
   normalizePreferredCurrency,
 } from "../shared/user-preferred-currency.ts";
 
-const MODEL_NAME = "gemini-3.1-flash-lite";
-// The next supported model after the primary; gemini-2.5-flash is deprecated.
-const FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite";
+// The model that answers a turn, shared with every other chat channel. The
+// fallback and the time limits live with it in shared/bot/chat-turn.ts.
+const MODEL_NAME = BOT_CHAT_MODEL;
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("Telegram");
 
 const PROCESSING_ACK_MESSAGES = [
@@ -268,9 +268,6 @@ const PROCESSING_ACK_DELAY_MS = 3000;
 const IDEMPOTENCY_TTL_MINUTES = 60;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const TYPING_ACTION_INTERVAL_MS = 4000;
-const GEMINI_PRE_REQUEST_DELAY_MS = botPreRequestDelayMs();
-const GEMINI_MAX_RETRIES = 1;
-const GEMINI_REQUEST_TIMEOUT_MS = 60000;
 
 type TelegramUpdate = {
   update_id?: number;
@@ -691,6 +688,8 @@ Deno.serve(async (req: Request) => {
 
   try {
     vertexConfig = getVertexAiConfigFromEnv();
+    // The sign-in token is fetched while the turn's context loads.
+    prewarmVertexAccessToken(vertexConfig);
   } catch (error) {
     console.error("[telegram-ai-bot] Vertex AI config error", error);
     await reportBotBackendError({
@@ -991,6 +990,47 @@ Deno.serve(async (req: Request) => {
           : null;
 
         const userIdForSubscription = String(contact.user_id || "");
+        // Everything the turn reads from what the context lookup returned
+        // starts here and is awaited where it is used, so these reads overlap
+        // the entitlement check and each other instead of running in a row.
+        const earlySessionId = contextData?.chat_session_id
+          ? String(contextData.chat_session_id)
+          : "";
+        const earlyReads = userIdForSubscription
+          ? {
+            currency: startBotRead(
+              loadLatestUserPreferredCurrency({
+                supabase,
+                userId: userIdForSubscription,
+                fallbackCurrency: normalizePreferredCurrency(
+                  contact.preferred_currency,
+                ),
+                onError: (error) =>
+                  debugNotes.push(
+                    `preferred currency refresh error: ${
+                      formatInvokeError(error)
+                    }`,
+                  ),
+              }),
+            ),
+            categories: startBotRead(
+              loadBotCategoryContext({
+                supabase,
+                userId: userIdForSubscription,
+              }),
+            ),
+            sessionState: earlySessionId
+              ? startBotRead(
+                loadSessionState(supabase, earlySessionId, debugNotes),
+              )
+              : null,
+            history: earlySessionId
+              ? startBotRead(
+                loadGeminiChatHistory({ supabase, sessionId: earlySessionId }),
+              )
+              : null,
+          }
+          : null;
         if (userIdForSubscription) {
           const { data: liveSubscription, error: liveSubscriptionError } =
             await supabase
@@ -1067,15 +1107,16 @@ Deno.serve(async (req: Request) => {
         const userLangLabel = getReplyLanguagePromptLabel(userLang);
         const userTimezone = contact.preferred_timezone || "UTC";
 
-        userCurrency = await loadLatestUserPreferredCurrency({
-          supabase,
-          userId,
-          fallbackCurrency: userCurrency,
-          onError: (error) =>
-            debugNotes.push(
-              `preferred currency refresh error: ${formatInvokeError(error)}`,
-            ),
-        });
+        userCurrency = await (earlyReads?.currency ??
+          loadLatestUserPreferredCurrency({
+            supabase,
+            userId,
+            fallbackCurrency: userCurrency,
+            onError: (error) =>
+              debugNotes.push(
+                `preferred currency refresh error: ${formatInvokeError(error)}`,
+              ),
+          }));
 
         const {
           categoryPreferences,
@@ -1083,7 +1124,8 @@ Deno.serve(async (req: Request) => {
           allowedExpenseCategories,
           allowedIncomeCategories,
           categoryGuideForUser,
-        } = await loadBotCategoryContext({ supabase, userId });
+        } = await (earlyReads?.categories ??
+          loadBotCategoryContext({ supabase, userId }));
         const chatHouseholds = contextData?.households || [];
         const spaceMap = new Map<
           string,
@@ -1164,10 +1206,15 @@ Deno.serve(async (req: Request) => {
           return;
         }
 
-        let sessionState = await loadSessionState(
-          supabase,
-          sessionId,
-          debugNotes,
+        // Already under way when the session existed before this turn; a
+        // session created just now is read here.
+        const sessionReadsStarted = sessionId === earlySessionId;
+        const historyRead =
+          (sessionReadsStarted ? earlyReads?.history : null) ??
+            startBotRead(loadGeminiChatHistory({ supabase, sessionId }));
+        let sessionState = await (
+          (sessionReadsStarted ? earlyReads?.sessionState : null) ??
+            loadSessionState(supabase, sessionId, debugNotes)
         );
         const lastListedRead = readLastListedTransactions(sessionState);
         if (!lastListedRead.items && lastListedRead.expired) {
@@ -1200,10 +1247,7 @@ Deno.serve(async (req: Request) => {
           userMessageContent = `[User sent a file attachment.${nameNote}${mimeNote}${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "file", file_id: "${doc.file_id}" } (or telegram_file_id: "${doc.file_id}").]`;
         }
 
-        const rawHistory = await loadGeminiChatHistory({
-          supabase,
-          sessionId,
-        });
+        const rawHistory = await historyRead;
 
         const telegramSystemInstruction =
           SYSTEM_INSTRUCTION.replace(
@@ -1296,49 +1340,20 @@ Deno.serve(async (req: Request) => {
           debugNotes.push("telegram tool set is below parity baseline");
         }
 
-        let activeChat = createVertexBotChatSession({
-          structuredReplies: true,
-          modelName: MODEL_NAME,
-          systemInstruction: telegramSystemInstruction,
-          history: rawHistory as any,
-          tools: [
-            { function_declarations: cloneBotToolDeclarations(tools) },
-          ] as any,
-          timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
-          vertexConfig,
-        });
+        const botChat = startBotChatTurn({
+      logPrefix: "telegram-ai-bot",
+      systemInstruction: telegramSystemInstruction,
+      history: rawHistory as any,
+      tools: tools,
+      vertexConfig,
+    });
         let response: any = null;
         let functionCalls: any[] = [];
         let finalResponseText = "";
         let modelReplyUnavailable = false;
 
         try {
-          const result = await sendGeminiMessageWithRetry(
-            activeChat as any,
-            userMessageContent,
-            {
-              preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-              maxRetries: GEMINI_MAX_RETRIES,
-              logPrefix: "telegram-ai-bot",
-              fallbackModelName: FALLBACK_MODEL_NAME,
-              fallbackChatFactory: (modelName, history) => {
-                return createVertexBotChatSession({
-                  structuredReplies: true,
-                  modelName,
-                  systemInstruction: telegramSystemInstruction,
-                  history,
-                  tools: [
-                    { function_declarations: cloneBotToolDeclarations(tools) },
-                  ] as any,
-                  timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
-                  vertexConfig,
-                }) as any;
-              },
-              onChatSwitched: (chatSession) => {
-                activeChat = chatSession as any;
-              },
-            },
-          );
+          const result = await botChat.send(userMessageContent);
           response = await result.response;
           functionCalls = (response.functionCalls() as any[]) || [];
           finalResponseText = response.text();
@@ -1393,7 +1408,7 @@ Deno.serve(async (req: Request) => {
 
         try {
           const walletRouting = await routeWalletMutationToolCall({
-            chat: activeChat as any,
+            chat: botChat.chat as any,
             response,
             functionCalls,
           });
@@ -1470,7 +1485,7 @@ Deno.serve(async (req: Request) => {
               userMessage: incomingText,
               ledger: turnLedger,
               assess: assessReply,
-              chat: activeChat as any,
+              chat: botChat.chat as any,
               language: replyLanguage,
               languageLabel: userLangLabel,
               // A correction is a new user turn, which the model protocol
@@ -3420,34 +3435,7 @@ Deno.serve(async (req: Request) => {
             break;
           }
           try {
-            const nextResult = await sendGeminiMessageWithRetry(
-              activeChat as any,
-              toolResponses,
-              {
-                preRequestDelayMs: GEMINI_PRE_REQUEST_DELAY_MS,
-                maxRetries: GEMINI_MAX_RETRIES,
-                logPrefix: "telegram-ai-bot",
-                fallbackModelName: FALLBACK_MODEL_NAME,
-                fallbackChatFactory: (modelName, history) => {
-                  return createVertexBotChatSession({
-                    structuredReplies: true,
-                    modelName,
-                    systemInstruction: telegramSystemInstruction,
-                    history,
-                    tools: [
-                      {
-                        function_declarations: cloneBotToolDeclarations(tools),
-                      },
-                    ] as any,
-                    timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
-                    vertexConfig,
-                  }) as any;
-                },
-                onChatSwitched: (chatSession) => {
-                  activeChat = chatSession as any;
-                },
-              },
-            );
+            const nextResult = await botChat.send(toolResponses);
             response = await nextResult.response;
             functionCalls = (response.functionCalls() as any[]) || [];
             const candidate = response.text();
@@ -3536,27 +3524,33 @@ Deno.serve(async (req: Request) => {
         });
         console.log("[telegram-ai-bot] grounding", groundingRecord.log);
 
-        // Persist the incoming user message AFTER Gemini/tool flow so history doesn't echo it.
-        await insertChatMessage(
-          supabase,
-          sessionId,
-          "user",
-          userMessageContent,
-          debugNotes,
-          false,
-        );
-
-        // The assistant row keeps a text-free record of what the tools did, so
-        // any later question about this reply can be answered from evidence.
-        await insertChatMessage(
-          supabase,
-          sessionId,
-          "assistant",
-          cleanedText,
-          debugNotes,
-          false,
-          { grounding: groundingRecord.metadata },
-        );
+        // The turn is written to the conversation history while the reply is
+        // on its way, so the user does not wait for two inserts. Both rows are
+        // stored, in order, before the turn is marked done below. The user
+        // message is stored only now, after the model flow, so the history
+        // sent to the model never echoes it.
+        const turnPersisted = startBotRead((async () => {
+          await insertChatMessage(
+            supabase,
+            sessionId,
+            "user",
+            userMessageContent,
+            debugNotes,
+            false,
+          );
+          // The assistant row keeps a text-free record of what the tools did,
+          // so any later question about this reply can be answered from
+          // evidence.
+          await insertChatMessage(
+            supabase,
+            sessionId,
+            "assistant",
+            cleanedText,
+            debugNotes,
+            false,
+            { grounding: groundingRecord.metadata },
+          );
+        })());
 
         const choiceKeyboard = buildChoiceKeyboard(cleanedText);
         console.log("[telegram-ai-bot] final", {
@@ -3608,6 +3602,7 @@ Deno.serve(async (req: Request) => {
           telegramResponseSent = true;
         }
 
+        await turnPersisted;
         await updateIdempotency(supabase, idempotencyKey, {
           status: "done",
           response_text: cleanedText,

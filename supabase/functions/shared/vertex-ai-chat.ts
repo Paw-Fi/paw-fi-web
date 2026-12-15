@@ -4,6 +4,7 @@ import {
   withStructuredReplies,
 } from "./bot/reply-intent.ts";
 import { runWithTimeout } from "./async-timeout.ts";
+import { botThinkingLevel } from "./bot/bot-models.ts";
 import { getGoogleAccessToken } from "./google-auth.ts";
 
 const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
@@ -73,6 +74,8 @@ type VertexChatSession = {
 
 type VertexChatOptions = {
   model: string;
+  /** Sent with every message of the session; a per-call value overrides it. */
+  generationConfig?: Record<string, unknown>;
   systemInstruction?: string;
   history?: VertexContent[];
   tools?: VertexTool[];
@@ -488,8 +491,13 @@ export function createVertexChatSession(
             ...(perCallOptions?.toolConfig
               ? { toolConfig: perCallOptions.toolConfig }
               : {}),
-            ...(perCallOptions?.generationConfig
-              ? { generationConfig: perCallOptions.generationConfig }
+            ...(options.generationConfig || perCallOptions?.generationConfig
+              ? {
+                generationConfig: {
+                  ...options.generationConfig,
+                  ...perCallOptions?.generationConfig,
+                },
+              }
               : {}),
           }),
           signal: AbortSignal.timeout(options.timeoutMs ?? 30000),
@@ -527,8 +535,12 @@ export function createVertexBotChatSession(
     ...tools.flatMap((tool) => tool.functionDeclarations ?? []),
     REPLY_TOOL_DECLARATION,
   ];
+  const thinkingLevel = botThinkingLevel(options.modelName);
   const session = createVertexChatSession({
     model: options.modelName,
+    ...(thinkingLevel
+      ? { generationConfig: { thinkingConfig: { thinkingLevel } } }
+      : {}),
     systemInstruction: options.systemInstruction,
     history: options.history as VertexContent[],
     tools: options.structuredReplies
