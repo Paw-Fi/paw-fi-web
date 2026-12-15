@@ -110,8 +110,26 @@ export async function resolveBotTransactionSelection(params: {
     );
   }
 
+  // The remembered transaction ("it", "that one") stands in only when the
+  // call does not describe a transaction itself. A call that names one, by
+  // position or by description, is never redirected to another remembered
+  // transaction: that could change or delete a row the user did not mean.
+  const matchArgs =
+    params.args.match &&
+      typeof params.args.match === "object" &&
+      !Array.isArray(params.args.match)
+      ? Object.values(params.args.match as Record<string, unknown>)
+      : [];
+  const describesTransaction =
+    (params.args.selection_index !== undefined &&
+      params.args.selection_index !== null &&
+      String(params.args.selection_index).trim() !== "") ||
+    matchArgs.some((value) =>
+      value !== undefined && value !== null && String(value).trim() !== ""
+    );
+
   // Fallback 1: Check active transaction context from session state
-  if (params.sessionState) {
+  if (params.sessionState && !describesTransaction) {
     const activeTransaction = readActiveTransactionContext(params.sessionState);
     if (activeTransaction?.transaction_id) {
       return await validateActiveBotTransactionId(

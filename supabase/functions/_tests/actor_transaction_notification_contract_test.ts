@@ -15,6 +15,7 @@ const saveIncome = await read("../save-income/index.ts");
 const saveBatch = await read("../save-transactions-batch/index.ts");
 const telegram = await read("../telegram-ai-bot/index.ts");
 const whatsapp = await read("../twilio-whatsapp-ai-bot/index.ts");
+const botTurn = await read("../shared/bot/bot-turn.ts");
 
 const count = (source: string, needle: string) =>
   source.split(needle).length - 1;
@@ -90,10 +91,12 @@ Deno.test(
 Deno.test(
   "chat saves request the actor push for single and batch saves",
   () => {
-    assertEquals(count(telegram, "notifyActor: true,"), 1);
-    assertEquals(count(whatsapp, "notifyActor: true,"), 2);
-    assertEquals(count(telegram, "actorNotification: { version: 1 },"), 1);
-    assertEquals(count(whatsapp, "actorNotification: { version: 1 },"), 2);
+    // Every chat path (Telegram, WhatsApp webhook, in-app chat) saves through
+    // the shared turn.
+    assertEquals(count(telegram, "runBotTurn({"), 1);
+    assertEquals(count(whatsapp, "runBotTurn({"), 2);
+    assertEquals(count(botTurn, "notifyActor: true,"), 1);
+    assertEquals(count(botTurn, "actorNotification: { version: 1 },"), 1);
   },
 );
 

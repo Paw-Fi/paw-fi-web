@@ -15,10 +15,6 @@ import {
   type VertexThinkingLevelForModel,
 } from "../shared/vertex-ai-chat.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import {
-  GEMINI_FALLBACK_MODEL,
-  GEMINI_FAST_MODEL,
-} from "../shared/gemini-models.ts";
 import type {
   AnalyzeExpenseExecutionOptions,
   AnalyzeRequestBody,
@@ -727,9 +723,9 @@ const categoryPreferencesCache = new Map<
   }
 >();
 
-const ANALYZE_PRIMARY_MODEL_NAME = GEMINI_FAST_MODEL;
+const ANALYZE_PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite";
 // Reported with legacy analysis failures: the next model that path tries.
-const ANALYZE_FALLBACK_MODEL_NAME = GEMINI_FALLBACK_MODEL;
+const ANALYZE_FALLBACK_MODEL_NAME = "gemini-3.8-flash";
 
 /**
  * Formats an SSE event message

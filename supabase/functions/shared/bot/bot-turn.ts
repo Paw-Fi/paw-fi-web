@@ -542,6 +542,7 @@ export async function runBotTurn(
     await reportBotBackendError({
       functionName: logPrefix,
       phase: "wallet_tool_routing",
+      ...(traceId ? { traceId } : {}),
       error,
     });
     if (debugEnabled) {
@@ -1333,9 +1334,11 @@ export async function runBotTurn(
                   const updates: Record<string, unknown> = {};
                   if (updatesArgs.amount != null) {
                     const amount = Number((updatesArgs as any).amount);
-                    if (!Number.isFinite(amount) || amount <= 0) {
+                    // update-expense decides whether 0 is allowed (it is for
+                    // reminder templates); a negative amount never is.
+                    if (!Number.isFinite(amount) || amount < 0) {
                       toolResult = {
-                        error: "Invalid amount. Use a value greater than 0.",
+                        error: "Invalid amount. Use a value of 0 or more.",
                       };
                     } else {
                       updates.amount_cents = Math.round(amount * 100);
@@ -2162,6 +2165,7 @@ export async function runBotTurn(
         await reportBotBackendError({
           functionName: logPrefix,
           phase: "tool_result",
+          ...(traceId ? { traceId } : {}),
           error: (toolResult as any).error,
           context: { toolName: call.name },
         });

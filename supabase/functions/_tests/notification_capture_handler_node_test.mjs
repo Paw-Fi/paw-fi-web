@@ -455,13 +455,14 @@ test("notification AI obeys the whole request deadline and checkpoints its verif
   t.mock.timers.tick(20_000);
   const error = await pending;
   assert.equal(error.message, "NOTIFICATION_CLASSIFICATION_TIMEOUT");
-  assert.deepEqual(attempts, [lite31, lite35]);
-  assert.deepEqual(aborted, [lite35]);
+  // The fast model classified; its verifier call on the same model stalled.
+  assert.deepEqual(attempts, [fast, fast]);
+  assert.deepEqual(aborted, [fast]);
   assert.deepEqual(
     metrics.map((metric) => metric.timeoutMs),
     [20_000, 20_000],
   );
-  assert.equal(checkpoint.verifierModel, flash38);
+  assert.equal(checkpoint.verifierModel, fallback);
   assert.equal(Date.now(), 21_000);
 });
 
@@ -473,9 +474,9 @@ test("a verifier fallback resumes with a fresh budget and no reclassification", 
     ...classifierParams,
     checkpoint: {
       version: 1,
-      model: lite31,
+      model: fast,
       proposal: ignoredProposal,
-      verifierModel: lite35,
+      verifierModel: fast,
     },
     onCheckpoint: async (state) => {
       checkpoint = structuredClone(state);
@@ -484,7 +485,7 @@ test("a verifier fallback resumes with a fresh budget and no reclassification", 
       getGenerativeModel: ({ model }) => ({
         generateContent: (request, { signal }) => {
           requests.push({ model, request });
-          if (model === flash38)
+          if (model === fallback)
             return Promise.resolve(modelResponse(approval));
           return new Promise((_resolve, reject) =>
             signal.addEventListener("abort", () => reject(signal.reason), {
@@ -506,10 +507,10 @@ test("a verifier fallback resumes with a fresh budget and no reclassification", 
     checkpoint,
   });
   assert.equal(result.action, "ignore");
-  assert.equal(result.verificationModel, flash38);
+  assert.equal(result.verificationModel, fallback);
   assert.deepEqual(
     requests.map((item) => item.model),
-    [lite35, flash38],
+    [fast, fallback],
   );
   assert.equal(
     requests[0].request.contents[0].parts[0].text.includes("JSON data): []."),
@@ -694,11 +695,12 @@ test("verifier request failures retain the verification phase and preserve retry
   const ignored = { action: "ignore", eventStatus: "informational", confidence: 1 };
   const error = await classificationFailure([
     ignored,
-    ...classifier.ANDROID_NOTIFICATION_MODELS.slice(1).map(() => failingProvider(503)),
+    // Every model may verify, the classifier's own included.
+    ...classifier.ANDROID_NOTIFICATION_MODELS.map(() => failingProvider(503)),
   ]);
   const failure = classifier.buildAndroidNotificationFailureResult(error);
   assert.equal(failure.retryable, true);
-  assert.equal(failure.diagnostics.length, classifier.ANDROID_NOTIFICATION_MODELS.length - 1);
+  assert.equal(failure.diagnostics.length, classifier.ANDROID_NOTIFICATION_MODELS.length);
   for (const diagnostic of failure.diagnostics) {
     assert.equal(diagnostic.phase, "verification");
     assert.equal(diagnostic.httpStatus, 503);
@@ -782,11 +784,9 @@ test("request diagnostics preserve fallback order and independent financial/cate
       },
     },
   });
-  assert.deepEqual(models, [
-    classifier.ANDROID_NOTIFICATION_MODELS[0],
-    classifier.ANDROID_NOTIFICATION_MODELS[1],
-    classifier.ANDROID_NOTIFICATION_MODELS[2],
-  ]);
+  // The fast model failed in this capture, so the fallback classifies and
+  // verifies.
+  assert.deepEqual(models, [fast, fallback, fallback]);
   assert.equal(result.action, "save_transaction");
   assert.equal(result.category, "other");
   assert.equal(result.categoryVerified, true);
@@ -843,7 +843,8 @@ test("large multilingual notification catalogs stay in prompts instead of catego
   assert.equal(result.currency, "THB");
   assert.equal(result.amount, 12.99);
   assert.equal(requests.length, 2);
-  assert.notEqual(requests[0].model, requests[1].model);
+  // Classification and verification are separate calls on the fast model.
+  assert.deepEqual(requests.map(({ model }) => model), [fast, fast]);
   for (const [index, { request }] of requests.entries()) {
     const properties = request.generationConfig.responseSchema.properties;
     assert.equal(properties.category.type, "STRING");
@@ -1062,24 +1063,24 @@ async function replayNotificationProviderSchedule(
   };
 }
 
-const [lite31, lite35, flash38] = classifier.ANDROID_NOTIFICATION_MODELS;
+const [fast, fallback] = classifier.ANDROID_NOTIFICATION_MODELS;
 for (const [name, schedule, forbidden] of [
   ["429 classifier is not immediately reused as verifier", {
-    [`classification:${lite31}`]: { delay: 400, status: 429 },
-    [`classification:${lite35}`]: { delay: 1700 },
-    [`verification:${lite31}`]: {},
-    [`verification:${flash38}`]: { delay: 4000 },
-  }, `verification:${lite31}`],
-  ["slow classifier leaves time for a healthy independent verifier", {
-    [`classification:${lite31}`]: {},
-    [`classification:${lite35}`]: { delay: 1000 },
-    [`verification:${lite31}`]: {},
-    [`verification:${flash38}`]: { delay: 4000 },
-  }, `verification:${lite31}`],
+    [`classification:${fast}`]: { delay: 400, status: 429 },
+    [`classification:${fallback}`]: { delay: 1700 },
+    [`verification:${fast}`]: {},
+    [`verification:${fallback}`]: { delay: 4000 },
+  }, `verification:${fast}`],
+  ["slow classifier leaves time for a healthy verifier", {
+    [`classification:${fast}`]: {},
+    [`classification:${fallback}`]: { delay: 1000 },
+    [`verification:${fast}`]: {},
+    [`verification:${fallback}`]: { delay: 4000 },
+  }, `verification:${fast}`],
   ["slow verifier leaves enough time for its healthy fallback", {
-    [`classification:${lite31}`]: { delay: 2000 },
-    [`verification:${lite35}`]: {},
-    [`verification:${flash38}`]: { delay: 4000 },
+    [`classification:${fast}`]: { delay: 2000 },
+    [`verification:${fast}`]: {},
+    [`verification:${fallback}`]: { delay: 4000 },
   }, null],
 ]) {
   test(`production timeout schedule: ${name}`, async t => {
@@ -1088,7 +1089,7 @@ for (const [name, schedule, forbidden] of [
     assert.equal(run.result.action, "save_transaction");
     assert.equal(run.result.amount, 12.99);
     assert.equal(run.result.currency, "THB");
-    assert.equal(run.result.verificationModel, flash38);
+    assert.equal(run.result.verificationModel, fallback);
     if (forbidden && run.requestCount === 1) assert.ok(!run.attempts.includes(forbidden));
     assert.ok(run.requestCount <= 4);
     assert.ok(run.metrics.every(metric => metric.timeoutMs <= 20000));
@@ -1096,9 +1097,11 @@ for (const [name, schedule, forbidden] of [
   });
 }
 
-test("unavailable independent verification never self-verifies and remains retryable", async () => {
+test("verification is unavailable once every model failed in this capture, and remains retryable", async () => {
   const error = await classificationFailure([
-    failingProvider(429), failingProvider(503), ignoredProposal,
+    // The fast classifier is throttled, the fallback classifies, and the
+    // fallback's verification fails: no model is left in this attempt.
+    failingProvider(429), ignoredProposal, failingProvider(503),
   ]);
   const failure = classifier.buildAndroidNotificationFailureResult(error);
   assert.equal(failure.diagnosticCode, "NOTIFICATION_VERIFICATION_UNAVAILABLE");
@@ -1118,7 +1121,7 @@ test("unavailable independent verification never self-verifies and remains retry
     } },
   });
   assert.equal(recovered.action, "ignore");
-  assert.deepEqual(models, [lite31, lite35]);
+  assert.deepEqual(models, [fast, fast]);
 });
 
 test("a response after the full deadline cannot authorize an ignore and advances extraction", async (t) => {
@@ -1144,13 +1147,13 @@ test("a response after the full deadline cannot authorize an ignore and advances
     /NOTIFICATION_CLASSIFICATION_TIMEOUT/,
   );
   assert.equal(calls, 1);
-  assert.equal(checkpoint.model, lite35);
+  assert.equal(checkpoint.model, fallback);
   assert.equal(checkpoint.proposal, undefined);
 });
 
 test("failure digest includes successful attempt budgets and pipeline without private notification text", async () => {
   const attempt = {
-    phase: "classification", model: lite35, latencyMs: 1700, timeoutMs: 6000,
+    phase: "classification", model: fallback, latencyMs: 1700, timeoutMs: 6000,
     outcome: "response", promptTokenCount: 100, candidatesTokenCount: 50,
     thoughtsTokenCount: 0, totalTokenCount: 150,
   };
@@ -1174,13 +1177,15 @@ test("failure digest includes successful attempt budgets and pipeline without pr
 
 test("a failed verifier is also skipped if disagreement requires another classifier", async () => {
   const attempts = [];
-  const outputs = {
-    [`classification:${lite31}`]: ignoredProposal,
-    [`verification:${lite35}`]: failingProvider(503),
-    [`verification:${flash38}`]: { financialVerdict: "REJECT" },
-    [`classification:${flash38}`]: ignoredProposal,
-    [`verification:${lite31}`]: approval,
-  };
+  // In order: the fast verifier fails, the fallback rejects the proposal, and
+  // the reclassification skips the failed fast model.
+  const steps = [
+    [`classification:${fast}`, ignoredProposal],
+    [`verification:${fast}`, failingProvider(503)],
+    [`verification:${fallback}`, { financialVerdict: "REJECT" }],
+    [`classification:${fallback}`, ignoredProposal],
+    [`verification:${fallback}`, approval],
+  ];
   const result = await classifier.classifyAndroidNotification({
     ...classifierParams,
     genAI: { getGenerativeModel: ({ model, systemInstruction }) => ({
@@ -1188,68 +1193,75 @@ test("a failed verifier is also skipped if disagreement requires another classif
         const phase = systemInstruction.includes("independent") ? "verification" : "classification";
         const key = `${phase}:${model}`;
         attempts.push(key);
-        assert.ok(outputs[key], `unexpected retry of failed model ${key}`);
-        if (outputs[key] instanceof Error) throw outputs[key];
-        return modelResponse(outputs[key]);
+        const step = steps[attempts.length - 1];
+        assert.ok(step && step[0] === key, `unexpected attempt ${key}`);
+        if (step[1] instanceof Error) throw step[1];
+        return modelResponse(step[1]);
       },
     }) },
   });
   assert.equal(result.action, "ignore");
-  assert.deepEqual(attempts, Object.keys(outputs));
+  assert.deepEqual(attempts, steps.map(([key]) => key));
 });
 
-for (const [name, schedule, maxRequests] of [
+for (const [name, schedule, maxRequests, verifier] of [
   [
     "7-second extraction and 2-second verification finish without premature cancellation",
     {
-      [`classification:${lite31}`]: { delay: 7000 },
-      [`verification:${lite35}`]: { delay: 2000 },
+      [`classification:${fast}`]: { delay: 7000 },
+      [`verification:${fast}`]: { delay: 2000 },
     },
     1,
+    "fast",
   ],
   [
     "11-second primary verification retains its full opportunity",
     {
-      [`classification:${lite31}`]: { delay: 1000 },
-      [`verification:${lite35}`]: { delay: 11000 },
+      [`classification:${fast}`]: { delay: 1000 },
+      [`verification:${fast}`]: { delay: 11000 },
     },
     1,
+    "fast",
   ],
   [
     "a clipped extraction resumes before retrying the first slow model",
     {
-      [`classification:${lite31}`]: {},
-      [`classification:${lite35}`]: { delay: 7000 },
-      [`verification:${lite31}`]: { delay: 1000 },
+      [`classification:${fast}`]: {},
+      [`classification:${fallback}`]: { delay: 7000 },
+      [`verification:${fallback}`]: { delay: 1000 },
     },
     2,
+    "fallback",
   ],
   [
     "verification resumes without repeating a 14-second extraction",
     {
-      [`classification:${lite31}`]: { delay: 14000 },
-      [`verification:${lite35}`]: { delay: 11000 },
+      [`classification:${fast}`]: { delay: 14000 },
+      [`verification:${fast}`]: { delay: 11000 },
     },
     2,
+    "fast",
   ],
   [
     "a clipped fallback verifier gets a full attempt on retry",
     {
-      [`classification:${lite31}`]: { delay: 1000 },
-      [`verification:${lite35}`]: {},
-      [`verification:${flash38}`]: { delay: 11000 },
+      [`classification:${fast}`]: { delay: 1000 },
+      [`verification:${fast}`]: {},
+      [`verification:${fallback}`]: { delay: 11000 },
     },
     3,
+    "fallback",
   ],
   [
-    "two stalled classifiers do not permanently exclude a fast verifier",
+    "a stalled classifier does not permanently exclude it as a fast verifier",
     {
-      [`classification:${lite31}`]: {},
-      [`classification:${lite35}`]: {},
-      [`classification:${flash38}`]: { delay: 1000 },
-      [`verification:${lite31}`]: { delay: 1000 },
+      [`classification:${fast}`]: {},
+      [`classification:${fallback}`]: { delay: 1000 },
+      [`verification:${fallback}`]: {},
+      [`verification:${fast}`]: { delay: 1000 },
     },
-    3,
+    2,
+    "fast",
   ],
 ]) {
   test(`durable scheduling: ${name}`, async (t) => {
@@ -1263,7 +1275,10 @@ for (const [name, schedule, maxRequests] of [
     assert.equal(run.result.amount, 12.99);
     assert.equal(run.result.currency, "THB");
     assert.equal(run.result.merchant, proposal.merchant);
-    assert.notEqual(run.result.verificationModel, run.result.model);
+    assert.equal(
+      run.result.verificationModel,
+      verifier === "fast" ? fast : fallback,
+    );
     assert.equal(run.requestCount, maxRequests);
     if (
       name.startsWith("verification resumes") ||
@@ -1325,16 +1340,17 @@ test("checkpoint failures stop immediately before another model or financial mut
   }
 });
 
-test("persisted proposal still requires evidence validation and independent verification", async () => {
+test("persisted proposal still requires evidence validation and verification", async () => {
   for (const checkpoint of [
-    { version: 1, model: lite31, proposal }, // Source evidence is absent.
+    { version: 1, model: fast, proposal }, // Source evidence is absent.
     {
       version: 1,
-      model: lite31,
+      model: fast,
       proposal: ignoredProposal,
-      verifierModel: lite31,
-    }, // Self verifier is invalid.
-    { version: 99, model: lite31, proposal: ignoredProposal },
+      verifierModel: "gemini-3.1-flash-lite",
+    }, // A verifier that is no longer served is invalid.
+    { version: 1, model: "gemini-3.1-flash-lite", proposal: ignoredProposal },
+    { version: 99, model: fast, proposal: ignoredProposal },
   ]) {
     const calls = [];
     const result = await classifier.classifyAndroidNotification({
@@ -1357,8 +1373,10 @@ test("persisted proposal still requires evidence validation and independent veri
       },
     });
     assert.equal(result.action, "ignore");
-    assert.notEqual(result.model, result.verificationModel);
+    // The proposal is classified again, then verified by a separate call.
     assert.equal(calls[0].verification, false);
+    assert.equal(calls.at(-1).verification, true);
+    assert.equal(calls.length, 2);
   }
 });
 
@@ -1423,9 +1441,9 @@ test("resumed proposals freeze their date and preserve recurrence without trusti
 test("handler resumes only the exact source and pipeline and clears terminal checkpoints", async () => {
   const state = {
     version: 1,
-    model: lite31,
+    model: fast,
     proposal: ignoredProposal,
-    verifierModel: lite35,
+    verifierModel: fast,
   };
   const first = await handlerFixture({
     classify: async (params) => {
@@ -1484,7 +1502,7 @@ test("handler checkpoint DB errors and lost leases never dispatch a save", async
     const response = await handlerFixture({
       ...options,
       classify: async (params) => {
-        await params.onCheckpoint({ version: 1, model: lite31 });
+        await params.onCheckpoint({ version: 1, model: fast });
         assert.fail(
           "checkpoint must not acknowledge an unowned or failed write",
         );
@@ -1506,8 +1524,8 @@ for (const [classificationMs, verificationMs] of [
     const run = await replayNotificationProviderSchedule(
       t,
       {
-        [`classification:${lite31}`]: { delay: classificationMs },
-        [`verification:${lite35}`]: { delay: verificationMs },
+        [`classification:${fast}`]: { delay: classificationMs },
+        [`verification:${fast}`]: { delay: verificationMs },
       },
       2,
     );
@@ -1526,9 +1544,9 @@ test("slow context cannot keep a resumed verifier pinned forever", async (t) => 
   fakeClassifierClock(t);
   let checkpoint = {
     version: 1,
-    model: lite31,
+    model: fast,
     proposal: ignoredProposal,
-    verifierModel: lite35,
+    verifierModel: fast,
   };
   const attempts = [];
   const params = {
@@ -1540,7 +1558,7 @@ test("slow context cannot keep a resumed verifier pinned forever", async (t) => 
       getGenerativeModel: ({ model }) => ({
         generateContent: (_request, { signal }) => {
           attempts.push(model);
-          if (model === flash38)
+          if (model === fallback)
             return Promise.resolve(modelResponse(approval));
           return new Promise((_resolve, reject) =>
             signal.addEventListener("abort", () => reject(signal.reason), {
@@ -1561,23 +1579,22 @@ test("slow context cannot keep a resumed verifier pinned forever", async (t) => 
   await flushMicrotasks();
   t.mock.timers.tick(14000);
   assert.equal((await pending).message, "NOTIFICATION_CLASSIFICATION_TIMEOUT");
-  assert.equal(checkpoint.verifierModel, flash38);
+  assert.equal(checkpoint.verifierModel, fallback);
   const result = await classifier.classifyAndroidNotification({
     ...params,
     checkpoint,
     deadlineAt: Date.now() + 14000,
   });
-  assert.equal(result.verificationModel, flash38);
-  assert.deepEqual(attempts, [lite35, flash38]);
+  assert.equal(result.verificationModel, fallback);
+  assert.deepEqual(attempts, [fast, fallback]);
 });
 
 test("an extended provider outage remains retryable and rotates durable extraction progress", async (t) => {
   const run = await replayNotificationProviderSchedule(
     t,
     {
-      [`classification:${lite31}`]: {},
-      [`classification:${lite35}`]: {},
-      [`classification:${flash38}`]: {},
+      [`classification:${fast}`]: {},
+      [`classification:${fallback}`]: {},
     },
     4,
   );
@@ -1587,21 +1604,21 @@ test("an extended provider outage remains retryable and rotates durable extracti
     true,
   );
   assert.deepEqual(run.attempts, [
-    `classification:${lite31}`,
-    `classification:${lite35}`,
-    `classification:${flash38}`,
-    `classification:${lite31}`,
+    `classification:${fast}`,
+    `classification:${fallback}`,
+    `classification:${fast}`,
+    `classification:${fallback}`,
   ]);
-  assert.equal(run.checkpoint.model, lite35);
+  assert.equal(run.checkpoint.model, fast);
   assert.equal(run.checkpoint.proposal, undefined);
 });
 
 test("changed notification, timestamp or source cannot reuse a checkpoint under the same event key", async () => {
   const state = {
     version: 1,
-    model: lite31,
+    model: fast,
     proposal: ignoredProposal,
-    verifierModel: lite35,
+    verifierModel: fast,
   };
   const first = await handlerFixture({
     classify: async (params) => {
@@ -1658,7 +1675,7 @@ test("a checkpoint never bypasses current Plus, Space or wallet authorization", 
         processingToken: "token",
         attemptNumber: 2,
         checkpoint: {
-          state: { version: 1, model: lite31, proposal: ignoredProposal },
+          state: { version: 1, model: fast, proposal: ignoredProposal },
         },
       },
       classify: async () => assert.fail("denied actor must not resume AI work"),

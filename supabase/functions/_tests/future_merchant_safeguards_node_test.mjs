@@ -473,21 +473,26 @@ test("every future email/wallet/bot save branch carries the logo decision", () =
     true,
     "wallet must persist abstention",
   );
-  const bots = ["telegram-ai-bot", "twilio-whatsapp-ai-bot"];
-  for (const name of bots) {
+  // Both bots save through the shared turn, which uses the original text.
+  for (const name of ["telegram-ai-bot", "twilio-whatsapp-ai-bot"]) {
     const source = readFileSync(
       new URL(`../${name}/index.ts`, import.meta.url),
       "utf8",
     );
-    assert.equal(
-      source.includes("merchantSourceText: userMessageContent"),
-      true,
-      `${name} single creates must use original text`,
-    );
-    assert.equal(
-      source.includes("sourceText: userMessageContent"),
-      true,
-      `${name} batches must use original text`,
-    );
+    assert.equal(source.includes("runBotTurn({"), true, name);
   }
+  const turn = readFileSync(
+    new URL("../shared/bot/bot-turn.ts", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    turn.includes("merchantSourceText: userMessageContent"),
+    true,
+    "bot single creates must use original text",
+  );
+  assert.equal(
+    turn.includes("sourceText: userMessageContent"),
+    true,
+    "bot batches must use original text",
+  );
 });
