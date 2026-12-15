@@ -1,7 +1,11 @@
+/** The fast model every AI feature tries first. */
+export const GEMINI_FAST_MODEL = "gemini-3.5-flash-lite";
+/** Slower and more expensive: only used when the fast model fails. */
+export const GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
+
 export const GEMINI_MODEL_FALLBACKS = [
-  "gemini-3.1-flash-lite",
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
+  GEMINI_FAST_MODEL,
+  GEMINI_FALLBACK_MODEL,
 ] as const;
 
 const GEMINI_MODEL_FALLBACK_SET = new Set<string>(GEMINI_MODEL_FALLBACKS);

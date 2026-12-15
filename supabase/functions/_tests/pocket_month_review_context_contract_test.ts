@@ -183,9 +183,9 @@ Deno.test(
       "The backend must own deterministic cash-flow statuses rather than trusting model strings",
     );
     assert(
-      functionSource.includes("GEMINI_MODEL_FALLBACKS[1]") &&
+      functionSource.includes("POCKET_REVIEW_MODELS = GEMINI_MODEL_FALLBACKS") &&
         functionSource.includes("for (const model of POCKET_REVIEW_MODELS)"),
-      "The premium financial review must prefer the full Flash model over Flash Lite",
+      "The review tries the fast model first and the fallback model after it",
     );
     assert(
       functionSource.includes("error instanceof SyntaxError") &&

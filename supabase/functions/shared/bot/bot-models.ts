@@ -1,15 +1,15 @@
-import { GEMINI_MODEL_FALLBACKS } from "../gemini-models.ts";
+import { GEMINI_FALLBACK_MODEL, GEMINI_FAST_MODEL } from "../gemini-models.ts";
 
 // The models every chat bot turn uses, on every channel (Telegram, WhatsApp,
 // in-app chat). They are defined once so the channels cannot drift apart.
 
 /** Answers every turn: the fast model. */
-export const BOT_CHAT_MODEL: string = GEMINI_MODEL_FALLBACKS[1];
+export const BOT_CHAT_MODEL: string = GEMINI_FAST_MODEL;
 /**
  * Slower and more expensive: used only when the fast model fails or does not
  * answer in time, never as part of a normal turn.
  */
-export const BOT_FALLBACK_MODEL: string = GEMINI_MODEL_FALLBACKS[2];
+export const BOT_FALLBACK_MODEL: string = GEMINI_FALLBACK_MODEL;
 
 /** The reply verifier tries the fast model first, then the fallback. */
 export const BOT_REPLY_VERIFIER_MODELS: readonly string[] = [

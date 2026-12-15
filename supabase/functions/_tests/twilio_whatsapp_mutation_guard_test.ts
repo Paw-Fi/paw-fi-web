@@ -330,17 +330,29 @@ Deno.test("every Telegram and WhatsApp chat path uses the shared finalizer", asy
   const telegramSource = await Deno.readTextFile(
     new URL("../telegram-ai-bot/index.ts", import.meta.url),
   );
-
-  assertEquals(
-    (whatsappSource.match(/finalizeBotResponseText\(/g) || []).length,
-    2,
+  const turnSource = await Deno.readTextFile(
+    new URL("../shared/bot/bot-turn.ts", import.meta.url),
   );
+
+  // Every chat path (WhatsApp webhook, in-app chat, Telegram) runs the shared
+  // turn, which finalizes the reply once.
+  assertEquals((whatsappSource.match(/runBotTurn\(\{/g) || []).length, 2);
+  assertEquals((telegramSource.match(/runBotTurn\(\{/g) || []).length, 1);
+  assertEquals(
+    (turnSource.match(/finalizeBotResponseText\(/g) || []).length,
+    1,
+  );
+  assertEquals(turnSource.includes("sanitizeBotUserFacingText"), false);
   // Replies are never passed through a word replacement: it rewrote the
   // user's own category names and descriptions.
   assertEquals(whatsappSource.includes("sanitizeBotUserFacingText"), false);
   assertEquals(
     (telegramSource.match(/finalizeBotResponseText\(/g) || []).length,
-    1,
+    0,
+  );
+  assertEquals(
+    (whatsappSource.match(/finalizeBotResponseText\(/g) || []).length,
+    0,
   );
   assertEquals(telegramSource.includes("sanitizeBotUserFacingText"), false);
 });

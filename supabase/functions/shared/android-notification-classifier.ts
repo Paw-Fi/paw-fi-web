@@ -1,6 +1,9 @@
 import { runWithTimeout } from "./async-timeout.ts";
 import { VALID_CURRENCIES } from "./currency-validator.ts";
-import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import {
+  GEMINI_FAST_MODEL,
+  GEMINI_MODEL_FALLBACKS,
+} from "./gemini-models.ts";
 import { AI_CATEGORY_POLICY } from "./ai-category-policy.ts";
 
 const MIN_AUTOSAVE_CONFIDENCE = 0.9;
@@ -387,8 +390,7 @@ export function readAndroidNotificationCheckpoint(
     (!state.proposal ||
       !ANDROID_NOTIFICATION_MODELS.some(
         (model) => model === state.verifierModel,
-      ) ||
-      state.verifierModel === state.model)
+      ))
   )
     return null;
   return state;
@@ -1337,8 +1339,7 @@ Apply only the verifier rules above. Return JSON with financialVerdict (APPROVE 
 function notificationThinkingConfig(model: string) {
   return {
     thinkingLevel:
-      model === "gemini-3.1-flash-lite" || model === "gemini-3.5-flash-lite"
-        ? "MINIMAL"
+      model === GEMINI_FAST_MODEL ? "MINIMAL"
         : "LOW",
   };
 }
@@ -1412,7 +1413,6 @@ async function withTimeout<T extends { response: { raw?: unknown } }>(
 async function verifyAndroidNotificationClassification(
   params: ClassifyAndroidNotificationParams,
   classification: AndroidNotificationClassification,
-  classifierModel: string,
   deadlineAt: number,
   failedModels: Set<string>,
   checkpoint: AndroidNotificationCheckpoint,
@@ -1425,13 +1425,13 @@ async function verifyAndroidNotificationClassification(
   categoryVerdict?: string;
   category?: string;
 }> {
-  const independentModels = ANDROID_NOTIFICATION_MODELS.filter(
-    (model) => model !== classifierModel,
-  );
+  // The verifier is a separate call with its own instructions on the fast
+  // model, like the classifier; the slower model is used only when the fast
+  // one has failed during this capture.
   const verifierModels = rotateModels(
     [
-      ...independentModels.filter((model) => !failedModels.has(model)),
-      ...independentModels.filter((model) => failedModels.has(model)),
+      ...ANDROID_NOTIFICATION_MODELS.filter((model) => !failedModels.has(model)),
+      ...ANDROID_NOTIFICATION_MODELS.filter((model) => failedModels.has(model)),
     ],
     checkpoint.verifierModel,
   );
@@ -1759,7 +1759,6 @@ export async function classifyAndroidNotification(
             verification = await verifyAndroidNotificationClassification(
               params,
               classification,
-              modelName,
               deadlineAt,
               failedModels,
               checkpoint,
@@ -1810,7 +1809,6 @@ export async function classifyAndroidNotification(
         verification = await verifyAndroidNotificationClassification(
           params,
           classification,
-          modelName,
           deadlineAt,
           failedModels,
           checkpoint,

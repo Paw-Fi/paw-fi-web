@@ -63,7 +63,7 @@ Deno.test(
         inputHash: "b".repeat(64),
         state: {
           version: 1,
-          model: "gemini-3.1-flash-lite",
+          model: "gemini-3.5-flash-lite",
           proposal: { action: "ignore" },
           verifierModel: "gemini-3.5-flash-lite",
         },
@@ -113,7 +113,7 @@ Deno.test(
       const checkpoint = {
         pipelineVersion: pipeline,
         inputHash: "b".repeat(64),
-        state: { version: 1, model: "gemini-3.1-flash-lite" },
+        state: { version: 1, model: "gemini-3.5-flash-lite" },
       };
       async function seed() {
         await db.query(

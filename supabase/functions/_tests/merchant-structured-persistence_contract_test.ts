@@ -19,6 +19,7 @@ const [
   notification,
   plaid,
   bankProjection,
+  botTurn,
 ] = await Promise.all([
   read("../save-expense/index.ts"),
   read("../save-transactions-batch/index.ts"),
@@ -31,6 +32,7 @@ const [
   read("../classify-notification-capture/index.ts"),
   read("../shared/plaid-client.ts"),
   read("../shared/bank-expense-projection.ts"),
+  read("../shared/bot/bot-turn.ts"),
 ]);
 
 Deno.test(
@@ -50,8 +52,10 @@ Deno.test(
       batch,
       "tx.merchantStructuredName.trim().slice(0, 255)",
     );
-    assertStringIncludes(whatsapp, "save-transactions-batch");
-    assertStringIncludes(telegram, "save-transactions-batch");
+    // Both bots save batches through the shared turn.
+    assertStringIncludes(whatsapp, "runBotTurn({");
+    assertStringIncludes(telegram, "runBotTurn({");
+    assertStringIncludes(botTurn, "save-transactions-batch");
     assertStringIncludes(notification, "save-wallet-transaction");
   },
 );

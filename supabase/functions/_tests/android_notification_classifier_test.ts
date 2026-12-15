@@ -131,7 +131,6 @@ Deno.test(
   "Android notification models use one centralized fallback order",
   () => {
     assertEquals(ANDROID_NOTIFICATION_MODELS, [
-      "gemini-3.1-flash-lite",
       "gemini-3.5-flash-lite",
       "gemini-3.8-flash",
     ]);
@@ -735,7 +734,12 @@ for (const fixture of externalMovementFixtures) {
         result.subtype,
         fixture.direction === "in" ? "deposit" : "transfer",
       );
-      assertEquals(result.verificationModel !== result.model, true);
+      // A separate verifier call on the fast model checked the proposal.
+      assertEquals(requests.length, 2);
+      assertEquals(
+        [result.model, result.verificationModel],
+        ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"],
+      );
       const transaction = buildNotificationCaptureTransaction(
         notification,
         result,
@@ -1206,10 +1210,10 @@ Deno.test(
     assertEquals(result.action, "save_transaction");
     assertEquals(result.currency, "AED");
     assertEquals(result.amount, 125.5);
-    assertEquals(result.model, "gemini-3.1-flash-lite");
+    assertEquals(result.model, "gemini-3.5-flash-lite");
     assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
     assertEquals(capturedModels, [
-      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
       "gemini-3.5-flash-lite",
     ]);
   },
@@ -1250,7 +1254,7 @@ Deno.test(
     });
 
     assertEquals(result.action, "save_transaction");
-    assertEquals(result.model, "gemini-3.1-flash-lite");
+    assertEquals(result.model, "gemini-3.5-flash-lite");
     assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
   },
 );
@@ -1258,50 +1262,53 @@ Deno.test(
 Deno.test(
   "classifier exhausts model fallbacks without structured JSON",
   async () => {
-    const capturedModels: string[] = [];
-    await assertRejects(
-      () =>
-        classifyAndroidNotification({
-          genAI: fakeGenAIResponses(
-            [
-              { functionCalls: () => [], raw: { candidates: [] } },
-              {
-                functionCalls: () => [],
-                raw: {
-                  candidates: [
-                    {
-                      content: {
-                        role: "model",
-                        parts: [{ text: "No function call" }],
-                      },
-                    },
-                  ],
-                },
-              },
-              {
-                functionCalls: () => [{ name: "classify_notification" }],
-              },
-            ],
-            capturedModels,
-          ),
-          notification: {
-            packageName: "com.td.myspend",
-            text: "Bounded production-shape fixture",
+    const noCandidates = { functionCalls: () => [], raw: { candidates: [] } };
+    const textOnly = {
+      functionCalls: () => [],
+      raw: {
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [{ text: "No function call" }],
+            },
           },
-          fallbackDate,
-          accountCurrency: "CAD",
-          expenseCategories: ["shopping"],
-          incomeCategories: ["other income"],
-        }),
-      Error,
-      "INVALID_CLASSIFICATION_RESPONSE",
-    );
+        ],
+      },
+    };
+    const callWithoutArguments = {
+      functionCalls: () => [{ name: "classify_notification" }],
+    };
+    // Two models, so each run covers two kinds of unusable answer.
+    for (
+      const responses of [
+        [noCandidates, textOnly],
+        [callWithoutArguments, noCandidates],
+      ]
+    ) {
+      const capturedModels: string[] = [];
+      await assertRejects(
+        () =>
+          classifyAndroidNotification({
+            genAI: fakeGenAIResponses(responses, capturedModels),
+            notification: {
+              packageName: "com.td.myspend",
+              text: "Bounded production-shape fixture",
+            },
+            fallbackDate,
+            accountCurrency: "CAD",
+            expenseCategories: ["shopping"],
+            incomeCategories: ["other income"],
+          }),
+        Error,
+        "INVALID_CLASSIFICATION_RESPONSE",
+      );
 
-    assertEquals(capturedModels, [
-      "gemini-3.1-flash-lite",
-      "gemini-3.5-flash-lite",
-      "gemini-3.8-flash",
-    ]);
+      assertEquals(capturedModels, [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+      ]);
+    }
   },
 );
 
@@ -1309,120 +1316,130 @@ Deno.test(
   "invalid classifier responses expose bounded diagnostics without raw content",
   async () => {
     const privateSentinel = "PRIVATE_NOTIFICATION_SENTINEL_8fbd9";
-    const error = await assertRejects(
-      () =>
-        classifyAndroidNotification({
-          genAI: fakeGenAIResponses([
-            {
-              functionCalls: () => [],
-              raw: {
-                responseId: "vertex-response-1",
-                modelVersion: "gemini-version-1",
-                promptFeedback: { blockReason: "PROHIBITED_CONTENT" },
-                candidates: [],
-                privateSentinel,
-              },
+    const blocked = {
+      functionCalls: () => [],
+      raw: {
+        responseId: "vertex-response-1",
+        modelVersion: "gemini-version-1",
+        promptFeedback: { blockReason: "PROHIBITED_CONTENT" },
+        candidates: [],
+        privateSentinel,
+      },
+    };
+    const safety = {
+      functionCalls: () => [],
+      raw: {
+        responseId: "vertex-response-2",
+        modelVersion: "gemini-version-2",
+        candidates: [
+          {
+            finishReason: "SAFETY",
+            content: {
+              role: "model",
+              parts: [{ text: privateSentinel }],
             },
-            {
-              functionCalls: () => [],
-              raw: {
-                responseId: "vertex-response-2",
-                modelVersion: "gemini-version-2",
-                candidates: [
-                  {
-                    finishReason: "SAFETY",
-                    content: {
-                      role: "model",
-                      parts: [{ text: privateSentinel }],
-                    },
-                  },
-                ],
-              },
-            },
-            {
-              functionCalls: () => [],
-              raw: {
-                responseId: "vertex-response-3",
-                modelVersion: "gemini-version-3",
-                candidates: [
-                  {
-                    finishReason: "MALFORMED_FUNCTION_CALL",
-                    content: { role: "model", parts: [] },
-                  },
-                ],
-              },
-            },
-          ]),
-          notification: {
-            packageName: "com.td.myspend",
-            text: privateSentinel,
           },
-          fallbackDate,
-          accountCurrency: "CAD",
-          expenseCategories: ["shopping"],
-          incomeCategories: ["other income"],
-        }),
-      Error,
-      "INVALID_CLASSIFICATION_RESPONSE",
-    );
-    const diagnostics = (
-      error as Error & {
-        diagnostics?: Array<Record<string, unknown>>;
-      }
-    ).diagnostics;
+        ],
+      },
+    };
+    const malformed = {
+      functionCalls: () => [],
+      raw: {
+        responseId: "vertex-response-3",
+        modelVersion: "gemini-version-3",
+        candidates: [
+          {
+            finishReason: "MALFORMED_FUNCTION_CALL",
+            content: { role: "model", parts: [] },
+          },
+        ],
+      },
+    };
+    const blockedDiagnostic = {
+      phase: "classification",
+      responseId: "vertex-response-1",
+      modelVersion: "gemini-version-1",
+      candidateCount: 0,
+      finishReasons: [],
+      promptBlockReason: "PROHIBITED_CONTENT",
+      partKinds: [],
+      functionNames: [],
+      expectedFunctionPresent: false,
+      argumentsPresent: false,
+    };
+    const safetyDiagnostic = {
+      phase: "classification",
+      responseId: "vertex-response-2",
+      modelVersion: "gemini-version-2",
+      candidateCount: 1,
+      finishReasons: ["SAFETY"],
+      promptBlockReason: null,
+      partKinds: ["text"],
+      functionNames: [],
+      expectedFunctionPresent: false,
+      argumentsPresent: false,
+    };
+    const malformedDiagnostic = {
+      phase: "classification",
+      responseId: "vertex-response-3",
+      modelVersion: "gemini-version-3",
+      candidateCount: 1,
+      finishReasons: ["MALFORMED_FUNCTION_CALL"],
+      promptBlockReason: null,
+      partKinds: [],
+      functionNames: [],
+      expectedFunctionPresent: false,
+      argumentsPresent: false,
+    };
+    // Two models, so the three kinds of answer are covered over two runs.
+    for (
+      const [responses, expected] of [
+        [[blocked, safety], [blockedDiagnostic, safetyDiagnostic]],
+        [[malformed, blocked], [malformedDiagnostic, blockedDiagnostic]],
+      ] as const
+    ) {
+      const error = await assertRejects(
+        () =>
+          classifyAndroidNotification({
+            genAI: fakeGenAIResponses([...responses]),
+            notification: {
+              packageName: "com.td.myspend",
+              text: privateSentinel,
+            },
+            fallbackDate,
+            accountCurrency: "CAD",
+            expenseCategories: ["shopping"],
+            incomeCategories: ["other income"],
+          }),
+        Error,
+        "INVALID_CLASSIFICATION_RESPONSE",
+      );
+      const diagnostics = (
+        error as Error & {
+          diagnostics?: Array<Record<string, unknown>>;
+        }
+      ).diagnostics;
 
-    assertEquals(
-      diagnostics?.map(({ latencyMs: _, ...diagnostic }) => diagnostic),
-      [
-        {
-          phase: "classification",
-          model: "gemini-3.1-flash-lite",
-          responseId: "vertex-response-1",
-          modelVersion: "gemini-version-1",
-          candidateCount: 0,
-          finishReasons: [],
-          promptBlockReason: "PROHIBITED_CONTENT",
-          partKinds: [],
-          functionNames: [],
-          expectedFunctionPresent: false,
-          argumentsPresent: false,
-        },
-        {
-          phase: "classification",
-          model: "gemini-3.5-flash-lite",
-          responseId: "vertex-response-2",
-          modelVersion: "gemini-version-2",
-          candidateCount: 1,
-          finishReasons: ["SAFETY"],
-          promptBlockReason: null,
-          partKinds: ["text"],
-          functionNames: [],
-          expectedFunctionPresent: false,
-          argumentsPresent: false,
-        },
-        {
-          phase: "classification",
-          model: "gemini-3.8-flash",
-          responseId: "vertex-response-3",
-          modelVersion: "gemini-version-3",
-          candidateCount: 1,
-          finishReasons: ["MALFORMED_FUNCTION_CALL"],
-          promptBlockReason: null,
-          partKinds: [],
-          functionNames: [],
-          expectedFunctionPresent: false,
-          argumentsPresent: false,
-        },
-      ],
-    );
-    assertEquals(
-      diagnostics?.every(
-        (diagnostic) =>
-          typeof diagnostic.latencyMs === "number" && diagnostic.latencyMs >= 0,
-      ),
-      true,
-    );
-    assertEquals(JSON.stringify(diagnostics).includes(privateSentinel), false);
+      assertEquals(
+        diagnostics?.map(({ latencyMs: _, ...diagnostic }) => diagnostic),
+        [
+          { ...expected[0], model: "gemini-3.5-flash-lite" },
+          { ...expected[1], model: "gemini-3.8-flash" },
+        ].map(({ phase, model, ...rest }) => ({ phase, model, ...rest })),
+      );
+      assertEquals(
+        diagnostics?.every(
+          (diagnostic) =>
+            typeof diagnostic.latencyMs === "number" &&
+            diagnostic.latencyMs >= 0,
+        ),
+        true,
+      );
+      assertEquals(
+        JSON.stringify(diagnostics).includes(privateSentinel),
+        false,
+      );
+    }
   },
 );
 
@@ -1436,7 +1453,7 @@ Deno.test(
         [
           {
             phase: "classification",
-            model: "gemini-3.1-flash-lite",
+            model: "gemini-3.5-flash-lite",
             responseId: "response-id",
             modelVersion: "model-version",
             candidateCount: 0,
@@ -1464,7 +1481,7 @@ Deno.test(
       diagnostics: [
         {
           phase: "classification",
-          model: "gemini-3.1-flash-lite",
+          model: "gemini-3.5-flash-lite",
           responseId: "response-id",
           modelVersion: "model-version",
           candidateCount: 0,
@@ -1517,7 +1534,7 @@ Deno.test("classifier rejects a response without structured JSON", async () => {
 });
 
 Deno.test(
-  "verifier uses independent financial and category JSON on the dedicated verifier model",
+  "verifier uses its own financial and category JSON in a separate call on the fast model",
   async () => {
     const modelOptions: Array<{ model: string; tools?: unknown }> = [];
     const requests: Array<Record<string, unknown>> = [];
@@ -1567,7 +1584,7 @@ Deno.test(
     assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
     assertEquals(
       modelOptions.map(({ model }) => model),
-      ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+      ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"],
     );
     assertEquals(modelOptions[0].tools, undefined);
     assertEquals("toolConfig" in requests[0], false);
@@ -1600,7 +1617,7 @@ Deno.test(
 );
 
 Deno.test(
-  "verifier remains independent when the fallback classifier is 3.8 Flash",
+  "a classification from the 3.8 Flash fallback is still verified on the fast model",
   async () => {
     const capturedModels: string[] = [];
     const capturedRequests: Array<{
@@ -1610,7 +1627,6 @@ Deno.test(
     const result = await classifyAndroidNotification({
       genAI: fakeGenAIResponses(
         [
-          { functionCalls: () => [], raw: { candidates: [] } },
           { functionCalls: () => [], raw: { candidates: [] } },
           {
             functionCalls: () => [
@@ -1633,18 +1649,18 @@ Deno.test(
     });
 
     assertEquals(result.model, "gemini-3.8-flash");
-    assertEquals(result.verificationModel, "gemini-3.1-flash-lite");
+    assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
     assertEquals(capturedModels, [
-      "gemini-3.1-flash-lite",
       "gemini-3.5-flash-lite",
       "gemini-3.8-flash",
-      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
     ]);
-    assertEquals(capturedRequests[1].model, "gemini-3.5-flash-lite");
+    // The fallback classifier asks the same question, with low thinking.
+    assertEquals(capturedRequests[1].model, "gemini-3.8-flash");
     assertEquals(capturedRequests[1].request.generationConfig, {
       maxOutputTokens: 2048,
       temperature: 0,
-      thinkingConfig: { thinkingLevel: "MINIMAL" },
+      thinkingConfig: { thinkingLevel: "LOW" },
       responseMimeType: "application/json",
       responseSchema: (
         capturedRequests[0].request.generationConfig as Record<string, unknown>
@@ -1880,7 +1896,7 @@ Deno.test(
     assertEquals(result.action, "save_transaction");
     assertEquals(result.verificationModel, "gemini-3.8-flash");
     assertEquals(capturedModels, [
-      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
       "gemini-3.5-flash-lite",
       "gemini-3.8-flash",
     ]);
@@ -1995,7 +2011,7 @@ Deno.test(
 
     assertEquals(buildAndroidNotificationFailureResult(error).retryable, true);
     assertEquals(capturedModels, [
-      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
       "gemini-3.5-flash-lite",
       "gemini-3.8-flash",
     ]);
@@ -2047,7 +2063,7 @@ Deno.test(
   },
 );
 
-Deno.test("promotion is ignored only after independent agreement", async () => {
+Deno.test("promotion is ignored only after the verifier agrees", async () => {
   const capturedModels: string[] = [];
   const result = await classifyAndroidNotification({
     genAI: fakeGenAI(
@@ -2080,10 +2096,10 @@ Deno.test("promotion is ignored only after independent agreement", async () => {
 
   assertEquals(result.action, "ignore");
   assertEquals(result.reasonCode, "promotion");
-  assertEquals(result.model, "gemini-3.1-flash-lite");
+  assertEquals(result.model, "gemini-3.5-flash-lite");
   assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
   assertEquals(capturedModels, [
-    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-3.5-flash-lite",
   ]);
 });
@@ -2192,8 +2208,8 @@ Deno.test(
 
     assertEquals(result.action, "save_transaction");
     assertEquals(result.currency, "JPY");
-    assertEquals(result.model, "gemini-3.5-flash-lite");
-    assertEquals(result.verificationModel, "gemini-3.1-flash-lite");
+    assertEquals(result.model, "gemini-3.8-flash");
+    assertEquals(result.verificationModel, "gemini-3.5-flash-lite");
   },
 );
 

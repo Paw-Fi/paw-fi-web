@@ -1,3 +1,4 @@
+import { GEMINI_FAST_MODEL } from "../shared/gemini-models.ts";
 import {
   createVertexBotChatSession,
   getVertexAiConfigFromEnv,
@@ -51,7 +52,7 @@ export async function runWebFinancialTurn(
     );
     const vertexConfig = getVertexAiConfigFromEnv();
     const chat = createVertexBotChatSession({
-      modelName: "gemini-3.1-flash-lite",
+      modelName: GEMINI_FAST_MODEL,
       vertexConfig,
       systemInstruction: `You are Moneko's web chat. Today is ${
         formatDateInTimeZone(timezone)

@@ -2,6 +2,7 @@
 // Handles AI generation with graceful degradation and consistent schema enforcement
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GEMINI_FAST_MODEL } from "../shared/gemini-models.ts";
 import { Logger } from "./logger.ts";
 
 interface AIGoalResponse {
@@ -138,7 +139,7 @@ export class AIService {
   ): Promise<AIGoalResponse> {
     // Simplified approach - no function calling, direct JSON response
     const model = this.genAI.getGenerativeModel({
-      model: "gemini-3.1-flash-lite",
+      model: GEMINI_FAST_MODEL,
     });
 
     const prompt = this.buildPrompt(goalType, questionnaireAnswers);

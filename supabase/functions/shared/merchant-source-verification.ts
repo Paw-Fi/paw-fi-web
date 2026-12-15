@@ -4,7 +4,7 @@ import {
 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 import type { AnalyzeRequestBody } from "./analyze-core.ts";
 import { runWithTimeout, settleWithin } from "./async-timeout.ts";
-import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import { GEMINI_FAST_MODEL } from "./gemini-models.ts";
 import { decodeFileBytes } from "./import/csv.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
 import {
@@ -153,7 +153,7 @@ async function completeMerchantSource(
   });
   const response = await client
     .getGenerativeModel({
-      model: GEMINI_MODEL_FALLBACKS[1],
+      model: GEMINI_FAST_MODEL,
       systemInstruction: MERCHANT_SOURCE_INSTRUCTIONS,
     })
     .generateContent({

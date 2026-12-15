@@ -5,7 +5,10 @@ import { readChatFinance } from "../shared/bot/finance-rpc.ts";
 import { buildAiResponseLanguageInstruction } from "../shared/ai-response-language.ts";
 import { runWithTimeout } from "../shared/async-timeout.ts";
 import { localDateTimeToUtcIso } from "../shared/timezone.ts";
-import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
+import {
+  GEMINI_FALLBACK_MODEL,
+  GEMINI_FAST_MODEL,
+} from "../shared/gemini-models.ts";
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
@@ -148,37 +151,44 @@ async function interpret(
   language: string,
 ): Promise<Selection> {
   const client = createVertexGenerativeAI(getVertexAiConfigFromEnv());
-  // Independent interpretations never see one another's proposal.
+  // Two separate readings on the fast model that never see one another's
+  // proposal; each falls back to the slower model only when its fast reading
+  // fails.
   const results = await runWithTimeout({
     timeoutMs: 15_000,
     timeoutMessage: "Siri interpretation timed out",
-    operation: (signal) =>
-      Promise.all(
-        GEMINI_MODEL_FALLBACKS.slice(0, 2).map(async (model) => {
-          const response = await client
-            .getGenerativeModel({
-              model,
-              systemInstruction: `${instructions}\n${
-                buildAiResponseLanguageInstruction(language)
-              }`,
-            })
-            .generateContent(
-              {
-                contents: [
-                  { role: "user", parts: [{ text: JSON.stringify(payload) }] },
-                ],
-                generationConfig: {
-                  temperature: 0,
-                  maxOutputTokens: 2048,
-                  responseMimeType: "application/json",
-                  responseSchema: schema,
-                },
+    operation: (signal) => {
+      const read = async (model: string) => {
+        const response = await client
+          .getGenerativeModel({
+            model,
+            systemInstruction: `${instructions}\n${
+              buildAiResponseLanguageInstruction(language)
+            }`,
+          })
+          .generateContent(
+            {
+              contents: [
+                { role: "user", parts: [{ text: JSON.stringify(payload) }] },
+              ],
+              generationConfig: {
+                temperature: 0,
+                maxOutputTokens: 2048,
+                responseMimeType: "application/json",
+                responseSchema: schema,
               },
-              { signal },
-            );
-          return selection(JSON.parse(response.response.text()));
-        }),
-      ),
+            },
+            { signal },
+          );
+        return selection(JSON.parse(response.response.text()));
+      };
+      const readWithFallback = (): Promise<Selection> =>
+        read(GEMINI_FAST_MODEL).catch((error) => {
+          if (signal.aborted) throw error;
+          return read(GEMINI_FALLBACK_MODEL);
+        });
+      return Promise.all([readWithFallback(), readWithFallback()]);
+    },
   });
   const clarification = results.find((result) => result.status === "clarify");
   if (clarification) return clarification;

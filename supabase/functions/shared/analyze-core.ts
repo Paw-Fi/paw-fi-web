@@ -130,7 +130,11 @@ export {
   selectMerchantCandidateByRegionalContext,
 } from "./merchant-regional-selection.ts";
 export type { MerchantCandidateOption } from "./merchant-regional-selection.ts";
-import { GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
+import {
+  GEMINI_FALLBACK_MODEL,
+  GEMINI_FAST_MODEL,
+  GEMINI_MODEL_FALLBACKS,
+} from "./gemini-models.ts";
 import {
   IMPORT_AI_CONCURRENCY,
   mapWithConcurrency,
@@ -922,7 +926,7 @@ Return JSON only: {"decision":"APPROVE"|"REJECT","evidence":["exact source fragm
     return approved;
   }
 
-  const verifierModels = [GEMINI_MODEL_FALLBACKS[2], GEMINI_MODEL_FALLBACKS[1]];
+  const verifierModels = [GEMINI_FALLBACK_MODEL, GEMINI_FAST_MODEL];
   const decisions = await Promise.all(
     verifierModels.map(async (modelName) => {
       try {
