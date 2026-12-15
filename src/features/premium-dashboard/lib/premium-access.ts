@@ -1,7 +1,7 @@
 export interface SubscriptionItem {
   plan: string;
   status: string;
-  current_period_end?: string;
+  current_period_end?: string | null;
 }
 
 const PREMIUM_PLANS = new Set(["premium", "lifetime"]);

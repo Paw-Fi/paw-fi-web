@@ -5,6 +5,7 @@
  * Uses React Query for caching and automatic refetching.
  */
 
+import type { FunctionsError } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import {
   UseReferralCodeState,
@@ -42,15 +43,13 @@ export function useReferralCode(options?: {
         throw new Error("Not authenticated");
       }
 
-      const invokePromise = supabase.functions.invoke<GetReferralCodeResponse>(
-        "get-referral-code",
-        {
+      const invokePromise: Promise<GetReferralCodeInvokeResult> =
+        supabase.functions.invoke("get-referral-code", {
           headers: {
             Authorization: `Bearer ${session.access_token}`,
           },
           method: "GET",
-        },
-      );
+        });
 
       const { data, error: invokeError } = await Promise.race([
         invokePromise,
@@ -90,4 +89,9 @@ export function useReferralCode(options?: {
     error: error as Error | null,
     refetch,
   };
+}
+
+interface GetReferralCodeInvokeResult {
+  data: GetReferralCodeResponse | null;
+  error: FunctionsError | null;
 }

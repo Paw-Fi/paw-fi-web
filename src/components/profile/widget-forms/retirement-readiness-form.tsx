@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   IRetirementReadinessWidget,
   IRetirementReadinessData,
@@ -6,7 +6,7 @@ import {
 } from '../types/dashboard-data.typings';
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, type SelectOption } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export interface RetirementReadinessFormProps {
   data: IRetirementReadinessWidget;
@@ -68,15 +68,6 @@ export function RetirementReadinessForm({ data, onDataChange }: RetirementReadin
   const inputClasses = "mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 dark:bg-slate-700 dark:border-slate-600";
   const labelClasses = "block text-sm font-medium text-gray-700 dark:text-gray-300";
 
-    const selectOptions: SelectOption[] = React.useMemo(() => 
-    formData.scenarios.map(scenario => ({
-      value: scenario.id,
-      label: `${scenario.scenarioName} (ID: ${scenario.id})`, 
-      disabled: false, 
-    })),
-    [formData.scenarios]
-  );
-
   return (
     <div className="space-y-6">
       <div>
@@ -84,8 +75,6 @@ export function RetirementReadinessForm({ data, onDataChange }: RetirementReadin
         <Select 
           value={formData.currentScenarioId} 
           onValueChange={handleCurrentScenarioIdChange}
-          options={selectOptions}
-          placeholder="Select current scenario"
         >
           <SelectTrigger id="currentScenarioIdSelect" className={inputClasses}>
             <SelectValue /> {/* SelectTrigger will display selected value or placeholder from context */}

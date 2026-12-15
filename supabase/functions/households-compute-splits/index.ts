@@ -43,6 +43,18 @@ interface ComputeSplitsResponse {
   error?: string;
 }
 
+// households_commit_expense_split_write_v3 rejects a stale parent or split
+// snapshot with a `*_changed_retry` exception; a duplicate group is 23505.
+function isConcurrentSplitConflict(error: {
+  code?: string;
+  message?: string;
+}): boolean {
+  return (
+    error.code === "23505" ||
+    String(error.message ?? "").endsWith("_changed_retry")
+  );
+}
+
 function allocateCentsByWeights(
   totalCents: number,
   weights: number[],
@@ -170,9 +182,7 @@ serve(async (req) => {
       );
     }
 
-    if (
-      !Number.isSafeInteger(total_amount_cents) || total_amount_cents <= 0
-    ) {
+    if (!Number.isSafeInteger(total_amount_cents) || total_amount_cents <= 0) {
       return new Response(
         JSON.stringify({ error: "total_amount_cents must be positive" }),
         {
@@ -201,16 +211,18 @@ serve(async (req) => {
     }
 
     if (
-      splits.some((split) =>
-        !split || typeof split.user_id !== "string" ||
-        split.user_id.trim().length === 0 ||
-        (split.amount_cents != null &&
-          (!Number.isSafeInteger(split.amount_cents) ||
-            split.amount_cents < 0)) ||
-        (split.percentage != null &&
-          (!Number.isFinite(split.percentage) || split.percentage < 0)) ||
-        (split.shares != null &&
-          (!Number.isSafeInteger(split.shares) || split.shares <= 0))
+      splits.some(
+        (split) =>
+          !split ||
+          typeof split.user_id !== "string" ||
+          split.user_id.trim().length === 0 ||
+          (split.amount_cents != null &&
+            (!Number.isSafeInteger(split.amount_cents) ||
+              split.amount_cents < 0)) ||
+          (split.percentage != null &&
+            (!Number.isFinite(split.percentage) || split.percentage < 0)) ||
+          (split.shares != null &&
+            (!Number.isSafeInteger(split.shares) || split.shares <= 0)),
       )
     ) {
       return new Response(JSON.stringify({ error: "Invalid split values" }), {
@@ -251,7 +263,9 @@ serve(async (req) => {
       .maybeSingle();
     // Another member's private transaction does not exist for the caller.
     if (
-      expenseError || !expense || isPrivateToAnotherMember(expense, user.id)
+      expenseError ||
+      !expense ||
+      isPrivateToAnotherMember(expense, user.id)
     ) {
       return new Response(JSON.stringify({ error: "Expense not found" }), {
         status: 404,
@@ -262,8 +276,9 @@ serve(async (req) => {
       String(expense.type ?? "expense") !== "expense" ||
       expense.household_id !== household_id ||
       Math.abs(Number(expense.amount_cents)) !== total_amount_cents ||
-      String(expense.currency ?? "").trim().toUpperCase() !==
-        normalizedCurrency ||
+      String(expense.currency ?? "")
+        .trim()
+        .toUpperCase() !== normalizedCurrency ||
       expense.split_group_id != null ||
       typeof expense.account_id !== "string"
     ) {
@@ -398,8 +413,7 @@ serve(async (req) => {
       if (totalAmount !== total_amount_cents) {
         return new Response(
           JSON.stringify({
-            error:
-              `Split amounts must sum to ${total_amount_cents}, got ${totalAmount}`,
+            error: `Split amounts must sum to ${total_amount_cents}, got ${totalAmount}`,
           }),
           {
             status: 400,
@@ -417,9 +431,8 @@ serve(async (req) => {
     } else if (split_type === "shares") {
       // Shares split: divide based on share ratios
       const totalShares = splits.reduce((sum, split) => {
-        const shares = typeof split.shares === "number"
-          ? Math.trunc(split.shares)
-          : 0;
+        const shares =
+          typeof split.shares === "number" ? Math.trunc(split.shares) : 0;
         return sum + (shares > 0 ? shares : 0);
       }, 0);
 
@@ -434,9 +447,8 @@ serve(async (req) => {
       }
 
       const weights = splits.map((split) => {
-        const shares = typeof split.shares === "number"
-          ? Math.trunc(split.shares)
-          : 0;
+        const shares =
+          typeof split.shares === "number" ? Math.trunc(split.shares) : 0;
         return shares > 0 ? shares : 0;
       });
       const allocatedCents = allocateCentsByWeights(
@@ -444,9 +456,8 @@ serve(async (req) => {
         weights,
       );
       calculatedSplitLines = splits.map((split, index) => {
-        const sharesRaw = typeof split.shares === "number"
-          ? Math.trunc(split.shares)
-          : 0;
+        const sharesRaw =
+          typeof split.shares === "number" ? Math.trunc(split.shares) : 0;
         const shares = sharesRaw > 0 ? sharesRaw : null;
         return {
           user_id: split.user_id,
@@ -522,15 +533,26 @@ serve(async (req) => {
         targetAccountId: expense.account_id,
       });
 
-    if (commitError) {
-      console.error("Error committing split write:", commitError);
+    if (commitError && isConcurrentSplitConflict(commitError)) {
+      // Another request split this expense after the checks above. The RPC's
+      // row-locked snapshot check rejected this one; nothing was written.
       return new Response(
-        JSON.stringify({ error: "Failed to create split" }),
+        JSON.stringify({
+          error: "Expense changed; refresh before creating its split",
+        }),
         {
-          status: 500,
+          status: 409,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
+    }
+
+    if (commitError) {
+      console.error("Error committing split write:", commitError);
+      return new Response(JSON.stringify({ error: "Failed to create split" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     // Calculate balances (who owes whom)
@@ -595,7 +617,7 @@ serve(async (req) => {
       split_group_id: splitGroupId,
       split_lines:
         (committedSplit as { split_lines?: unknown[] } | null)?.split_lines ??
-          splitLinesData,
+        splitLinesData,
       balances,
     };
 

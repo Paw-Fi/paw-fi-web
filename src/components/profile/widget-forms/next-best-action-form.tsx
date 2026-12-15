@@ -9,7 +9,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { faTrash } from '@fortawesome/free-solid-svg-icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import type { SelectOption } from '@/components/ui/select';
 
 interface NextBestActionFormProps {
   data: INextBestActionWidget;
@@ -17,16 +16,6 @@ interface NextBestActionFormProps {
 }
 
 const priorityOptions: INextBestActionItem['priority'][] = ['low', 'medium', 'high', 'urgent'];
-
-const prioritySelectOptions: SelectOption[] = priorityOptions.map(p => ({
-  value: p,
-  label: p.charAt(0).toUpperCase() + p.slice(1),
-}));
-
-const filterPrioritySelectOptions: SelectOption[] = [
-  { value: 'all', label: 'All Priorities' },
-  ...prioritySelectOptions,
-];
 
 export function NextBestActionForm({ data: widgetDataProp, onDataChange }: NextBestActionFormProps) {
   const [items, setItems] = useState<INextBestActionItem[]>(widgetDataProp.data || []);
@@ -133,7 +122,7 @@ export function NextBestActionForm({ data: widgetDataProp, onDataChange }: NextB
         </div>
         <div>
           <Label htmlFor="nba-filter-priority">Filter by Priority (Optional)</Label>
-          <Select options={filterPrioritySelectOptions} onValueChange={handleFilterByPriorityChange} value={filterByPriority || 'all'}>
+          <Select onValueChange={handleFilterByPriorityChange} value={filterByPriority || 'all'}>
             <SelectTrigger id="nba-filter-priority" className="mt-1">
               <SelectValue placeholder="All Priorities" />
             </SelectTrigger>
@@ -186,7 +175,6 @@ export function NextBestActionForm({ data: widgetDataProp, onDataChange }: NextB
             <div>
               <Label htmlFor={`nba-priority-${item.id}`}>Priority</Label>
                             <Select
-                options={prioritySelectOptions}
                 value={item.priority}
                 onValueChange={(value) => handleItemChange(index, 'priority', value as INextBestActionItem['priority'])}
               >

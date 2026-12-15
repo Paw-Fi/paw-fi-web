@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolatedConfig, isolatedEnvironment, localConnections } from "./stack-config.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections, localEdgeSecretNames } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 
 const modes = ["all", "database", "integration", "contracts", "regression", "migrations", "inventory", "clients"];
@@ -35,6 +35,9 @@ const projectId = home.split(sep).at(-1).toLowerCase();
 const basePort = randomInt(2000, 4000) * 16;
 const portLock = join(scratch, `moneko-test-ports-${basePort}`);
 const bin = join(home, "bin");
+// Random per-run values for the staged [edge_runtime.secrets]; never hosted secrets.
+const localSecrets = Object.fromEntries(Object.values(localEdgeSecretNames)
+  .map((variable) => [variable, randomBytes(32).toString("hex")]));
 const env = { ...cleanEnv, PATH: `${bin}${delimiter}${cleanEnv.PATH}`, HOME: home, TMPDIR: home };
 const databaseSuites = [
   "android_notification_capture_dedup_tests.sql",
@@ -57,7 +60,8 @@ function run(binary, args, { capture = false, extraEnv = {}, cwd = home } = {}) 
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(binary, args, {
       cwd,
-      env: { ...env, ...extraEnv },
+      // Clients never receive the synthetic service secrets.
+      env: { ...env, ...(binary === "supabase" ? localSecrets : {}), ...extraEnv },
       stdio: ["ignore", capture ? "pipe" : "inherit", "inherit"],
     });
     active = child;
@@ -158,19 +162,39 @@ try {
   const status = JSON.parse(await run("supabase", ["status", "-o", "json"], { capture: true }));
   const { api, db, anonKey } = localConnections(status, basePort);
   const connectionEnv = { MONEKO_LOCAL_API: api, MONEKO_LOCAL_ANON_KEY: anonKey };
+  const suiteEnv = { ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db };
 
   if (mode === "all" || mode === "database") {
     await check("Database pgTAP", () => run("supabase", ["test", "db"]));
   }
+  if (["all", "database", "regression"].includes(mode)) {
+    const pgModule = process.env.MONEKO_TEST_PG_MODULE;
+    if (pgModule) {
+      await check("Native PostgreSQL contention and release fixtures", () => run(process.execPath, [
+        "--test", "--test-concurrency=1",
+        "tests/bulk-transaction-edit.postgres.test.mjs",
+        "tests/mobile-release-migrations.postgres.test.mjs",
+        "tests/mobile-sync-concurrency.postgres.test.mjs",
+      ], {
+        cwd: resolve(source, ".."),
+        extraEnv: {
+          ...connectionEnv, MONEKO_LOCAL_DB: db, MONEKO_LOCAL_PG_FIXTURES: "1",
+          MONEKO_TEST_PG_MODULE: realpathSync(pgModule),
+        },
+      }));
+    } else {
+      console.error("Native PostgreSQL fixtures skipped. Set MONEKO_TEST_PG_MODULE to the installed pg package directory.");
+    }
+  }
   if (["all", "integration", "contracts", "regression"].includes(mode)) {
     const filter = mode === "contracts" || mode === "regression" ? `${mode}:` : "";
     for (const suite of Object.keys(liveSuites)) {
-      if (mode === "regression" && suite === "chat.local.mjs") continue;
+      // A filtered run reports failure when no scenario matches, so select only
+      // suites that declare scenarios for this mode.
+      if (filter && !readFileSync(join(here, suite), "utf8").includes(`test("${filter}`)) continue;
       const result = await check(`Edge and API scenarios (${suite})`, () => run(
         process.execPath, [join(here, "run-suites.mjs"), filter, join(here, suite)],
-        { extraEnv: suite === "transactions.local.mjs"
-          ? { ...connectionEnv, MONEKO_LOCAL_DB: db }
-          : connectionEnv },
+        { extraEnv: suiteEnv },
       ));
       if (!filter) suiteResults[suite] = result;
     }
@@ -192,16 +216,16 @@ try {
         MONEKO_LOCAL_PASSWORD: fixture.password,
       };
       await check("Mobile client contract", () =>
-        run("flutter", ["test", "--no-pub", "tool/local_backend/transaction_contract_test.dart"], {
+        run("flutter", ["test", "--no-pub", "tool/local_backend"], {
           cwd: join(workspace, "moneko-mobile"), extraEnv,
         }));
       await check("Desktop client contract", () =>
         run("bun", ["run", "--no-env-file", "src/test-support/local-transaction-contract.ts"], {
           cwd: join(workspace, "moneko-desktop"), extraEnv,
         }));
-      suiteResults["web-conversation-contract.ts"] = await check("Web client contract", () =>
-        run("bun", ["run", "--no-env-file", "supabase/tests/local/web-conversation-contract.ts"], {
-          cwd: join(workspace, "moneko-web"), extraEnv,
+      await check("Desktop settlement contract", () =>
+        run("bun", ["run", "--no-env-file", "src/test-support/local-settlement-contract.ts"], {
+          cwd: join(workspace, "moneko-desktop"), extraEnv,
         }));
     } else {
       console.error("Client contracts were not run because their Auth/data fixture failed.");
@@ -217,7 +241,7 @@ try {
         Object.fromEntries(Object.entries(database).map(([name, rows]) => [name, rows.length])),
       ));
       console.log("Edge execution evidence:", JSON.stringify(edgeFunctions.map(
-        ({ endpoint, liveStatus, liveEvidence }) => ({ endpoint, liveStatus, liveEvidence }),
+        ({ endpoint, lifecycle, behavioralStatus, liveEvidence }) => ({ endpoint, lifecycle, behavioralStatus, liveEvidence }),
       ), null, 2));
     }
   }
@@ -237,8 +261,19 @@ try {
     });
   }
 } finally {
+  if (started && failures) {
+    // Edge failures such as 502s come from the runtime; show its recent log
+    // for this disposable project before the stack is removed.
+    const edge = spawnSync("docker", [
+      "ps", "-aq", "--filter", `label=com.supabase.cli.project=${projectId}`, "--filter", "name=edge_runtime",
+    ], { cwd: home, env, encoding: "utf8" }).stdout?.trim();
+    if (edge) {
+      const logs = spawnSync("docker", ["logs", "--tail", "2000", edge.split("\n")[0]], { cwd: home, env, encoding: "utf8" });
+      console.error(`Edge runtime log (last 2000 lines):\n${logs.stdout ?? ""}${logs.stderr ?? ""}`);
+    }
+  }
   const stop = started
-    ? spawnSync("supabase", ["stop", "--no-backup"], { cwd: home, env, encoding: "utf8" })
+    ? spawnSync("supabase", ["stop", "--no-backup"], { cwd: home, env: { ...env, ...localSecrets }, encoding: "utf8" })
     : null;
   const remaining = stop?.status === 0
     ? spawnSync("docker", [

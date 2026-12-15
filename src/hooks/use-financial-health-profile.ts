@@ -51,6 +51,7 @@ export interface FinancialHealthProfile {
       years_to_retirement: number;
       total_assets: number;
     };
+    dashboard_view_id?: string;
   };
   created_at: string;
   updated_at: string;
@@ -169,7 +170,7 @@ export function formatProfileForAI(user: AuthContextType['user'], profile?: Pick
     getValueOrUndefined(quizAnswers.other_monthly_expenses)
   ];
   const hasExpenseData = expenseFields.some(val => val !== undefined);
-  const totalExpenses = hasExpenseData ? expenseFields.reduce((sum, val) => sum + (val || 0), 0) : undefined;
+  const totalExpenses = hasExpenseData ? expenseFields.reduce<number>((sum, val) => sum + (val || 0), 0) : undefined;
   
   // Calculate monthly savings only if we have both income and expense data
   const netIncome = getValueOrUndefined(quizAnswers.net_monthly_income);
@@ -185,7 +186,7 @@ export function formatProfileForAI(user: AuthContextType['user'], profile?: Pick
     getValueOrUndefined(quizAnswers.other_assets)
   ];
   const hasAssetData = assetFields.some(val => val !== undefined);
-  const totalAssets = hasAssetData ? assetFields.reduce((sum, val) => sum + (val || 0), 0) : undefined;
+  const totalAssets = hasAssetData ? assetFields.reduce<number>((sum, val) => sum + (val || 0), 0) : undefined;
   
   // Calculate total debt only if we have debt data
   const debtFields = [
@@ -196,7 +197,7 @@ export function formatProfileForAI(user: AuthContextType['user'], profile?: Pick
     getValueOrUndefined(quizAnswers.other_debt)
   ];
   const hasDebtData = debtFields.some(val => val !== undefined);
-  const totalDebt = hasDebtData ? debtFields.reduce((sum, val) => sum + (val || 0), 0) : undefined;
+  const totalDebt = hasDebtData ? debtFields.reduce<number>((sum, val) => sum + (val || 0), 0) : undefined;
   
   // Calculate years to retirement
   const currentAge = getValueOrUndefined(quizAnswers.current_age);

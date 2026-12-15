@@ -50,14 +50,6 @@ export const BASELINE_COMPARED_FIELDS: ReadonlySet<string> = new Set([
   "source",
 ]);
 
-/** Compared fields that update-expense does not load with the row. */
-export const BASELINE_EXTRA_COLUMNS = [
-  "merchant",
-  "merchant_id",
-  "merchant_structured_name",
-  "receipt_image_url",
-] as const;
-
 const canonical = (field: string) => ALIASES[field] ?? field;
 
 /** The column a request key writes (`householdId` -> `household_id`). */
@@ -164,12 +156,4 @@ export function staleEditFields(params: {
     stale.push(...requested);
   }
   return stale;
-}
-
-/** True when the baseline names a field that is not loaded with the row. */
-export function baselineNeedsExtraColumns(baseline: unknown): boolean {
-  return (
-    isRecord(baseline) &&
-    BASELINE_EXTRA_COLUMNS.some((field) => Object.hasOwn(baseline, field))
-  );
 }

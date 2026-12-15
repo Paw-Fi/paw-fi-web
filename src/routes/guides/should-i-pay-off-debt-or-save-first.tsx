@@ -54,7 +54,7 @@ export const Route = createFileRoute(
 
 function DebtVsSavingsGuide() {
   const [currentStep, setCurrentStep] = useState("start");
-  const [userAnswers, setUserAnswers] = useState({});
+  const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
 
   const decisionTree = {
     start: {

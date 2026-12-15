@@ -92,6 +92,14 @@ test("Edge Function inventory tracks every registered local endpoint without tre
   }
   assert.deepEqual(byName.get("analyze-expense").registeredLocalSuites, []);
   assert(byName.get("analyze-expense").existingTestReferences.length > 0);
+  const [handler] = byName.get("analyze-expense").isolatedEvidence;
+  assert.equal(handler.result, "not run");
+  assert.equal(byName.get("analyze-expense").behavioralStatus, "registered evidence not verified");
+  const executed = new Map(edgeInventory({ [handler.suite]: "passed", "transactions.local.mjs": "failed" })
+    .map((entry) => [entry.endpoint, entry]));
+  assert.equal(executed.get("analyze-expense").behavioralStatus, "verified isolated");
+  assert.equal(executed.get("update-expense").behavioralStatus, "registered evidence not verified");
+  assert.equal(executed.get("acknowledge-goal").lifecycle, "retired");
 });
 
 test("native catalog query preserves overloads, role grants, constraints, triggers and storage policy inventory", async (t) => {

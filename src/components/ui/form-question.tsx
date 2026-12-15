@@ -16,7 +16,7 @@ interface FormQuestionProps {
   id: string;
   question: string;
   description?: string;
-  type: QuestionType;
+  type: QuestionType | 'email';
   options?: QuestionOption[];
   value: any;
   onChange: (value: any) => void;

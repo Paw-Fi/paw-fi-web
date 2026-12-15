@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(8);
+select plan(9);
 
 insert into auth.users (id, email)
 values ('d1150000-0000-4000-8000-000000000021', 'chat-db-fixture@example.test');
@@ -40,6 +40,11 @@ select is((select is_active from public.chat_sessions where id = 'd1150000-0000-
 select results_eq($$
   select content from public.chat_messages where chat_session_id = 'd1150000-0000-4000-8000-000000000022'
 $$, $$ values ('existing message'::text) $$, 'failed append did not leave partial or altered messages');
+
+delete from public.chat_sessions where id = 'd1150000-0000-4000-8000-000000000022';
+select is((select count(*) from public.chat_messages
+  where chat_session_id = 'd1150000-0000-4000-8000-000000000022'),
+  0::bigint, 'removing the session also removes its messages');
 
 select * from finish();
 rollback;

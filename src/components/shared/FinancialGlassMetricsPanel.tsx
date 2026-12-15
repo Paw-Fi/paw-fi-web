@@ -133,4 +133,4 @@ export function FinancialGlassMetricsPanel(props: any) {
   return <CleanMetricsPanel {...cleanProps} />;
 }
 
-export type { MetricConfig, CleanMetricsPanelProps };
+export type { CleanMetricsPanelProps };

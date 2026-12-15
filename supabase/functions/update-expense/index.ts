@@ -13,8 +13,6 @@ import { withRecurringLifecycleContext } from "../shared/recurring-lifecycle-con
 import { isTransactionCategoryIcon } from "../shared/transaction-category-icon.ts";
 import { isUnchangedReplay } from "./replay-detection.ts";
 import {
-  BASELINE_EXTRA_COLUMNS,
-  baselineNeedsExtraColumns,
   canonicalEditField,
   staleEditFields,
 } from "../shared/transaction-edit-baseline.ts";
@@ -86,8 +84,24 @@ interface CustomSplitsPayload {
   memberSplits: MemberSplitPayload[];
 }
 
+// The split write RPCs refuse to rewrite, move or remove a split that has
+// settlement payments (household_settlement_event_allocations_v2) or legacy
+// settled lines. These exceptions are final, not server failures.
+const SETTLED_SPLIT_REFUSALS = [
+  "settlement_split_group_with_payments_is_immutable",
+  "settlement_split_group_with_settled_lines_is_immutable",
+  "settlement_split_group_with_payments_cannot_move_household",
+  "settlement_split_group_with_payments_cannot_be_removed",
+];
+
+function isSettledSplitRefusal(error: { message?: string }): boolean {
+  const message = String(error.message ?? "");
+  return SETTLED_SPLIT_REFUSALS.some((code) => message.includes(code));
+}
+
 interface UpdateExpenseRequest {
   expenseId: string;
+  baseline?: unknown;
   updates: {
     amount_cents?: number;
     category?: string;
@@ -270,7 +284,7 @@ function buildProviderFieldsFromExpenseRow(
 
 Deno.serve(
   withCors(
-    withServerErrorReporting(async (req: Request) => {
+    withServerErrorReporting(async function updateExpense(req: Request, retriesRemaining = 2): Promise<Response> {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
@@ -293,6 +307,7 @@ Deno.serve(
 
     try {
       // Parse request body
+      const retryRequest = retriesRemaining > 0 ? req.clone() : null;
       const body: UpdateExpenseRequest & {
         expense_id?: string;
         user_id?: string;
@@ -886,7 +901,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -1110,34 +1125,22 @@ Deno.serve(
       // change: a group of fields someone changed after the client's baseline
       // stays as stored. Requests without a baseline are unchanged. See
       // shared/transaction-edit-baseline.ts.
-      const editBaseline = (body as any).baseline;
+      const editBaseline = body.baseline;
+      const guardRevision = editBaseline != null && isAuthenticatedUserRequest;
+      const retryRevision = () =>
+        retryRequest
+          ? updateExpense(retryRequest, retriesRemaining - 1)
+          : errorResponse(
+              "Expense changed during the update. Please retry.",
+              "SERVER_ERROR",
+              503,
+            );
       let staleFields: string[] = [];
       if (editBaseline != null) {
-        let storedForBaseline = expense as Record<string, unknown>;
-        if (baselineNeedsExtraColumns(editBaseline)) {
-          const { data: extraColumns, error: extraColumnsError } =
-            await supabase
-              .from("expenses")
-              .select(BASELINE_EXTRA_COLUMNS.join(", "))
-              .eq("id", normalizedExpenseId)
-              .is("deleted_at", null)
-              .single();
-          if (extraColumnsError || !extraColumns) {
-            return errorResponse(
-              "Failed to load expense for update",
-              "SERVER_ERROR",
-              500,
-            );
-          }
-          storedForBaseline = {
-            ...storedForBaseline,
-            ...(extraColumns as unknown as Record<string, unknown>),
-          };
-        }
         staleFields = staleEditFields({
           updates: updates as Record<string, unknown>,
           baseline: editBaseline,
-          stored: storedForBaseline,
+          stored: expense,
         }).map(canonicalEditField);
         for (const key of Object.keys(updates)) {
           if (staleFields.includes(canonicalEditField(key))) {
@@ -1157,12 +1160,18 @@ Deno.serve(
         // Nothing of this edit can apply on its own (a split, payer or
         // preference is tied to the values it was made from): answer with the
         // row as stored so the client shows the newer change.
-        const { data: currentRow, error: currentRowError } = await supabase
+        let current = supabase
           .from("expenses")
           .select()
           .eq("id", normalizedExpenseId)
-          .is("deleted_at", null)
-          .single();
+          .is("deleted_at", null);
+        if (guardRevision) {
+          current = current.eq("sync_revision", expense.sync_revision);
+        }
+        const { data: currentRow, error: currentRowError } = await current.single();
+        if (guardRevision && currentRowError?.code === "PGRST116") {
+          return retryRevision();
+        }
         if (currentRowError || !currentRow) {
           return errorResponse(
             "Failed to load expense for update",
@@ -2452,6 +2461,14 @@ Deno.serve(
           targetAccountId: targetAccountIdForAtomicWrite ?? null,
           expensePatch: updatePayload,
         });
+        if (commitSplitError && isSettledSplitRefusal(commitSplitError)) {
+          // Settlement payments are recorded against this split (the v2
+          // ledger writes allocations, not is_settled). Terminal for clients.
+          return errorResponse(
+            "Cannot change splits after any lines have been settled",
+            "VALIDATION_ERROR",
+          );
+        }
         if (commitSplitError) {
           console.error(
             "[update-expense] Failed to commit split write:",
@@ -2492,6 +2509,15 @@ Deno.serve(
             expectedParent: expectedSplitParentFromTransaction(expenseRecord),
             expensePatch: updatePayload,
           });
+        if (
+          removePreviousSplitError &&
+          isSettledSplitRefusal(removePreviousSplitError)
+        ) {
+          return errorResponse(
+            "Cannot move split expenses after any lines have been settled",
+            "VALIDATION_ERROR",
+          );
+        }
         if (removePreviousSplitError) {
           console.error(
             "[update-expense] Failed to remove previous split group after scope change:",
@@ -2504,15 +2530,23 @@ Deno.serve(
           );
         }
       } else {
-        const { data, error: updateError } = await supabase
+        let write = supabase
           .from("expenses")
           .update(updatePayload)
           .eq("id", normalizedExpenseId)
-          .is("deleted_at", null)
-          .select()
-          .single();
+          .is("deleted_at", null);
+        if (guardRevision) {
+          // PostgreSQL rechecks this predicate after taking the write lock.
+          // Re-evaluate the original edit on a new snapshot so independent
+          // field groups can still apply and authorization is checked again.
+          write = write.eq("sync_revision", expense.sync_revision);
+        }
+        const { data, error: updateError } = await write.select().single();
 
         if (updateError) {
+          if (guardRevision && updateError.code === "PGRST116") {
+            return retryRevision();
+          }
           const guardFailure = recurringSeriesGuardFailure(updateError);
           if (guardFailure) {
             return jsonResponse(

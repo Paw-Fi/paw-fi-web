@@ -159,7 +159,7 @@ export function Dashboard() {
       setTrialEligibility(isEligible);
     }
   }, [subscription, isSubscriptionLoading, user, setTrialEligibility]);
-  const { markCalculatorsVisited } = useLocalProgress();
+  useLocalProgress();
   const { getCookie, setCookie } = useCookie();
   const [isGuideHidden, setIsGuideHidden] = useState(
     getCookie("moneko-guide-hidden") === "true",
@@ -464,7 +464,7 @@ export function Dashboard() {
         if (typeof window !== "undefined") {
           localStorage.removeItem("ai-chat-messages");
           // Clear any other chat-related storage
-          const keysToRemove = [];
+          const keysToRemove: string[] = [];
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
             if (

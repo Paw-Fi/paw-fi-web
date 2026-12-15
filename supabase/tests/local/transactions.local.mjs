@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { actor, api, client, unwrap } from "./actors.mjs";
+import { actor, client, localPsqlArgs, unwrap } from "./actors.mjs";
 
 async function invoke(actorClient, name, body) {
   const result = await actorClient.functions.invoke(name, { body });
@@ -47,15 +47,6 @@ const walletBalance = async (signedIn, id) => {
   assert.equal(row?.currency, "EUR");
   return row.current_balance_cents;
 };
-
-function localPsqlArgs() {
-  const db = new URL(process.env.MONEKO_LOCAL_DB);
-  assert.equal(db.protocol, "postgresql:");
-  assert.equal(db.host, `127.0.0.1:${Number(api.port) + 1}`);
-  assert.equal(db.pathname, "/postgres");
-  assert.equal(db.search + db.hash, "");
-  return ["-XqAtw", "--dbname", db.href, "-v", "ON_ERROR_STOP=1"];
-}
 
 async function withOpenFixtureTransaction(sql, fixtureId, check) {
   const args = localPsqlArgs();
@@ -321,6 +312,52 @@ test("contracts: signed-in expense/income rows, cursor pagination and personal R
   const missingAuth = await unauthed.functions.invoke("list-wallets", { body: { currency: "EUR" } });
   assert.equal(missingAuth.error?.context?.status, 401);
   await missingAuth.error.context.text();
+});
+
+test("contracts: expense and income read APIs agree with the ledger after deletion", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const other = await actor();
+  const { data: expense } = await invoke(owner.client, "save-expense", {
+    ...manualEntry, idempotencyKey: randomUUID(),
+  });
+  const { data: income } = await invoke(owner.client, "save-income", {
+    ...manualEntry, amount: 20.25, category: "salary", idempotencyKey: randomUUID(),
+  });
+  await invoke(owner.client, "save-income", {
+    ...manualEntry, amount: 300, currency: "USD", category: "salary",
+    idempotencyKey: randomUUID(),
+  });
+  const query = { userId: owner.id, startDate: date, endDate: date, currency: "EUR", limit: 1 };
+  for (const endpoint of ["list-expenses", "list-income", "income-summary"]) {
+    const unauthenticated = await client().functions.invoke(endpoint, { body: query });
+    assert.equal(unauthenticated.error?.context?.status, 401, endpoint);
+    await unauthenticated.error.context.text();
+    const impersonation = await other.client.functions.invoke(endpoint, { body: query });
+    assert.equal(impersonation.error?.context?.status, 403, endpoint);
+    await impersonation.error.context.text();
+  }
+  const spending = await invoke(owner.client, "list-expenses", query);
+  assert.deepEqual(spending.data.map(({ id, type, amount_cents, currency, account_id }) =>
+    [id, type, amount_cents, currency, account_id]), [[expense.id, "expense", 1234, "EUR", null]]);
+  assert.equal(spending.meta.total, 1);
+  assert.equal(spending.meta.hasMore, false);
+
+  const receipts = await invoke(owner.client, "list-income", query);
+  assert.deepEqual(receipts.data.map(({ id, type, amountMajor, currency }) =>
+    [id, type, amountMajor, currency]), [[income.id, "income", 20.25, "EUR"]]);
+  assert.deepEqual(receipts.summary.currencyBreakdown, { EUR: { count: 1, total: 20.25 } });
+  assert.equal(receipts.meta.total, 1);
+  const { data: summary } = await invoke(owner.client, "income-summary", query);
+  assert.equal(summary.totalIncome, 20.25);
+  assert.equal(summary.transactionCount, 1);
+  assert.equal(summary.currency, "EUR");
+
+  await invoke(owner.client, "delete-expense", { expenseId: income.id });
+  assert.deepEqual((await invoke(owner.client, "list-income", query)).data, []);
+  const { data: afterDeletion } = await invoke(owner.client, "income-summary", query);
+  assert.equal(afterDeletion.totalIncome, 0);
+  assert.equal(afterDeletion.transactionCount, 0);
+  assert.deepEqual((await feed(owner)).items.map(({ id }) => id), [expense.id]);
 });
 
 test("contracts: accepted and removed Space members see only shared transactions and permitted receipt listings", { timeout: 240_000 }, async () => {
@@ -601,6 +638,65 @@ test("regression: two overlapping transfer edits cannot both replace the same ba
     item.analytics_spending_multiplier === 0 && item.analytics_counts_toward_income === false));
 });
 
+test("regression: overlapping single-expense edits preserve the first committed amount", { timeout: 120_000 }, async () => {
+  const owner = await actor();
+  const secondDevice = client();
+  unwrap(await secondDevice.auth.signInWithPassword({
+    email: owner.email, password: owner.password,
+  }));
+  const wallet = (await invoke(owner.client, "save-wallet", {
+    name: "Single expense contention wallet", currency: "EUR", openingBalanceCents: 6000,
+  })).data;
+  const { data: expense } = await invoke(owner.client, "save-expense", {
+    ...manualEntry, idempotencyKey: randomUUID(), accountId: wallet.id,
+  });
+  const edit = {
+    expenseId: expense.id, baseline: { amount_cents: 1234, currency: "EUR" },
+  };
+  const replies = await overlapWrites(
+    "select id from public.expenses where id = :'fixture_id' for update;",
+    expense.id,
+    [
+      () => invoke(owner.client, "update-expense", { ...edit, updates: { amount_cents: 1700 } }),
+      () => invoke(secondDevice, "update-expense", { ...edit, updates: { amount_cents: 2800 } }),
+    ],
+  );
+  const applied = replies.filter(({ applied }) => applied !== false);
+  assert.equal(applied.length, 1, "only one incompatible expense edit may apply");
+  const amount = applied[0].data.amount_cents;
+  const rejected = replies.find(({ applied }) => applied === false);
+  assert.deepEqual(rejected.conflicts, ["amount_cents"]);
+  assert.equal(rejected.data.amount_cents, amount);
+  assert.equal((await stored(owner.client, expense.id))[0].amount_cents, amount);
+  assert.equal((await feed(owner)).items[0].amount_cents, amount);
+  assert.equal(await walletBalance(owner.client, wallet.id), 6000 - amount);
+
+  const { raw_text: originalNote } = unwrap(await owner.client.from("expenses")
+    .select("raw_text").eq("id", expense.id).single());
+  const nextAmount = amount + 300;
+  const note = "Edited while another device adjusts the amount";
+  const disjoint = await overlapWrites(
+    "select id from public.expenses where id = :'fixture_id' for update;",
+    expense.id,
+    [
+      () => invoke(owner.client, "update-expense", {
+        expenseId: expense.id, baseline: { amount_cents: amount, currency: "EUR" },
+        updates: { amount_cents: nextAmount },
+      }),
+      () => invoke(secondDevice, "update-expense", {
+        expenseId: expense.id, baseline: { raw_text: originalNote },
+        updates: { raw_text: note },
+      }),
+    ],
+  );
+  assert(disjoint.every(({ applied, conflicts }) => applied !== false && !conflicts));
+  assert.deepEqual(unwrap(await owner.client.from("expenses")
+    .select("amount_cents,raw_text").eq("id", expense.id).single()), {
+    amount_cents: nextAmount, raw_text: note,
+  });
+  assert.equal(await walletBalance(owner.client, wallet.id), 6000 - nextAmount);
+});
+
 test("regression: overlapping batch edits compare the baseline after locking the expense", { timeout: 120_000 }, async () => {
   const owner = await actor();
   const wallet = (await invoke(owner.client, "save-wallet", {
@@ -697,6 +793,7 @@ test("regression: Mobile delta recovery keeps an earlier write committed after a
 test("regression: competing Shared Space settlements cannot pay the same split twice", { timeout: 120_000 }, async () => {
   const owner = await actor();
   const member = await actor();
+  const settlementDate = new Date().toISOString().slice(0, 10);
   const household = unwrap(await owner.client.from("households").insert({
     name: "Synthetic settlement Space", owner_id: owner.id, currency: "EUR",
   }).select("id").single());
@@ -705,7 +802,7 @@ test("regression: competing Shared Space settlements cannot pay the same split t
   }));
   await invoke(member.client, "households-accept-invite", { token: invite.token });
   const { data: expense } = await invoke(owner.client, "save-expense", {
-    ...manualEntry, householdId: household.id, idempotencyKey: randomUUID(),
+    ...manualEntry, date: settlementDate, householdId: household.id, idempotencyKey: randomUUID(),
     customSplits: {
       splitType: "amount",
       memberSplits: [{ userId: owner.id, amount: 8 }, { userId: member.id, amount: 4.34 }],
@@ -717,6 +814,12 @@ test("regression: competing Shared Space settlements cannot pay the same split t
   const readBalance = async () => unwrap(await member.client.rpc("households_get_settlement_calculation_v3", scope));
   const before = await readBalance();
   assert.equal(before.net_cents, 434);
+  const [linkedExpense] = before.rows;
+  assert.equal(linkedExpense.expense_id, expense.id);
+  assert.equal(linkedExpense.total_amount_cents, 1234);
+  assert.equal(linkedExpense.remaining_amount_cents, 434);
+  assert.equal(linkedExpense.expense_type, "expense");
+  assert.equal((await stored(member.client, linkedExpense.expense_id))[0].user_id, owner.id);
 
   const requests = [randomUUID(), randomUUID()].map((mutationId) => ({
     ...scope, p_mode: "to_member", p_amount_cents: 434,
@@ -743,13 +846,26 @@ test("regression: competing Shared Space settlements cannot pay the same split t
     // payment direction: the participant repays the original expense payer.
     payer_user_id: owner.id, participant_user_id: member.id,
   }]);
-  assert.deepEqual((await feed(owner, { p_household_id: household.id })).items
+  const allocations = (viewer) => viewer.from("household_settlement_event_allocations_v2")
+    .select("expense_id,split_line_id,allocated_amount_cents,currency")
+    .eq("settlement_event_id", winner.settlement_event_id);
+  const expectedAllocation = [{
+    expense_id: expense.id, split_line_id: linkedExpense.split_line_id,
+    allocated_amount_cents: 434, currency: "EUR",
+  }];
+  assert.deepEqual(unwrap(await allocations(member.client)), expectedAllocation);
+  assert.deepEqual(unwrap(await allocations(owner.client)), expectedAllocation);
+  assert.deepEqual((await feed(owner, {
+    p_household_id: household.id, p_start_date: settlementDate, p_end_date: settlementDate,
+  })).items
     .map(({ id, amount_cents }) => [id, amount_cents]), [[expense.id, 1234]]);
   const outsider = await actor();
   const refused = await outsider.client.rpc("households_settle_amount_and_notify_v2", requests[winnerIndex]);
   assert.equal(refused.error?.message, "households_settle_amount_and_notify: actor not member of household");
   assert.deepEqual(unwrap(await outsider.client.from("household_settlement_events")
     .select("id").eq("household_id", household.id)), []);
+  assert.deepEqual(unwrap(await allocations(outsider.client)), []);
+  assert.deepEqual(await stored(outsider.client, expense.id), []);
 });
 
 test("regression: recurring confirm, undo and skip keep projections and wallet effects consistent", { timeout: 240_000 }, async () => {

@@ -159,7 +159,6 @@ async function getRelatedPages(slug: string) {
 // Main handler for all routes
 serve(withCors(async (req) => {
   console.log('🌐 Incoming request:', req.method, req.url);
-  console.log('📋 Headers:', Object.fromEntries(req.headers.entries()));
   
   // Handle OPTIONS request for CORS preflight
   if (req.method === 'OPTIONS') {

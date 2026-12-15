@@ -5,6 +5,7 @@
  * Manages acceptance state and error handling.
  */
 
+import type { FunctionsError } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import {
   UseAcceptReferralState,
@@ -37,8 +38,8 @@ export function useAcceptReferral(): UseAcceptReferralState {
           throw new Error("You must be logged in to accept a referral");
         }
 
-        const { data, error: invokeError } =
-          await supabase.functions.invoke<AcceptReferralResponse>(
+        const { data, error: invokeError }: AcceptReferralInvokeResult =
+          await supabase.functions.invoke(
             "accept-referral",
             {
               headers: {
@@ -120,4 +121,9 @@ export function useAcceptReferral(): UseAcceptReferralState {
     accept,
     reset,
   };
+}
+
+interface AcceptReferralInvokeResult {
+  data: AcceptReferralResponse | null;
+  error: FunctionsError | null;
 }

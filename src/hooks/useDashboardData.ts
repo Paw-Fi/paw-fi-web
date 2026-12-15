@@ -11,6 +11,7 @@ import { useGamification } from '@/hooks/use-gamification';
 import { useUserActivities } from '@/hooks/useUserActivities';
 import { useFinancialHealthProfile } from '@/hooks/use-financial-health-profile';
 import { useLocalProgress } from '@/hooks/use-local-progress';
+import type { DashboardStatus } from '@/store/slices/dashboardSlice';
 
 export interface DashboardDataState {
   // User and auth
@@ -20,7 +21,7 @@ export interface DashboardDataState {
   // Dashboard data
   dashboardData: any;
   dashboardViews: any[];
-  dashboardStatus: 'idle' | 'loading' | 'succeeded' | 'failed';
+  dashboardStatus: DashboardStatus;
   dashboardError: string | null;
   
   // Courses

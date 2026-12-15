@@ -8,7 +8,9 @@
     "tailwind.config.js"
   ],
   "exclude": [
-    "supabase/functions/**"
+    "supabase/functions/**",
+    "supabase/tests/*.ts",
+    "supabase/tests/fixtures/**"
   ],
   "compilerOptions": {
     "strict": true,
@@ -17,6 +19,7 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "isolatedModules": true,
     "resolveJsonModule": true,
@@ -34,7 +37,7 @@
       "@types/*": ["./src/types/*"],
       "@assets/*": ["./src/assets/*"],
       "@styles/*": ["./src/styles/*"],
-      "@config/*": ["./src/config/*"],
+      "@config/*": ["./src/config/*"]
     },
     "noEmit": true
   }

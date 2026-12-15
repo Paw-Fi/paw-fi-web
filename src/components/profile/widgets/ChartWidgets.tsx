@@ -32,7 +32,7 @@ ChartJS.register(
 );
 
 // Common chart options with glassmorphism styling
-const getChartOptions = (title: string, isDark?: boolean): ChartOptions<'bar' | 'line'> => ({
+const getChartOptions = (title: string, isDark?: boolean): ChartOptions<'bar'> & ChartOptions<'line'> => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
@@ -310,7 +310,7 @@ export function PieChartWidget({ widget }: { widget: IPieChartWidget }) {
   };
 
   // Pie chart specific options
-  const getPieChartOptions = (title: string, isDark?: boolean) => ({
+  const getPieChartOptions = (title: string, isDark?: boolean): ChartOptions<'pie'> => ({
     responsive: true,
     maintainAspectRatio: false,
     plugins: {

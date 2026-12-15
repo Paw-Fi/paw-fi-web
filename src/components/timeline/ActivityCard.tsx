@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion, type Variants } from 'framer-motion';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { getActivityDetails, formatTimeAgo } from '@/lib/activity-helpers';
@@ -13,7 +13,7 @@ export function ActivityCard({ activity, index }: ActivityCardProps) {
   const details = getActivityDetails(activity);
   const timeAgo = formatTimeAgo(activity.created_at);
 
-  const cardVariants = {
+  const cardVariants: Variants = {
     hidden: { opacity: 0, y: 20 },
     visible: { 
       opacity: 1, 

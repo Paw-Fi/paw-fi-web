@@ -89,7 +89,7 @@ export function FinancialDataTable({
           </tr>
         </thead>
         <tbody>
-          {data.rates.map((rate: any, index: number) => (
+          {FINANCIAL_DATA_2025.mortgageRates.rates.map((rate: any, index: number) => (
             <tr key={index} className="even:bg-gray-50 dark:even:bg-gray-800/50">
               <td className="border border-gray-300 dark:border-gray-600 p-3">{rate.term}</td>
               <td className="border border-gray-300 dark:border-gray-600 p-3 text-center font-mono">
@@ -121,7 +121,7 @@ export function FinancialDataTable({
           </tr>
         </thead>
         <tbody>
-          {data.accounts.map((account: any, index: number) => (
+          {FINANCIAL_DATA_2025.savingsRates.accounts.map((account: any, index: number) => (
             <tr key={index} className="even:bg-gray-50 dark:even:bg-gray-800/50">
               <td className="border border-gray-300 dark:border-gray-600 p-3">{account.type}</td>
               <td className="border border-gray-300 dark:border-gray-600 p-3 text-center font-mono font-semibold text-green-600 dark:text-green-400">
@@ -151,7 +151,7 @@ export function FinancialDataTable({
           </tr>
         </thead>
         <tbody>
-          {data.rates.map((rate: any, index: number) => (
+          {FINANCIAL_DATA_2025.autoLoanRates.rates.map((rate: any, index: number) => (
             <tr key={index} className="even:bg-gray-50 dark:even:bg-gray-800/50">
               <td className="border border-gray-300 dark:border-gray-600 p-3">{rate.category}</td>
               <td className="border border-gray-300 dark:border-gray-600 p-3 text-center font-mono">
@@ -181,7 +181,7 @@ export function FinancialDataTable({
           </tr>
         </thead>
         <tbody>
-          {data.returns.map((investment: any, index: number) => (
+          {FINANCIAL_DATA_2025.investmentReturns.returns.map((investment: any, index: number) => (
             <tr key={index} className="even:bg-gray-50 dark:even:bg-gray-800/50">
               <td className="border border-gray-300 dark:border-gray-600 p-3">{investment.asset}</td>
               <td className="border border-gray-300 dark:border-gray-600 p-3 text-center font-mono font-semibold text-blue-600 dark:text-blue-400">
@@ -211,7 +211,7 @@ export function FinancialDataTable({
           </tr>
         </thead>
         <tbody>
-          {data.indicators.map((indicator: any, index: number) => (
+          {FINANCIAL_DATA_2025.economicIndicators.indicators.map((indicator: any, index: number) => (
             <tr key={index} className="even:bg-gray-50 dark:even:bg-gray-800/50">
               <td className="border border-gray-300 dark:border-gray-600 p-3">{indicator.metric}</td>
               <td className="border border-gray-300 dark:border-gray-600 p-3 text-center font-mono font-semibold">

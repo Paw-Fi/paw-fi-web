@@ -57,7 +57,7 @@ export const Route = createFileRoute(
 function CompleteInvestingGuide() {
   const [selectedRiskLevel, setSelectedRiskLevel] = useState("moderate");
 
-  const portfolioAllocations = {
+  const portfolioAllocations: Record<string, PortfolioAllocation> = {
     conservative: {
       title: "Conservative (Low Risk)",
       description: "Prioritizes capital preservation over growth",
@@ -912,4 +912,13 @@ function CompleteInvestingGuide() {
       </div>
     </AmbientHaloLayout>
   );
+}
+
+interface PortfolioAllocation {
+  title: string;
+  description: string;
+  allocation: Record<string, number>;
+  expectedReturn: string;
+  bestFor: string;
+  riskLevel: string;
 }

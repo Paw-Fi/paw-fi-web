@@ -6,49 +6,13 @@
 //   MONEKO_TEST_PG_MODULE=<path to the `pg` package directory> \
 //   node --test tests/bulk-transaction-edit.postgres.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { ids, migration, prepare } from "./support/mobile-sync-postgres.mjs";
+import { nativePostgresFixture } from "./support/native-postgres-fixture.mjs";
 
-const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
-const pgModule = process.env.MONEKO_TEST_PG_MODULE;
-const skip = !binDir || !pgModule ? "set MONEKO_TEST_POSTGRES_BIN and MONEKO_TEST_PG_MODULE" : false;
-
-let pg;
-let server;
-
-before(() => {
-  if (skip) return;
-  pg = createRequire(import.meta.url)(pgModule);
-  const root = mkdtempSync(join(tmpdir(), "moneko-pg-"));
-  const data = join(root, "data");
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  execFileSync(join(binDir, "initdb"), ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8"], { stdio: "ignore" });
-  execFileSync(join(binDir, "pg_ctl"), [
-    "-D", data, "-l", join(root, "log"), "-w", "start",
-    "-o", `-p ${port} -k ${root} -c listen_addresses=''`,
-  ], { stdio: "ignore" });
-  server = { root, data, port };
-});
-
-after(() => {
-  if (!server) return;
-  try {
-    execFileSync(join(binDir, "pg_ctl"), ["-D", server.data, "-m", "immediate", "stop"], { stdio: "ignore" });
-  } finally {
-    rmSync(server.root, { recursive: true, force: true });
-  }
-});
-
-async function connect() {
-  const client = new pg.Client({ host: server.root, port: server.port, user: "postgres", database: "postgres" });
-  await client.connect();
-  return client;
-}
+const { skip, start, stop, connect } = nativePostgresFixture();
+before(start);
+after(stop);
 
 test("a batch waiting for a row compares the change committed meanwhile", { skip }, async () => {
   const setup = await connect();

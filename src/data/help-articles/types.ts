@@ -3,7 +3,7 @@ export interface HelpCategory {
   title: string;
   eyebrow: string;
   description: string;
-  iconName: "rocket" | "receipt" | "wallet" | "sparkles";
+  iconName: "rocket" | "receipt" | "wallet" | "sparkles" | "lock";
 }
 
 export interface HelpArticleFaqItem {

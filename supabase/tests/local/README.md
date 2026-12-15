@@ -34,25 +34,57 @@ Run from a directory outside the Moneko workspace:
 node /path/to/moneko-web/supabase/tests/local/local-backend.mjs all
 ```
 
+On this workstation the verified invocation is (arm64 Node 22, Homebrew `libpq`,
+Docker Desktop socket, and the `pg` package used by the native contention
+fixtures; without `MONEKO_TEST_PG_MODULE` those fixtures are reported as skipped):
+
+```sh
+export PATH="$HOME/.nvm/versions/node/v22.18.0/bin:/usr/local/opt/libpq/bin:$PATH" \
+  DOCKER_HOST=unix://$HOME/.docker/run/docker.sock \
+  MONEKO_TEST_PG_MODULE=/usr/local/lib/node_modules/firebase-tools/node_modules/pg
+node /path/to/moneko-web/supabase/tests/local/local-backend.mjs all
+```
+
+Each run generates random values for the staged `[edge_runtime.secrets]`
+(`INTERNAL_SERVICE_SECRET`, `MONEKO_INTERNAL_API_KEY`) so suites can call
+scheduler-only routes the way a cron job would. Only `supabase` CLI calls and
+the live suites receive them (`MONEKO_LOCAL_INTERNAL_SECRET`); Flutter/Bun
+client contracts never do. No provider key is configured, so nothing can reach
+Stripe, Plaid, Gemini, Twilio, Resend or Telegram. When any check fails, the
+runner prints the last 600 lines of the disposable Edge runtime log before
+removing the stack.
+
+Do not boot these entry points from a live suite: the local runtime shares one
+event loop, and their start-up failure stops it for every later request.
+`stripe-webhook` and other Stripe handlers validate Stripe configuration at
+module load; `analyze-expense`, `save-wallet-transaction`,
+`email-import-review-submit`, `telegram-ai-bot`, `twilio-whatsapp-ai-bot`,
+`verify-iap-purchase`, `app-store-notifications`,
+`creator-user-lookup`, `resend-inbound-webhook` and the Gemini-based routes fail
+the committed `supabase/functions/deno.lock` integrity check (esm.sh now serves
+different bytes for `pako`, `@google/generative-ai`, `jsonwebtoken` and
+`@stablelib/base64`). Cover them with handler tests and deterministic provider
+stubs (for example `tests/stripe-webhook-verification.test.mjs`) until the lock
+is refreshed.
+
 | Mode          | Checks                                                                                                                                                                               |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `all`         | Database, integration, all three client contracts, live catalog counts and Edge execution evidence, then historical upgrade                                                          |
 | `database`    | pgTAP checks for chat rollback and grants, recurring, wallet capture, household, settlement, merchant, Pockets and contacts                                                          |
 | `integration` | Auth, Edge HTTP, PostgREST, RPC, Storage, and cross-feature scenarios                                                                                                                |
-| `contracts`   | API-level Auth, currency, pagination, Shared Space, Storage and chat contracts                                                                                                       |
+| `contracts`   | API-level Auth, currency, pagination, Shared Space and Storage contracts                                                                                                       |
 | `regression`  | Controlled contention for transfers, batch edits and settlements; Pocket assignment/FX; recurring confirmation, undo and skip; wallet, feed and delta recovery                       |
-| `clients`     | Mobile and Desktop feed repositories against the same seed; Web conversation service against the real `chat_sessions` and `chat_messages` endpoints                                  |
+| `clients`     | Mobile feed and outbox recovery, Desktop feed and settlement repositories against the same seed                                                                             |
 | `migrations`  | Fresh active-chain application, then reset to the production schema baseline, seed, upgrade, verify preserved records plus migration ledger                                          |
 | `inventory`   | JSON of Edge endpoints and the live database catalogue (relations, columns, routines and grants, triggers, constraints, indexes, policies, storage buckets and Realtime publication) |
 
 `clients` and `all` additionally require Flutter, an already prepared Mobile
-checkout (`flutter pub get`), Bun and installed Desktop/Web dependencies in
+checkout (`flutter pub get`), Bun and installed Desktop dependencies in
 sibling checkouts. Mobile uses the host test VM; a simulator is unnecessary.
-The Web write contract exercises an epoch-millisecond create, an ISO append,
-the legacy `addMessage` wrapper, and a rejected create through the local gateway.
-The chat HTTP suite uses ordinary signed-in users to verify owner-only access,
-invalid input and denied access to the service-only RPC. The runner continues
-to independent checks if one suite or client fails.
+The runner continues to independent checks if one suite or client fails.
+The old Web dashboard's chat, premium, dashboard-view, learning and
+health-profile Edge Functions were removed on 2026-12-15 (the chat tables and
+their pgTAP invariants remain because the bots and creator pages use them).
 
 The contention fixtures use `psql` only against the verified disposable
 database to hold a row or advisory lock. They check `pg_blocking_pids` before
@@ -109,6 +141,21 @@ a suite need separate behavioral evidence.
 
 - Expense/income saves, transaction feeds, wallet ledger, Pockets assignments and
   batch edits: `regression`, `contracts`, and `clients` for read-contract changes.
+- Suites by domain (all in this folder, registered in `backend-inventory.mjs`):
+  `transactions` (saves, edits, transfers, contention, delta sync, settlements,
+  recurring confirm/undo/skip), `recurring-wallets` (recurring reads, stop,
+  template deletion, balance correction, wallet capture entitlement),
+  `households` (summary privacy, splits and split contention, reminders,
+  devices, settled-split protection), `financial-reads` (wallet overview vs
+  ledger, premium summary gating and privacy), `growth-support` (referrals,
+  support tickets), `reference-data` (FX snapshot, store catalog, subscription
+  status), `internal-endpoints` (scheduler/webhook refusal, financial reset and
+  storage cleanup), `database-privileges` (client-callable definer functions
+  called with another user's id), `activity-realtime` (owner-only reads and Realtime
+  recovery on `user_activities`), `preferences`, `public-growth-content`,
+  `merchants-and-categories`, `invites-and-imports`, `bank-and-wallet-controls`,
+  `dashboards-and-profiles` (creator health).
+  Shared helpers for new suites: `edge-http.mjs`.
 - Space membership, private transactions, invitations and receipts: `contracts`,
   plus the database suite for policies, triggers or grants.
 - Recurrence or settlement SQL, capture idempotency and merchant claims:

@@ -217,7 +217,6 @@ export const InsuranceCoverageForm: React.FC<WidgetFormProps<IInsuranceCoverageW
                   <Select
                     onValueChange={(value) => handleItemChange(item.id, 'status', value)}
                     value={item.status || 'Adequate'}
-                    options={[]}
                   >
                     <SelectTrigger id={`status-trigger-${item.id}`}>
                       <SelectValue />

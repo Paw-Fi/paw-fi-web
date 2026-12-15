@@ -3,7 +3,7 @@ import { IFinancialHealthScorecardWidget, IFinancialHealthScorecardData } from '
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, type SelectOption } from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -21,16 +21,7 @@ interface QuizField {
   type: 'text' | 'number' | 'select';
   placeholder: string;
   options?: string[];
-  selectOptions?: SelectOption[];
 }
-
-// Helper function to convert string options to SelectOption[] format
-const createSelectOptions = (options: string[]): SelectOption[] => {
-  return options.map(option => ({
-    value: option,
-    label: option
-  }));
-};
 
 // Sample quiz questions fields relevant to financial health
 const quizFields: QuizField[] = [
@@ -44,40 +35,35 @@ const quizFields: QuizField[] = [
     label: 'Budget Adherence', 
     type: 'select', 
     placeholder: 'Select budget adherence level', 
-    options: ['Excellent', 'Good', 'Fair', 'Poor', 'Not tracking'],
-    selectOptions: createSelectOptions(['Excellent', 'Good', 'Fair', 'Poor', 'Not tracking'])
+    options: ['Excellent', 'Good', 'Fair', 'Poor', 'Not tracking']
   },
   { 
     id: 'insuranceCoverage', 
     label: 'Insurance Coverage', 
     type: 'select', 
     placeholder: 'Select coverage level', 
-    options: ['Complete', 'Partial', 'Minimal', 'None'],
-    selectOptions: createSelectOptions(['Complete', 'Partial', 'Minimal', 'None'])
+    options: ['Complete', 'Partial', 'Minimal', 'None']
   },
   { 
     id: 'estatePlanning', 
     label: 'Estate Planning Status', 
     type: 'select', 
     placeholder: 'Select planning status', 
-    options: ['Complete', 'In Progress', 'Not Started'],
-    selectOptions: createSelectOptions(['Complete', 'In Progress', 'Not Started'])
+    options: ['Complete', 'In Progress', 'Not Started']
   },
   { 
     id: 'taxStrategy', 
     label: 'Tax Strategy', 
     type: 'select', 
     placeholder: 'Select tax strategy', 
-    options: ['Optimized', 'Basic', 'None'],
-    selectOptions: createSelectOptions(['Optimized', 'Basic', 'None'])
+    options: ['Optimized', 'Basic', 'None']
   },
   { 
     id: 'financialKnowledge', 
     label: 'Financial Knowledge', 
     type: 'select', 
     placeholder: 'Select knowledge level', 
-    options: ['Advanced', 'Intermediate', 'Basic', 'Minimal'],
-    selectOptions: createSelectOptions(['Advanced', 'Intermediate', 'Basic', 'Minimal'])
+    options: ['Advanced', 'Intermediate', 'Basic', 'Minimal']
   },
 ];
 
@@ -163,7 +149,6 @@ export function FinancialHealthScorecardForm({ data: widgetDataProp, onDataChang
                   <Select 
                     value={quizAnswers[field.id] || ''}
                     onValueChange={(value) => handleQuizAnswerChange(field.id, value)}
-                    options={field.selectOptions || []}
                   >
                     <SelectTrigger id={`fhs-${field.id}`} className="mt-1">
                       <SelectValue>

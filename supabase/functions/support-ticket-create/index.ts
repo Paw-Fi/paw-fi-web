@@ -126,6 +126,21 @@ function validateRequest(payload: SupportTicketRequest): string | null {
     return `You can attach up to ${MAX_ATTACHMENTS} images per ticket`;
   }
 
+  // Reject unusable attachments before the ticket is written, so a client
+  // retry cannot leave a ticket behind for every attempt.
+  for (const attachment of payload.attachments ?? []) {
+    if (!attachment?.base64 || typeof attachment.base64 !== "string") continue;
+    let bytes: Uint8Array;
+    try {
+      bytes = decodeBase64(attachment.base64);
+    } catch {
+      return "Invalid attachment encoding";
+    }
+    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      return "Each attachment must be smaller than 5 MB";
+    }
+  }
+
   return null;
 }
 

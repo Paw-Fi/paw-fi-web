@@ -184,6 +184,7 @@ export async function learningDatabase({ hold = true } = {}) {
       idempotency_key text,
       import_request_key text,
       import_semantic_key text,
+      sync_revision bigint not null default 0,
       privacy_scope public.privacy_scope default 'full'
     );
   `);
@@ -198,6 +199,15 @@ export async function learningDatabase({ hold = true } = {}) {
     ...(hold ? [HOLD] : []),
   ])
     await db.exec(await migration(name));
+  // This fixture has expenses only. Install its production revision trigger
+  // without the transfer and delta machinery from the same migration.
+  const revisions = await migration("20261212130000_mobile_sync_revisions.sql");
+  const expenseRevisionStart = revisions.indexOf("create or replace function public.mobile_sync_stamp_revision()");
+  const expenseRevisionEnd = revisions.indexOf("drop trigger if exists mobile_sync_stamp_revision on public.account_transfers;");
+  if (expenseRevisionStart < 0 || expenseRevisionEnd <= expenseRevisionStart) {
+    throw new Error("Review the expense revision trigger fixture");
+  }
+  await db.exec(revisions.slice(expenseRevisionStart, expenseRevisionEnd));
   return db;
 }
 

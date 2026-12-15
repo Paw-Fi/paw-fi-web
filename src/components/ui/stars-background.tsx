@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, RefObject } from "react";
+import React, { useState, useEffect, useRef } from "react";
 
 interface StarProps {
   x: number;
@@ -37,7 +37,7 @@ const StarBackground: React.FC<StarBackgroundProps> = ({
   maxTwinkleSpeed = 1,
 }) => {
   const [stars, setStars] = useState<StarProps[]>([]);
-  const containerRef: RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const generateStars = (width: number, height: number): StarProps[] => {
     const area = width * height;

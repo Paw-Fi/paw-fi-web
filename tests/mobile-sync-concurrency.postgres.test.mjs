@@ -9,17 +9,11 @@
 // Without both variables the tests are skipped. A throwaway cluster is
 // created in a temporary directory and removed afterwards.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { ids, migration, prepare, row, uuid } from "./support/mobile-sync-postgres.mjs";
+import { nativePostgresFixture } from "./support/native-postgres-fixture.mjs";
 
-const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
-const pgModule = process.env.MONEKO_TEST_PG_MODULE;
-const skip = !binDir || !pgModule ? "set MONEKO_TEST_POSTGRES_BIN and MONEKO_TEST_PG_MODULE" : false;
+const { skip, start, stop, connect, createDatabase } = nativePostgresFixture();
 
 const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
 const sync = await migration("20261212130000_mobile_sync_revisions.sql");
@@ -28,40 +22,9 @@ const prebuild = await (await import("node:fs/promises")).readFile(
   "utf8",
 );
 
-let pg;
-let server;
 let databases = 0;
-
-before(async () => {
-  if (skip) return;
-  pg = createRequire(import.meta.url)(pgModule);
-  const root = mkdtempSync(join(tmpdir(), "moneko-pg-"));
-  const data = join(root, "data");
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  execFileSync(join(binDir, "initdb"), ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8"], {
-    stdio: "ignore",
-  });
-  execFileSync(join(binDir, "pg_ctl"), [
-    "-D", data, "-l", join(root, "log"), "-w", "start",
-    "-o", `-p ${port} -k ${root} -c listen_addresses='' -c max_connections=60`,
-  ], { stdio: "ignore" });
-  server = { root, data, port, host: root };
-});
-
-after(() => {
-  if (!server) return;
-  try {
-    execFileSync(join(binDir, "pg_ctl"), ["-D", server.data, "-m", "immediate", "stop"], { stdio: "ignore" });
-  } finally {
-    rmSync(server.root, { recursive: true, force: true });
-  }
-});
-
-async function connect(database = "postgres") {
-  const client = new pg.Client({ host: server.host, port: server.port, user: "postgres", database });
-  await client.connect();
-  return client;
-}
+before(start);
+after(stop);
 
 const adapter = (client) => ({
   exec: (sql) => client.query(sql),
@@ -72,9 +35,7 @@ const adapter = (client) => ({
 /// migrations. Returns a connection factory for it.
 async function fresh(t, { withSync = true } = {}) {
   const name = `sync_${process.pid}_${++databases}`;
-  const admin = await connect();
-  await admin.query(`create database ${name}`);
-  await admin.end();
+  await createDatabase(name);
   const clients = [];
   const open = async () => {
     const client = await connect(name);
@@ -85,18 +46,7 @@ async function fresh(t, { withSync = true } = {}) {
     await Promise.allSettled(clients.map((client) => client.end()));
   });
   const setup = await open();
-  // Roles are cluster-wide; create them once.
-  await setup.query(`
-    do $$ begin
-      if not exists (select 1 from pg_roles where rolname = 'authenticated') then
-        create role anon; create role authenticated; create role service_role;
-      end if;
-    end $$;
-  `);
-  const db = adapter(setup);
-  const original = db.exec;
-  db.exec = (sql) => original(sql.replace("create role anon; create role authenticated; create role service_role;", ""));
-  await prepare(db);
+  await prepare(adapter(setup));
   await setup.query(privacy);
   // As in production since 20261001121000.
   await setup.query(`

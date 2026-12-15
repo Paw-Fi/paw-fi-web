@@ -49,10 +49,6 @@ const creatorUserLookup = await Deno.readTextFile(
   new URL("../creator-user-lookup/index.ts", import.meta.url),
 );
 
-const premiumDashboardSummary = await Deno.readTextFile(
-  new URL("../premium-dashboard-summary/index.ts", import.meta.url),
-);
-
 Deno.test(
   "merchant identity migration preserves raw merchant text and adds nullable IDs",
   () => {
@@ -364,35 +360,6 @@ Deno.test("legacy expense list endpoints preserve merchant identity", () => {
   assertStringIncludes(listExpenses, "merchant_domain:");
   assertStringIncludes(listExpenses, "merchant_logo_url:");
 });
-
-Deno.test(
-  "premium dashboard transaction rows preserve merchant identity",
-  () => {
-    assertStringIncludes(premiumDashboardSummary, "merchant_id");
-    assertStringIncludes(premiumDashboardSummary, "merchant_structured_name");
-    assertStringIncludes(
-      premiumDashboardSummary,
-      "merchants(domain, logo_identifier)",
-    );
-    assertStringIncludes(premiumDashboardSummary, "merchant: row.merchant");
-    assertStringIncludes(
-      premiumDashboardSummary,
-      "merchantId: row.merchant_id",
-    );
-    assertStringIncludes(
-      premiumDashboardSummary,
-      "merchantDomain: row.merchants?.domain ?? null",
-    );
-    assertStringIncludes(
-      premiumDashboardSummary,
-      "merchantLogoUrl: row.merchants?.logo_identifier ?? null",
-    );
-    assertStringIncludes(
-      premiumDashboardSummary,
-      "merchantStructuredName: row.merchant_structured_name",
-    );
-  },
-);
 
 Deno.test("Plaid enrichment reuses the existing merchant logo contract", () => {
   assertStringIncludes(

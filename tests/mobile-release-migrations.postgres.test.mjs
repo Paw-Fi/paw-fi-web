@@ -8,18 +8,13 @@
 //   node --test tests/mobile-release-migrations.postgres.test.mjs
 import { migrationFixtureURL } from "../supabase/tests/migration-fixture.mjs";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { as, delta, dropLegacyMobileReads, ids, migration, page, prepare } from "./support/mobile-sync-postgres.mjs";
 import { filterCases, readSummary, seedHistory } from "./support/transaction-read-cases.mjs";
+import { nativePostgresFixture } from "./support/native-postgres-fixture.mjs";
 
-const binDir = process.env.MONEKO_TEST_POSTGRES_BIN;
-const pgModule = process.env.MONEKO_TEST_PG_MODULE;
-const skip = !binDir || !pgModule ? "set MONEKO_TEST_POSTGRES_BIN and MONEKO_TEST_PG_MODULE" : false;
+const { skip, start, stop, connect, createDatabase } = nativePostgresFixture();
 
 // The release, in deployment order. Files that do not exist yet are skipped.
 const release = [
@@ -39,37 +34,8 @@ const release = [
   "20261212131000_transaction_read_contract.sql",
 ];
 
-let pg;
-let server;
-
-before(() => {
-  if (skip) return;
-  pg = createRequire(import.meta.url)(pgModule);
-  const root = mkdtempSync(join(tmpdir(), "moneko-pg-"));
-  const data = join(root, "data");
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  execFileSync(join(binDir, "initdb"), ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8"], { stdio: "ignore" });
-  execFileSync(join(binDir, "pg_ctl"), [
-    "-D", data, "-l", join(root, "log"), "-w", "start",
-    "-o", `-p ${port} -k ${root} -c listen_addresses=''`,
-  ], { stdio: "ignore" });
-  server = { root, data, port };
-});
-
-after(() => {
-  if (!server) return;
-  try {
-    execFileSync(join(binDir, "pg_ctl"), ["-D", server.data, "-m", "immediate", "stop"], { stdio: "ignore" });
-  } finally {
-    rmSync(server.root, { recursive: true, force: true });
-  }
-});
-
-async function connect(database = "postgres") {
-  const client = new pg.Client({ host: server.root, port: server.port, user: "postgres", database });
-  await client.connect();
-  return client;
-}
+before(start);
+after(stop);
 
 /// Totals that must not move: per Space and currency, how many live
 /// transactions and their sums, plus what the summary read answers.
@@ -244,9 +210,7 @@ function commentedStatements(block) {
 }
 
 test("rolling back the read contract and the sync revisions keeps older apps' reads", { skip }, async () => {
-  const admin = await connect();
-  await admin.query("create database rollback_check");
-  await admin.end();
+  await createDatabase("rollback_check");
   const client = await connect("rollback_check");
   try {
     const db = await productionBaseline(client);

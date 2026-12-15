@@ -344,12 +344,12 @@ const FinancialHealth = () => {
               />
               <PolarAngleAxis
                 dataKey="category"
-                tick={({ x, y, textAnchor, value, index, ...props }) => {
+                tick={({ x, y, textAnchor, index, ...props }) => {
                   const data = healthData[index];
                   return (
                     <text
                       x={x}
-                      y={index === 0 ? y - 10 : y}
+                      y={index === 0 ? Number(y) - 10 : y}
                       textAnchor={textAnchor}
                       fontSize={10}
                       fontWeight={500}

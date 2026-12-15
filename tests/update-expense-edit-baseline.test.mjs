@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  baselineNeedsExtraColumns,
   sameStoredValue,
   staleEditFields,
 } from "../supabase/functions/shared/transaction-edit-baseline.ts";
@@ -116,9 +115,10 @@ test("formatting the database does not keep is not a change", () => {
   assert.equal(sameStoredValue("amount_cents", null, 0), false);
 });
 
-test("merchant and receipt fields need the extra columns", () => {
-  assert.equal(baselineNeedsExtraColumns({ category: "snacks" }), false);
-  assert.equal(baselineNeedsExtraColumns({ merchant: "Kedai Runcit" }), true);
-  assert.equal(baselineNeedsExtraColumns({ receipt_image_url: null }), true);
-  assert.equal(baselineNeedsExtraColumns(undefined), false);
+test("a stale receipt removal leaves the newer receipt in place", () => {
+  assert.deepEqual(staleEditFields({
+    updates: { receipt_image_url: null, category: "groceries" },
+    baseline: { receipt_image_url: "older.png", category: "snacks" },
+    stored: { ...stored, receipt_image_url: "newer.png" },
+  }), ["receipt_image_url"]);
 });

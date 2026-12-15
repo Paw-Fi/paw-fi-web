@@ -388,7 +388,8 @@ function UnifiedLearningPage() {
                       transition={{ delay: index * 0.05 }}
                     >
                       <Link
-                        to={`/dashboard/learning/${course.course_id}`}
+                        to="/dashboard/learning/$courseId"
+                        params={{ courseId: course.course_id }}
                         className="block"
                       >
                         <div className="bg-card hover:bg-muted/20 overflow-hidden rounded-2xl p-4 transition-colors duration-200">
@@ -529,7 +530,8 @@ function UnifiedLearningPage() {
                       transition={{ delay: index * 0.05 }}
                     >
                       <Link
-                        to={`/dashboard/learning/${course.course_id}`}
+                        to="/dashboard/learning/$courseId"
+                        params={{ courseId: course.course_id }}
                         className="block h-full"
                       >
                         <div className="bg-card hover:bg-muted/20 group h-full overflow-hidden rounded-2xl p-6 transition-colors duration-200 sm:rounded-3xl sm:p-8">

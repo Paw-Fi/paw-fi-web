@@ -14,9 +14,6 @@ const scenarioPlanner = await Deno.readTextFile(
 const notificationWorker = await Deno.readTextFile(
   new URL("../households-process-notifications/index.ts", import.meta.url),
 );
-const exportCenter = await Deno.readTextFile(
-  new URL("../premium-export-center/index.ts", import.meta.url),
-);
 const incomeMigration = await Deno.readTextFile(
   new URL(
     "../../migrations-archive/20260726180000_exclude_recurring_templates_from_income_summary.sql",
@@ -32,25 +29,15 @@ const reminderMigration = await Deno.readTextFile(
 
 const actualOnlyFilter = "is_recurring.eq.false,is_recurring.is.null";
 
-Deno.test(
-  "Task 13: income, scenarios, and exports retain only actual rows",
-  () => {
-    for (
-      const source of [
-        incomeSummary,
-        listIncome,
-        scenarioPlanner,
-        exportCenter,
-      ]
-    ) {
-      assertStringIncludes(source, actualOnlyFilter);
-    }
-    assertStringIncludes(
-      incomeMigration,
-      "coalesce(expense.is_recurring, false) = false",
-    );
-  },
-);
+Deno.test("Task 13: income and scenarios retain only actual rows", () => {
+  for (const source of [incomeSummary, listIncome, scenarioPlanner]) {
+    assertStringIncludes(source, actualOnlyFilter);
+  }
+  assertStringIncludes(
+    incomeMigration,
+    "coalesce(expense.is_recurring, false) = false",
+  );
+});
 
 Deno.test(
   "Task 13: resolved reminder events are suppressed before insert",

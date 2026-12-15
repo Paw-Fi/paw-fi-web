@@ -14,7 +14,7 @@ interface AddWidgetModalProps {
 }
 
 // Widget descriptions for the add widget modal
-const widgetDescriptions: Record<WidgetTypeKey, string> = {
+const widgetDescriptions: Partial<Record<WidgetTypeKey, string>> = {
   metricCard: 'Display a single metric with a label',
   progressBarList: 'Show progress towards multiple goals',
   countdownCard: 'Count down to an important date',

@@ -27,8 +27,6 @@ const NOT_CREATED_BY_MIGRATIONS = new Set([
   "app_version_config",
   "onboarding_flow_events",
   "upsert_onboarding_flow_session_checkpoint",
-  // dashboard-views (web dashboard only).
-  "update_dashboard_with_widgets",
 ]);
 
 const SKIP_DIRS = new Set([

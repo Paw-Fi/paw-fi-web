@@ -53,6 +53,7 @@ function isNotificationHealth(value: unknown): value is NotificationHealth {
     isNumber(scope?.recentSampleLimit) &&
     isNumber(scope?.sampledEvents) &&
     ["ready", "unavailable"].includes(String(database?.status)) &&
+    firebase !== null &&
     firebaseConfigurationStatuses.includes(
       firebase?.status as FirebaseConfigurationStatus,
     ) &&

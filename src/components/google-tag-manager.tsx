@@ -7,13 +7,6 @@ interface GoogleTagManagerProps {
   gtmId: string;
 }
 
-declare global {
-  interface Window {
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
-  }
-}
-
 export function GoogleTagManager({ gtmId }: GoogleTagManagerProps) {
   const initializedRef = useRef(false);
   const location = useRouterState({

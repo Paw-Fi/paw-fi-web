@@ -36,7 +36,11 @@ export const Route = createFileRoute("/dashboard/essentials/")({
 function Essentials() {
   return (
     <Navigate
-      to={`/dashboard/learning/${basicLessonsData.course_id}/lesson/${basicLessonsData.lessons[0].lesson_id}`}
+      to="/dashboard/learning/$courseId/lesson/$lessonId"
+      params={{
+        courseId: basicLessonsData.course_id,
+        lessonId: basicLessonsData.lessons[0].lesson_id,
+      }}
     />
   );
 }

@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url";
 const web = fileURLToPath(new URL("../../../", import.meta.url));
 
 export const liveSuites = {
-  "chat.local.mjs": ["chat_sessions", "chat_messages"],
+  "activity-realtime.local.mjs": [],
+  "preferences.local.mjs": [
+    "update-preferred-language", "update-preferred-timezone", "update-preferred-platform",
+    "update-financial-month-start-day", "update-preferred-currency",
+  ],
   "transactions.local.mjs": [
     "save-wallet", "save-expense", "save-income", "update-transactions-batch",
     "list-wallets", "delete-expense", "households-create-invite", "households-accept-invite",
@@ -13,10 +17,93 @@ export const liveSuites = {
     "update-wallet", "archive-wallet", "restore-wallet", "delete-wallet",
     "update-expense", "update-wallet-transfer",
     "unconfirm-recurring-occurrence", "skip-recurring-occurrence",
+    "list-expenses", "list-income", "income-summary",
+  ],
+  "recurring-wallets.local.mjs": [
+    "recurring-read", "recurring-lifecycle", "delete-recurring-template", "confirm-recurring-occurrence",
+    "update-wallet-balance", "update-wallet-capture-setting",
+  ],
+  "households.local.mjs": [
+    "households-summary", "households-compute-splits", "households-remind-member", "households-register-device",
+    "save-expense", "update-expense", "delete-expense",
+  ],
+  "database-privileges.local.mjs": [],
+  "public-growth-content.local.mjs": [
+    "check-user-claim", "newsletter-subscription", "sitemap-generator", "pseo-manager",
+  ],
+  "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
+  "merchants-and-categories.local.mjs": ["merchant-user-search", "merchant-logo-bootstrap", "categories"],
+  "invites-and-imports.local.mjs": [
+    "households-validate-invite", "households-revoke-invite", "email-import-settings", "email-import-sender-verify",
+  ],
+  "bank-and-wallet-controls.local.mjs": [
+    "plaid-sync-transactions", "plaid-item-control", "update-wallet", "list-recurring-occurrences",
+  ],
+  "reference-data.local.mjs": ["currency-rates", "get-subscription-products", "get-subscription"],
+  "financial-reads.local.mjs": ["wallets-overview", "list-wallets"],
+  "growth-support.local.mjs": [
+    "get-referral-code", "validate-referral-code", "accept-referral", "support-ticket-create",
+  ],
+  "internal-endpoints.local.mjs": [
+    "file-import-maintenance", "reset-financial-storage-cleanup", "plaid-user-offboarding-cleanup",
+    "merchant-resolution-worker", "process-subscription-followup-emails", "send-email", "expense-daily-nudges",
+    "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
+    "households-send-nudge", "households-process-invite-reminders", "log-dev-env-values",
+    "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
+    "save-expense",
   ],
 };
 
-const liveClientSuites = { "web-conversation-contract.ts": ["chat_sessions", "chat_messages"] };
+// These tests invoke handlers with fixture transports or provider replies.
+// Register a suite only after checking the assertions and the handler it runs.
+export const isolatedSuites = {
+  "tests/retired-goal-acknowledgement.test.mjs": ["acknowledge-goal"],
+  "tests/public-endpoint-exposure.test.mjs": ["log-dev-env-values", "send-email"],
+  "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
+  "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
+  "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
+  "tests/security-budget-handler.test.mjs": ["get-budget", "set-budget"],
+  "tests/security-transaction-reads-handler.test.mjs": ["list-expenses", "expenses-summary"],
+  "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
+  "tests/wallet-capture-handler.test.mjs": ["save-wallet-transaction"],
+  "tests/manage-user-categories-learning.test.mjs": ["manage-user-categories"],
+  "tests/email-import-settings.test.mjs": ["email-import-settings", "email-import-sender-verify"],
+  "tests/household-invites.test.mjs": [
+    "households-accept-invite", "households-create-invite", "households-process-invite-reminders",
+    "households-revoke-invite", "households-validate-invite",
+  ],
+  "tests/notification-localization.test.mjs": [
+    "households-process-notifications", "households-send-nudge", "households-send-push-notification",
+  ],
+  "tests/subscription-founder-followup.test.mjs": ["subscription-founder-followup"],
+  "tests/ticket-closed-email.test.mjs": ["send-email-raw"],
+  "supabase/functions/_tests/analyze_expense_interactive_handler_node_test.mjs": ["analyze-expense"],
+  "supabase/functions/_tests/associate_recurring_series_node_test.mjs": ["associate-recurring-series"],
+  "supabase/functions/_tests/notification_capture_handler_node_test.mjs": ["classify-notification-capture"],
+  "supabase/functions/_tests/pocket_month_review_proposals_test.ts": ["generate-pocket-month-review"],
+  "supabase/functions/_tests/list_recurring_occurrences_batch_http_test.ts": ["list-recurring-occurrences"],
+  "supabase/functions/_tests/recurring_occurrence_http_errors_test.ts": [
+    "confirm-recurring-occurrence", "save-recurring-occurrence-override", "skip-recurring-occurrence",
+    "unconfirm-recurring-occurrence", "update-recurring-occurrence",
+  ],
+  "supabase/functions/_tests/plaid_lifecycle_node_test.mjs": [
+    "bank-sync-processor", "plaid-create-link-token", "plaid-exchange-public-token", "plaid-maintenance",
+  ],
+  "supabase/functions/_tests/telegram_bot_grounding_e2e_test.ts": ["telegram-ai-bot"],
+  "supabase/functions/_tests/whatsapp_bot_grounding_e2e_test.ts": ["twilio-whatsapp-ai-bot"],
+};
+
+const retired = new Set(["acknowledge-goal", "log-dev-env-values"]);
+// AGENTS.md: Goals is abandoned; new work must not call or rely on it.
+const abandonedGoals = new Set([
+  "add-contribution", "create-goal", "goal-tracker-ai", "list-goals",
+]);
+
+function evidenceFor(endpoint, suites, results) {
+  return Object.entries(suites)
+    .filter(([, endpoints]) => endpoints.includes(endpoint))
+    .map(([suite]) => ({ suite, result: results[suite] ?? "not run" }));
+}
 
 function files(directory, suffixes) {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
@@ -35,13 +122,11 @@ export function edgeInventory(suiteResults = {}) {
   return readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && existsSync(resolve(root, entry.name, "index.ts")))
     .map(({ name }) => {
-      const local = Object.entries({ ...liveSuites, ...liveClientSuites })
-        .filter(([, endpoints]) => endpoints.includes(name))
-        .map(([suite]) => suite);
       const configured = config.split(`[functions.${name}]`)[1]
         ?.split("\n[")[0].split("\n")
         .find((line) => line.trim().startsWith("verify_jwt"))?.split("=")[1]?.trim();
-      const liveEvidence = local.map((suite) => ({ suite, result: suiteResults[suite] ?? "not run" }));
+      const liveEvidence = evidenceFor(name, liveSuites, suiteResults);
+      const isolatedEvidence = evidenceFor(name, isolatedSuites, suiteResults);
       const existingTestReferences = tests
         .filter(([, text]) => [`/${name}/`, `"${name}"`, `'${name}'`, `\`${name}\``]
           .some((needle) => text.includes(needle)))
@@ -49,12 +134,20 @@ export function edgeInventory(suiteResults = {}) {
       return {
         endpoint: name,
         verifyJwt: configured === undefined ? "CLI default" : configured === "true",
-        registeredLocalSuites: local,
+        registeredLocalSuites: liveEvidence.map(({ suite }) => suite),
         liveEvidence,
+        isolatedEvidence,
+        lifecycle: retired.has(name) ? "retired"
+          : abandonedGoals.has(name) ? "abandoned feature (Goals): do not extend or test"
+          : "deployed entry point",
         liveStatus: liveEvidence.some(({ result }) => result === "passed") ? "verified"
           : liveEvidence.some(({ result }) => result === "failed") ? "registered suite failed"
-          : local.length ? "registered suite not run"
+          : liveEvidence.length ? "registered suite not run"
           : existingTestReferences.length ? "static references only" : "no registered scenario or test reference",
+        behavioralStatus: liveEvidence.some(({ result }) => result === "passed") ? "verified live"
+          : isolatedEvidence.some(({ result }) => result === "passed") ? "verified isolated"
+          : [...liveEvidence, ...isolatedEvidence].length ? "registered evidence not verified"
+          : existingTestReferences.length ? "static references only" : "no identified evidence",
         // A text match is a discovery lead, not proof the test runs the handler.
         existingTestReferences,
       };

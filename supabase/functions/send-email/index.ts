@@ -14,6 +14,7 @@ import {
   welcomeTemplate,
 } from "../shared/email-templates.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
+import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -60,65 +61,55 @@ interface SendEmailResponse {
   test?: boolean;
 }
 
-serve(withCors(async (req) => {
-  try {
-    // Handle CORS preflight OPTIONS request
-    if (req.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders });
-    }
-
-    // Only allow POST requests
-    if (req.method !== "POST") {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: "Method not allowed. Use POST.",
-        }),
-        {
-          status: 405,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
-    // Parse request body
-    let requestData: SendEmailRequest | WebhookPayload;
+serve(
+  withCors(async (req) => {
     try {
-      requestData = await req.json();
-    } catch (error) {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: "Invalid JSON in request body",
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
+      // Handle CORS preflight OPTIONS request
+      if (req.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders });
+      }
 
-    let result: {
-      success: boolean;
-      id?: string;
-      error?: string;
-      test?: boolean;
-    };
-
-    // Check if this is a webhook payload (has table and type fields)
-    if ("table" in requestData && "type" in requestData) {
-      // Handle webhook
-      result = await handleWebhookEmail(requestData as WebhookPayload);
-    } else {
-      // Handle direct/template emails
-      const emailRequest = requestData as SendEmailRequest;
-
-      // Validate required fields based on email type
-      if (!emailRequest.type) {
+      // Only allow POST requests
+      if (req.method !== "POST") {
         return new Response(
           JSON.stringify({
             success: false,
-            error: "Email type is required (direct or template)",
+            error: "Method not allowed. Use POST.",
+          }),
+          {
+            status: 405,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      // Only the database email trigger (service role) may send. A public caller
+      // could otherwise send arbitrary HTML from the Moneko sender.
+      if (
+        !isServiceRoleRequest(
+          req,
+          supabaseKey,
+          Deno.env.get("SUPABASE_SECRET_KEYS"),
+        )
+      ) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Unauthorized" }),
+          {
+            status: 401,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      // Parse request body
+      let requestData: SendEmailRequest | WebhookPayload;
+      try {
+        requestData = await req.json();
+      } catch (error) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Invalid JSON in request body",
           }),
           {
             status: 400,
@@ -127,40 +118,70 @@ serve(withCors(async (req) => {
         );
       }
 
-      result = await handleDirectEmail(emailRequest);
-    }
+      let result: {
+        success: boolean;
+        id?: string;
+        error?: string;
+        test?: boolean;
+      };
 
-    // Return response
-    const responseData: SendEmailResponse = {
-      success: result.success,
-      id: result.id,
-      error: result.error,
-      test: result.test,
-    };
+      // Check if this is a webhook payload (has table and type fields)
+      if ("table" in requestData && "type" in requestData) {
+        // Handle webhook
+        result = await handleWebhookEmail(requestData as WebhookPayload);
+      } else {
+        // Handle direct/template emails
+        const emailRequest = requestData as SendEmailRequest;
 
-    const statusCode = result.success ? 200 : 500;
+        // Validate required fields based on email type
+        if (!emailRequest.type) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Email type is required (direct or template)",
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
 
-    return new Response(JSON.stringify(responseData), {
-      status: statusCode,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (error) {
-    console.error("Unexpected error in send-email function:", error);
+        result = await handleDirectEmail(emailRequest);
+      }
 
-    return new Response(
-      JSON.stringify({
-        success: false,
-        error: `Server error: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      }),
-      {
-        status: 500,
+      // Return response
+      const responseData: SendEmailResponse = {
+        success: result.success,
+        id: result.id,
+        error: result.error,
+        test: result.test,
+      };
+
+      const statusCode = result.success ? 200 : 500;
+
+      return new Response(JSON.stringify(responseData), {
+        status: statusCode,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
-    );
-  }
-}));
+      });
+    } catch (error) {
+      console.error("Unexpected error in send-email function:", error);
+
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: `Server error: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+  }),
+);
 
 // Handle direct/template emails
 async function handleDirectEmail(
@@ -237,7 +258,8 @@ async function handleWebhookEmail(
         webhook.old_record
       ) {
         // Detect first login after verification (when last_login changes from null to a timestamp)
-        const wasFirstLogin = webhook.old_record.last_login === null &&
+        const wasFirstLogin =
+          webhook.old_record.last_login === null &&
           webhook.record.last_login !== null;
 
         if (wasFirstLogin) {
@@ -246,8 +268,8 @@ async function handleWebhookEmail(
           );
 
           // Verify user is actually confirmed by checking auth.users
-          const { data: authUser, error: authError } = await supabase.auth.admin
-            .getUserById(webhook.record.id);
+          const { data: authUser, error: authError } =
+            await supabase.auth.admin.getUserById(webhook.record.id);
 
           if (authError) {
             console.error("Error fetching auth user:", authError);
@@ -333,24 +355,27 @@ async function handleWebhookEmail(
         const localizeCopy = (language: string) => {
           const { t } = createEmailTranslator(language);
           return {
-            title: status === "trialing"
-              ? t("Your Moneko Plus Trial Is Active")
-              : isLifetime
-              ? t("Welcome to Moneko Plus Lifetime")
-              : t("Welcome to Moneko Plus"),
-            message: status === "trialing"
-              ? t`Your trial is now active. Explore ${t(PLUS_FEATURE_SUMMARY)}.`
-              : isLifetime
-              ? t`Your Moneko Plus Lifetime access is now active. Get started with ${
-                t(PLUS_FEATURE_SUMMARY)
-              }.`
-              : t`Your Plus access is now active. Get started with ${
-                t(PLUS_FEATURE_SUMMARY)
-              }.`,
+            title:
+              status === "trialing"
+                ? t("Your Moneko Plus Trial Is Active")
+                : isLifetime
+                  ? t("Welcome to Moneko Plus Lifetime")
+                  : t("Welcome to Moneko Plus"),
+            message:
+              status === "trialing"
+                ? t`Your trial is now active. Explore ${t(PLUS_FEATURE_SUMMARY)}.`
+                : isLifetime
+                  ? t`Your Moneko Plus Lifetime access is now active. Get started with ${t(
+                      PLUS_FEATURE_SUMMARY,
+                    )}.`
+                  : t`Your Plus access is now active. Get started with ${t(
+                      PLUS_FEATURE_SUMMARY,
+                    )}.`,
             actionUrl: "moneko://home",
-            actionText: status === "trialing"
-              ? t("Explore Moneko Plus")
-              : t("Open Moneko"),
+            actionText:
+              status === "trialing"
+                ? t("Explore Moneko Plus")
+                : t("Open Moneko"),
             priority: "high" as const,
           };
         };
@@ -483,9 +508,7 @@ function buildSubscriptionUpdateEmailCopy(
 
   if (record.status !== previous.status) {
     const status = String(record.status || "").toLowerCase();
-    const previousStatus = String(
-      previous.status || "",
-    ).toLowerCase();
+    const previousStatus = String(previous.status || "").toLowerCase();
     const plan = String(record.plan || "").toLowerCase();
     const periodEnd = formatSubscriptionDate(
       record.current_period_end,
@@ -495,25 +518,26 @@ function buildSubscriptionUpdateEmailCopy(
     if (status === "active") {
       if (plan === "lifetime") {
         title = t("Your Moneko Plus Lifetime Access Is Active");
-        message = t`Your lifetime access is ready. You can start using ${
-          t(PLUS_FEATURE_SUMMARY)
-        }.`;
+        message = t`Your lifetime access is ready. You can start using ${t(
+          PLUS_FEATURE_SUMMARY,
+        )}.`;
       } else {
         title = t("Your Moneko Plus Subscription Is Active");
-        message = previousStatus === "trialing"
-          ? t`Your trial has ended, and your Moneko Plus subscription is now active. You can continue using ${
-            t(PLUS_FEATURE_SUMMARY)
-          }.`
-          : t`Your Plus access is ready. You can start using ${
-            t(PLUS_FEATURE_SUMMARY)
-          }.`;
+        message =
+          previousStatus === "trialing"
+            ? t`Your trial has ended, and your Moneko Plus subscription is now active. You can continue using ${t(
+                PLUS_FEATURE_SUMMARY,
+              )}.`
+            : t`Your Plus access is ready. You can start using ${t(
+                PLUS_FEATURE_SUMMARY,
+              )}.`;
       }
       priority = "high";
     } else if (status === "trialing") {
       title = t("Your Moneko Plus Trial Is Active");
-      message = t`Your trial is now active. Explore ${
-        t(PLUS_FEATURE_SUMMARY)
-      }.`;
+      message = t`Your trial is now active. Explore ${t(
+        PLUS_FEATURE_SUMMARY,
+      )}.`;
       priority = "high";
     } else if (status === "past_due") {
       title = t("We Couldn’t Process Your Moneko Payment");
@@ -530,11 +554,12 @@ function buildSubscriptionUpdateEmailCopy(
       title = hasRemainingAccess
         ? t("Your Moneko Plus Cancellation Is Confirmed")
         : t("Your Moneko Plus Access Has Ended");
-      message = hasRemainingAccess && periodEnd
-        ? t`You’ll continue to have access to all Moneko Plus features until ${periodEnd}.`
-        : t(
-          "Your Moneko Plus access has ended, but you can continue using Moneko Free. You can reactivate Moneko Plus whenever you’re ready.",
-        );
+      message =
+        hasRemainingAccess && periodEnd
+          ? t`You’ll continue to have access to all Moneko Plus features until ${periodEnd}.`
+          : t(
+              "Your Moneko Plus access has ended, but you can continue using Moneko Free. You can reactivate Moneko Plus whenever you’re ready.",
+            );
       actionUrl = hasRemainingAccess
         ? "moneko://home"
         : "https://moneko.io/pricing";
@@ -545,31 +570,27 @@ function buildSubscriptionUpdateEmailCopy(
     }
   } else if (record.plan !== previous.plan) {
     const plan = toUserPlanLabel(record.plan);
-    const normalizedPlan = String(
-      record.plan || "",
-    ).toLowerCase();
+    const normalizedPlan = String(record.plan || "").toLowerCase();
     const hadPlusAccess = isPlusPlan(previous.plan);
     const hasPlusAccess = isPlusPlan(record.plan);
 
     if (normalizedPlan === "lifetime" && hadPlusAccess) {
       title = t("Your Moneko Plus Lifetime Access Is Ready");
-      message =
-        t`Your upgrade is complete, and your Moneko Plus Lifetime access is now active. You can continue using ${
-          t(PLUS_FEATURE_SUMMARY)
-        }.`;
+      message = t`Your upgrade is complete, and your Moneko Plus Lifetime access is now active. You can continue using ${t(
+        PLUS_FEATURE_SUMMARY,
+      )}.`;
       priority = "high";
     } else if (normalizedPlan === "lifetime") {
       title = t("Welcome to Moneko Plus Lifetime");
-      message =
-        t`Your Moneko Plus Lifetime access is now active. Get started with ${
-          t(PLUS_FEATURE_SUMMARY)
-        }.`;
+      message = t`Your Moneko Plus Lifetime access is now active. Get started with ${t(
+        PLUS_FEATURE_SUMMARY,
+      )}.`;
       priority = "high";
     } else if (!hadPlusAccess && hasPlusAccess) {
       title = t("Welcome to Moneko Plus");
-      message = t`Your upgrade is complete. You now have access to ${
-        t(PLUS_FEATURE_SUMMARY)
-      }.`;
+      message = t`Your upgrade is complete. You now have access to ${t(
+        PLUS_FEATURE_SUMMARY,
+      )}.`;
       actionText = t("Explore Moneko Plus");
       priority = "high";
     } else if (hadPlusAccess && !hasPlusAccess) {
@@ -582,16 +603,14 @@ function buildSubscriptionUpdateEmailCopy(
       priority = "medium";
     } else {
       title = t("Your Moneko Plan Has Changed");
-      message = plan === "Moneko Free"
-        ? t(
-          "Your plan is now Moneko Free. You can continue using all features included with the free plan.",
-        )
-        : t`Your plan is now ${plan}, and your updated access is ready to use.`;
+      message =
+        plan === "Moneko Free"
+          ? t(
+              "Your plan is now Moneko Free. You can continue using all features included with the free plan.",
+            )
+          : t`Your plan is now ${plan}, and your updated access is ready to use.`;
     }
-  } else if (
-    record.current_period_end !==
-      previous.current_period_end
-  ) {
+  } else if (record.current_period_end !== previous.current_period_end) {
     if (String(record.plan || "").toLowerCase() === "lifetime") {
       return { success: true, id: "lifetime-renewal-no-email" };
     }
@@ -604,8 +623,8 @@ function buildSubscriptionUpdateEmailCopy(
     message = periodEnd
       ? t`Your subscription renewed successfully. Your Moneko Plus access is active through ${periodEnd}.`
       : t(
-        "Your subscription renewed successfully, and your Moneko Plus access remains active.",
-      );
+          "Your subscription renewed successfully, and your Moneko Plus access remains active.",
+        );
     priority = "medium";
   } else {
     return { success: true, id: "subscription-update-no-email" };

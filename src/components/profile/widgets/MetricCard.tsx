@@ -38,7 +38,9 @@ const getTrendColor = (trend: IMetricCardItem['trend']) => {
 const getMetricAnalysis = (metricItem: IMetricCardItem) => {
   const numericValue = metricItem?.value ? parseFloat(metricItem.value.toString().replace(/[^0-9.-]/g, '')) : 0;
   const description = metricItem?.description?.toLowerCase() || '';
-  const title = metricItem?.title?.toLowerCase() || '';
+  // Persisted widget JSON may carry a per-item title that IMetricCardItem does not declare.
+  const rawTitle: unknown = metricItem && 'title' in metricItem ? metricItem.title : undefined;
+  const title = typeof rawTitle === 'string' ? rawTitle.toLowerCase() : '';
   
   // Determine metric type and provide analysis
   if (description.includes('savings') || title.includes('savings')) {

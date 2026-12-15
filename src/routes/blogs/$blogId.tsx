@@ -30,7 +30,7 @@ import {
   BreadcrumbLink,
   BreadcrumbPage,
   BreadcrumbSeparator,
-} from "@/components/ui/Breadcrumb";
+} from "@/components/ui/breadcrumb";
 import { findStaticBlogBySlug, loadStaticBlogs } from "@/lib/static-blogs";
 import {
   fetchSubredditBlogBySlug,

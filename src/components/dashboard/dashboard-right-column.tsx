@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Link } from "@tanstack/react-router";
-import { motion } from "framer-motion";
+import { motion, type Variants } from "framer-motion";
 import {
   TrendingUp,
   Home,
@@ -32,10 +32,7 @@ interface Calculator {
 interface DashboardRightColumnProps {
   conversationInsights: ConversationInsights;
   availableCalculators: Calculator[];
-  itemVariants: {
-    hidden: { opacity: number; y: number };
-    visible: { opacity: number; y: number; transition: { duration: number; ease: number[] } };
-  };
+  itemVariants: Variants;
 }
 
 /**

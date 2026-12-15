@@ -103,7 +103,7 @@ serve(async (req) => {
         referee_user_id,
         status,
         completed_at,
-        referral_acceptances.created_at
+        created_at
       `,
       )
       .eq("referrer_user_id", userId)

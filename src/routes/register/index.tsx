@@ -1,4 +1,8 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import {
+  Link,
+  createFileRoute,
+  type SearchSchemaInput,
+} from "@tanstack/react-router";
 import { ShadcnSignUpForm } from "@/components/auth/shadcn-sign-up-form";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
@@ -12,7 +16,7 @@ import { OptimizedImage } from "@/components/seo/optimized-image";
 
 export const Route = createFileRoute("/register/")({
   component: Register,
-  validateSearch: (search: Record<string, unknown>) => {
+  validateSearch: (search: RegisterSearchInput & SearchSchemaInput) => {
     return {
       redirect: (search.redirect as string) || undefined,
       code: (search.code as string) || undefined,
@@ -268,3 +272,11 @@ function Register() {
 }
 
 export default Register;
+
+// Search params callers may pass when navigating to /register. The URL can still
+// carry arbitrary values, so validateSearch keeps normalizing them at runtime.
+interface RegisterSearchInput {
+  redirect?: string;
+  code?: string;
+  trial?: boolean | string;
+}

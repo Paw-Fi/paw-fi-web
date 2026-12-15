@@ -340,28 +340,30 @@ test("preferences never cross spaces, users or transaction types", () =>
     await setPreference(db, owner, income, "refunds");
     await setPreference(db, member, shared, "coffee");
 
+    // Rows written in one statement share created_at, so their order falls
+    // back to random ids; compare the set of preferences, not their order.
     const snapshot = async () =>
       (await preferences(db)).map((row) =>
         [row.user_id, row.household_id, row.transaction_type, row.category_name].join("|"),
-      );
-    assert.deepEqual(await snapshot(), [
+      ).sort();
+    assert.deepEqual(await snapshot(), [...[
       `${owner}||expense|groceries`,
       `${owner}|${household}|expense|coffee`,
       `${owner}|${otherHousehold}|expense|dining`,
       `${owner}||income|refunds`,
       `${member}|${household}|expense|coffee`,
-    ]);
+    ]].sort());
 
     // Replacing the anchor in one space, as one user, changes that row only.
     await db.query("update public.expenses set category = 'snacks' where id = $1", [shared]);
     await setPreference(db, member, shared, "snacks");
-    assert.deepEqual(await snapshot(), [
+    assert.deepEqual(await snapshot(), [...[
       `${owner}||expense|groceries`,
       `${owner}|${household}|expense|coffee`,
       `${owner}|${otherHousehold}|expense|dining`,
       `${owner}||income|refunds`,
       `${member}|${household}|expense|snacks`,
-    ]);
+    ]].sort());
 
     // The unique keys themselves reject a duplicate, including in the
     // personal space where the space is null.

@@ -8,6 +8,15 @@ assert(api.protocol === "http:" && api.hostname === "127.0.0.1" && api.port && a
 export const anonKey = process.env.MONEKO_LOCAL_ANON_KEY;
 assert(anonKey, "The disposable stack's anon key is required");
 
+export function localPsqlArgs() {
+  const db = new URL(process.env.MONEKO_LOCAL_DB);
+  assert.equal(db.protocol, "postgresql:");
+  assert.equal(db.host, `127.0.0.1:${Number(api.port) + 1}`);
+  assert.equal(db.pathname, "/postgres");
+  assert.equal(db.search + db.hash, "");
+  return ["-XqAtw", "--dbname", db.href, "-v", "ON_ERROR_STOP=1"];
+}
+
 export function client() {
   return createClient(api.origin, anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },

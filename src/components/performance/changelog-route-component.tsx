@@ -8,13 +8,13 @@ import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { HomeHeader } from "@/components/index/header";
 import { Timeline } from "@/components/ui/timeline";
-import { Coins, Landmark, Layers, Loader2 } from "lucide-react";
+import { Coins, Landmark, Layers, Loader2, type LucideIcon } from "lucide-react";
 import { useSearch } from "@tanstack/react-router";
 
 interface InProgressItem {
   title: string;
   description: string;
-  icon: React.ElementType;
+  icon: LucideIcon;
   status: string;
   color: string;
 }

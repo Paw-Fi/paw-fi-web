@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import type { FileRoutesByTo } from "@/routeTree.gen";
 
 interface GuideListItem {
-  slug: string;
+  slug: GuideSlug;
   title: string;
   description: string;
 }
@@ -167,3 +168,7 @@ const GUIDES: GuideListItem[] = [
       "50+ definitions with examples across investing, retirement, mortgages, and debt.",
   },
 ];
+
+type GuideSlug = ToGuideSlug<keyof FileRoutesByTo>;
+
+type ToGuideSlug<TPath> = TPath extends `/guides/${infer Slug}` ? Slug : never;

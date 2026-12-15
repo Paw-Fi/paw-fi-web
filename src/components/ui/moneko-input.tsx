@@ -2,7 +2,8 @@ import React from "react"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
-interface MonekoInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+interface MonekoInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "prefix"> {
   prefix?: React.ReactNode
   suffix?: React.ReactNode
   error?: string

@@ -40,8 +40,18 @@ export function isolatedConfig(source, projectId, basePort) {
     return `${key} = ${port}`;
   });
   assert(foundProject && pending.size === 0, "Local config layout changed; review port isolation");
-  return lines.join("\n");
+  assert(!source.includes("[edge_runtime.secrets]"), "Review checked-in Edge secrets before staging");
+  // Synthetic per-run values, read from the runner's environment at start.
+  // They let suites call internal routes as a scheduler would.
+  const secrets = Object.entries(localEdgeSecretNames)
+    .map(([name, variable]) => `${name} = "env(${variable})"`);
+  return [...lines, "", "[edge_runtime.secrets]", ...secrets, ""].join("\n");
 }
+
+export const localEdgeSecretNames = {
+  INTERNAL_SERVICE_SECRET: "MONEKO_LOCAL_INTERNAL_SECRET",
+  MONEKO_INTERNAL_API_KEY: "MONEKO_LOCAL_INTERNAL_SECRET",
+};
 
 export function localConnections(status, basePort) {
   const api = new URL(status.API_URL);

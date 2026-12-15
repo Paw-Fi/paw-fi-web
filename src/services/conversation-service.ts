@@ -478,9 +478,8 @@ export const deleteConversation = async (
   conversationId: string,
 ): Promise<boolean> => {
   try {
-    const { error } = await supabase.functions.invoke("chat_sessions", {
+    const { error } = await supabase.functions.invoke(`chat_sessions/${conversationId}`, {
       method: "DELETE",
-      body: { id: conversationId },
     });
 
     if (error) throw error;

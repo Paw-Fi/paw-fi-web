@@ -5,6 +5,7 @@
  * Provides state management for validation flow.
  */
 
+import type { FunctionsError } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import {
   UseValidateReferralState,
@@ -36,8 +37,8 @@ export function useValidateReferral(): UseValidateReferralState {
           setTimeout(() => reject(new Error("Request timeout")), 30000),
         );
 
-        const invokePromise =
-          supabase.functions.invoke<ValidateReferralCodeResponse>(
+        const invokePromise: Promise<ValidateReferralCodeInvokeResult> =
+          supabase.functions.invoke(
             "validate-referral-code",
             {
               body: { code },
@@ -118,4 +119,9 @@ export function useValidateReferral(): UseValidateReferralState {
     validate,
     reset,
   };
+}
+
+interface ValidateReferralCodeInvokeResult {
+  data: ValidateReferralCodeResponse | null;
+  error: FunctionsError | null;
 }

@@ -144,7 +144,7 @@ type WidgetTypeConfig = {
     defaultData: Omit<
       Extract<Widget, { type: K }>,
       "id" | "createdAt" | "updatedAt"
-    > & { id: string };
+    > & { id?: string };
     title?: string;
   };
 };

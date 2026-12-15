@@ -321,6 +321,19 @@ Deno.serve(withCors(async (req) => {
     if (!normalizedCandidate) {
       return json({ error: "Selected merchant name is invalid" }, 400);
     }
+    // A correction for an existing transaction is checked against its owner
+    // before anything is written to the shared merchant catalogue.
+    const expense = body.action === "resolve"
+      ? null
+      : await loadEditableExpense({
+        supabase,
+        userId: auth.userId,
+        transactionId,
+      });
+    if (body.action !== "resolve" && !expense) {
+      return json({ error: "Transaction not found" }, 404);
+    }
+
     const merchant =
       internalMerchant ??
       (selectedSource === "manual"
@@ -342,15 +355,6 @@ Deno.serve(withCors(async (req) => {
     // first, then let the transaction's own local-first save persist it.
     if (body.action === "resolve") {
       return json({ success: true, merchant, allowStructuredLearning });
-    }
-
-    const expense = await loadEditableExpense({
-      supabase,
-      userId: auth.userId,
-      transactionId,
-    });
-    if (!expense) {
-      return json({ error: "Transaction not found" }, 404);
     }
 
     const evidenceKey = await resolveEvidenceKey({

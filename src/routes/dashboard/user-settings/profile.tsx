@@ -351,6 +351,7 @@ function FinancialProfileSettings() {
 
   const handleSaveProfile = async () => {
     if (!user || !hasChanges) return;
+    const currentUserId = user.id;
 
     // Optimistic UI updates - show success immediately
     setIsSaving(true);
@@ -472,7 +473,7 @@ function FinancialProfileSettings() {
               viewName: dashboardName,
               description: "Financial health dashboard based on your profile",
               widgets: widgets,
-              userId: user.id,
+              userId: currentUserId,
             });
 
             // Store the new dashboard ID back to the profile for future updates

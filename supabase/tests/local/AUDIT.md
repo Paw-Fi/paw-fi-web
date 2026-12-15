@@ -23,6 +23,137 @@ silently treated as current access-control coverage or run against a hosted
 environment. The new suite creates real local users and verifies actual reads
 before acceptance and after removal.
 
+## Coverage and defect continuation — 2026-12-15 (afternoon)
+
+Final official-stack `all` run (`all-8`, exit 0): 115 pgTAP assertions (9 files),
+11 native PostgreSQL contention/release fixtures, **73 live HTTP scenarios in
+18 suites, 0 failed, 0 skipped**, four real client contracts (Mobile feed,
+Mobile outbox edit recovery, Mobile lost-reply create recovery, Desktop feed,
+Desktop settlement, Web conversation), fresh install plus historical upgrade of
+all 34 migrations, loopback bindings and cleanup verified. No hosted project was
+contacted; no provider key is configured. One earlier run reached Stripe's
+public API without a key through `accept-referral`; that path was removed from
+the suite.
+
+| Edge entry points (149)                                         | Start of day |                                     Now |
+| --------------------------------------------------------------- | -----------: | --------------------------------------: |
+| Verified live (official stack)                                  |           21 | 83 (incl. retired `log-dev-env-values`) |
+| Verified isolated only (Node/Deno handler tests, passing today) |           12 |   26 (incl. retired `acknowledge-goal`) |
+| Abandoned Goals (not tested by policy)                          |            — |                                       9 |
+| No behavioral evidence                                          |          115 |                                      31 |
+
+The 31 without evidence are Stripe checkout/portal/payment, App Store/IAP,
+Gemini-based routes, Telegram/WhatsApp binding, learning/XP, `siri-assistant`,
+`ai-scenario-planner`, `premium-export-center`, `edge-error-digest`,
+`twilio-sms-receiver`, `app-store-reviews` and the two lock-broken email
+import routes. They need provider fixtures at handler level or a refreshed
+`deno.lock` (below). `edge-classification.json` in the session scratchpad
+lists every endpoint.
+
+Runner changes: per-run random `[edge_runtime.secrets]` for internal routes
+(never given to client contracts), every suite receives the disposable DB URL,
+filtered modes pick suites that declare matching scenarios, the Edge runtime
+log is printed when a check fails, and `edge-http.mjs` provides shared helpers.
+`database-privileges` calls every client-executable SECURITY DEFINER function
+that takes a user id with another user's id: none returned the victim's data.
+
+### Defects found and fixed (all with live or isolated regressions)
+
+| Severity | Defect                                                                                                                                               | Fix                                                                                                                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Critical | `log-dev-env-values` returned every provider secret (Stripe, Plaid, Apple key, Telegram, internal secret…) to any JWT, including the public anon key | Retired to an inert 410 that reads no environment. **Owner: check whether it was ever deployed; undeploy and rotate those secrets if so.** |
+| High     | `send-email` relayed arbitrary HTML to any address from the Moneko sender for any anon-key caller                                                    | Service-role callers only; its trigger already sends the service-role bearer                                                               |
+| High     | `dashboard-views` trusted the body `userId`: any user could read/rename/delete another user's views; delete always threw (500)                       | Actions bound to the caller (403 otherwise); missing `.select` added                                                                       |
+| High     | `get-financial-health-profile` had no auth: anyone could read any user's financial-health answers                                                    | Owner-only                                                                                                                                 |
+| High     | `premium-dashboard-summary` added other Space members' **private** rows to totals (and searches)                                                     | Same visibility rule as the wallet ledger                                                                                                  |
+| Medium   | Re-splitting a settled Space expense returned a retryable 500 (v2 settlements write allocations, never `is_settled`), so clients retried forever     | Settlement refusals from the split RPCs map to terminal 400 `VALIDATION_ERROR` (Mobile and Desktop both stop on it)                        |
+| Medium   | Two members splitting the same expense concurrently: loser got 500                                                                                   | 409 conflict; one split stored                                                                                                             |
+| Medium   | `get-referral-code` used an invalid select, so referrers never saw accepted referrals                                                                | Select fixed; regression added                                                                                                             |
+| Medium   | `newsletter-subscription` could not boot (`@deno-types` pulled an esm.sh v135 type graph with a bare `events` import)                                | Type-only directive removed                                                                                                                |
+| Medium   | `merchant-user-search` wrote to the shared merchant catalogue before checking the caller owns the transaction                                        | Ownership checked first                                                                                                                    |
+| Low      | `support-ticket-create` inserted the ticket before rejecting an oversize attachment (500, duplicate tickets on retry)                                | Validated before insert                                                                                                                    |
+| Low      | `pseo-manager` logged every request header, including bearer tokens                                                                                  | Removed                                                                                                                                    |
+
+### Removed Edge Functions (owner decision, 2026-12-15)
+
+27 entry points used only by the old Web dashboard were deleted from the repo
+after a caller map (Mobile `lib`/iOS/Android, Desktop `src`/electron, Edge,
+migrations, scripts): `premium-dashboard-summary`, `premium-export-center`,
+`chat_sessions`, `chat_messages`, `chat_stream`, `update_guest_session`,
+`predict-user-responses`, `store-course-from-ai`, `dashboard-views`,
+`dashboard-templates`, `financial-health-profile`, `get-financial-health-profile`,
+`ai-onboarding-coach`, `fix-mermaid-code`, `get-user-courses`,
+`get-user-completed-lessons`, `get-user-xp`, `unlock-next-lesson`,
+`verify-and-reward`, `early-access`, `couple-budgeting-waitlist`,
+`user-activities` and five Goals routes. The creator admin dashboard's
+functions (`creator-user-lookup`, `creator-notification-delivery-health`,
+`send-email-raw`) are kept. Six orphaned shared modules and their tests were
+removed; tables, migrations and DB-level tests are unchanged. **They remain
+deployed until the owner runs `supabase functions delete` for each**, and
+`deploy-premium-functions.sh` / `deploy-release-2026-12-transaction-loading.sh`
+still list some of them. `goal-tracker-ai` and `shared/activity-logger.ts`
+still call removed names and now fail gracefully. Further deletion candidates
+with no live caller: `newsletter-subscription`, `pseo-manager`,
+`app-store-reviews`, `categories`, `check-user-claim`, `log-dev-env-values`,
+`households-send-nudge`, `wallets-overview`, `initiate-whatsapp-binding`,
+`goal-tracker-ai`.
+
+After removal and a fresh `all` run (`all-9`, exit 0: 63 live scenarios in
+17 suites, 115 pgTAP, 11 native fixtures, Mobile and Desktop contracts,
+migrations, cleanup), the **122** remaining entry points are: 73 verified live,
+23 verified isolated, 2 retired (both tested), 4 abandoned Goals, and 20 without
+behavioral evidence (Stripe checkout/portal/payment/subscription updates, App
+Store/IAP, `creator-user-lookup` and `email-import-review-submit` / `resend-inbound-webhook`
+blocked by `deno.lock`, Telegram/WhatsApp binding, `siri-assistant`,
+`ai-scenario-planner`, `edge-error-digest`, `twilio-sms-receiver`,
+`app-store-reviews`). Node after removal: 1,752 / 1 fail (editorial) / 12 skip;
+Deno 1,581 / 0.
+
+### Open findings (not fixed)
+
+- **Release blocker — `supabase/functions/deno.lock`:** esm.sh now serves different
+  bytes for `pako@1.0.11`, `@google/generative-ai@0.24.1`, `jsonwebtoken@9.0.3`
+  and `@stablelib/base64@1.0.1`. 17 entry points fail integrity from a clean
+  cache (`analyze-expense`, `save-wallet-transaction`, `email-import-review-submit`,
+  `telegram-ai-bot`, `twilio-whatsapp-ai-bot`, `chat_stream`, `verify-iap-purchase`,
+  `app-store-notifications`, `creator-user-lookup`, `resend-inbound-webhook`, Gemini
+  routes). Locally the failure stops the shared runtime. Redeploying them will
+  likely fail until the owner reviews and refreshes those lock entries.
+- `stripe-webhook` validates Stripe configuration at module load; covered by
+  `tests/stripe-webhook-verification.test.mjs` with a Stripe stub instead.
+- Learning/XP routes (`verify-and-reward`, `store-course-from-ai`, …) trust body
+  user ids (existing owner decision on guest support). `early-access` and
+  `couple-budgeting-waitlist` attach claims to any body `userId`;
+  `newsletter-subscription` lets anyone overwrite a known address's consent and
+  returns 500 when consent is omitted; `update-wallet` can change the opening
+  balance of a bank-linked wallet (`update-wallet-balance` refuses).
+- `update-expense`'s `sync_revision` guard protects the single-row update, not
+  the split RPC paths (narrow pre-existing lost-update window; review Low).
+- `premium-dashboard-summary` filters to the display currency instead of
+  converting selected currencies (AGENTS multi-currency rule); premium/plus
+  access helpers disagree on `current_period_end`.
+- `send-email` assumes the hosted `app.supabase_service_role_key` equals the
+  Edge runtime's service-role key (not verifiable locally).
+- `recurring_occurrence_has_settlement_activity_v1` may read true for every
+  split occurrence (`settlement_ledger_seq` is set on insert) — inferred, not tested.
+- Editorial freshness: the three comparison pages still carry a July 15 date;
+  they need external re-verification of competitor claims.
+
+### Suites and coverage outside the stack
+
+| Suite                                    | Result                                                                                                                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web/Node Edge (arm64 Node 22.18)         | 1,755 pass / 1 fail (editorial freshness) / 12 skip (11 native fixtures run by the stack instead, 1 opt-in import worker). An order-dependent category-learning assertion was made order-independent. |
+| Deno Edge                                | 1,593 pass / 0 fail                                                                                                                                                                                   |
+| Mobile (`flutter test --coverage --branch-coverage`) | 4,460 pass / 0 fail; application code (generated localization excluded) lines 57.49 % → 57.85 % (65,947 / 113,996), branches 49.51 % → 50.26 % (15,893 / 31,621); new tests take entitlement parsing, date formatting, recurring reads and onboarding budget sync to 523 / 527 lines |
+| Desktop (`bun test --coverage`)          | 1,895 pass / 0 fail; lines 64.21 % → 66.33 %, functions 83.11 % → 84.47 % (same scope); wallets 64.8 → 75.5 %                                                                                         |
+| Web `tsc` (src, Web UI now out of scope) | 364 → 96 (37 abandoned Goals, 59 need behavior/product decisions)                                                                                                                                     |
+
+Desktop's 8 pre-existing failures were stale worker mocks (production cannot
+receive household data without `members`). Web UI coverage and remaining Web
+`src` diagnostics are out of scope by owner decision (the old dashboard will be
+abandoned; Desktop is the current dashboard).
+
 ## Financial reliability continuation — 2026-12-15
 
 The official loopback stack applied **34 active migrations** and upgraded the
