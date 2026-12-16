@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
+import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -280,7 +281,7 @@ Deno.serve(withCors(async (req: Request) => {
       return jsonResponse({ success: true, data: [] });
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = await walletLedgerToday(supabase, userId);
     const ledger = { supabase, userId, householdId, accountIds, today };
     const { expenseOut, incomeIn, transferOut, transferIn } =
       await readWalletLedgerTotals({ ...ledger, selectedCurrency });

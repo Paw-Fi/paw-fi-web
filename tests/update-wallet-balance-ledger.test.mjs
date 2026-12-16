@@ -33,9 +33,17 @@ const totals = {
   transfer_out_cents: 500, transfer_in_cents: 1_000,
 };
 
-async function adjust({ account = wallet(), ledger = { data: [totals], error: null } } = {}) {
+// The user's own wall clock (their preferred time zone), a day after UTC's:
+// the ledger counts their rows through that day, as their apps do.
+const userWallNow = { data: "2031-01-01T07:30:00.123456", error: null };
+
+async function adjust({ account = wallet(), ledger = { data: [totals], error: null }, wallNow = userWallNow } = {}) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
+    if (request.kind === "rpc" && request.name === "recurring_user_wall_now_v1") {
+      assert.deepEqual(plain(request.args), { p_actor_user_id: USER });
+      return wallNow;
+    }
     if (request.kind === "rpc" && request.name === "get_wallet_ledger_totals_v1") return ledger;
     if (request.kind === "table" && request.name === "accounts" && request.operation === "select")
       return { data: account, error: null };
@@ -76,7 +84,7 @@ test("the adjustment targets the balance list-wallets shows", async () => {
     p_household_id: null,
     p_account_ids: [WALLET],
     p_selected_currency: null,
-    p_today: new Date().toISOString().slice(0, 10),
+    p_today: "2031-01-01",
   }]);
   assert.equal(result.body.meta.previous_balance_cents, 13_000);
   // 10,000 + (100,000 - 13,000).
@@ -91,6 +99,19 @@ test("a Shared Space wallet is totalled with the caller's privacy view of that S
   assert.equal(result.ledgerCalls[0].p_user_id, USER);
   assert.equal(result.ledgerCalls[0].p_household_id, SPACE);
   assert.deepEqual(result.writes, [97_000]);
+});
+
+test("an unreadable user's today changes nothing", async () => {
+  for (const wallNow of [
+    { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } },
+    { data: "not a time", error: null },
+  ]) {
+    const result = await adjust({ wallNow });
+    assert.equal(result.status, 500, JSON.stringify(result.body));
+    assert.equal(result.body.code, "SERVER_ERROR");
+    assert.deepEqual(result.ledgerCalls, []);
+    assert.deepEqual(result.writes, []);
+  }
 });
 
 test("a failed ledger read changes nothing", async () => {

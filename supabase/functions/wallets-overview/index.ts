@@ -3,6 +3,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
+import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -719,6 +720,12 @@ Deno.serve(withCors(async (req: Request) => {
       return jsonResponse({ success: false, error: "Forbidden scope" }, 403);
     }
 
+    // "Today" is the user's own day (their preferred time zone), as in the
+    // apps: rows dated after it do not count yet.
+    const userToday = await walletLedgerToday(supabase, userId);
+    const now = parseDateOnly(userToday);
+    if (now == null) throw new Error("The user's today is unavailable");
+
     let accountsQuery = supabase
       .from("accounts")
       .select(
@@ -761,7 +768,7 @@ Deno.serve(withCors(async (req: Request) => {
           p_household_id: householdId,
           p_account_ids: accountIds,
           p_selected_currency: selectedCurrency,
-          p_today: formatDateOnly(new Date()),
+          p_today: userToday,
         },
       );
       if (ledgerError) throw ledgerError;
@@ -852,7 +859,7 @@ Deno.serve(withCors(async (req: Request) => {
       .eq("is_recurring", false)
       .is("deleted_at", null)
       .eq("currency", selectedCurrency)
-      .lte("date", formatDateOnly(new Date()));
+      .lte("date", userToday);
 
     if (householdId) {
       actualTransactionsQuery = actualTransactionsQuery.eq(
@@ -951,7 +958,6 @@ Deno.serve(withCors(async (req: Request) => {
       recurrenceRule: parseRecurringRule(row.recurrence_rule),
     }));
 
-    const now = normalizeDate(new Date());
     const projectionRangeStart = resolveProjectionRangeStart(
       actualTransactions,
       recurringTransactions,

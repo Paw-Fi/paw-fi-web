@@ -70,7 +70,36 @@ const failures: Record<string, Failure> = {
     code: "TRANSFER_FEE_CONFLICT",
     error: "The transfer fee is no longer linked to this transfer",
   },
+  // The fee expense was split in its Space and a settlement payment is
+  // recorded against it: it cannot be deleted (20261217101000), so neither
+  // can the transfer or its fee. Final, like delete-expense and delete-wallet.
+  SETTLED_EXPENSE_LOCKED: {
+    status: 422,
+    code: "SETTLED_EXPENSE_LOCKED",
+    error: "This transfer's fee has a recorded settlement payment",
+  },
+  // A create replayed with the key of a transfer deleted since (after a lost
+  // reply): final, so the queued create is dropped instead of moving the
+  // money again (20261219115000). 409 would be retried by Desktop.
+  TRANSFER_DELETED: {
+    status: 410,
+    code: "TRANSFER_DELETED",
+    error: "This transfer was deleted",
+  },
+  TRANSFER_FEE_SPLIT: {
+    status: 422,
+    code: "TRANSFER_FEE_SPLIT",
+    error: "This transfer's fee is split in its Space; change its split first",
+  },
 };
+
+// The Space split guard on the fee expense refuses a new amount, currency or
+// Space for a split fee outside a split write. Final: a retry cannot succeed.
+const SPLIT_FEE_REFUSALS = [
+  "settlement_split_parent_requires_atomic_write",
+  "settlement_split_group_with_payments_is_immutable",
+  "settlement_split_parent_account_scope_mismatch",
+];
 
 /** Fields an edit's `baseline` may describe, as the database compares them. */
 export const WALLET_TRANSFER_BASELINE_FIELDS = [
@@ -470,6 +499,9 @@ export async function handleWalletTransferMutation(
     });
     if (error) {
       if (failures[error.message]) return fail(error.message);
+      if (SPLIT_FEE_REFUSALS.some((code) => error.message?.includes(code))) {
+        return fail("TRANSFER_FEE_SPLIT");
+      }
       // A wallet check in the table trigger (a wallet archived or moved
       // between the function's checks and its write).
       if (error.code === "23503") return fail("ACCOUNT_NOT_FOUND");

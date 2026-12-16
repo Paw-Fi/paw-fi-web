@@ -55,6 +55,11 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
         : input.url,
     );
     const table = url.pathname.split("/").pop();
+    // The user's own wall clock (their preferred time zone): a day after
+    // UTC's, so the ledger's last day visibly comes from it.
+    if (table === "recurring_user_wall_now_v1") {
+      return Promise.resolve(json("2031-01-01T07:30:00.123456"));
+    }
     if (table === "get_wallet_ledger_totals_v1") {
       aggregateRequest = JSON.parse(String(init?.body ?? "{}"));
       return Promise.resolve(
@@ -163,7 +168,7 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
       p_household_id: null,
       p_account_ids: ["wallet"],
       p_selected_currency: "CAD",
-      p_today: new Date().toISOString().slice(0, 10),
+      p_today: "2031-01-01",
     });
 
     // A linked bank account's balance stays authoritative, including zero.

@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
+import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
 
 interface RequestBody {
   accountId: string;
@@ -144,7 +145,8 @@ Deno.serve(withCors(async (req: Request) => {
 
     // The balance the caller sees in list-wallets, from the same aggregate:
     // every ledger row (not a 1,000-row page) and, in a Shared Space, the
-    // caller's own rows plus other members' rows that are not private.
+    // caller's own rows plus other members' rows that are not private, up to
+    // the caller's own today (the day their apps show the balance for).
     const { data: ledgerRows, error: ledgerError } = await supabase.rpc(
       "get_wallet_ledger_totals_v1",
       {
@@ -152,7 +154,7 @@ Deno.serve(withCors(async (req: Request) => {
         p_household_id: account.household_id ?? null,
         p_account_ids: [accountId],
         p_selected_currency: null,
-        p_today: new Date().toISOString().slice(0, 10),
+        p_today: await walletLedgerToday(supabase, userId),
       },
     );
     if (ledgerError) throw ledgerError;
