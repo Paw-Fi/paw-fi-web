@@ -1,25 +1,14 @@
 # Moneko Phase 3 production migration readiness
 
-## 16 December operator handoff for the 55-migration database release
+## 16 December final 59-migration database operator handoff
 
-**Production database migration NO-GO.** Final verification found `20261219111000_pocket_successor_category_links.sql` in the authoritative migration directory. Production rejected the 56-file checkout against the approved 55-file manifest. Keep the 55-file procedure on hold and use its runbook as audit evidence. It covers the live ledgers, exact release manifest and pending list, backup checks, scheduler coordination, both operator confirmations, postflight and recovery. The earlier audit below documents the previous 48-file candidate.
+**Database migration GO for the manual Production cutover.** The audited release is Production commit `252d046f6caa2fa70fbaf096c9f163dbb438c88`, with manifest `52b0f9df93ade66008e9ed565d55443c35320ac4f575b4df0ce8f4649646322b`. The earlier sections document superseded migration candidates.
 
-- Dev `qbuynyxyemigtnvdujts` has 55 verified versions and one pending. The guarded dry run lists only `20261219111000_pocket_successor_category_links.sql`. The prior read-only Pocket postflight passed and the obsolete hourly job is retired.
-- Production `pbopcsmrcykdzbilpilf` has 19 verified legacy ledger entries and zero canonical versions. Baseline adoption is ledger-only. The guarded local rehearsal applied all 54 forward migrations, restored the captured scheduler flags and confirmed zero pending. The 425 historical files remain archived and byte-identical.
-- The installed Production approval remains pinned to the 55-file manifest `bbcb60e22c1452a3505267b1073fc10164ce4b0cce22b7aa959ccfa00708e01f`. The 56-file candidate is awaiting Dev deployment and Production review. The Production cutover is on hold until the new candidate is deployed on Dev and its approval and guards are refreshed. Ordinary Production push and migration repair commands remain locked.
+- Dev `qbuynyxyemigtnvdujts` has 59 verified canonical versions and zero pending. The 59-file Pocket and restricted RPC postflight passed.
+- Production `pbopcsmrcykdzbilpilf` has 19 verified legacy ledger entries and zero canonical versions. The baseline is adopted through the ledger. A fresh populated native replay and the separate guarded local sequence both applied exactly 58 forward migrations and verified zero pending.
+- Use the owner-confirmed `supabase-prod cutover` procedure during the scheduled quiet window. The reviewed operator command binds the exact source, validates the fresh backup, reconciles the known legacy entries, checks the dry run and preserves protected financial data. Ordinary Production push and migration repair commands remain locked.
 
-[Latest database readiness report](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md) · [Held operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-cutover.md) · [Held 55-file SHA-256 manifest](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/published-manifest.sha256) · [Held 54-file pending list](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/prod-expected.txt)
-
-
-Independent audit · December 16, 2026 · Europe/Dublin
-
-| Decision | Verdict |
-|---|---|
-| Routine Dev database deployment | **GO.** The operator runs `supabase-dev db push`. The wrapper verifies Dev and previews the live pending list before asking for confirmation. |
-| Production technical preparation | **FAIL for the complete application release.** The database chain passed both rehearsals. The existing Edge release script fails on required first-time publications and omits required functions. Verify the corrected Edge release plan and agreed first-publish settings on Dev before Production. |
-| Production deployment authorization | **LOCKED.** The owner must complete and verify Dev and explicitly authorize Production. |
-
-The audit performed only read-only inspections of persistent projects. All migration pushes, ledger repairs, job manipulations and simulated writes used disposable databases. All source and tooling changes remain local.
+[Current 59-file database operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md) · [Final SHA-256 manifest](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/published-manifest-59.sha256) · [Exact 58 pending filenames](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/prod-pending-59.txt)
 
 ## Release pin and ledger at the time of the audit
 
@@ -96,7 +85,7 @@ The original 16-file preview and the Pocket cutover postflight are Phase 3 audit
 
 ## Manual Production migration procedure
 
-Production deployment is on hold. The [55-version operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-cutover.md) preserves the rehearsed ledger reconciliation and deployment order for the previously approved candidate. The baseline is recorded through the ledger. Ordinary Production write commands stay locked.
+Use the [current 59-file database operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md). It contains exact read-only preflight and backup commands, the owner-confirmed ledger and deployment steps, the expected migration order, postflight and recovery. The baseline is recorded through the ledger. Ordinary Production write commands stay locked.
 
 ## Limits
 
