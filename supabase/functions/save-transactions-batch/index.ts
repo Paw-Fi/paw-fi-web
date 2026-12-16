@@ -186,6 +186,8 @@ interface SaveBatchProgressEvent {
 type SaveBatchProgressCallback = (event: SaveBatchProgressEvent) => void;
 
 const STREAM_KEEPALIVE_INTERVAL_MS = 15000;
+const IMPORT_REQUEST_REPLAY_MESSAGE =
+  "This import chunk was already saved. Skipping duplicate replay.";
 
 class SaveTransactionsBatchError extends Error {
   status: number;
@@ -970,7 +972,7 @@ export async function saveTransactionsBatchInternal(
         ? supabase
             .from("expenses")
             .select(
-              "id, import_request_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
+              "id, import_request_key, import_semantic_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
             )
             .eq("user_id", resolvedUserId)
             .in("import_request_key", requestKeys)
@@ -1028,6 +1030,22 @@ export async function saveTransactionsBatchInternal(
     }
   }
 
+  // A row this request already stored (a resend after a lost reply) is
+  // answered as its replay below. It is not also a stored duplicate of the
+  // identical rows sent with it: occurrences count rows stored elsewhere.
+  for (const prepared of preparedRecords) {
+    const replayed = prepared.importRequestKey
+      ? duplicateRequestKeys.get(prepared.importRequestKey)
+      : undefined;
+    if (!replayed) continue;
+    const semanticKey =
+      typeof replayed["import_semantic_key"] === "string"
+        ? replayed["import_semantic_key"]
+        : prepared.importSemanticKey;
+    const stored = duplicateSemanticKeyCounts.get(semanticKey) ?? 0;
+    if (stored > 0) duplicateSemanticKeyCounts.set(semanticKey, stored - 1);
+  }
+
   const expenseRecords: any[] = [];
   const expenseMeta: Array<{
     index: number;
@@ -1053,8 +1071,7 @@ export async function saveTransactionsBatchInternal(
         success: false,
         duplicate: true,
         duplicateKind: "request",
-        error:
-          "This import chunk was already saved. Skipping duplicate replay.",
+        error: IMPORT_REQUEST_REPLAY_MESSAGE,
       });
       processedCount += 1;
       continue;
@@ -1106,6 +1123,26 @@ export async function saveTransactionsBatchInternal(
     type: "expense" | "income";
     row: any;
   }> = [];
+
+  async function storedImportRequestRowId(
+    requestKey: string,
+  ): Promise<string | null> {
+    const { data, error } = await supabase
+      .from("expenses")
+      .select("id")
+      .eq("user_id", resolvedUserId)
+      .eq("import_request_key", requestKey)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error) {
+      console.error(
+        "[save-transactions-batch] Failed to load the stored import row:",
+        error,
+      );
+      return null;
+    }
+    return typeof data?.id === "string" ? data.id : null;
+  }
 
   async function persistPreparedRows(
     type: "expense" | "income",
@@ -1213,6 +1250,24 @@ export async function saveTransactionsBatchInternal(
         }
 
         if (writeResult.error) {
+          // A concurrent send of the same request passed the request-key
+          // read above too and stored this row first: answer as its replay.
+          const replayedId =
+            writeResult.error.code === "23505" && record.import_request_key
+              ? await storedImportRequestRowId(record.import_request_key)
+              : null;
+          if (replayedId) {
+            results.push({
+              id: replayedId,
+              index: meta.index,
+              type,
+              success: false,
+              duplicate: true,
+              duplicateKind: "request",
+              error: IMPORT_REQUEST_REPLAY_MESSAGE,
+            });
+            return;
+          }
           results.push({
             id: "",
             index: meta.index,

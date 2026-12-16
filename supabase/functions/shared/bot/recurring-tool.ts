@@ -512,7 +512,6 @@ export async function executeManageRecurringTool(
       returnedCount: rows.length,
       series: rows.map((row: any) => ({
         id: String(row?.id || "").slice(0, 8),
-        label: String(row?.raw_text || row?.merchant || "").slice(0, 48),
         currency: row?.currency || null,
         next: row?.next_occurrence_date || null,
         pending: row?.actionable_count || 0,

@@ -131,7 +131,7 @@ serve(async (req) => {
   } catch (error) {
     console.error('Error in validate-referral-code:', error)
     return new Response(
-      JSON.stringify({ error: 'Internal server error', details: (error as { message?: string } | null)?.message }),
+      JSON.stringify({ error: 'Internal server error' }),
       {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

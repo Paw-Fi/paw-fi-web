@@ -19,6 +19,9 @@ test("contracts: referral codes are stable per user and validation reveals only 
   assert.equal(valid.referrer.email.split("@")[1], referrer.email.split("@")[1]);
   assert.deepEqual(await ok(other, "validate-referral-code", { code: "NOPE0000" }), { valid: false, error: "Invalid referral code" });
   await refused(other, "validate-referral-code", { code: 42 }, 400);
+  // An unreadable body is answered without internal error text.
+  const unreadable = await call(other, "validate-referral-code", "{not json");
+  assert.deepEqual(unreadable.body, { error: "Internal server error" }, unreadable.text);
 
   await sql(`update public.referral_codes set is_active = false where user_id = ${literal(referrer.id)}`);
   assert.equal((await ok(other, "validate-referral-code", { code: first.code })).valid, false);

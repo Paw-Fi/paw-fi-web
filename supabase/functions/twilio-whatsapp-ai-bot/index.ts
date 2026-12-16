@@ -1094,8 +1094,7 @@ Deno.serve(async (req: Request) => {
 
   // Basic visibility log so we can confirm WhatsApp webhooks are hitting this function
   console.log("[twilio-whatsapp-ai-bot] Incoming WhatsApp webhook", {
-    from,
-    to,
+    messageSid,
     hasBody: !!body,
     numMedia,
   });
@@ -1183,11 +1182,8 @@ Deno.serve(async (req: Request) => {
   const whatsappSessionId = `whatsapp:${from}`;
   const debugNotes: string[] = [];
   debugLog(WHATSAPP_DEBUG, "incoming form data", {
-    from,
-    to,
-    body,
+    bodyLength: body.length,
     numMedia,
-    whatsappSessionId,
   });
 
   // 2. Fetch all user context in a single optimized call
@@ -1621,7 +1617,6 @@ Deno.serve(async (req: Request) => {
     // If Image is present
     if (numMedia > 0) {
       console.log("[twilio-whatsapp-ai-bot] Media message detected", {
-        from,
         numMedia,
       });
       const mediaUrl = formData.get("MediaUrl0")?.toString();
@@ -1828,8 +1823,8 @@ Deno.serve(async (req: Request) => {
     // If we're sending a chart, respond quickly then send media via Twilio API asynchronously
     const immediateText = bodyToSend;
     debugLog(WHATSAPP_DEBUG, "final response", {
-      immediateText,
-      persistedContent,
+      immediateTextLength: immediateText.length,
+      persistedContentLength: persistedContent.length,
     });
 
     return {

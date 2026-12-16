@@ -33,17 +33,13 @@ interface TwilioSMSWebhookParams {
   ApiVersion?: string;
 }
 
-serve(async (req) => {
+export async function handleTwilioSms(req: Request): Promise<Response> {
   // Handle CORS preflight requests
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    console.log("=== Twilio SMS Receiver Webhook ===");
-    console.log("Method:", req.method);
-    console.log("URL:", req.url);
-
     if (req.method !== "POST") {
       return new Response(
         JSON.stringify({ error: "Method not allowed" }),
@@ -63,66 +59,15 @@ serve(async (req) => {
       params[key] = value.toString();
     }
 
-    console.log("=== INCOMING SMS MESSAGE ===");
-    console.log("MessageSid:", params.MessageSid);
-    console.log("From:", params.From);
-    console.log("To:", params.To);
-    console.log("Body:", params.Body);
-    console.log("NumMedia:", params.NumMedia);
-    console.log("NumSegments:", params.NumSegments);
-    console.log("AccountSid:", params.AccountSid);
-    console.log("MessagingServiceSid:", params.MessagingServiceSid || "N/A");
-    console.log("SmsStatus:", params.SmsStatus || "N/A");
-
-    // Log geographic data if available
-    if (params.FromCity || params.FromState || params.FromCountry) {
-      console.log("=== Geographic Data (From) ===");
-      console.log("City:", params.FromCity || "N/A");
-      console.log("State:", params.FromState || "N/A");
-      console.log("Zip:", params.FromZip || "N/A");
-      console.log("Country:", params.FromCountry || "N/A");
-    }
-
-    if (params.ToCity || params.ToState || params.ToCountry) {
-      console.log("=== Geographic Data (To) ===");
-      console.log("City:", params.ToCity || "N/A");
-      console.log("State:", params.ToState || "N/A");
-      console.log("Zip:", params.ToZip || "N/A");
-      console.log("Country:", params.ToCountry || "N/A");
-    }
-
-    // Log media if present
-    if (params.NumMedia && parseInt(params.NumMedia) > 0) {
-      console.log("=== Media Attachments ===");
-      for (let i = 0; i < parseInt(params.NumMedia); i++) {
-        console.log(`Media ${i}:`);
-        console.log(`  ContentType: ${params[`MediaContentType${i}`] || "N/A"}`);
-        console.log(`  URL: ${params[`MediaUrl${i}`] || "N/A"}`);
-      }
-    }
-
-    // Log all parameters for debugging
-    console.log("=== All Parameters ===");
-    console.log(JSON.stringify(params, null, 2));
-
-    // Check if this is a 2FA code (common patterns)
-    const body = params.Body || "";
-    const is2FACode = /\b\d{4,8}\b/.test(body) || 
-                      /verification code/i.test(body) ||
-                      /authentication code/i.test(body) ||
-                      /OTP/i.test(body) ||
-                      /one-time password/i.test(body);
-
-    if (is2FACode) {
-      console.log("🔐 POTENTIAL 2FA CODE DETECTED!");
-      console.log("Message Body:", body);
-      
-      // Extract potential codes
-      const codeMatches = body.match(/\b\d{4,8}\b/g);
-      if (codeMatches) {
-        console.log("Extracted Codes:", codeMatches.join(", "));
-      }
-    }
+    // Message content, phone numbers, location and media URLs are personal
+    // data (an SMS can carry a one-time code): log identifiers and sizes only.
+    console.log("[twilio-sms-receiver] received SMS", {
+      messageSid: params.MessageSid ?? null,
+      bodyLength: (params.Body ?? "").length,
+      numMedia: params.NumMedia ?? null,
+      numSegments: params.NumSegments ?? null,
+      smsStatus: params.SmsStatus ?? null,
+    });
 
     // Respond to Twilio with TwiML (empty response = no reply)
     // You can uncomment below to send an auto-reply
@@ -158,4 +103,8 @@ serve(async (req) => {
       }
     );
   }
-});
+}
+
+if (import.meta.main) {
+  serve(handleTwilioSms);
+}

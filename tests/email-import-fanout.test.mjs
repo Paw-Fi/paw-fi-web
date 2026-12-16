@@ -46,6 +46,7 @@ function harness(options = {}) {
   const saves = [];
   const emails = [];
   const errors = [];
+  const logs = []; // every console line, to check what reaches the logs
   const reviews = [];
   const storedRows = []; // transactions the batch stored, by request key
   const reviewEmails = []; // parameters of each review-required email
@@ -373,10 +374,13 @@ function harness(options = {}) {
     setInterval,
     clearInterval,
     console: {
-      log() {},
-      info() {},
-      warn() {},
-      error: (...values) => errors.push(values),
+      log: (...values) => logs.push(values),
+      info: (...values) => logs.push(values),
+      warn: (...values) => logs.push(values),
+      error: (...values) => {
+        errors.push(values);
+        logs.push(values);
+      },
     },
     fetch: async (url) =>
       new Response(
@@ -434,6 +438,7 @@ function harness(options = {}) {
     failedEmails,
     failUsers,
     errors,
+    logs,
     async deliver() {
       const result = await exports.handleResendInboundWebhook(
         new Request("https://example.test/inbound", {
@@ -450,6 +455,7 @@ function harness(options = {}) {
               from: "sender@example.com",
               to: ["files@inbound.moneko.io"],
               created_at: "2026-10-03T12:00:00Z",
+              ...(options.subject ? { subject: options.subject } : {}),
             },
           }),
         }),
@@ -734,6 +740,17 @@ test("exactly 100 transactions still fit one review, held or normal", async () =
   assert.deepEqual(normal.reviews.map(({ items }) => items.length), [100, 100]);
   assert.equal(normal.saves.length, 2, "the accepted transaction is saved for each account");
   assert.deepEqual(normal.unavailableEmails, []);
+});
+
+test("logs carry no sender, recipient, subject or email text", async () => {
+  const app = harness({ subject: "Synthetic private subject ZQX7731" });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.saves.length, 2);
+  const output = JSON.stringify(app.logs);
+  assert.ok(output.includes("received email"), output.slice(0, 400));
+  for (const value of ["sender@example.com", "files@inbound.moneko.io", "ZQX7731", "超市購物"]) {
+    assert.ok(!output.includes(value), `logs must not contain ${value}`);
+  }
 });
 
 test("failed post-save follow-up is logged without replaying a finalized import", async () => {

@@ -807,6 +807,8 @@ test("contracts: the provider-fed entry points boot and persist nothing without 
     t.diagnostic(`${name}${caller ? " (signed in)" : ""}: ${reply.status} ${reply.text.slice(0, 160)}`);
     assert.notEqual(reply.body?.success, true, `${name} must not report success`);
     assert(reply.status !== 404 && reply.status < 600, `${name} responded`);
+    // The SMS receiver only acknowledges (an empty TwiML reply); it must still serve.
+    if (name === "twilio-sms-receiver") assert(reply.status === 200 && reply.text.includes("<Response>"), reply.text);
   }
   assert.equal((await rowsOf(user.id)).length, before);
   assert.deepEqual(await sqlJson(`select id from public.email_import_events where user_id = ${literal(user.id)}`), []);

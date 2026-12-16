@@ -617,3 +617,40 @@ e2e(
     );
   },
 );
+
+// Captures everything the handler writes to the console during one turn.
+async function consoleOutputOf(run: () => Promise<unknown>): Promise<string> {
+  const lines: string[] = [];
+  const methods = ["log", "info", "warn", "error", "debug"] as const;
+  const originals = methods.map((method) => console[method]);
+  for (const method of methods) {
+    console[method] = (...args: unknown[]) => {
+      lines.push(
+        args.map((arg) => typeof arg === "string" ? arg : JSON.stringify(arg))
+          .join(" "),
+      );
+    };
+  }
+  try {
+    await run();
+  } finally {
+    methods.forEach((method, index) => (console[method] = originals[index]));
+  }
+  return lines.join("\n");
+}
+
+e2e(
+  "logs: the webhook never writes the user's message text to the logs",
+  async () => {
+    const output = await consoleOutputOf(() =>
+      runTurn({
+        userText: "Nota privada ZQX7731 Baluard, 1,45 €, 17/11/2026",
+        model: [{ calls: [{ name: "add_transaction", args: SAVE_ARGS }] }],
+        verifier: [],
+      })
+    );
+    assert(output.includes("[telegram-ai-bot] incoming"), output);
+    assert(!output.includes("ZQX7731"), "message text must not be logged");
+    assert(!output.includes("Nota privada"), "message text must not be logged");
+  },
+);

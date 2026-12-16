@@ -1524,19 +1524,14 @@ export async function runBotTurn(
                   ) {
                     toolResult = { error: "No updates provided" };
                   } else if (!(toolResult as any)?.error) {
+                    // No description or Space name: logs carry no user text.
                     const candidateSummary = [
+                      String(resolved.candidate.id || "").slice(0, 8),
                       resolved.candidate.date,
                       `${resolved.candidate.amountMajor || 0} ${
                         resolved.candidate.currency || ""
                       }`.trim(),
                       resolved.candidate.category,
-                      resolved.candidate.description,
-                      resolved.candidate.household_id
-                        ? `(${
-                          spaceMap.get(resolved.candidate.household_id)
-                            ?.name || ""
-                        })`
-                        : "",
                     ]
                       .filter((v) => String(v || "").trim().length > 0)
                       .join(" | ")

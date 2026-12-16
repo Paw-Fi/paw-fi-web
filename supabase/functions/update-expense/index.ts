@@ -1180,6 +1180,22 @@ Deno.serve(
           }
         }
       }
+      // A recurring row needs its schedule. Without it the database trigger
+      // (validate_recurrence_rule) refuses the write, which surfaced as a 500.
+      const resultingRecurrenceRule = Object.hasOwn(updates, "recurrence_rule")
+        ? updates.recurrence_rule
+        : expense.recurrence_rule;
+      if (
+        (Object.hasOwn(updates, "is_recurring") ||
+          Object.hasOwn(updates, "recurrence_rule")) &&
+        (updates.is_recurring ?? expense.is_recurring) === true &&
+        resultingRecurrenceRule == null
+      ) {
+        return errorResponse(
+          "recurrence_rule is required when is_recurring is true",
+          "VALIDATION_ERROR",
+        );
+      }
       if (
         staleFields.length > 0 &&
         (Object.keys(updates).length === 0 ||

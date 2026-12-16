@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { overlapWrites } from "./contention.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // Cross-feature journeys for the expense and income lifecycle. Each step
@@ -890,6 +891,60 @@ test("regression: a file import stores exactly its valid rows; replays and dupli
   assert.equal(oversized.status, 400, oversized.text.slice(0, 200));
   assert.deepEqual(await savedRows(owner), beforeRefusals);
   assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(foreignSpace)}`), []);
+});
+
+test("regression: two concurrent sends of one import request store the row once and the later one answers as the request replay", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const trace = importTrace(owner, "0-1");
+  const rows = [importRow({ amount: 6, description: "Synthetic raced import" })];
+  // Both sends pass the request-key read, then their inserts queue behind a
+  // lock on the owner's auth row (the insert's foreign-key check). On release
+  // one insert commits and the other meets the unique request key (23505).
+  const raced = await overlapWrites(`select id from auth.users where id = :'fixture_id' for update;`, owner.id,
+    [1, 2].map(() => () => importChunk(owner, trace, rows)));
+  for (const reply of raced) assert.equal(reply.status, 200, reply.text);
+  const stored = await sqlJson(`select id from public.expenses where user_id = ${literal(owner.id)} and deleted_at is null`);
+  assert.equal(stored.length, 1, "the row is stored once");
+  const winner = raced.find((reply) => reply.body.results[0].success === true);
+  const loser = raced.find((reply) => reply !== winner);
+  assert(winner && loser, `one send stores the row: ${raced.map((reply) => reply.text.slice(0, 300)).join(" | ")}`);
+  assert.equal(winner.body.results[0].id, stored[0].id);
+  // The later send answers exactly like a resend after the row was stored.
+  const replay = await importChunk(owner, trace, rows);
+  assert.deepEqual(verdicts(replay), [[0, false, "request"]]);
+  assert.deepEqual(loser.body.results, replay.body.results, loser.text.slice(0, 400));
+  assert.deepEqual(loser.body.summary, replay.body.summary);
+  assert.equal(loser.body.success, true);
+  assert.equal(loser.body.results[0].id, stored[0].id);
+  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(owner.id)} and deleted_at is null`), stored);
+});
+
+test("regression: update-expense refuses a recurring flag without a schedule as a validation error and changes nothing", { timeout: 120_000 }, async () => {
+  const owner = await actor();
+  const plain = (await saveExpense(owner, { amount: 7 })).id;
+  const template = (await saveExpense(owner, {
+    amount: 9, isRecurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day },
+  })).id;
+  const stored = () => sqlJson(`select id, amount_cents, is_recurring, recurrence_rule, sync_revision, updated_at
+    from public.expenses where id in (${literal(plain)}, ${literal(template)}) order by amount_cents`);
+  const before = await stored();
+  for (const [expenseId, updates] of [
+    [plain, { is_recurring: true }],
+    [plain, { is_recurring: true, recurrence_rule: null }],
+    [template, { recurrence_rule: null }],
+  ]) {
+    const reply = await refused(owner, "update-expense", { expenseId, updates }, 400);
+    assert.equal(reply.success, false);
+    assert.equal(reply.code, "VALIDATION_ERROR");
+    assert.equal(reply.error, "recurrence_rule is required when is_recurring is true");
+  }
+  assert.deepEqual(await stored(), before);
+  // The shape both apps send for a template edit (flag with its schedule) still applies.
+  const edited = await edit(owner, template, {
+    is_recurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day },
+  });
+  assert.equal(edited.is_recurring, true);
+  assert.equal(edited.recurrence_rule.frequency, "monthly");
 });
 
 test("regression: a file import into a Space splits each row, keeps wallets of other scopes out and stays out of the importer's Personal reads", { timeout: 300_000 }, async () => {

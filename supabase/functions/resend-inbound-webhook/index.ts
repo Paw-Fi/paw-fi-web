@@ -1493,9 +1493,7 @@ export async function handleResendInboundWebhook(
   console.log("[resend-inbound-webhook] received email", {
     emailId: emailData.email_id,
     createdAt: emailData.created_at ?? event.created_at ?? null,
-    from: emailData.from ?? null,
-    to: Array.isArray(emailData.to) ? emailData.to : [],
-    subject: emailData.subject ?? null,
+    recipientCount: Array.isArray(emailData.to) ? emailData.to.length : 0,
     attachmentCount: Array.isArray(emailData.attachments)
       ? emailData.attachments.length
       : null,
@@ -1504,7 +1502,7 @@ export async function handleResendInboundWebhook(
   if (!shouldProcessInboundToConfiguredInboxes(emailData.to)) {
     console.log("[resend-inbound-webhook] ignored recipient mismatch", {
       emailId: emailData.email_id,
-      to: Array.isArray(emailData.to) ? emailData.to : [],
+      recipientCount: Array.isArray(emailData.to) ? emailData.to.length : 0,
       expectedInboxes: IMPORT_INBOX_EMAILS,
     });
     return jsonResponse({
@@ -1624,7 +1622,6 @@ export async function handleResendInboundWebhook(
 
         console.log("[resend-inbound-webhook] owner lookup", {
           emailId: emailData.email_id,
-          senderEmail,
           resolvedUserId: owner?.userId ?? null,
           enabled: owner?.enabled ?? null,
           householdId: owner?.householdId ?? null,

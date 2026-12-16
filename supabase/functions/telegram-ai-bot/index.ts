@@ -734,7 +734,7 @@ Deno.serve(async (req: Request) => {
           messageId,
           idempotencyKey,
           isCallback: !!callbackQuery?.id,
-          textPreview: incomingText.slice(0, 120),
+          textLength: incomingText.length,
         });
 
         if (incomingText && isStartVerification(incomingText)) {
