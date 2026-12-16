@@ -23,6 +23,64 @@ silently treated as current access-control coverage or run against a hosted
 environment. The new suite creates real local users and verifies actual reads
 before acceptance and after removal.
 
+## Release-candidate QA (customer journeys) — 2026-12-16 (afternoon)
+
+Seven domain agents (AI logging, editing/categories, offline sync, Pockets,
+wallets/transfers, integrated Mobile+Desktop journeys, file import), two
+independent reviews, real Edge Functions + Postgres + Storage on the local
+stack; AI providers stubbed at handler level (no live credentials locally).
+Release revisions: Web `9315611e`, Mobile `641921e4`, Desktop `501601e`.
+
+Historical complaints:
+
+- "We couldn't check the transaction details" (5.1.0): reachable causes were
+  inputs the AI flow cannot record (unknown card/app wallet, own-wallet
+  transfer, reminder) and a remembered wallet that no longer exists. Now 422
+  `AI_INPUT_NOT_RECORDABLE` with an explanation, and the "save without a
+  wallet?" question. Genuine model disagreement stays the retryable 503.
+- Category reverted Savings → Taxes (5.1.0): 5.1.0 always sent
+  `category_icon_key`; `update-expense` refused it (400), the outbox retried 8
+  times and restored the old row. Fixed by deploying `update-expense`
+  (`bcdcbb24`); edits already cancelled on devices are not recoverable.
+- "데이터 불러오기 오류" (Pockets): 5.1.0 gave up queued edits after 8 attempts
+  (fixed in 6.0.0, `6c3be403`) and a refused category→Pocket link fell into the
+  transaction branch (fixed).
+
+| Severity | Defect                                                                                                                                                   | Fix                                                                                            |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| High     | Bot/assistant/email/wallet-capture saves rewrote existing (previous-catalog/custom) categories to `other`                                                | save-time acceptance of supported/custom keys                                                  |
+| High     | Pockets linked to old broad keys stopped counting new spending                                                                                           | `20261219111000` successor links (broad splits + renames/pair merges only; no double counting) |
+| High     | First AI Pocket plan 502 on old categories; duplicate Pocket names lost a Pocket                                                                         | evidence categories allowed, one corrected retry, duplicate names rejected                     |
+| High     | Batch edits of bank rows undone by the next bank update                                                                                                  | `20261219112000`                                                                               |
+| High     | "Set balance" used the server's UTC day (off for Asia/Americas)                                                                                          | `shared/wallet-ledger-today.ts`                                                                |
+| High     | File import dropped different purchases (non-Latin text, payee-only) and stored wrong currencies (RMB→MYR, bare `$`→USD, 美元→CNY, unknown→default)      | dedupe identity; currency only from explicit evidence, else review                             |
+| Medium   | Retried create resurrected a deleted transfer; split/settled fee → retryable 500                                                                         | `20261219115000` 410 `TRANSFER_DELETED`; 422 refusals                                          |
+| Medium   | Retried recurring override overwrote a later category                                                                                                    | `20261219112100`                                                                               |
+| Medium   | Offline Space save deleted after removal from the Space (Mobile)                                                                                         | kept for review: Save to Personal / Discard                                                    |
+| Medium   | Identical rows in one import file collapsed (Mobile); Desktop never used the server duplicate check                                                      | server per occurrence; same-key groups never split                                             |
+| Medium   | Offline Pockets month without cache showed ₩0; Desktop raw "non-2xx" toasts                                                                              | error state; localized messages                                                                |
+| Low      | Schema-14 upgrade hid own Space rows; `is_recurring` 500; lost import race raw 23505; error echo; SMS/Telegram/WhatsApp/email logs with personal content | fixed                                                                                          |
+
+Open (not fixed): Desktop still deletes an offline Space save refused after
+removal (needs UI); Mobile held draft unreachable if the 8 s notice is missed;
+Mobile/Desktop error and Pocket copy English-only for Korean (pre-existing,
+translation pipeline); direct writes accept `amount_cents <= 0` (trigger
+recommended later); import server key ignores payee (narrow); Desktop `$` via
+a wallet of another currency goes to review; Desktop `4,500원` not parsed
+(row fails visibly); Mobile wallet card rounding with several currencies.
+Product decisions: payment method in typed text as a wallet; first AI plan
+rarely reachable (no entry point without earlier Pockets).
+
+Final verification (exact release revisions, clean git worktrees): `all` exit
+1 only because the worktree lacked generated Mobile localizations — **228 live
+scenarios / 0 failed / 0 skipped**, 115 pgTAP, fresh + historical upgrade of
+59 migrations, Desktop contracts 5/5, 86/120 Edge verified live; rerun after
+`flutter gen-l10n` on the final revisions: 35 live / 0 failed, Mobile
+contracts 23/23, Desktop 5/5. Node 1,804 / 1 (editorial) / 12 skip; Deno
+1,602 / 0; frozen cache 120/120 (lock unchanged); PGlite Pockets 47 / 0;
+Mobile 4,633 / 0, analyzer 0 errors/warnings; Desktop build OK, tsc 0,
+1,944 / 2 (worktree-path assertions; pass in the main checkout).
+
 ## Final pre-production QA (multi-agent) — 2026-12-16
 
 Eight domain agents (transactions, wallets/transfers, Pockets, Spaces/settlements,
@@ -41,7 +99,7 @@ all seeds), plus extensions of every domain suite and Mobile/Desktop contracts
 
 | Severity    | Defect (all with failing-before regressions)                                                                                                 | Fix                                                         |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| High        | `list_mobile_bank_accounts()` STABLE but writes → 25006/405 for every caller (Mobile, Desktop)                                               | `20261219109000` VOLATILE                                   |
+| High        | `list_mobile_bank_accounts()` STABLE but writes → 25006/405 for every caller (Mobile, Desktop)                                               | `20261219110000` VOLATILE                                   |
 | High        | Mobile: a refused queued or direct series edit restored a stale snapshot as confirmed (ghost row after another device's delete, stale value) | `reconcileRefusedTransactionEdits` after terminal rollbacks |
 | High        | Category rename/delete with long Pocket history: URI too long after expenses were relabelled → Pocket totals silently dropped                | `20261219102000` + `manage-user-categories`                 |
 | Medium–High | Wallet deletion could remove a transfer an overlapping edit had just moved off it; transfer/fee/wallet deadlocks (retryable 500)             | `20261219101000` one lock order: wallets → fee → transfer   |
