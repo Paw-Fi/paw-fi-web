@@ -128,10 +128,12 @@ function bearerTokenSubject(authorization: string): string | null {
         Uint8Array.from(atob(padded), (char) => char.charCodeAt(0)),
       ),
     );
-    const live = typeof claims?.exp === "number" &&
-      claims.exp * 1000 > Date.now();
-    return live && claims?.role === "authenticated" &&
-        typeof claims?.sub === "string" && claims.sub.trim()
+    const live =
+      typeof claims?.exp === "number" && claims.exp * 1000 > Date.now();
+    return live &&
+      claims?.role === "authenticated" &&
+      typeof claims?.sub === "string" &&
+      claims.sub.trim()
       ? claims.sub
       : null;
   } catch {
@@ -182,19 +184,20 @@ function interactiveSwitch(name: string): string {
  * Which capacity actually served a call is the `traffic` value in the logs.
  */
 function interactiveVertexOptions() {
-  const location = (Deno.env.get("INTERACTIVE_VERTEX_LOCATION") ?? "").trim()
+  const location = (Deno.env.get("INTERACTIVE_VERTEX_LOCATION") ?? "")
+    .trim()
     .toLowerCase();
-  const priority = !location &&
-    interactiveSwitch("INTERACTIVE_VERTEX_PRIORITY") === "on";
+  const priority =
+    !location && interactiveSwitch("INTERACTIVE_VERTEX_PRIORITY") === "on";
   return {
     client: {
       ...(location ? { location, regionalHost: true } : {}),
       ...(priority
         ? {
-          requestHeaders: {
-            "X-Vertex-AI-LLM-Shared-Request-Type": "priority",
-          },
-        }
+            requestHeaders: {
+              "X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+            },
+          }
         : {}),
     },
     log: { location: location || "configured", priority: priority ? 1 : 0 },
@@ -204,9 +207,11 @@ function interactiveVertexOptions() {
 function runInBackground(task: Promise<unknown>) {
   const handled = task.catch(() => {});
   try {
-    (globalThis as {
-      EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
-    }).EdgeRuntime?.waitUntil?.(handled);
+    (
+      globalThis as {
+        EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+      }
+    ).EdgeRuntime?.waitUntil?.(handled);
   } catch {
     // Background completion is best effort; the response is already correct.
   }
@@ -271,9 +276,16 @@ async function interactiveAnalysisResponse(
     console.log("[analyze-expense][interactive]", {
       ...diagnosticContext,
       stage: "request",
-      accountIdProvided: Object.prototype.hasOwnProperty.call(body, "accountId"),
-      walletSelected: typeof body.accountId === "string" && !!body.accountId.trim(),
-      householdIdProvided: Object.prototype.hasOwnProperty.call(body, "householdId"),
+      accountIdProvided: Object.prototype.hasOwnProperty.call(
+        body,
+        "accountId",
+      ),
+      walletSelected:
+        typeof body.accountId === "string" && !!body.accountId.trim(),
+      householdIdProvided: Object.prototype.hasOwnProperty.call(
+        body,
+        "householdId",
+      ),
       answerCount: request.answers.length,
       hasClientClockIssue: request.clientIssue != null,
     });
@@ -287,19 +299,23 @@ async function interactiveAnalysisResponse(
     );
     // A resolution only ever names a wallet: the app's Space is
     // authoritative and is never changed through the conversation.
-    const resolved = destinationPolicy ? request.resolvedDestination : undefined;
-    const resolvesWallet = resolved != null && Object.hasOwn(resolved, "walletId");
+    const resolved = destinationPolicy
+      ? request.resolvedDestination
+      : undefined;
+    const resolvesWallet =
+      resolved != null && Object.hasOwn(resolved, "walletId");
     const context = await loadInteractiveTransactionContext({
       catalog,
       supabase: supabaseAuthed,
       userId: merchantContext.userId,
       defaultSpaceId: body.householdId || "personal",
       defaultWalletId: resolvesWallet
-        ? resolved!.walletId ?? null
+        ? (resolved!.walletId ?? null)
         : body.accountId || null,
-      currency: defaultCurrency && VALID_CURRENCIES.includes(defaultCurrency)
-        ? defaultCurrency
-        : body.currency || "USD",
+      currency:
+        defaultCurrency && VALID_CURRENCIES.includes(defaultCurrency)
+          ? defaultCurrency
+          : body.currency || "USD",
       date: body.date || formatDateInTimeZone(body.preferredTimezone),
       language: body.language || "en",
       preferredTimezone: body.preferredTimezone,
@@ -309,19 +325,20 @@ async function interactiveAnalysisResponse(
     if (destinationPolicy) {
       // A stale resolution (wallet removed or moved) is discarded so the
       // conflict is asked again with current choices.
-      const resolutionValid = resolved == null || (
-        context.spaces.some((space) => space.id === context.defaultSpaceId) &&
-        (context.defaultWalletId == null ||
-          context.wallets.some((wallet) =>
-            wallet.id === context.defaultWalletId &&
-            wallet.spaceId === context.defaultSpaceId
-          ))
-      );
+      const resolutionValid =
+        resolved == null ||
+        (context.spaces.some((space) => space.id === context.defaultSpaceId) &&
+          (context.defaultWalletId == null ||
+            context.wallets.some(
+              (wallet) =>
+                wallet.id === context.defaultWalletId &&
+                wallet.spaceId === context.defaultSpaceId,
+            )));
       if (!resolutionValid) context.defaultWalletId = body.accountId || null;
       context.destinationPolicy = {
         ...destinationPolicy,
-        walletLocked: destinationPolicy.walletLocked ||
-          (resolutionValid && resolvesWallet),
+        walletLocked:
+          destinationPolicy.walletLocked || (resolutionValid && resolvesWallet),
         resolved: resolutionValid && resolved != null,
       };
     }
@@ -330,11 +347,17 @@ async function interactiveAnalysisResponse(
       stage: "context",
       elapsedMs: Date.now() - startedAt,
       walletSelected: context.defaultWalletId !== null,
-      selectedWalletAvailable: context.defaultWalletId === null || context.wallets.some(
-        wallet => wallet.id === context.defaultWalletId && wallet.spaceId === context.defaultSpaceId,
-      ),
+      selectedWalletAvailable:
+        context.defaultWalletId === null ||
+        context.wallets.some(
+          (wallet) =>
+            wallet.id === context.defaultWalletId &&
+            wallet.spaceId === context.defaultSpaceId,
+        ),
       personalSpace: context.defaultSpaceId === "personal",
-      selectedSpaceAvailable: context.spaces.some(space => space.id === context.defaultSpaceId),
+      selectedSpaceAvailable: context.spaces.some(
+        (space) => space.id === context.defaultSpaceId,
+      ),
     });
     signal.throwIfAborted();
     const source = parseInteractiveSource(body);
@@ -354,11 +377,11 @@ async function interactiveAnalysisResponse(
     // slower reader, so neither reading is lengthened by it.
     let evidence:
       | {
-        merchants: string[];
-        startedAtMs: number;
-        elapsedMs?: number;
-        verdicts: Promise<Array<MerchantSourceVerdict | null>>;
-      }
+          merchants: string[];
+          startedAtMs: number;
+          elapsedMs?: number;
+          verdicts: Promise<Array<MerchantSourceVerdict | null>>;
+        }
       | undefined;
     const result = await runInteractiveTransactionAnalysis({
       source,
@@ -384,9 +407,12 @@ async function interactiveAnalysisResponse(
             signal,
           }),
         };
-        entry.verdicts.then(() => {
-          entry.elapsedMs = Date.now() - started;
-        }, () => {});
+        entry.verdicts.then(
+          () => {
+            entry.elapsedMs = Date.now() - started;
+          },
+          () => {},
+        );
         evidence = entry;
       },
       // Stage, outcome and field names only; never a value from the input.
@@ -444,6 +470,8 @@ async function interactiveAnalysisResponse(
         allowedIncomeSet: new Set(body.allowedIncomeCategories),
         supportedExpenseSet: new Set(body.supportedExpenseCategories),
         supportedIncomeSet: new Set(body.supportedIncomeCategories),
+        automaticExpenseSet: new Set(body.automaticExpenseCategories),
+        automaticIncomeSet: new Set(body.automaticIncomeCategories),
         preferences: [],
         confirmedPreferences: body.confirmedCategoryPreferences ?? [],
         remaps: body.categoryRemaps ?? [],
@@ -482,21 +510,26 @@ async function interactiveAnalysisResponse(
       };
     } else {
       const approved = result.items.map(merchantOf);
-      const named = approved.flatMap((merchant, index) => merchant ? [index] : []);
+      const named = approved.flatMap((merchant, index) =>
+        merchant ? [index] : [],
+      );
       // Evidence counts only for exactly the merchants that were approved.
-      const overlapped = evidence !== undefined &&
+      const overlapped =
+        evidence !== undefined &&
         evidence.merchants.length === approved.length &&
-        evidence.merchants.every((merchant, index) => merchant === approved[index]);
+        evidence.merchants.every(
+          (merchant, index) => merchant === approved[index],
+        );
       const verdictsPromise = !named.length
         ? Promise.resolve(result.items.map(() => null))
         : overlapped
-        ? evidence!.verdicts
-        : verifyMerchantSources({
-          body,
-          items: result.items,
-          answers: request.answers,
-          thinkingLevelForModel: analyzeExpenseThinkingLevel,
-        });
+          ? evidence!.verdicts
+          : verifyMerchantSources({
+              body,
+              items: result.items,
+              answers: request.answers,
+              thinkingLevelForModel: analyzeExpenseThinkingLevel,
+            });
       let graceTimer: ReturnType<typeof setTimeout> | undefined;
       const verdicts = await Promise.race([
         verdictsPromise,
@@ -511,25 +544,27 @@ async function interactiveAnalysisResponse(
       evidenceUse = !named.length
         ? "none"
         : verdicts === null
-        ? "background"
-        : overlapped
-        ? "overlapped"
-        : "after_approval";
+          ? "background"
+          : overlapped
+            ? "overlapped"
+            : "after_approval";
       const since = new Date(requestStartedAt).toISOString();
       if (verdicts === null) {
         // The transaction is answered now; its merchant identity is settled
         // on the saved row once the evidence is in.
-        runInBackground(verdictsPromise.then((late) =>
-          completeDeferredMerchantIdentity({
-            items: result.items,
-            verdicts: late,
-            deferred: named,
-            merchantContext,
-            lookup: merchantLookup,
-            since,
-            timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
-          })
-        ));
+        runInBackground(
+          verdictsPromise.then((late) =>
+            completeDeferredMerchantIdentity({
+              items: result.items,
+              verdicts: late,
+              deferred: named,
+              merchantContext,
+              lookup: merchantLookup,
+              since,
+              timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
+            }),
+          ),
+        );
         merchant = { items: result.items, outcome: "deferred" };
       } else {
         let deferred: number[] = [];
@@ -552,15 +587,17 @@ async function interactiveAnalysisResponse(
           true,
         );
         if (deferred.length) {
-          runInBackground(completeDeferredMerchantIdentity({
-            items: result.items,
-            verdicts,
-            deferred,
-            merchantContext,
-            lookup: merchantLookup,
-            since,
-            timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
-          }));
+          runInBackground(
+            completeDeferredMerchantIdentity({
+              items: result.items,
+              verdicts,
+              deferred,
+              merchantContext,
+              lookup: merchantLookup,
+              since,
+              timeoutMs: INTERACTIVE_MERCHANT_BACKGROUND_BUDGET_MS,
+            }),
+          );
         }
         merchant = {
           items,
@@ -637,11 +674,15 @@ async function interactiveAnalysisResponse(
       );
     } catch (error) {
       const failure = interactiveAnalysisFailure(error);
-      console.error("[analyze-expense] Interactive analysis failed:", {
-        ...diagnosticContext,
-        code: failure.code,
-        status: failure.status,
-      }, error);
+      console.error(
+        "[analyze-expense] Interactive analysis failed:",
+        {
+          ...diagnosticContext,
+          code: failure.code,
+          status: failure.status,
+        },
+        error,
+      );
       return errorResponse(failure.error, failure.status, failure.code);
     }
   }
@@ -673,14 +714,14 @@ async function interactiveAnalysisResponse(
           const failure = interactiveAnalysisFailure(error);
           console.error(
             "[analyze-expense] Interactive streaming analysis failed:",
-            { ...diagnosticContext, code: failure.code, status: failure.status },
+            {
+              ...diagnosticContext,
+              code: failure.code,
+              status: failure.status,
+            },
             error,
           );
-          controller.enqueue(
-            encoder.encode(
-              formatSSEEvent("error", failure),
-            ),
-          );
+          controller.enqueue(encoder.encode(formatSSEEvent("error", failure)));
         } finally {
           if (!closed) {
             closed = true;
@@ -841,11 +882,9 @@ function getElapsedMs(startedAt: number): number {
 
 function logStage(stage: string, startedAt: number) {
   console.log(
-    `[analyze-expense][timing] stage=${stage} elapsed_ms=${
-      getElapsedMs(
-        startedAt,
-      )
-    }`,
+    `[analyze-expense][timing] stage=${stage} elapsed_ms=${getElapsedMs(
+      startedAt,
+    )}`,
   );
 }
 
@@ -861,7 +900,10 @@ async function awaitWithHardTimeout<T>(
 async function getCategoryRowsCached(params: {
   supabase: any;
   userId: string;
-}): Promise<{ customCategories: UserCategoryRow[]; hiddenCategories: UserHiddenCategoryRow[] }> {
+}): Promise<{
+  customCategories: UserCategoryRow[];
+  hiddenCategories: UserHiddenCategoryRow[];
+}> {
   const now = Date.now();
   const cached = allowedCategoriesCache.get(params.userId);
   if (cached && cached.expiresAt > now) return cached;
@@ -1013,10 +1055,10 @@ function createSSEStream(
             stream: true,
             hasImage: !!body.image,
             hasAudio: !!body.audio,
-            hasAttachments: Array.isArray(body.attachments) &&
-              body.attachments.length > 0,
-            hasText: typeof body.text === "string" &&
-              body.text.trim().length > 0,
+            hasAttachments:
+              Array.isArray(body.attachments) && body.attachments.length > 0,
+            hasText:
+              typeof body.text === "string" && body.text.trim().length > 0,
           },
         });
         if (closed) return;
@@ -1043,186 +1085,221 @@ function createSSEStream(
   });
 }
 
-Deno.serve(withCors(async (req: Request) => {
-  // Handle CORS preflight
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  try {
-    const requestStartedAt = Date.now();
-    if (req.method !== "POST") {
-      return errorResponse("Method not allowed. Use POST.", 405);
+Deno.serve(
+  withCors(async (req: Request) => {
+    // Handle CORS preflight
+    if (req.method === "OPTIONS") {
+      return new Response("ok", { headers: corsHeaders });
     }
 
-    const url = new URL(req.url);
-    const isStreamMode = url.searchParams.get("stream") === "true";
-    const analysisDeadlineAt = requestStartedAt +
-      (isStreamMode ? 180000 : 140000);
-
-    let body: InteractiveAnalyzeBody;
-    let interactive: InteractiveRequest | null;
-    let captureDefaults: AiCaptureDefaults | null;
-    let legacyCaptureDefaults: AiCaptureDefaults | null = null;
     try {
-      body = await req.json();
-      captureDefaults = parseAiCaptureDefaults(body.captureContext);
-      if (!captureDefaults && body.captureDefaults != null) {
-        // Desktop names the same capture clock `captureDefaults`. It was
-        // ignored before, so an unusable value is still ignored, not rejected.
-        try {
-          legacyCaptureDefaults = parseAiCaptureDefaults(body.captureDefaults);
-        } catch {
-          legacyCaptureDefaults = null;
-        }
+      const requestStartedAt = Date.now();
+      if (req.method !== "POST") {
+        return errorResponse("Method not allowed. Use POST.", 405);
       }
-      interactive = parseInteractiveRequest(body.interactive);
-      if (interactive) parseInteractiveSource(body);
-      parseInteractiveDestinationPolicy(body.destinationPolicy);
-    } catch (_error) {
-      return errorResponse("Invalid analysis request", 400);
-    }
-    const interactiveDefaultCurrency = (captureDefaults ?? legacyCaptureDefaults)
-      ?.currency ??
-      body.currency?.trim().toUpperCase();
 
-    const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get(
-      "SUPABASE_SERVICE_ROLE_KEY",
-    );
+      const url = new URL(req.url);
+      const isStreamMode = url.searchParams.get("stream") === "true";
+      const analysisDeadlineAt =
+        requestStartedAt + (isStreamMode ? 180000 : 140000);
 
-    if (
-      (!interactive && !GEMINI_API_KEY) ||
-      !SUPABASE_URL ||
-      !SUPABASE_ANON_KEY
-    ) {
-      return errorResponse("Server configuration error", 500);
-    }
+      let body: InteractiveAnalyzeBody;
+      let interactive: InteractiveRequest | null;
+      let captureDefaults: AiCaptureDefaults | null;
+      let legacyCaptureDefaults: AiCaptureDefaults | null = null;
+      try {
+        body = await req.json();
+        captureDefaults = parseAiCaptureDefaults(body.captureContext);
+        if (!captureDefaults && body.captureDefaults != null) {
+          // Desktop names the same capture clock `captureDefaults`. It was
+          // ignored before, so an unusable value is still ignored, not rejected.
+          try {
+            legacyCaptureDefaults = parseAiCaptureDefaults(
+              body.captureDefaults,
+            );
+          } catch {
+            legacyCaptureDefaults = null;
+          }
+        }
+        interactive = parseInteractiveRequest(body.interactive);
+        if (interactive) parseInteractiveSource(body);
+        parseInteractiveDestinationPolicy(body.destinationPolicy);
+      } catch (_error) {
+        return errorResponse("Invalid analysis request", 400);
+      }
+      const interactiveDefaultCurrency =
+        (captureDefaults ?? legacyCaptureDefaults)?.currency ??
+        body.currency?.trim().toUpperCase();
 
-    const authHeader = req.headers.get("Authorization") || "";
-    if (!authHeader) {
-      return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
-    }
+      const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
+      const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+      const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get(
+        "SUPABASE_SERVICE_ROLE_KEY",
+      );
 
-    // Verify the caller and enrich context safely under RLS.
-    let supabaseAuthed = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-        detectSessionInUrl: false,
-      },
-      global: { headers: { Authorization: authHeader } },
-    });
+      if (
+        (!interactive && !GEMINI_API_KEY) ||
+        !SUPABASE_URL ||
+        !SUPABASE_ANON_KEY
+      ) {
+        return errorResponse("Server configuration error", 500);
+      }
 
-    let callerId: string;
-    const jobRequest = body as typeof body & { fileImportJobId?: string; fileImportLease?: string };
-    const preferredCurrencyReader = SUPABASE_SERVICE_ROLE_KEY
-      ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      const authHeader = req.headers.get("Authorization") || "";
+      if (!authHeader) {
+        return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
+      }
+
+      // Verify the caller and enrich context safely under RLS.
+      let supabaseAuthed = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: {
           autoRefreshToken: false,
           persistSession: false,
           detectSessionInUrl: false,
         },
-        global: {
-          headers: { "X-Client-Info": "moneko-analyze-expense" },
-        },
-      })
-      : supabaseAuthed;
-    // Reads made with the caller's own JWT: PostgREST verifies it and RLS
-    // limits every row to its owner. Do not load automatic category history
-    // for the source-verified path, which never uses it.
-    const loadUserScopedReads = (
-      userId: string,
-      authed: typeof supabaseAuthed,
-    ) => {
-      const reads = Promise.all([
-        getCategoryRowsCached({ supabase: authed, userId }),
-        interactive
-          ? Promise.resolve([])
-          : getCategoryPreferencesCached({ supabase: authed, userId }),
-        getCategoryRemaps({ supabase: authed, userId }),
-        fetchConfirmedCategoryPreferences({ supabase: authed, userId }),
-      ] as const);
-      reads.catch(() => {}); // Awaited (and surfaced) below.
-      return reads;
-    };
-    const loadCatalog = (userId: string) => {
-      if (!interactive) return undefined;
-      const catalog = loadInteractiveDestinationCatalog(supabaseAuthed, userId);
-      catalog.catch(() => {}); // Awaited (and surfaced) by the analysis run.
-      return catalog;
-    };
-    // RLS-scoped reads start concurrently with the Auth user check, keyed by
-    // the token's own subject. Nothing they return is used unless Auth
-    // confirms the same caller; privileged reads wait for that confirmation.
-    const claimedUserId = jobRequest.fileImportJobId
-      ? null
-      : bearerTokenSubject(authHeader);
-    const early = claimedUserId
-      ? {
-        userId: claimedUserId,
-        userScoped: loadUserScopedReads(claimedUserId, supabaseAuthed),
-        catalog: loadCatalog(claimedUserId),
-      }
-      : null;
-    try {
-      prewarmVertexAccessToken(getVertexAiConfigFromEnv());
-    } catch {
-      // Missing configuration is reported by the first model call.
-    }
-    if (jobRequest.fileImportJobId) {
-      const internal = await authenticateInternalSecret(req);
-      if (!internal.success || !SUPABASE_SERVICE_ROLE_KEY || interactive ||
-        body.attachments?.length !== 1 || body.attachments[0].contentType !== "application/pdf") {
-        return errorResponse("Unauthorized import worker", 403, "UNAUTHORIZED");
-      }
-      const workerClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-      const { data: job, error } = await workerClient.from("file_import_jobs")
-        .select("user_id").eq("id", jobRequest.fileImportJobId)
-        .eq("lease", jobRequest.fileImportLease ?? "").eq("format","pdf")
-        .eq("status","processing").gt("lease_until", new Date().toISOString()).maybeSingle();
-      if (error || !job) return errorResponse("Import lease expired", 403, "UNAUTHORIZED");
-      callerId = job.user_id;
-      supabaseAuthed = workerClient;
-    } else {
-      const { data, error } = await supabaseAuthed.auth.getUser();
-      if (error || !data.user?.id) return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
-      callerId = data.user.id;
-    }
-    logStage("auth_get_user", requestStartedAt);
-    if (body.userId && body.userId !== callerId) {
-      return errorResponse("userId mismatch", 401, "UNAUTHORIZED");
-    }
-    const confirmedEarly = early?.userId === callerId ? early : null;
-    if (early && !confirmedEarly) {
-      // Never reuse anything read for an unconfirmed identity, including a
-      // cache entry its still-running read would write after this point.
-      const evict = () => {
-        allowedCategoriesCache.delete(early.userId);
-        categoryPreferencesCache.delete(early.userId);
+        global: { headers: { Authorization: authHeader } },
+      });
+
+      let callerId: string;
+      const jobRequest = body as typeof body & {
+        fileImportJobId?: string;
+        fileImportLease?: string;
       };
-      evict();
-      early.userScoped.then(evict, evict);
-    }
-    const userScoped = confirmedEarly?.userScoped ??
-      loadUserScopedReads(callerId, supabaseAuthed);
-    const catalog = confirmedEarly
-      ? confirmedEarly.catalog
-      : loadCatalog(callerId);
-    body.userId = callerId;
-    body.preferredTimezone = undefined;
-    const logoDevSecretKey = Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "";
-    // Privileged reads start only now, for the caller Auth confirmed.
-    const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
-      {
-        timeoutMs: Math.min(15000, analysisDeadlineAt - Date.now()),
-        timeoutMessage: "Analysis context timed out",
-        signal: req.signal,
-        operation: () =>
-          Promise.allSettled(
-            [
+      const preferredCurrencyReader = SUPABASE_SERVICE_ROLE_KEY
+        ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+            auth: {
+              autoRefreshToken: false,
+              persistSession: false,
+              detectSessionInUrl: false,
+            },
+            global: {
+              headers: { "X-Client-Info": "moneko-analyze-expense" },
+            },
+          })
+        : supabaseAuthed;
+      // Reads made with the caller's own JWT: PostgREST verifies it and RLS
+      // limits every row to its owner. Do not load automatic category history
+      // for the source-verified path, which never uses it.
+      const loadUserScopedReads = (
+        userId: string,
+        authed: typeof supabaseAuthed,
+      ) => {
+        const reads = Promise.all([
+          getCategoryRowsCached({ supabase: authed, userId }),
+          interactive
+            ? Promise.resolve([])
+            : getCategoryPreferencesCached({ supabase: authed, userId }),
+          getCategoryRemaps({ supabase: authed, userId }),
+          fetchConfirmedCategoryPreferences({ supabase: authed, userId }),
+        ] as const);
+        reads.catch(() => {}); // Awaited (and surfaced) below.
+        return reads;
+      };
+      const loadCatalog = (userId: string) => {
+        if (!interactive) return undefined;
+        const catalog = loadInteractiveDestinationCatalog(
+          supabaseAuthed,
+          userId,
+        );
+        catalog.catch(() => {}); // Awaited (and surfaced) by the analysis run.
+        return catalog;
+      };
+      // RLS-scoped reads start concurrently with the Auth user check, keyed by
+      // the token's own subject. Nothing they return is used unless Auth
+      // confirms the same caller; privileged reads wait for that confirmation.
+      const claimedUserId = jobRequest.fileImportJobId
+        ? null
+        : bearerTokenSubject(authHeader);
+      const early = claimedUserId
+        ? {
+            userId: claimedUserId,
+            userScoped: loadUserScopedReads(claimedUserId, supabaseAuthed),
+            catalog: loadCatalog(claimedUserId),
+          }
+        : null;
+      try {
+        prewarmVertexAccessToken(getVertexAiConfigFromEnv());
+      } catch {
+        // Missing configuration is reported by the first model call.
+      }
+      if (jobRequest.fileImportJobId) {
+        const internal = await authenticateInternalSecret(req);
+        if (
+          !internal.success ||
+          !SUPABASE_SERVICE_ROLE_KEY ||
+          interactive ||
+          body.attachments?.length !== 1 ||
+          body.attachments[0].contentType !== "application/pdf"
+        ) {
+          return errorResponse(
+            "Unauthorized import worker",
+            403,
+            "UNAUTHORIZED",
+          );
+        }
+        const workerClient = createClient(
+          SUPABASE_URL,
+          SUPABASE_SERVICE_ROLE_KEY,
+          {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false,
+              detectSessionInUrl: false,
+            },
+          },
+        );
+        const { data: job, error } = await workerClient
+          .from("file_import_jobs")
+          .select("user_id")
+          .eq("id", jobRequest.fileImportJobId)
+          .eq("lease", jobRequest.fileImportLease ?? "")
+          .eq("format", "pdf")
+          .eq("status", "processing")
+          .gt("lease_until", new Date().toISOString())
+          .maybeSingle();
+        if (error || !job)
+          return errorResponse("Import lease expired", 403, "UNAUTHORIZED");
+        callerId = job.user_id;
+        supabaseAuthed = workerClient;
+      } else {
+        const { data, error } = await supabaseAuthed.auth.getUser();
+        if (error || !data.user?.id)
+          return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
+        callerId = data.user.id;
+      }
+      logStage("auth_get_user", requestStartedAt);
+      if (body.userId && body.userId !== callerId) {
+        return errorResponse("userId mismatch", 401, "UNAUTHORIZED");
+      }
+      const confirmedEarly = early?.userId === callerId ? early : null;
+      if (early && !confirmedEarly) {
+        // Never reuse anything read for an unconfirmed identity, including a
+        // cache entry its still-running read would write after this point.
+        const evict = () => {
+          allowedCategoriesCache.delete(early.userId);
+          categoryPreferencesCache.delete(early.userId);
+        };
+        evict();
+        early.userScoped.then(evict, evict);
+      }
+      const userScoped =
+        confirmedEarly?.userScoped ??
+        loadUserScopedReads(callerId, supabaseAuthed);
+      const catalog = confirmedEarly
+        ? confirmedEarly.catalog
+        : loadCatalog(callerId);
+      body.userId = callerId;
+      body.preferredTimezone = undefined;
+      const logoDevSecretKey = Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "";
+      // Privileged reads start only now, for the caller Auth confirmed.
+      const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
+        {
+          timeoutMs: Math.min(15000, analysisDeadlineAt - Date.now()),
+          timeoutMessage: "Analysis context timed out",
+          signal: req.signal,
+          operation: () =>
+            Promise.allSettled([
               loadLatestUserPreferredCurrency({
                 supabase: preferredCurrencyReader,
                 userId: callerId,
@@ -1248,292 +1325,300 @@ Deno.serve(withCors(async (req: Request) => {
                   supabase: preferredCurrencyReader,
                   userId: callerId,
                 }),
-              ]).then(([[rows, preferences, remaps, confirmed], resolver]) =>
-                [rows, preferences, remaps, confirmed, resolver] as const
+              ]).then(
+                ([[rows, preferences, remaps, confirmed], resolver]) =>
+                  [rows, preferences, remaps, confirmed, resolver] as const,
               ),
-            ] as const,
-          ),
-      },
-    );
-    if (currencyRead.status === "rejected") throw currencyRead.reason;
-    body.currency = currencyRead.value;
-    const preferenceError = preferenceRead.status === "rejected"
-      ? preferenceRead.reason
-      : preferenceRead.value.error;
-    const contact = preferenceRead.status === "fulfilled"
-      ? preferenceRead.value.data
-      : null;
-    if (preferenceError) {
-      console.warn(
-        "[analyze-expense] Language/timezone preference lookup failed",
-        preferenceError,
+            ] as const),
+        },
       );
-      if (interactive) {
-        return errorResponse(
-          "Unable to load analysis language preference",
-          503,
-          "AI_TEMPORARILY_UNAVAILABLE",
+      if (currencyRead.status === "rejected") throw currencyRead.reason;
+      body.currency = currencyRead.value;
+      const preferenceError =
+        preferenceRead.status === "rejected"
+          ? preferenceRead.reason
+          : preferenceRead.value.error;
+      const contact =
+        preferenceRead.status === "fulfilled"
+          ? preferenceRead.value.data
+          : null;
+      if (preferenceError) {
+        console.warn(
+          "[analyze-expense] Language/timezone preference lookup failed",
+          preferenceError,
+        );
+        if (interactive) {
+          return errorResponse(
+            "Unable to load analysis language preference",
+            503,
+            "AI_TEMPORARILY_UNAVAILABLE",
+          );
+        }
+      } else {
+        body.language = resolveAiResponseLanguage(
+          contact?.preferred_language,
+          body.language,
+        );
+        body.preferredTimezone = normalizePreferredTimezone(
+          contact?.preferred_timezone,
         );
       }
-    } else {
-      body.language = resolveAiResponseLanguage(
-        contact?.preferred_language,
-        body.language,
-      );
-      body.preferredTimezone = normalizePreferredTimezone(
-        contact?.preferred_timezone,
-      );
-    }
-    body = applyAiCaptureDefaults(
-      body,
-      captureDefaults ??
-        (legacyCaptureDefaults && {
-          ...legacyCaptureDefaults,
-          // Keep the stored timezone when the desktop clock carries none.
-          preferredTimezone: legacyCaptureDefaults.preferredTimezone ??
-            body.preferredTimezone,
-        }),
-    );
-    if (categoryRead.status === "rejected") {
-      console.error(
-        "[analyze-expense] Failed to load user categories/preferences:",
-        categoryRead.reason,
-      );
-      return errorResponse(
-        "Category context is temporarily unavailable. Please retry.",
-        503,
-        "CATEGORY_CONTEXT_UNAVAILABLE",
-      );
-    }
-    const [
-      categoryRows,
-      preferences,
-      remaps,
-      confirmedPreferences,
-      categoryResolver,
-    ] = categoryRead.value;
-    const merged = mergeAllowedCategories({ ...categoryRows, remaps });
-    body.allowedExpenseCategories = merged.expenseCategories;
-    body.allowedIncomeCategories = merged.incomeCategories;
-    body.supportedExpenseCategories = [...merged.supportedExpenseSet];
-    body.supportedIncomeCategories = [...merged.supportedIncomeSet];
-    body.categoryPreferences = preferences;
-    body.categoryRemaps = remaps;
-    body.confirmedCategoryPreferences = confirmedPreferences;
-    logStage("category_context_loading", requestStartedAt);
-
-    if (interactive) {
-      return await interactiveAnalysisResponse(
+      body = applyAiCaptureDefaults(
         body,
-        interactive,
-        supabaseAuthed,
-        {
-          supabase: preferredCurrencyReader,
-          userId: callerId,
-          logoDevSecretKey,
-          preferredTimezone: body.preferredTimezone,
-        },
-        interactiveDefaultCurrency,
-        isStreamMode,
-        { deadlineAt: requestStartedAt + 140000, signal: req.signal },
-        categoryResolver,
-        catalog,
-        requestStartedAt,
+        captureDefaults ??
+          (legacyCaptureDefaults && {
+            ...legacyCaptureDefaults,
+            // Keep the stored timezone when the desktop clock carries none.
+            preferredTimezone:
+              legacyCaptureDefaults.preferredTimezone ?? body.preferredTimezone,
+          }),
       );
-    }
+      if (categoryRead.status === "rejected") {
+        console.error(
+          "[analyze-expense] Failed to load user categories/preferences:",
+          categoryRead.reason,
+        );
+        return errorResponse(
+          "Category context is temporarily unavailable. Please retry.",
+          503,
+          "CATEGORY_CONTEXT_UNAVAILABLE",
+        );
+      }
+      const [
+        categoryRows,
+        preferences,
+        remaps,
+        confirmedPreferences,
+        categoryResolver,
+      ] = categoryRead.value;
+      const merged = mergeAllowedCategories({ ...categoryRows, remaps });
+      body.allowedExpenseCategories = merged.expenseCategories;
+      body.allowedIncomeCategories = merged.incomeCategories;
+      body.supportedExpenseCategories = [...merged.supportedExpenseSet];
+      body.supportedIncomeCategories = [...merged.supportedIncomeSet];
+      body.automaticExpenseCategories = [...merged.automaticExpenseSet];
+      body.automaticIncomeCategories = [...merged.automaticIncomeSet];
+      body.categoryPreferences = preferences;
+      body.categoryRemaps = remaps;
+      body.confirmedCategoryPreferences = confirmedPreferences;
+      logStage("category_context_loading", requestStartedAt);
 
-    // Learned preferences and past choices belong to one space. The requested
-    // household is used for them only once this request has proved the caller
-    // is a member; until then the space is unknown (undefined).
-    let verifiedHouseholdId: string | null | undefined = body.householdId
-      ? undefined
-      : null;
-    let membershipChecked = false;
+      if (interactive) {
+        return await interactiveAnalysisResponse(
+          body,
+          interactive,
+          supabaseAuthed,
+          {
+            supabase: preferredCurrencyReader,
+            userId: callerId,
+            logoDevSecretKey,
+            preferredTimezone: body.preferredTimezone,
+          },
+          interactiveDefaultCurrency,
+          isStreamMode,
+          { deadlineAt: requestStartedAt + 140000, signal: req.signal },
+          categoryResolver,
+          catalog,
+          requestStartedAt,
+        );
+      }
 
-    // In household mode, provide the household member list to the model so it can
-    // reliably resolve payer/splits by userId (without exposing IDs to end users).
-    if (
-      body.householdId &&
-      !body.isPortfolio &&
-      (!Array.isArray(body.householdMembers) ||
-        body.householdMembers.length === 0)
-    ) {
-      const { data: membership, error: membershipError } = await supabaseAuthed
-        .from("household_members")
-        .select("id")
-        .eq("household_id", body.householdId)
-        .eq("user_id", callerId)
-        .maybeSingle();
-      membershipChecked = true;
+      // Learned preferences and past choices belong to one space. The requested
+      // household is used for them only once this request has proved the caller
+      // is a member; until then the space is unknown (undefined).
+      let verifiedHouseholdId: string | null | undefined = body.householdId
+        ? undefined
+        : null;
+      let membershipChecked = false;
 
-      if (!membershipError && membership?.id) {
-        if (typeof body.householdId === "string") {
+      // In household mode, provide the household member list to the model so it can
+      // reliably resolve payer/splits by userId (without exposing IDs to end users).
+      if (
+        body.householdId &&
+        !body.isPortfolio &&
+        (!Array.isArray(body.householdMembers) ||
+          body.householdMembers.length === 0)
+      ) {
+        const { data: membership, error: membershipError } =
+          await supabaseAuthed
+            .from("household_members")
+            .select("id")
+            .eq("household_id", body.householdId)
+            .eq("user_id", callerId)
+            .maybeSingle();
+        membershipChecked = true;
+
+        if (!membershipError && membership?.id) {
+          if (typeof body.householdId === "string") {
+            verifiedHouseholdId = body.householdId;
+          }
+          const canAdminRead = !!SUPABASE_SERVICE_ROLE_KEY;
+          const reader = canAdminRead
+            ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY!, {
+                auth: {
+                  autoRefreshToken: false,
+                  persistSession: false,
+                  detectSessionInUrl: false,
+                },
+                global: {
+                  headers: { "X-Client-Info": "moneko-analyze-expense" },
+                },
+              })
+            : supabaseAuthed;
+
+          // household_members.user_id references auth.users, so the names
+          // cannot be embedded from it; the helper reads them separately.
+          const members = await loadHouseholdMembersWithNames(
+            reader,
+            body.householdId,
+          );
+          if (members && members.length > 0) {
+            body.householdMembers = members.map((member) => ({
+              userId: member.user_id,
+              userName: member.users?.full_name ?? null,
+            }));
+          }
+          logStage("household_enrichment", requestStartedAt);
+        }
+      }
+
+      if (
+        categoryResolver &&
+        !membershipChecked &&
+        typeof body.householdId === "string" &&
+        body.householdId
+      ) {
+        // The check above is skipped for portfolio spaces and client-supplied
+        // member lists; the resolver still needs the space verified.
+        const { data: membership, error: membershipError } =
+          await supabaseAuthed
+            .from("household_members")
+            .select("id")
+            .eq("household_id", body.householdId)
+            .eq("user_id", callerId)
+            .maybeSingle();
+        if (!membershipError && membership?.id) {
           verifiedHouseholdId = body.householdId;
         }
-        const canAdminRead = !!SUPABASE_SERVICE_ROLE_KEY;
-        const reader = canAdminRead
-          ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY!, {
-            auth: {
-              autoRefreshToken: false,
-              persistSession: false,
-              detectSessionInUrl: false,
+      }
+      const categoryResolverExecution = categoryResolver
+        ? {
+            categoryResolver: {
+              session: categoryResolver,
+              householdId: verifiedHouseholdId,
             },
-            global: {
-              headers: { "X-Client-Info": "moneko-analyze-expense" },
-            },
-          })
-          : supabaseAuthed;
+          }
+        : {};
 
-        // household_members.user_id references auth.users, so the names
-        // cannot be embedded from it; the helper reads them separately.
-        const members = await loadHouseholdMembersWithNames(
-          reader,
-          body.householdId,
+      if (isStreamMode) {
+        console.log("[analyze-expense] Starting SSE streaming mode");
+
+        const stream = createSSEStream(
+          body,
+          GEMINI_API_KEY!,
+          {
+            supabase: preferredCurrencyReader,
+            userId: callerId,
+            logoDevSecretKey,
+            preferredTimezone: body.preferredTimezone,
+          },
+          {
+            deadlineAt: analysisDeadlineAt,
+            signal: req.signal,
+            ...categoryResolverExecution,
+          },
         );
-        if (members && members.length > 0) {
-          body.householdMembers = members.map((member) => ({
-            userId: member.user_id,
-            userName: member.users?.full_name ?? null,
-          }));
-        }
-        logStage("household_enrichment", requestStartedAt);
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          },
+        });
       }
-    }
 
-    if (
-      categoryResolver &&
-      !membershipChecked &&
-      typeof body.householdId === "string" &&
-      body.householdId
-    ) {
-      // The check above is skipped for portfolio spaces and client-supplied
-      // member lists; the resolver still needs the space verified.
-      const { data: membership, error: membershipError } = await supabaseAuthed
-        .from("household_members")
-        .select("id")
-        .eq("household_id", body.householdId)
-        .eq("user_id", callerId)
-        .maybeSingle();
-      if (!membershipError && membership?.id) {
-        verifiedHouseholdId = body.householdId;
+      let result: any;
+      try {
+        result = await awaitWithHardTimeout(
+          (signal) =>
+            runEnrichedTransactionAnalysis({
+              body,
+              apiKey: GEMINI_API_KEY!,
+              execution: {
+                deadlineAt: analysisDeadlineAt,
+                signal,
+                ...categoryResolverExecution,
+              },
+              merchantDeadlineAt: analysisDeadlineAt - 1000,
+              merchantContext: {
+                supabase: preferredCurrencyReader,
+                userId: callerId,
+                logoDevSecretKey,
+                preferredTimezone: body.preferredTimezone,
+              },
+              transformItems: (items) => {
+                logStage("final_category_mapping", requestStartedAt);
+                return collapseReceiptItems(items, body) ?? items;
+              },
+            }),
+          analysisDeadlineAt - Date.now(),
+          "Analysis timed out after 140 seconds",
+          req.signal,
+        );
+        logStage("analyze_core", requestStartedAt);
+      } catch (error) {
+        await reportVertexAiFailure({
+          functionName: "analyze-expense",
+          error,
+          phase: "analysis_response",
+          modelName: ANALYZE_PRIMARY_MODEL_NAME,
+          context: {
+            fallbackModelName: ANALYZE_FALLBACK_MODEL_NAME,
+            stream: false,
+            hasImage: !!body.image,
+            hasAudio: !!body.audio,
+            hasAttachments:
+              Array.isArray(body.attachments) && body.attachments.length > 0,
+            hasText:
+              typeof body.text === "string" && body.text.trim().length > 0,
+          },
+        });
+        const message = error instanceof Error ? error.message : String(error);
+        const status = message.includes("timed out") ? 504 : 500;
+        return errorResponse(message, status);
       }
-    }
-    const categoryResolverExecution = categoryResolver
-      ? {
-        categoryResolver: {
-          session: categoryResolver,
-          householdId: verifiedHouseholdId,
-        },
+
+      if (!result.success) {
+        const status = result.status || 400;
+        return errorResponse(
+          result.error ?? "Failed to analyze expense",
+          status,
+          resolveAnalyzeResultCode(result),
+        );
       }
-      : {};
 
-    if (isStreamMode) {
-      console.log("[analyze-expense] Starting SSE streaming mode");
+      logStage("total", requestStartedAt);
 
-      const stream = createSSEStream(
-        body,
-        GEMINI_API_KEY!,
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            items: result.items,
+            isAnalyzed: true,
+            language: result.language,
+            diagnostics: result.diagnostics,
+          },
+        }),
         {
-          supabase: preferredCurrencyReader,
-          userId: callerId,
-          logoDevSecretKey,
-          preferredTimezone: body.preferredTimezone,
-        },
-        {
-          deadlineAt: analysisDeadlineAt,
-          signal: req.signal,
-          ...categoryResolverExecution,
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        },
-      });
-    }
-
-    let result: any;
-    try {
-      result = await awaitWithHardTimeout(
-        (signal) =>
-          runEnrichedTransactionAnalysis({
-            body,
-            apiKey: GEMINI_API_KEY!,
-            execution: {
-              deadlineAt: analysisDeadlineAt,
-              signal,
-              ...categoryResolverExecution,
-            },
-            merchantDeadlineAt: analysisDeadlineAt - 1000,
-            merchantContext: {
-              supabase: preferredCurrencyReader,
-              userId: callerId,
-              logoDevSecretKey,
-              preferredTimezone: body.preferredTimezone,
-            },
-            transformItems: (items) => {
-              logStage("final_category_mapping", requestStartedAt);
-              return collapseReceiptItems(items, body) ?? items;
-            },
-          }),
-        analysisDeadlineAt - Date.now(),
-        "Analysis timed out after 140 seconds",
-        req.signal,
-      );
-      logStage("analyze_core", requestStartedAt);
     } catch (error) {
-      await reportVertexAiFailure({
-        functionName: "analyze-expense",
-        error,
-        phase: "analysis_response",
-        modelName: ANALYZE_PRIMARY_MODEL_NAME,
-        context: {
-          fallbackModelName: ANALYZE_FALLBACK_MODEL_NAME,
-          stream: false,
-          hasImage: !!body.image,
-          hasAudio: !!body.audio,
-          hasAttachments: Array.isArray(body.attachments) &&
-            body.attachments.length > 0,
-          hasText: typeof body.text === "string" && body.text.trim().length > 0,
-        },
-      });
-      const message = error instanceof Error ? error.message : String(error);
-      const status = message.includes("timed out") ? 504 : 500;
-      return errorResponse(message, status);
+      console.error("[analyze-expense] Error:", error);
+      return errorResponse("Failed to analyze expense", 500, "SERVER_ERROR");
     }
-
-    if (!result.success) {
-      const status = result.status || 400;
-      return errorResponse(
-        result.error ?? "Failed to analyze expense",
-        status,
-        resolveAnalyzeResultCode(result),
-      );
-    }
-
-    logStage("total", requestStartedAt);
-
-    return new Response(
-      JSON.stringify({
-        success: true,
-        data: {
-          items: result.items,
-          isAnalyzed: true,
-          language: result.language,
-          diagnostics: result.diagnostics,
-        },
-      }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
-    );
-  } catch (error) {
-    console.error("[analyze-expense] Error:", error);
-    return errorResponse("Failed to analyze expense", 500, "SERVER_ERROR");
-  }
-}));
+  }),
+);

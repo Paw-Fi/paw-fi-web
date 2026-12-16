@@ -2,6 +2,7 @@ import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import {
   type CategoryContext,
   type CategoryResolverSession,
+  isAutomaticCategoryInContext,
   resolveCategory,
 } from "../shared/category-resolution.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
@@ -63,27 +64,49 @@ export function resolveBatchCategoryForStorage(input: {
   transactionType: BatchTransactionType;
   ctx: CategoryContext;
   categoryAlreadyResolved?: boolean;
+  modelChoseCategory?: boolean;
 }): {
   category: string;
   usedFallback: boolean;
 } {
   const normalizedCategory = normalizeBatchCategory(input.rawCategory);
+  const allowed =
+    input.transactionType === "income"
+      ? input.ctx.allowedIncomeSet
+      : input.ctx.allowedExpenseSet;
+  const mayKeepUnchanged =
+    !input.modelChoseCategory ||
+    (allowed.has(normalizedCategory.category) &&
+      isAutomaticCategoryInContext(
+        input.ctx,
+        normalizedCategory.category,
+        input.transactionType,
+      ));
   const description = resolvePreferenceSourceText({
     transactionType: input.transactionType,
     description: input.description,
     merchant: input.merchant,
   });
   const resolvedCategory =
-    input.categoryAlreadyResolved && !normalizedCategory.usedFallback
+    input.categoryAlreadyResolved &&
+    !normalizedCategory.usedFallback &&
+    mayKeepUnchanged
       ? normalizedCategory.category
       : resolveCategory({
           initialGuess: normalizedCategory.category,
           description,
           transactionType: input.transactionType,
-          ctx: input.ctx,
+          ctx: input.modelChoseCategory
+            ? input.ctx
+            : {
+                ...input.ctx,
+                automaticExpenseSet: input.ctx.allowedExpenseSet,
+                automaticIncomeSet: input.ctx.allowedIncomeSet,
+              },
         });
 
   if (
+    mayKeepUnchanged &&
     !normalizedCategory.usedFallback &&
     !isGenericBatchCategory(normalizedCategory.category) &&
     isGenericBatchCategory(resolvedCategory)
@@ -129,6 +152,7 @@ export async function resolveBatchCategoryWithResolver(input: {
   userChoseCategory?: boolean;
   /** The rows are the user's own imported file. Never set for a model. */
   keepUnlistedCategory?: boolean;
+  modelChoseCategory?: boolean;
   session: CategoryResolverSession;
   /** The space this batch was verified for; null is personal. */
   householdId: string | null;
@@ -150,7 +174,14 @@ export async function resolveBatchCategoryWithResolver(input: {
       : input.ctx.allowedExpenseSet;
   const mayStoreSupplied =
     supplied !== null &&
-    (allowed.has(supplied) || input.keepUnlistedCategory === true);
+    (input.keepUnlistedCategory === true ||
+      (allowed.has(supplied) &&
+        (!input.modelChoseCategory ||
+          isAutomaticCategoryInContext(
+            input.ctx,
+            supplied,
+            input.transactionType,
+          ))));
   // An already resolved category skips the tiers, as before, while it may be
   // stored; one that is no longer in the list is resolved like any other.
   if (input.categoryAlreadyResolved && mayStoreSupplied) {

@@ -51,7 +51,34 @@ export function isolatedConfig(source, projectId, basePort) {
 export const localEdgeSecretNames = {
   INTERNAL_SERVICE_SECRET: "MONEKO_LOCAL_INTERNAL_SECRET",
   MONEKO_INTERNAL_API_KEY: "MONEKO_LOCAL_INTERNAL_SECRET",
+  // The key an Edge Function sends to another one (resolveInternalFunctionKey):
+  // email-import-review-submit calls save-transactions-batch with it.
+  SECRET_SUPABASE_SERVICE_ROLE_API_KEY: "MONEKO_LOCAL_INTERNAL_SECRET",
+  // The Plaid boundary: synthetic credentials for the loopback stub
+  // (plaid-stub.mjs) that shared/plaid-client.ts accepts only in this stack.
+  PLAID_CLIENT_ID: "MONEKO_LOCAL_PLAID_CLIENT_ID",
+  PLAID_SECRET: "MONEKO_LOCAL_PLAID_SECRET",
+  PLAID_ENV: "MONEKO_LOCAL_PLAID_ENV",
+  PLAID_ENCRYPTION_KEY: "MONEKO_LOCAL_PLAID_ENCRYPTION_KEY",
+  MONEKO_LOCAL_PLAID_STUB_URL: "MONEKO_LOCAL_PLAID_STUB_URL",
 };
+
+// The stub listens on the host loopback in the run's private port block
+// (the stack uses basePort..basePort+7); Docker Desktop forwards
+// host.docker.internal from the Edge runtime to it.
+export const plaidStubPort = (basePort) => basePort + 9;
+
+// Random per-run values for every staged secret; never hosted or provider keys.
+export function localSecretValues(basePort, random) {
+  return {
+    MONEKO_LOCAL_INTERNAL_SECRET: random(32).toString("hex"),
+    MONEKO_LOCAL_PLAID_CLIENT_ID: `local-${random(12).toString("hex")}`,
+    MONEKO_LOCAL_PLAID_SECRET: random(32).toString("hex"),
+    MONEKO_LOCAL_PLAID_ENV: "sandbox",
+    MONEKO_LOCAL_PLAID_ENCRYPTION_KEY: random(32).toString("base64"),
+    MONEKO_LOCAL_PLAID_STUB_URL: `http://host.docker.internal:${plaidStubPort(basePort)}`,
+  };
+}
 
 export function localConnections(status, basePort) {
   const api = new URL(status.API_URL);

@@ -762,6 +762,10 @@ test("rename carries the user's learning over to the new name", async () => {
     table: "rename_user_category_learning",
     op: "rpc",
     values: { p_user_id: alice, p_transaction_type: "expense", p_old: "coffee", p_new: "cafés" },
+  }, {
+    table: "remap_envelope_category_links_v1",
+    op: "rpc",
+    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "cafés" },
   }]);
   // Everything the action already did is unchanged.
   assert.deepEqual(fixture.tables.expenses.map((row) => row.category), ["cafés", "coffee", "coffee", "coffee"]);
@@ -817,6 +821,10 @@ test("delete removes what was remembered for the category instead of repointing 
     table: "delete_user_category_learning",
     op: "rpc",
     values: { p_user_id: alice, p_transaction_type: "expense", p_name: "coffee" },
+  }, {
+    table: "remap_envelope_category_links_v1",
+    op: "rpc",
+    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "dining" },
   }]);
   assert.deepEqual(fixture.tables.expenses.map((row) => row.category), ["dining", "coffee", "coffee", "coffee"]);
   // The user's rule that pointed at the deleted category is removed, never

@@ -104,6 +104,8 @@ function harness({
         incomeCategories: ["salary"],
         supportedExpenseSet: new Set(["groceries"]),
         supportedIncomeSet: new Set(["salary"]),
+        automaticExpenseSet: new Set(["groceries"]),
+        automaticIncomeSet: new Set(["salary"]),
       }),
     },
     "../shared/user-preferred-currency.ts": { loadLatestUserPreferredCurrency: async () => "JPY" },

@@ -166,55 +166,20 @@ async function relabelRecurringCategory(
   }
 }
 
-async function fetchUserEnvelopeIds(
-  supabase: any,
-  userId: string,
-): Promise<string[]> {
-  const { data, error } = await supabase
-    .from("budget_envelopes")
-    .select("id")
-    .eq("user_id", userId);
-  if (error) throw error;
-  return ((data ?? []) as Array<{ id: string }>).map((row) => row.id);
-}
-
+// One database statement pair re-points the user's links in every saved
+// Pocket month; listing envelope ids in a request URL fails for long histories.
 async function remapEnvelopeCategoryLinks(
   supabase: any,
   userId: string,
   oldCategory: string,
   newCategory: string,
 ): Promise<void> {
-  const envelopeIds = await fetchUserEnvelopeIds(supabase, userId);
-  if (envelopeIds.length === 0) return;
-
-  const { data: existingLinks, error: existingLinksError } = await supabase
-    .from("envelope_category_links")
-    .select("envelope_id")
-    .in("envelope_id", envelopeIds)
-    .eq("category", oldCategory);
-  if (existingLinksError) throw existingLinksError;
-
-  const sourceLinks = (existingLinks ?? []) as Array<{ envelope_id: string }>;
-  if (sourceLinks.length === 0) return;
-
-  const upserts = sourceLinks.map((row) => ({
-    envelope_id: row.envelope_id,
-    category: newCategory,
-  }));
-  const { error: upsertError } = await supabase
-    .from("envelope_category_links")
-    .upsert(upserts, { onConflict: "envelope_id,category" });
-  if (upsertError) throw upsertError;
-
-  const { error: deleteOldError } = await supabase
-    .from("envelope_category_links")
-    .delete()
-    .in(
-      "envelope_id",
-      sourceLinks.map((row) => row.envelope_id),
-    )
-    .eq("category", oldCategory);
-  if (deleteOldError) throw deleteOldError;
+  const { error } = await supabase.rpc("remap_envelope_category_links_v1", {
+    p_user_id: userId,
+    p_old_category: oldCategory,
+    p_new_category: newCategory,
+  });
+  if (error) throw stepFailure("pocket category relink", error);
 }
 
 Deno.serve(withCors(async (req: Request) => {
@@ -380,7 +345,7 @@ Deno.serve(withCors(async (req: Request) => {
         .eq("category_name", oldName)
         .eq("transaction_type", oldType);
 
-      if (oldType === "expense") {
+      if (oldType === "expense" && oldName !== newName) {
         await remapEnvelopeCategoryLinks(supabase, userId, oldName, newName);
       }
 

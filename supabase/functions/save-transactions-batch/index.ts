@@ -573,7 +573,8 @@ export async function saveTransactionsBatchInternal(
     categoryContext = await loadCategoryContext({
       supabase,
       userId,
-      includeLegacyCategories: true,
+      includeLegacyCategories:
+        !authResult.isInternalService || isUserFileImport,
     });
     categoryResolver = await openCategoryResolverSession({ supabase, userId });
   } catch (error) {
@@ -682,7 +683,10 @@ export async function saveTransactionsBatchInternal(
     // refused rather than saved as a guessed default.
     const currency = parseSupportedCurrency(tx.currency);
     if (!currency) {
-      validationErrors.push({ index: i, error: "A supported currency is required" });
+      validationErrors.push({
+        index: i,
+        error: "A supported currency is required",
+      });
       continue;
     }
     // Same rule as save-expense/save-income: an amount that rounds to zero
@@ -700,6 +704,7 @@ export async function saveTransactionsBatchInternal(
       transactionType: tx.type === "income" ? "income" : "expense",
       ctx: categoryContext,
       categoryAlreadyResolved: tx.categoryAlreadyResolved === true,
+      modelChoseCategory: authResult.isInternalService && !isUserFileImport,
     } as const;
     let resolvedCategory: { category: string; usedFallback: boolean };
     if (categoryResolver) {

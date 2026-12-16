@@ -23,6 +23,58 @@ silently treated as current access-control coverage or run against a hosted
 environment. The new suite creates real local users and verifies actual reads
 before acceptance and after removal.
 
+## Final pre-production QA (multi-agent) — 2026-12-16
+
+Eight domain agents (transactions, wallets/transfers, Pockets, Spaces/settlements,
+bank sync, recurring, automated logging, offline/multi-device), a lifecycle
+implementer and one independent review. Only external providers are stubbed:
+Plaid by `plaid-stub.mjs` (signed ES256 webhooks, scripted pages and faults);
+AI/messaging/email providers stay at handler level (no stub possible without a
+production change).
+
+New live coverage: `bank-sync-journeys` (9), `spaces-boundaries` (6),
+`lifecycle-journeys` (3 multi-month users, hand-derived values),
+`financial-sequences` (3 seeds × 60 steps of valid/invalid operations, an
+independent model, two-device row-lock contention; a planted model error fails
+all seeds), plus extensions of every domain suite and Mobile/Desktop contracts
+(`sync_convergence_contract_test`, `local-sync-conflict-contract`).
+
+| Severity    | Defect (all with failing-before regressions)                                                                                                 | Fix                                                         |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| High        | `list_mobile_bank_accounts()` STABLE but writes → 25006/405 for every caller (Mobile, Desktop)                                               | `20261219109000` VOLATILE                                   |
+| High        | Mobile: a refused queued or direct series edit restored a stale snapshot as confirmed (ghost row after another device's delete, stale value) | `reconcileRefusedTransactionEdits` after terminal rollbacks |
+| High        | Category rename/delete with long Pocket history: URI too long after expenses were relabelled → Pocket totals silently dropped                | `20261219102000` + `manage-user-categories`                 |
+| Medium–High | Wallet deletion could remove a transfer an overlapping edit had just moved off it; transfer/fee/wallet deadlocks (retryable 500)             | `20261219101000` one lock order: wallets → fee → transfer   |
+| Medium      | Mobile confirmed replies never recorded `sync_revision` → older pull page reverted them                                                      | `moneko_database.dart`                                      |
+| Medium      | Refused `save-wallet`/`update-wallet` left a currency without a default wallet                                                               | restore demoted defaults                                    |
+| Medium      | In-flight Plaid sync re-enabled a bank account disabled by wallet deletion                                                                   | `20261219104000`                                            |
+| Medium      | Wallet capture stored a guessed USD when nothing named a currency; Portfolio capture wrote into a Space left during the claim                | `save-wallet-transaction` refusal + membership re-check     |
+| Low–Medium  | Configured recurring reminders counted the lead from UTC midnight (LA a day early, Kolkata 5.5 h late)                                       | `20261219105000` owner's local day                          |
+| Low–Medium  | Import request key unique across all users (one user's import could block another's)                                                         | `20261219100000` per user                                   |
+| Low         | Email retry after a partial save counted earlier saves as duplicates; exchange → processor kick missing gateway header (local only)          | `resend-inbound-webhook`, `plaid-exchange-public-token`     |
+
+Open (not fixed, Low): `save-transactions-batch` reports a lost import race as a
+raw duplicate-key failure (row stored once); `update-expense` `is_recurring:true`
+→ 500 instead of 400; direct DB writes accept non-positive `amount_cents`;
+`bank-sync-processor` immediate follow-up resync is swallowed by its own unique
+index (converges later); an old app's fee edit racing deletion of the transfer's
+destination wallet can still deadlock (retryable); create-transfer retry after
+the wallet is archived returns 404; `save-wallet` has no idempotency key;
+`twilio-sms-receiver` (unused) logs SMS bodies. Product decisions: pending
+invites outlive the inviter's role; creator/admin/owner may hide a paid split
+expense; whole-Space deletion with settlement history; plain members may change
+another member's Pocket assignment; Plaid `bank_fee` rows count 0 in Pockets.
+
+Final verification (integrated code incl. the other session's uncommitted
+category-catalog work): `all` exit 0 — **198 live scenarios, 0 failed, 0 skipped**,
+Mobile contracts 17/17, Desktop contracts 5/5, 115 pgTAP, fresh + historical
+upgrade of 55 migrations, 86/120 Edge entry points verified live; Node 1,798 /
+1 (editorial) / 12 skip; Deno 1,585 / 0; frozen cache 120/120 (lock unchanged);
+PGlite Pockets 45 / 0; Mobile 4,589 / 0, analyzer 0 errors/warnings; Desktop
+build OK, 1,917 / 8 — all 8 in the other session's in-progress category files
+(`transaction-category-options.tsx`, `category-registry.ts`); Desktop typecheck
+not run (denied by workspace permissions).
+
 ## Business-logic decisions and release integration — 2026-12-16
 
 The "Open decisions" of the evening section are resolved by owner decision
@@ -64,13 +116,36 @@ of all 48 migrations, cleanup verified; Edge 81/120 live. Node 1,789 / 1 fail
 Pockets 33 / 0; Mobile 4,553 / 0, analyzer 0 errors/warnings (816 framework
 deprecation infos); Desktop 1,924 / 0 after `bun run build`, typecheck clean.
 
-Remaining: no settlement reversal workflow; production migration readiness is
-NO-GO until a populated rehearsal of the 48-file chain
-(`docs/releases/2026-12-production-migration-readiness.md`); Mobile Pocket
-envelope editor always saves all currencies (`a2f36d6b`, other workstream);
-the untracked Desktop `moneko-saving.png` must be committed with
-`pockets-page.tsx`; Web code still calls removed `premium-dashboard-summary`,
-`premium-export-center`, `chat_stream`, `update_guest_session` (pre-existing).
+Remaining (updated by the hardening round below): no settlement reversal
+workflow (owner); the Mobile Pocket envelope editor currency switch was
+restored by the Pockets session and is covered by the final Mobile run; the
+populated rehearsal of the chain passed (Phase 3 final audit), Dev deployment
+still pending.
+
+### Final hardening — 2026-12-16
+
+| Item                                                                  | Finding                                                                                                                                             | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Legacy owner-less expenses with an invalid currency (3 in Production) | Not editable (403, by ownership); deleting their wallet always 500 (23514 on unbind); the linked user's financial reset and account deletion failed | Owner-approved `20261218130000`: currency check skipped only on UPDATE with the unchanged legacy value (inserts, real changes and binding stay strict); reset/account deletion also remove owner-less rows linked to the actor's contact, outside Spaces, without splits/settlements, unbound or on the actor's own personal wallet. No data changed. Review found the copy dropped the `20261209135000` learning cleanup (High) — restored and now asserted live |
+| Mobile CSV import amounts                                             | `100.000` VND stored as 100.00 (÷1,000); German `1.234` EUR as 1.23                                                                                 | Row (or import default) currency decides: lone `.`/`,` + 3 digits = grouping for 0/2-decimal currencies; 3-decimal currencies unchanged                                                                                                                                                                                                                                                                                                                           |
+| Mobile wallet month snapshot                                          | Queued transfer edits/deletes missing; after the create synced with an edit still queued, the edit counted twice                                    | Overlay includes them; renamed optimistic keys recognised; 11 overlay tests                                                                                                                                                                                                                                                                                                                                                                                       |
+| Split recurring "settled" false positive                              | Already fixed by `20261216140000`                                                                                                                   | Live scenario proves both directions and unchanged stored state after refusals                                                                                                                                                                                                                                                                                                                                                                                    |
+| Transfer retry differing only in date/time                            | Correct (409 for any difference, one transfer)                                                                                                      | Live scenario with persisted-state checks                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Edge type errors (4 functions)                                        | Type-only                                                                                                                                           | 8 lines; `goal-tracker-ai` (abandoned) untouched                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Currency precision                                                    | Consistent ×100 scale everywhere; client/server transfer rounding agree                                                                             | 3-decimal currencies lose ≤0.005 per row (documented limitation; refused by AI/Siri/notification paths, rounded by manual/bank)                                                                                                                                                                                                                                                                                                                                   |
+
+Owner decisions: email re-forward duplicates deferred (users can delete);
+same-destination semantic duplicate skipping kept; old Web `/dashboard` left
+untouched, so the removed functions it calls must stay deployed (the deployed
+`dashboard-views`, `get-financial-health-profile`, `premium-dashboard-summary`
+are the pre-fix versions).
+
+Final verification (Web `b6147aa1`, Desktop `5639dcc`, Mobile `aeea0c80`):
+`all` exit 0 — **135 live scenarios, 0 failed**, Mobile contracts 12/12,
+Desktop 4/4, 115 pgTAP, fresh + historical upgrade of 49 migrations; Node
+1,789 / 1 (editorial) / 12 skip; Mobile 4,575 / 0 on the committed code,
+analyzer 0 errors/warnings. Reused (unchanged code): Deno 1,582 / 0 and frozen
+cache 120/120 after the type fixes; PGlite Pockets 33 / 0; Desktop 1,924 / 0.
 
 ## Cross-feature journeys — 2026-12-15 (evening)
 

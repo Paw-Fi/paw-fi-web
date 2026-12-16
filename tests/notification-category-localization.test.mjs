@@ -13,6 +13,9 @@ import {
 import messages from "../supabase/functions/shared/notification-translations.json" with {
   type: "json",
 };
+import catalog from "../supabase/functions/shared/default-category-translations.generated.json" with {
+  type: "json",
+};
 
 const languages = [
   "de",
@@ -32,30 +35,30 @@ const languages = [
 ];
 
 test("every built-in category displays its catalog label in all supported non-English locales", () => {
-  assert.equal(Object.keys(notificationCategoryKeys).length, 145);
-  for (
-    const category of [...getExpenseCategories(), ...getIncomeCategories()]
-  ) {
-    assert.ok(Object.hasOwn(notificationCategoryKeys, category), category);
-  }
-  for (const [category, key] of Object.entries(notificationCategoryKeys)) {
+  const keys = new Set([
+    ...Object.keys(notificationCategoryKeys),
+    ...getExpenseCategories(),
+    ...getIncomeCategories(),
+  ]);
+  for (const category of keys) {
+    const key = notificationCategoryKeys[category];
     for (const language of languages) {
       const locale = language === "zh_TW" ? "zh_Hant_HK" : language;
       assert.equal(
         localizeNotificationCategory(category, locale),
-        messages[key][language],
+        catalog[language][category] ?? messages[key][language],
         `${category}/${language}`,
       );
     }
-    assert.equal(localizeNotificationCategory(category, "en"), null);
-    assert.equal(localizeNotificationCategory(category, "unsupported"), null);
+    assert.equal(localizeNotificationCategory(category, "en"), catalog.en[category] ?? null);
+    assert.equal(localizeNotificationCategory(category, "unsupported"), catalog.en[category] ?? null);
   }
   assert.equal(localizeNotificationCategory("GROCERIES", "fr_CA"), "Courses");
   assert.equal(
     localizeNotificationCategory("health_insurance", "ja"),
     messages.notificationCategoryHealthInsurance.ja,
   );
-  assert.equal(localizeNotificationCategory("Dining_Out", "de"), "Essen gehen");
+  assert.equal(localizeNotificationCategory("Dining_Out", "de"), "Auswärts essen");
 });
 
 test("custom names and prototype property names are never interpreted as built-in categories", () => {
@@ -76,20 +79,20 @@ test("custom names and prototype property names are never interpreted as built-i
 });
 
 test("missing and invalid category translations preserve the caller's English fallback", () => {
-  const entry = messages.notificationCategoryGroceries;
+  const entry = messages.notificationCategoryRestaurants;
   const saved = entry.fr;
   try {
     for (const value of ["", "  ", "bad {0}"]) {
       entry.fr = value;
-      assert.equal(localizeNotificationCategory("groceries", "fr"), null);
+      assert.equal(localizeNotificationCategory("restaurants", "fr"), null);
     }
     delete entry.fr;
-    assert.equal(localizeNotificationCategory("groceries", "fr"), null);
-    delete messages.notificationCategoryGroceries;
-    assert.equal(localizeNotificationCategory("groceries", "fr"), null);
+    assert.equal(localizeNotificationCategory("restaurants", "fr"), null);
+    delete messages.notificationCategoryRestaurants;
+    assert.equal(localizeNotificationCategory("restaurants", "fr"), null);
   } finally {
     entry.fr = saved;
-    messages.notificationCategoryGroceries = entry;
+    messages.notificationCategoryRestaurants = entry;
   }
 });
 
@@ -100,7 +103,7 @@ test("category labels do not overwrite ordinary messages with the same English t
   );
   assert.equal(
     localizeNotificationCategory("other", "fr"),
-    messages.notificationCategoryOther.fr,
+    catalog.fr.other,
   );
 });
 
@@ -123,28 +126,14 @@ test(
     const pairs = [...block.matchAll(/'([^']+)': l10n\.(\w+)/g)].map((
       match,
     ) => [match[1], match[2]]);
-    // Defaults outside _categoryTranslationsFor (mobile's
-    // _defaultCategoryLabels) use the translated categoryDefault* strings.
-    const englishArb = JSON.parse(
-      readFileSync(new URL("lib/l10n/app_en.arb", mobileRoot), "utf8"),
-    );
-    const defaultLabels = source
-      .split("const _defaultCategoryLabels = <String, String>{\n")[1]
-      .split("\n};")[0].split("\n")
-      .map((line) => line.trim().slice(1, -2).split("': '"));
-    for (const [category, label] of defaultLabels) {
-      if (pairs.some(([known]) => known === category)) continue;
-      const key = "categoryDefault" + category.split(" ")
-        .map((word) => word[0].toUpperCase() + word.slice(1)).join("");
-      assert.equal(englishArb[key], label, key);
-      pairs.push([category, key]);
-    }
     const expected = Object.fromEntries(
       pairs.map((
         [category, key],
       ) => [category, `notificationCategory${key.slice("category".length)}`]),
     );
-    assert.deepEqual(notificationCategoryKeys, expected);
+    for (const [category, key] of Object.entries(expected)) {
+      assert.equal(notificationCategoryKeys[category], key, category);
+    }
     for (const language of ["en", ...languages]) {
       const arb = JSON.parse(
         readFileSync(

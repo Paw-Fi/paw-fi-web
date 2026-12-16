@@ -21,22 +21,22 @@ test("every top-level provider code maps exactly to a supported category", () =>
   }
   // These two were previously guessed from letters inside the code.
   assert.equal(mapPlaidPersonalFinanceCategory({ primary: "PERSONAL_CARE" }), "personal care");
-  assert.equal(mapPlaidPersonalFinanceCategory({ primary: "TRANSPORTATION" }), "travel");
+  assert.equal(mapPlaidPersonalFinanceCategory({ primary: "TRANSPORTATION" }), "transportation");
   // These previously fell through to "other" although a category exists.
   assert.equal(mapPlaidPersonalFinanceCategory({ primary: "ENTERTAINMENT" }), "hobbies");
-  assert.equal(mapPlaidPersonalFinanceCategory({ primary: "HOME_IMPROVEMENT" }), "home services");
+  assert.equal(mapPlaidPersonalFinanceCategory({ primary: "HOME_IMPROVEMENT" }), "home maintenance");
 });
 
 test("a detailed code wins, and an unknown detailed code falls back to its top-level code", () => {
   assert.equal(
     mapPlaidPersonalFinanceCategory({ detailed: "FOOD_AND_DRINK_COFFEE", primary: "FOOD_AND_DRINK" }),
-    "coffee & tea",
+    "coffee & snacks",
   );
   assert.equal(
     mapPlaidPersonalFinanceCategory({ detailed: "PERSONAL_CARE_NEW_FUTURE_CODE", primary: "PERSONAL_CARE" }),
     "personal care",
   );
-  assert.equal(mapPlaidPersonalFinanceCategory({ detailed: " transportation_gas " }), "fuel / gas");
+  assert.equal(mapPlaidPersonalFinanceCategory({ detailed: " transportation_gas " }), "fuel gas");
 });
 
 test("an unknown code is never guessed from its spelling", () => {

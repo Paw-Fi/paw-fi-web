@@ -139,6 +139,13 @@ test("contracts: categories is internal-only and keeps each phone number's categ
 
   const listed = await ok(null, "categories", { action: "LIST", phone }, internal());
   assert.equal(listed.ok, true);
+  const defaultNames = listed.categories.filter((category) => category.is_default).map(({ name }) => name);
+  assert.equal(defaultNames.length, 41);
+  assert.deepEqual(defaultNames.slice(0, 6), [
+    "groceries", "dining out", "coffee & snacks", "shopping", "clothing & shoes", "electronics & tech",
+  ]);
+  assert.equal(defaultNames.includes("gifts and donations"), false);
+  assert.equal(defaultNames.includes("taxes and fees"), false);
   assert.equal(listed.categories.filter((category) => category.name === name).length, 1);
   const otherList = await ok(null, "categories", { action: "list", phone: otherPhone }, internal());
   assert.equal(otherList.categories.some((category) => category.name === name), false, "categories never cross phone numbers");

@@ -9,9 +9,8 @@
  *  4. One category rule (not held), applied once, to a reviewed AI answer only.
  *  5. Fallback: a usable hint, otherwise `other`. Never triggers a rule.
  *
- * The result is always a member of `allowed`, which must contain `other` (as
- * `mergeAllowedCategories` guarantees). Labels are compared exactly: there is
- * no alias, synonym or substring matching here.
+ * The AI answer uses `allowed`; explicit categories, rules and preferences
+ * can also select supported legacy keys. Labels are compared exactly.
  *
  * Failure policy. The lookups that exist today (remembered description, rule)
  * still throw, so each entry point keeps its own failure handling. The new
@@ -66,8 +65,7 @@ export interface ResolveTransactionCategoryParams {
   /** The user's current categories for `transactionType`. */
   allowed: Set<string>;
   supported?: Set<string>;
-  /** A verified hint from a deployed producer can predate today's catalogue. */
-  allowLegacyVerifiedHint?: boolean;
+  automatic?: Set<string>;
   transaction: {
     merchant?: string | null;
     merchantId?: string | null;
@@ -185,6 +183,8 @@ export async function resolveTransactionCategory(
     const category = typeof raw === "string" ? sanitizeCategoryName(raw) : null;
     return category && categories.has(category) ? category : null;
   };
+  const isAutomatic = (category: string) =>
+    allowed.has(category) && (params.automatic ?? allowed).has(category);
 
   // ── 1. The user's explicit category ──────────────────────────────────
   if (
@@ -219,7 +219,7 @@ export async function resolveTransactionCategory(
       : null;
   // Usable on its own: allowed and specific.
   const usableHint =
-    hinted && allowed.has(hinted) && !isGenericAiCategory(hinted)
+    hinted && isAutomatic(hinted) && !isGenericAiCategory(hinted)
       ? hinted
       : null;
   // May since have been hidden: its rule is still looked up, because only a
@@ -234,9 +234,9 @@ export async function resolveTransactionCategory(
       allowed: supported,
     });
 
-  const verifiedOptions = params.allowLegacyVerifiedHint ? supported : allowed;
-  const verifiedSpecific = verifiedHint !== null &&
-    verifiedOptions.has(verifiedHint) &&
+  const verifiedSpecific =
+    verifiedHint !== null &&
+    isAutomatic(verifiedHint) &&
     !isGenericAiCategory(verifiedHint);
 
   // One parallel round trip before any model call. Evidence is skipped when
@@ -253,9 +253,7 @@ export async function resolveTransactionCategory(
           allowed: supported,
         })
       : null,
-    params.classify && !verifiedSpecific
-      ? findEvidence(anchor)
-      : [],
+    params.classify && !verifiedSpecific ? findEvidence(anchor) : [],
     verifiedHint ? rule(verifiedHint) : null,
   ]);
 
@@ -271,9 +269,7 @@ export async function resolveTransactionCategory(
     if (hintRule !== null) return done(hintRule, "rule");
     // Without a model to ask, a verified allowed label is the answer even
     // when it is generic; with one, a generic label is reconsidered below.
-    if (
-      verifiedSpecific || (!params.classify && verifiedOptions.has(verifiedHint))
-    )
+    if (verifiedSpecific || (!params.classify && isAutomatic(verifiedHint)))
       return done(verifiedHint, "ai");
   }
 
@@ -284,16 +280,17 @@ export async function resolveTransactionCategory(
     const answer = await params.classify(
       evidence.length ? evidence : undefined,
     );
-    const category = usable(answer?.category) ??
-      evidence.find((choice) => choice.category === answer?.category)?.category ??
-      null;
+    const category = usable(answer?.category);
     if (category && answer.reviewed === true) {
       // ── 4. One rule, on the reviewed answer only. A verified hint that
       // reached this point has no rule, so the same label is not re-read.
       const target = category === verifiedHint ? null : await rule(category);
-      return target !== null ? done(target, "rule") : done(category, "ai");
+      if (target !== null) return done(target, "rule");
+      if (isAutomatic(category)) return done(category, "ai");
     }
-    if (category && !isGenericAiCategory(category)) unreviewed = category;
+    if (category && isAutomatic(category) && !isGenericAiCategory(category)) {
+      unreviewed = category;
+    }
   }
 
   // ── 5. Fallback: never triggers a rule ───────────────────────────────

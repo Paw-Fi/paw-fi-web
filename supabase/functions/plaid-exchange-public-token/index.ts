@@ -1,6 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, getCorsHeaders, withCors } from "../shared/cors.ts";
-import { authenticateUser } from "../shared/auth.ts";
+import { authenticateUser, buildInternalInvokeHeaders } from "../shared/auth.ts";
 import { resolvePlaidConnectionAccess } from "../shared/plaid-connection-access.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
@@ -913,9 +913,12 @@ Deno.serve(withCors(async (req) => {
             `${SUPABASE_URL}/functions/v1/bank-sync-processor`,
             {
               method: "POST",
+              // Includes the gateway JWT when one is configured, so the kick
+              // also passes a gateway that verifies JWTs, like the processor's
+              // own internal calls.
               headers: {
                 "Content-Type": "application/json",
-                "X-Internal-Service-Secret": INTERNAL_SERVICE_SECRET,
+                ...buildInternalInvokeHeaders(INTERNAL_SERVICE_SECRET),
               },
               body: JSON.stringify({}),
             },

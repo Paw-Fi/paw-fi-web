@@ -124,6 +124,8 @@ function fixture({
       incomeCategories: ["salary"],
       supportedExpenseSet: new Set(["groceries"]),
       supportedIncomeSet: new Set(["salary"]),
+      automaticExpenseSet: new Set(["groceries"]),
+      automaticIncomeSet: new Set(["salary"]),
     }),
   };
   function load(url) {

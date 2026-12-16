@@ -46,7 +46,10 @@ import {
   scheduleManualCategoryChoiceRecording,
 } from "../shared/manual-category-choice.ts";
 import { isCategoryResolverEnabledFor } from "../shared/category-resolver.ts";
-import { resolveModelChosenCategory } from "../shared/category-resolution.ts";
+import {
+  isAvailableModelCategory,
+  resolveModelChosenCategory,
+} from "../shared/category-resolution.ts";
 import {
   assertAccountInScope,
   resolveDefaultAccountId,
@@ -605,16 +608,18 @@ Deno.serve(
       // A bot or an assistant sends a category its model chose. With the
       // category resolver on it is resolved once the space is verified below.
       // A signed-in user's own request never takes this path.
-      const resolveModelCategory =
+      const modelChoseCategory =
         !isAuthenticatedUserRequest &&
-        !isUserCategorySource(body.categorySource) &&
+        !isUserCategorySource(body.categorySource);
+      const resolveModelCategory =
+        modelChoseCategory &&
         (await isCategoryResolverEnabledFor({ supabase, userId }));
 
       // A category the user picked themselves is stored as chosen: no
       // remembered description or category rule replaces it.
       if (
         !resolveModelCategory &&
-        body.categoryAlreadyResolved !== true &&
+        (body.categoryAlreadyResolved !== true || modelChoseCategory) &&
         !isUserCategorySource(body.categorySource)
       ) {
         try {
@@ -622,17 +627,28 @@ Deno.serve(
             fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
             fetchConfirmedCategoryPreferences({ supabase, userId }),
           ]);
+          const confirmed = matchConfirmedCategoryPreference({
+            description: body.description ?? null,
+            transactionType: "expense",
+            preferences: confirmedPreferences,
+          });
+          const remapped = applyCategoryRemap({
+            categoryName: resolvedCategory,
+            transactionType: "expense",
+            remaps,
+          });
           effectiveCategory =
-            matchConfirmedCategoryPreference({
-              description: body.description ?? null,
-              transactionType: "expense",
-              preferences: confirmedPreferences,
-            }) ??
-            applyCategoryRemap({
-              categoryName: resolvedCategory,
-              transactionType: "expense",
-              remaps,
-            });
+            confirmed ??
+            (modelChoseCategory &&
+            remapped === resolvedCategory &&
+            !(await isAvailableModelCategory(
+              supabase,
+              userId,
+              "expense",
+              remapped,
+            ))
+              ? "other"
+              : remapped);
         } catch (error) {
           console.error(
             "[save-expense] Failed to apply category remaps:",

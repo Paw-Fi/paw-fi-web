@@ -23,7 +23,9 @@ const MATCH = "match_user_category_choices";
 const allowed = new Set([
   "groceries",
   "restaurants",
+  "dining out",
   "car repairs",
+  "car maintenance",
   "food & drinks",
   "rent",
   "保育料",
@@ -615,11 +617,11 @@ test("the personal space asks for personal evidence only", async () => {
 test("without a classify callback there is no model call and no evidence read", async () => {
   const db = fakeDb({ evidence: [evidenceRow()] });
   const result = await resolve(db, {
-    hint: { category: "restaurants", verified: false },
+    hint: { category: "dining out", verified: false },
   });
   assert.deepEqual(
     [result.category, result.origin],
-    ["restaurants", "fallback"],
+    ["dining out", "fallback"],
   );
   assert.equal(result.log.classifyCalled, false);
   assert.equal(db.rpcCalls.length, 0);
@@ -649,10 +651,10 @@ test("a verified specific hint stands in for the model answer", async () => {
   const db = fakeDb({ evidence: [evidenceRow()] });
   const ai = model("rent");
   const result = await resolve(db, {
-    hint: { category: "Car Repairs", verified: true },
+    hint: { category: "Car Maintenance", verified: true },
     classify: ai.classify,
   });
-  assert.deepEqual([result.category, result.origin], ["car repairs", "ai"]);
+  assert.deepEqual([result.category, result.origin], ["car maintenance", "ai"]);
   assert.equal(ai.calls.length, 0);
   // No model will be asked, so no evidence is fetched for it.
   assert.equal(db.rpcCalls.length, 0);
@@ -696,9 +698,9 @@ test("a verified hint that is hidden or generic is reconsidered by the model", a
 
 test("without a model, a verified allowed hint is the answer even when generic", async () => {
   const generic = await resolve(fakeDb(), {
-    hint: { category: "miscellaneous", verified: true },
+    hint: { category: "other", verified: true },
   });
-  assert.deepEqual([generic.category, generic.origin], ["miscellaneous", "ai"]);
+  assert.deepEqual([generic.category, generic.origin], ["other", "ai"]);
   const ruled = await resolve(
     fakeDb({ rules: [rule("miscellaneous", "groceries")] }),
     { hint: { category: "miscellaneous", verified: true } },
@@ -784,14 +786,14 @@ test("a reviewed generic answer can still feed the user's rule", async () => {
 // ── Tier 5: fallback ────────────────────────────────────────────────────
 
 test("an unavailable review preserves a usable hint without activating its rule", async () => {
-  const db = fakeDb({ rules: [rule("car repairs", "groceries")] });
+  const db = fakeDb({ rules: [rule("car maintenance", "groceries")] });
   const result = await resolve(db, {
-    hint: { category: "car repairs" },
-    classify: model("car repairs", false).classify,
+    hint: { category: "car maintenance" },
+    classify: model("car maintenance", false).classify,
   });
   assert.deepEqual(
     [result.category, result.origin],
-    ["car repairs", "fallback"],
+    ["car maintenance", "fallback"],
   );
   assert.equal(db.reads(RULES).length, 0);
 });
@@ -812,12 +814,12 @@ test("a failed or invalid model answer falls back to a usable hint, otherwise ot
     assert.equal(db.reads(RULES).length, 0);
 
     const hinted = await resolve(fakeDb(), {
-      hint: { category: "restaurants" },
+      hint: { category: "dining out" },
       classify: model(answer, reviewed).classify,
     });
     assert.deepEqual(
       [hinted.category, hinted.origin],
-      ["restaurants", "fallback"],
+      ["dining out", "fallback"],
     );
   }
   // A hint that is hidden, generic or not a label is not usable.

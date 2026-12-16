@@ -710,3 +710,105 @@ test("regression: a wallet holding a legacy invalid-currency row deletes; the ro
   const { data: wallets } = await ok(owner, "list-wallets", { currency: "EUR" });
   assert.deepEqual(wallets.map(({ id }) => id), [keep.id]);
 });
+
+const defaultsOf = async (user, householdId = null) => (await sqlJson(`select name from public.accounts
+  where user_id = ${literal(user.id)} and household_id ${householdId ? `= ${literal(householdId)}` : "is null"}
+    and is_default and not is_archived order by name`)).map(({ name }) => name);
+
+test("regression: handing the default wallet over is all-or-nothing per currency and Space, and a refused request never leaves a currency without its default", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const first = await wallet(owner, { name: "Synthetic one" });
+  const second = await wallet(owner, { name: "Synthetic two" });
+  const third = await wallet(owner, { name: "Synthetic three" });
+  const dollars = await wallet(owner, { name: "Synthetic usd", currency: "USD" });
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic one", "Synthetic usd"], "the first wallet of each currency is its default");
+
+  // Handing over moves only that currency's default.
+  await ok(owner, "update-wallet", { accountId: second.id, isDefault: true });
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic two", "Synthetic usd"]);
+  const fourth = await wallet(owner, { name: "Synthetic four", isDefault: true });
+  assert.equal(fourth.is_default, true);
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic four", "Synthetic usd"]);
+  const spare = await wallet(owner, { name: "Synthetic usd two", currency: "USD", isDefault: true });
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic four", "Synthetic usd two"]);
+  // A Space has its own default; the personal ones stay.
+  const householdId = await sharedSpace(owner);
+  const spaceOne = await wallet(owner, { name: "Synthetic space one", householdId });
+  const spaceTwo = await wallet(owner, { name: "Synthetic space two", householdId, isDefault: true });
+  assert.deepEqual(await defaultsOf(owner, householdId), ["Synthetic space two"]);
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic four", "Synthetic usd two"]);
+  assert.equal(spaceOne.is_default, true);
+  assert.equal(spaceTwo.is_default, true);
+
+  // A request that fails after the handover started must leave the old default.
+  const before = await sqlJson(`select id, name, opening_balance_cents::text as opening, is_default
+    from public.accounts where user_id = ${literal(owner.id)} order by name`);
+  const tooLarge = 1e30;
+  const edit = await call(owner, "update-wallet", { accountId: third.id, isDefault: true, openingBalanceCents: tooLarge });
+  assert.notEqual(edit.status, 200, edit.text);
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic four", "Synthetic usd two"], `a refused edit kept the default: ${edit.text}`);
+  const create = await call(owner, "save-wallet", { name: "Synthetic five", currency: "EUR", isDefault: true, openingBalanceCents: tooLarge });
+  assert.notEqual(create.status, 200, create.text);
+  assert.deepEqual(await defaultsOf(owner), ["Synthetic four", "Synthetic usd two"], `a refused create kept the default: ${create.text}`);
+  assert.deepEqual(await sqlJson(`select id, name, opening_balance_cents::text as opening, is_default
+    from public.accounts where user_id = ${literal(owner.id)} order by name`), before, "nothing else changed");
+  assert.equal([first, third, dollars, spare].every(({ id }) => id), true);
+});
+
+test("regression: a balance correction changes only the opening balance, also with cross-currency transfers and fees, and creates no transaction", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const euros = await wallet(owner, { name: "Synthetic euros", openingBalanceCents: 100_000 });
+  const dollars = await wallet(owner, { name: "Synthetic dollars", currency: "USD", openingBalanceCents: 5000 });
+  const saved = (await ok(owner, "create-wallet-transfer", {
+    fromAccountId: euros.id, toAccountId: dollars.id, amountCents: 10_000, currency: "EUR", toAmountCents: 10_825,
+    toCurrency: "USD", exchangeRate: "1.0825", feeAmountCents: 250, transferContractVersion: 2, date: today,
+    clientRecordId: randomUUID(),
+  })).data;
+  const horizon = unwrap(await owner.client.rpc("mobile_sync_pull_v1", { p_user_id: owner.id, p_cursor: 0, p_verify: true })).horizon;
+  const opening = async (id) => (await sqlJson(`select opening_balance_cents::int as opening from public.accounts where id = ${literal(id)}`))[0].opening;
+  const feedBefore = (await feedIds(owner, { p_include_transfers: true, p_currencies: ["EUR", "USD"] })).map(({ id }) => id).sort();
+  assert.deepEqual(await balances(owner), { [euros.id]: 89_750 });
+  assert.deepEqual(await balances(owner, { currency: "USD" }), { [dollars.id]: 15_825 });
+
+  // Dollars: 158.25 -> 200.00.
+  const raised = await ok(owner, "update-wallet-balance", { accountId: dollars.id, targetBalanceCents: 20_000 });
+  assert.deepEqual([raised.meta.previous_balance_cents, raised.meta.opening_balance_delta_cents], [15_825, 4175]);
+  assert.equal(await opening(dollars.id), 5000 + 4175);
+  assert.deepEqual(await balances(owner, { currency: "USD" }), { [dollars.id]: 20_000 });
+  const usdMonth = snapshotOf(await overview(owner, { currency: "USD" }), thisMonth);
+  assert.deepEqual([usdMonth.income, usdMonth.spent, usdMonth.netWorth, usdMonth.wallets], [0, 0, 20_000, { [dollars.id]: 20_000 }],
+    "a correction is neither income nor spending");
+
+  // Euros: 897.50 -> 500.00 and then to a debt of -12.34.
+  await ok(owner, "update-wallet-balance", { accountId: euros.id, targetBalanceCents: 50_000 });
+  assert.equal(await opening(euros.id), 100_000 - 39_750);
+  assert.deepEqual(await balances(owner), { [euros.id]: 50_000 });
+  const eurMonth = snapshotOf(await overview(owner), thisMonth);
+  assert.deepEqual([eurMonth.income, eurMonth.spent, eurMonth.netWorth], [0, 250, 50_000], "the fee is still the only spending");
+  await ok(owner, "update-wallet-balance", { accountId: euros.id, targetBalanceCents: -1234 });
+  assert.equal(await opening(euros.id), 60_250 - 51_234);
+  assert.deepEqual(await balances(owner), { [euros.id]: -1234 });
+  // Correcting to the current balance changes nothing.
+  const same = await ok(owner, "update-wallet-balance", { accountId: euros.id, targetBalanceCents: -1234 });
+  assert.equal(same.meta.opening_balance_delta_cents, 0);
+  assert.equal(await opening(euros.id), 9016);
+
+  // No transaction, transfer or delta came from the corrections.
+  assert.deepEqual((await feedIds(owner, { p_include_transfers: true, p_currencies: ["EUR", "USD"] })).map(({ id }) => id).sort(), feedBefore);
+  const delta = unwrap(await owner.client.rpc("mobile_sync_pull_v1", { p_user_id: owner.id, p_cursor: horizon, p_verify: true }));
+  assert.deepEqual([delta.transactions, delta.transfers, delta.removedTransactionIds, delta.removedTransferIds], [[], [], [], []]);
+
+  // Removing the transfer returns the opening balances' own values; editing one is a plain edit.
+  await ok(owner, "delete-wallet-transfer", { transferId: saved.id });
+  assert.deepEqual(await balances(owner), { [euros.id]: 9016 });
+  assert.deepEqual(await balances(owner, { currency: "USD" }), { [dollars.id]: 9175 });
+  await ok(owner, "update-wallet", { accountId: euros.id, openingBalanceCents: 10_000 });
+  assert.deepEqual(await balances(owner), { [euros.id]: 10_000 });
+  assert.deepEqual(snapshotOf(await overview(owner), thisMonth).wallets, { [euros.id]: 10_000 });
+  // A correction needs a number and an owned, active wallet.
+  assert.equal((await refused(owner, "update-wallet-balance", { accountId: euros.id, targetBalanceCents: "abc" }, 400)).code, "VALIDATION_ERROR");
+  assert.equal((await refused(await actor(), "update-wallet-balance", { accountId: euros.id, targetBalanceCents: 1 }, 403)).code, "UNAUTHORIZED");
+  assert.equal(await opening(euros.id), 10_000);
+});

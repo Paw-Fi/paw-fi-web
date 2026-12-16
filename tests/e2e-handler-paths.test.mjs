@@ -389,7 +389,7 @@ const BATCHES = {
     body: { userId: ALICE, transactions: [batchRow("artisanal widgets"), batchRow("groceries", { date: "2026-10-22" })] },
     headers: internalHeaders,
     on: ["other", "groceries"],
-    off: ["artisanal widgets", "groceries"],
+    off: ["other", "groceries"],
   },
   "email import batch": {
     body: {
@@ -400,8 +400,8 @@ const BATCHES = {
       transactions: [batchRow("artisanal widgets"), batchRow("restaurants", { date: "2026-10-22" })],
     },
     headers: internalHeaders,
-    on: ["other", "restaurants"],
-    off: ["artisanal widgets", "restaurants"],
+    on: ["other", "other"],
+    off: ["other", "other"],
   },
 };
 

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CATEGORY_COLORS,
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
   EXPENSE_SPECIAL_CATEGORY_KEYS,
@@ -249,25 +250,7 @@ const REGISTERED_CATEGORY_COLORS: Record<string, string> = {
 
 export const CATEGORY_COLOR_MAP: Record<string, string> = {
   ...REGISTERED_CATEGORY_COLORS,
-  "dining out": REGISTERED_CATEGORY_COLORS["restaurants"],
-  "shopping": REGISTERED_CATEGORY_COLORS["clothing & shoes"],
-  "utilities": REGISTERED_CATEGORY_COLORS["electricity"],
-  "household": REGISTERED_CATEGORY_COLORS["household supplies"],
-  "home maintenance": REGISTERED_CATEGORY_COLORS["home repairs"],
-  "transportation": REGISTERED_CATEGORY_COLORS["public transport"],
-  "fuel gas": REGISTERED_CATEGORY_COLORS["fuel / gas"],
-  "car maintenance": REGISTERED_CATEGORY_COLORS["car repairs"],
-  "healthcare": REGISTERED_CATEGORY_COLORS["medical care"],
-  "fitness": REGISTERED_CATEGORY_COLORS["fitness & gym"],
-  "kids": REGISTERED_CATEGORY_COLORS["childcare"],
-  "pets": REGISTERED_CATEGORY_COLORS["pet supplies"],
-  "education": REGISTERED_CATEGORY_COLORS["courses & classes"],
-  "entertainment": REGISTERED_CATEGORY_COLORS["movies & shows"],
-  "subscriptions": REGISTERED_CATEGORY_COLORS["music & streaming"],
-  "gifts and donations": REGISTERED_CATEGORY_COLORS["gifts"],
-  "taxes and fees": REGISTERED_CATEGORY_COLORS["taxes"],
-  "bonus and tips": REGISTERED_CATEGORY_COLORS["bonus"],
-  "investment income": REGISTERED_CATEGORY_COLORS["interest income"],
+  ...DEFAULT_CATEGORY_COLORS,
 };
 
 export const ALLOWED_CATEGORIES = new Set<string>(
@@ -449,17 +432,99 @@ const PLAID_PRIMARY_MAPPINGS: Record<string, string> = {
  * An unknown code becomes "other"; it is never guessed from its spelling.
  * Returns null when the provider sent no category at all.
  */
-export function mapPlaidPersonalFinanceCategory(
-  category: { detailed?: string | null; primary?: string | null } | null | undefined,
+export function legacyPlaidCategory(
+  category:
+    | { detailed?: string | null; primary?: string | null }
+    | null
+    | undefined,
 ): string | null {
   const code = (value: string | null | undefined) =>
     typeof value === "string" ? value.trim().toLowerCase() : "";
   const detailed = code(category?.detailed);
   const primary = code(category?.primary);
   if (!detailed && !primary) return null;
-  return (
-    PLAID_DETAILED_MAPPINGS[detailed] ?? PLAID_PRIMARY_MAPPINGS[primary] ?? "other"
-  );
+  return Object.hasOwn(PLAID_DETAILED_MAPPINGS, detailed)
+    ? PLAID_DETAILED_MAPPINGS[detailed]
+    : Object.hasOwn(PLAID_PRIMARY_MAPPINGS, primary)
+      ? PLAID_PRIMARY_MAPPINGS[primary]
+      : "other";
+}
+
+// This projection is for Plaid machine codes only. Storage normalization and
+// the recurring detector's existing identity use the legacy mapping above.
+const PLAID_CATEGORY_PROJECTION: Record<string, string> = {
+  "interest income": "investment income",
+  "loan payments": "debt payments",
+  "bank fees": "fees & charges",
+  "games & apps": "entertainment",
+  "music & streaming": "entertainment",
+  "concerts & events": "entertainment",
+  "movies & shows": "entertainment",
+  "bars & drinks": "dining out",
+  "coffee & tea": "coffee & snacks",
+  "takeout & delivery": "dining out",
+  restaurants: "dining out",
+  snacks: "coffee & snacks",
+  "food & drinks": "dining out",
+  "books & study materials": "shopping",
+  miscellaneous: "shopping",
+  appliances: "electronics & tech",
+  "work supplies": "business expenses",
+  "pet supplies": "pets",
+  "sports & exercise": "fitness",
+  furniture: "furniture & appliances",
+  "home repairs": "home maintenance",
+  "home security": "home maintenance",
+  "home services": "home maintenance",
+  "dental care": "healthcare",
+  "eye care": "healthcare",
+  "medical care": "healthcare",
+  "vet visits": "pets",
+  "fitness & gym": "fitness",
+  "beauty & cosmetics": "personal care",
+  "laundry / dry cleaning": "personal care",
+  "professional services": "business expenses",
+  "car repairs": "car maintenance",
+  childcare: "kids",
+  "courses & classes": "education",
+  "post & delivery": "fees & charges",
+  storage: "household",
+  "government services": "fees & charges",
+  "bike / scooter": "transportation",
+  "fuel / gas": "fuel gas",
+  parking: "parking & tolls",
+  "public transport": "transportation",
+  "taxi & ride apps": "transportation",
+  tolls: "parking & tolls",
+  "car rental": "travel",
+  "heating & gas": "utilities",
+  internet: "internet & phone",
+  "phone bill": "internet & phone",
+  "trash & recycling": "utilities",
+  water: "utilities",
+  electricity: "utilities",
+};
+
+export function mapPlaidPersonalFinanceCategory(
+  category:
+    | { detailed?: string | null; primary?: string | null }
+    | null
+    | undefined,
+): string | null {
+  const legacy = legacyPlaidCategory(category);
+  if (legacy === null) return null;
+  const detailed = category?.detailed?.trim().toLowerCase();
+  const primary = category?.primary?.trim().toLowerCase();
+  if (detailed === "income_dividends") return "investment income";
+  if (detailed === "transfer_in_cash_advances_and_loans") return "transfers";
+  if (
+    detailed === "transportation_other_transportation" ||
+    (primary === "transportation" &&
+      (!detailed || !Object.hasOwn(PLAID_DETAILED_MAPPINGS, detailed)))
+  ) {
+    return "transportation";
+  }
+  return PLAID_CATEGORY_PROJECTION[legacy] ?? legacy;
 }
 
 /**
@@ -485,7 +550,7 @@ export function normalizeCategory(raw: string | null): string {
   // console.log(`[normalizeCategory] Checking: "${normalized}" (original: "${raw}")`);
   // console.log(`[normalizeCategory] ALLOWED_CATEGORIES size: ${ALLOWED_CATEGORIES.size}`);
 
-  if (PLAID_DETAILED_MAPPINGS[normalized]) {
+  if (Object.hasOwn(PLAID_DETAILED_MAPPINGS, normalized)) {
     return PLAID_DETAILED_MAPPINGS[normalized];
   }
 
@@ -683,7 +748,10 @@ export const INCOME_CATEGORIES = [
 ] as const;
 
 export function getIncomeCategories(): string[] {
-  return [...Object.keys(DEFAULT_INCOME_CATEGORIES), ...INCOME_SPECIAL_CATEGORY_KEYS];
+  return [
+    ...Object.keys(DEFAULT_INCOME_CATEGORIES),
+    ...INCOME_SPECIAL_CATEGORY_KEYS,
+  ];
 }
 
 export function getExpenseCategories(): string[] {
@@ -691,6 +759,23 @@ export function getExpenseCategories(): string[] {
     ...Object.keys(DEFAULT_EXPENSE_CATEGORIES),
     ...EXPENSE_SPECIAL_CATEGORY_KEYS,
   ];
+}
+
+const automaticExpenseCategories = new Set(getExpenseCategories());
+const automaticIncomeCategories = new Set(getIncomeCategories());
+
+/** Custom labels remain eligible; retired or wrong-type built-ins do not. */
+export function canAutomaticallyChooseCategory(
+  category: string,
+  type: "expense" | "income",
+): boolean {
+  return (
+    !ALLOWED_CATEGORIES.has(category) ||
+    (type === "income"
+      ? automaticIncomeCategories
+      : automaticExpenseCategories
+    ).has(category)
+  );
 }
 
 export function getSupportedIncomeCategories(): string[] {
@@ -701,8 +786,9 @@ export function getSupportedIncomeCategories(): string[] {
 export function getSupportedExpenseCategories(): string[] {
   const incomeCategories = getSupportedIncomeCategories();
   return Array.from(ALLOWED_CATEGORIES)
-    .filter((category: string) =>
-      category === "transfers" || incomeCategories.indexOf(category) === -1
+    .filter(
+      (category: string) =>
+        category === "transfers" || incomeCategories.indexOf(category) === -1,
     )
     .sort();
 }

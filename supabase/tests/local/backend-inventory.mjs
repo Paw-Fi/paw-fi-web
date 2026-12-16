@@ -38,18 +38,33 @@ export const liveSuites = {
     "delete-wallet-transfer", "list-wallets", "recurring-read", "restore-wallet", "save-expense", "save-income",
     "save-wallet", "update-expense", "update-wallet", "update-wallet-balance", "update-wallet-transfer", "wallets-overview",
   ],
+  "financial-sequences.local.mjs": [
+    "create-wallet-transfer", "delete-expense", "delete-wallet-transfer", "list-wallets", "save-expense", "save-income",
+    "save-wallet", "update-expense", "update-wallet-transfer",
+  ],
+  "lifecycle-journeys.local.mjs": [
+    "archive-wallet", "bank-sync-processor", "confirm-recurring-occurrence", "create-wallet-transfer", "delete-expense",
+    "delete-wallet", "households-accept-invite", "households-create-invite", "households-summary", "list-recurring-occurrences",
+    "list-wallets", "manage-user-categories", "plaid-create-link-token", "plaid-exchange-public-token", "plaid-webhook",
+    "save-expense", "save-transactions-batch", "save-wallet", "unconfirm-recurring-occurrence", "update-expense",
+    "wallets-overview",
+  ],
   "transfers-journeys.local.mjs": [
     "create-wallet-transfer", "delete-expense", "delete-wallet", "delete-wallet-transfer", "list-wallets", "save-wallet",
     "update-wallet-transfer", "wallets-overview",
   ],
   "pockets-journeys.local.mjs": [
     "confirm-recurring-occurrence", "delete-expense", "generate-pocket-month-review", "households-accept-invite",
-    "households-create-invite", "pockets-month-review-notifications", "save-expense", "save-income", "save-wallet",
-    "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense", "update-financial-month-start-day",
+    "households-create-invite", "manage-user-categories", "pockets-month-review-notifications", "save-expense", "save-income",
+    "save-wallet", "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense", "update-financial-month-start-day",
   ],
   "spaces-journeys.local.mjs": [
     "delete-expense", "households-accept-invite", "households-compute-splits", "households-create-invite",
     "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
+  ],
+  "spaces-boundaries.local.mjs": [
+    "delete-expense", "delete-wallet", "households-accept-invite", "households-create-invite", "households-revoke-invite",
+    "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
   ],
   "recurring-journeys.local.mjs": [
     "confirm-recurring-occurrence", "delete-recurring-template", "list-recurring-occurrences", "list-wallets",
@@ -58,8 +73,9 @@ export const liveSuites = {
     "update-financial-month-start-day", "update-preferred-timezone", "update-recurring-occurrence",
   ],
   "automation-journeys.local.mjs": [
-    "classify-notification-capture", "email-import-review-inspect", "file-import-maintenance", "list-wallets",
-    "save-expense", "save-income", "save-transactions-batch", "save-wallet", "siri-assistant",
+    "classify-notification-capture", "email-import-review-inspect", "email-import-review-submit", "file-import-maintenance",
+    "list-wallets", "save-expense", "save-income", "save-transactions-batch", "save-wallet", "save-wallet-transaction",
+    "siri-assistant",
     "update-wallet-capture-setting",
   ],
   "public-growth-content.local.mjs": [
@@ -72,6 +88,11 @@ export const liveSuites = {
   ],
   "bank-and-wallet-controls.local.mjs": [
     "plaid-sync-transactions", "plaid-item-control", "update-wallet", "list-recurring-occurrences",
+  ],
+  "bank-sync-journeys.local.mjs": [
+    "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
+    "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
+    "update-expense", "delete-wallet",
   ],
   "reference-data.local.mjs": ["currency-rates", "get-subscription-products", "get-subscription"],
   "financial-reads.local.mjs": ["wallets-overview", "list-wallets"],

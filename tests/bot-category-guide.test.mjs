@@ -111,9 +111,9 @@ test("built-in categories are listed as they are, each exactly once with its col
   assert.equal(guide, [...BUILT_INS].sort().map(entry).join("; "));
 });
 
-test("the default guide offers the 39 defaults and no retired category", () => {
+test("the default guide offers the 52 defaults and no retired category", () => {
   const builtIn = [...BUILT_INS].sort();
-  assert.equal(builtIn.length, 39);
+  assert.equal(builtIn.length, 52);
   assert.equal(CATEGORY_GUIDE, builtIn.map(entry).join("; "));
   assert.equal(buildCategoryGuide(), CATEGORY_GUIDE);
   assert.equal(buildCategoryGuide(null), CATEGORY_GUIDE);
@@ -171,15 +171,12 @@ test("the bot's guide lists exactly the categories the user may save under", asy
     },
   };
   const context = await loadBotCategoryContext({ supabase, userId: USER });
-  const listed = names(context.categoryGuideForUser);
-  const allowed = [
-    ...new Set([
-      ...context.allowedExpenseCategories,
-      ...context.allowedIncomeCategories,
-    ]),
-  ].sort();
-
-  assert.deepEqual(listed, allowed);
+  const [expenseGuide, incomeGuide] = context.categoryGuideForUser.split("\n");
+  const expenseKeys = names(expenseGuide.slice("Expense keys: ".length));
+  const incomeKeys = names(incomeGuide.slice("Income keys: ".length));
+  assert.deepEqual(expenseKeys, [...context.allowedExpenseCategories].sort());
+  assert.deepEqual(incomeKeys, [...context.allowedIncomeCategories].sort());
+  const listed = [...expenseKeys, ...incomeKeys];
   for (const custom of [
     "cat insurance",
     "保育料",

@@ -650,6 +650,8 @@ export interface AnalyzeRequestBody {
   // Server-loaded registry entries for saved choices and rules only.
   supportedExpenseCategories?: string[];
   supportedIncomeCategories?: string[];
+  automaticExpenseCategories?: string[];
+  automaticIncomeCategories?: string[];
 
   // Optional: learned user preferences for category assignment
   categoryPreferences?: UserCategoryPreferenceRow[];
@@ -3551,6 +3553,8 @@ export async function finalizeAnalyzedCategories(params: {
   allowedIncomeSet: Set<string>;
   supportedExpenseSet?: Set<string>;
   supportedIncomeSet?: Set<string>;
+  automaticExpenseSet?: Set<string>;
+  automaticIncomeSet?: Set<string>;
   language: string;
   preferences: UserCategoryPreferenceRow[];
   confirmedPreferences: UserCategoryPreferenceRow[];
@@ -3579,6 +3583,8 @@ export async function finalizeAnalyzedCategories(params: {
     allowedIncomeSet,
     supportedExpenseSet,
     supportedIncomeSet,
+    automaticExpenseSet: params.automaticExpenseSet,
+    automaticIncomeSet: params.automaticIncomeSet,
     preferences,
     confirmedPreferences,
     remaps,
@@ -4817,6 +4823,12 @@ export async function runAnalyzeExpense(
         : undefined,
       supportedIncomeSet: body.supportedIncomeCategories
         ? new Set(body.supportedIncomeCategories)
+        : undefined,
+      automaticExpenseSet: body.automaticExpenseCategories
+        ? new Set(body.automaticExpenseCategories)
+        : undefined,
+      automaticIncomeSet: body.automaticIncomeCategories
+        ? new Set(body.automaticIncomeCategories)
         : undefined,
       language,
       preferences: Array.isArray(body.categoryPreferences)

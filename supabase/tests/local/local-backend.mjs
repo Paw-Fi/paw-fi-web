@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolatedConfig, isolatedEnvironment, localConnections, localEdgeSecretNames } from "./stack-config.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 
 const modes = ["all", "database", "integration", "contracts", "regression", "migrations", "inventory", "clients"];
@@ -46,8 +46,7 @@ const basePort = randomInt(2000, 4000) * 16;
 const portLock = join(scratch, `moneko-test-ports-${basePort}`);
 const bin = join(home, "bin");
 // Random per-run values for the staged [edge_runtime.secrets]; never hosted secrets.
-const localSecrets = Object.fromEntries(Object.values(localEdgeSecretNames)
-  .map((variable) => [variable, randomBytes(32).toString("hex")]));
+const localSecrets = localSecretValues(basePort, randomBytes);
 const env = { ...cleanEnv, PATH: `${bin}${delimiter}${cleanEnv.PATH}`, HOME: home, TMPDIR: home };
 const databaseSuites = [
   "android_notification_capture_dedup_tests.sql",
@@ -215,7 +214,10 @@ try {
   const status = JSON.parse(await run("supabase", ["status", "-o", "json"], { capture: true }));
   const { api, db, anonKey } = localConnections(status, basePort);
   const connectionEnv = { MONEKO_LOCAL_API: api, MONEKO_LOCAL_ANON_KEY: anonKey };
-  const suiteEnv = { ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db };
+  const suiteEnv = {
+    ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db,
+    MONEKO_LOCAL_PLAID_STUB_PORT: String(plaidStubPort(basePort)),
+  };
 
   if (!focused && (mode === "all" || mode === "database")) {
     await check("Database pgTAP", () => run("supabase", ["test", "db"]));

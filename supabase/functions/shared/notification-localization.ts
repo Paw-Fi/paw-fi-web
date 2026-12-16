@@ -1,4 +1,6 @@
 import messages from "./notification-translations.json" with { type: "json" };
+import defaultCategoryTranslations from "./default-category-translations.generated.json" with { type: "json" };
+import { DEFAULT_CATEGORY_ARTWORK } from "./default-categories.ts";
 import { resolveEmailLanguage as resolveNotificationLanguage } from "./email-language.ts";
 import { notificationCategoryKeys } from "./notification-category-keys.ts";
 
@@ -23,7 +25,7 @@ for (const [key, message] of Object.entries(messages)) {
     if (language === "en" || !value.trim()) continue;
     if (placeholders(value) !== placeholders(message.en)) continue;
     const locale = resolveNotificationLanguage(language);
-    const catalog = notificationCatalogs[locale] ??= {};
+    const catalog = (notificationCatalogs[locale] ??= {});
     catalog[message.en] = value;
   }
 }
@@ -36,19 +38,32 @@ export function localizeNotificationCategory(
   language: unknown,
 ): string | null {
   const locale = resolveNotificationLanguage(language);
+  const canonical = category
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+  const labelLocale = locale === "zh-TW" ? "zh_TW" : locale;
+  const catalog = defaultCategoryTranslations as Record<
+    string,
+    Record<string, string>
+  >;
+  if (Object.hasOwn(DEFAULT_CATEGORY_ARTWORK, canonical)) {
+    return (catalog[labelLocale] ?? catalog.en)[canonical];
+  }
   if (locale === "en") return null;
-  const canonical = category.trim().toLowerCase()
-    .replace(/[_-]+/g, " ").replace(/\s+/g, " ");
   if (!Object.hasOwn(notificationCategoryKeys, canonical)) return null;
-  const key = notificationCategoryKeys[
-    canonical as keyof typeof notificationCategoryKeys
-  ];
+  const key =
+    notificationCategoryKeys[
+      canonical as keyof typeof notificationCategoryKeys
+    ];
   if (!key) return null;
   const message = categoryMessages[key];
   if (!message?.en) return null;
-  const translated = message[locale === "zh-TW" ? "zh_TW" : locale];
-  return typeof translated === "string" && translated.trim() &&
-      placeholders(translated) === placeholders(message.en)
+  const translated = message[labelLocale];
+  return typeof translated === "string" &&
+    translated.trim() &&
+    placeholders(translated) === placeholders(message.en)
     ? translated
     : null;
 }
@@ -56,24 +71,27 @@ export function localizeNotificationCategory(
 export function createNotificationTranslator(language: unknown) {
   const locale = resolveNotificationLanguage(language);
   const t = (source: string | TemplateStringsArray, ...values: unknown[]) => {
-    const english = typeof source === "string" ? source : source.reduce(
-      (copy, part, index) => copy + (index ? `{${index - 1}}` : "") + part,
-      "",
-    );
+    const english =
+      typeof source === "string"
+        ? source
+        : source.reduce(
+            (copy, part, index) =>
+              copy + (index ? `{${index - 1}}` : "") + part,
+            "",
+          );
     const trimmed = english.trim();
-    const translated = notificationCatalogs[locale]
-      ?.[trimmed.replace(/\s+/g, " ")];
-    const valid = translated?.trim() &&
-      placeholders(translated) === placeholders(english);
+    const translated =
+      notificationCatalogs[locale]?.[trimmed.replace(/\s+/g, " ")];
+    const valid =
+      translated?.trim() && placeholders(translated) === placeholders(english);
     const start = english.indexOf(trimmed);
     const copy = valid
-      ? english.slice(0, start) + translated +
+      ? english.slice(0, start) +
+        translated +
         english.slice(start + trimmed.length)
       : english;
-    return copy.replace(
-      /\{(\d+)\}/g,
-      (match, index: string) =>
-        Number(index) < values.length ? String(values[Number(index)]) : match,
+    return copy.replace(/\{(\d+)\}/g, (match, index: string) =>
+      Number(index) < values.length ? String(values[Number(index)]) : match,
     );
   };
   return { t, locale };

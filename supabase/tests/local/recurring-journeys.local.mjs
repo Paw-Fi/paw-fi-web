@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { localPsqlArgs } from "./actors.mjs";
 import { actor, call, grantPlus, ok, refused, sharedSpace, sql, sqlJson, literal, unwrap } from "./edge-http.mjs";
 
 // Journeys across save, occurrence, lifecycle and read endpoints. Fixed dates
@@ -909,4 +914,410 @@ test("regression: a split recurring payment is settlement-locked only once a set
   // Template edits never touch the settled payment.
   await ok(owner, "update-expense", { expenseId: power.id, updates: { amount_cents: 3400 } });
   assert.equal(Number((await actuals(owner, power.id))[0].amount_cents), 3000);
+});
+
+// Real contention: a psql fixture holds the template row lock (every confirm,
+// skip, undo and edit of a slot takes it first), the requests are started, and
+// the fixture commits only after pg_blocking_pids shows every request queued
+// behind it. The database then orders them.
+async function overlapOnTemplate(templateId, requests) {
+  const args = localPsqlArgs();
+  const fixtureId = randomUUID();
+  const lock = spawn("psql", [...args, "-v", `fixture_id=${fixtureId}`], { stdio: ["pipe", "pipe", "inherit"] });
+  const closed = once(lock, "close");
+  const lines = createInterface({ input: lock.stdout })[Symbol.asyncIterator]();
+  let pending;
+  try {
+    lock.stdin.write(`
+      begin;
+      set local statement_timeout = '10s';
+      set local idle_in_transaction_session_timeout = '30s';
+      set local application_name = 'moneko-recurring-slot-lock';
+      select :'fixture_id' from public.expenses where id = ${literal(templateId)} for update;
+    `);
+    assert.equal((await lines.next()).value, fixtureId);
+    pending = Promise.allSettled(requests.map((request) => request()));
+    const queued = `
+      with recursive blocked(pid) as (
+        select pid from pg_stat_activity where application_name = 'moneko-recurring-slot-lock'
+        union
+        select activity.pid from pg_stat_activity activity join blocked on blocked.pid = any(pg_blocking_pids(activity.pid))
+      ) select count(*) - 1 from blocked;`;
+    let waiting = 0;
+    const deadline = Date.now() + 20_000;
+    while (waiting < requests.length && Date.now() < deadline) {
+      const { stdout } = await promisify(execFile)("psql", [...args, "-c", queued], { timeout: 5000 });
+      waiting = Number(stdout.trim());
+      if (waiting < requests.length) await delay(50);
+    }
+    assert.equal(waiting, requests.length, "every request must queue behind the template lock");
+    lock.stdin.end("commit;\n");
+    assert.equal((await closed)[0], 0);
+    return (await pending).map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+  } finally {
+    if (lock.exitCode === null && lock.signalCode === null) lock.kill();
+    await closed;
+    await pending;
+  }
+}
+
+// One slot is always in exactly one of three states, and its money agrees.
+async function assertSlotConsistent(owner, seriesId, day, walletId, openingCents, label) {
+  const [row] = (await ledger(owner, seriesId)).filter(({ scheduled_occurrence_date }) => scheduled_occurrence_date === day);
+  const all = await sqlJson(`select id, amount_cents::int as cents, deleted_at is not null as deleted, deleted_reason
+    from public.expenses where parent_recurring_id = ${literal(seriesId)} and scheduled_occurrence_date = ${literal(day)}`);
+  const live = all.filter(({ deleted }) => !deleted);
+  const pocket = await projected(owner, seriesId, day, addDays(day, 1));
+  if (row.status === "confirmed") {
+    assert.deepEqual(live.map(({ id, cents }) => [id, cents]), [[row.actual_transaction_id, Number(row.amount_cents)]], label);
+    assert.equal(await balance(owner, walletId), openingCents - Number(row.amount_cents), `${label}: one debit`);
+    assert.deepEqual(pocket, [], `${label}: a recorded slot is not also projected`);
+  } else {
+    assert.deepEqual(live, [], `${label}: ${row.status} slot has no live payment`);
+    assert.equal(await balance(owner, walletId), openingCents, `${label}: no debit`);
+    assert.equal(pocket.length, row.status === "pending" ? 1 : 0, `${label}: projection follows the status`);
+  }
+  assert(all.every(({ deleted, deleted_reason }) => !deleted || deleted_reason === "recurring_occurrence_unconfirmed"), label);
+  return { row, all };
+}
+
+test("regression: with the template row locked, competing confirm, skip, undo and edit requests for one slot leave exactly one consistent outcome", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const cash = await wallet(owner, "Synthetic contention wallet");
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, accountId: cash.id });
+  const day = "2026-01-10";
+  const slot = { recurringId: gym.id, scheduledOccurrenceDate: day };
+
+  // Two different payments and a skip are queued together: one payment wins.
+  const first = confirmation(gym.id, day, { amount: 20, accountId: cash.id });
+  const second = confirmation(gym.id, day, { amount: 21, accountId: cash.id });
+  const [replyFirst, replySecond, replySkip] = await overlapOnTemplate(gym.id, [
+    () => call(owner, "confirm-recurring-occurrence", first),
+    () => call(owner, "confirm-recurring-occurrence", second),
+    () => call(owner, "skip-recurring-occurrence", slot),
+  ]);
+  const winners = [[first, replyFirst], [second, replySecond]].filter(([, reply]) => reply.status === 200);
+  assert.equal(winners.length, 1, "exactly one of two different payments is recorded");
+  const [winner, winnerReply] = winners[0];
+  assert.equal(winnerReply.body.data.duplicate, false);
+  const [, loserReply] = [[first, replyFirst], [second, replySecond]].find(([, reply]) => reply.status !== 200);
+  assert.deepEqual([loserReply.status, loserReply.body.code], [400, "OCCURRENCE_CONFLICT"]);
+  const skipWon = replySkip.status === 200;
+  if (!skipWon) assert.deepEqual([replySkip.status, replySkip.body.code], [400, "OCCURRENCE_CONFLICT"]);
+  const { row, all } = await assertSlotConsistent(owner, gym.id, day, cash.id, 10_000, "after the first overlap");
+  assert.deepEqual([row.status, row.actual_transaction_id, Number(row.amount_cents), row.was_skipped_before_confirmation],
+    ["confirmed", winner.clientRecordId, Math.round(winner.amount * 100), skipWon]);
+  assert.equal(all.length, 1, "the losing payment wrote no row, not even a tombstone");
+
+  // A confirmed slot is raced by undo, an edit and a new payment.
+  const third = confirmation(gym.id, day, { amount: 30, accountId: cash.id });
+  const [undo, edit, rerecord] = await overlapOnTemplate(gym.id, [
+    () => call(owner, "unconfirm-recurring-occurrence", slot),
+    () => call(owner, "update-recurring-occurrence", { ...slot, amount: 25 }),
+    () => call(owner, "confirm-recurring-occurrence", third),
+  ]);
+  assert([200, 400].includes(undo.status) && [200, 400].includes(edit.status) && [200, 400].includes(rerecord.status),
+    `${undo.text} ${edit.text} ${rerecord.text}`);
+  for (const refusal of [undo, edit, rerecord].filter(({ status }) => status !== 200)) {
+    assert(["OCCURRENCE_CONFLICT", "OCCURRENCE_NOT_CONFIRMED"].includes(refusal.body.code), refusal.text);
+  }
+  assert.equal(undo.status, 200, "the payment is confirmed when undo runs, so undo always succeeds");
+  const outcome = await assertSlotConsistent(owner, gym.id, day, cash.id, 10_000, "after the second overlap");
+  if (outcome.row.status === "confirmed") {
+    // Only a payment recorded after undo can remain.
+    assert.equal(outcome.row.actual_transaction_id, third.clientRecordId);
+    // An edit ordered after the new payment may re-price it.
+    assert([3000, 2500].includes(Number(outcome.row.amount_cents)), String(outcome.row.amount_cents));
+    assert.equal(rerecord.status, 200);
+  } else {
+    assert.equal(outcome.row.status, "pending");
+    assert.equal(rerecord.status, 400, "the new payment lost to the existing one, then undo removed it");
+  }
+  // Every earlier payment of the slot is a tombstone released by undo, never a live row.
+  assert(outcome.all.filter(({ deleted }) => deleted).every(({ deleted_reason }) => deleted_reason === "recurring_occurrence_unconfirmed"));
+});
+
+test("regression: a split recurring payment recorded after a full settlement names that settlement as its cycle boundary and is locked only by its own settlement", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const [first, second] = [-3, -2].map(firstOfMonth);
+  const power = await series(owner, { anchor: first, amount: 30, householdId, category: "utilities" });
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const confirmSplit = async (day) => (await ok(member, "confirm-recurring-occurrence",
+    confirmation(power.id, day, { amount: 30, customSplits: split }))).data;
+  const lineState = (groupId) => sqlJson(`select user_id, cycle_boundary_event_id, settlement_ledger_seq::int as seq, is_settled
+    from public.expense_split_lines where split_group_id = ${literal(groupId)} order by user_id`);
+  const locked = async (paid) => (await sqlJson(`select public.recurring_occurrence_has_settlement_activity_v1(
+    ${literal(paid.transaction.id)}, ${literal(paid.split_group_id)}) as locked`))[0].locked;
+  const settle = async () => {
+    const scope = { p_household_id: householdId, p_member_user_id: member.id, p_currency: "EUR" };
+    const owed = unwrap(await owner.client.rpc("households_get_settlement_calculation_v3", scope));
+    assert.equal(owed.net_cents, 1500, "the owner owes the paying member half of the unsettled payment");
+    assert.equal(unwrap(await owner.client.rpc("households_settle_amount_and_notify_v2", {
+      ...scope, p_mode: "to_member", p_amount_cents: 1500,
+      p_expected_snapshot_token: owed.snapshot_token, p_client_mutation_id: randomUUID(),
+    })).status, "applied");
+  };
+
+  const paidFirst = await confirmSplit(first);
+  assert((await lineState(paidFirst.split_group_id)).every(({ cycle_boundary_event_id }) => cycle_boundary_event_id === null),
+    "no settlement precedes the first payment");
+  // The boundary belongs to a payer/participant pair: the payer's own line has no counterpart.
+  const boundaryByUser = async (groupId) => Object.fromEntries((await lineState(groupId)).map(({ user_id, cycle_boundary_event_id, is_settled }) =>
+    [user_id === owner.id ? "owner" : "member", [cycle_boundary_event_id, is_settled]]));
+  await settle();
+  const [settlement] = await sqlJson(`select id from public.household_settlement_events where household_id = ${literal(householdId)}`);
+  assert(settlement?.id, "one recorded settlement");
+  assert.equal(await locked(paidFirst), true, "the settlement payment is allocated to the first payment");
+
+  // The next payment opens the cycle that settlement closed: its lines name the
+  // settlement and carry a ledger sequence, and neither makes it settled.
+  const paidSecond = await confirmSplit(second);
+  const lines = await lineState(paidSecond.split_group_id);
+  assert.deepEqual(await boundaryByUser(paidSecond.split_group_id), { owner: [settlement.id, false], member: [null, false] });
+  assert(lines.every(({ seq }) => Number(seq) > 0));
+  assert.equal(await locked(paidSecond), false, "naming the earlier settlement is not settlement activity of this payment");
+  const slot = { recurringId: power.id, scheduledOccurrenceDate: second };
+  await ok(member, "update-recurring-occurrence", { ...slot, paidDate: addDays(second, 1) });
+  await ok(member, "unconfirm-recurring-occurrence", slot);
+  const again = await confirmSplit(second);
+  assert.deepEqual(await boundaryByUser(again.split_group_id), { owner: [settlement.id, false], member: [null, false] });
+
+  // Its own settlement then locks it, while the first stays locked.
+  await settle();
+  assert.deepEqual([await locked(again), await locked(paidFirst)], [true, true]);
+  assert.equal((await refused(member, "unconfirm-recurring-occurrence", slot, 400)).code, "OCCURRENCE_SETTLEMENT_LOCKED");
+  assert.equal((await refused(member, "update-recurring-occurrence", { ...slot, amount: 31 }, 400)).code, "OCCURRENCE_SETTLEMENT_LOCKED");
+  assert.equal((await refused(owner, "delete-expense", { expenseId: again.transaction.id }, 422)).code, "SETTLED_EXPENSE_LOCKED");
+  assert.deepEqual((await ledger(owner, power.id)).map(({ scheduled_occurrence_date, status, amount_cents }) =>
+    [scheduled_occurrence_date, status, Number(amount_cents)]), [[first, "confirmed", 3000], [second, "confirmed", 3000]]);
+});
+
+test("contracts: recurrence projection and \"is scheduled\" agree on month-end, leap-day and custom-interval slots", { timeout: 120_000 }, async () => {
+  const cases = [
+    // The 30th clamps to Feb 28 / Feb 29 and returns to the 30th.
+    { anchor: "2027-01-30", frequency: "monthly", interval: 1, end: "2028-04-30", dates: [
+      "2027-01-30", "2027-02-28", "2027-03-30", "2027-04-30", "2027-05-30", "2027-06-30", "2027-07-30", "2027-08-30",
+      "2027-09-30", "2027-10-30", "2027-11-30", "2027-12-30", "2028-01-30", "2028-02-29", "2028-03-30", "2028-04-30"] },
+    { anchor: "2027-01-29", frequency: "monthly", interval: 1, end: "2027-04-29", dates: ["2027-01-29", "2027-02-28", "2027-03-29", "2027-04-29"] },
+    { anchor: "2028-01-29", frequency: "monthly", interval: 1, end: "2028-04-29", dates: ["2028-01-29", "2028-02-29", "2028-03-29", "2028-04-29"] },
+    { anchor: "2024-02-29", frequency: "monthly", interval: 12, end: "2028-12-31", dates: ["2024-02-29", "2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"] },
+    { anchor: "2024-02-29", frequency: "yearly", interval: 2, end: "2032-12-31", dates: ["2024-02-29", "2026-02-28", "2028-02-29", "2030-02-28", "2032-02-29"] },
+    { anchor: "2026-11-30", frequency: "monthly", interval: 3, end: "2027-11-30", dates: ["2026-11-30", "2027-02-28", "2027-05-30", "2027-08-30", "2027-11-30"] },
+    { anchor: "2026-12-28", frequency: "weekly", interval: 3, end: "2027-03-01", dates: ["2026-12-28", "2027-01-18", "2027-02-08", "2027-03-01"] },
+    { anchor: "2026-03-01", frequency: "daily", interval: 45, end: "2026-06-30", dates: ["2026-03-01", "2026-04-15", "2026-05-30"] },
+    { anchor: "2026-12-31", frequency: "yearly", interval: 1, end: "2028-12-31", dates: ["2026-12-31", "2027-12-31", "2028-12-31"] },
+  ];
+  for (const { anchor, frequency, interval, end, dates } of cases) {
+    const [result] = await sqlJson(`select
+      (select coalesce(json_agg(day::text order by day), '[]'::json) from public.project_recurring_occurrence_dates_v1(
+        ${literal(anchor)}::date, ${literal(frequency)}, ${interval}, ${literal(anchor)}::date, ${literal(end)}::date, ${literal(end)}::date) day) as projected,
+      (select coalesce(json_agg((day::date)::text order by day), '[]'::json) from generate_series(
+        ${literal(anchor)}::date - 3, ${literal(end)}::date + 3, interval '1 day') as candidate(day)
+        where public.recurring_occurrence_is_scheduled_v1(jsonb_build_object('frequency', ${literal(frequency)}, 'interval', ${interval},
+          'anchor_date', ${literal(anchor)}, 'end_date', ${literal(end)}), day::date)) as scheduled`);
+    assert.deepEqual(result.projected, dates, `projection ${frequency}/${interval} from ${anchor}`);
+    assert.deepEqual(result.scheduled, dates, `is-scheduled ${frequency}/${interval} from ${anchor}`);
+  }
+  // Excluded dates leave the projection but not the schedule.
+  const [excluded] = await sqlJson(`select
+    (select coalesce(json_agg(day::text order by day), '[]'::json) from public.project_recurring_occurrence_dates_v1(
+      '2026-01-31', 'monthly', 1, '2026-01-01', '2026-05-31', '2026-05-31', array['2026-02-28']::date[]) day) as projected,
+    public.recurring_occurrence_is_scheduled_v1('{"frequency":"monthly","interval":1,"anchor_date":"2026-01-31","excluded_dates":["2026-02-28"]}'::jsonb, '2026-02-28') as scheduled`);
+  assert.deepEqual(excluded, { projected: ["2026-01-31", "2026-03-31", "2026-04-30", "2026-05-31"], scheduled: true });
+});
+
+// Overdue-confirmation nudges are queued by the scheduler's SQL job with an
+// explicit "now", so each recipient's own local clock can be fixed exactly.
+const enqueueNudges = (instant) => sqlJson(`select public.enqueue_recurring_overdue_confirmation_nudges_v1(${literal(instant)}::timestamptz) as created`);
+const nudgeEvents = (seriesIds) => sqlJson(`select id, user_id, household_id, is_sent, delivery_error,
+    payload ->> 'expense_id' as series, payload ->> 'occurrence_date' as day, (payload ->> 'stage')::int as stage,
+    payload ->> 'phase' as phase, (payload ->> 'amount_cents')::int as amount, payload ->> 'currency' as currency,
+    payload ->> 'deep_link' as deep_link, payload ->> 'expires_at' as expires_at
+  from public.notification_events
+  where event_type = 'recurring_reminder' and payload ->> 'expense_id' = any(array[${seriesIds.map(literal).join(",")}])
+  order by created_at, id`);
+const nudgeLedger = (seriesIds) => sqlJson(`select expense_id, occurrence_date::text as day, recipient_user_id, stage::int as stage
+  from public.recurring_overdue_nudges_sent where expense_id = any(array[${seriesIds.map(literal).join(",")}]::uuid[])`);
+const deliverable = async (eventId) => {
+  const out = await sql(`begin; select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+    select public.is_recurring_reminder_deliverable_v1(${literal(eventId)}); commit;`);
+  return out.split("\n").map((line) => line.trim()).filter((line) => line === "t" || line === "f").at(-1) === "t";
+};
+
+test("regression: overdue-confirmation nudges reach each Space member on their own local clock, once, and never for a resolved slot", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const solo = await actor();
+  await ok(owner, "update-preferred-timezone", { timezone: "Asia/Kolkata" });
+  await ok(member, "update-preferred-timezone", { timezone: "America/New_York" });
+  await ok(solo, "update-preferred-timezone", { timezone: "UTC" });
+  const householdId = await sharedSpace(owner, [member]);
+  const day = "2026-11-10";
+  const bill = { anchor: day, end: day, amount: 10 };
+  const mine = await series(owner, bill);
+  const theirs = await series(solo, bill);
+  const shared = await series(owner, { ...bill, householdId });
+  const ids = [mine.id, theirs.id, shared.id];
+  const summary = async () => (await nudgeEvents(ids)).map(({ series: id, user_id, stage }) =>
+    `${[mine.id, theirs.id, shared.id].indexOf(id)}:${[owner.id, member.id, solo.id].indexOf(user_id)}:${stage}`).sort();
+  const ledgerSummary = async () => (await nudgeLedger(ids)).map(({ expense_id, recipient_user_id, stage }) =>
+    `${ids.indexOf(expense_id)}:${[owner.id, member.id, solo.id].indexOf(recipient_user_id)}:${stage}`).sort();
+
+  // 03:40Z is 09:10 on the 11th in Kolkata: the day after the due date, inside
+  // the first nudge's 30-minute window. New York (22:40 on the 10th) and UTC
+  // (03:40) have not reached 09:00 on the 11th.
+  await enqueueNudges("2026-11-11T03:40:00Z");
+  assert.deepEqual(await summary(), ["0:0:1", "2:0:1"]);
+  const [personal] = (await nudgeEvents([mine.id]));
+  assert.deepEqual([personal.user_id, personal.household_id, personal.phase, personal.day, personal.amount, personal.currency, personal.is_sent],
+    [owner.id, null, "overdue", day, 1000, "EUR", false]);
+  assert.equal(personal.deep_link, `moneko://recurring/${mine.id}?occurrence_date=${day}`);
+  // 09:00 on the 11th in Kolkata (03:30Z) plus the one-day delivery window.
+  assert.equal(Date.parse(personal.expires_at), Date.parse("2026-11-12T03:30:00Z"));
+  assert.equal((await nudgeEvents([shared.id]))[0].household_id, householdId);
+
+  // The same instant, or later in the same window, queues nothing again.
+  const queued = await ledgerSummary();
+  await enqueueNudges("2026-11-11T03:40:00Z");
+  await enqueueNudges("2026-11-11T03:49:00Z");
+  assert.deepEqual([await summary(), await ledgerSummary()], [["0:0:1", "2:0:1"], queued]);
+
+  // 09:10 in UTC: only the UTC owner. The Kolkata owner's window closed hours ago
+  // and is not replayed.
+  await enqueueNudges("2026-11-11T09:10:00Z");
+  assert.deepEqual(await summary(), ["0:0:1", "1:2:1", "2:0:1"]);
+  // 09:10 in New York (UTC-5 after the November change): the Space member only.
+  await enqueueNudges("2026-11-11T14:10:00Z");
+  assert.deepEqual(await summary(), ["0:0:1", "1:2:1", "2:0:1", "2:1:1"]);
+  const memberNudge = (await nudgeEvents([shared.id])).find(({ user_id }) => user_id === member.id);
+  assert.equal(Date.parse(memberNudge.expires_at), Date.parse("2026-11-12T14:00:00Z"));
+  assert.equal(await deliverable(memberNudge.id), true);
+
+  // Resolving a slot withdraws its queued nudges and no later stage is queued for it.
+  await ok(owner, "confirm-recurring-occurrence", confirmation(mine.id, day, { amount: 10 }));
+  await ok(solo, "skip-recurring-occurrence", { recurringId: theirs.id, scheduledOccurrenceDate: day });
+  assert.deepEqual(await summary(), ["2:0:1", "2:1:1"]);
+
+  // Three days after the due date, Kolkata 09:10 on the 13th: the unresolved Space
+  // slot's earlier nudges are settled as expired, the third-day nudge is queued.
+  await enqueueNudges("2026-11-13T03:40:00Z");
+  await enqueueNudges("2026-11-13T09:10:00Z");
+  await enqueueNudges("2026-11-13T14:10:00Z");
+  assert.deepEqual(await summary(), ["2:0:1", "2:0:3", "2:1:1", "2:1:3"]);
+  const sharedEvents = await nudgeEvents([shared.id]);
+  for (const stage of [1]) {
+    for (const event of sharedEvents.filter((item) => item.stage === stage)) {
+      assert.deepEqual([event.is_sent, event.delivery_error], [true, "Recurring confirmation nudge expired before delivery"]);
+    }
+  }
+  const third = sharedEvents.filter(({ stage }) => stage === 3);
+  assert(third.every(({ is_sent }) => is_sent === false));
+  assert.deepEqual(await ledgerSummary(), ["0:0:1", "1:2:1", "2:0:1", "2:0:3", "2:1:1", "2:1:3"]);
+  const before = await ledgerSummary();
+  for (const instant of ["2026-11-13T03:40:00Z", "2026-11-13T14:10:00Z"]) await enqueueNudges(instant);
+  assert.deepEqual([await summary(), await ledgerSummary()], [["2:0:1", "2:0:3", "2:1:1", "2:1:3"], before]);
+
+  // Delivery re-checks authorization: a member who left is no longer nudged.
+  const [ownerThird, memberThird] = ["owner", "member"].map((who) => third.find(({ user_id }) => user_id === (who === "owner" ? owner.id : member.id)));
+  assert.deepEqual([await deliverable(ownerThird.id), await deliverable(memberThird.id)], [true, true]);
+  unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", member.id));
+  assert.deepEqual([await deliverable(ownerThird.id), await deliverable(memberThird.id)], [true, false]);
+});
+
+test("regression: editing the amount of a Shared Space template with a template split re-splits future slots only", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const [s0, s1, f1] = [-1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const rent = await series(owner, { anchor: s0, amount: 30, householdId, category: "housing", customSplits: split });
+  const templateLines = async () => (await sqlJson(`select line.amount_cents::int as cents
+    from public.expense_split_groups grp join public.expense_split_lines line on line.split_group_id = grp.id
+    where grp.expense_id = ${literal(rent.id)} order by line.amount_cents, line.user_id`)).map(({ cents }) => cents);
+  assert.deepEqual(await templateLines(), [1500, 1500]);
+
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s0, { amount: 30, customSplits: split }))).data;
+  const paidLines = () => sqlJson(`select amount_cents::int as cents from public.expense_split_lines
+    where split_group_id = ${literal(paid.split_group_id)} order by user_id`);
+  assert.deepEqual((await paidLines()).map(({ cents }) => cents), [1500, 1500]);
+
+  await ok(owner, "update-expense", { expenseId: rent.id, updates: { amount_cents: 4000 }, customSplits: split });
+  assert.equal(Number((await template(owner, rent.id)).amount_cents), 4000);
+  assert.deepEqual(await templateLines(), [2000, 2000]);
+  // Due slots and the recorded payment keep the terms and split they were due under.
+  assert.deepEqual(await slotTerms(owner, rent.id, s0, end, { householdId }),
+    [[s1, 3000, "EUR", "housing"], [f1, 4000, "EUR", "housing"]], "the recorded slot is not projected again");
+  assert.deepEqual(await datedTerms(owner, rent.id), [true, [[s1, 3000, "EUR", "housing", null]]]);
+  assert.deepEqual((await paidLines()).map(({ cents }) => cents), [1500, 1500]);
+  assert.deepEqual((await actuals(owner, rent.id)).map(({ amount_cents }) => Number(amount_cents)), [3000]);
+
+  // The still-pending due slot records and splits on its own terms.
+  const next = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s1, {
+    amount: 30, customSplits: split, expectedTerms: { amount_cents: 3000, currency: "EUR", account_id: null },
+  }))).data;
+  assert.deepEqual((await sqlJson(`select amount_cents::int as cents from public.expense_split_lines
+    where split_group_id = ${literal(next.split_group_id)}`)).map(({ cents }) => cents), [1500, 1500]);
+  assert.equal(Number(next.transaction.amount_cents), 3000);
+});
+
+test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) count their lead from the owner's local day, once", { timeout: 240_000 }, async () => {
+  const kolkata = await actor();
+  const losAngeles = await actor();
+  const utc = await actor();
+  await ok(kolkata, "update-preferred-timezone", { timezone: "Asia/Kolkata" });
+  await ok(losAngeles, "update-preferred-timezone", { timezone: "America/Los_Angeles" });
+  await ok(utc, "update-preferred-timezone", { timezone: "UTC" });
+  const householdId = await sharedSpace(kolkata, [losAngeles]);
+  const day = "2027-01-15";
+  const lead = (value, unit) => ({ reminder: { enabled: true, value, unit } });
+  const rows = {
+    kolkata: await series(kolkata, { anchor: day, amount: 10, rule: lead(1, "days") }),
+    losAngeles: await series(losAngeles, { anchor: day, amount: 10, rule: lead(1, "days") }),
+    losAngelesHours: await series(losAngeles, { anchor: day, amount: 10, rule: lead(2, "hours") }),
+    utc: await series(utc, { anchor: day, amount: 10, rule: lead(1, "days") }),
+    space: await series(kolkata, { anchor: day, amount: 10, householdId, rule: lead(1, "days") }),
+  };
+  assert.deepEqual(rows.kolkata.recurrence_rule.reminder, { enabled: true, value: 1, unit: "days" });
+  const names = Object.keys(rows);
+  const who = { [kolkata.id]: "kolkata", [losAngeles.id]: "losAngeles", [utc.id]: "utc" };
+  const state = async () => (await sqlJson(`select user_id, payload ->> 'expense_id' as series, payload ->> 'occurrence_date' as day,
+      household_id from public.notification_events where event_type = 'recurring_reminder'
+      and payload ->> 'expense_id' = any(array[${names.map((name) => literal(rows[name].id)).join(",")}])`))
+    .map((event) => `${names.find((name) => rows[name].id === event.series)}>${who[event.user_id]}@${event.day}`).sort();
+  const run = (instant) => sql(`select public.check_recurring_reminders(${literal(instant)}::timestamptz)`);
+
+  // "1 day before" opens at 00:00 on the 14th in the owner's zone, never earlier.
+  // Kolkata 23:50 on the 13th: nothing yet.
+  await run("2027-01-13T18:20:00Z");
+  assert.deepEqual(await state(), []);
+  // Kolkata 00:00 on the 14th: the Kolkata series, and the Space series for every member.
+  await run("2027-01-13T18:30:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`]);
+  // 00:00Z on the 14th is 16:00 on the 13th in Los Angeles: too early there.
+  await run("2027-01-14T00:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`, `utc>utc@${day}`]);
+  await run("2027-01-14T07:50:00Z");
+  assert.equal((await state()).filter((entry) => entry.startsWith("losAngeles>")).length, 0, "23:50 on the 13th in Los Angeles");
+  await run("2027-01-14T08:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `losAngeles>losAngeles@${day}`, `space>kolkata@${day}`,
+    `space>losAngeles@${day}`, `utc>utc@${day}`]);
+  // "2 hours before" is 22:00 on the 14th in Los Angeles (06:00Z on the 15th), not 22:00Z on the 14th.
+  await run("2027-01-15T05:50:00Z");
+  assert.equal((await state()).filter((entry) => entry.startsWith("losAngelesHours>")).length, 0);
+  await run("2027-01-15T06:00:00Z");
+  assert.deepEqual((await state()).filter((entry) => entry.startsWith("losAngelesHours>")), [`losAngelesHours>losAngeles@${day}`]);
+
+  // Every later run, including the ones above again, queues nothing twice.
+  const settled = await state();
+  assert.equal(settled.length, 6);
+  for (const instant of ["2027-01-13T18:30:00Z", "2027-01-14T08:00:00Z", "2027-01-15T06:00:00Z", "2027-01-15T06:10:00Z", "2027-01-15T12:00:00Z"]) {
+    await run(instant);
+  }
+  assert.deepEqual(await state(), settled);
 });

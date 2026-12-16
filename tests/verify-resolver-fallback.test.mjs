@@ -103,7 +103,7 @@ const remembered = (category) => ({
 /** With history beside the transaction the model answers differently. */
 const model = (body) =>
   body.transactions.map((item) =>
-    item.type === "income" ? "salary" : item.pastChoices?.length ? "restaurants" : "groceries",
+    item.type === "income" ? "salary" : item.pastChoices?.length ? "dining out" : "groceries",
   );
 const requestSha = (call) =>
   createHash("sha256").update(JSON.stringify([call.config, call.request])).digest("hex").slice(0, 16);
@@ -113,7 +113,7 @@ const requestSha = (call) =>
 const WORLDS = {
   "nothing learned": {},
   "a remembered description": { remembered: [remembered("car repairs")] },
-  "a rule for the model's answer": { remaps: [rule("groceries", "snacks"), rule("restaurants", "bars & drinks")] },
+  "a rule for the model's answer": { remaps: [rule("groceries", "snacks"), rule("dining out", "bars & drinks")] },
   "a rule and a remembered description": {
     remaps: [rule("groceries", "snacks")],
     remembered: [remembered("car repairs")],
@@ -146,7 +146,7 @@ test("when healthy, each lookup changes the outcome (so its failure below is obs
     if (!world.remembered) {
       assert.equal(informed.f.categoryModelCalls().length, 1);
       assert.equal(informed.f.categoryModelCalls()[0].body.transactions[0].pastChoices.length, 1, name);
-      assert.equal(informed.category, world.remaps ? "bars & drinks" : "restaurants", name);
+      assert.equal(informed.category, world.remaps ? "bars & drinks" : "dining out", name);
     }
     // The flag switches the resolver on for this user.
     const byFlag = await capture({ ...flagged, ...world, preferences: [preference()] });

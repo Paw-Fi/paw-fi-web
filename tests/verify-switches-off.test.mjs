@@ -84,31 +84,31 @@ const plaidTransaction = (category) => ({
 
 /** Provider codes whose category is the same on both trees. */
 const UNCHANGED_CODES = [
-  [{ detailed: "FOOD_AND_DRINK_COFFEE", primary: "FOOD_AND_DRINK" }, "coffee & tea"],
   [{ detailed: "FOOD_AND_DRINK_GROCERIES", primary: "FOOD_AND_DRINK" }, "groceries"],
-  [{ detailed: "GENERAL_SERVICES_AUTOMOTIVE", primary: "GENERAL_SERVICES" }, "car repairs"],
-  [{ detailed: "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS", primary: "PERSONAL_CARE" }, "fitness & gym"],
-  [{ detailed: "TRANSPORTATION_GAS", primary: "TRANSPORTATION" }, "fuel / gas"],
-  [{ detailed: "RENT_AND_UTILITIES_WATER", primary: "RENT_AND_UTILITIES" }, "water"],
   [{ detailed: "INCOME_WAGES", primary: "INCOME" }, "salary"],
   [{ detailed: "TOTALLY_UNKNOWN", primary: "ALSO_UNKNOWN" }, "other"],
-  [{ primary: "MEDICAL" }, "medical care"],
-  [{ primary: "FOOD_AND_DRINK" }, "food & drinks"],
   [null, null],
   [{}, null],
 ];
 /** [provider category, production result, result now]. */
 const CHANGED_CODES = [
+  [{ detailed: "FOOD_AND_DRINK_COFFEE", primary: "FOOD_AND_DRINK" }, "coffee & tea", "coffee & snacks"],
+  [{ detailed: "GENERAL_SERVICES_AUTOMOTIVE", primary: "GENERAL_SERVICES" }, "car repairs", "car maintenance"],
+  [{ detailed: "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS", primary: "PERSONAL_CARE" }, "fitness & gym", "fitness"],
+  [{ detailed: "TRANSPORTATION_GAS", primary: "TRANSPORTATION" }, "fuel / gas", "fuel gas"],
+  [{ detailed: "RENT_AND_UTILITIES_WATER", primary: "RENT_AND_UTILITIES" }, "water", "utilities"],
+  [{ primary: "MEDICAL" }, "medical care", "healthcare"],
+  [{ primary: "FOOD_AND_DRINK" }, "food & drinks", "dining out"],
   // A top-level code is now mapped by an exact table.
   [{ primary: "ENTERTAINMENT" }, "other", "hobbies"],
-  [{ primary: "GENERAL_MERCHANDISE" }, "other", "miscellaneous"],
-  [{ primary: "HOME_IMPROVEMENT" }, "other", "home services"],
-  [{ primary: "GOVERNMENT_AND_NON_PROFIT" }, "other", "government services"],
+  [{ primary: "GENERAL_MERCHANDISE" }, "other", "shopping"],
+  [{ primary: "HOME_IMPROVEMENT" }, "other", "home maintenance"],
+  [{ primary: "GOVERNMENT_AND_NON_PROFIT" }, "other", "fees & charges"],
   // Production guessed these from letters inside the code ("car", "sport").
   [{ primary: "PERSONAL_CARE" }, "car repairs", "personal care"],
-  [{ primary: "TRANSPORTATION" }, "sports & exercise", "travel"],
+  [{ primary: "TRANSPORTATION" }, "sports & exercise", "transportation"],
   // A detailed code Moneko does not know now falls back to its top-level code.
-  [{ detailed: "MEDICAL_FUTURE_CODE", primary: "MEDICAL" }, "other", "medical care"],
+  [{ detailed: "MEDICAL_FUTURE_CODE", primary: "MEDICAL" }, "other", "healthcare"],
   [{ detailed: "PERSONAL_CARE_FUTURE_CODE", primary: "PERSONAL_CARE" }, "car repairs", "personal care"],
   // An unknown code is "other"; production guessed from its spelling.
   [{ detailed: "CARD_SERVICES", primary: "CARD_SERVICES" }, "car repairs", "other"],
@@ -309,7 +309,7 @@ test("(c) the bot category guide lists the user's categories as they are named",
   const defaultGuide = helpers.exports.CATEGORY_GUIDE;
   if (PRODUCTION) assert.equal(sha256(defaultGuide), DEFAULT_GUIDE_SHA);
   else {
-    assert.equal(defaultGuide.split("; ").length, 39);
+    assert.equal(defaultGuide.split("; ").length, 52);
     assert.ok(defaultGuide.includes("dining out ("));
     assert.ok(!defaultGuide.includes("restaurants ("));
   }
@@ -378,6 +378,10 @@ const RENAME = {
 // Recurring templates and their recorded slot terms are relabelled first
 // (relabel_recurring_category_v1, migration 20261217141000).
 const RECURRING_RELABEL = PRODUCTION ? [] : ["rpc relabel_recurring_category_v1"];
+// The user's Pocket category links follow in one database call; production
+// listed the user's envelope ids in a request URL ("URI too long" for a long
+// Pocket history, migration 20261219102000).
+const ENVELOPE_RELINK = PRODUCTION ? ["select budget_envelopes"] : ["rpc remap_envelope_category_links_v1"];
 const RENAME_BEFORE_LEARNING = [
   "select user_transaction_categories where name,transaction_type",
   "upsert user_transaction_categories",
@@ -390,7 +394,7 @@ const RENAME_AFTER_LEARNING = [
   "update user_category_remaps set to_category_name where transaction_type,to_category_name",
   "update user_category_remaps set from_category_name where transaction_type,from_category_name",
   "update user_hidden_transaction_categories set category_name,transaction_type where category_name,transaction_type",
-  "select budget_envelopes",
+  ...ENVELOPE_RELINK,
   "delete user_transaction_categories where name,transaction_type",
 ];
 
@@ -445,7 +449,7 @@ const DELETE_REST = [
   "delete user_category_remaps where transaction_type,from_category_name",
   "delete user_hidden_transaction_categories where category_name,transaction_type",
   "delete user_transaction_categories where name,transaction_type",
-  "select budget_envelopes",
+  ...ENVELOPE_RELINK,
 ];
 
 test("(d) delete: completes when the learning functions exist, and removes instead of repointing", async () => {
@@ -690,8 +694,8 @@ test("(f) the wallet classifier uses the reduced defaults when the learning swit
   assert.equal(f.categoryModelCalls().length, 1);
   if (PRODUCTION) assert.equal(requestSha(call), WALLET_REQUEST_SHA);
   else {
-    assert.equal(call.body.expenseCategories.length, 29);
-    assert.equal(call.body.incomeCategories.length, 11);
+    assert.equal(call.body.expenseCategories.length, 41);
+    assert.equal(call.body.incomeCategories.length, 12);
     assert.ok(call.body.expenseCategories.includes("dining out"));
     assert.ok(!call.body.expenseCategories.includes("restaurants"));
     assert.equal(call.body.transactions[0].pastChoices, undefined);

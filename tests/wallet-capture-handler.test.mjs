@@ -564,8 +564,8 @@ test("only the target of an already verified remap must still be allowed", async
       },
     });
     assert.equal(result.status, 200);
-    assert.equal(f.inserts[0].category, hidden === "car repairs" ? "groceries" : "car repairs");
-    assert.equal(f.categoryReviews, 0);
+    assert.equal(f.inserts[0].category, hidden === "car repairs" ? "groceries" : "dining out");
+    assert.equal(f.categoryReviews, hidden === "car repairs" ? 0 : 1);
   }
 });
 
@@ -1310,6 +1310,16 @@ test("resolver on: a model answer outside the user's categories is never saved",
     "other",
   );
   assert.equal(resolutionLog(f).categoryResolutionOrigin, "fallback");
+});
+
+test("resolver on: a retired historical choice is evidence only", async () => {
+  const f = await resolverOn({
+    model: () => "coffee & tea",
+    choices: [choice("coffee & tea")],
+  });
+  assertSaved(await f.send("ios_wallet_shortcut", { transaction: purchase() }), f, "other");
+  assert.equal(f.modelRequests[0].body.transactions[0].pastChoices[0].category, "coffee & tea");
+  assert.equal(f.modelRequests[0].body.expenseCategories.includes("coffee & tea"), false);
 });
 
 // ── Resolver on: failure semantics ──────────────────────────────────────────

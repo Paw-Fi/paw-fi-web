@@ -12,7 +12,8 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // "save-income", "update-expense", "delete-expense", "update-transactions-batch",
 // "save-transactions-batch", "manage-user-categories", "list-expenses",
 // "list-income", "income-summary", "expenses-summary", "acknowledge-income",
-// "save-wallet", "list-wallets", "households-summary".
+// "save-wallet", "list-wallets", "households-summary". The file-import tests
+// call "save-transactions-batch" with the payload Mobile's import wizard sends.
 //
 // "expenses-summary" renders its chart through a third-party service whenever
 // the breakdown is non-empty, so it is only called for windows whose spending
@@ -63,17 +64,19 @@ const categoryTotals = (reply) => Object.fromEntries(
 
 async function planPockets(user, month, pockets) {
   unwrap(await user.client.rpc("register_pocket_client_capability_v1", { p_capability: 2, p_platform: "desktop" }));
+  const ids = Object.fromEntries(pockets.map(([name]) => [name, randomUUID()]));
   const saved = unwrap(await user.client.rpc("save_pockets_month_v1", {
     p_user_id: user.id, p_scope: "personal", p_household_id: null, p_period_month: month,
     p_currency: "EUR", p_expected_revision: 0, p_mutation_id: randomUUID(),
     p_snapshot: {
       totalBudgetCents: pockets.length * 10_000,
       pockets: pockets.map(([name, categories]) => ({
-        name, budgetAmountCents: 10_000, rolloverGroupId: randomUUID(), categories, currencyTracking: "all",
+        name, budgetAmountCents: 10_000, rolloverGroupId: ids[name], categories, currencyTracking: "all",
       })),
     },
   }));
   assert.equal(saved.success, true);
+  return ids; // the Pocket id an explicit selection names, by Pocket name
 }
 
 const pocketSpend = async (user, month) => Object.fromEntries(unwrap(await user.client.rpc("get_pockets_month_v3", {
@@ -754,4 +757,392 @@ test("regression: an edit to an unsupported currency is refused instead of becom
     [{ currency: "EUR", amount_cents: 999 }]);
   const moved = await ok(owner, "update-expense", { expenseId: saved.id, updates: { currency: "usd" } });
   assert.equal(moved.data.currency, "USD", "a supported code is normalized");
+});
+
+// The file import in the Mobile app (import_preparation.dart) saves through
+// save-transactions-batch with this shape. A row always carries `accountId`
+// (null means "unassigned"), and the chunk's debugTraceId makes every row's
+// request key replayable.
+const importRow = (overrides = {}) => ({
+  type: "expense", amount: 5, category: "uncategorized", currency: "EUR", date: day, accountId: null,
+  clientCreatedAt: "2026-07-14T12:00:00.000Z", isRecurring: false, ...overrides,
+});
+const importChunk = (user, debugTraceId, transactions, extra = {}) => call(user, "save-transactions-batch", {
+  userId: user.id, debugTraceId, manualImportMode: true, progressOffset: 0, progressTotal: transactions.length,
+  skipSemanticDuplicates: true, transactions, ...extra,
+});
+const verdicts = (reply) => reply.body.results
+  .map(({ index, success, duplicate, duplicateKind }) => [index, success, duplicate === true ? duplicateKind : "-"])
+  .sort(([a], [b]) => a - b);
+const savedRows = (user) => sqlJson(`select type, amount_cents::int as cents, currency, category, account_id,
+  household_id from public.expenses where user_id = ${literal(user.id)} and deleted_at is null
+  order by type, currency, amount_cents, raw_text`);
+const importTrace = (user, range) => `import-${Date.now()}-${user.id.slice(0, 8)}:${range}`;
+
+test("regression: a file import stores exactly its valid rows; replays and duplicates add nothing; request keys never collide across users", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const other = await actor();
+  const stranger = await actor();
+  const account = await wallet(owner, "EUR", 10_000);
+  const trace = importTrace(owner, "0-8");
+  const rows = [
+    importRow({ description: "Synthetic コーヒー" }),
+    importRow({ description: "Synthetic コーヒー" }), // a second, genuine purchase
+    importRow({ description: "قهوة تجريبية" }), // another script, same amount and day
+    importRow({ type: "income", category: "salary", amount: 20, description: "Synthetic Gehalt", accountId: account }),
+    importRow({ amount: 0, description: "zero amount" }),
+    importRow({ date: "2026-02-30", description: "impossible day" }),
+    importRow({ currency: "USD", accountId: account, description: "USD row on an EUR wallet" }),
+    importRow({ currency: "USD", amount: 7.5, description: "Synthetic USD import" }),
+  ];
+  const first = await importChunk(owner, trace, rows);
+  assert.equal(first.status, 200, first.text);
+  assert.deepEqual(verdicts(first), [
+    [0, true, "-"], [1, true, "-"], [2, true, "-"], [3, true, "-"],
+    [4, false, "-"], [5, false, "-"], [6, false, "-"], [7, true, "-"],
+  ]);
+  for (const index of [4, 5, 6]) {
+    const { error } = first.body.results.find((result) => result.index === index);
+    assert.equal(typeof error, "string");
+    assert.doesNotMatch(error, /duplicate key|violates/i, "a refused row never shows a database error");
+  }
+  const expected = [
+    { type: "expense", cents: 500, currency: "EUR", category: "uncategorized", account_id: null, household_id: null },
+    { type: "expense", cents: 500, currency: "EUR", category: "uncategorized", account_id: null, household_id: null },
+    { type: "expense", cents: 500, currency: "EUR", category: "uncategorized", account_id: null, household_id: null },
+    { type: "expense", cents: 750, currency: "USD", category: "uncategorized", account_id: null, household_id: null },
+    { type: "income", cents: 2_000, currency: "EUR", category: "salary", account_id: account, household_id: null },
+  ].sort((a, b) => a.type.localeCompare(b.type) || a.currency.localeCompare(b.currency) || a.cents - b.cents);
+  assert.deepEqual(await savedRows(owner), expected);
+  // Only the income is bound to the wallet; unassigned rows touch no wallet.
+  assert.deepEqual(await balances(owner, "EUR", [account]), [12_000]);
+  assert.deepEqual(await savedRows(other), []);
+
+  const read = async () => ({
+    eur: await summary(owner, { start: day, end: day }),
+    both: await summary(owner, { start: day, end: day }, { p_currencies: ["EUR", "USD"] }),
+    feed: await feedIds(owner, { start: day, end: day }, { p_currencies: ["EUR", "USD"] }),
+  });
+  const imported = await read();
+  assert.equal(imported.eur.expense_total_cents, 1_500);
+  assert.equal(imported.eur.income_total_cents, 2_000);
+  assert.deepEqual(imported.both.currency_type_totals, [
+    { currency: "EUR", expense_total_cents: 1_500, income_total_cents: 2_000, transaction_count: 4 },
+    { currency: "USD", expense_total_cents: 750, income_total_cents: 0, transaction_count: 1 },
+  ]);
+  assert.equal(imported.feed.length, 5);
+
+  // A resent chunk (lost reply, automatic retry) stores nothing and reports
+  // the rows an earlier attempt saved.
+  const replay = await importChunk(owner, trace, rows);
+  assert.deepEqual(verdicts(replay), [
+    [0, false, "request"], [1, false, "request"], [2, false, "request"], [3, false, "request"],
+    [4, false, "-"], [5, false, "-"], [6, false, "-"], [7, false, "request"],
+  ]);
+  assert.deepEqual(await savedRows(owner), expected);
+  assert.deepEqual(await balances(owner, "EUR", [account]), [12_000]);
+
+  // The same file imported again under a new trace id skips what matches an
+  // existing row, per occurrence: the second coffee matches the second row
+  // already stored, a third identical purchase is new.
+  const again = await importChunk(owner, importTrace(owner, "0-5"), [
+    rows[0], rows[1], rows[0], rows[2], rows[3], rows[7],
+  ]);
+  assert.deepEqual(verdicts(again), [
+    [0, false, "semantic"], [1, false, "semantic"], [2, true, "-"],
+    [3, false, "semantic"], [4, false, "semantic"], [5, false, "semantic"],
+  ]);
+  assert.equal((await savedRows(owner)).length, expected.length + 1);
+  assert.deepEqual(await balances(owner, "EUR", [account]), [12_000]);
+
+  // Choosing to keep duplicates stores a copy, which is the user's decision.
+  const kept = await importChunk(owner, importTrace(owner, "5-6"), [rows[3]], { skipSemanticDuplicates: false });
+  assert.deepEqual(verdicts(kept), [[0, true, "-"]]);
+  assert.deepEqual(await balances(owner, "EUR", [account]), [14_000]);
+
+  // Another user's identical trace id and row index is another request.
+  const theirs = await importChunk(other, trace, [importRow({ amount: 9, description: "Synthetic other user" })]);
+  assert.deepEqual(verdicts(theirs), [[0, true, "-"]]);
+  assert.deepEqual(await savedRows(other), [
+    { type: "expense", cents: 900, currency: "EUR", category: "uncategorized", account_id: null, household_id: null },
+  ]);
+  assert.equal((await savedRows(owner)).length, expected.length + 2);
+  assert.equal((await ok(other, "list-expenses", {
+    userId: other.id, startDate: day, endDate: day, currency: "EUR",
+  })).data.length, 1);
+
+  // A body user id never redirects rows to someone else's account.
+  const spoof = await call(stranger, "save-transactions-batch", {
+    userId: owner.id, debugTraceId: importTrace(stranger, "0-1"), manualImportMode: true,
+    transactions: [importRow({ amount: 3, description: "spoofed owner" })],
+  });
+  assert.equal(spoof.status, 200, spoof.text);
+  assert.equal((await savedRows(stranger)).length, 1);
+  assert.equal((await savedRows(owner)).length, expected.length + 2);
+
+  // Refusals write nothing: a Space the caller is not in, and an oversized file chunk.
+  const beforeRefusals = await savedRows(owner);
+  const foreignSpace = await sharedSpace(other);
+  const outsider = await importChunk(owner, importTrace(owner, "0-1"), [importRow()], { householdId: foreignSpace });
+  assert.equal(outsider.status, 403, outsider.text);
+  assert.equal(outsider.body.code, "UNAUTHORIZED");
+  const oversized = await importChunk(owner, importTrace(owner, "0-501"), Array.from({ length: 501 }, () => importRow()));
+  assert.equal(oversized.status, 400, oversized.text.slice(0, 200));
+  assert.deepEqual(await savedRows(owner), beforeRefusals);
+  assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(foreignSpace)}`), []);
+});
+
+test("regression: a file import into a Space splits each row, keeps wallets of other scopes out and stays out of the importer's Personal reads", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [member]);
+  const personalWallet = await wallet(owner, "EUR", 10_000, "Synthetic personal");
+  const spaceWallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic Space wallet", currency: "EUR", openingBalanceCents: 10_000, householdId,
+  })).data.id;
+  const reply = await importChunk(owner, importTrace(owner, "0-4"), [
+    importRow({ amount: 8, description: "Synthetic Space coffee", accountId: spaceWallet }),
+    importRow({ amount: 2, description: "Synthetic Space snack" }),
+    importRow({ type: "income", category: "salary", amount: 30, description: "Synthetic Space refund" }),
+    importRow({ amount: 4, description: "Personal wallet in a Space", accountId: personalWallet }),
+  ], { householdId });
+  assert.equal(reply.status, 200, reply.text);
+  assert.deepEqual(verdicts(reply), [[0, true, "-"], [1, true, "-"], [2, true, "-"], [3, false, "-"]]);
+  const rows = await sqlJson(`select id, type, amount_cents::int as cents, account_id, household_id from public.expenses
+    where user_id = ${literal(owner.id)} and deleted_at is null order by type, amount_cents`);
+  assert.deepEqual(rows.map(({ id, ...rest }) => rest), [
+    { type: "expense", cents: 200, account_id: null, household_id: householdId },
+    { type: "expense", cents: 800, account_id: spaceWallet, household_id: householdId },
+    { type: "income", cents: 3_000, account_id: null, household_id: householdId },
+  ]);
+  // Expenses are split equally between the two members by default.
+  const [snack, coffee] = rows;
+  const lines = (id) => sqlJson(`select l.amount_cents::int as cents from public.expense_split_lines l
+    join public.expense_split_groups g on g.id = l.split_group_id where g.expense_id = ${literal(id)} order by l.user_id`);
+  assert.deepEqual(await lines(snack.id), [{ cents: 100 }, { cents: 100 }]);
+  assert.deepEqual(await lines(coffee.id), [{ cents: 400 }, { cents: 400 }]);
+  assert.deepEqual(await balances(owner, "EUR", [personalWallet]), [10_000]);
+  const spaceBalance = async () => (await ok(owner, "list-wallets", { currency: "EUR", householdId })).data
+    .find(({ id }) => id === spaceWallet).current_balance_cents;
+  assert.equal(await spaceBalance(), 9_200);
+
+  const spaceArgs = { p_household_id: householdId };
+  const window = { start: day, end: day };
+  assert.deepEqual(await feedIds(member, window, spaceArgs), rows.map(({ id }) => id).sort());
+  assert.equal((await summary(member, window, spaceArgs)).expense_total_cents, 1_000);
+  assert.equal((await summary(member, window, spaceArgs)).income_total_cents, 3_000);
+  assert.deepEqual(await feedIds(owner, window), [], "Space rows are not Personal rows");
+  assert.deepEqual(await feedIds(member, window), []);
+});
+
+test("regression: moving a transaction between Personal and a Space re-homes its wallet, split and Pocket membership, and an explicit Pocket survives edits", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const stranger = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [member]);
+  const pockets = await planPockets(owner, july.start, [["Auto", ["groceries"]], ["Chosen", ["dining"]]]);
+  const personal = await wallet(owner, "EUR", 10_000, "Synthetic personal");
+  const spaceWallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic Space wallet", currency: "EUR", openingBalanceCents: 10_000, householdId,
+  })).data.id;
+  const spaceBalance = async () => (await ok(owner, "list-wallets", { currency: "EUR", householdId })).data
+    .find(({ id }) => id === spaceWallet).current_balance_cents;
+  const assignments = (id) => sqlJson(`select pocket_id, state from public.pocket_transaction_assignments
+    where expense_id = ${literal(id)}`);
+  const splitLines = (id) => sqlJson(`select l.amount_cents::int as cents from public.expense_split_lines l
+    join public.expense_split_groups g on g.id = l.split_group_id where g.expense_id = ${literal(id)} order by l.amount_cents`);
+  const splitGroups = async (id) => (await sqlJson(`select id from public.expense_split_groups
+    where expense_id = ${literal(id)}`)).length;
+  const walletsNow = async () => [(await balances(owner, "EUR", [personal]))[0], await spaceBalance()];
+
+  const { id } = (await ok(owner, "save-expense", entry({
+    amount: 10, accountId: personal, pocketId: pockets.Chosen,
+  }))).data;
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 1_000 });
+  assert.deepEqual(await assignments(id), [{ pocket_id: pockets.Chosen, state: "include" }]);
+  assert.deepEqual(await walletsNow(), [9_000, 10_000]);
+
+  // An explicit Pocket is the one decision about this expense: its category
+  // and month do not move it into another Pocket, and it counts once.
+  await edit(owner, id, { category: "transport" }, { category: "groceries" });
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 1_000 });
+  await edit(owner, id, { category: "groceries" }, { category: "transport" });
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 1_000 },
+    "an automatic Pocket for the category does not take it over");
+  await edit(owner, id, { date: "2026-08-02" }, { date: day });
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 0 });
+  await edit(owner, id, { date: day }, { date: "2026-08-02" });
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 1_000 });
+
+  // Into the Space: the Personal wallet and the Personal Pocket decision no
+  // longer apply; the Space wallet is resolved and the Space splits it.
+  await edit(owner, id, { household_id: householdId });
+  assert.deepEqual(await sqlJson(`select household_id, account_id from public.expenses where id = ${literal(id)}`),
+    [{ household_id: householdId, account_id: spaceWallet }]);
+  assert.deepEqual(await walletsNow(), [10_000, 9_000]);
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 0 });
+  assert.deepEqual(await assignments(id), [], "no explicit decision is left pointing at a Space row");
+  assert.deepEqual(await splitLines(id), [{ cents: 500 }, { cents: 500 }]);
+  assert.deepEqual(await feedIds(member, { start: day, end: day }, { p_household_id: householdId }), [id]);
+  assert.equal((await summary(member, { start: day, end: day }, { p_household_id: householdId })).expense_total_cents, 1_000);
+
+  // A Space edit re-splits and moves the Space wallet.
+  await edit(owner, id, { amount_cents: 4_000 }, { amount_cents: 1_000, currency: "EUR" });
+  assert.deepEqual(await splitLines(id), [{ cents: 2_000 }, { cents: 2_000 }]);
+  assert.deepEqual(await walletsNow(), [10_000, 6_000]);
+
+  // A Space the caller is not in refuses the move and changes nothing.
+  const foreignSpace = await sharedSpace(stranger);
+  assert.equal((await refused(owner, "update-expense", { expenseId: id, updates: { household_id: foreignSpace } }, 403)).code,
+    "UNAUTHORIZED");
+  assert.deepEqual((await row(owner, id)).household_id, householdId);
+  assert.deepEqual(await walletsNow(), [10_000, 6_000]);
+
+  // Back to Personal: the Space split disappears, the Personal wallet is
+  // debited and the category decides the Pocket again.
+  await edit(owner, id, { household_id: null });
+  assert.deepEqual(await sqlJson(`select household_id, account_id from public.expenses where id = ${literal(id)}`),
+    [{ household_id: null, account_id: personal }]);
+  assert.equal(await splitGroups(id), 0);
+  assert.deepEqual(await walletsNow(), [6_000, 10_000]);
+  assert.deepEqual(await feedIds(member, { start: day, end: day }, { p_household_id: householdId }), []);
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 4_000, Chosen: 0 });
+
+  await ok(owner, "delete-expense", { expenseId: id });
+  assert.deepEqual(await walletsNow(), [10_000, 10_000]);
+  assert.deepEqual(await pocketSpend(owner, july.start), { Auto: 0, Chosen: 0 });
+  assert.deepEqual(await assignments(id), []);
+});
+
+test("contracts: multi-currency reads agree with the persisted rows, keep rows native, and follow edits and deletion", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const other = await actor();
+  const both = ["EUR", "USD"];
+  const wide = { start: "2026-07-01", end: "2026-08-31" };
+  const e1 = (await saveExpense(owner, { amount: 10, category: "groceries", date: "2026-07-14" })).id;
+  const e3 = (await saveExpense(owner, { amount: 5, currency: "USD", category: "groceries", date: "2026-07-14" })).id;
+  const e2 = (await saveExpense(owner, { amount: 4.5, category: "dining", date: "2026-07-15" })).id;
+  const e4 = (await saveExpense(owner, { amount: 7, currency: "USD", category: "dining", date: "2026-08-02" })).id;
+  const i1 = (await saveIncome(owner, { amount: 100, category: "salary", date: "2026-07-20" })).id;
+  const i2 = (await saveIncome(owner, { amount: 30, currency: "USD", category: "salary", date: "2026-08-03" })).id;
+  const gone = (await saveExpense(owner, { amount: 99, currency: "USD", category: "groceries", date: "2026-07-14" })).id;
+  await ok(owner, "delete-expense", { expenseId: gone });
+  await saveExpense(other, { amount: 1234, currency: "USD", date: "2026-07-14" });
+  const byKey = (items, key) => Object.fromEntries(items.map((item) => [key(item), item.amount_cents]));
+  const read = (args = {}) => summary(owner, wide, { p_currencies: both, p_interval_granularity: "monthly", ...args });
+
+  const mixed = await read();
+  assert.equal(mixed.transaction_count, 6);
+  assert.equal(mixed.has_multiple_currencies, true);
+  // The per-currency breakdowns are the aggregate inputs; the unconverted sum is not a total.
+  assert.deepEqual(mixed.currency_type_totals, [
+    { currency: "EUR", expense_total_cents: 1_450, income_total_cents: 10_000, transaction_count: 3 },
+    { currency: "USD", expense_total_cents: 1_200, income_total_cents: 3_000, transaction_count: 3 },
+  ]);
+  assert.deepEqual(byKey(mixed.currency_category_summaries, ({ category, currency }) => `${category}:${currency}`),
+    { "groceries:EUR": 1_000, "dining:EUR": 450, "groceries:USD": 500, "dining:USD": 700 });
+  assert.deepEqual(byKey(mixed.currency_period_totals, ({ bucket_start, currency }) => `${bucket_start}:${currency}`),
+    { "2026-07-01:EUR": 1_450, "2026-07-01:USD": 500, "2026-08-01:USD": 700 });
+  assert.deepEqual(categoryTotals(mixed), { groceries: 1_500, dining: 1_150 });
+
+  const eurOnly = await read({ p_currencies: ["EUR"] });
+  assert.deepEqual([eurOnly.transaction_count, eurOnly.expense_total_cents, eurOnly.income_total_cents,
+    eurOnly.has_multiple_currencies], [3, 1_450, 10_000, false]);
+  const usdJuly = await summary(owner, july, { p_currencies: ["USD"] });
+  assert.deepEqual([usdJuly.transaction_count, usdJuly.expense_total_cents, usdJuly.income_total_cents], [1, 500, 0]);
+  assert.equal((await summary(owner, wide, { p_currencies: ["EUR"], p_type: "income" })).income_total_cents, 10_000);
+  assert.deepEqual(categoryTotals(await read({ p_categories: ["dining"] })), { dining: 1_150 });
+
+  // Pages cover every row exactly once across currencies; rows stay native.
+  const seen = [];
+  let cursor = {};
+  for (let pages = 0; pages < 6; pages++) {
+    const page = await feed(owner, wide, { p_currencies: both, p_page_size: 2, ...cursor });
+    seen.push(...page.items);
+    if (!page.has_more) break;
+    cursor = { p_cursor_id: page.next_cursor.id, p_cursor_date: page.next_cursor.date, p_cursor_created_at: page.next_cursor.created_at };
+  }
+  assert.deepEqual(seen.map(({ id }) => id).sort(), [e1, e2, e3, e4, i1, i2].sort());
+  assert.deepEqual(seen.map(({ date }) => date), [...seen.map(({ date }) => date)].sort().reverse(), "newest first");
+  assert.deepEqual(Object.fromEntries(seen.map(({ id, currency, amount_cents }) => [id, [currency, amount_cents]])), {
+    [e1]: ["EUR", 1_000], [e2]: ["EUR", 450], [e3]: ["USD", 500], [e4]: ["USD", 700], [i1]: ["EUR", 10_000], [i2]: ["USD", 3_000],
+  });
+  assert.deepEqual(await feedIds(owner, wide, { p_currencies: both, p_search_query: "7.00" }), [e4]);
+  assert.deepEqual(await feedIds(owner, wide, { p_currencies: both, p_type: "income" }), [i1, i2].sort());
+  const legacy = await ok(owner, "list-expenses", { userId: owner.id, startDate: wide.start, endDate: wide.end, currency: "USD" });
+  assert.deepEqual(legacy.data.map(({ id }) => id).sort(), [e3, e4].sort());
+  assert.equal((await ok(owner, "income-summary", {
+    userId: owner.id, startDate: wide.start, endDate: wide.end, currency: "USD",
+  })).data.totalIncome, 30);
+
+  // A currency edit moves a row between the currency groups; deletion removes it.
+  await edit(owner, e3, { currency: "EUR" }, { currency: "USD" });
+  const moved = await read();
+  assert.deepEqual(moved.currency_type_totals.map(({ currency, expense_total_cents, transaction_count }) =>
+    [currency, expense_total_cents, transaction_count]), [["EUR", 1_950, 4], ["USD", 700, 2]]);
+  await ok(owner, "delete-expense", { expenseId: e4 });
+  const afterDelete = await read();
+  assert.deepEqual(afterDelete.currency_type_totals.map(({ currency, expense_total_cents, income_total_cents }) =>
+    [currency, expense_total_cents, income_total_cents]), [["EUR", 1_950, 10_000], ["USD", 0, 3_000]]);
+  assert.equal(afterDelete.has_multiple_currencies, false, "only EUR spending remains");
+  assert.deepEqual(await feedIds(owner, wide, { p_currencies: ["USD"] }), [i2]);
+  assert.deepEqual((await feed(other, wide, { p_currencies: both })).items.map(({ amount_cents }) => amount_cents), [123_400],
+    "another user's rows never enter these totals");
+});
+
+test("contracts: direct database writes obey the wallet scope and currency guards of the Edge Functions", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const other = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner);
+  const personal = await wallet(owner, "EUR", 10_000, "Synthetic personal");
+  const dollars = await wallet(owner, "USD", 10_000);
+  const spaceWallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic Space wallet", currency: "EUR", openingBalanceCents: 10_000, householdId,
+  })).data.id;
+  const theirs = await wallet(other, "EUR", 10_000);
+  const base = { user_id: owner.id, date: day, amount_cents: 100, currency: "EUR", category: "groceries", type: "expense" };
+  const { id } = await saveExpense(owner, { amount: 3, accountId: personal });
+  const wallets = async () => [...await balances(owner, "EUR", [personal, spaceWallet]), ...await balances(owner, "USD", [dollars])];
+  const before = { wallets: await wallets(), rows: await row(owner, id), count: (await feedIds(owner, { start: day, end: day })).length };
+
+  for (const [name, patch, code] of [
+    ["another user's wallet", { account_id: theirs }, "23503"],
+    ["a Space wallet on a Personal row", { account_id: spaceWallet }, "23503"],
+    ["a Personal wallet on a Space row", { account_id: personal, household_id: householdId }, "23503"],
+    ["a wallet of another currency", { account_id: dollars }, "23514"],
+  ]) {
+    const inserted = await owner.client.from("expenses").insert({ ...base, ...patch }).select("id");
+    assert.equal(inserted.error?.code, code, `insert: ${name}: ${inserted.error?.message}`);
+  }
+  for (const [name, patch, code] of [
+    ["another user's wallet", { account_id: theirs }, "23503"],
+    ["a Space wallet on a Personal row", { account_id: spaceWallet }, "23503"],
+    ["a currency that no longer matches the wallet", { currency: "USD" }, "23514"],
+    ["a Space it has a Personal wallet in", { household_id: householdId }, "23503"],
+  ]) {
+    const updated = await owner.client.from("expenses").update(patch).eq("id", id).select("id");
+    assert.equal(updated.error?.code, code, `update: ${name}: ${updated.error?.message}`);
+  }
+  assert.deepEqual({ wallets: await wallets(), rows: await row(owner, id), count: (await feedIds(owner, { start: day, end: day })).length }, before,
+    "no refused write changed a row, a wallet or the feed");
+  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(other.id)}`), []);
+});
+
+test("regression: save keys belong to the caller; two users sending the same key each keep their own transaction", { timeout: 120_000 }, async () => {
+  const first = await actor();
+  const second = await actor();
+  const idempotencyKey = randomUUID();
+  const one = await ok(first, "save-expense", entry({ amount: 4, idempotencyKey }));
+  const two = await ok(second, "save-expense", entry({ amount: 6, idempotencyKey }));
+  assert.notEqual(one.data.id, two.data.id);
+  assert.notEqual(one.duplicate, true);
+  assert.notEqual(two.duplicate, true);
+  assert.equal((await row(first, one.data.id)).amount_cents, 400);
+  assert.equal((await row(second, two.data.id)).amount_cents, 600);
+  assert.equal(await row(first, two.data.id), undefined);
+  const income = await ok(second, "save-income", entry({ amount: 2, category: "salary", idempotencyKey: randomUUID() }));
+  assert.equal((await row(second, income.data.id)).type, "income");
 });

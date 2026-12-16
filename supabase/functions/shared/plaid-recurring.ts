@@ -1,4 +1,7 @@
-import { mapPlaidPersonalFinanceCategory } from "./category-colors.ts";
+import {
+  legacyPlaidCategory,
+  mapPlaidPersonalFinanceCategory,
+} from "./category-colors.ts";
 import { withTransientBankReadRetry } from "./bank-retry.ts";
 import {
   type LinkedWalletRecord,
@@ -28,6 +31,10 @@ interface LedgerRecurringRow {
   date: string;
   type?: string | null;
   category?: string | null;
+  raw_provider_payload?: {
+    personal_finance_category?: Parameters<typeof legacyPlaidCategory>[0];
+  } | null;
+  user_overrides?: Record<string, unknown> | null;
   raw_text?: string | null;
   merchant?: string | null;
   analytics_class?: string | null;
@@ -490,6 +497,7 @@ function providerStreamCandidate(params: {
       account_id: linkedWallet?.id ?? null,
       template_identity: stream.stream_id,
       recurring_source: "plaid",
+      legacy_category: legacyPlaidCategory(stream.personal_finance_category),
       transaction_ids: stream.transaction_ids || [],
       projection_enabled: projectionEnabled,
     },
@@ -509,7 +517,7 @@ async function detectLedgerRecurringCandidates(params: {
       let query = params.supabase
         .from("expenses")
         .select(
-          "bank_account_id, provider_transaction_id, account_id, amount_cents, currency, date, type, category, raw_text, merchant, analytics_class, classification_review_state",
+          "bank_account_id, provider_transaction_id, account_id, amount_cents, currency, date, type, category, raw_provider_payload, user_overrides, raw_text, merchant, analytics_class, classification_review_state",
         )
         .eq("user_id", params.userId)
         .eq("provider", "plaid")
@@ -547,7 +555,7 @@ async function detectLedgerRecurringCandidates(params: {
       row.bank_account_id,
       analyticsType,
       row.currency.toUpperCase(),
-      (row.category || "uncategorized").trim().toLowerCase(),
+      ledgerRecurringCategoryIdentity(row),
       merchantKey,
     ].join("|");
     const rows = groups.get(key) || [];
@@ -614,6 +622,7 @@ async function detectLedgerRecurringCandidates(params: {
         account_id: linkedWallet?.id ?? latest.account_id ?? null,
         template_identity: identity,
         recurring_source: "pattern",
+        legacy_category: ledgerRecurringCategoryIdentity(latest),
         analytics_class: latest.analytics_class ?? null,
         projection_enabled: projectionEnabled,
         transaction_ids: amountCluster
@@ -625,6 +634,18 @@ async function detectLedgerRecurringCandidates(params: {
     });
   }
   return candidates;
+}
+
+function ledgerRecurringCategoryIdentity(row: LedgerRecurringRow): string {
+  const providerCategory = row.raw_provider_payload?.personal_finance_category;
+  const saved = (row.category || "uncategorized").trim().toLowerCase();
+  if (
+    !Object.hasOwn(row.user_overrides ?? {}, "category") &&
+    saved === mapPlaidPersonalFinanceCategory(providerCategory)
+  ) {
+    return legacyPlaidCategory(providerCategory) ?? saved;
+  }
+  return saved;
 }
 
 function recurringTypeForLedgerRow(

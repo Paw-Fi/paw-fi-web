@@ -6,7 +6,9 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 const internal = (secret = process.env.MONEKO_LOCAL_INTERNAL_SECRET) => ({ headers: { "X-Moneko-Internal-Key": secret } });
 
 // A token-less Plaid item stands in for a link created by Plaid; no access
-// token exists, so no path below can reach the Plaid API.
+// token exists, so no path below can reach the Plaid API. The runner stages
+// synthetic Plaid credentials for the loopback stub (bank-sync-journeys), so
+// these paths now run past the configuration check to the missing token.
 async function plaidConnection(userId, { householdId = null } = {}) {
   const id = randomUUID();
   await sql(`insert into public.bank_connections (id, user_id, household_id, plaid_item_id, status, item_status, item_health_state)
@@ -26,23 +28,38 @@ const bankWrites = (userId) => sqlJson(`
     join public.bank_connections c on c.id = j.bank_connection_id where c.user_id = ${literal(userId)}
   union all select 'expense', id::text from public.expenses where user_id = ${literal(userId)}
 `);
+const syncAudits = (connectionId) => sqlJson(`select status, error_code from public.bank_sync_audit
+  where bank_connection_id = ${literal(connectionId)} order by started_at`);
 
-test("contracts: plaid-sync-transactions fails closed without Plaid credentials and writes nothing", { timeout: 120_000 }, async () => {
+test("contracts: plaid-sync-transactions authenticates, scopes to the caller and fails a token-less link closed", { timeout: 120_000 }, async () => {
   const owner = await actor();
   const intruder = await actor();
   await grantPlus(owner.id);
+  await grantPlus(intruder.id);
   const connectionId = await plaidConnection(owner.id);
   const before = await connectionState(connectionId);
 
   assert.equal((await call(owner, "plaid-sync-transactions", undefined, { method: "GET" })).status, 405);
   await refused(null, "plaid-sync-transactions", { connectionId }, 401);
   await refused(null, "plaid-sync-transactions", { connectionId }, 401, internal("wrong-secret"));
-  for (const [caller, options] of [[owner, {}], [intruder, {}], [null, internal()]]) {
-    const reply = await call(caller, "plaid-sync-transactions", { connectionId }, options);
-    assert.equal(reply.status, 500, reply.text);
-    assert.deepEqual(reply.body, { error: "Failed to sync transactions" }, "no configuration detail leaks");
-  }
+  // Another (entitled) user's request is scoped to their own links: nothing found, nothing written.
+  assert.deepEqual(await refused(intruder, "plaid-sync-transactions", { connectionId }, 404), { error: "No bank connections found" });
   assert.deepEqual(await connectionState(connectionId), before);
+  assert.deepEqual(await syncAudits(connectionId), []);
+
+  for (const [caller, options] of [[owner, {}], [null, internal()]]) {
+    const reply = await call(caller, "plaid-sync-transactions", { connectionId }, options);
+    assert.equal(reply.status, 200, reply.text);
+    assert.equal(reply.body.status, "partial_error");
+    assert.deepEqual(reply.body.connections.map(({ connectionId: id, status, error, inserted }) => [id, status, error, inserted]),
+      [[connectionId, "error", "Bank transaction sync failed", 0]]);
+    assert.equal(/PLAID_|access token|secret/i.test(reply.text), false, "no configuration or token detail leaks");
+  }
+  // The missing token is recorded as a failed sync; the cursor never moves and nothing is imported.
+  assert.deepEqual(await connectionState(connectionId), {
+    ...before, status: "error", item_status: "degraded_unhealthy",
+  });
+  assert.deepEqual((await syncAudits(connectionId)).map(({ status }) => status), ["failed", "failed"]);
   assert.deepEqual(await bankWrites(owner.id), []);
 });
 
@@ -72,13 +89,14 @@ test("regression: plaid-item-control checks the caller's role and fails closed b
   const untouched = await connectionState(shared);
   assert.deepEqual([untouched.status, untouched.removed], ["active", false]);
 
-  // Refresh and update-mode completion need Plaid configuration; without it they stop before writing.
-  for (const action of ["request_refresh", "update_mode_complete"]) {
-    for (const [caller, options] of [[owner, {}], [null, internal()]]) {
-      const reply = await control(caller, action, personal, options);
-      assert.equal(reply.status, 500, `${action}: ${reply.text}`);
-      assert.equal(reply.body.errorCode, "plaid_item_control_failed");
-    }
+  // A refresh claims the 24-hour slot, finds no access token, and releases
+  // the slot again; update-mode completion needs its Link nonce. Neither
+  // reaches Plaid or changes the link.
+  for (const [caller, options] of [[owner, {}], [null, internal()]]) {
+    const refresh = await control(caller, "request_refresh", personal, options);
+    assert.deepEqual([refresh.status, refresh.body.error], [409, "Missing Plaid access token"], refresh.text);
+    const update = await control(caller, "update_mode_complete", personal, options);
+    assert.deepEqual([update.status, update.body.error], [400, "updateCompletionNonce is required"], update.text);
   }
   assert.deepEqual(await connectionState(personal), {
     status: "active", item_status: "active", removed: false, next_manual_refresh_eligible_at: null, cursor: null, plaid_cursor: null,

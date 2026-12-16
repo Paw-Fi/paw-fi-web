@@ -1,4 +1,5 @@
 import {
+  canAutomaticallyChooseCategory,
   getExpenseCategories,
   getIncomeCategories,
   getSupportedExpenseCategories,
@@ -69,6 +70,8 @@ export function mergeAllowedCategories(params: {
   allowedIncomeSet: Set<string>;
   supportedExpenseSet: Set<string>;
   supportedIncomeSet: Set<string>;
+  automaticExpenseSet: Set<string>;
+  automaticIncomeSet: Set<string>;
 } {
   const supportedExpenseSet = new Set(getSupportedExpenseCategories());
   const supportedIncomeSet = new Set(getSupportedIncomeCategories());
@@ -127,15 +130,32 @@ export function mergeAllowedCategories(params: {
     }
   }
 
+  const customExpenses = new Set(customExpenseOrder);
+  const customIncomes = new Set(customIncomeOrder);
+  const automaticExpenseSet = new Set(
+    [...expenseSet].filter(
+      (key) =>
+        customExpenses.has(key) ||
+        canAutomaticallyChooseCategory(key, "expense"),
+    ),
+  );
+  const automaticIncomeSet = new Set(
+    [...incomeSet].filter(
+      (key) =>
+        customIncomes.has(key) || canAutomaticallyChooseCategory(key, "income"),
+    ),
+  );
+
   // A retired rule source is still useful for this user, provided its target
   // is available. The model needs the source to distinguish, for example,
   // Restaurants from the other purchases that now default to Dining Out.
   for (const rule of params.remaps ?? []) {
     if (rule.held === true) continue;
     const set = rule.transaction_type === "income" ? incomeSet : expenseSet;
-    const supported = rule.transaction_type === "income"
-      ? supportedIncomeSet
-      : supportedExpenseSet;
+    const supported =
+      rule.transaction_type === "income"
+        ? supportedIncomeSet
+        : supportedExpenseSet;
     const source = normalizeStoredUserCategory(rule.from_category_name);
     const target = normalizeStoredUserCategory(rule.to_category_name);
     if (source !== target && supported.has(source) && supported.has(target)) {
@@ -180,6 +200,8 @@ export function mergeAllowedCategories(params: {
     allowedIncomeSet: new Set(incomeCategories),
     supportedExpenseSet,
     supportedIncomeSet,
+    automaticExpenseSet,
+    automaticIncomeSet,
   };
 }
 
@@ -367,7 +389,9 @@ export async function fetchUserCategoryRemaps(params: {
     const supported = isIncome
       ? getSupportedIncomeCategories()
       : getSupportedExpenseCategories();
-    const legacySources = supported.filter((category) => !defaults.has(category));
+    const legacySources = supported.filter(
+      (category) => !defaults.has(category),
+    );
     if (legacySources.length === 0) return [];
 
     // Source and transaction type are unique per user. Filter first so newer
@@ -656,7 +680,8 @@ export function applyCategoryRemap(params: {
   const source = normalizeStoredUserCategory(params.categoryName);
 
   const targetRow = params.remaps.find((row) => {
-    if (row.transaction_type !== params.transactionType) return false;
+    if (row.held === true || row.transaction_type !== params.transactionType)
+      return false;
     const from = normalizeStoredUserCategory(row.from_category_name);
     return from === source;
   });

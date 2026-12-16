@@ -394,63 +394,74 @@ Deno.test(
   },
 );
 
-Deno.test("reduced defaults keep retired keys out of a general AI catalogue", () => {
-  const merged = mergeAllowedCategories({ customCategories: [] });
-  assertEquals(merged.expenseCategories.length, 29);
-  assertEquals(merged.incomeCategories.length, 11);
-  assertEquals(
-    new Set([...merged.expenseCategories, ...merged.incomeCategories]).size,
-    39,
-  );
-  for (const [retired, active] of [
-    ["restaurants", "dining out"],
-    ["fuel / gas", "fuel gas"],
-    ["fitness & gym", "fitness"],
-  ]) {
-    assert(!merged.allowedExpenseSet.has(retired));
-    assert(merged.allowedExpenseSet.has(active));
-    assert(merged.supportedExpenseSet.has(retired));
-    assertEquals(normalizeCategoryForStorage(retired), retired);
-    assertEquals(normalizeCategoryForStorage(active), active);
-  }
-  assert(merged.allowedIncomeSet.has("investment income"));
-  assert(!merged.allowedIncomeSet.has("interest income"));
-  assert(merged.supportedIncomeSet.has("interest income"));
-});
+Deno.test(
+  "the default taxonomy keeps retired keys out of a general AI catalogue",
+  () => {
+    const merged = mergeAllowedCategories({ customCategories: [] });
+    assertEquals(merged.expenseCategories.length, 41);
+    assertEquals(merged.incomeCategories.length, 12);
+    assertEquals(
+      new Set([...merged.expenseCategories, ...merged.incomeCategories]).size,
+      52,
+    );
+    for (const [retired, active] of [
+      ["restaurants", "dining out"],
+      ["fuel / gas", "fuel gas"],
+      ["fitness & gym", "fitness"],
+    ]) {
+      assert(!merged.allowedExpenseSet.has(retired));
+      assert(merged.allowedExpenseSet.has(active));
+      assert(merged.supportedExpenseSet.has(retired));
+      assertEquals(normalizeCategoryForStorage(retired), retired);
+      assertEquals(normalizeCategoryForStorage(active), active);
+    }
+    assert(merged.allowedIncomeSet.has("investment income"));
+    assert(!merged.allowedIncomeSet.has("interest income"));
+    assert(merged.supportedIncomeSet.has("interest income"));
+  },
+);
 
-Deno.test("only an active personal rule adds a retired source to the AI catalogue", () => {
-  const remap = {
-    transaction_type: "expense" as const,
-    from_category_name: "restaurants",
-    to_category_name: "coffee & tea",
-    use_count: 1,
-    last_used_at: null,
-  };
-  const visible = mergeAllowedCategories({ customCategories: [], remaps: [remap] });
-  assert(visible.allowedExpenseSet.has("restaurants"));
-  assert(!visible.allowedExpenseSet.has("coffee & tea"));
-  assertEquals(
-    applyCategoryRemap({
-      categoryName: "restaurants",
-      transactionType: "expense",
+Deno.test(
+  "only an active personal rule adds a retired source to the AI catalogue",
+  () => {
+    const remap = {
+      transaction_type: "expense" as const,
+      from_category_name: "restaurants",
+      to_category_name: "coffee & tea",
+      use_count: 1,
+      last_used_at: null,
+    };
+    const visible = mergeAllowedCategories({
+      customCategories: [],
       remaps: [remap],
-      allowedExpenseCategories: visible.supportedExpenseSet,
-    }),
-    "coffee & tea",
-  );
+    });
+    assert(visible.allowedExpenseSet.has("restaurants"));
+    assert(!visible.allowedExpenseSet.has("coffee & tea"));
+    assertEquals(
+      applyCategoryRemap({
+        categoryName: "restaurants",
+        transactionType: "expense",
+        remaps: [remap],
+        allowedExpenseCategories: visible.supportedExpenseSet,
+      }),
+      "coffee & tea",
+    );
 
-  const hidden = mergeAllowedCategories({
-    customCategories: [],
-    remaps: [remap],
-    hiddenCategories: [{ category_name: "coffee & tea", transaction_type: "expense" }],
-  });
-  assert(!hidden.allowedExpenseSet.has("restaurants"));
-  assert(!hidden.supportedExpenseSet.has("coffee & tea"));
+    const hidden = mergeAllowedCategories({
+      customCategories: [],
+      remaps: [remap],
+      hiddenCategories: [
+        { category_name: "coffee & tea", transaction_type: "expense" },
+      ],
+    });
+    assert(!hidden.allowedExpenseSet.has("restaurants"));
+    assert(!hidden.supportedExpenseSet.has("coffee & tea"));
 
-  const held = mergeAllowedCategories({
-    customCategories: [{ name: "保育料", transaction_type: "expense" }],
-    remaps: [{ ...remap, held: true }],
-  });
-  assert(!held.allowedExpenseSet.has("restaurants"));
-  assert(held.allowedExpenseSet.has("保育料"));
-});
+    const held = mergeAllowedCategories({
+      customCategories: [{ name: "保育料", transaction_type: "expense" }],
+      remaps: [{ ...remap, held: true }],
+    });
+    assert(!held.allowedExpenseSet.has("restaurants"));
+    assert(held.allowedExpenseSet.has("保育料"));
+  },
+);

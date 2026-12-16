@@ -1,6 +1,4 @@
-import {
-  notifyHouseholdTransactionMembers,
-} from "../shared/household-expense-notifications.ts";
+import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
 /**
  * Supabase Edge Function: save-wallet-transaction
  *
@@ -1415,30 +1413,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    if (!payloadCurrency && !preferredCurrency) {
-      await reportEdgeFunctionError({
-        functionName: "save-wallet-transaction",
-        error: new Error(
-          "Wallet capture missing currency on both payload and user contact",
-        ),
-        context: {
-          step: "resolve_currency",
-          captureSource,
-          userId,
-          householdId,
-          payloadCurrency,
-          preferredCurrency,
-          fallbackCurrency: "USD",
-          transaction: requestDebugContext?.transaction ?? null,
-        },
-      });
-      logWalletCaptureValidationFailure(
-        "missing_currency_fallback_to_usd",
-        requestDebugContext,
-        { preferredCurrency, payloadCurrency, fallbackCurrency: "USD" },
-      );
-    }
-
     const strongCurrencyEvidence = isNotificationCapture
       ? resolveStrongWalletCaptureCurrencyEvidence(tx)
       : null;
@@ -1519,7 +1493,32 @@ Deno.serve(async (req: Request) => {
       accountCurrency: selectedAccountCurrency,
       captureSource,
     });
-    const currency = validateCurrency(resolvedCaptureCurrency ?? "USD");
+    // A currency is never guessed: with no payload currency, no preferred
+    // currency, no wallet and no strong currency evidence in the text, the
+    // resolver's last resort would be a made-up default. Refuse before any claim.
+    const hasCurrencyBasis = Boolean(
+      normalizedPayloadCurrency ||
+        preferredCurrency ||
+        selectedAccountCurrency ||
+        strongCurrencyEvidence,
+    );
+    if (!resolvedCaptureCurrency || !hasCurrencyBasis) {
+      logWalletCaptureValidationFailure(
+        "missing_currency_refused",
+        requestDebugContext,
+        {
+          preferredCurrency,
+          payloadCurrency,
+          accountCurrency: selectedAccountCurrency,
+        },
+      );
+      return errorResponse(
+        "A currency is required for this capture",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    const currency = validateCurrency(resolvedCaptureCurrency);
 
     if (!accountId && !hasRequestedAccountId) {
       try {
@@ -1806,7 +1805,13 @@ Deno.serve(async (req: Request) => {
         allowedIncomeSet,
         supportedExpenseSet,
         supportedIncomeSet,
-      } = mergeAllowedCategories({ customCategories, hiddenCategories, remaps });
+        automaticExpenseSet,
+        automaticIncomeSet,
+      } = mergeAllowedCategories({
+        customCategories,
+        hiddenCategories,
+        remaps,
+      });
 
       // Convert allowed category sets to sorted arrays for the AI prompt
       const expenseCategoryList = Array.from(allowedExpenseSet).sort();
@@ -1816,6 +1821,8 @@ Deno.serve(async (req: Request) => {
         transactionType === "income" ? allowedIncomeSet : allowedExpenseSet;
       const supportedCategories =
         transactionType === "income" ? supportedIncomeSet : supportedExpenseSet;
+      const automaticCategories =
+        transactionType === "income" ? automaticIncomeSet : automaticExpenseSet;
       // Only the internal service (classify-notification-capture) can vouch
       // that an upstream review confirmed the hint. A signed-in client's claim
       // is ignored, so its hint is reviewed like any other.
@@ -1841,7 +1848,7 @@ Deno.serve(async (req: Request) => {
           transactionType,
           allowed: allowedCategories,
           supported: supportedCategories,
-          allowLegacyVerifiedHint: categoryHintVerified,
+          automatic: automaticCategories,
           // Anchors come from the values stored on the row.
           transaction: {
             merchant: merchantForStorage,
@@ -1928,7 +1935,9 @@ Deno.serve(async (req: Request) => {
         const useVerifiedHint =
           verifiedHint !== null &&
           (upstreamRemap !== null ||
-            (supportedCategories.has(verifiedHint) && !isGenericAiCategory(verifiedHint)));
+            (allowedCategories.has(verifiedHint) &&
+              automaticCategories.has(verifiedHint) &&
+              !isGenericAiCategory(verifiedHint)));
         const base = useVerifiedHint
           ? { category: verifiedHint, reviewed: true }
           : await categorizeWithAI({
@@ -1954,9 +1963,11 @@ Deno.serve(async (req: Request) => {
         const usableCategories = useVerifiedHint
           ? supportedCategories
           : allowedCategories;
-        const aiCategory = usableCategories.has(base.category)
-          ? base.category
-          : "other";
+        const aiCategory =
+          usableCategories.has(base.category) &&
+          automaticCategories.has(base.category)
+            ? base.category
+            : "other";
 
         // Category rules apply only to the original, supported category,
         // never to another rule's result or an unavailable review's fallback.
@@ -2000,8 +2011,7 @@ Deno.serve(async (req: Request) => {
                 upstreamCategoryStatus,
                 aiCategory,
                 resolved: resolvedCategory,
-                changedByUserRuleOrAllowedSet:
-                  resolvedCategory !== aiCategory,
+                changedByUserRuleOrAllowedSet: resolvedCategory !== aiCategory,
                 expenseCategoryCount: expenseCategoryList.length,
                 incomeCategoryCount: incomeCategoryList.length,
               }
@@ -2167,6 +2177,33 @@ Deno.serve(async (req: Request) => {
             "VALIDATION_ERROR",
           );
         }
+      }
+    }
+    // The category and merchant work since the membership check can take
+    // seconds. A direct insert (no split RPC to re-check membership) must not
+    // write into a Space the user left in the meantime.
+    if (householdId && preparedHouseholdSplit?.ok !== true) {
+      const { data: stillMember, error: stillMemberError } = await supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", householdId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (stillMemberError || !stillMember?.id) {
+        await releaseWalletCaptureEvent(
+          supabase,
+          captureEventClaimId,
+          "household_membership_lost",
+        );
+        await releaseWalletCaptureIdempotencyClaim(
+          supabase,
+          idempotencyClaimId,
+        );
+        return errorResponse(
+          "Unauthorized household scope",
+          403,
+          "UNAUTHORIZED",
+        );
       }
     }
     const atomicResult =

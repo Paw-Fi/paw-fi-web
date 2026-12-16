@@ -1,4 +1,5 @@
 import type { ExpenseUpsertInput, PlaidTransaction } from "./plaid-client.ts";
+import { legacyPlaidCategory } from "./category-colors.ts";
 
 export interface ExistingExpenseProjectionRow {
   id: string;
@@ -14,6 +15,7 @@ export interface ExistingExpenseProjectionRow {
   merchant?: string | null;
   merchant_structured_name?: string | null;
   raw_text?: string | null;
+  category?: string | null;
   is_recurring?: boolean | null;
   recurrence_rule?: Record<string, unknown> | null;
   deleted_at?: string | null;
@@ -147,35 +149,47 @@ export function buildBankExpenseMutationPlan(
     const explicitPendingId = params.providerPendingTransactionIds.get(
       record.provider_transaction_id,
     );
-    const pendingTransactionId = explicitPendingId ||
-      transaction?.pending_transaction_id || null;
+    const pendingTransactionId =
+      explicitPendingId || transaction?.pending_transaction_id || null;
 
     const matchedRow =
       pendingTransactionId && existingByProviderId.has(pendingTransactionId)
         ? existingByProviderId.get(pendingTransactionId)!
         : (existingByProviderId.get(record.provider_transaction_id) ?? null);
 
-    const providerFields = extractProviderFields(record);
+    // A provider replay must not reclassify rows solely because the same
+    // Plaid code now projects to a different default.
+    const category =
+      matchedRow?.category !== undefined &&
+      matchedRow.category ===
+        legacyPlaidCategory(transaction?.personal_finance_category)
+        ? matchedRow.category
+        : record.category;
+    const providerRecord = { ...record, category };
+    const providerFields = extractProviderFields(providerRecord);
     const userOverrides = {
       ...(matchedRow?.user_overrides || {}),
       ...(matchedRow?.classification_source === "user_override"
         ? {
-          analytics_class: matchedRow.analytics_class ?? "unknown",
-          classification_source: "user_override",
-          classification_review_state: "user_override",
-          classification_review_reason: null,
-        }
+            analytics_class: matchedRow.analytics_class ?? "unknown",
+            classification_source: "user_override",
+            classification_review_state: "user_override",
+            classification_review_reason: null,
+          }
         : {}),
       ...(matchedRow?.split_group_id
         ? {
-          amount_cents: matchedRow.amount_cents ?? record.amount_cents,
-          currency: matchedRow.currency ?? record.currency,
-          household_id: matchedRow.household_id ?? null,
-          account_id: matchedRow.account_id ?? null,
-        }
+            amount_cents: matchedRow.amount_cents ?? record.amount_cents,
+            currency: matchedRow.currency ?? record.currency,
+            household_id: matchedRow.household_id ?? null,
+            account_id: matchedRow.account_id ?? null,
+          }
         : {}),
     };
-    const visibleRecord = applyUserOverridesToRecord(record, userOverrides);
+    const visibleRecord = applyUserOverridesToRecord(
+      providerRecord,
+      userOverrides,
+    );
 
     const baseMutation: BankExpenseMutationRecord = {
       ...visibleRecord,
@@ -184,10 +198,11 @@ export function buildBankExpenseMutationPlan(
       sync_version: (matchedRow?.sync_version ?? 0) + 1,
       provider_sync_cursor_generation: params.cursorGeneration,
       provider_pending_transaction_id: pendingTransactionId,
-      provider_posted_from_pending_transaction_id: pendingTransactionId &&
-          pendingTransactionId !== record.provider_transaction_id
-        ? pendingTransactionId
-        : null,
+      provider_posted_from_pending_transaction_id:
+        pendingTransactionId &&
+        pendingTransactionId !== record.provider_transaction_id
+          ? pendingTransactionId
+          : null,
     };
 
     if (!matchedRow) {
@@ -213,8 +228,8 @@ export function buildBankExpenseMutationPlan(
     if (matchedRow.deleted_reason === "user_deleted") {
       updatedMutation.deleted_at = matchedRow.deleted_at ?? null;
       updatedMutation.deleted_reason = "user_deleted";
-      updatedMutation.provider_deleted_at = matchedRow.provider_deleted_at ??
-        null;
+      updatedMutation.provider_deleted_at =
+        matchedRow.provider_deleted_at ?? null;
     }
 
     updates.push(updatedMutation);

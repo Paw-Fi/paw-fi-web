@@ -282,6 +282,7 @@ Deno.serve(withCors(async (req: Request) => {
       updates.exclude_from_analytics = body.excludeFromAnalytics;
     }
 
+    let demotedDefaultIds: string[] = [];
     if (body.isDefault === true) {
       const accountCurrency = normalizeCurrency(String(account.currency ?? ""));
       if (!accountCurrency) {
@@ -297,6 +298,7 @@ Deno.serve(withCors(async (req: Request) => {
       let resetQuery = supabase
         .from("accounts")
         .update({ is_default: false })
+        .eq("is_default", true)
         .eq("is_archived", false)
         .eq("currency", accountCurrency);
       if (householdId) {
@@ -304,7 +306,10 @@ Deno.serve(withCors(async (req: Request) => {
       } else {
         resetQuery = resetQuery.eq("user_id", userId).is("household_id", null);
       }
-      const { error: resetError } = await resetQuery;
+      const { data: demoted, error: resetError } = await resetQuery.select(
+        "id",
+      );
+      demotedDefaultIds = (demoted ?? []).map(({ id }) => String(id));
       if (resetError) {
         return jsonResponse(
           {
@@ -326,6 +331,18 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (error || !data) {
       console.error("[update-account]", error);
+      // The handover was the first of two writes: a refused edit must not
+      // leave the currency without its default wallet.
+      if (demotedDefaultIds.length > 0) {
+        const { error: restoreError } = await supabase
+          .from("accounts")
+          .update({ is_default: true })
+          .in("id", demotedDefaultIds)
+          .eq("is_archived", false);
+        if (restoreError) {
+          console.error("[update-account] default restore", restoreError);
+        }
+      }
       return jsonResponse(
         {
           success: false,

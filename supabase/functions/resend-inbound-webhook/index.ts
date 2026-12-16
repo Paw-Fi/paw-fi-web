@@ -1080,12 +1080,19 @@ function sortImportedTransactions(
 }
 
 function buildImportFollowupAppUrl(
-  saveResults: Array<{ id?: string; success?: boolean; duplicate?: boolean }>,
+  saveResults: Array<{
+    id?: string;
+    success?: boolean;
+    duplicate?: boolean;
+    duplicateKind?: string;
+  }>,
 ): string {
+  // An item an earlier attempt of this email saved (a replay of its own
+  // request key) is as saved as one saved now.
   const savedResults = saveResults.filter(
     (item) =>
-      item.success === true &&
-      item.duplicate !== true &&
+      (item.success === true ||
+        (item.duplicate === true && item.duplicateKind === "request")) &&
       typeof item.id === "string" &&
       item.id.trim().length > 0,
   );
@@ -2689,7 +2696,9 @@ export async function handleResendInboundWebhook(
                 isPortfolio: owner.isPortfolio,
                 accountId: owner.accountId,
               },
-              ...(isDestinationAvailable ? {} : { destinationUnavailable: true }),
+              ...(isDestinationAvailable
+                ? {}
+                : { destinationUnavailable: true }),
               savedCount: 0,
               alreadySavedCount: heldSavedCount,
               notImportedCount:
@@ -2887,8 +2896,18 @@ export async function handleResendInboundWebhook(
           ).length,
         });
 
+        // A replay of an item's own request key found the transaction an
+        // earlier attempt of this same email saved (a retry after a partial
+        // save): it is saved, not a duplicate of some other transaction.
+        const isSavedResult = (item: {
+          success?: boolean;
+          duplicate?: boolean;
+          duplicateKind?: string;
+        }) =>
+          item.success === true ||
+          (item.duplicate === true && item.duplicateKind === "request");
         const duplicateCount = saveResult.results.filter(
-          (item) => item.duplicate === true,
+          (item) => item.duplicate === true && !isSavedResult(item),
         ).length;
         const failedCount = saveResult.results.filter(
           (item) => item.success === false && item.duplicate !== true,
@@ -2896,9 +2915,7 @@ export async function handleResendInboundWebhook(
         if (failedCount > 0) {
           throw new RetryableInboundError("INCOMPLETE_EMAIL_IMPORT_BATCH_SAVE");
         }
-        const savedCount = saveResult.results.filter(
-          (item) => item.success === true,
-        ).length;
+        const savedCount = saveResult.results.filter(isSavedResult).length;
         const failureReasons = Array.from(
           new Set(
             saveResult.results
@@ -2910,7 +2927,7 @@ export async function handleResendInboundWebhook(
           ),
         );
         const savedTransactions = saveResult.results
-          .filter((item) => item.success === true)
+          .filter(isSavedResult)
           .map((item) => sortedAnalyzedItems[item.index])
           .filter((item): item is Record<string, unknown> => item != null);
         const appTransactionsUrl = buildImportFollowupAppUrl(

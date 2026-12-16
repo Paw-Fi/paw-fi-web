@@ -1,9 +1,6 @@
 import { runWithTimeout } from "./async-timeout.ts";
 import { VALID_CURRENCIES } from "./currency-validator.ts";
-import {
-  GEMINI_FAST_MODEL,
-  GEMINI_MODEL_FALLBACKS,
-} from "./gemini-models.ts";
+import { GEMINI_FAST_MODEL, GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
 import { AI_CATEGORY_POLICY } from "./ai-category-policy.ts";
 
 const MIN_AUTOSAVE_CONFIDENCE = 0.9;
@@ -16,7 +13,7 @@ export const ANDROID_NOTIFICATION_MODELS = GEMINI_MODEL_FALLBACKS;
 // Bump when model, prompt, or validation behavior changes so old terminal
 // failures can be evaluated by the new pipeline.
 export const ANDROID_NOTIFICATION_CLASSIFIER_PIPELINE_VERSION =
-  "android_notification_classifier_v20";
+  "android_notification_classifier_v21";
 const TERMINAL_CLASSIFICATION_ERRORS = new Set([
   "NOTIFICATION_VERIFICATION_BLOCKED",
   "CLASSIFICATION_RETRY_EXHAUSTED",
@@ -274,10 +271,8 @@ export class AndroidNotificationClassificationError extends Error {
   }
 }
 
-export interface AndroidNotificationFailureResult extends Record<
-  string,
-  unknown
-> {
+export interface AndroidNotificationFailureResult
+  extends Record<string, unknown> {
   success: false;
   error: "Classification failed";
   diagnosticCode: string;
@@ -1338,9 +1333,7 @@ Apply only the verifier rules above. Return JSON with financialVerdict (APPROVE 
 
 function notificationThinkingConfig(model: string) {
   return {
-    thinkingLevel:
-      model === GEMINI_FAST_MODEL ? "MINIMAL"
-        : "LOW",
+    thinkingLevel: model === GEMINI_FAST_MODEL ? "MINIMAL" : "LOW",
   };
 }
 
@@ -1430,7 +1423,9 @@ async function verifyAndroidNotificationClassification(
   // one has failed during this capture.
   const verifierModels = rotateModels(
     [
-      ...ANDROID_NOTIFICATION_MODELS.filter((model) => !failedModels.has(model)),
+      ...ANDROID_NOTIFICATION_MODELS.filter(
+        (model) => !failedModels.has(model),
+      ),
       ...ANDROID_NOTIFICATION_MODELS.filter((model) => failedModels.has(model)),
     ],
     checkpoint.verifierModel,

@@ -202,7 +202,6 @@ const INVENTED = [
   "ค่าอาหารนอกบ้าน",
   "Кафе и рестораны",
 ];
-const INVENTED_AS_SANITISED = INVENTED.map((name) => name.toLowerCase());
 
 // ── Bots: internal service, a chat model chose the label ────────────────────
 
@@ -231,20 +230,20 @@ test("bot batch, resolver on: a label differing only by case or surrounding whit
     body: {},
     rows: rows([
       "  Groceries ",
-      "RESTAURANTS",
+      "DINING OUT",
       "\tHaustier\n",
       " ПРОДУКТЫ ",
       "保育料 ",
-      "Coffee   &  Tea",
+      "Coffee   &  Snacks",
     ]),
   });
   assertEquals(run.stored, [
     "groceries",
-    "restaurants",
+    "dining out",
     "haustier",
     "продукты",
     "保育料",
-    "coffee & tea",
+    "coffee & snacks",
   ]);
   assertEquals(run.ensured, []);
 });
@@ -339,7 +338,7 @@ test("bot batch, resolver on: the deterministic tiers still decide before valida
   assertEquals(run.outsideRequests, 0);
 });
 
-test("bot batch, resolver off: nothing changed (labels kept and saved as categories, aliases mapped)", async () => {
+test("bot batch, resolver off: unknown labels do not create categories", async () => {
   const run = await runBatch({
     mode: null,
     headers: INTERNAL,
@@ -347,18 +346,11 @@ test("bot batch, resolver off: nothing changed (labels kept and saved as categor
     rows: rows([...INVENTED, "groceries", "保育料"]),
   });
   assertEquals(run.stored, [
-    "restaurants", // today's English alias for "Dining"
-    ...INVENTED_AS_SANITISED.slice(1),
+    ...INVENTED.map(() => "other"),
     "groceries",
     "保育料",
   ]);
-  assertEquals(
-    run.ensured,
-    [
-      ...INVENTED_AS_SANITISED.slice(1).map((name) => `expense:${name}`),
-      "expense:保育料",
-    ].sort(),
-  );
+  assertEquals(run.ensured, ["expense:保育料"]);
   // No resolver table is read with the switch off.
   assertEquals(run.reads.includes("user_classification_preferences"), false);
   assertEquals(run.outsideRequests, 0);
@@ -393,18 +385,14 @@ test("email import batch, resolver on: a model label outside the list is stored 
   }
 });
 
-test("email import batch, resolver off: nothing changed", async () => {
+test("email import batch, resolver off: unknown model labels use the fallback", async () => {
   const run = await runBatch({
     mode: null,
     headers: INTERNAL,
     body: { manualImportMode: true, skipSemanticDuplicates: true },
     rows: rows([...INVENTED, "groceries"]),
   });
-  assertEquals(run.stored, [
-    "restaurants",
-    ...INVENTED_AS_SANITISED.slice(1),
-    "groceries",
-  ]);
+  assertEquals(run.stored, [...INVENTED.map(() => "other"), "groceries"]);
   assertEquals(run.ensured, []);
 });
 
@@ -489,37 +477,40 @@ test("email import batch, resolver on: a learned preference of the import's own 
   assertEquals(space.stored, ["किराना", "อาหาร", "groceries"]);
 });
 
-Deno.test("email import gives its analysis no rules and no resolver session, and saves unresolved categories", async () => {
-  const read = (path: string) =>
-    Deno.readTextFile(new URL(path, import.meta.url));
-  const [webhook, review] = await Promise.all([
-    read("../resend-inbound-webhook/index.ts"),
-    read("../email-import-review-submit/index.ts"),
-  ]);
-  // Analysis: no rules, no full remembered list, no session. A rule can
-  // therefore only be applied by the save.
-  for (const absent of [
-    "categoryRemaps",
-    "confirmedCategoryPreferences",
-    "categoryResolver",
-    "openCategoryResolverSession",
-  ]) {
-    assertEquals(webhook.includes(absent), false, absent);
-  }
-  // Saves: neither marks its categories as already resolved or user-chosen,
-  // and neither holds a file-import lease.
-  for (const source of [webhook, review]) {
-    assert(source.includes("saveTransactionsBatchInternal("));
-    assert(source.includes("manualImportMode: true"));
+Deno.test(
+  "email import gives its analysis no rules and no resolver session, and saves unresolved categories",
+  async () => {
+    const read = (path: string) =>
+      Deno.readTextFile(new URL(path, import.meta.url));
+    const [webhook, review] = await Promise.all([
+      read("../resend-inbound-webhook/index.ts"),
+      read("../email-import-review-submit/index.ts"),
+    ]);
+    // Analysis: no rules, no full remembered list, no session. A rule can
+    // therefore only be applied by the save.
     for (const absent of [
-      "categoryAlreadyResolved",
-      "categorySource",
-      "fileImportLease",
+      "categoryRemaps",
+      "confirmedCategoryPreferences",
+      "categoryResolver",
+      "openCategoryResolverSession",
     ]) {
-      assertEquals(source.includes(absent), false, absent);
+      assertEquals(webhook.includes(absent), false, absent);
     }
-  }
-});
+    // Saves: neither marks its categories as already resolved or user-chosen,
+    // and neither holds a file-import lease.
+    for (const source of [webhook, review]) {
+      assert(source.includes("saveTransactionsBatchInternal("));
+      assert(source.includes("manualImportMode: true"));
+      for (const absent of [
+        "categoryAlreadyResolved",
+        "categorySource",
+        "fileImportLease",
+      ]) {
+        assertEquals(source.includes(absent), false, absent);
+      }
+    }
+  },
+);
 
 // ── File import: the file's category column is the user's own data ──────────
 

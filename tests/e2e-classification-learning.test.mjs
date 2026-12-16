@@ -36,8 +36,10 @@ import {
  */
 // A current default category (189dfc81 retired "household supplies" from them).
 const NO_HISTORY_ANSWER = "household";
+const currentCategory = (category) =>
+  category === "coffee & tea" || category === "snacks" ? "coffee & snacks" : category;
 const followsEvidence = modelAnswering(
-  (transaction) => transaction.pastChoices?.[0]?.category ?? NO_HISTORY_ANSWER,
+  (transaction) => currentCategory(transaction.pastChoices?.[0]?.category ?? NO_HISTORY_ANSWER),
 );
 
 async function database(customCategories = []) {
@@ -197,10 +199,10 @@ for (const [name, v] of Object.entries(VARIANTS)) {
       for (const text of [v.description, v.merchant, v.unrelated.description].filter(Boolean))
         assert.ok(!instruction.includes(text), "transaction text never enters the instruction");
       // The model's answer is applied, and the stored row carries it.
-      assert.equal(later.saved.category, v.category);
+      assert.equal(later.saved.category, currentCategory(v.category));
       assert.equal(later.saved.household_id, null);
       assert.equal(later.saved.user_id, ALICE);
-      assert.equal(later.result.body.data.category, v.category);
+      assert.equal(later.result.body.data.category, currentCategory(v.category));
       // A capture is not a user choice: nothing new is recorded.
       assert.equal((await choiceRows(pg)).length, before);
 
@@ -264,7 +266,7 @@ for (const [name, v] of Object.entries(VARIANTS)) {
         assert.deepEqual(twin.categoryCalls[0].body.transactions[0].pastChoices, [
           shown(v.twin.category, v.twin.merchant, v.twin.description),
         ]);
-        assert.equal(twin.saved.category, v.twin.category);
+        assert.equal(twin.saved.category, currentCategory(v.twin.category));
       }
     }));
 

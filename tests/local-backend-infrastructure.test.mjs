@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { loopbackDockerArgs } from "../supabase/tests/local/loopback-docker.mjs";
 import { edgeInventory, liveSuites } from "../supabase/tests/local/backend-inventory.mjs";
-import { isolatedConfig, isolatedEnvironment, localConnections } from "../supabase/tests/local/stack-config.mjs";
+import {
+  isolatedConfig, isolatedEnvironment, localConnections, localEdgeSecretNames, localSecretValues, plaidStubPort,
+} from "../supabase/tests/local/stack-config.mjs";
 
 const config = await readFile(new URL("../supabase/config.toml", import.meta.url), "utf8");
 
@@ -32,6 +35,25 @@ test("the disposable project rewrites all current container ports and preserves 
   assert.throws(() => isolatedConfig(`${config}\n[other]\nport = 9000`, "moneko-test-one", 41000));
   assert.throws(() => isolatedConfig(`${config}\n[remotes.production]`, "moneko-test-one", 41000));
   assert.throws(() => isolatedConfig(config.replace("shadow_port = 54320", ""), "moneko-test-one", 41000));
+});
+
+test("staged Edge secrets are per-run synthetic values and the Plaid stub stays in the run's port block", () => {
+  const staged = isolatedConfig(config, "moneko-test-one", 41000).split("[edge_runtime.secrets]\n")[1];
+  for (const [name, variable] of Object.entries(localEdgeSecretNames)) {
+    assert(staged.includes(`${name} = "env(${variable})"\n`), name);
+  }
+  const first = localSecretValues(41000, randomBytes);
+  const second = localSecretValues(41000, randomBytes);
+  assert.deepEqual(Object.keys(first).sort(), [...new Set(Object.values(localEdgeSecretNames))].sort());
+  for (const name of ["MONEKO_LOCAL_INTERNAL_SECRET", "MONEKO_LOCAL_PLAID_CLIENT_ID", "MONEKO_LOCAL_PLAID_SECRET",
+    "MONEKO_LOCAL_PLAID_ENCRYPTION_KEY"]) {
+    assert.notEqual(first[name], second[name], `${name} is random per run`);
+  }
+  assert.equal(Buffer.from(first.MONEKO_LOCAL_PLAID_ENCRYPTION_KEY, "base64").length, 32, "an AES-256 key");
+  assert.equal(first.MONEKO_LOCAL_PLAID_ENV, "sandbox");
+  assert.equal(plaidStubPort(41000), 41009);
+  assert(plaidStubPort(41000) > 41000 + 7 && plaidStubPort(41000) < 41016, "outside the stack's ports, inside the run's block");
+  assert.equal(first.MONEKO_LOCAL_PLAID_STUB_URL, "http://host.docker.internal:41009");
 });
 
 test("only the runner's allocated loopback API and database URLs are accepted", () => {

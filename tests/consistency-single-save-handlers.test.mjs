@@ -387,20 +387,14 @@ for (const [name, { type, builtIn, ruleTarget }] of Object.entries(SAVES)) {
     });
   }
 
-  test(`${name}, bot, resolver off: nothing changed (the label is stored and saved as a category)`, async () => {
+  test(`${name}, bot, resolver off: a model cannot create an unlisted category`, async () => {
     for (const mode of [undefined, "off", "unknown"]) {
       const { category, f } = await stored(name, { mode }, { category: "Dining" });
-      assert.equal(category, "dining");
-      assert.deepEqual(f.ensured, ["dining"]);
-      // Today's two reads, and none of the resolver's.
-      for (const table of ["user_category_preferences", "user_category_remaps"])
+      assert.equal(category, "other");
+      assert.deepEqual(f.ensured, []);
+      for (const table of ["user_category_preferences", "user_category_remaps", "user_transaction_categories", "user_hidden_transaction_categories"])
         assert.equal(f.reads().includes(table), true, table);
-      for (const table of [
-        "user_classification_preferences",
-        "user_transaction_categories",
-        "user_hidden_transaction_categories",
-      ])
-        assert.equal(f.reads().includes(table), false, table);
+      assert.equal(f.reads().includes("user_classification_preferences"), false);
     }
     // Today's memory and rule still apply, exactly as before.
     const text = type === "income" ? { merchant: "Acme" } : { description: "Acme" };
@@ -475,7 +469,7 @@ for (const [name, { type, builtIn, ruleTarget }] of Object.entries(SAVES)) {
       await f.save({ category: "Dining" });
       return f.inserts[0].category;
     };
-    assert.equal(await withFlag(false), "dining");
+    assert.equal(await withFlag(false), "other");
     assert.equal(await withFlag(true), "other");
   });
 }
@@ -494,10 +488,10 @@ test("save-expense, assistant, resolver on: its model's label is validated like 
   assert.deepEqual(f.unreached, []);
 });
 
-test("save-expense, assistant, resolver off: nothing changed", async () => {
+test("save-expense, assistant, resolver off: unlisted labels do not create categories", async () => {
   const f = await fixture("save-expense", {});
   const response = await f.save({ category: "Dining", userId: undefined }, assistantHeaders);
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  assert.equal(f.inserts[0].category, "dining");
-  assert.deepEqual(f.ensured, ["dining"]);
+  assert.equal(f.inserts[0].category, "other");
+  assert.deepEqual(f.ensured, []);
 });

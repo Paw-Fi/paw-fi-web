@@ -333,6 +333,16 @@ function harness(options = {}) {
           if (options.failSave?.(body, index)) {
             return { index, success: false, error: "temporarily unavailable" };
           }
+          // Like the real batch: a request key already stored is answered
+          // with that transaction, never stored a second time.
+          const earlier = storedRows.find((stored) =>
+            stored.user_id === body.userId && stored.import_request_key === row.idempotencyKey);
+          if (earlier) {
+            return {
+              index, id: earlier.id, success: false, duplicate: true, duplicateKind: "request",
+              error: "This import chunk was already saved. Skipping duplicate replay.",
+            };
+          }
           const id = `row-${storedRows.length + 1}`;
           storedRows.push({
             id,
@@ -605,6 +615,30 @@ test("an import partly saved into a Space before the user left keeps that save; 
     ["saved", spaceRows[0].id, `email-import:receipt-1:${userB}:0`],
     ["pending", null, `email-import:receipt-1:${userB}:1`],
   ], "the saved item is recorded with its transaction; the other keeps the key it would have been saved under");
+});
+
+test("a retry after a partial save reports every item of the import as saved, not the earlier ones as duplicates", async () => {
+  const app = harness({
+    extraAccepted: 1, // two items for each account
+    failSave: (body, index) =>
+      body.userId === userA && index === 1 &&
+      app.saves.filter((save) => save.userId === userA).length === 1,
+  });
+  assert.equal((await app.deliver()).status, 503, "the first attempt stores one of userA's two items");
+  assert.equal(app.storedRows.filter((row) => row.user_id === userA).length, 1);
+  assert.equal(app.emails.some((email) => email.recipientUserId === userA), false, "nothing is claimed before the import is whole");
+
+  app.options.failSave = undefined;
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  const stored = app.storedRows.filter((row) => row.user_id === userA);
+  assert.deepEqual(stored.map((row) => row.import_request_key),
+    [`email-import:receipt-1:${userA}:0`, `email-import:receipt-1:${userA}:1`], "each item is stored exactly once");
+  const event = app.events.find((row) => row.delivery_user_id === userA);
+  assert.equal(event.status, "processed");
+  assert.deepEqual([event.result.savedCount, event.result.duplicateCount, event.result.failedCount], [2, 0, 0],
+    "the item the first attempt saved is saved, not 'skipped as a duplicate'");
+  const followups = app.emails.filter((email) => email.recipientUserId === userA);
+  assert.equal(followups.length, 1, "one follow-up, sent only once the whole import is stored");
 });
 
 test("a held review whose saved items could not be recorded is released, never sent", async () => {

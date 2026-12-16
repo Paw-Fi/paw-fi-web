@@ -50,10 +50,10 @@ export async function loadBotCategoryContext(params: {
     categoryRemaps,
     allowedExpenseCategories: expenseCategories,
     allowedIncomeCategories: incomeCategories,
-    categoryGuideForUser: buildCategoryGuide([
-      ...expenseCategories,
-      ...incomeCategories,
-    ]),
+    categoryGuideForUser: [
+      `Expense keys: ${buildCategoryGuide(expenseCategories)}`,
+      `Income keys: ${buildCategoryGuide(incomeCategories)}`,
+    ].join("\n"),
   };
 }
 

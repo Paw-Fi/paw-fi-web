@@ -122,29 +122,26 @@ export async function classifyTransactionCategories(params: {
   const userChoices = Array.isArray(params.userChoices)
     ? params.userChoices
     : undefined;
-  if (userChoices?.some((choices) => Array.isArray(choices) && choices.length)) {
-    const knownExpense = new Set(getSupportedExpenseCategories());
-    const knownIncome = new Set(getSupportedIncomeCategories());
-    for (const [index, choices] of userChoices.entries()) {
-      if (!params.items[index] || !Array.isArray(choices)) continue;
-      const supported = params.items[index].type === "income"
-        ? knownIncome
-        : knownExpense;
-      for (const choice of choices) {
-        if (typeof choice?.category !== "string") continue;
-        if (supported.has(choice.category)) allowed[index].add(choice.category);
-      }
-    }
-  }
   const categories: Array<string | null> = params.items.map((_, index) => {
     const initial = params.initialCategories?.[index];
     return typeof initial === "string" && allowed[index].has(initial)
       ? initial
       : null;
   });
-  const pastChoices = params.items.map((_, index) =>
-    preparePastCategoryChoices(userChoices?.[index], allowed[index]),
-  );
+  const pastChoices = params.items.map((item, index) => {
+    const choices = userChoices?.[index];
+    if (!Array.isArray(choices) || !choices.length) return [];
+    // Historical evidence can explain a purchase without making its former
+    // category eligible as a model output.
+    const supported =
+      item.type === "income"
+        ? getSupportedIncomeCategories()
+        : getSupportedExpenseCategories();
+    return preparePastCategoryChoices(
+      choices,
+      new Set([...allowed[index], ...supported]),
+    );
+  });
   const attempts: CategoryAttempt[] = [];
   const reviewed = params.items.map(() => !params.reviewInitialCategories);
   let lastError: unknown;

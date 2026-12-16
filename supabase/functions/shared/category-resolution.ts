@@ -27,7 +27,9 @@ import {
   normalizeStoredUserCategory,
 } from "./user-categories.ts";
 import {
+  canAutomaticallyChooseCategory,
   coerceCategoryToAllowed,
+  isCategoryAllowed,
   sanitizeCategoryName,
 } from "./category-colors.ts";
 import { isGenericAiCategory } from "./ai-category-policy.ts";
@@ -47,9 +49,50 @@ export interface CategoryContext {
   allowedIncomeSet: Set<string>;
   supportedExpenseSet?: Set<string>;
   supportedIncomeSet?: Set<string>;
+  automaticExpenseSet?: Set<string>;
+  automaticIncomeSet?: Set<string>;
   preferences: UserCategoryPreferenceRow[];
   confirmedPreferences?: UserCategoryPreferenceRow[];
   remaps: UserCategoryRemapRow[];
+}
+
+export function isAutomaticCategoryInContext(
+  ctx: CategoryContext,
+  category: string,
+  type: "expense" | "income",
+): boolean {
+  const automatic =
+    type === "income" ? ctx.automaticIncomeSet : ctx.automaticExpenseSet;
+  const allowed =
+    type === "income" ? ctx.allowedIncomeSet : ctx.allowedExpenseSet;
+  return (automatic ?? allowed).has(category);
+}
+
+/** For legacy single-save producers that did not send a category catalog. */
+export async function isAvailableModelCategory(
+  supabase: SupabaseClient,
+  userId: string,
+  type: "expense" | "income",
+  category: string,
+): Promise<boolean> {
+  if (
+    isCategoryAllowed(category) &&
+    canAutomaticallyChooseCategory(category, type)
+  ) {
+    return true;
+  }
+  const [custom, hidden] = await Promise.all([
+    fetchUserCustomCategories({ supabase, userId }),
+    fetchUserHiddenCategories({ supabase, userId }),
+  ]);
+  return (
+    custom.some(
+      (row) => row.transaction_type === type && row.name === category,
+    ) &&
+    !hidden.some(
+      (row) => row.transaction_type === type && row.category_name === category,
+    )
+  );
 }
 
 /** Keep only usable upstream labels; user remaps still run exactly once. */
@@ -76,7 +119,11 @@ export function resolveCategoryHint(params: {
   });
   if (remapped !== source) return source;
   if (params.explicitRemapOnly) return null;
-  return allowed.has(source) && !isGenericAiCategory(source) ? source : null;
+  return allowed.has(source) &&
+    isAutomaticCategoryInContext(params.ctx, source, params.transactionType) &&
+    !isGenericAiCategory(source)
+    ? source
+    : null;
 }
 
 /**
@@ -123,6 +170,8 @@ export async function loadCategoryContext(params: {
     allowedIncomeSet,
     supportedExpenseSet,
     supportedIncomeSet,
+    automaticExpenseSet,
+    automaticIncomeSet,
   } = mergeAllowedCategories({
     customCategories,
     hiddenCategories,
@@ -135,6 +184,8 @@ export async function loadCategoryContext(params: {
     allowedIncomeSet,
     supportedExpenseSet,
     supportedIncomeSet,
+    automaticExpenseSet,
+    automaticIncomeSet,
     preferences,
     confirmedPreferences,
     remaps,
@@ -207,7 +258,9 @@ export function resolveCategory(params: {
   // Never remap the result: reverse mappings are independent substitutions.
   const finalCategory = coerceCategoryToAllowed(initialGuess, allowed);
 
-  return finalCategory;
+  return isAutomaticCategoryInContext(ctx, finalCategory, transactionType)
+    ? finalCategory
+    : "other";
 }
 
 // ── Category resolver adoption (CATEGORY_RESOLVER_MODE) ────────────────────
@@ -396,7 +449,9 @@ export async function openCategoryResolverSession(params: {
               (ops) => countedReplay(table, ops),
             );
           if (table === "user_category_preferences")
-            return lookupBuilder(remembered, (ops) => countedReplay(table, ops));
+            return lookupBuilder(remembered, (ops) =>
+              countedReplay(table, ops),
+            );
           if (table === "user_category_remaps")
             return lookupBuilder(rules, (ops) => countedReplay(table, ops));
           return supabase.from(table);
@@ -428,9 +483,14 @@ export async function openCategoryResolverSession(params: {
         userId,
         householdId: space,
         transactionType,
-        supported: transactionType === "income"
-          ? ctx.supportedIncomeSet
-          : ctx.supportedExpenseSet,
+        supported:
+          transactionType === "income"
+            ? ctx.supportedIncomeSet
+            : ctx.supportedExpenseSet,
+        automatic:
+          transactionType === "income"
+            ? ctx.automaticIncomeSet
+            : ctx.automaticExpenseSet,
         allowed:
           transactionType === "income"
             ? ctx.allowedIncomeSet
@@ -471,14 +531,22 @@ export async function resolveModelChosenCategory(params: {
   const merged = mergeAllowedCategories({
     customCategories,
     hiddenCategories,
-    includeLegacyCategories: true,
   });
   const allowed =
     transactionType === "income"
       ? merged.allowedIncomeSet
       : merged.allowedExpenseSet;
+  const automatic =
+    transactionType === "income"
+      ? merged.automaticIncomeSet
+      : merged.automaticExpenseSet;
   const supplied = sanitizeCategoryName(params.category);
-  if (params.categoryAlreadyResolved && supplied && allowed.has(supplied)) {
+  if (
+    params.categoryAlreadyResolved &&
+    supplied &&
+    allowed.has(supplied) &&
+    automatic.has(supplied)
+  ) {
     return { category: supplied, origin: "already_resolved" };
   }
   const resolution = await resolveTransactionCategory({
@@ -487,6 +555,11 @@ export async function resolveModelChosenCategory(params: {
     householdId: params.householdId,
     transactionType,
     allowed,
+    automatic,
+    supported:
+      transactionType === "income"
+        ? merged.supportedIncomeSet
+        : merged.supportedExpenseSet,
     transaction: params.transaction,
     hint: { category: supplied, verified: true },
   });

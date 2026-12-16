@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { client, localPsqlArgs } from "./actors.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // Cross-feature Pocket journeys against the disposable stack. Every Pocket
@@ -13,7 +19,8 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // "update-financial-month-start-day", "confirm-recurring-occurrence",
 // "unconfirm-recurring-occurrence", "skip-recurring-occurrence",
 // "households-create-invite", "households-accept-invite" (via sharedSpace),
-// "generate-pocket-month-review", "pockets-month-review-notifications".
+// "generate-pocket-month-review", "pockets-month-review-notifications",
+// "manage-user-categories".
 
 const rpc = async (user, name, args) => unwrap(await user.client.rpc(name, args));
 
@@ -105,6 +112,73 @@ async function startDay(user, day) {
   const reply = await ok(user, "update-financial-month-start-day", { financialMonthStartDay: day });
   assert.equal(reply.results.financialMonthStartDay, day);
 }
+
+// A second signed-in device of the same user (its own session and token).
+async function secondDevice(user) {
+  const device = client();
+  unwrap(await device.auth.signInWithPassword({ email: user.email, password: user.password }));
+  return { id: user.id, email: user.email, password: user.password, client: device };
+}
+
+// Real concurrency: a separate psql session holds the database lock the
+// operation takes (named by `lockSql`, which must print the fixture id once it
+// holds the lock), every request is started, and the test waits until
+// PostgreSQL reports each one blocked behind it before releasing the lock.
+async function withOpenFixtureTransaction(lockSql, fixtureId, check) {
+  const lock = spawn("psql", [...localPsqlArgs(), "-v", `fixture_id=${fixtureId}`], { stdio: ["pipe", "pipe", "inherit"] });
+  const closed = once(lock, "close");
+  const lines = createInterface({ input: lock.stdout })[Symbol.asyncIterator]();
+  try {
+    lock.stdin.write(`
+      begin;
+      set local statement_timeout = '20s';
+      set local idle_in_transaction_session_timeout = '40s';
+      set local application_name = 'moneko-local-pocket-lock';
+      ${lockSql}
+    `);
+    assert.equal((await lines.next()).value, fixtureId);
+    return await check(async () => {
+      lock.stdin.end("commit;\n");
+      assert.equal((await closed)[0], 0);
+    });
+  } finally {
+    if (lock.exitCode === null && lock.signalCode === null) lock.kill();
+    await closed;
+  }
+}
+
+async function overlapWrites(lockSql, fixtureId, writeRequests) {
+  let pending;
+  try {
+    return await withOpenFixtureTransaction(lockSql, fixtureId, async (release) => {
+      pending = Promise.allSettled(writeRequests.map((request) => request()));
+      const blockedSql = `
+        with recursive blocked(pid) as (
+          select pid from pg_stat_activity where application_name = 'moneko-local-pocket-lock'
+          union
+          select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+        )
+        select count(*) - 1 from blocked;
+      `;
+      let waiting = 0;
+      const deadline = Date.now() + 20_000;
+      while (waiting < writeRequests.length && Date.now() < deadline) {
+        const { stdout } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", blockedSql], { timeout: 5000 });
+        waiting = Number(stdout.trim());
+        if (waiting < writeRequests.length) await delay(50);
+      }
+      assert.equal(waiting, writeRequests.length, "every request must queue behind the fixture's lock");
+      await release();
+      return (await pending).map((result) => {
+        if (result.status === "rejected") throw result.reason;
+        return result.value;
+      });
+    });
+  } finally {
+    await pending;
+  }
+}
+const advisoryKey = (expression) => `select :'fixture_id' from (select pg_advisory_xact_lock(hashtextextended(${expression}, 0))) held;`;
 
 test("regression: month saves create, edit and delete Pockets while every reader keeps the same budget and spend", { timeout: 300_000 }, async () => {
   const owner = await actor();
@@ -720,4 +794,501 @@ test("contracts: generate-pocket-month-review and pockets-month-review-notificat
   const before = await sqlJson(`select count(*)::int as count from public.notification_events where event_type = 'pockets_month_review'`);
   await refused(plus, "pockets-month-review-notifications", {}, 401);
   assert.deepEqual(await sqlJson(`select count(*)::int as count from public.notification_events where event_type = 'pockets_month_review'`), before);
+});
+
+const assignmentRows = (expenseId) => sqlJson(`select pocket_id, state from public.pocket_transaction_assignments
+  where expense_id = ${literal(expenseId)} order by pocket_id`);
+const policyRows = (expenseId) => sqlJson(`select mode from public.pocket_transaction_policies where expense_id = ${literal(expenseId)}`);
+const includedIn = async (expenseId) => (await assignmentRows(expenseId)).filter(({ state }) => state === "include").map(({ pocket_id }) => pocket_id);
+
+test("regression: two devices choosing, switching and restoring one expense's Pocket at the same moment leave one consistent state", { timeout: 300_000 }, async () => {
+  const phone = await actor();
+  const laptop = await secondDevice(phone);
+  const month = "2026-05-01";
+  const [food, home, gifts] = [randomUUID(), randomUUID(), randomUUID()];
+  const pocket = (name, rolloverGroupId, categories) => ({ name, rolloverGroupId, budgetAmountCents: 10000, categories });
+  await save(phone, { month, revision: 0, snapshot: { totalBudgetCents: 30000, pockets: [
+    pocket("Food", food, ["groceries"]), pocket("Home", home, ["household"]), pocket("Gifts", gifts, ["shopping"]),
+  ] } });
+  const chosen = await spend(phone, { amount: 10, category: "groceries", date: "2026-05-04" });
+  await assertSpend(phone, { month }, { Food: 1000, Gifts: 0, Home: 0 });
+  const policyLock = advisoryKey(`'pocket-policy:' || :'fixture_id'`);
+
+  // Device 1 picks Home while device 2 picks Gifts: one explicit Pocket survives.
+  const picks = await overlapWrites(policyLock, chosen.id, [
+    () => assign(phone, [{ expenseId: chosen.id, pocketId: home, state: "include" }]),
+    () => assign(laptop, [{ expenseId: chosen.id, pocketId: gifts, state: "include" }]),
+  ]);
+  assert.deepEqual(picks.map(({ success }) => success), [true, true]);
+  const [winner, ...extra] = await includedIn(chosen.id);
+  assert.deepEqual(extra, [], "an expense is explicitly in exactly one Pocket");
+  assert([home, gifts].includes(winner));
+  const loser = winner === home ? gifts : home;
+  assert.deepEqual((await assignmentRows(chosen.id)).filter(({ pocket_id }) => pocket_id === loser)
+    .every(({ state }) => state === "automatic"), true, "the other device's choice was moved off, not kept");
+  assert.deepEqual(await policyRows(chosen.id), [{ mode: "explicit" }]);
+  await assertSpend(phone, { month }, { Food: 0, Gifts: winner === gifts ? 1000 : 0, Home: winner === home ? 1000 : 0 });
+  assert.deepEqual(await assertSpend(laptop, { month }, { Food: 0, Gifts: winner === gifts ? 1000 : 0, Home: winner === home ? 1000 : 0 })
+    .then(({ pocket_membership_policies }) => pocket_membership_policies.map(({ expense_id }) => expense_id)), [chosen.id]);
+
+  // "Track automatically" on one device while the other picks the free Pocket.
+  const restoreAndPick = await overlapWrites(policyLock, chosen.id, [
+    () => assign(phone, [{ expenseId: chosen.id, membershipPolicy: "automatic" }]),
+    () => assign(laptop, [{ expenseId: chosen.id, pocketId: loser, state: "include" }]),
+  ]);
+  assert.deepEqual(restoreAndPick.map(({ success }) => success), [true, true]);
+  const included = await includedIn(chosen.id);
+  const policy = await policyRows(chosen.id);
+  if (policy.length) {
+    // The restore ran first: the later pick is the only explicit Pocket.
+    assert.deepEqual([included, policy], [[loser], [{ mode: "explicit" }]]);
+    await assertSpend(phone, { month }, { Food: 0, Gifts: loser === gifts ? 1000 : 0, Home: loser === home ? 1000 : 0 });
+  } else {
+    // The pick ran first and the restore cleared it: category rules only.
+    assert.deepEqual(included, [], "no explicit Pocket survives without its policy");
+    assert.deepEqual((await assignmentRows(chosen.id)).filter(({ state }) => state !== "automatic"), []);
+    await assertSpend(phone, { month }, { Food: 1000, Gifts: 0, Home: 0 });
+  }
+});
+
+test("regression: a Pocket month read that continues the month and a concurrent month save never duplicate or mix the month", { timeout: 300_000 }, async (t) => {
+  const phone = await actor();
+  const laptop = await secondDevice(phone);
+  const current = await rpc(phone, "pocket_current_anchor_month_v1", { p_user_id: phone.id });
+  const persistentFrom = await rpc(phone, "pocket_feature_from_month_v1", {
+    p_feature: "persistent_pockets", p_scope_kind: "personal", p_scope_id: phone.id,
+  });
+  if (persistentFrom > current) {
+    t.skip(`persistence starts ${persistentFrom}, after the current cycle ${current}`);
+    return;
+  }
+  const [year, monthNumber] = current.split("-").map(Number);
+  const previous = new Date(Date.UTC(year, monthNumber - 2, 1)).toISOString().slice(0, 10);
+  const lineage = randomUUID();
+  const source = await save(phone, { month: previous, revision: 0, snapshot: { totalBudgetCents: 5000, pockets: [
+    { name: "Groceries", budgetAmountCents: 5000, rolloverGroupId: lineage, categories: ["groceries"] },
+  ] } });
+  const monthLock = advisoryKey(`'personal:' || :'fixture_id' || ':EUR:${current}'`);
+  const currentBudgets = () => sqlJson(`select id, continued_from_budget_id from public.budgets
+    where user_id = ${literal(phone.id)} and household_id is null and upper(currency) = 'EUR' and period_month = ${literal(current)}`);
+  assert.deepEqual(await currentBudgets(), []);
+
+  // Device 1 opens the missing month (continuation) while device 2 saves it from scratch.
+  const customSnapshot = { totalBudgetCents: 7000, pockets: [{ name: "Custom", budgetAmountCents: 7000, categories: ["dining"] }] };
+  const [read, firstSave] = await overlapWrites(monthLock, phone.id, [
+    () => mobileMonth(phone, { month: current }),
+    () => trySave(laptop, { month: current, revision: 0, snapshot: customSnapshot }),
+  ]);
+  const budgets = await currentBudgets();
+  assert.equal(budgets.length, 1, "one budget row for the month, whoever got the lock first");
+  const stored = await sqlJson(`select e.name from public.budget_envelopes e where e.budget_id = ${literal(budgets[0].id)} order by e.name`);
+  if (firstSave.data?.success) {
+    assert.deepEqual([stored.map(({ name }) => name), budgets[0].continued_from_budget_id], [["Custom"], null]);
+    assert.deepEqual(read.envelopes.map(({ name }) => name), ["Custom"]);
+    assert.equal(read.server_revision, 1);
+  } else {
+    assert.equal(firstSave.error, null);
+    assert.deepEqual([firstSave.data.code, firstSave.data.currentRevision], ["REVISION_CONFLICT", 1]);
+    assert.deepEqual([stored.map(({ name }) => name), budgets[0].continued_from_budget_id], [["Groceries"], source.budgetId]);
+    assert.deepEqual(read.envelopes.map(({ name }) => name), ["Groceries"]);
+  }
+
+  // Two devices edit the same revision at once: one applies, the other is told to refresh.
+  const plan = await mobileMonth(phone, { month: current });
+  assert.equal(plan.server_revision, 1);
+  const [only] = plan.envelopes;
+  const categories = firstSave.data?.success ? ["dining"] : ["groceries"];
+  const edit = (amountCents) => ({
+    month: current, revision: 1, snapshot: { totalBudgetCents: amountCents, pockets: [{
+      id: only.id, name: only.name, budgetAmountCents: amountCents, rolloverGroupId: only.pocket_id, categories,
+    }] },
+  });
+  const outcomes = await overlapWrites(monthLock, phone.id, [
+    () => rpc(phone, "save_pockets_month_v1", saveArgs(phone, edit(6100))),
+    () => rpc(laptop, "save_pockets_month_v1", saveArgs(laptop, edit(6200))),
+  ]);
+  assert.deepEqual(outcomes.map(({ success }) => success).sort(), [false, true]);
+  const rejected = outcomes.find(({ success }) => !success);
+  assert.deepEqual([rejected.code, rejected.currentRevision], ["REVISION_CONFLICT", 2]);
+  const winning = outcomes[0].success ? 6100 : 6200;
+  const after = await mobileMonth(phone, { month: current });
+  assert.equal(after.server_revision, 2);
+  assert.deepEqual([after.budget.total_budget_cents, after.envelopes.map(({ base_budget_amount_cents }) => base_budget_amount_cents)],
+    [winning, [winning]], "the stored month is exactly the winner's, never a mix");
+  assert.equal((await currentBudgets()).length, 1);
+  assert.deepEqual(unwrap(await laptop.client.from("budget_envelopes").select("id").eq("budget_id", budgets[0].id)).length, 1);
+});
+
+test("regression: deleting the Pocket an expense was explicitly added to leaves it unassigned, never in another Pocket by category, until the Pocket returns or tracking is restored", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const [may, june] = ["2026-05-01", "2026-06-01"];
+  const [food, home] = [randomUUID(), randomUUID()];
+  const pocket = (name, rolloverGroupId, categories, extra = {}) => ({ name, rolloverGroupId, budgetAmountCents: 10000, categories, ...extra });
+  for (const month of [may, june]) {
+    await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 20000, pockets: [pocket("Food", food, ["groceries"]), pocket("Home", home, ["household"])] } });
+  }
+  await spend(owner, { amount: 10, category: "groceries", date: "2026-05-04" });
+  const chosenReply = await ok(owner, "save-expense", {
+    amount: 20, category: "groceries", currency: "EUR", date: "2026-05-06", accountId: null,
+    categoryAlreadyResolved: true, idempotencyKey: randomUUID(), pocketId: home,
+  });
+  const chosen = chosenReply.data;
+  let plan = await assertSpend(owner, { month: may }, { Food: 1000, Home: 2000 });
+  const ids = field(plan, "id");
+
+  // The Pocket is removed from May only.
+  await save(owner, { month: may, revision: plan.server_revision, snapshot: {
+    totalBudgetCents: 10000, pockets: [pocket("Food", food, ["groceries"], { id: ids.Food })], deletedPocketIds: [ids.Home],
+  } });
+  plan = await assertSpend(owner, { month: may }, { Food: 1000 });
+  assert.deepEqual(unassigned(plan), [["groceries", 2000]], "the explicitly chosen expense is unassigned, not moved to Food by its category");
+  assert.deepEqual(await includedIn(chosen.id), [home], "the decision is kept for the Pocket's lineage");
+  assert.deepEqual((await mobileMonth(owner, { month: june })).envelopes.map(({ name }) => name).sort(), ["Food", "Home"]);
+
+  // The same Pocket lineage returning makes the expense a member again.
+  await save(owner, { month: may, revision: plan.server_revision, snapshot: {
+    totalBudgetCents: 20000, pockets: [pocket("Food", food, ["groceries"], { id: ids.Food }), pocket("Home again", home, ["household"])],
+  } });
+  plan = await assertSpend(owner, { month: may }, { Food: 1000, "Home again": 2000 });
+  assert.deepEqual(unassigned(plan), []);
+
+  // Track automatically after the Pocket is gone again: the category rule decides.
+  await save(owner, { month: may, revision: plan.server_revision, snapshot: {
+    totalBudgetCents: 10000, pockets: [pocket("Food", food, ["groceries"], { id: ids.Food })], deletedPocketIds: [field(plan, "id")["Home again"]],
+  } });
+  await assertSpend(owner, { month: may }, { Food: 1000 });
+  assert.equal((await assign(owner, [{ expenseId: chosen.id, membershipPolicy: "automatic" }])).success, true);
+  plan = await assertSpend(owner, { month: may }, { Food: 3000 });
+  assert.deepEqual(unassigned(plan), []);
+  assert.deepEqual(await policyRows(chosen.id), []);
+  assert.deepEqual((await assignmentRows(chosen.id)).filter(({ state }) => state !== "automatic"), []);
+});
+
+test("regression: an expense a Pocket held explicitly in several Pockets before single selection keeps counting in each until the next explicit choice", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const month = "2026-05-01";
+  const [food, home, gifts] = [randomUUID(), randomUUID(), randomUUID()];
+  const pocket = (name, rolloverGroupId, categories, extra = {}) => ({ name, rolloverGroupId, budgetAmountCents: 10000, categories, ...extra });
+  await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 30000, pockets: [
+    pocket("Food", food, ["groceries"]), pocket("Home", home, ["household"]), pocket("Gifts", gifts, ["shopping"]),
+  ] } });
+  const legacy = await spend(owner, { amount: 10, category: "groceries", date: "2026-05-04" });
+  const other = await spend(owner, { amount: 5, category: "groceries", date: "2026-05-05" });
+  // The state single selection (20261217120100) found in production: no policy,
+  // two explicit inclusions. Written as the earlier migration's function wrote it.
+  await sql(`insert into public.pocket_transaction_assignments (expense_id, pocket_id, owner_user_id, state, last_mutation_id, updated_by)
+    values (${literal(legacy.id)}, ${literal(home)}, ${literal(owner.id)}, 'include', 'legacy-multi', ${literal(owner.id)}),
+           (${literal(legacy.id)}, ${literal(gifts)}, ${literal(owner.id)}, 'include', 'legacy-multi', ${literal(owner.id)})`);
+  const legacyState = () => sqlJson(`select pocket_id, state, revision::int, last_mutation_id from public.pocket_transaction_assignments
+    where expense_id = ${literal(legacy.id)} order by pocket_id`);
+  const kept = await legacyState();
+  assert.equal(kept.length, 2);
+
+  let plan = await assertSpend(owner, { month }, { Food: 1500, Gifts: 1000, Home: 1000 });
+  assert.deepEqual(plan.pocket_membership_policies, []);
+  assert.deepEqual(unassigned(plan), []);
+  for (const [pocketId, membership] of [[food, "category"], [home, "manual"], [gifts, "manual"]]) {
+    assert.deepEqual((await pocketDetails(owner, { month, pocketId })).members.filter(({ expense_id }) => expense_id === legacy.id)
+      .map((row) => row.membership), [membership]);
+  }
+
+  // Editing the plan and choosing a Pocket for another expense never touches it.
+  await save(owner, { month, revision: plan.server_revision, snapshot: { totalBudgetCents: 31000, pockets: [
+    pocket("Groceries", food, ["groceries"], { id: field(plan, "id").Food, budgetAmountCents: 11000 }),
+    pocket("Home", home, ["household"], { id: field(plan, "id").Home }), pocket("Gifts", gifts, ["shopping"], { id: field(plan, "id").Gifts }),
+  ] } });
+  await assertSpend(owner, { month }, { Gifts: 1000, Groceries: 1500, Home: 1000 });
+  assert.equal((await assign(owner, [{ expenseId: other.id, pocketId: home, state: "include" }])).success, true);
+  await assertSpend(owner, { month }, { Gifts: 1000, Groceries: 1000, Home: 1500 });
+  assert.deepEqual(await legacyState(), kept, "the legacy decisions are byte-for-byte unchanged");
+  await edit(owner, legacy.id, { amount_cents: 1200 });
+  await assertSpend(owner, { month }, { Gifts: 1200, Groceries: 1200, Home: 1700 });
+  assert.deepEqual(await legacyState(), kept);
+  assert.deepEqual(await policyRows(legacy.id), []);
+
+  // The user's next explicit choice for this expense makes it one Pocket.
+  const next = await assign(owner, [{ expenseId: legacy.id, pocketId: home, state: "include" }]);
+  assert.deepEqual(next.policies, [{ expenseId: legacy.id, membershipPolicy: "explicit" }]);
+  plan = await assertSpend(owner, { month }, { Gifts: 0, Groceries: 0, Home: 1700 });
+  assert.deepEqual(await includedIn(legacy.id), [home]);
+  assert.deepEqual(plan.pocket_membership_policies.map(({ expense_id }) => expense_id).sort(), [legacy.id, other.id].sort());
+  assert.deepEqual((await legacyState()).map(({ pocket_id, state }) => [pocket_id, state]).sort(),
+    [[home, "include"], [gifts, "automatic"]].sort());
+});
+
+test("regression: bank-origin rows count by their posted classification, wait while pending, and follow replacement, Pocket choices and removal", { timeout: 300_000 }, async () => {
+  // Rows are seeded as the bank sync writes them (the provider boundary); no
+  // provider call is made. Every Pocket and transaction action is a user's.
+  const owner = await actor();
+  const month = "2026-02-01";
+  const [food, home, fees] = [randomUUID(), randomUUID(), randomUUID()];
+  const pocket = (name, rolloverGroupId, categories) => ({ name, rolloverGroupId, budgetAmountCents: 100000, categories });
+  await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 300000, pockets: [
+    pocket("Food", food, ["groceries"]), pocket("Home", home, ["household"]), pocket("Fees", fees, ["bank fees"]),
+  ] } });
+  const connectionId = randomUUID();
+  const bankAccountId = randomUUID();
+  await sql(`
+    insert into public.bank_connections (id, user_id, plaid_item_id, status, item_status, item_health_state)
+    values (${literal(connectionId)}, ${literal(owner.id)}, ${literal(`item-${connectionId}`)}, 'active', 'active', 'healthy');
+    insert into public.bank_accounts (id, user_id, bank_connection_id, plaid_account_id, name, currency, type)
+    values (${literal(bankAccountId)}, ${literal(owner.id)}, ${literal(connectionId)}, ${literal(`acct-${bankAccountId}`)},
+      'Synthetic checking', 'EUR', 'depository');
+  `);
+  const bank = { posted: randomUUID(), pending: randomUUID(), refund: randomUUID(), transfer: randomUUID(), fee: randomUUID() };
+  // The database classifies a provider row from its payload (signed amount in
+  // units, pending flag, transaction code), exactly as for a synced row.
+  const bankRow = (id, key, date, category, cents, { code = "purchase", pending = false, refund = false } = {}) => {
+    const payload = { amount: (refund ? -cents : cents) / 100, pending, transaction_code: code };
+    return `(${literal(id)}, ${literal(owner.id)}, 'expense', ${literal(date)}, ${cents}, 'EUR', ${literal(category)}, 'plaid',
+      ${literal(`txn-${key}`)}, ${literal(bankAccountId)}, ${literal(JSON.stringify(payload))}::jsonb)`;
+  };
+  const insertBank = (...rows) => sql(`insert into public.expenses (id, user_id, type, date, amount_cents, currency, category, provider,
+    provider_transaction_id, bank_account_id, raw_provider_payload) values ${rows.join(", ")}`);
+  await insertBank(
+    bankRow(bank.posted, "posted", "2026-02-03", "groceries", 4500),
+    bankRow(bank.pending, "pending", "2026-02-04", "groceries", 3000, { pending: true }),
+    bankRow(bank.refund, "refund", "2026-02-05", "groceries", 500, { refund: true }),
+    bankRow(bank.transfer, "transfer", "2026-02-06", "groceries", 7000, { code: "transfer" }),
+    bankRow(bank.fee, "fee", "2026-02-07", "bank fees", 250, { code: "bank charge" }),
+  );
+  assert.deepEqual(await sqlJson(`select id, analytics_class, analytics_is_final, analytics_spending_multiplier::int as multiplier
+    from public.expenses where bank_account_id = ${literal(bankAccountId)} order by provider_transaction_id`).then((rows) =>
+    rows.map(({ id, ...rest }) => [Object.keys(bank).find((key) => bank[key] === id), rest])), [
+    ["fee", { analytics_class: "bank_fee", analytics_is_final: true, multiplier: 0 }],
+    ["pending", { analytics_class: "consumer_spend", analytics_is_final: false, multiplier: 0 }],
+    ["posted", { analytics_class: "consumer_spend", analytics_is_final: true, multiplier: 1 }],
+    ["refund", { analytics_class: "refund_or_reversal", analytics_is_final: true, multiplier: -1 }],
+    ["transfer", { analytics_class: "transfer_out", analytics_is_final: true, multiplier: 0 }],
+  ], "the provider classification the Pockets rely on");
+  // 4500 posted - 500 refund. The pending purchase, the transfer and the
+  // bank's own fee (class bank_fee, multiplier 0) are not Pocket spending.
+  let plan = await assertSpend(owner, { month }, { Fees: 0, Food: 4000, Home: 0 });
+  assert.deepEqual(unassigned(plan), [], "a pending purchase, a transfer or a bank fee is not unassigned spending");
+
+  // Only final rows with a spending effect take part in Pocket decisions.
+  for (const id of [bank.pending, bank.transfer]) {
+    assert.equal((await assign(owner, [{ expenseId: id, pocketId: home, state: "include" }])).code, "INELIGIBLE");
+  }
+  assert.deepEqual(await assignmentRows(bank.pending), []);
+
+  // The bank replaces the pending purchase by its posted version.
+  const replacement = randomUUID();
+  await sql(`update public.expenses set deleted_at = now(), deleted_reason = 'provider_removed', provider_deleted_at = now()
+    where id = ${literal(bank.pending)}`);
+  await insertBank(bankRow(replacement, "replacement", "2026-02-04", "groceries", 3100));
+  await assertSpend(owner, { month }, { Fees: 0, Food: 7100, Home: 0 });
+
+  // The user adds the posted purchase and the refund to Home.
+  assert.equal((await assign(owner, [
+    { expenseId: bank.posted, pocketId: home, state: "include" }, { expenseId: bank.refund, pocketId: home, state: "include" },
+  ])).success, true);
+  await assertSpend(owner, { month }, { Fees: 0, Food: 3100, Home: 4000 });
+
+  // The user recategorises, then deletes, the replacement purchase.
+  await edit(owner, replacement, { category: "household" });
+  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 7100 });
+  assert.equal((await ok(owner, "delete-expense", { expenseId: replacement })).deletedCount, 1);
+  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 4000 });
+
+  // The bank removes the refund; Track automatically returns the purchase to Food.
+  await sql(`update public.expenses set deleted_at = now(), deleted_reason = 'provider_removed', provider_deleted_at = now()
+    where id = ${literal(bank.refund)}`);
+  await assertSpend(owner, { month }, { Fees: 0, Food: 0, Home: 4500 });
+  assert.equal((await assign(owner, [{ expenseId: bank.posted, membershipPolicy: "automatic" }])).success, true);
+  plan = await assertSpend(owner, { month }, { Fees: 0, Food: 4500, Home: 0 });
+  assert.deepEqual(unassigned(plan), []);
+});
+
+test("regression: renaming or deleting a custom category moves automatic Pocket membership in every month and invalidates stale Pocket plans", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await ok(owner, "manage-user-categories", { action: "upsert", name: "Synthetic Gym", transactionType: "expense", iconKey: "tag" });
+  const [march, april] = ["2026-03-01", "2026-04-01"];
+  const [fitness, wellbeing] = [randomUUID(), randomUUID()];
+  const pockets = (extra = {}) => [
+    { name: "Fitness", rolloverGroupId: fitness, budgetAmountCents: 10000, categories: ["synthetic gym"], ...extra.Fitness },
+    { name: "Wellbeing", rolloverGroupId: wellbeing, budgetAmountCents: 10000, categories: ["synthetic gym", "health"], ...extra.Wellbeing },
+  ];
+  for (const month of [march, april]) await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 20000, pockets: pockets() } });
+  await spend(owner, { amount: 20, category: "synthetic gym", date: "2026-03-05" });
+  await spend(owner, { amount: 5, category: "health", date: "2026-03-06" });
+  await spend(owner, { amount: 30, category: "synthetic gym", date: "2026-04-10" });
+  const links = async (month) => Object.fromEntries((await sqlJson(`select e.name, array_agg(l.category order by l.category) as categories
+    from public.budget_envelopes e join public.budgets b on b.id = e.budget_id join public.envelope_category_links l on l.envelope_id = e.id
+    where b.user_id = ${literal(owner.id)} and b.period_month = ${literal(month)} group by e.name`)).map(({ name, categories }) => [name, categories]));
+  const expected = { March: { Fitness: 2000, Wellbeing: 2500 }, April: { Fitness: 3000, Wellbeing: 3000 } };
+  const march0 = await assertSpend(owner, { month: march }, expected.March);
+  const april0 = await assertSpend(owner, { month: april }, expected.April);
+
+  await ok(owner, "manage-user-categories", {
+    action: "rename", oldName: "Synthetic Gym", oldTransactionType: "expense", newName: "Synthetic Fitness", newTransactionType: "expense",
+  });
+  const march1 = await assertSpend(owner, { month: march }, expected.March);
+  const april1 = await assertSpend(owner, { month: april }, expected.April);
+  assert.deepEqual(await links(march), { Fitness: ["synthetic fitness"], Wellbeing: ["health", "synthetic fitness"] });
+  assert.deepEqual(await links(april), { Fitness: ["synthetic fitness"], Wellbeing: ["health", "synthetic fitness"] });
+  assert(march1.server_revision > march0.server_revision && april1.server_revision > april0.server_revision,
+    "the relabel is a Pocket change another device must refresh");
+  // A device still holding the old categories cannot write them back.
+  const staleRename = await rpc(owner, "save_pockets_month_v1", saveArgs(owner, {
+    month: march, revision: march0.server_revision,
+    snapshot: { totalBudgetCents: 20000, pockets: pockets({ Fitness: { id: field(march0, "id").Fitness }, Wellbeing: { id: field(march0, "id").Wellbeing } }) },
+  }));
+  assert.equal(staleRename.code, "REVISION_CONFLICT");
+  assert.deepEqual(await links(march), { Fitness: ["synthetic fitness"], Wellbeing: ["health", "synthetic fitness"] });
+
+  // Deleting it re-points the Pockets to the fallback; a Pocket that already
+  // tracks the fallback keeps one link and counts each expense once.
+  await ok(owner, "manage-user-categories", { action: "delete", name: "synthetic fitness", transactionType: "expense", fallbackCategory: "health" });
+  await assertSpend(owner, { month: march }, { Fitness: 2500, Wellbeing: 2500 });
+  await assertSpend(owner, { month: april }, { Fitness: 3000, Wellbeing: 3000 });
+  assert.deepEqual(await links(march), { Fitness: ["health"], Wellbeing: ["health"] });
+  assert.deepEqual(await links(april), { Fitness: ["health"], Wellbeing: ["health"] });
+  assert.deepEqual(unassigned(await mobileMonth(owner, { month: march })), []);
+});
+
+test("regression: Space Pockets follow shared, split and settled expenses through roles, category edits, deletes and a move to Personal", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const third = await actor();
+  const householdId = await sharedSpace(owner, [member, third]);
+  const month = "2026-06-01";
+  const space = { month, householdId };
+  const personal = { month };
+  const [spaceFood, mine] = [randomUUID(), randomUUID()];
+  await save(owner, { month, householdId, revision: 0, snapshot: { totalBudgetCents: 20000, pockets: [
+    { name: "Food", rolloverGroupId: spaceFood, budgetAmountCents: 20000, categories: ["groceries"] },
+  ] } });
+  await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 10000, pockets: [
+    { name: "Mine", rolloverGroupId: mine, budgetAmountCents: 10000, categories: ["groceries"] },
+  ] } });
+  const shared = (who, amount, date, extra = {}) => spend(who, { amount, category: "groceries", date, householdId, ...extra });
+  const everyoneSees = async (expected, personalExpected = { Mine: 0 }) => {
+    for (const viewer of [owner, member, third]) await assertSpend(viewer, space, expected);
+    await assertSpend(owner, personal, personalExpected);
+  };
+  const stored = async (id) => (await sqlJson(`select amount_cents::int as cents, category, household_id, deleted_at is null as active
+    from public.expenses where id = ${literal(id)}`))[0];
+
+  // A member's split expense counts once, in full, for every member; the Space's rows are not Personal.
+  const paid = await shared(member, 25, "2026-06-10");
+  await everyoneSees({ Food: 2500 });
+
+  // A recorded payment changes who owes whom, never Pocket spending.
+  const calculation = unwrap(await owner.client.rpc("households_get_settlement_calculation_v3", {
+    p_household_id: householdId, p_member_user_id: member.id, p_currency: "EUR",
+  }));
+  const settlement = unwrap(await owner.client.rpc("households_settle_amount_and_notify_v2", {
+    p_household_id: householdId, p_member_user_id: member.id, p_currency: "EUR", p_mode: "to_member",
+    p_amount_cents: 200, p_expected_snapshot_token: calculation.snapshot_token, p_client_mutation_id: randomUUID(),
+  }));
+  assert.equal(settlement.status, "applied");
+  await everyoneSees({ Food: 2500 });
+
+  // The settled expense is locked: deletion and amount changes are refused, nothing moves.
+  assert.equal((await refused(member, "delete-expense", { expenseId: paid.id }, 422)).code, "SETTLED_EXPENSE_LOCKED");
+  assert.equal((await refused(owner, "update-expense", { expenseId: paid.id, updates: { amount_cents: 9900 } }, 400)).code, "VALIDATION_ERROR");
+  assert.deepEqual(await stored(paid.id), { cents: 2500, category: "groceries", household_id: householdId, active: true });
+  await everyoneSees({ Food: 2500 });
+  // It still follows its category, which owes nothing to anyone.
+  await edit(owner, paid.id, { category: "dining" });
+  const recategorised = await mobileMonth(third, space);
+  assert.deepEqual(spentByName(recategorised), { Food: 0 });
+  assert.deepEqual(unassigned(recategorised), [["dining", 2500]]);
+  await edit(owner, paid.id, { category: "groceries" });
+  await everyoneSees({ Food: 2500 });
+
+  // Roles: another ordinary member cannot change a member's expense; the Space owner can.
+  const later = await shared(member, 10, "2026-06-11");
+  await everyoneSees({ Food: 3500 });
+  assert.equal((await refused(third, "update-expense", { expenseId: later.id, updates: { amount_cents: 1 } }, 403)).code, "SPACE_ROLE_REQUIRED");
+  assert.equal((await refused(third, "delete-expense", { expenseId: later.id }, 403)).code, "SPACE_ROLE_REQUIRED");
+  await everyoneSees({ Food: 3500 });
+  await edit(owner, later.id, { amount_cents: 1500 });
+  await everyoneSees({ Food: 4000 });
+  assert.equal((await ok(owner, "delete-expense", { expenseId: later.id })).deletedCount, 1);
+  await everyoneSees({ Food: 2500 });
+
+  // An explicit Space Pocket, then a move to Personal: the choice is cleared and Personal tracks by category.
+  const explicit = await shared(owner, 8, "2026-06-12", { pocketId: spaceFood });
+  await everyoneSees({ Food: 3300 });
+  assert.deepEqual(await policyRows(explicit.id), [{ mode: "explicit" }]);
+  assert.deepEqual(await includedIn(explicit.id), [spaceFood]);
+  await ok(owner, "update-expense", { expenseId: explicit.id, updates: { household_id: null, account_id: null } });
+  assert.deepEqual(await stored(explicit.id), { cents: 800, category: "groceries", household_id: null, active: true });
+  assert.deepEqual(await policyRows(explicit.id), [], "a move to another Space clears the explicit choice");
+  assert.deepEqual(await assignmentRows(explicit.id), []);
+  await everyoneSees({ Food: 2500 }, { Mine: 800 });
+  assert.deepEqual(unwrap(await member.client.from("expenses").select("id").eq("id", explicit.id)), [], "the moved expense is private to its owner");
+});
+
+test("regression: with a start day other than 1 the current cycle continues the previous cycle's Pockets, counts its own dates and carries only the previous cycle's balance", { timeout: 300_000 }, async (t) => {
+  const owner = await actor();
+  // Cycle arithmetic worked out here, not asked of the database. The start day
+  // is three days before today (UTC, at least 2, at most 28) so today's cycle
+  // starts this month and persistence already covers it.
+  const now = new Date();
+  const cycleDayNumber = Math.min(Math.max(now.getUTCDate() - 3, 2), 28);
+  await startDay(owner, cycleDayNumber);
+  const monthStart = (offset) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+  const anchorOffset = now.getUTCDate() >= cycleDayNumber ? 0 : -1;
+  const anchor = monthStart(anchorOffset);
+  const previousAnchor = monthStart(anchorOffset - 1);
+  const iso = (date) => date.toISOString().slice(0, 10);
+  const cycleDay = (month, day) => iso(new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), day)));
+  const reported = await rpc(owner, "pocket_current_anchor_month_v1", { p_user_id: owner.id });
+  assert.equal(reported, iso(anchor), "the start day begins the cycle that holds today");
+  const persistentFrom = await rpc(owner, "pocket_feature_from_month_v1", {
+    p_feature: "persistent_pockets", p_scope_kind: "personal", p_scope_id: owner.id,
+  });
+  if (persistentFrom > reported) {
+    t.skip(`persistence starts ${persistentFrom}, after the current cycle ${reported}`);
+    return;
+  }
+
+  const lineage = randomUUID();
+  const source = await save(owner, { month: iso(previousAnchor), revision: 0, snapshot: { totalBudgetCents: 5000, pockets: [
+    { name: "Groceries", budgetAmountCents: 5000, rolloverGroupId: lineage, rolloverEnabled: true, categories: ["groceries"] },
+  ] } });
+  const nextCycleStart = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), cycleDayNumber));
+  const lastDayOfPrevious = iso(new Date(nextCycleStart.getTime() - 86_400_000));
+  await spend(owner, { amount: 10, category: "groceries", date: lastDayOfPrevious });
+  await spend(owner, { amount: 4, category: "groceries", date: iso(nextCycleStart) });
+  await spend(owner, { amount: 2, category: "groceries", date: iso(now) });
+
+  const previous = await assertSpend(owner, { month: iso(previousAnchor) }, { Groceries: 1000 });
+  assert.equal(previous.period_month, cycleDay(previousAnchor, cycleDayNumber));
+  const current = await assertSpend(owner, { month: iso(anchor) }, { Groceries: 600 });
+  assert.equal(current.period_month, iso(nextCycleStart));
+  assert.equal(current.budget.is_continuation, true);
+  assert.equal(current.budget.continued_from_budget_id, source.budgetId);
+  const continued = pocketNamed(current, "Groceries");
+  assert.deepEqual([continued.pocket_id, continued.base_budget_amount_cents, continued.automatic_incoming_cents, continued.available_budget_cents,
+    continued.remaining_cents], [lineage, 5000, 4000, 9000, 8400],
+  "5000 allocated - 1000 spent in the previous cycle carries; the start day itself belongs to the new cycle");
+});
+
+test("regression: renaming or deleting a custom category with years of saved Pocket months relabels every month's Pocket links", { timeout: 600_000 }, async () => {
+  const owner = await actor();
+  await ok(owner, "manage-user-categories", { action: "upsert", name: "Synthetic Gym", transactionType: "expense", iconKey: "tag" });
+  const lineages = Array.from({ length: 8 }, () => randomUUID());
+  const months = Array.from({ length: 46 }, (_, index) => new Date(Date.UTC(2022, index, 1)).toISOString().slice(0, 10));
+  for (const month of months) {
+    await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 80000, pockets: lineages.map((rolloverGroupId, index) => ({
+      name: `Pocket ${index}`, rolloverGroupId, budgetAmountCents: 10000,
+      categories: index === 0 ? ["synthetic gym"] : [["groceries", "dining", "transportation", "shopping", "household", "health", "travel"][index - 1]],
+    })) } });
+  }
+  await spend(owner, { amount: 12.34, category: "synthetic gym", date: "2025-06-10" });
+  const linkCount = async (category) => (await sqlJson(`select count(*)::int as count from public.envelope_category_links l
+    join public.budget_envelopes e on e.id = l.envelope_id where e.user_id = ${literal(owner.id)} and l.category = ${literal(category)}`))[0].count;
+  assert.equal(await linkCount("synthetic gym"), 46);
+  assert.equal(spentByName(await mobileMonth(owner, { month: "2025-06-01" }))["Pocket 0"], 1234);
+
+  await ok(owner, "manage-user-categories", {
+    action: "rename", oldName: "Synthetic Gym", oldTransactionType: "expense", newName: "Synthetic Fitness", newTransactionType: "expense",
+  });
+  assert.equal(await linkCount("synthetic gym"), 0, "no month keeps the old name");
+  assert.equal(await linkCount("synthetic fitness"), 46);
+  assert.equal(spentByName(await mobileMonth(owner, { month: "2025-06-01" }))["Pocket 0"], 1234);
 });

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { localPsqlArgs } from "./actors.mjs";
 import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // Persistence paths shared by the automated logging channels: AI multi-item
@@ -425,4 +430,384 @@ test("contracts: \"file-import-maintenance\" runs for the scheduler only and is 
     const reply = await call(null, "file-import-maintenance", {}, { headers: internal() });
     assert.equal(reply.status, 204, reply.text.slice(0, 200));
   }
+});
+
+// ── email-import-review-submit, live ──────────────────────────────────────
+// The submit step calls no provider: it reads the stored review, saves through
+// save-transactions-batch and records each item's outcome. These scenarios run
+// the real Edge Function against the real database (the handler suite
+// tests/email-import-review-submit-handler.test.mjs keeps the in-memory cases).
+
+const submitReview = (review, body = {}) => call(null, "email-import-review-submit",
+  { reviewId: review.reviewId, token: review.token, version: 1, ...body }, { token: undefined });
+const decide = (review, choices) => ({
+  decisions: review.itemIds.map((itemId, index) => choices[index] === "decline"
+    ? { itemId, decline: true }
+    : { itemId, optionIds: choices[index] }),
+});
+const currencyQuestion = (codes) => [{
+  field: "currency", choices: codes.map((code) => ({ id: `issue:0:${code}`, value: code })),
+}];
+const heldItem = (overrides = {}) => ({
+  candidate: { type: "expense", amount: 12.5, currency: "EUR", merchant: "Panadería Sol", date, category: "groceries",
+    heldForDestination: true, ...overrides },
+  issues: [], evidence: "",
+});
+
+async function seedReview(user, { importContext = {}, items }) {
+  const reviewId = randomUUID();
+  const eventId = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const itemIds = items.map(() => randomUUID());
+  const context = { householdId: null, isPortfolio: false, accountId: null, ...importContext };
+  await sql(`
+    insert into public.email_import_events (id, provider_email_id, sender_email, normalized_sender_email, user_id, status, result)
+    values (${literal(eventId)}, ${literal(randomUUID())}, 'receipts@example.test', 'receipts@example.test',
+      ${literal(user.id)}, 'awaiting_review',
+      ${literal(JSON.stringify({ importContext: context, emailSummary: { subjectLine: "Tickets" } }))}::jsonb);
+    insert into public.email_import_reviews (id, email_import_event_id, user_id, token_hash, expires_at)
+    values (${literal(reviewId)}, ${literal(eventId)}, ${literal(user.id)},
+      ${literal(createHash("sha256").update(token).digest("hex"))}, now() + interval '1 day');
+    insert into public.email_import_review_items (id, review_id, source_index, candidate, evidence_text, issues, options,
+      save_idempotency_key, evidence_expires_at)
+    values ${items.map((item, index) => `(${literal(itemIds[index])}, ${literal(reviewId)}, ${index},
+      ${literal(JSON.stringify(item.candidate))}::jsonb, ${literal(item.evidence ?? "")},
+      ${literal(JSON.stringify(item.issues ?? []))}::jsonb, '[]'::jsonb,
+      ${literal(`email-review-item:${randomUUID()}`)}, now() + interval '1 hour')`).join(",\n")};
+  `);
+  return { reviewId, eventId, token, itemIds };
+}
+const reviewState = async (review) => ({
+  review: (await sqlJson(`select status, processing_attempt_count::int as attempts, last_error from public.email_import_reviews
+    where id = ${literal(review.reviewId)}`))[0],
+  event: (await sqlJson(`select status, result->'reviewSummary' as summary from public.email_import_events
+    where id = ${literal(review.eventId)}`))[0],
+  items: await sqlJson(`select save_status, save_result->>'id' as saved_id, save_result->>'code' as code
+    from public.email_import_review_items where review_id = ${literal(review.reviewId)} order by source_index`),
+});
+
+// Holds a lock in an open transaction while `request` is in flight, waits until
+// the request is genuinely blocked behind it, runs `whileBlocked`, then commits.
+async function overlapWithLock(lockSql, fixtureId, request, whileBlocked) {
+  const lock = spawn("psql", [...localPsqlArgs(), "-v", `fixture_id=${fixtureId}`], { stdio: ["pipe", "pipe", "inherit"] });
+  const closed = once(lock, "close");
+  const lines = createInterface({ input: lock.stdout })[Symbol.asyncIterator]();
+  let pending;
+  try {
+    lock.stdin.write(`begin;
+      set local statement_timeout = '30s';
+      set local idle_in_transaction_session_timeout = '60s';
+      set local application_name = 'moneko-automation-lock';
+      ${lockSql}
+    `);
+    assert.equal((await lines.next()).value, fixtureId);
+    pending = request();
+    const deadline = Date.now() + 20_000;
+    let waiting = 0;
+    while (waiting < 1 && Date.now() < deadline) {
+      waiting = Number(await sql(`with recursive blocked(pid) as (
+          select pid from pg_stat_activity where application_name = 'moneko-automation-lock'
+          union
+          select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+        ) select count(*) - 1 from blocked`));
+      if (waiting < 1) await delay(50);
+    }
+    assert.equal(waiting >= 1, true, "the request must be queued behind the fixture's lock");
+    await whileBlocked();
+    lock.stdin.end("commit;\n");
+    assert.equal((await closed)[0], 0);
+    return await pending;
+  } finally {
+    if (lock.exitCode === null && lock.signalCode === null) lock.kill();
+    await closed;
+    await pending?.catch(() => {});
+  }
+}
+
+test("regression: \"email-import-review-submit\" saves each answered item once, in its chosen currency, and reports only what is stored", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  const other = await actor();
+  const eur = await wallet(user);
+  const review = await seedReview(user, {
+    importContext: { accountId: eur.id },
+    items: [
+      { candidate: { type: "expense", amount: 12.5, merchant: "Panadería Sol", date, category: "groceries" },
+        evidence: "Panadería Sol — Ticket 0042 — Importe total 12.50", issues: currencyQuestion(["EUR", "JPY"]) },
+      { candidate: { type: "expense", amount: 1280, merchant: "セブンイレブン", date, category: "groceries" },
+        evidence: "セブンイレブン 新宿店 合計 1280 円", issues: currencyQuestion(["JPY", "EUR"]) },
+      { candidate: { type: "expense", amount: 99, merchant: "Never Wanted", date, category: "groceries", currency: "EUR" },
+        evidence: "Never Wanted 99.00 EUR" },
+    ],
+  });
+
+  // Nothing is saved for a stale version, a foreign answer, a missing answer or an answer outside the stored choices.
+  assert.equal((await submitReview(review, { ...decide(review, [["issue:0:EUR"], ["issue:0:JPY"], "decline"]), version: 2 })).status, 409);
+  for (const choices of [[["issue:0:USD"], ["issue:0:JPY"], "decline"], [[], ["issue:0:JPY"], "decline"]]) {
+    assert.deepEqual((await submitReview(review, decide(review, choices))).body, { status: "invalid" });
+  }
+  assert.equal((await submitReview(review, { decisions: [{ itemId: randomUUID(), optionIds: ["issue:0:EUR"] }] })).status, 400);
+  assert.deepEqual(await rowsOf(user.id), []);
+  assert.equal((await reviewState(review)).review.status, "pending");
+
+  const done = await submitReview(review, decide(review, [["issue:0:EUR"], ["issue:0:JPY"], "decline"]));
+  assert.equal(done.status, 200, done.text.slice(0, 300));
+  assert.equal(done.body.status, "completed");
+  assert(!done.text.includes("Ticket 0042"), "email evidence never leaves the database");
+
+  const stored = await rowsOf(user.id);
+  assert.deepEqual(stored.map(({ currency, amount_cents, account_id, household_id }) => [currency, amount_cents, account_id, household_id]), [
+    ["EUR", 1250, eur.id, null],
+    ["JPY", 128_000, null, null], // never bound to the EUR import wallet
+  ]);
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 1250, "only the EUR receipt moves the EUR wallet");
+  assert.deepEqual(done.body.items.map(({ saveStatus, transactionId }) => [saveStatus, transactionId ?? null]),
+    [["saved", stored[0].id], ["saved", stored[1].id], ["declined", null]],
+    "each item reports the transaction that exists");
+  assert.deepEqual(await sqlJson(`select count(*)::int as n from public.expenses where import_request_key like 'email-review-item:%' and user_id = ${literal(user.id)}`),
+    [{ n: 2 }]);
+  const state = await reviewState(review);
+  assert.deepEqual([state.review.status, state.event.status, state.items.map(({ save_status }) => save_status)],
+    ["completed", "processed", ["saved", "saved", "declined"]]);
+  assert.deepEqual({ ...state.event.summary }, { savedCount: 2, duplicateCount: 0, declinedCount: 1, failedCount: 0 });
+
+  // A finished review is only shown again; another user's rows and wallet are untouched.
+  const replay = await submitReview(review, decide(review, [["issue:0:EUR"], ["issue:0:JPY"], "decline"]));
+  assert.equal(replay.body.status, "completed");
+  assert.equal((await rowsOf(user.id)).length, 2);
+  assert.deepEqual(await rowsOf(other.id), []);
+});
+
+test("regression: \"email-import-review-submit\" with a refused, a duplicate and a valid item stores only the valid one and does not call the review complete", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  // A transaction the user already has: same type, day, amount, currency, category and description.
+  const existing = await ok(user, "save-expense", {
+    userId: user.id, amount: 20, category: "groceries", categoryAlreadyResolved: true, currency: "EUR", date, accountId: null,
+    idempotencyKey: randomUUID(), clientMutationId: randomUUID(),
+  });
+  const review = await seedReview(user, { items: [
+    heldItem({ amount: 8.4, merchant: "Kiosk Ost" }),
+    heldItem({ currency: "XYZ", amount: 3 }), // a currency Moneko does not record is refused, never replaced
+    heldItem({ amount: 20, merchant: "Same as the one saved by hand" }),
+    heldItem({ amount: 5.1, currency: "USD", merchant: "Deli" }),
+  ] });
+
+  const reply = await submitReview(review, decide(review, [[], [], [], []]));
+  assert.equal(reply.status, 200, reply.text.slice(0, 300));
+  assert.equal(reply.body.status, "failed", "a refused item makes the review failed, not completed");
+  const stored = await rowsOf(user.id);
+  assert.deepEqual(stored.map(({ currency, amount_cents }) => [currency, amount_cents]),
+    [["USD", 510], ["EUR", 840], ["EUR", 2000]],
+    "the refused currency stored nothing; the duplicate stored nothing new");
+  assert(stored.some(({ id }) => id === existing.data.id));
+  const state = await reviewState(review);
+  assert.deepEqual(state.items.map(({ save_status }) => save_status), ["saved", "failed", "duplicate", "saved"]);
+  assert.deepEqual(reply.body.items.map(({ saveStatus, transactionId }) => [saveStatus, transactionId ?? null]), [
+    ["saved", stored.find(({ amount_cents }) => amount_cents === 840).id], ["failed", null], ["duplicate", null],
+    ["saved", stored.find(({ amount_cents }) => amount_cents === 510).id],
+  ], "only stored transactions are reported with an id");
+  assert.deepEqual([state.review.status, state.event.status], ["failed", "failed"]);
+  assert.deepEqual({ ...state.event.summary }, { savedCount: 2, duplicateCount: 1, declinedCount: 0, failedCount: 1 });
+
+  const again = await submitReview(review, decide(review, [[], [], [], []]));
+  assert.equal(again.body.status, "failed");
+  assert.equal((await rowsOf(user.id)).length, 3, "a terminal review saves nothing more");
+});
+
+test("regression: leaving the Space between the claim and the save keeps the review pending, saves nothing in the Space, and saves once to the chosen destination", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const space = await sharedSpace(owner, [member], { name: "Piso compartido" });
+  const review = await seedReview(member, { importContext: { householdId: space }, items: [
+    heldItem({ amount: 7.25 }), heldItem({ amount: 3.5, merchant: "Kiosk Ost" }),
+  ] });
+
+  // Hold the first item's row: the submission has claimed the review and is
+  // about to mark the item, so the user leaves the Space at exactly that point.
+  const interrupted = await overlapWithLock(
+    "select id from public.email_import_review_items where id = :'fixture_id' for update;", review.itemIds[0],
+    () => submitReview(review, decide(review, [[], []])),
+    () => sql(`delete from public.household_members where household_id = ${literal(space)} and user_id = ${literal(member.id)}`),
+  );
+  assert.equal(interrupted.status, 200, interrupted.text.slice(0, 300));
+  assert.equal(interrupted.body.status, "pending", "the review stays open with its transactions");
+  assert.equal(interrupted.body.actionRequired, "choose_destination");
+  assert(!interrupted.body.destinations.some(({ id }) => id === space), "the Space they left is not offered");
+  assert.deepEqual(await rowsOf(member.id), [], "nothing was saved: not in the Space, not in Personal");
+  assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(space)}`), []);
+  const held = await reviewState(review);
+  assert.deepEqual([held.review.status, held.review.last_error, held.event.status],
+    ["pending", "DESTINATION_UNAVAILABLE", "awaiting_review"], "not retried, not finalized");
+
+  const chosen = await submitReview(review, { ...decide(review, [[], []]), destinationId: "personal" });
+  assert.equal(chosen.status, 200, chosen.text.slice(0, 300));
+  assert.equal(chosen.body.status, "completed");
+  assert.deepEqual((await rowsOf(member.id)).map(({ amount_cents, household_id }) => [amount_cents, household_id]),
+    [[350, null], [725, null]], "each item exists once, in Personal");
+  assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(space)}`), []);
+  assert.deepEqual((await reviewState(review)).items.map(({ save_status }) => save_status), ["saved", "saved"]);
+  assert.equal((await submitReview(review, { ...decide(review, [[], []]), destinationId: "personal" })).body.status, "completed");
+  assert.equal((await rowsOf(member.id)).length, 2, "a repeated submission stores nothing more");
+});
+
+test("regression: \"email-import-review-submit\" refuses a review of more than 100 items before claiming or saving anything", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  const review = await seedReview(user, { items: Array.from({ length: 101 }, (_, index) => heldItem({ amount: 1 + index })) });
+  const reply = await submitReview(review, decide(review, review.itemIds.map(() => [])));
+  assert.notEqual(reply.status, 200, "an oversized review is never saved");
+  assert.deepEqual(await rowsOf(user.id), []);
+  const state = await reviewState(review);
+  assert.deepEqual([state.review.status, state.review.attempts, state.event.status], ["pending", 0, "awaiting_review"]);
+  assert(state.items.every(({ save_status }) => save_status === "pending"));
+});
+
+// ── save-wallet-transaction (iOS Wallet / notification shortcut and the Android
+// listener's save step), live. No model key is configured, so the category
+// falls back the way a provider outage does; everything else is the real path.
+
+const walletCapture = (overrides = {}, transaction = {}) => ({
+  captureSource: "ios_wallet_shortcut",
+  idempotencyKey: `ios:${randomUUID()}`,
+  clientCreatedAt: `${date}T09:30:00Z`,
+  transaction: { amount: 23.4, currency: "EUR", merchantName: "Mercadona", date, ...transaction },
+  ...overrides,
+});
+const captureEvents = (userId) => sqlJson(`select status, expense_id from public.wallet_capture_events
+  where user_id = ${literal(userId)} order by created_at`);
+
+test("contracts: \"save-wallet-transaction\" stores a capture once, only in a matching wallet and a Space the user belongs to, and replays return the stored row", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  const other = await actor();
+  const eur = await wallet(user);
+  const foreign = await wallet(other);
+  const foreignSpace = await sharedSpace(other, []);
+
+  assert.equal((await refused(user, "save-wallet-transaction", walletCapture({ accountId: eur.id }), 403)).code, "SUBSCRIPTION_REQUIRED");
+  assert.deepEqual(await rowsOf(user.id), [], "an unentitled capture saves nothing");
+  await grantPlus(user.id);
+
+  for (const [body, status, what] of [
+    [walletCapture({ captureSource: "bogus" }), 400, "unknown source"],
+    [walletCapture({}, { amount: 0 }), 400, "zero amount"],
+    [walletCapture({ accountId: "nope" }), 400, "malformed wallet id"],
+    [walletCapture({ accountId: foreign.id }), 400, "another user's wallet"],
+    [walletCapture({ accountId: eur.id }, { currency: "USD" }), 400, "a USD capture never binds the EUR wallet"],
+    [walletCapture({}, { currency: "XYZ" }), 400, "an unsupported currency"],
+    [walletCapture({ householdId: foreignSpace }), 403, "a Space the user does not belong to"],
+  ]) {
+    const reply = await call(user, "save-wallet-transaction", body);
+    assert.equal(reply.status, status, `${what}: ${reply.status} ${reply.text.slice(0, 200)}`);
+    assert.notEqual(reply.body?.success, true, what);
+  }
+  assert.deepEqual(await rowsOf(user.id), []);
+  assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(foreignSpace)}`), []);
+  assert.deepEqual(await captureEvents(user.id), [], "refused captures leave no claim behind");
+  assert.equal(await walletBalance(user, eur.id), 10_000);
+  assert.equal(await walletBalance(other, foreign.id), 10_000);
+
+  const body = walletCapture({ accountId: eur.id });
+  const saved = await ok(user, "save-wallet-transaction", body);
+  assert.deepEqual([saved.success, saved.duplicate, saved.data.currency, saved.data.amount_cents], [true, false, "EUR", 2340]);
+  const [row] = await rowsOf(user.id);
+  assert.deepEqual([row.id, row.type, row.amount_cents, row.currency, row.account_id, row.household_id, row.category],
+    [saved.data.id, "expense", 2340, "EUR", eur.id, null, saved.data.category], "the reply describes the stored row");
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 2340);
+  assert.deepEqual(await captureEvents(user.id), [{ status: "saved", expense_id: row.id }]);
+
+  const replay = await ok(user, "save-wallet-transaction", body);
+  assert.deepEqual([replay.duplicate, replay.data.id], [true, row.id]);
+  const concurrent = await Promise.all([1, 2, 3].map(() => call(user, "save-wallet-transaction", body)));
+  for (const { status, body: reply } of concurrent) {
+    assert(status === 200 || status === 409, `${status}`);
+    if (status === 200) assert.equal(reply.data.id, row.id);
+  }
+  assert.equal((await rowsOf(user.id)).length, 1, "a redelivered capture is one transaction");
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 2340);
+
+  const income = await ok(user, "save-wallet-transaction", walletCapture({ accountId: eur.id },
+    { type: "income", amount: 100, merchantName: "Employer" }));
+  assert.equal(income.data.amount_cents, 10_000);
+  assert.deepEqual((await rowsOf(user.id)).map(({ type, amount_cents }) => [type, amount_cents]), [["expense", 2340], ["income", 10_000]]);
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 2340 + 10_000);
+});
+
+test("regression: \"save-wallet-transaction\" never stores a guessed currency when the capture and the account name none", {
+  timeout: 240_000,
+}, async (t) => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const [contact] = await sqlJson(`select preferred_currency, wallet_capture_enabled from public.user_contacts where user_id = ${literal(user.id)}`);
+  t.diagnostic(`new user's contact row: ${JSON.stringify(contact)}`);
+  // Neither the capture nor the user's contact names a currency.
+  const reply = await call(user, "save-wallet-transaction", walletCapture({}, { currency: undefined }));
+  t.diagnostic(`no currency anywhere: ${reply.status} ${reply.text.slice(0, 300)}`);
+  assert.notEqual(reply.body?.success, true, "a capture with no currency evidence is refused");
+  assert.deepEqual(await rowsOf(user.id), []);
+  await sql(`insert into public.user_contacts (user_id, wallet_capture_enabled) values (${literal(user.id)}, true)
+    on conflict (user_id) do update set preferred_currency = null, wallet_capture_enabled = true`);
+  const noPreference = await call(user, "save-wallet-transaction", walletCapture({}, { currency: undefined }));
+  t.diagnostic(`contact without a preferred currency: ${noPreference.status} ${noPreference.text.slice(0, 300)}`);
+  assert.notEqual(noPreference.body?.success, true, "a missing preferred currency never becomes USD");
+  assert.deepEqual(await rowsOf(user.id), []);
+
+  // The user's preferred currency is the documented default when the capture states none.
+  await sql(`update public.user_contacts set preferred_currency = 'JPY' where user_id = ${literal(user.id)}`);
+  const defaulted = await ok(user, "save-wallet-transaction", walletCapture({}, { currency: undefined, amount: 500 }));
+  assert.equal(defaulted.data.currency, "JPY");
+  assert.deepEqual((await rowsOf(user.id)).map(({ currency, amount_cents }) => [currency, amount_cents]), [["JPY", 50_000]]);
+});
+
+for (const isPortfolio of [false, true]) {
+  test(`regression: "save-wallet-transaction" does not store into a ${isPortfolio ? "Portfolio " : ""}Space the user leaves while the capture is being claimed`, {
+    timeout: 240_000,
+  }, async (t) => {
+    const owner = await actor();
+    const member = await actor();
+    const space = await sharedSpace(owner, [member]);
+    if (isPortfolio) await sql(`update public.households set is_portfolio = true where id = ${literal(space)}`);
+    await grantPlus(member.id);
+    const scope = `${space}:${isPortfolio ? "portfolio" : "household"}`;
+    const body = walletCapture({ householdId: space, isPortfolio }, { amount: 17.77 });
+
+    const reply = await overlapWithLock(
+      `select :'fixture_id' from (select pg_advisory_xact_lock(hashtext(concat_ws('|', ${literal(member.id)}, ${literal(scope)}, 'expense', '1777'))::bigint)) s;`,
+      randomUUID(),
+      () => call(member, "save-wallet-transaction", body),
+      () => sql(`delete from public.household_members where household_id = ${literal(space)} and user_id = ${literal(member.id)}`),
+    );
+    t.diagnostic(`${reply.status} ${reply.text.slice(0, 300)}`);
+    const inSpace = await sqlJson(`select id, user_id from public.expenses where household_id = ${literal(space)}`);
+    const claimed = await captureEvents(member.id);
+    if (reply.body?.success === true) {
+      // A success must be a real stored row, and a former member must not have written into the Space.
+      assert.deepEqual(inSpace, [], "a capture saved after the user left the Space must not land in it");
+    } else {
+      assert.deepEqual(inSpace, []);
+      assert(claimed.every(({ status }) => status !== "processing"), "a refused capture releases its claim");
+    }
+    assert.deepEqual(await rowsOf(member.id), [], "and nothing falls back to Personal");
+  });
+}
+
+// ── provider-fed entry points: they boot and fail closed with no provider, signature or key ──
+
+test("contracts: the provider-fed entry points boot and persist nothing without a verified provider message", { timeout: 240_000 }, async (t) => {
+  const user = await actor();
+  const before = (await rowsOf(user.id)).length;
+  const probes = [
+    ["analyze-expense", user, { text: "lunch 12 EUR", currency: "EUR" }],
+    ["analyze-expense", null, { text: "lunch 12 EUR" }],
+    ["telegram-ai-bot", null, { update_id: 1, message: { message_id: 1, chat: { id: 1 }, text: "spent 5 eur" } }],
+    ["twilio-whatsapp-ai-bot", null, "From=whatsapp%3A%2B15550001111&Body=spent+5+eur&MessageSid=SMsynthetic"],
+    ["twilio-sms-receiver", null, "From=%2B15550001111&Body=hello&MessageSid=SMsynthetic"],
+    ["resend-inbound-webhook", null, { type: "email.received", data: { email_id: randomUUID(), from: "a@example.test", to: ["b@example.test"] } }],
+  ];
+  for (const [name, caller, body] of probes) {
+    const headers = typeof body === "string" ? { "content-type": "application/x-www-form-urlencoded" } : {};
+    const reply = await call(caller, name, body, { headers, token: caller ? undefined : undefined });
+    t.diagnostic(`${name}${caller ? " (signed in)" : ""}: ${reply.status} ${reply.text.slice(0, 160)}`);
+    assert.notEqual(reply.body?.success, true, `${name} must not report success`);
+    assert(reply.status !== 404 && reply.status < 600, `${name} responded`);
+  }
+  assert.equal((await rowsOf(user.id)).length, before);
+  assert.deepEqual(await sqlJson(`select id from public.email_import_events where user_id = ${literal(user.id)}`), []);
 });

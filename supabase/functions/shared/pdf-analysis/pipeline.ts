@@ -28,7 +28,7 @@ import { hashPdfBytes, hashPdfCacheKey } from "./utils/hasher.ts";
 import { detectDocumentLanguageHint } from "./utils/language.ts";
 import { resolveGeminiModelFallbacks } from "../gemini-models.ts";
 
-const PDF_ANALYSIS_CACHE_VERSION = "2026-10-14-v3";
+const PDF_ANALYSIS_CACHE_VERSION = "2026-12-16-v4";
 
 function getMaxNativePages(): number {
   try {
@@ -124,7 +124,8 @@ export async function runPdfAnalysisPipeline(
   });
   const storage = options.storage || createPdfAnalysisStorage();
   const cached = await storage.get(hash);
-  const cacheEligible = cached != null &&
+  const cacheEligible =
+    cached != null &&
     cached.error == null &&
     cached.requires_review !== true &&
     cached.metadata.completeness_suspect !== true;
@@ -197,25 +198,26 @@ export async function runPdfAnalysisPipeline(
     elapsedMs: Date.now() - startedAt,
   });
   options.signal?.throwIfAborted();
-  const ocrResult = strategy === PDF_EXTRACTION_STRATEGY.native
-    ? null
-    : await (async () => {
-      console.log("[pdf-analysis] ocr extraction start", {
-        requestId,
-        hash,
-        strategy,
-      });
-      const result = await extractors.ocr(options.base64Pdf);
-      console.log("[pdf-analysis] ocr extraction complete", {
-        requestId,
-        hash,
-        pageCount: result?.pageCount ?? null,
-        textLength: result?.text.length ?? 0,
-        pageTextCount: result?.pages.length ?? 0,
-        elapsedMs: Date.now() - startedAt,
-      });
-      return result;
-    })();
+  const ocrResult =
+    strategy === PDF_EXTRACTION_STRATEGY.native
+      ? null
+      : await (async () => {
+          console.log("[pdf-analysis] ocr extraction start", {
+            requestId,
+            hash,
+            strategy,
+          });
+          const result = await extractors.ocr(options.base64Pdf);
+          console.log("[pdf-analysis] ocr extraction complete", {
+            requestId,
+            hash,
+            pageCount: result?.pageCount ?? null,
+            textLength: result?.text.length ?? 0,
+            pageTextCount: result?.pages.length ?? 0,
+            elapsedMs: Date.now() - startedAt,
+          });
+          return result;
+        })();
 
   options.signal?.throwIfAborted();
   let content: PdfDocumentContent;
@@ -367,7 +369,9 @@ export async function runPdfAnalysisPipeline(
       analysis.requires_review === true
     );
     if (
-      analysis.items.length > 0 && !analysis.error && cacheableBankStatement
+      analysis.items.length > 0 &&
+      !analysis.error &&
+      cacheableBankStatement
     ) {
       await storage.set(hash, analysis);
     }

@@ -532,10 +532,12 @@ Deno.serve(withCors(async (req: Request) => {
       }
     }
 
+    let demotedDefaultIds: string[] = [];
     if (shouldSetDefault) {
       let resetQuery = supabase
         .from("accounts")
         .update({ is_default: false })
+        .eq("is_default", true)
         .eq("is_archived", false)
         .eq("currency", currency);
 
@@ -545,7 +547,10 @@ Deno.serve(withCors(async (req: Request) => {
         resetQuery = resetQuery.eq("user_id", userId).is("household_id", null);
       }
 
-      const { error: resetError } = await resetQuery;
+      const { data: demoted, error: resetError } = await resetQuery.select(
+        "id",
+      );
+      demotedDefaultIds = (demoted ?? []).map(({ id }) => String(id));
       if (resetError) {
         await reportSaveWalletServerError(resetError, {
           stage: "reset_default_wallet",
@@ -585,6 +590,18 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (error || !data) {
       console.error("[save-account]", error);
+      // The handover was the first of two writes: a refused wallet must not
+      // leave the currency without its default.
+      if (demotedDefaultIds.length > 0) {
+        const { error: restoreError } = await supabase
+          .from("accounts")
+          .update({ is_default: true })
+          .in("id", demotedDefaultIds)
+          .eq("is_archived", false);
+        if (restoreError) {
+          console.error("[save-account] default restore", restoreError);
+        }
+      }
       await reportSaveWalletServerError(
         error ?? "Account insert returned no data",
         {

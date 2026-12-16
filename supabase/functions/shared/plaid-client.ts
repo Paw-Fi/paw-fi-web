@@ -15,6 +15,51 @@ const BASE_URLS = {
 
 type PlaidEnv = keyof typeof BASE_URLS;
 
+// Test-only seam for the disposable Local Supabase runner, which serves a
+// deterministic Plaid stub on the Docker host (tests/local/plaid-stub.mjs).
+// It is honoured only inside the local CLI stack (the Edge runtime reaches the
+// API as http://kong:8000 there, never in hosted projects), in sandbox mode,
+// for a plain http origin on the Docker host. Any other value fails closed
+// instead of falling back to a real Plaid environment.
+const LOCAL_PLAID_STUB_URL_ENV = "MONEKO_LOCAL_PLAID_STUB_URL";
+const LOCAL_PLAID_STUB_HOST = "host.docker.internal";
+const LOCAL_SUPABASE_EDGE_API_HOST = "kong";
+
+export function resolvePlaidBaseUrl(
+  env: string,
+  readEnv: (name: string) => string | undefined,
+): string {
+  const stubUrl = readEnv(LOCAL_PLAID_STUB_URL_ENV)?.trim();
+  if (!stubUrl) {
+    return BASE_URLS[env as PlaidEnv] || BASE_URLS.sandbox;
+  }
+  const parse = (value: string | undefined) => {
+    try {
+      return value ? new URL(value) : null;
+    } catch {
+      return null;
+    }
+  };
+  const stub = parse(stubUrl);
+  const api = parse(readEnv("SUPABASE_URL")?.trim());
+  const isLocalStub = env === "sandbox" &&
+    api?.hostname === LOCAL_SUPABASE_EDGE_API_HOST &&
+    stub?.protocol === "http:" &&
+    stub.hostname === LOCAL_PLAID_STUB_HOST &&
+    stub.port !== "" &&
+    stub.username === "" &&
+    stub.password === "" &&
+    stub.pathname === "/" &&
+    stub.search === "" &&
+    stub.hash === "";
+  if (!isLocalStub) {
+    throw new Error(
+      `${LOCAL_PLAID_STUB_URL_ENV} is only allowed in a local test stack`,
+    );
+  }
+  return stub!.origin;
+}
+
 interface PlaidConfig {
   clientId: string;
   secret: string;
@@ -55,7 +100,7 @@ export function getPlaidConfig(): PlaidConfig {
     clientId,
     secret,
     env,
-    baseUrl: BASE_URLS[env] || BASE_URLS.sandbox,
+    baseUrl: resolvePlaidBaseUrl(env, (name) => Deno.env.get(name)),
     products,
     countryCodes,
     clientName: Deno.env.get("PLAID_CLIENT_NAME")?.trim() || "Moneko",
