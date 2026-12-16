@@ -125,7 +125,7 @@ test("the same Plaid code yields the new category only for a newly imported row"
   assert.equal(results.inserts[0].category, "coffee & snacks");
 });
 
-test("batch save distinguishes stale model labels from signed-in or file-import choices", async () => {
+test("batch save keeps previous-catalog keys from every caller and refuses only invented model labels", async () => {
   const ctx = {
     ...mergeAllowedCategories({ customCategories: [], includeLegacyCategories: true }),
     preferences: [],
@@ -137,13 +137,19 @@ test("batch save distinguishes stale model labels from signed-in or file-import 
     transactionType: "expense",
     ctx,
   };
-  assert.equal(resolveBatchCategoryForStorage({ ...params, modelChoseCategory: true }).category, "other");
+  assert.equal(resolveBatchCategoryForStorage({ ...params, modelChoseCategory: true }).category, "taxes and fees");
+  assert.equal(resolveBatchCategoryForStorage({
+    ...params, rawCategory: "artisanal widgets", modelChoseCategory: true,
+  }).category, "other");
   assert.equal(resolveBatchCategoryForStorage(params).category, "taxes and fees");
   const session = {
     resolve: async () => ({ category: "other", origin: "fallback" }),
   };
   assert.equal((await resolveBatchCategoryWithResolver({
     ...params, session, householdId: null, modelChoseCategory: true,
+  })).category, "taxes and fees");
+  assert.equal((await resolveBatchCategoryWithResolver({
+    ...params, rawCategory: "artisanal widgets", session, householdId: null, modelChoseCategory: true,
   })).category, "other");
   assert.equal((await resolveBatchCategoryWithResolver({
     ...params, session, householdId: null, keepUnlistedCategory: true,

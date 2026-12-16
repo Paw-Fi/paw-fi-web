@@ -2,7 +2,6 @@ import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import {
   type CategoryContext,
   type CategoryResolverSession,
-  isAutomaticCategoryInContext,
   resolveCategory,
 } from "../shared/category-resolution.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
@@ -70,18 +69,13 @@ export function resolveBatchCategoryForStorage(input: {
   usedFallback: boolean;
 } {
   const normalizedCategory = normalizeBatchCategory(input.rawCategory);
-  const allowed =
-    input.transactionType === "income"
-      ? input.ctx.allowedIncomeSet
-      : input.ctx.allowedExpenseSet;
   const mayKeepUnchanged =
     !input.modelChoseCategory ||
-    (allowed.has(normalizedCategory.category) &&
-      isAutomaticCategoryInContext(
-        input.ctx,
-        normalizedCategory.category,
-        input.transactionType,
-      ));
+    isSupportedInContext(
+      input.ctx,
+      normalizedCategory.category,
+      input.transactionType,
+    );
   const description = resolvePreferenceSourceText({
     transactionType: input.transactionType,
     description: input.description,
@@ -131,7 +125,9 @@ export function resolveBatchCategoryForStorage(input: {
  * used.
  *
  * What may be stored is one rule for every caller:
- *  - a category in the user's current list for the type is stored;
+ *  - a category in the user's current list for the type is stored; for a
+ *    model's label, any supported built-in of the type (current or previous
+ *    catalog) or the user's own category;
  *  - a category outside the list is stored only when it is the user's own:
  *    `userChoseCategory` (the user picked it for this row; stored as chosen,
  *    before any tier) or `keepUnlistedCategory` (a column of the user's own
@@ -175,13 +171,9 @@ export async function resolveBatchCategoryWithResolver(input: {
   const mayStoreSupplied =
     supplied !== null &&
     (input.keepUnlistedCategory === true ||
-      (allowed.has(supplied) &&
-        (!input.modelChoseCategory ||
-          isAutomaticCategoryInContext(
-            input.ctx,
-            supplied,
-            input.transactionType,
-          ))));
+      (input.modelChoseCategory
+        ? isSupportedInContext(input.ctx, supplied, input.transactionType)
+        : allowed.has(supplied)));
   // An already resolved category skips the tiers, as before, while it may be
   // stored; one that is no longer in the list is resolved like any other.
   if (input.categoryAlreadyResolved && mayStoreSupplied) {
@@ -255,6 +247,21 @@ function normalizeExplicitTransactionType(
   }
 
   return null;
+}
+
+// A model's label is stored as sent when it is a supported built-in of the
+// type (current or previous catalog) or one of the user's own categories; the
+// automatic-only list limits what a model is offered, not what is saved.
+function isSupportedInContext(
+  ctx: CategoryContext,
+  category: string,
+  transactionType: BatchTransactionType,
+): boolean {
+  const supported =
+    transactionType === "income"
+      ? (ctx.supportedIncomeSet ?? ctx.allowedIncomeSet)
+      : (ctx.supportedExpenseSet ?? ctx.allowedExpenseSet);
+  return supported.has(category);
 }
 
 function normalizeOptionalText(value: unknown): string | null {

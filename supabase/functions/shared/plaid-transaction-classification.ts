@@ -205,7 +205,13 @@ export function classifyUserCategoryOverride(
     return normalizedType === "income" ? "transfer_in" : "transfer_out";
   }
   if (normalizedCategory === "debt payments") return "debt_payment";
-  if (normalizedCategory === "bank fees") return "bank_fee";
+  // "fees & charges" is the current catalog's successor of "bank fees".
+  if (
+    normalizedCategory === "bank fees" ||
+    normalizedCategory === "fees & charges"
+  ) {
+    return "bank_fee";
+  }
   return normalizedType === "income" ? "income" : "consumer_spend";
 }
 

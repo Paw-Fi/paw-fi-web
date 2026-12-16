@@ -1935,8 +1935,7 @@ Deno.serve(async (req: Request) => {
         const useVerifiedHint =
           verifiedHint !== null &&
           (upstreamRemap !== null ||
-            (allowedCategories.has(verifiedHint) &&
-              automaticCategories.has(verifiedHint) &&
+            (supportedCategories.has(verifiedHint) &&
               !isGenericAiCategory(verifiedHint)));
         const base = useVerifiedHint
           ? { category: verifiedHint, reviewed: true }
@@ -1963,9 +1962,11 @@ Deno.serve(async (req: Request) => {
         const usableCategories = useVerifiedHint
           ? supportedCategories
           : allowedCategories;
+        // Automatic-only limits the model's answer; a verified upstream label
+        // that is supported (previous-catalog keys included) is stored as is.
         const aiCategory =
           usableCategories.has(base.category) &&
-          automaticCategories.has(base.category)
+          (useVerifiedHint || automaticCategories.has(base.category))
             ? base.category
             : "other";
 

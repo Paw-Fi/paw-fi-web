@@ -564,8 +564,9 @@ test("only the target of an already verified remap must still be allowed", async
       },
     });
     assert.equal(result.status, 200);
-    assert.equal(f.inserts[0].category, hidden === "car repairs" ? "groceries" : "dining out");
-    assert.equal(f.categoryReviews, hidden === "car repairs" ? 0 : 1);
+    // A verified previous-catalog key the user still has is stored as sent.
+    assert.equal(f.inserts[0].category, hidden === "car repairs" ? "groceries" : "car repairs");
+    assert.equal(f.categoryReviews, 0);
   }
 });
 

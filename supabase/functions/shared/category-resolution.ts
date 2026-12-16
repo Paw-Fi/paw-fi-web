@@ -27,9 +27,9 @@ import {
   normalizeStoredUserCategory,
 } from "./user-categories.ts";
 import {
-  canAutomaticallyChooseCategory,
   coerceCategoryToAllowed,
-  isCategoryAllowed,
+  getSupportedExpenseCategories,
+  getSupportedIncomeCategories,
   sanitizeCategoryName,
 } from "./category-colors.ts";
 import { isGenericAiCategory } from "./ai-category-policy.ts";
@@ -68,17 +68,23 @@ export function isAutomaticCategoryInContext(
   return (automatic ?? allowed).has(category);
 }
 
-/** For legacy single-save producers that did not send a category catalog. */
+/**
+ * For legacy single-save producers that did not send a category catalog.
+ * Any supported built-in of the type is stored as sent, including keys from
+ * the previous catalog that users already have; the automatic-only list
+ * limits what a model is offered, not what may be saved.
+ */
 export async function isAvailableModelCategory(
   supabase: SupabaseClient,
   userId: string,
   type: "expense" | "income",
   category: string,
 ): Promise<boolean> {
-  if (
-    isCategoryAllowed(category) &&
-    canAutomaticallyChooseCategory(category, type)
-  ) {
+  const supported =
+    type === "income"
+      ? getSupportedIncomeCategories()
+      : getSupportedExpenseCategories();
+  if (supported.includes(category)) {
     return true;
   }
   const [custom, hidden] = await Promise.all([
@@ -505,9 +511,10 @@ export async function openCategoryResolverSession(params: {
  * through the internal service, or an assistant), with the category resolver
  * on. The same tiers and the same validation as a batch row, and no model
  * call: a learned preference in the verified space, a remembered description,
- * one rule for the supplied label, then the label itself when it is in the
- * user's current list for the type, otherwise `other`. An already resolved
- * label skips the tiers only while it is in that list.
+ * one rule for the supplied label, then the label itself when it is a
+ * supported built-in of the type (current or previous catalog) or one of the
+ * user's own categories, otherwise `other`. An already resolved label skips
+ * the tiers only while it is one of those.
  *
  * Throws when the user's categories, remembered descriptions or rules cannot
  * be read, as these saves do today.
@@ -540,13 +547,14 @@ export async function resolveModelChosenCategory(params: {
     transactionType === "income"
       ? merged.automaticIncomeSet
       : merged.automaticExpenseSet;
+  // Previous-catalog built-ins and the user's own categories are stored as
+  // sent; only an unknown label is resolved like any other.
+  const supported =
+    transactionType === "income"
+      ? merged.supportedIncomeSet
+      : merged.supportedExpenseSet;
   const supplied = sanitizeCategoryName(params.category);
-  if (
-    params.categoryAlreadyResolved &&
-    supplied &&
-    allowed.has(supplied) &&
-    automatic.has(supplied)
-  ) {
+  if (params.categoryAlreadyResolved && supplied && supported.has(supplied)) {
     return { category: supplied, origin: "already_resolved" };
   }
   const resolution = await resolveTransactionCategory({
@@ -556,10 +564,7 @@ export async function resolveModelChosenCategory(params: {
     transactionType,
     allowed,
     automatic,
-    supported:
-      transactionType === "income"
-        ? merged.supportedIncomeSet
-        : merged.supportedExpenseSet,
+    supported,
     transaction: params.transaction,
     hint: { category: supplied, verified: true },
   });

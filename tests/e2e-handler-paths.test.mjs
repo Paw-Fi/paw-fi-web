@@ -400,8 +400,9 @@ const BATCHES = {
       transactions: [batchRow("artisanal widgets"), batchRow("restaurants", { date: "2026-10-22" })],
     },
     headers: internalHeaders,
-    on: ["other", "other"],
-    off: ["other", "other"],
+    // An invented label is refused; a previous-catalog key is kept as sent.
+    on: ["other", "restaurants"],
+    off: ["other", "restaurants"],
   },
 };
 

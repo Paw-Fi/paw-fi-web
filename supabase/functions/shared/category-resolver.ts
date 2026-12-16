@@ -9,8 +9,9 @@
  *  4. One category rule (not held), applied once, to a reviewed AI answer only.
  *  5. Fallback: a usable hint, otherwise `other`. Never triggers a rule.
  *
- * The AI answer uses `allowed`; explicit categories, rules and preferences
- * can also select supported legacy keys. Labels are compared exactly.
+ * The AI answer uses `allowed`; explicit categories, verified hints, rules
+ * and preferences can also select supported legacy keys. Labels are compared
+ * exactly.
  *
  * Failure policy. The lookups that exist today (remembered description, rule)
  * still throw, so each entry point keeps its own failure handling. The new
@@ -234,9 +235,11 @@ export async function resolveTransactionCategory(
       allowed: supported,
     });
 
+  // A verified label is stored when it is supported, including previous-
+  // catalog keys users already have; automatic-only limits model answers.
   const verifiedSpecific =
     verifiedHint !== null &&
-    isAutomatic(verifiedHint) &&
+    supported.has(verifiedHint) &&
     !isGenericAiCategory(verifiedHint);
 
   // One parallel round trip before any model call. Evidence is skipped when
@@ -269,7 +272,7 @@ export async function resolveTransactionCategory(
     if (hintRule !== null) return done(hintRule, "rule");
     // Without a model to ask, a verified allowed label is the answer even
     // when it is generic; with one, a generic label is reconsidered below.
-    if (verifiedSpecific || (!params.classify && isAutomatic(verifiedHint)))
+    if (verifiedSpecific || (!params.classify && supported.has(verifiedHint)))
       return done(verifiedHint, "ai");
   }
 
