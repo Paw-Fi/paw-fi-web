@@ -94,6 +94,9 @@ export const liveSuites = {
     "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
     "update-expense", "delete-wallet",
   ],
+  "category-catalog-compat.local.mjs": [
+    "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",
+  ],
   "reference-data.local.mjs": ["currency-rates", "get-subscription-products", "get-subscription"],
   "financial-reads.local.mjs": ["wallets-overview", "list-wallets"],
   "growth-support.local.mjs": [
@@ -106,6 +109,28 @@ export const liveSuites = {
     "households-send-nudge", "households-process-invite-reminders",
     "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
     "save-expense", "save-wallet",
+  ],
+  "qa-category-edits.local.mjs": [
+    "save-wallet", "save-expense", "update-expense", "manage-user-categories", "list-wallets",
+    "update-transactions-batch", "plaid-create-link-token", "plaid-exchange-public-token",
+    "bank-sync-processor", "plaid-sync-transactions", "save-recurring-occurrence-override",
+  ],
+  "qa-wallet-accuracy.local.mjs": [
+    "update-preferred-timezone", "save-wallet", "save-expense", "update-wallet-balance", "list-wallets",
+    "wallets-overview", "create-wallet-transfer", "delete-wallet-transfer", "update-wallet-transfer",
+    "households-compute-splits", "delete-wallet",
+  ],
+  "qa-installed-clients.local.mjs": [
+    "save-wallet", "save-expense", "update-expense", "delete-expense", "list-wallets",
+    "create-wallet-transfer", "delete-wallet-transfer",
+  ],
+  "qa-pockets.local.mjs": [
+    "save-expense", "update-expense", "delete-expense", "update-financial-month-start-day",
+    "households-create-invite", "households-accept-invite",
+  ],
+  "qa-file-import.local.mjs": [
+    "save-transactions-batch", "file-import-maintenance", "save-wallet", "list-wallets",
+    "households-create-invite", "households-accept-invite",
   ],
 };
 
