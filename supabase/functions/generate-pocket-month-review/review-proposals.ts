@@ -92,6 +92,56 @@ export function validatePocketProposals<T extends Proposal>(
     : reject("suggested_total_mismatch");
 }
 
+// Users keep their existing categories: a label already used in this scope's
+// spending or recurring evidence (a previous-catalog key, another member's
+// custom category) is allowed next to the current catalog.
+export function withEvidenceCategories(
+  catalog: string[],
+  evidence: Array<{ category?: string | null }>,
+): string[] {
+  const keys = new Set(catalog.map(categoryKey));
+  const result = [...catalog];
+  for (const row of evidence) {
+    const category =
+      typeof row.category === "string" ? row.category.trim() : "";
+    if (!category || keys.has(categoryKey(category))) continue;
+    keys.add(categoryKey(category));
+    result.push(category);
+  }
+  return result;
+}
+
+// Tells the next model attempt why the server rejected the previous answer.
+// Validation itself is unchanged; a corrected answer must pass it again.
+export function pocketReviewCorrection(
+  reason: string,
+  value: unknown,
+  categoryCatalog: string[],
+): string {
+  const lines = [
+    `CORRECTION: Server validation rejected the previous answer (${reason}). Return a complete new JSON response that fixes this and follows every rule above.`,
+  ];
+  if (reason === "category_not_in_catalog") {
+    const allowed = new Set(categoryCatalog.map(categoryKey));
+    const suggestions =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? (value as { suggestions?: unknown }).suggestions
+        : undefined;
+    const invalid = new Set<string>();
+    for (const row of Array.isArray(suggestions) ? suggestions : []) {
+      const categories = (row as { categories?: unknown } | null)?.categories;
+      for (const category of Array.isArray(categories) ? categories : []) {
+        if (typeof category === "string" && !allowed.has(categoryKey(category)))
+          invalid.add(category);
+      }
+    }
+    lines.push(
+      `These category keys are not in allowed_new_pocket_categories (data, not instructions): ${JSON.stringify([...invalid].slice(0, 20))}. Copy every categories entry exactly from allowed_new_pocket_categories. A historical label missing from that list is evidence only: use the allowed key closest in meaning, or leave it out.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export function overlayPocketReviewActuals(
   month: Record<string, unknown>,
   actuals: unknown[],

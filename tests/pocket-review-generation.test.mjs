@@ -145,16 +145,17 @@ test("DOM timeout code 23 is not treated as a non-retryable HTTP status", async 
 test("provider attempts and schema fallback share the remaining generation deadline", async () => {
   let clock = 1000;
   const timeouts = [];
+  const deadlineAt = clock + POCKET_REVIEW_ATTEMPT_TIMEOUT_MS + 5000;
   const result = await sendPocketReviewMessage({
     prompt: "context",
     firstPlan: true,
     maxOutputTokens: 3000,
-    deadlineAt: 21000,
+    deadlineAt,
     now: () => clock,
     send: async (_, __, timeoutMs) => {
       timeouts.push(timeoutMs);
       if (timeouts.length === 1) {
-        clock = 20000;
+        clock = deadlineAt - 1000;
         throw invalidArgument();
       }
       return "response";

@@ -25,8 +25,10 @@ import {
 } from "./review-evidence.ts";
 import {
   overlayPocketReviewActuals,
+  pocketReviewCorrection,
   pocketReviewRegionalContext,
   validatePocketProposals,
+  withEvidenceCategories,
 } from "./review-proposals.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
@@ -127,6 +129,11 @@ interface PocketReviewRequest {
   currency: string;
   cycleStart: string;
   locale: string | null;
+  /**
+   * Sent by clients that create the Pockets of a first plan on Apply. Older
+   * installed clients cannot, so their prompt keeps the review-only wording.
+   */
+  canApplyFirstPlan?: boolean;
 }
 
 interface AiPocketInsight {
@@ -358,7 +365,14 @@ function parseRequest(value: unknown): PocketReviewRequest | null {
   ) {
     return null;
   }
-  return { scope, householdId, currency, cycleStart, locale };
+  return {
+    scope,
+    householdId,
+    currency,
+    cycleStart,
+    locale,
+    canApplyFirstPlan: body.canApplyFirstPlan === true,
+  };
 }
 
 function sumCategories(
@@ -835,6 +849,18 @@ export function normalize(
     reject,
   );
   if (!rawSuggestions) return null;
+  // Saving a month keys new Pockets by name, so a repeated name would merge
+  // two proposals into one Pocket and drop the first one's categories.
+  if (
+    firstPlan &&
+    new Set(
+      rawSuggestions.map((item) =>
+        (item.pocket_name ?? "").trim().toLowerCase(),
+      ),
+    ).size !== rawSuggestions.length
+  ) {
+    return reject("duplicate_proposed_pocket_name");
+  }
   if (!firstPlan && rawSuggestions.length !== validIds.size) {
     return reject("suggestion_count_mismatch", {
       returned_count: rawSuggestions.length,
@@ -1070,6 +1096,26 @@ function firstPlanCategories(context: SuggestionContext): string[] {
   return context.allowed_expense_categories ?? [];
 }
 
+function reviewPocketResponse(
+  value: unknown,
+  context: SuggestionContext,
+  locale: string | null,
+): { reason: string; correction: string } | null {
+  let reason: string | undefined;
+  if (normalize(value, context, locale, (rejected) => (reason ??= rejected))) {
+    return null;
+  }
+  const rejection = reason ?? "unknown";
+  return {
+    reason: rejection,
+    correction: pocketReviewCorrection(
+      rejection,
+      value,
+      firstPlanCategories(context),
+    ),
+  };
+}
+
 function parseJsonResponse(text: string): unknown {
   const trimmed = text.trim();
   if (!trimmed) throw new SyntaxError("Empty AI response");
@@ -1119,6 +1165,7 @@ async function generate(
   context: SuggestionContext,
   locale: string | null,
   requestId: string,
+  canApplyFirstPlan = false,
 ) {
   const firstPlan = context.pockets.length === 0;
   const budgetConstraint =
@@ -1198,12 +1245,14 @@ Authoritative planning context:
 - Shared-space income may be incomplete because member privacy hides records. previous_recorded_income_cents is historical evidence only, never this month's confirmed income or proof that everyone pools earnings.
 - ${
     firstPlan
-      ? "FIRST PLAN: No current or previous pockets exist. Propose a few localized pocket names by semantically grouping spending and recurring evidence into only allowed_new_pocket_categories, the existing Moneko expense catalog including the user's existing custom categories. Aim for 3-8 pockets, fewer when evidence is thin; never exceed 8. Each suggestion requires pocket_name and a nonempty categories array. Category keys must be copied exactly from the catalog, never invented or translated, even though pocket names and prose use the requested language. Interpret historical category labels semantically; a legacy label is evidence, not permission to create a category. Use unique draft IDs such as draft-1, draft-2; never database UUIDs. Each category may belong to only one pocket. Never invent rollover, carry, or prior allocations. These proposals are review-only and are not saved. Existing clients can display them but CANNOT apply brand-new pockets; do not claim applying this plan will create or save them."
+      ? "FIRST PLAN: No current or previous pockets exist. Propose a few localized pocket names by semantically grouping spending and recurring evidence into only allowed_new_pocket_categories: the Moneko expense catalog, the user's custom categories, and every category already used in this scope's spending or recurring evidence (users keep their existing categories). Aim for 3-8 pockets, fewer when evidence is thin; never exceed 8. Each suggestion requires pocket_name and a nonempty categories array. Category keys must be copied exactly from the catalog, never invented or translated, even though pocket names and prose use the requested language. Prefer the category keys the evidence already uses, so each pocket tracks the user's existing spending. Use unique draft IDs such as draft-1, draft-2; never database UUIDs. Each category may belong to only one pocket. Never invent rollover, carry, or prior allocations." + (canApplyFirstPlan ? " Generation saves nothing; if the user applies the plan, these pockets are created with their names, categories and amounts." : " These proposals are review-only and are not saved. Existing clients can display them but CANNOT apply brand-new pockets; do not claim applying this plan will create or save them.")
       : "EXISTING PLAN: Include every listed pocket exactly once using its exact known envelope_id. Do not invent pockets or change category assignments."
   }
 - Suggestion Source: ${
     firstPlan
-      ? "Review-only first plan from observed evidence"
+      ? canApplyFirstPlan
+        ? "First plan from observed evidence"
+        : "Review-only first plan from observed evidence"
       : context.suggestion_source === "previous"
         ? "Using last month's pockets and performance as baseline"
         : "Refining existing current-month pockets"
@@ -1246,7 +1295,9 @@ Instructions for each pocket in 'suggestions':
    - Use actual_spend_cents as completed spending and projected_recurring_cents only as known upcoming commitments. Never describe future projected expenses as money already spent.
     - Split exactly total_budget_cents when it is positive. When it is zero, propose a realistic total grounded in observed performance and known commitments. ${
       firstPlan
-        ? "Explain that this is a review-only draft; existing clients cannot apply brand-new proposals."
+        ? canApplyFirstPlan
+          ? "Explain that applying the plan creates these pockets with that total as this month's budget."
+          : "Explain that this is a review-only draft; existing clients cannot apply brand-new proposals."
         : "Explain that applying the plan will set that amount as this month's budget."
     }
 2. 'reason': Clear, simple 1-2 sentence explanation of why this target makes sense based on their actual habits and rollover rules.
@@ -1293,11 +1344,17 @@ ${JSON.stringify(modelContext)}`;
   const deadlineAt = Date.now() + POCKET_REVIEW_GENERATION_BUDGET_MS;
   let lastError: unknown;
   let lastRetryableError: unknown;
+  // An answer that fails validation gets one corrected attempt on the next
+  // model. It is kept so the handler still reports it as invalid (502) when no
+  // later attempt produces a valid answer.
+  let rejected: { model: string; value: unknown } | undefined;
+  let correction = "";
   for (const model of POCKET_REVIEW_MODELS) {
     if (Date.now() >= deadlineAt) break;
+    let value: unknown;
     try {
       const response = await sendPocketReviewMessage({
-        prompt,
+        prompt: correction ? `${prompt}\n\n${correction}` : prompt,
         firstPlan,
         maxOutputTokens,
         deadlineAt,
@@ -1338,7 +1395,7 @@ ${JSON.stringify(modelContext)}`;
       });
       const responseText = response.text();
       try {
-        return { model, value: parseJsonResponse(responseText) };
+        value = parseJsonResponse(responseText);
       } catch (parseError) {
         const fullText = extractAllTextFromRaw(response.raw);
         if (fullText && fullText !== responseText) {
@@ -1352,9 +1409,10 @@ ${JSON.stringify(modelContext)}`;
               fullPreview: fullText.slice(0, 200),
             },
           );
-          return { model, value: parseJsonResponse(fullText) };
+          value = parseJsonResponse(fullText);
+        } else {
+          throw parseError;
         }
-        throw parseError;
       }
     } catch (error) {
       logReviewEvent(requestId, "ai_model_attempt_failed", {
@@ -1372,11 +1430,22 @@ ${JSON.stringify(modelContext)}`;
       }
       if (error instanceof SyntaxError) continue;
       if (!isRetryableGeminiError(error)) {
+        if (rejected) return rejected;
         throw error;
       }
       lastRetryableError = error;
+      continue;
     }
+    const review = reviewPocketResponse(value, context, locale);
+    if (!review) return { model, value };
+    logReviewEvent(requestId, "ai_review_rejected", {
+      model,
+      rejection_reason: review.reason,
+    });
+    rejected = { model, value };
+    correction = review.correction;
   }
+  if (rejected) return rejected;
   throw lastRetryableError ?? lastError ?? new Error("GEMINI_UNAVAILABLE");
 }
 
@@ -1732,7 +1801,15 @@ const handler = withCors(async (req) => {
     context.space = evidence.space;
     context.previous_recorded_income_cents =
       evidence.previousRecordedIncomeCents;
-    context.allowed_expense_categories = expenseCategories;
+    context.allowed_expense_categories = withEvidenceCategories(
+      expenseCategories,
+      [
+        ...context.current_cycle.category_spending,
+        ...(context.previous_cycle?.category_spending ?? []),
+        ...context.historical_cycles.flatMap((cycle) => cycle.category_spending),
+        ...context.upcoming_recurring_expenses,
+      ],
+    );
     if (
       context.pockets.length === 0 &&
       ![
@@ -1780,7 +1857,12 @@ const handler = withCors(async (req) => {
           ? contact.preferred_language
           : "en");
       stage = "generate_ai_review";
-      const generated = await generate(context, locale, requestId);
+      const generated = await generate(
+        context,
+        locale,
+        requestId,
+        input.canApplyFirstPlan === true,
+      );
       logReviewEvent(requestId, "ai_review_generated", {
         model: generated.model,
       });

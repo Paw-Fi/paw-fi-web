@@ -8,8 +8,12 @@ export const POCKET_REVIEW_INSIGHT_TYPES = [
   "rollover",
 ] as const;
 
-export const POCKET_REVIEW_GENERATION_BUDGET_MS = 45_000;
-export const POCKET_REVIEW_ATTEMPT_TIMEOUT_MS = 15_000;
+// The fast model usually answers a plan in a few seconds but has a long tail.
+// An attempt may use most of the budget so a slow answer can still finish; the
+// fallback model keeps at least 25 s. A 15 s cap cut off answers that were
+// still being generated and left the slower fallback too little time.
+export const POCKET_REVIEW_GENERATION_BUDGET_MS = 55_000;
+export const POCKET_REVIEW_ATTEMPT_TIMEOUT_MS = 30_000;
 
 export function preparePocketReviewResponse(
   value: unknown,

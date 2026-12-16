@@ -454,10 +454,14 @@ Deno.test(
     let scope = "personal";
     let plan = "new";
     let locale: string | undefined;
+    let canApplyFirstPlan: boolean | undefined;
     let previousRpcFails = false;
     let suppliedPrompt = "";
     let noEvidence = false;
     let modelCalls = 0;
+    let invalidAnswers = 0;
+    let legacyHistory = false;
+    const prompts: string[] = [];
     let suppliedContext: Record<string, unknown> = {};
     const reply = (body: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), {
@@ -483,10 +487,13 @@ Deno.test(
           )
           .join("");
         suppliedPrompt = prompt;
+        prompts.push(prompt);
         suppliedContext = JSON.parse(
-          prompt.split("AUTHORITATIVE_CONTEXT:\n")[1],
+          prompt.split("AUTHORITATIVE_CONTEXT:\n")[1].split("\n\nCORRECTION")[0],
         );
         const cashFlow = suppliedContext.cash_flow as Record<string, string>;
+        const invalid = invalidAnswers > 0;
+        if (invalid) invalidAnswers--;
         return reply({
           candidates: [
             {
@@ -501,7 +508,13 @@ Deno.test(
                       income_coverage_status: cashFlow.income_coverage_status,
                       month_funding_status: cashFlow.month_funding_status,
                       suggested_total_budget_cents: 35000,
-                      suggestions: (plan === "new" ? rows() : [
+                      suggestions: (plan === "new"
+                        ? rows().map((row, index) =>
+                          invalid && index === 0
+                            ? { ...row, categories: ["taxes and fees"] }
+                            : row
+                        )
+                        : [
                         {
                           envelope_id: "known-pocket",
                           suggested_amount_cents: 35000,
@@ -591,6 +604,15 @@ Deno.test(
               date: "2026-09-02",
               analytics_spending_multiplier: 1,
             },
+            ...(legacyHistory
+              ? [{
+                id: "4",
+                amount_cents: 3000,
+                category: "taxes and fees",
+                date: "2026-09-03",
+                analytics_spending_multiplier: 1,
+              }]
+              : []),
           ]
           : [
             {
@@ -695,11 +717,14 @@ Deno.test(
           locale,
           currency: "EUR",
           cycleStart: "2026-09-30",
+          canApplyFirstPlan,
         }),
       });
     try {
       for (const kind of ["personal", "portfolio", "household"]) {
         scope = kind;
+        // Only clients that create first-plan Pockets on Apply send the flag.
+        canApplyFirstPlan = kind === "portfolio" ? true : undefined;
         const response = await handler(request());
         const body = await response.json();
         assert(response.status === 200, JSON.stringify(body));
@@ -720,6 +745,14 @@ Deno.test(
           ),
         );
         assert(body.suggestions.can_apply_with_existing_clients === false);
+        assert(
+          canApplyFirstPlan
+            ? suppliedPrompt.includes(
+              "these pockets are created with their names, categories and amounts",
+            ) && !suppliedPrompt.includes("CANNOT apply brand-new pockets")
+            : suppliedPrompt.includes("CANNOT apply brand-new pockets"),
+          "Only clients that create first-plan Pockets get the apply wording",
+        );
         assert(body.usesPreviousMonthPockets === false);
         assert((suppliedContext.space as { kind: string }).kind === kind);
         if (kind === "household") {
@@ -746,6 +779,7 @@ Deno.test(
         );
         assert(!JSON.stringify(suppliedContext).includes("hidden-rpc-"));
       }
+      canApplyFirstPlan = undefined;
       noEvidence = true;
       const response = await handler(request());
       assert(response.status === 409);
@@ -785,6 +819,63 @@ Deno.test(
         Number(modelCalls) === 5,
         "Incomplete shared history must not reach the model",
       );
+      // Regression (Dev 2026-12-16): a first-plan answer using a category
+      // from the previous catalog failed the whole review with 502. Users keep
+      // their existing categories: a label in the scope's evidence is allowed.
+      previousRpcFails = false;
+      plan = "new";
+      scope = "household";
+      locale = "zh-TW";
+      legacyHistory = true;
+      invalidAnswers = 1;
+      prompts.length = 0;
+      const legacy = await handler(request());
+      const legacyBody = await legacy.json();
+      assert(legacy.status === 200, JSON.stringify(legacyBody));
+      assert(prompts.length === 1, "An evidence category needs no retry");
+      assert(
+        (suppliedContext.allowed_new_pocket_categories as string[]).includes(
+          "taxes and fees",
+        ) &&
+          (suppliedContext.allowed_new_pocket_categories as string[]).includes(
+            "groceries",
+          ),
+        "Existing evidence categories are allowed next to the current catalog",
+      );
+      assert(
+        legacyBody.suggestions.suggestions.some(
+          (row: { categories: string[] }) =>
+            row.categories.includes("taxes and fees"),
+        ),
+      );
+      // A key in neither the catalog nor the evidence still fails validation;
+      // the fallback model gets one corrected attempt naming the key.
+      legacyHistory = false;
+      invalidAnswers = 1;
+      prompts.length = 0;
+      const recovered = await handler(request());
+      const recoveredBody = await recovered.json();
+      assert(recovered.status === 200, JSON.stringify(recoveredBody));
+      assert(prompts.length === 2, "One corrected attempt on the fallback");
+      assert(!prompts[0].includes("CORRECTION"));
+      assert(
+        prompts[1].includes("CORRECTION") &&
+          prompts[1].includes("category_not_in_catalog") &&
+          prompts[1].includes('["taxes and fees"]'),
+        "The correction names the rejected category key",
+      );
+      assert(
+        recoveredBody.suggestions.suggestions.every(
+          (row: { categories: string[] }) =>
+            !row.categories.includes("taxes and fees"),
+        ),
+      );
+      invalidAnswers = 2;
+      prompts.length = 0;
+      const rejected = await handler(request());
+      assert(rejected.status === 502);
+      assert((await rejected.json()).code === "AI_SUGGESTION_SCHEMA_INVALID");
+      assert(prompts.length === 2, "Never more than one attempt per model");
     } finally {
       globalThis.fetch = originalFetch;
       envNames.forEach((name, index) =>
@@ -1132,3 +1223,39 @@ Deno.test("Pocket review distinguishes original carry, manual zero, and actual s
     );
   }
 });
+
+Deno.test(
+  "a first plan never proposes two Pockets with the same name",
+  () => {
+    // Saving a month keys new Pockets by name: a repeated name would merge
+    // two proposals into one Pocket and drop the first one's categories.
+    const context = firstPlanContext();
+    const review = (names: string[]) => ({
+      headline: "Plan",
+      summary: "Recorded activity",
+      insights: [],
+      income_coverage_status: context.cash_flow.income_coverage_status,
+      month_funding_status: context.cash_flow.month_funding_status,
+      suggested_total_budget_cents: 35000,
+      suggestions: rows().map((row, index) => ({
+        ...row,
+        pocket_name: names[index],
+        reason: "Recorded activity",
+      })),
+    });
+    for (const names of [
+      ["生活費", "生活費", "Transports"],
+      ["生活費", " 生活費 ", "Transports"],
+      ["Home", "home", "Transports"],
+    ]) {
+      assert(
+        endpoint.normalize(review(names), context, "ja") === null,
+        `duplicate names ${JSON.stringify(names)} must be rejected`,
+      );
+    }
+    assert(
+      endpoint.normalize(review(["生活費", "食費", "Transports"]), context, "ja")
+        ?.suggestions.length === 3,
+    );
+  },
+);
