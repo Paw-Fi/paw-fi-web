@@ -481,8 +481,11 @@ export function validateInteractiveItems(
         "Selected drawer wallet is unavailable; ask for an authorized replacement rather than substituting another wallet",
         "unavailable_default",
       );
-      if (policy?.walletLocked) {
-        // An explicitly selected wallet that is gone is the user's decision.
+      if (policy) {
+        // A selected wallet that is gone is the user's decision, whether they
+        // picked it now or the app remembered it (it may have been archived
+        // on another device). Readers may never ask about a wallet, so only
+        // this server question can resolve it.
         issue(
           "walletId",
           "The selected wallet is no longer available",
@@ -503,7 +506,7 @@ export function validateInteractiveItems(
       );
       issues[issues.length - 1].conflict = {
         kind: "wallet",
-        requested: { spaceId, walletId: namedWallet?.id ?? null },
+        requested: { spaceId: String(spaceId), walletId: namedWallet?.id ?? null },
       };
     }
     const defaultCurrency = namedWallet?.currency ?? drawerWallet?.currency ??

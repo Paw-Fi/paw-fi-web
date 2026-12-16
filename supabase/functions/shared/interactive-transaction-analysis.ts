@@ -177,6 +177,22 @@ export class InteractiveClarificationError extends Error {
   }
 }
 
+/**
+ * Every reading, after its second look, reported that the input carries an
+ * instruction this contract cannot record (an own-wallet transfer, a wallet
+ * that is not in the catalog, a reminder) or could only ask a question that may
+ * not be shown. The input itself decides this, so a plain retry cannot help.
+ * It stays a clarification failure for callers that handle that.
+ */
+export class InteractiveUnrecordableInputError extends InteractiveClarificationError {
+  constructor() {
+    super();
+    this.message =
+      "Part of this entry can't be recorded automatically, such as a transfer between your own wallets, a wallet that isn't in Moneko, or a reminder. Remove or change that part, then try again.";
+    this.name = "InteractiveUnrecordableInputError";
+  }
+}
+
 export class InteractiveModelResponseError extends Error {
   constructor() {
     super("We couldn't finish analyzing this input. Please try again.");
@@ -190,6 +206,14 @@ export function interactiveAnalysisFailure(error: unknown) {
       success: false,
       code: "AI_INVALID_RESPONSE",
       status: 503,
+      error: error.message,
+    };
+  }
+  if (error instanceof InteractiveUnrecordableInputError) {
+    return {
+      success: false,
+      code: "AI_INPUT_NOT_RECORDABLE",
+      status: 422,
       error: error.message,
     };
   }
@@ -895,6 +919,23 @@ function readToQuorum(
       return { kind: "conflict", issue: conflicts[0] };
     };
 
+    /**
+     * After the second look, every reading still says the source holds
+     * something this contract cannot record or ask about. One reading that
+     * accounts for the source, or a disagreement, stays retryable.
+     */
+    const unrecordable = (responded: Reading[]) =>
+      hintedRead &&
+      responded.length === slots.length &&
+      responded.every(
+        (reading) =>
+          reading.outcome.kind === "unusable" &&
+          reading.outcome.notes.every(
+            (note) =>
+              note === "source_review" || note === "question_destination",
+          ),
+      );
+
     /** Every attempt has settled without a supported decision. */
     const conclude = () => {
       const responded = ordered();
@@ -934,7 +975,10 @@ function readToQuorum(
       finish(() =>
         reject(
           withinDeadline()
-            ? (failure ?? new InteractiveClarificationError())
+            ? (failure ??
+                (unrecordable(responded)
+                  ? new InteractiveUnrecordableInputError()
+                  : new InteractiveClarificationError()))
             : new Error("Analysis timed out: request deadline exceeded"),
         ),
       );

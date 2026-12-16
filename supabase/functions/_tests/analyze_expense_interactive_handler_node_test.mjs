@@ -813,3 +813,46 @@ test("a text entry's readers get the source review and no image or verification 
   assert.ok(!first.includes("merchantSource") && !second.includes("merchantSource"));
   assert.ok(second.length < first.length);
 });
+
+// Release QA: an entry that every reader, after its second look, says carries
+// something this contract cannot record (here an unknown payment wallet) is
+// answered as such, not with the retry-only "couldn't check" failure.
+for (const stream of [false, true]) {
+  test(`an unrecordable entry (${stream ? "SSE" : "JSON"}) returns AI_INPUT_NOT_RECORDABLE with no items`, async () => {
+    const { handler, models } = fixture({
+      reading: () => ({
+        ...defaultReading,
+        sourceReview: { transactionCount: 1, unrepresented: ["토스뱅크 카드로"] },
+      }),
+    });
+    const response = await handler(
+      new Request(
+        `https://example.invalid/analyze-expense${stream ? "?stream=true" : ""}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer test",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: "小商店 50円 토스뱅크 카드로",
+            interactive: { version: 1, answers: [] },
+          }),
+        },
+      ),
+    );
+    assert.equal(response.status, stream ? 200 : 422);
+    const text = await response.text();
+    const result = stream
+      ? JSON.parse(text.split("event: error\ndata: ")[1].split("\n\n")[0])
+      : JSON.parse(text);
+    assert.equal(result.success, false);
+    assert.equal(result.code, "AI_INPUT_NOT_RECORDABLE");
+    assert.equal(result.data, undefined);
+    assert.equal(result.items, undefined);
+    assert.equal(text.includes("토스뱅크"), false);
+    assert.equal(text.includes("event: complete"), false);
+    // Two readings, then one second look each; nothing loops.
+    assert.deepEqual(models, [READER, READER, READER, READER]);
+  });
+}
