@@ -143,6 +143,29 @@ async function findRuleProblem(
   return data ? "Cannot remap to a hidden category" : null;
 }
 
+// A rename or delete relabels history, so recurring templates and the terms
+// their already-due slots keep follow the new name (no new term boundary).
+// Without migration 20261217141000 the guard records no category boundary, so
+// the bulk relabel below is already complete.
+async function relabelRecurringCategory(
+  supabase: any,
+  userId: string,
+  oldName: string,
+  newName: string,
+  transactionType: string,
+) {
+  if (oldName === newName) return;
+  const { error } = await supabase.rpc("relabel_recurring_category_v1", {
+    p_user_id: userId,
+    p_old_category: oldName,
+    p_new_category: newName,
+    p_transaction_type: transactionType,
+  });
+  if (error && !isMissingLearningFunction(error)) {
+    throw stepFailure("recurring relabel", error);
+  }
+}
+
 async function fetchUserEnvelopeIds(
   supabase: any,
   userId: string,
@@ -285,6 +308,7 @@ Deno.serve(withCors(async (req: Request) => {
         );
       if (upsertError) throw upsertError;
 
+      await relabelRecurringCategory(supabase, userId, oldName, newName, oldType);
       if (oldType === "income") {
         const { error } = await supabase
           .from("expenses")
@@ -443,6 +467,7 @@ Deno.serve(withCors(async (req: Request) => {
         return json({ success: false, error: "Invalid input" }, 400);
       }
 
+      await relabelRecurringCategory(supabase, userId, name, fallback, type);
       if (type === "income") {
         await supabase
           .from("expenses")

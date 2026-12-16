@@ -36,7 +36,12 @@ import {
 } from "../shared/email-import-ai-decision.ts";
 import {
   createEmailImportReviewToken,
+  EMAIL_IMPORT_REVIEW_MAX_ITEMS,
   hashEmailImportReviewToken,
+  heldEmailImportReviewCandidate,
+  isEmailImportDestinationAvailable,
+  loadSavedEmailImportRows,
+  recordHeldEmailImportReviewItems,
 } from "../shared/email-import-review.ts";
 import { localDateTimeToUtcIso } from "../shared/timezone.ts";
 import {
@@ -882,12 +887,13 @@ function hasVerifiedSender(headers?: Record<string, string>): boolean {
 
 async function loadCategoryContext(params: { supabase: any; userId: string }) {
   const { supabase, userId } = params;
-  const [customCategories, hiddenCategories, preferences, remaps] = await Promise.all([
-    fetchUserCustomCategories({ supabase, userId }),
-    fetchUserHiddenCategories({ supabase, userId }),
-    fetchUserCategoryPreferences({ supabase, userId, limit: 60 }),
-    fetchUserCategoryRemaps({ supabase, userId }),
-  ]);
+  const [customCategories, hiddenCategories, preferences, remaps] =
+    await Promise.all([
+      fetchUserCustomCategories({ supabase, userId }),
+      fetchUserHiddenCategories({ supabase, userId }),
+      fetchUserCategoryPreferences({ supabase, userId, limit: 60 }),
+      fetchUserCategoryRemaps({ supabase, userId }),
+    ]);
 
   const merged = mergeAllowedCategories({
     customCategories,
@@ -936,6 +942,15 @@ function deduplicateImportedTransactions(params: {
   }
 
   return unique;
+}
+
+/** The request key the import saves item `index` of one delivery under. */
+function emailImportRequestKey(
+  emailId: string,
+  userId: string,
+  index: number,
+): string {
+  return `email-import:${emailId}:${userId}:${index}`;
 }
 
 async function createInboundReview(params: {
@@ -2546,16 +2561,174 @@ export async function handleResendInboundWebhook(
           householdId: owner.householdId,
           accountId: owner.accountId,
         });
-        const sortedAnalyzedItems =
-          sortImportedTransactions(uniqueAnalyzedItems);
-        if (sortedAnalyzedItems.length !== analyzedItems.length) {
+        if (uniqueAnalyzedItems.length !== analyzedItems.length) {
           console.log(
             "[resend-inbound-webhook] removed duplicate import items",
             {
               emailId: emailData.email_id,
-              duplicateCount: analyzedItems.length - sortedAnalyzedItems.length,
+              duplicateCount: analyzedItems.length - uniqueAnalyzedItems.length,
             },
           );
+        }
+        // A Space the user has left can never be saved to, so retrying is
+        // pointless and Personal was not chosen. Every transaction waits in
+        // the review instead, where the user chooses an available destination
+        // or declines it.
+        const isDestinationAvailable = await isEmailImportDestinationAvailable({
+          supabase,
+          userId: owner.userId,
+          householdId: owner.householdId,
+        });
+        const sortedAnalyzedItems = isDestinationAvailable
+          ? sortImportedTransactions(uniqueAnalyzedItems)
+          : [];
+        // Held items keep the request key the save below would use. An
+        // earlier attempt may already have saved some of them (into the Space,
+        // before the user left): those are recorded as saved and are never
+        // saved again.
+        const heldItems = isDestinationAvailable
+          ? []
+          : sortImportedTransactions(uniqueAnalyzedItems).map(
+              (item, index) => ({
+                item,
+                requestKey: emailImportRequestKey(
+                  emailData.email_id,
+                  owner.userId,
+                  index,
+                ),
+              }),
+            );
+        const savedHeldRows = await loadSavedEmailImportRows({
+          supabase,
+          userId: owner.userId,
+          requestKeys: heldItems.map(({ requestKey }) => requestKey),
+        });
+        const heldSavedCount = heldItems.filter(({ requestKey }) =>
+          savedHeldRows.has(requestKey),
+        ).length;
+        reviewCandidates.unshift(
+          ...heldItems.map(({ item }) => heldEmailImportReviewCandidate(item)),
+        );
+        const hasUnsavedReviewItem = reviewCandidates.length > heldSavedCount;
+        if (!isDestinationAvailable && !hasUnsavedReviewItem) {
+          // An earlier attempt saved everything: nothing is left to hold.
+          await updateInboundEvent({
+            supabase,
+            owner: leaseOwner,
+            userId: owner.userId,
+            status: "processed",
+            result: {
+              emailSummary: {
+                providerEmailId: emailData.email_id,
+                senderEmail,
+                subjectLine: emailData.subject || "",
+                receivedAt: emailData.created_at || event.created_at || null,
+              },
+              importContext: {
+                householdId: owner.householdId,
+                isPortfolio: owner.isPortfolio,
+                accountId: owner.accountId,
+              },
+              destinationUnavailable: true,
+              savedCount: heldSavedCount,
+              failedCount: 0,
+              attachmentResults,
+            },
+          });
+          const followup = buildFollowupEmail({
+            senderEmail,
+            subjectLine: emailData.subject || "",
+            savedCount: heldSavedCount,
+            duplicateCount: 0,
+            failedCount: 0,
+            transactions: heldItems
+              .filter(({ requestKey }) => savedHeldRows.has(requestKey))
+              .map(({ item }) => item),
+            attachmentResults,
+          });
+          try {
+            await sendInboundEmail({
+              to: owner.defaultEmail,
+              from: EMAIL_FROM,
+              subject: followup.subject,
+              html: followup.html,
+              text: followup.text,
+              localize: followup.localize,
+              recipientUserId: owner.userId,
+            });
+          } catch (sideEffectError) {
+            console.error(
+              "[resend-inbound-webhook] follow-up email failed after finalization",
+              sideEffectError,
+            );
+          }
+          return jsonResponse({ success: true });
+        }
+        // One import event can have only one review (email_import_reviews is
+        // unique per event, whatever its status), and a review holds at most
+        // EMAIL_IMPORT_REVIEW_MAX_ITEMS. An import needing more is rejected
+        // whole, before anything is saved or a review is created, so no
+        // transaction is saved without the rest or silently left out. The
+        // user is told how to proceed; a redelivery finds the event final.
+        if (reviewCandidates.length > EMAIL_IMPORT_REVIEW_MAX_ITEMS) {
+          await updateInboundEvent({
+            supabase,
+            owner: leaseOwner,
+            userId: owner.userId,
+            status: "failed",
+            errorText: "EMAIL_IMPORT_TOO_MANY_TO_REVIEW",
+            result: {
+              emailSummary: {
+                providerEmailId: emailData.email_id,
+                senderEmail,
+                subjectLine: emailData.subject || "",
+                receivedAt: emailData.created_at || event.created_at || null,
+              },
+              importContext: {
+                householdId: owner.householdId,
+                isPortfolio: owner.isPortfolio,
+                accountId: owner.accountId,
+              },
+              ...(isDestinationAvailable ? {} : { destinationUnavailable: true }),
+              savedCount: 0,
+              alreadySavedCount: heldSavedCount,
+              notImportedCount:
+                uniqueAnalyzedItems.length +
+                reviewCandidates.length -
+                heldItems.length -
+                heldSavedCount,
+              maxReviewItems: EMAIL_IMPORT_REVIEW_MAX_ITEMS,
+              attachmentResults,
+            },
+          });
+          const unavailable = buildUnavailableEmail({
+            senderEmail,
+            reason: isDestinationAvailable
+              ? importUnavailableReasons.tooManyToReview
+              : importUnavailableReasons.tooManyToHold,
+            alreadySavedCount: heldSavedCount,
+          });
+          try {
+            await sendInboundEmail({
+              to: owner.defaultEmail,
+              from: EMAIL_FROM,
+              subject: unavailable.subject,
+              html: unavailable.html,
+              text: unavailable.text,
+              localize: unavailable.localize,
+              recipientUserId: owner.userId,
+            });
+          } catch (sideEffectError) {
+            console.error(
+              "[resend-inbound-webhook] too-many-to-review email failed after finalization",
+              sideEffectError,
+            );
+          }
+          return jsonResponse({
+            success: true,
+            failed: true,
+            reason: "EMAIL_IMPORT_TOO_MANY_TO_REVIEW",
+          });
         }
 
         if (sortedAnalyzedItems.length === 0) {
@@ -2588,6 +2761,27 @@ export async function handleResendInboundWebhook(
           });
           if (!review)
             throw new Error("EMAIL_IMPORT_REVIEW_MISSING_CANDIDATES");
+          if (heldItems.length > 0) {
+            try {
+              await recordHeldEmailImportReviewItems({
+                supabase,
+                reviewId: review.reviewId,
+                items: heldItems.map(({ requestKey }) => ({
+                  requestKey,
+                  savedTransactionId: savedHeldRows.get(requestKey) ?? null,
+                })),
+              });
+            } catch (error) {
+              // Never hand out a review that could save an item twice.
+              await releaseInboundReviewAfterDeliveryFailure({
+                supabase,
+                reviewId: review.reviewId,
+                eventId: leaseOwner.rowId,
+                eventAttemptCount: leaseOwner.attemptCount,
+              });
+              throw error;
+            }
+          }
           const email = buildImportReviewRequiredEmail({
             reviewUrl: `${APP_URL}/import-review/${review.reviewId}#${review.token}`,
             savedCount: 0,
@@ -2669,7 +2863,11 @@ export async function handleResendInboundWebhook(
             ...(owner.householdId ? { isPortfolio: owner.isPortfolio } : {}),
             transactions: sortedAnalyzedItems.map((item, index) => ({
               ...item,
-              idempotencyKey: `email-import:${emailData.email_id}:${owner.userId}:${index}`,
+              idempotencyKey: emailImportRequestKey(
+                emailData.email_id,
+                owner.userId,
+                index,
+              ),
             })) as any,
           },
         );

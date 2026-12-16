@@ -47,6 +47,9 @@ function harness(options = {}) {
   const emails = [];
   const errors = [];
   const reviews = [];
+  const storedRows = []; // transactions the batch stored, by request key
+  const reviewEmails = []; // parameters of each review-required email
+  const unavailableEmails = []; // parameters of each import-unavailable email
   const failedEmails = new Set(options.failedEmails ?? []);
   const failUsers = new Set(options.failUsers ?? []);
   let authorizationReads = 0;
@@ -54,7 +57,15 @@ function harness(options = {}) {
     rpc: async (name, args) => {
       if (name === "create_email_import_review") {
         const row = events.find((row) => row.id === args.p_event_id);
-        const review = { id: `review-${reviews.length + 1}`, eventId: row.id };
+        const review = { id: `review-${reviews.length + 1}`, eventId: row.id, items: args.p_items };
+        review.rows = Array.from(args.p_items, (_, index) => ({
+          id: `${review.id}-item-${index}`,
+          review_id: review.id,
+          source_index: index,
+          save_status: "pending",
+          save_result: null,
+          save_idempotency_key: `email-review:${review.id}:${index}`,
+        }));
         reviews.push(review);
         row.status = "awaiting_review";
         row.result = args.p_event_result;
@@ -88,6 +99,10 @@ function harness(options = {}) {
         },
         is: (key, value) => {
           filters.push([key, value]);
+          return query;
+        },
+        in: (key, values) => {
+          filters.push([key, values, "in"]);
           return query;
         },
         order: () => query,
@@ -154,6 +169,32 @@ function harness(options = {}) {
             error: null,
           };
         }
+        const matches = (row) =>
+          filters.every(([key, expected, kind]) =>
+            kind === "in" ? expected.includes(row[key]) : row[key] === expected
+          );
+        if (table === "expenses") {
+          return { data: storedRows.filter(matches), error: null };
+        }
+        if (table === "email_import_review_items" && action === "update") {
+          if (options.failReviewItemUpdate) {
+            return { data: null, error: { message: "connection reset" } };
+          }
+          const updated = reviews
+            .filter((review) => !review.released)
+            .flatMap((review) => review.rows)
+            .filter(matches);
+          for (const row of updated) Object.assign(row, patch);
+          return { data: updated.map(({ id }) => ({ id })), error: null };
+        }
+        if (table === "household_members") {
+          // userB imports into spaceB; options.leftSpace means they left it.
+          const userId = filters.find(([key]) => key === "user_id")?.[1];
+          return {
+            data: options.leftSpace && userId === userB ? null : { id: "membership" },
+            error: null,
+          };
+        }
         if (table === "subscriptions") {
           return {
             data: {
@@ -211,9 +252,18 @@ function harness(options = {}) {
     },
     "../shared/email-import-ai-decision.ts": {
       classifyEmailImportWithAi: async () => [
+        ...Array.from({ length: options.extraAccepted ?? 0 }, (_, index) => ({
+          kind: "accept",
+          transaction: { ...transaction, amount: 100 + index },
+        })),
         ...(options.review
           ? [{ kind: "review", candidate: transaction, issues: [] }]
           : []),
+        ...Array.from({ length: options.extraReview ?? 0 }, (_, index) => ({
+          kind: "review",
+          candidate: { ...transaction, amount: 500 + index },
+          issues: [],
+        })),
         ...(options.review === "only" ? [] : [
           {
             kind: "accept",
@@ -254,30 +304,48 @@ function harness(options = {}) {
       createFollowupEmailBuilder: () => () => email,
     },
     "./email-templates/import-review-required-email.ts": {
-      buildImportReviewRequiredEmail: () => email,
+      buildImportReviewRequiredEmail: (params) => {
+        reviewEmails.push(params);
+        return email;
+      },
     },
     "./email-templates/import-unavailable-email.ts": {
-      createImportUnavailableEmailBuilder: () => () => email,
+      createImportUnavailableEmailBuilder: () => (params) => {
+        unavailableEmails.push(params);
+        return email;
+      },
       importUnavailableReasons: {
         subscriptionRequired: "plus",
         importDisabled: "disabled",
         senderNotWhitelisted: "unverified",
         senderNotVerified: "spoofed",
         noSupportedContent: "empty",
+        tooManyToReview: "too_many_to_review",
+        tooManyToHold: "too_many_to_hold",
       },
     },
     "../save-transactions-batch/index.ts": {
       saveTransactionsBatchInternal: async (_, body) => {
         saves.push(body);
+        // options.failSave(body, index) refuses that row (a retryable
+        // partial save); every other row is stored under its request key.
+        const results = body.transactions.map((row, index) => {
+          if (options.failSave?.(body, index)) {
+            return { index, success: false, error: "temporarily unavailable" };
+          }
+          const id = `row-${storedRows.length + 1}`;
+          storedRows.push({
+            id,
+            user_id: body.userId,
+            household_id: body.householdId ?? null,
+            import_request_key: row.idempotencyKey,
+          });
+          return { index, id, success: true, expenseId: id };
+        });
+        const failed = results.filter((row) => !row.success).length;
         return {
-          results: [
-            {
-              index: 0,
-              success: true,
-              expenseId: "66666666-6666-4666-8666-666666666666",
-            },
-          ],
-          summary: { succeeded: 1, failed: 0 },
+          results,
+          summary: { succeeded: results.length - failed, failed },
         };
       },
     },
@@ -345,6 +413,10 @@ function harness(options = {}) {
     },
   });
   return {
+    options,
+    storedRows,
+    reviewEmails,
+    unavailableEmails,
     events,
     saves,
     emails,
@@ -485,6 +557,150 @@ for (const review of ["only", "mixed"]) {
     assert.equal(app.saves.length, review === "only" ? 0 : 3);
   });
 }
+
+for (const review of [undefined, "mixed"]) {
+  test(`${review ?? "accepted"}: an import into a Space the user left waits in review for a destination, without saving or retrying`, async () => {
+    const app = harness({ leftSpace: true, review });
+    const result = await app.deliver();
+    assert.equal(result.status, 200, JSON.stringify(app.errors));
+    assert.deepEqual(app.saves.map((save) => save.userId), [userA], "nothing is saved for the user who left, not even to Personal");
+    const held = app.reviews.find((row) => app.events.find((event) => event.id === row.eventId).delivery_user_id === userB);
+    assert.ok(held, "the transaction is kept in a review");
+    assert.deepEqual(held.items[0], {
+      candidate: { ...transaction, heldForDestination: true },
+      issues: [],
+      evidenceText: "",
+    }, "held unchanged, without the left Space's wallet");
+    assert.equal(held.items.length, review === "mixed" ? 2 : 1, "held with the items that already needed review");
+    assert.equal(app.events.find((event) => event.delivery_user_id === userB).status, "awaiting_review");
+    assert.equal((await app.deliver()).status, 200);
+    assert.equal(app.saves.length, 1, "a redelivery does not retry the save");
+    assert.equal(app.reviews.length, review === "mixed" ? 2 : 1);
+  });
+}
+
+test("an import partly saved into a Space before the user left keeps that save; only unsaved items wait for a destination", async () => {
+  const app = harness({
+    extraAccepted: 1,
+    // userB's first attempt stores its first row, then the second is refused.
+    failSave: (body, index) =>
+      body.userId === userB && index === 1 &&
+      app.saves.filter((save) => save.userId === userB).length === 1,
+  });
+  assert.equal((await app.deliver()).status, 503, "the partial save is retryable");
+  const spaceRows = app.storedRows.filter((row) => row.user_id === userB);
+  assert.deepEqual(spaceRows.map(({ household_id, import_request_key }) => [household_id, import_request_key]),
+    [[spaceB, `email-import:receipt-1:${userB}:0`]]);
+
+  app.options.leftSpace = true; // the user leaves the Space before the retry
+  app.options.failSave = undefined;
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.saves.filter((save) => save.userId === userB).length, 1, "the retry saves nothing");
+  assert.deepEqual(app.storedRows.filter((row) => row.user_id === userB), spaceRows);
+
+  const [review] = app.reviews;
+  assert.equal(app.events.find((event) => event.id === review.eventId).delivery_user_id, userB);
+  assert.deepEqual(review.rows.map(({ save_status, save_result, save_idempotency_key }) =>
+    [save_status, save_result?.id ?? null, save_idempotency_key]), [
+    ["saved", spaceRows[0].id, `email-import:receipt-1:${userB}:0`],
+    ["pending", null, `email-import:receipt-1:${userB}:1`],
+  ], "the saved item is recorded with its transaction; the other keeps the key it would have been saved under");
+});
+
+test("a held review whose saved items could not be recorded is released, never sent", async () => {
+  const app = harness({ leftSpace: true, failReviewItemUpdate: true });
+  assert.equal((await app.deliver()).status, 503);
+  assert.deepEqual(app.reviews.map(({ released }) => released), [true]);
+  assert.equal(app.emails.some((email) => email.recipientUserId === userB), false, "no review link is sent");
+  app.options.failReviewItemUpdate = false;
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.reviews.at(-1).released, undefined);
+  assert.equal(app.saves.filter((save) => save.userId === userB).length, 0);
+});
+
+test("an import the earlier attempt saved completely is finished, not held for a destination", async () => {
+  const app = harness({ leftSpace: true });
+  app.storedRows.push({ id: "row-earlier", user_id: userB, household_id: spaceB,
+    import_request_key: `email-import:receipt-1:${userB}:0` });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.saves.map((save) => save.userId), [userA]);
+  assert.equal(app.reviews.length, 0);
+  const event = app.events.find((row) => row.delivery_user_id === userB);
+  assert.equal(event.status, "processed");
+  assert.equal(event.result.savedCount, 1);
+  assert.equal((await app.deliver()).status, 200);
+  assert.equal(app.saves.length, 1);
+});
+
+const rejected = (app, userId) => {
+  const event = app.events.find((row) => row.delivery_user_id === userId);
+  return { status: event.status, code: event.error_text, result: event.result };
+};
+
+test("an import held for a left Space with more than 100 transactions is rejected whole: nothing saved, no review, told how to proceed", async () => {
+  const app = harness({ leftSpace: true, extraAccepted: 101 }); // 102 transactions
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.saves.map((save) => save.userId), [userA], "nothing is saved for the user who left");
+  assert.equal(app.reviews.length, 0, "no partial review");
+  const userBEvent = rejected(app, userB);
+  assert.deepEqual([userBEvent.status, userBEvent.code], ["failed", "EMAIL_IMPORT_TOO_MANY_TO_REVIEW"]);
+  assert.deepEqual([userBEvent.result.notImportedCount, userBEvent.result.alreadySavedCount, userBEvent.result.destinationUnavailable],
+    [102, 0, true], "every transaction is accounted for");
+  assert.deepEqual(app.unavailableEmails.map(({ reason, alreadySavedCount }) => [reason, alreadySavedCount]),
+    [["too_many_to_hold", 0]]);
+  assert.ok(app.emails.some((email) => email.recipientUserId === userB));
+
+  assert.equal((await app.deliver()).status, 200);
+  assert.equal(app.saves.length, 1, "a redelivery neither saves nor retries");
+  assert.equal(app.reviews.length, 0);
+  assert.equal(app.unavailableEmails.length, 1, "nor emails again");
+});
+
+test("rejecting an oversized held import leaves an earlier attempt's saves untouched and reports them", async () => {
+  const app = harness({ leftSpace: true, extraAccepted: 101 });
+  for (const index of [0, 101]) {
+    app.storedRows.push({ id: `row-earlier-${index}`, user_id: userB, household_id: spaceB,
+      import_request_key: `email-import:receipt-1:${userB}:${index}` });
+  }
+  const before = structuredClone(app.storedRows);
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.storedRows.filter((row) => row.user_id === userB), before, "nothing saved again or removed");
+  const userBEvent = rejected(app, userB);
+  assert.equal(userBEvent.code, "EMAIL_IMPORT_TOO_MANY_TO_REVIEW");
+  assert.deepEqual([userBEvent.result.alreadySavedCount, userBEvent.result.notImportedCount], [2, 100]);
+  assert.deepEqual(app.unavailableEmails.map(({ reason, alreadySavedCount }) => [reason, alreadySavedCount]),
+    [["too_many_to_hold", 2]], "the email says which part was already saved");
+  assert.equal(app.reviews.length, 0);
+});
+
+test("a normal import needing more than 100 reviews is rejected before its accepted transactions are saved", async () => {
+  const app = harness({ extraReview: 101 }); // 101 to review plus 1 accepted, for both accounts
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.saves, [], "no accepted transaction is saved without the rest");
+  assert.equal(app.reviews.length, 0);
+  for (const userId of [userA, userB]) {
+    const event = rejected(app, userId);
+    assert.deepEqual([event.status, event.code, event.result.notImportedCount, event.result.destinationUnavailable],
+      ["failed", "EMAIL_IMPORT_TOO_MANY_TO_REVIEW", 102, undefined]);
+  }
+  assert.deepEqual(app.unavailableEmails.map(({ reason }) => reason), ["too_many_to_review", "too_many_to_review"]);
+  assert.equal((await app.deliver()).status, 200);
+  assert.deepEqual(app.saves, []);
+  assert.equal(app.unavailableEmails.length, 2);
+});
+
+test("exactly 100 transactions still fit one review, held or normal", async () => {
+  const held = harness({ leftSpace: true, extraAccepted: 99 }); // 100 held for userB
+  assert.equal((await held.deliver()).status, 200, JSON.stringify(held.errors));
+  assert.deepEqual(held.reviews.map(({ items }) => items.length), [100]);
+  assert.deepEqual(held.unavailableEmails, []);
+
+  const normal = harness({ extraReview: 100 }); // 100 to review, 1 accepted
+  assert.equal((await normal.deliver()).status, 200, JSON.stringify(normal.errors));
+  assert.deepEqual(normal.reviews.map(({ items }) => items.length), [100, 100]);
+  assert.equal(normal.saves.length, 2, "the accepted transaction is saved for each account");
+  assert.deepEqual(normal.unavailableEmails, []);
+});
 
 test("failed post-save follow-up is logged without replaying a finalized import", async () => {
   const app = harness({ failedEmails: [userB] });

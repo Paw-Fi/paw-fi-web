@@ -2,6 +2,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  countActiveWallets,
+  FREE_WALLET_LIMIT,
+  walletLimitReachedBody,
+} from "../shared/free-wallet-limit.ts";
+import {
+  hasPlusEntitlement,
+  loadLatestSubscriptionForUser,
+} from "../shared/plus-entitlement.ts";
 
 interface RequestBody {
   accountId: string;
@@ -96,13 +105,6 @@ Deno.serve(withCors(async (req: Request) => {
         404,
       );
     }
-    if (!account.is_archived) {
-      return jsonResponse({
-        success: true,
-        data: { id: accountId, restored: true, alreadyActive: true },
-      });
-    }
-
     const householdId = account.household_id as string | null;
     if (!householdId && account.user_id !== userId) {
       return jsonResponse(
@@ -123,6 +125,43 @@ Deno.serve(withCors(async (req: Request) => {
           403,
         );
       }
+    }
+    // A replay is idempotent, but only for a caller who may manage the wallet.
+    if (!account.is_archived) {
+      return jsonResponse({
+        success: true,
+        data: { id: accountId, restored: true, alreadyActive: true },
+      });
+    }
+
+    // Restoring makes the wallet active again, so the free plan's wallet
+    // limit applies exactly as it does to save-wallet.
+    try {
+      const subscription = await loadLatestSubscriptionForUser(
+        supabase,
+        userId,
+      );
+      if (!hasPlusEntitlement(subscription)) {
+        const { count, error: countError } = await countActiveWallets(
+          supabase,
+          userId,
+          householdId,
+        );
+        if (countError) throw countError;
+        if ((count ?? 0) >= FREE_WALLET_LIMIT) {
+          return jsonResponse(walletLimitReachedBody(), 403);
+        }
+      }
+    } catch (error) {
+      console.error("[restore-account] wallet limit check failed", error);
+      return jsonResponse(
+        {
+          success: false,
+          error: "Failed to verify wallet limit",
+          code: "SERVER_ERROR",
+        },
+        500,
+      );
     }
 
     const { error: restoreError } = await supabase

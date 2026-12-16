@@ -350,12 +350,11 @@ begin
         case when r.scope = 'personal' then 'personal' else 'household' end,
         coalesce(r.household_id, r.user_id)
       )
-      -- Space rows are unique per Space, currency and month whoever owns
-      -- them (budgets_household_unique), so any row there means not due.
       and not exists (
         select 1 from public.budgets t
         where ((r.scope = 'personal' and t.household_id is null and t.user_id = r.user_id)
-            or (r.scope <> 'personal' and t.household_id = r.household_id))
+            or (r.scope = 'portfolio' and t.household_id = r.household_id and t.user_id = r.user_id)
+            or (r.scope = 'household' and t.household_id = r.household_id))
           and upper(t.currency) = r.currency
           and date_trunc('month', t.period_month)::date = a.anchor
       )

@@ -187,7 +187,6 @@ export default defineConfig(({ command, isSsrBuild }) => {
               "/login",
               "/register",
               "/calculators",
-              "/early-access",
               "/onboarding",
             ];
             return staticPaths.includes(path);

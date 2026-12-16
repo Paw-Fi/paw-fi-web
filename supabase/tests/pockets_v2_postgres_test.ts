@@ -18,6 +18,7 @@ import {
   V2_MIGRATIONS,
   withoutV2Keys,
 } from "./pockets_v2_fixture.ts";
+import { migrationFixtureURL } from "./migration-fixture.mjs";
 
 const groceries = "00000000-0000-4000-8000-0000000000a1";
 const dining = "00000000-0000-4000-8000-0000000000a2";
@@ -1616,9 +1617,20 @@ Deno.test(
   },
 );
 // ---------------------------------------------------------------------------
-// One Pocket system (20261215120000 + 20261215123000): no activation rows, no
-// capability rows, persistence from each Space's cycle at the rollout.
+// One Pocket system (20261215120000, 20261215120100 + 20261215123000): no
+// activation rows, no capability rows, persistence from each Space's cycle at
+// the rollout.
 // ---------------------------------------------------------------------------
+// The contact rows the boundary backfill reads time zones from. Production
+// keeps one row per user (user_contacts_user_id_unique); tests may add more to
+// check that the latest row decides, as in recurring_recipient_wall_now_v1.
+async function createUserContacts(db: PGlite) {
+  await db.exec(`create table if not exists public.user_contacts (
+    id uuid primary key default gen_random_uuid(), user_id uuid,
+    preferred_timezone text, financial_month_start_day integer,
+    created_at timestamptz not null default now(), updated_at timestamptz default now());`);
+}
+
 async function applyUnified(db: PGlite, rolloutAt: string) {
   const [system, ...later] = UNIFIED_POCKETS_MIGRATIONS;
   await applyV2(db, [...V2_MIGRATIONS, system]);
@@ -1636,6 +1648,7 @@ async function applyUnified(db: PGlite, rolloutAt: string) {
     "update pocket_system_rollout set created_at = $1::timestamptz",
     [rolloutAt],
   );
+  await createUserContacts(db);
   await applyV2(db, later);
 }
 
@@ -1833,6 +1846,182 @@ Deno.test(
         (await scopeMonths(db, space)) ===
           "2026-10:false,2026-11:false,2026-12:false,2027-02:true",
         `January had ended for a member at the rollout: ${await scopeMonths(db, space)}`,
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "unified system: boundaries follow each user's own time zone, resolved once per time zone",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      const [system, ...later] = UNIFIED_POCKETS_MIGRATIONS;
+      await applyV2(db, [...V2_MIGRATIONS, system]);
+      await db.query(
+        "update pocket_system_rollout set created_at = '2026-12-15T20:00:00Z'",
+      );
+      // The production helpers instead of the fixture's: the wall clock from
+      // the latest contact row's time zone, the start day from the contacts.
+      const baseline = await Deno.readTextFile(
+        migrationFixtureURL("20261205000000_production_schema_baseline.sql"),
+      );
+      const definition = (start: string, end: string) => {
+        const from = baseline.indexOf(start);
+        const to = baseline.indexOf(end, from);
+        assert(from >= 0 && to > from, `${start} missing`);
+        return baseline.slice(from, to + end.length)
+          .replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION");
+      };
+      await createUserContacts(db);
+      await db.exec(`drop function public.recurring_recipient_wall_now_v1(uuid, timestamptz);
+        drop function public.user_financial_month_start_day(uuid);`);
+      await db.exec(
+        definition(
+          "CREATE FUNCTION public.recurring_recipient_wall_now_v1(",
+          "$_$;",
+        ) +
+          definition(
+            "CREATE FUNCTION public.user_financial_month_start_day(",
+            "$$;",
+          ),
+      );
+      // Count the wall-clock lookups (each scans the time zone catalog).
+      await db.exec(`
+        alter function public.recurring_recipient_wall_now_v1(uuid, timestamptz)
+          rename to recurring_recipient_wall_now_real;
+        create function public.recurring_recipient_wall_now_v1(p_user_id uuid, p_now timestamptz)
+        returns timestamp language plpgsql stable as $$
+        begin
+          perform set_config('test.wall_calls', (coalesce(nullif(
+            current_setting('test.wall_calls', true), ''), '0')::integer + 1)::text, false);
+          return public.recurring_recipient_wall_now_real(p_user_id, p_now);
+        end $$;`);
+      // Rollout 2026-12-15 20:00 UTC. Start day 16: a user whose wall clock
+      // already shows December 16 is in the December cycle, otherwise in
+      // November's.
+      const users: Array<[string, string | null | undefined, number]> = [
+        ["Asia/Kolkata", 16], // Dec 16 01:30
+        ["America/Los_Angeles", 16], // Dec 15 12:00
+        ["Pacific/Kiritimati", 16], // Dec 16 10:00
+        ["Pacific/Pago_Pago", 15], // Dec 15 09:00
+        ["UTC+05:30", 16],
+        ["GMT-3", 15],
+        ["UTC+14:00", 16],
+        ["UTC-12:00", 15],
+        ["Japan", 16],
+        ["EST", 15],
+        ["asia/kolkata", 16], // not a zone name for this helper: UTC
+        ["+05:30", 16], // no UTC/GMT prefix: UTC
+        ["UTC+15:00", 16], // out of range: UTC
+        ["  ", 16],
+        [null, 31],
+        [undefined, 1], // no contact row
+        ["America/New_York", 16], // latest of two rows (older: Asia/Tokyo)
+        ["Asia/Kolkata", 1],
+      ].map(([zone, day], i) => [
+        `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
+        zone as string | null | undefined,
+        day as number,
+      ]);
+      const user = (n: number) => users[n - 1][0];
+      for (const [id, zone, day] of users) {
+        await db.query("insert into auth.users values ($1)", [id]);
+        if (zone === undefined) continue;
+        await db.query(
+          `insert into user_contacts (user_id, preferred_timezone, financial_month_start_day, updated_at)
+           values ($1, $2, $3, '2026-12-01')`,
+          [id, zone, day],
+        );
+      }
+      await db.query(
+        `insert into user_contacts (user_id, preferred_timezone, financial_month_start_day, updated_at)
+         values ($1, 'Asia/Tokyo', 16, '2026-11-01')`,
+        [user(17)],
+      );
+      // Personal budgets for everyone but the Kiritimati user; three Spaces
+      // with budgets (one a portfolio) and one without.
+      for (const [id] of users.filter((_, i) => i !== 2)) {
+        await db.query(
+          "insert into budgets (user_id, period_month) values ($1, '2026-11-01')",
+          [id],
+        );
+      }
+      const spaces = [
+        ["00000000-0000-4000-9100-000000000001", false, [2, 1]],
+        ["00000000-0000-4000-9100-000000000002", false, [11, 12, 3]],
+        ["00000000-0000-4000-9100-000000000003", true, [16]],
+        ["00000000-0000-4000-9100-000000000004", false, [2]],
+      ] as const;
+      for (const [id, portfolio, members] of spaces) {
+        await db.query("insert into households values ($1, $2, $3)", [
+          id,
+          user(members[0]),
+          portfolio,
+        ]);
+        for (const n of members) {
+          await db.query(
+            "insert into household_members values ($1, $2, 'member')",
+            [id, user(n)],
+          );
+        }
+        if (id.endsWith("4")) continue;
+        await db.query(
+          "insert into budgets (user_id, household_id, period_month) values ($1, $2, '2026-11-01')",
+          [user(members[0]), id],
+        );
+      }
+
+      await applyV2(db, later);
+
+      // The per-user computation the backfill replaced.
+      await db.exec(`
+        create function pg_temp.anchor_at(p_user uuid, p_at timestamptz) returns date
+        language plpgsql stable as $$
+        declare
+          v_local date := public.recurring_recipient_wall_now_real(p_user, p_at)::date;
+          v_month date := date_trunc('month', v_local)::date;
+        begin
+          if v_local < public.financial_cycle_start_for_month(
+              v_month, public.user_financial_month_start_day(p_user)) then
+            v_month := (v_month - interval '1 month')::date;
+          end if;
+          return v_month;
+        end $$;`);
+      const expected = await db.query<{ kind: string; id: string; month: string }>(`
+        select 'personal' as kind, s.user_id::text as id, pg_temp.anchor_at(s.user_id, r.created_at)::text as month
+        from (select distinct user_id from budgets where household_id is null) s
+        cross join pocket_system_rollout r
+        union all
+        select 'household', s.household_id::text, (
+          select max(pg_temp.anchor_at(m.user_id, r.created_at))::text
+          from household_members m where m.household_id = s.household_id)
+        from (select distinct household_id from budgets where household_id is not null) s
+        cross join pocket_system_rollout r
+        order by 1, 2`);
+      const recorded = await db.query<{ kind: string; id: string; month: string }>(
+        `select scope_kind as kind, scope_id::text as id, from_month::text as month
+         from pocket_persistence_boundaries order by 1, 2`,
+      );
+      assert(
+        canonical(recorded.rows) === canonical(expected.rows) &&
+          recorded.rows.length === 17 + 3,
+        `${JSON.stringify(recorded.rows)} vs ${JSON.stringify(expected.rows)}`,
+      );
+      const month = (kind: string, id: string) =>
+        recorded.rows.find((r) => r.kind === kind && r.id === id)?.month;
+      assert(month("personal", user(1)) === "2026-12-01", "Kolkata is in December");
+      assert(month("personal", user(2)) === "2026-11-01", "Los Angeles is in November");
+      assert(month("personal", user(11)) === "2026-11-01", "an unrecognised name reads as UTC");
+      assert(month("personal", user(17)) === "2026-11-01", "the latest contact row decides");
+      assert(month("household", spaces[0][0]) === "2026-12-01", "a shared Space takes its latest member");
+      assert(month("household", spaces[1][0]) === "2026-12-01", "including a member without own budgets");
+      // 18 users, 15 distinct time zones ("  ", null and no row read alike).
+      assert(
+        (await json<string>(db, "select current_setting('test.wall_calls') value")) === "15",
+        "one wall-clock lookup per distinct time zone, not per user",
       );
     } finally {
       await db.close();

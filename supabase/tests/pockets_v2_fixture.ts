@@ -142,12 +142,16 @@ export async function legacyFixture(): Promise<PGlite> {
   );
   await db.exec(
     await Deno.readTextFile(
-      migrationFixtureURL("20260910103000_pockets_actuals_without_envelopes.sql"),
+      migrationFixtureURL(
+        "20260910103000_pockets_actuals_without_envelopes.sql",
+      ),
     ),
   );
   await db.exec(
     await Deno.readTextFile(
-      migrationFixtureURL("20261203141500_pocket_carry_override_and_rollover_actuals.sql"),
+      migrationFixtureURL(
+        "20261203141500_pocket_carry_override_and_rollover_actuals.sql",
+      ),
     ),
   );
   await definition(
@@ -184,9 +188,16 @@ export const V2_MIGRATIONS = [
   ...V2_BASE_MIGRATIONS,
   V2_EXPLICIT_SELECTION_MIGRATION,
 ];
-/** One Pocket system (applied), the period-rows cast fix and the follow-up. */
+/** "Track automatically" clears the expense's explicit decisions. */
+export const TRACK_AUTOMATICALLY_MIGRATION =
+  "20261217120000_pocket_track_automatically_clears_decisions.sql";
+/** An explicit Pocket selection is strictly one Pocket. */
+export const SINGLE_POCKET_MIGRATION =
+  "20261217120100_pocket_explicit_selection_single_pocket.sql";
+/** One Pocket system (applied), its interim guard, the period-rows cast fix and the follow-up. */
 export const UNIFIED_POCKETS_MIGRATIONS = [
   "20261215120000_pockets_unified_system.sql",
+  "20261215120100_pockets_unified_continuation_guard.sql",
   "20261215122000_pocket_period_privacy_result_type.sql",
   "20261215123000_pockets_unified_followup.sql",
 ];

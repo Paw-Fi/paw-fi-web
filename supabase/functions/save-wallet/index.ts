@@ -6,9 +6,13 @@ import { rebindBankAccountExpensesToWallet } from "../shared/bank-wallet-binding
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
   hasPlusEntitlement,
-  jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
+import {
+  countActiveWallets,
+  FREE_WALLET_LIMIT,
+  walletLimitReachedBody,
+} from "../shared/free-wallet-limit.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -211,16 +215,11 @@ Deno.serve(withCors(async (req: Request) => {
         userId,
       );
       if (!hasPlusEntitlement(subscription)) {
-        let countQuery = supabase
-          .from("accounts")
-          .select("id", { count: "exact", head: true })
-          .eq("is_archived", false);
-
-        countQuery = householdId
-          ? countQuery.eq("household_id", householdId)
-          : countQuery.eq("user_id", userId).is("household_id", null);
-
-        const { count, error: countError } = await countQuery;
+        const { count, error: countError } = await countActiveWallets(
+          supabase,
+          userId,
+          householdId,
+        );
         if (countError) {
           await reportSaveWalletServerError(countError, {
             stage: "wallet_limit_count",
@@ -237,19 +236,8 @@ Deno.serve(withCors(async (req: Request) => {
           );
         }
 
-        if ((count ?? 0) >= 2) {
-          const subscriptionRequired = jsonSubscriptionRequired(
-            "more than 2 wallets",
-          );
-          return jsonResponse(
-            {
-              success: false,
-              error: subscriptionRequired.error,
-              code: "WALLET_LIMIT_REACHED",
-              pricingUrl: subscriptionRequired.pricingUrl,
-            },
-            403,
-          );
+        if ((count ?? 0) >= FREE_WALLET_LIMIT) {
+          return jsonResponse(walletLimitReachedBody(), 403);
         }
       }
     } catch (error) {

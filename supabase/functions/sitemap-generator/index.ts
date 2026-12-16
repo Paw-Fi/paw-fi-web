@@ -42,7 +42,6 @@ const getSupabaseClient = () => {
 // Define static routes for the sitemap
 const staticRoutes: StaticRoute[] = [
   { path: "/", priority: 1.0, changefreq: "daily", lastmod: "2025-06-21" },
-  { path: "/early-access", priority: 0.9, changefreq: "monthly" },
   {
     path: "/pricing",
     priority: 0.8,

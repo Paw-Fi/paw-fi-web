@@ -71,6 +71,28 @@ test("UTC offsets keep their existing normalization", async () => {
   }
 });
 
+// Every recurring SQL path reads "+" as ahead of UTC (user_wall_time_v1), and
+// both apps parse only "UTC±HH:MM"; "UTC+5:30" used to be stored as sent and
+// "UTC+0530" as "UTC+0530:00".
+test("other offset spellings are stored as canonical UTC±HH:MM", async () => {
+  for (const [sent, stored] of [
+    ["UTC+5:30", "UTC+05:30"], ["utc+0530", "UTC+05:30"], ["UTC+530", "UTC+05:30"],
+    ["GMT-3", "UTC-03:00"], ["UTC-3", "UTC-03:00"], ["UTC+14:00", "UTC+14:00"], ["UTC-0", "UTC+00:00"],
+  ]) {
+    const result = await save(sent);
+    assert.equal(result.status, 200, `${sent}: ${JSON.stringify(result.body)}`);
+    assert.deepEqual(result.stored, [stored], sent);
+  }
+});
+
+test("offsets beyond ±14:00 or with invalid minutes are refused", async () => {
+  for (const value of ["UTC+15", "UTC+14:30", "UTC+5:75", "UTC+", "UTC+5:3", "UTC+12345", "UTC+5:30:00", "GMT+x"]) {
+    const result = await save(value);
+    assert.equal(result.status, 400, `${value}: ${JSON.stringify(result.body)}`);
+    assert.deepEqual(result.stored, []);
+  }
+});
+
 test("anything that is not a time zone is still refused", async () => {
   for (const value of ["Mars/Olympus_Mons", "Not a zone", "+08:00", "-05:00", "Asia/", "<script>"]) {
     const result = await save(value);

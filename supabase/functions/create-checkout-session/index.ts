@@ -572,7 +572,7 @@ serve(async (req: Request) => {
         limit: 100,
       });
       const existingLiveStripeSubscription = stripeSubscriptions.data.find(
-        (candidate) =>
+        (candidate: Stripe.Subscription) =>
           ["active", "trialing", "past_due", "paused", "incomplete"].includes(
             candidate.status,
           ),
@@ -611,7 +611,7 @@ serve(async (req: Request) => {
         limit: 100,
       });
       const matchingOpenSession = openCheckoutSessions.data.find(
-        (candidate) =>
+        (candidate: Stripe.Checkout.Session) =>
           candidate.mode === "subscription" &&
           candidate.metadata?.user_id === userId &&
           candidate.metadata?.plan === plan &&

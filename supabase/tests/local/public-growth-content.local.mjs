@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { actor, call, literal, ok, refused, sql, sqlJson } from "./edge-http.mjs";
 
-// Public website endpoints: claim status, newsletter and SEO content. They
+// Public website endpoints: claim status and SEO content. They
 // run with the service role, so each check also reads the rows they write
 // directly.
 const syntheticEmail = (label) => `qa-${label}-${randomUUID()}@example.test`;
@@ -22,37 +22,6 @@ test("contracts: check-user-claim reads only the caller's early-access claim", {
 
   assert.equal((await call(null, "check-user-claim", undefined, { method: "GET" })).status, 401);
   assert.equal((await call(claimant, "check-user-claim", {})).status, 405);
-});
-
-test("contracts: newsletter-subscription stores one lower-cased subscriber and updates consent on repeat", { timeout: 60_000 }, async () => {
-  const email = syntheticEmail("news");
-  const mixedCase = email.replace("qa-", "QA-").replace("example.test", "Example.TEST");
-  const subscribers = () => sqlJson(`select email, marketing_consent, interests, first_name from public.newsletter_subscribers
-    where lower(email) = lower(${literal(email)})`);
-
-  // A 503 here is the Edge runtime failing to boot the worker, not the handler:
-  // its `// @deno-types` esm.sh/v135 URL is missing from the committed deno.lock.
-  const methodCheck = await call(null, "newsletter-subscription", undefined, { method: "GET" });
-  assert.notEqual(methodCheck.status, 503, `newsletter-subscription did not boot: ${methodCheck.text.slice(0, 200)}`);
-  assert.equal(methodCheck.status, 405);
-  assert.equal((await refused(null, "newsletter-subscription", "", 400)).error, "Request body is required");
-  assert.equal((await refused(null, "newsletter-subscription", "{", 400)).error, "Invalid JSON in request body");
-  assert.equal((await refused(null, "newsletter-subscription", { email: "nope", marketingConsent: true }, 400)).error,
-    "Valid email is required");
-  assert.deepEqual(await subscribers(), []);
-
-  const created = await call(null, "newsletter-subscription", {
-    email: mixedCase, firstName: "Synthetic", interests: ["budgeting"], marketingConsent: true,
-  });
-  assert.equal(created.status, 201, created.text);
-  assert.deepEqual(created.body, { success: true, message: "Subscription created successfully", isNewSubscriber: true });
-  assert.deepEqual(await subscribers(), [{ email, marketing_consent: true, interests: ["budgeting"], first_name: "Synthetic" }]);
-
-  const updated = await ok(null, "newsletter-subscription", { email, marketingConsent: false });
-  assert.deepEqual(updated, { success: true, message: "Subscription updated successfully", isNewSubscriber: false });
-  const [stored, ...duplicates] = await subscribers();
-  assert.deepEqual(duplicates, [], "a repeat subscription never creates a second row");
-  assert.deepEqual([stored.email, stored.marketing_consent], [email, false]);
 });
 
 test("contracts: sitemap-generator and pseo-manager publish only stored SEO pages and stay read-only", { timeout: 60_000 }, async () => {

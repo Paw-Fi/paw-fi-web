@@ -16,7 +16,10 @@ import {
   canonicalEditField,
   staleEditFields,
 } from "../shared/transaction-edit-baseline.ts";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import {
+  parseSupportedCurrency,
+  validateCurrency,
+} from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
@@ -27,6 +30,11 @@ import {
   isPrivateToAnotherMember,
   isRestrictedTransaction,
 } from "../shared/transaction-privacy.ts";
+import {
+  canManageSpaceExpense,
+  SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
+  SPACE_ROLE_REQUIRED_CODE,
+} from "../shared/space-expense-permissions.ts";
 import {
   markServerErrorReported,
   recordServerErrorResponse,
@@ -163,7 +171,12 @@ interface UpdateExpenseRequest {
 interface ErrorResponse {
   success: false;
   error: string;
-  code: "VALIDATION_ERROR" | "NOT_FOUND" | "UNAUTHORIZED" | "SERVER_ERROR";
+  code:
+    | "VALIDATION_ERROR"
+    | "NOT_FOUND"
+    | "UNAUTHORIZED"
+    | "SERVER_ERROR"
+    | "SPACE_ROLE_REQUIRED";
   // Specific recurring-series rule that rejected the write, for new clients.
   reason?: string;
 }
@@ -736,8 +749,12 @@ Deno.serve(
         if (typeof updates.currency !== "string") {
           return errorResponse("currency must be a string", "VALIDATION_ERROR");
         }
-        // Validate and normalize currency using existing validator
-        updates.currency = validateCurrency(updates.currency);
+        // An unsupported currency is refused, never replaced by USD.
+        const supportedCurrency = parseSupportedCurrency(updates.currency);
+        if (!supportedCurrency) {
+          return errorResponse("Unsupported currency", "VALIDATION_ERROR");
+        }
+        updates.currency = supportedCurrency;
       }
 
       // Normalize payer user ID from either field
@@ -1055,7 +1072,7 @@ Deno.serve(
           // Household expense: require that the caller is a member of the household
           const { data: membership } = await supabase
             .from("household_members")
-            .select("user_id")
+            .select("user_id, role")
             .eq("household_id", expenseHouseholdIdRaw)
             .eq("user_id", userId)
             .maybeSingle();
@@ -1073,6 +1090,21 @@ Deno.serve(
           // Another member's private transaction does not exist for the caller.
           if (isPrivateToAnotherMember(expense, userId)) {
             return errorResponse("Expense not found", "NOT_FOUND", 404);
+          }
+          // Only the creator, the Space owner or a Space admin edits another
+          // member's shared expense (as the row policy allows).
+          if (
+            !canManageSpaceExpense({
+              actorUserId: userId,
+              expenseUserId: (expense as any)?.user_id,
+              actorRole: (membership as any)?.role,
+            })
+          ) {
+            return errorResponse(
+              SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
+              SPACE_ROLE_REQUIRED_CODE,
+              403,
+            );
           }
         }
       } else {

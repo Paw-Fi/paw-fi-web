@@ -375,9 +375,13 @@ const RENAME = {
   newName: "コーヒー",
   newTransactionType: "expense",
 };
+// Recurring templates and their recorded slot terms are relabelled first
+// (relabel_recurring_category_v1, migration 20261217141000).
+const RECURRING_RELABEL = PRODUCTION ? [] : ["rpc relabel_recurring_category_v1"];
 const RENAME_BEFORE_LEARNING = [
   "select user_transaction_categories where name,transaction_type",
   "upsert user_transaction_categories",
+  ...RECURRING_RELABEL,
   "update expenses set category where category,type",
   "update expenses set category where category,type",
 ];
@@ -401,7 +405,7 @@ test("(d) rename: completes when the learning functions exist", async () => {
     ...RENAME_AFTER_LEARNING,
   ]);
   if (!PRODUCTION)
-    assert.deepEqual(plain(f.db.requests.find((request) => request.kind === "rpc").args), {
+    assert.deepEqual(plain(f.db.requests.find((request) => request.name === "rename_user_category_learning").args), {
       p_user_id: USER,
       p_transaction_type: "expense",
       p_old: "café crème",
@@ -433,6 +437,7 @@ test("(d) rename of the type only, with the same name, makes no learning call", 
 
 const DELETE = { action: "delete", name: "Café Crème", transactionType: "expense" };
 const DELETE_MOVES = [
+  ...RECURRING_RELABEL,
   "update expenses set category where category,type",
   "update expenses set category where category,type",
 ];

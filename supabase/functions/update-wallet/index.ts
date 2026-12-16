@@ -173,6 +173,25 @@ Deno.serve(withCors(async (req: Request) => {
       }
     }
 
+    // Bank-linked balances are managed by the bank sync, as in
+    // update-wallet-balance. Desktop resends the stored opening balance with
+    // every edit, so only a different value is refused.
+    if (
+      account.linked_bank_account_id &&
+      Number.isFinite(body.openingBalanceCents) &&
+      Math.round(Number(body.openingBalanceCents)) !==
+        Number(account.opening_balance_cents ?? 0)
+    ) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "Linked bank balances are managed by the bank sync",
+          code: "BANK_LINKED_BALANCE_MANAGED",
+        },
+        409,
+      );
+    }
+
     const updates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };

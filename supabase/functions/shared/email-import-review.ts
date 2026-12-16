@@ -1,4 +1,240 @@
 export const EMAIL_IMPORT_REVIEW_EXPIRY_HOURS = 72;
+/** The most items one review can hold; the submit endpoint refuses larger reviews. */
+export const EMAIL_IMPORT_REVIEW_MAX_ITEMS = 100;
+/** The destination id a reviewer sends to save into their Personal scope. */
+export const EMAIL_IMPORT_PERSONAL_DESTINATION = "personal";
+/** The review's actionable state when its Space can no longer be saved to. */
+export const EMAIL_IMPORT_CHOOSE_DESTINATION = "choose_destination";
+const HELD_FOR_DESTINATION = "heldForDestination";
+
+export interface EmailImportReviewDestination {
+  id: string;
+  kind: "personal" | "space";
+  name: string | null;
+}
+
+/**
+ * Whether the user can still save into the import's Space. Personal (no
+ * Space) is always available; a Space is available only while the user is a
+ * member. A failed lookup throws: an unknown answer is never treated as yes
+ * or no.
+ */
+export async function isEmailImportDestinationAvailable(params: {
+  supabase: any;
+  userId: string;
+  householdId: string | null;
+}): Promise<boolean> {
+  if (!params.householdId) return true;
+  const { data, error } = await params.supabase
+    .from("household_members")
+    .select("id")
+    .eq("household_id", params.householdId)
+    .eq("user_id", params.userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data != null;
+}
+
+/**
+ * Whether a Space is a Portfolio Space (its own `households.is_portfolio`):
+ * transactions saved there are not split among members. Null when the Space
+ * no longer exists. A failed read throws: the flag is never guessed.
+ */
+export async function loadEmailImportSpaceIsPortfolio(params: {
+  supabase: any;
+  householdId: string;
+}): Promise<boolean | null> {
+  const { data, error } = await params.supabase
+    .from("households")
+    .select("is_portfolio")
+    .eq("id", params.householdId)
+    .maybeSingle();
+  if (error) throw error;
+  return data == null ? null : data.is_portfolio === true;
+}
+
+/** Personal, then every Space the user currently belongs to. */
+export async function listEmailImportDestinations(params: {
+  supabase: any;
+  userId: string;
+}): Promise<EmailImportReviewDestination[]> {
+  const { data: memberships, error } = await params.supabase
+    .from("household_members")
+    .select("household_id")
+    .eq("user_id", params.userId);
+  if (error) throw error;
+  const spaceIds = [
+    ...new Set(
+      (Array.isArray(memberships) ? memberships : [])
+        .map((row: { household_id?: unknown }) => row?.household_id)
+        .filter((id: unknown): id is string => typeof id === "string"),
+    ),
+  ];
+  let spaces: Array<{ id?: unknown; name?: unknown }> = [];
+  if (spaceIds.length > 0) {
+    const { data, error: spacesError } = await params.supabase
+      .from("households")
+      .select("id, name")
+      .in("id", spaceIds);
+    if (spacesError) throw spacesError;
+    spaces = Array.isArray(data) ? data : [];
+  }
+  return [
+    { id: EMAIL_IMPORT_PERSONAL_DESTINATION, kind: "personal", name: null },
+    ...spaces
+      .filter(
+        (space): space is { id: string; name?: unknown } =>
+          typeof space?.id === "string" && spaceIds.includes(space.id),
+      )
+      .map((space) => ({
+        id: space.id,
+        kind: "space" as const,
+        name: boundedString(space.name, 120),
+      }))
+      .sort(
+        (left, right) =>
+          (left.name ?? "").localeCompare(right.name ?? "") ||
+          left.id.localeCompare(right.id),
+      ),
+  ];
+}
+
+/**
+ * The fields a pending review shows when its Space is no longer available:
+ * the action the reviewer must take and the destinations they may choose.
+ */
+export async function emailImportDestinationAction(params: {
+  supabase: any;
+  userId: string;
+}): Promise<{
+  actionRequired: typeof EMAIL_IMPORT_CHOOSE_DESTINATION;
+  destinations: EmailImportReviewDestination[];
+}> {
+  return {
+    actionRequired: EMAIL_IMPORT_CHOOSE_DESTINATION,
+    destinations: await listEmailImportDestinations(params),
+  };
+}
+
+/**
+ * A transaction the import had already accepted but could not save because
+ * its Space is no longer available. It waits in the review, unchanged, until
+ * the user chooses where to save it. The Space-specific wallet, payer and
+ * split are dropped: they belong to the Space that is gone.
+ */
+export function heldEmailImportReviewCandidate(item: Record<string, unknown>): {
+  candidate: Record<string, unknown>;
+  issues: [];
+  evidenceText: string;
+} {
+  const {
+    accountId: _accountId,
+    payerUserId: _payerUserId,
+    customSplits: _customSplits,
+    ...transaction
+  } = item;
+  return {
+    candidate: { ...transaction, [HELD_FOR_DESTINATION]: true },
+    issues: [],
+    evidenceText: "",
+  };
+}
+
+/**
+ * Whether a review item holds an already accepted transaction (see
+ * heldEmailImportReviewCandidate). Its values were checked when the import
+ * accepted them and the reviewer cannot change them, so they are not checked
+ * again against an email excerpt.
+ */
+export function isHeldEmailImportReviewItem(item: {
+  candidate?: unknown;
+  issues?: unknown;
+}): boolean {
+  return (
+    asRecord(item.candidate)?.[HELD_FOR_DESTINATION] === true &&
+    Array.isArray(item.issues) &&
+    item.issues.length === 0
+  );
+}
+
+/**
+ * The transactions an earlier attempt of this import already saved, by the
+ * request key it saved them under. Soft-deleted rows count: the key is still
+ * taken, and the user removed that transaction on purpose. A failed lookup
+ * throws: an unknown answer is never treated as "not saved".
+ */
+export async function loadSavedEmailImportRows(params: {
+  supabase: any;
+  userId: string;
+  requestKeys: string[];
+}): Promise<Map<string, string>> {
+  const saved = new Map<string, string>();
+  if (params.requestKeys.length === 0) return saved;
+  const { data, error } = await params.supabase
+    .from("expenses")
+    .select("id, import_request_key")
+    .eq("user_id", params.userId)
+    .in("import_request_key", params.requestKeys);
+  if (error) throw error;
+  for (const row of Array.isArray(data) ? data : []) {
+    if (
+      typeof row?.import_request_key === "string" &&
+      typeof row?.id === "string"
+    ) {
+      saved.set(row.import_request_key, row.id);
+    }
+  }
+  return saved;
+}
+
+/**
+ * Gives each held review item the request key the import would have saved it
+ * under, so a later save of it can only replay that transaction (the key is
+ * unique across all transactions), and records the ones an earlier attempt
+ * already saved as saved, with that transaction. Held items are the review's
+ * first items, in order. Any failure throws: the caller must not hand out the
+ * review.
+ */
+export async function recordHeldEmailImportReviewItems(params: {
+  supabase: any;
+  reviewId: string;
+  items: Array<{ requestKey: string; savedTransactionId: string | null }>;
+}): Promise<void> {
+  for (const [sourceIndex, item] of params.items.entries()) {
+    const { data, error } = await params.supabase
+      .from("email_import_review_items")
+      .update({
+        save_idempotency_key: item.requestKey,
+        ...(item.savedTransactionId
+          ? {
+              save_status: "saved",
+              save_result: {
+                id: item.savedTransactionId,
+                duplicate: true,
+                duplicateKind: "request",
+              },
+            }
+          : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("review_id", params.reviewId)
+      .eq("source_index", sourceIndex)
+      .eq("save_status", "pending")
+      .select("id");
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length !== 1) {
+      throw new Error("EMAIL_IMPORT_HELD_REVIEW_ITEM_NOT_RECORDED");
+    }
+  }
+}
+
+/** The transaction to save, without the review's internal marker. */
+export function withoutHeldMarker(
+  transaction: Record<string, unknown>,
+): Record<string, unknown> {
+  const { [HELD_FOR_DESTINATION]: _held, ...rest } = transaction;
+  return rest;
+}
 
 export function createEmailImportReviewToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -85,7 +321,8 @@ export function buildEmailImportReviewSource(
   return {
     senderEmail: boundedString(event?.sender_email, 320),
     subjectLine: boundedString(emailSummary?.subjectLine, 240),
-    receivedAt: boundedString(emailSummary?.receivedAt, 64) ??
+    receivedAt:
+      boundedString(emailSummary?.receivedAt, 64) ??
       boundedString(event?.created_at, 64),
     files: attachmentResults.slice(0, 25).flatMap((value) => {
       const attachment = asRecord(value);
@@ -94,11 +331,12 @@ export function buildEmailImportReviewSource(
       return [
         {
           name,
-          status: attachment?.success === true
-            ? ("processed" as const)
-            : attachment?.success === false
-            ? ("failed" as const)
-            : ("unknown" as const),
+          status:
+            attachment?.success === true
+              ? ("processed" as const)
+              : attachment?.success === false
+                ? ("failed" as const)
+                : ("unknown" as const),
           transactionCount: nonNegativeInteger(attachment?.itemCount),
         },
       ];
@@ -115,8 +353,8 @@ export function buildEmailImportReviewItem(
   const saveResult = asRecord(item.save_result);
   const selectedOptionIds = Array.isArray(item.selected_option_ids)
     ? item.selected_option_ids
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 25)
+        .filter((value): value is string => typeof value === "string")
+        .slice(0, 25)
     : null;
 
   return {
@@ -134,9 +372,8 @@ export function buildEmailImportReviewItem(
 function buildEmailImportReviewTransaction(
   value: Record<string, unknown>,
 ): EmailImportReviewTransaction {
-  const type = value.type === "expense" || value.type === "income"
-    ? value.type
-    : null;
+  const type =
+    value.type === "expense" || value.type === "income" ? value.type : null;
   const amount =
     typeof value.amount === "number" && Number.isFinite(value.amount)
       ? value.amount
@@ -163,10 +400,10 @@ function reviewTransactionSummary(
 ): string {
   return (
     transaction.description ??
-      transaction.merchant ??
-      (transaction.amount != null
-        ? `${transaction.currency ?? ""} ${transaction.amount}`.trim()
-        : "Transaction awaiting review")
+    transaction.merchant ??
+    (transaction.amount != null
+      ? `${transaction.currency ?? ""} ${transaction.amount}`.trim()
+      : "Transaction awaiting review")
   );
 }
 
@@ -281,7 +518,7 @@ export function validateStoredReviewDecisions(
     const normalizedIds: string[] = [];
     for (const issue of item.issues) {
       const selected = issue.choices.filter((choice) =>
-        selectedIds.has(choice.id)
+        selectedIds.has(choice.id),
       );
       if (selected.length !== 1) return null;
       normalizedIds.push(selected[0].id);
@@ -303,7 +540,7 @@ function normalizeStoredOptionIds(
   const normalizedIds: string[] = [];
   for (const issue of item.issues) {
     const selected = issue.choices.filter((choice) =>
-      optionIds.includes(choice.id)
+      optionIds.includes(choice.id),
     );
     if (selected.length !== 1) return null;
     normalizedIds.push(selected[0].id);
@@ -320,10 +557,12 @@ export function reviewDecisionOptionIds(params: {
     Array.isArray(params.item.selected_option_ids) &&
     params.item.selected_option_ids.length === params.item.issues.length
   ) {
-    return normalizeStoredOptionIds(
-      params.item,
-      params.item.selected_option_ids as string[],
-    ) ?? params.decision.optionIds;
+    return (
+      normalizeStoredOptionIds(
+        params.item,
+        params.item.selected_option_ids as string[],
+      ) ?? params.decision.optionIds
+    );
   }
   return params.decision.optionIds;
 }
@@ -343,7 +582,8 @@ export function reviewAmountEvidence(
   ) as { choices?: Array<{ id?: unknown; evidence?: unknown }> } | undefined;
   const evidence = amountIssue
     ? (amountIssue.choices ?? []).find(
-        (choice) => typeof choice.id === "string" && optionIds.includes(choice.id),
+        (choice) =>
+          typeof choice.id === "string" && optionIds.includes(choice.id),
       )?.evidence
     : (item.candidate as { amountEvidence?: unknown } | null | undefined)
         ?.amountEvidence;
@@ -362,7 +602,7 @@ export function resolveStoredReviewDecision(params: {
   const transaction = { ...params.candidate };
   for (const issue of params.issues) {
     const choices = issue.choices.filter((item) =>
-      params.optionIds.includes(item.id)
+      params.optionIds.includes(item.id),
     );
     if (choices.length !== 1) return null;
     transaction[issue.field] = choices[0].value;

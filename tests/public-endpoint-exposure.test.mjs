@@ -1,35 +1,11 @@
-// Two routes were reachable with only the public anon key: one returned every
-// configured provider secret, the other relayed arbitrary HTML email from the
-// Moneko sender. These run the real handlers with scripted dependencies.
+// send-email was reachable with only the public anon key and relayed arbitrary
+// HTML email from the Moneko sender. These run the real handler with scripted
+// dependencies.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule } from "./verify-harness.mjs";
 
-const SECRET = "sk_live_synthetic_secret_value";
 const SERVICE_KEY = "synthetic-service-role-key";
-
-test("log-dev-env-values is retired and never reads or returns configuration", async () => {
-  const reads = [];
-  const env = new Proxy({ STRIPE_SECRET_KEY: SECRET, INTERNAL_SERVICE_SECRET: SECRET }, {
-    get(target, key) {
-      reads.push(key);
-      return target[key];
-    },
-  });
-  const loaded = await loadModule("log-dev-env-values/index.ts", { env });
-  const send = (method) => loaded.handler(new Request("https://example.invalid/log-dev-env-values", {
-    method, headers: { Authorization: `Bearer ${SERVICE_KEY}` },
-  }));
-  const retired = await send("POST");
-  const text = await retired.text();
-  assert.equal(retired.status, 410);
-  assert.equal(JSON.parse(text).code, "FEATURE_RETIRED");
-  assert.equal(text.includes(SECRET), false);
-  assert.equal((await send("OPTIONS")).status, 204);
-  assert.equal((await send("GET")).status, 405);
-  assert.deepEqual(reads.filter((key) => key !== "ALLOWED_ORIGINS"), [], "only CORS configuration is read");
-  assert.equal(loaded.logText().includes(SECRET), false);
-});
 
 async function sendEmailHandler() {
   const sent = [];

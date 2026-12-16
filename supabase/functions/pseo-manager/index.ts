@@ -72,7 +72,7 @@ async function getSeoPageData(slug: string) {
   } catch (error) {
     console.error('💥 Error in getSeoPageData:', error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: (error as { message?: string } | null)?.message }),
       { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
     );
   }
@@ -101,7 +101,7 @@ async function getAllSlugs() {
   } catch (error) {
     console.error('💥 Error in getAllSlugs:', error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: (error as { message?: string } | null)?.message }),
       { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
     );
   }
@@ -150,7 +150,7 @@ async function getRelatedPages(slug: string) {
   } catch (error) {
     console.error('💥 Error in getRelatedPages:', error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: (error as { message?: string } | null)?.message }),
       { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
     );
   }

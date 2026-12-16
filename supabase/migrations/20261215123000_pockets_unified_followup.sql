@@ -1,10 +1,9 @@
 -- One Pocket system: forward fix of 20261215120000_pockets_unified_system.
 --
--- 1. No background job. Missing months are continued when a Space is read,
---    by the apps (get_pockets_month_v3/v4) and, through
---    ensure_pocket_months_for_space_v1, by the bots, Siri and notifications,
---    which otherwise read without writing. The hourly job and its function
---    are removed.
+-- 1. No background job (removed by 20261215120100). Missing months are
+--    continued when a Space is read, by the apps (get_pockets_month_v3/v4)
+--    and, through ensure_pocket_months_for_space_v1, by the bots, Siri and
+--    notifications, which otherwise read without writing.
 -- 2. Persistence starts per Space at the financial cycle that contained the
 --    rollout instant (pocket_system_rollout.created_at) in each member's own
 --    start day and time zone (shared Space: the latest member's), recorded
@@ -14,7 +13,8 @@
 --    20261215120000. Existing pocket_feature_activations rows still move a
 --    Space's start earlier, as 20261215120000 documented.
 -- 3. A month saved ahead before the rollout keeps the carry-over it had: the
---    missing months before it are never filled in automatically.
+--    missing months before it are never filled in automatically
+--    (ensure_pocket_months_unchecked_v1, 20261215120100).
 -- 4. One calculation for every Pocket: the membership core
 --    (pocket_envelope_members_v1) in the month view, Pocket details and
 --    carry-over. It counts a transaction once per Pocket; the previous
@@ -34,47 +34,8 @@ set local lock_timeout = '5s';
 set local statement_timeout = '60s';
 
 -- ---------------------------------------------------------------------------
--- 1. Retire the hourly job
--- ---------------------------------------------------------------------------
-do $$
-begin
-  -- Nested: cron.job only exists where pg_cron is installed.
-  if exists (select 1 from pg_extension where extname = 'pg_cron') then
-    if exists (select 1 from cron.job where jobname = 'continue-pocket-months') then
-      perform cron.unschedule('continue-pocket-months');
-    end if;
-  end if;
-end;
-$$;
-drop function if exists public.continue_due_pocket_months_v1(integer);
-
--- ---------------------------------------------------------------------------
 -- 2. Persistence boundary per Space
 -- ---------------------------------------------------------------------------
--- The budget anchor month whose financial cycle contained p_at for this
--- user (start day and time zone). Same rule as pocket_current_anchor_month_v1.
-create or replace function public.pocket_anchor_month_at_v1(
-  p_user_id uuid, p_at timestamptz
-) returns date
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
-declare
-  v_local date := public.recurring_recipient_wall_now_v1(p_user_id, p_at)::date;
-  v_start_day integer := public.user_financial_month_start_day(p_user_id);
-  v_month date := date_trunc('month', v_local)::date;
-begin
-  if v_local < public.financial_cycle_start_for_month(v_month, v_start_day) then
-    v_month := (v_month - interval '1 month')::date;
-  end if;
-  return v_month;
-end;
-$$;
-revoke all on function public.pocket_anchor_month_at_v1(uuid, timestamptz)
-  from public, anon, authenticated;
-
 -- Recorded once per existing Space; never recomputed.
 create table if not exists public.pocket_persistence_boundaries (
   scope_kind text not null check (scope_kind in ('personal', 'household')),
@@ -86,25 +47,66 @@ create table if not exists public.pocket_persistence_boundaries (
 alter table public.pocket_persistence_boundaries enable row level security;
 revoke all on public.pocket_persistence_boundaries from public, anon, authenticated;
 
+-- A Space's boundary is the anchor month whose financial cycle contained the
+-- rollout instant (pocket_system_rollout.created_at), by the rule of
+-- pocket_current_anchor_month_v1: the wall-clock date from
+-- recurring_recipient_wall_now_v1 and the user's start day. A shared Space
+-- takes its latest member's. That wall clock depends only on the user's
+-- preferred_timezone (latest contact row, in the helper's own order), and the
+-- helper scans the time zone catalog on every call (about 18 ms), so it runs
+-- once per distinct value instead of once per user. wall_dates must stay
+-- materialized: inlined, the call would run again for every user.
 insert into public.pocket_persistence_boundaries (scope_kind, scope_id, from_month)
-select 'personal', s.user_id,
-  public.pocket_anchor_month_at_v1(s.user_id, r.created_at)
-from (select distinct b.user_id from public.budgets b where b.household_id is null) s
-cross join public.pocket_system_rollout r
-where s.user_id is not null
-on conflict (scope_kind, scope_id) do nothing;
-
-insert into public.pocket_persistence_boundaries (scope_kind, scope_id, from_month)
-select 'household', s.household_id, (
-  select max(public.pocket_anchor_month_at_v1(m.user_id, r.created_at))
-  from public.household_members m
-  where m.household_id = s.household_id
+with readers as (
+  select b.user_id from public.budgets b
+  where b.household_id is null and b.user_id is not null
+  union
+  select m.user_id from public.household_members m
+  where exists (select 1 from public.budgets b where b.household_id = m.household_id)
+),
+zones as materialized (
+  select r.user_id, coalesce((
+    select nullif(trim(c.preferred_timezone), '')
+    from public.user_contacts c
+    where c.user_id = r.user_id
+    order by c.updated_at desc nulls last, c.created_at desc, c.id desc
+    limit 1
+  ), '') as time_zone
+  from readers r
+),
+wall_dates as materialized (
+  select z.time_zone,
+    public.recurring_recipient_wall_now_v1(z.user_id, rollout.created_at)::date as local_date
+  from (
+    select distinct on (zones.time_zone) zones.time_zone, zones.user_id
+    from zones
+    order by zones.time_zone, zones.user_id
+  ) z
+  cross join public.pocket_system_rollout rollout
+),
+anchors as materialized (
+  select z.user_id,
+    case
+      when w.local_date < public.financial_cycle_start_for_month(
+        date_trunc('month', w.local_date)::date,
+        public.user_financial_month_start_day(z.user_id)
+      ) then (date_trunc('month', w.local_date) - interval '1 month')::date
+      else date_trunc('month', w.local_date)::date
+    end as from_month
+  from zones z
+  join wall_dates w on w.time_zone = z.time_zone
 )
-from (select distinct b.household_id from public.budgets b where b.household_id is not null) s
-cross join public.pocket_system_rollout r
+select 'personal', a.user_id, a.from_month
+from anchors a
 where exists (
-  select 1 from public.household_members m where m.household_id = s.household_id
+  select 1 from public.budgets b where b.household_id is null and b.user_id = a.user_id
 )
+union all
+select 'household', m.household_id, max(a.from_month)
+from public.household_members m
+join anchors a on a.user_id = m.user_id
+where exists (select 1 from public.budgets b where b.household_id = m.household_id)
+group by m.household_id
 on conflict (scope_kind, scope_id) do nothing;
 
 create or replace function public.pocket_feature_from_month_v1(
@@ -143,141 +145,8 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------------
--- 3. Continuation: months before a pre-rollout saved future month stay empty
+-- 3. Continuation for readers that otherwise only read
 -- ---------------------------------------------------------------------------
-create or replace function public.ensure_pocket_months_unchecked_v1(
-  p_user_id uuid,
-  p_scope text,
-  p_household_id uuid,
-  p_through_month date
-) returns integer
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_scope text := lower(coalesce(nullif(trim(p_scope), ''), 'personal'));
-  v_scope_kind text;
-  v_scope_id uuid;
-  v_from date;
-  v_through date;
-  v_currency text;
-  v_month date;
-  v_source_id uuid;
-  v_count integer := 0;
-  v_rolled_out_at timestamptz := (select r.created_at from public.pocket_system_rollout r);
-begin
-  if p_through_month is null then
-    return 0;
-  end if;
-  if v_scope not in ('personal', 'portfolio', 'household')
-     or (v_scope = 'personal' and p_household_id is not null)
-     or (v_scope <> 'personal' and (p_household_id is null or not exists (
-       select 1 from public.household_members m
-       where m.household_id = p_household_id and m.user_id = p_user_id
-     ))) then
-    raise exception 'Unauthorized Pocket continuation scope' using errcode = '42501';
-  end if;
-  v_scope_kind := case when v_scope = 'personal' then 'personal' else 'household' end;
-  v_scope_id := case when v_scope = 'personal' then p_user_id else p_household_id end;
-
-  if not public.pocket_feature_writes_enabled_v1('persistent_pockets') then
-    return 0;
-  end if;
-  v_from := public.pocket_feature_from_month_v1('persistent_pockets', v_scope_kind, v_scope_id);
-  if v_from is null then
-    return 0;
-  end if;
-  v_through := least(
-    date_trunc('month', p_through_month)::date,
-    public.pocket_current_anchor_month_v1(p_user_id)
-  );
-  if v_through < v_from then
-    return 0;
-  end if;
-  -- Bound the work of a single read; a later read continues the remainder.
-  v_from := greatest(v_from, (v_through - interval '36 months')::date);
-
-  for v_currency in
-    select distinct upper(b.currency)
-    from public.budgets b
-    where ((v_scope = 'personal' and b.household_id is null and b.user_id = p_user_id)
-        or (v_scope = 'portfolio' and b.household_id = p_household_id and b.user_id = p_user_id)
-        or (v_scope = 'household' and b.household_id = p_household_id))
-      and date_trunc('month', b.period_month)::date < v_through
-    order by 1
-  loop
-    for v_month in
-      select m::date from generate_series(v_from, v_through, interval '1 month') m
-    loop
-      if exists (
-        select 1 from public.budgets b
-        where ((v_scope = 'personal' and b.household_id is null and b.user_id = p_user_id)
-        or (v_scope = 'portfolio' and b.household_id = p_household_id and b.user_id = p_user_id)
-        or (v_scope = 'household' and b.household_id = p_household_id))
-          and upper(b.currency) = v_currency
-          and date_trunc('month', b.period_month)::date = v_month
-      ) then
-        continue;
-      end if;
-      -- A month the user saved ahead before the rollout keeps the carry-over
-      -- it was planned with: no month before it is filled in automatically.
-      if exists (
-        select 1 from public.budgets f
-        where ((v_scope = 'personal' and f.household_id is null and f.user_id = p_user_id)
-        or (v_scope = 'portfolio' and f.household_id = p_household_id and f.user_id = p_user_id)
-        or (v_scope = 'household' and f.household_id = p_household_id))
-          and upper(f.currency) = v_currency
-          and date_trunc('month', f.period_month)::date > v_month
-          and f.continued_from_budget_id is null
-          and (v_rolled_out_at is null or f.created_at is null or f.created_at < v_rolled_out_at)
-      ) then
-        continue;
-      end if;
-
-      perform pg_advisory_xact_lock(hashtextextended(
-        v_scope_kind || ':' || v_scope_id::text || ':' || v_currency || ':' || v_month::text, 0
-      ));
-      -- Re-check under the writer lock (concurrent devices or Space members).
-      if exists (
-        select 1 from public.budgets b
-        where ((v_scope = 'personal' and b.household_id is null and b.user_id = p_user_id)
-        or (v_scope = 'portfolio' and b.household_id = p_household_id and b.user_id = p_user_id)
-        or (v_scope = 'household' and b.household_id = p_household_id))
-          and upper(b.currency) = v_currency
-          and date_trunc('month', b.period_month)::date = v_month
-      ) then
-        continue;
-      end if;
-
-      v_source_id := null;
-      select b.id into v_source_id
-      from public.budgets b
-      where ((v_scope = 'personal' and b.household_id is null and b.user_id = p_user_id)
-        or (v_scope = 'portfolio' and b.household_id = p_household_id and b.user_id = p_user_id)
-        or (v_scope = 'household' and b.household_id = p_household_id))
-        and upper(b.currency) = v_currency
-        and date_trunc('month', b.period_month)::date < v_month
-      order by date_trunc('month', b.period_month)::date desc,
-        (b.period_month = date_trunc('month', b.period_month)::date) desc,
-        b.updated_at desc nulls last, b.created_at desc nulls last, b.id
-      limit 1;
-      if v_source_id is null or not exists (
-        select 1 from public.budget_envelopes e
-        where e.budget_id = v_source_id and upper(e.currency) = v_currency
-      ) then
-        continue;
-      end if;
-
-      if public.pocket_copy_period_v1(v_source_id, v_month, null) is not null then
-        v_count := v_count + 1;
-      end if;
-    end loop;
-  end loop;
-  return v_count;
-end;
-$$;
-
 -- Continuation for one Space of a reader, up to the reader's current cycle,
 -- for consumers that otherwise read without writing (bots, Siri, wallet
 -- notifications). Same caller check as ensure_pocket_months_v1; never fails.

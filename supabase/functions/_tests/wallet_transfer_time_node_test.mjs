@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
-import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { normalizeWalletTransferTime } from "../shared/wallet-transfer-time.ts";
-import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import { createScriptedClient, loadHandler, sessionHeaders } from "../../../tests/security-harness.mjs";
 
 test("transfer time preserves unknown, midnight and entered wall time", () => {
   for (const value of [null, "00:00:00", "09:30:00", "23:59:59"]) {
@@ -19,103 +16,92 @@ test("transfer time rejects invalid or non-canonical API values", () => {
   }
 });
 
-async function loadHandler(endpoint, existing = null) {
-  let handler;
-  let saved = existing;
-  const client = {
-    from() {
-      let patch;
-      const query = {
-        select() { return query; },
-        eq() { return query; },
-        is() { return query; },
-        insert(value) { patch = value; return query; },
-        update(value) { patch = value; return query; },
-        async maybeSingle() {
-          if (patch) return query.single();
-          return { data: saved, error: null };
-        },
-        async single() {
-          saved = { id: "transfer", ...saved, ...patch };
-          return { data: saved, error: null };
-        },
-      };
-      return query;
-    },
-  };
-  // Evaluate the real HTTP handler in Node with isolated authority/storage stubs.
-  // No Deno process, production database or network request is used.
-  const context = createContext({ Request, Response, console,
-    Deno: { serve(value) { handler = value; }, env: { get() { return "test"; } } },
-  });
-  const source = await readFile(new URL(`../${endpoint}/index.ts`, import.meta.url), "utf8");
-  const module = new SourceTextModule(stripTypeScriptTypes(source), { context });
-  await module.link((specifier) => {
-    const exports = specifier.includes("@supabase") ? { createClient: () => client }
-      : specifier.endsWith("cors.ts") ? { corsHeaders: {}, withCors: (handler) => handler }
-      : specifier.endsWith("auth.ts") ? {
-        authenticateUserOrInternalSecret: async () => ({ success: true, userId: "user" }),
-      }
-      : specifier.endsWith("accounts.ts") ? {
-        sanitizeUuid: (value) => value,
-        getAccountOrNull: async (_, id) => ({ id, user_id: "user", currency: "USD" }),
-      }
-      : specifier.endsWith("date-normalization.ts") ? { normalizeCalendarDateString }
-      : { normalizeWalletTransferTime };
-    return new SyntheticModule(Object.keys(exports), function () {
-      for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
-    }, { context });
-  });
-  await module.evaluate();
-  return async (body) => {
-    const response = await handler(new Request("https://test.invalid/transfer", {
-      method: "POST", body: JSON.stringify(body),
-    }));
-    return { status: response.status, body: await response.json() };
+// The handlers below run for real (handler, shared/wallet-transfer-mutation.ts,
+// auth, currency and date modules) with a scripted service client, via
+// tests/security-harness.mjs. Storing and preserving the clock happens inside
+// mutate_wallet_transfer_v2; these tests check what reaches it and what never
+// does. No Deno process, production database or network request is used.
+const FROM = "c0000000-0000-4000-8000-000000000001";
+const TO = "c0000000-0000-4000-8000-000000000002";
+const TRANSFER = "b0000000-0000-4000-8000-000000000001";
+const USER = "a0000000-0000-4000-8000-000000000001";
+const TOKEN = "session-token";
+
+async function loadEndpoint(endpoint, outcome = (args) => ({
+  data: { applied: true, data: { id: TRANSFER, date: args.p_payload.date, time: args.p_payload.time ?? null } },
+  error: null,
+})) {
+  const client = createScriptedClient({ sessions: { [TOKEN]: USER }, rpc: (_name, args) => outcome(args) });
+  const { send } = await loadHandler(`${endpoint}/index.ts`, { client });
+  return {
+    invoke: (body) => send(body, sessionHeaders(TOKEN)),
+    // The handler runs in its own realm; compare plain JSON values.
+    payloads: () => client.rpcCalls.map(({ args }) => JSON.parse(JSON.stringify(args.p_payload))),
   };
 }
 
 const transferBody = {
-  fromAccountId: "from", toAccountId: "to", amountCents: 1000,
+  fromAccountId: FROM, toAccountId: TO, amountCents: 1000,
   currency: "USD", date: "2026-10-01",
 };
 
 test("create handler persists optional time without altering financial date", async () => {
   for (const time of [undefined, null, "00:00:00", "23:45:00"]) {
-    const invoke = await loadHandler("create-wallet-transfer");
-    const response = await invoke({ ...transferBody, time });
+    const endpoint = await loadEndpoint("create-wallet-transfer");
+    const response = await endpoint.invoke({ ...transferBody, time });
     assert.equal(response.status, 200);
+    const [payload] = endpoint.payloads();
+    // A create always names its clock: omitted means unknown (null).
+    assert.equal(Object.hasOwn(payload, "time"), true);
+    assert.equal(payload.time, time ?? null);
+    assert.equal(payload.date, "2026-10-01");
     assert.equal(response.body.data.date, "2026-10-01");
-    assert.equal(response.body.data.time, time ?? null);
   }
 });
 
 test("update handler preserves old-client time and accepts explicit change or null", async () => {
-  const invoke = await loadHandler("update-wallet-transfer", {
-    id: "transfer", created_by_user_id: "user", household_id: null, time: "09:30:00",
-  });
-  const request = { ...transferBody, transferId: "transfer" };
-  assert.equal((await invoke(request)).body.data.time, "09:30:00");
-  assert.equal((await invoke({ ...request, time: "14:45:00" })).body.data.time, "14:45:00");
-  assert.equal((await invoke({ ...request, time: null })).body.data.time, null);
+  // An omitted time is left out of the request, so the database function
+  // keeps the stored clock (`if not p_payload ? 'time'`). Live:
+  // transactions.local.mjs "same-currency transfer preserves both ledger legs
+  // and does not count as spending" (an edit without time keeps "09:15:00").
+  const endpoint = await loadEndpoint("update-wallet-transfer");
+  const request = { ...transferBody, transferId: TRANSFER };
+  for (const body of [request, { ...request, time: "14:45:00" }, { ...request, time: null }]) {
+    assert.equal((await endpoint.invoke(body)).status, 200);
+  }
+  const [omitted, changed, cleared] = endpoint.payloads();
+  assert.equal(Object.hasOwn(omitted, "time"), false);
+  assert.equal(changed.time, "14:45:00");
+  assert.equal(Object.hasOwn(cleared, "time"), true);
+  assert.equal(cleared.time, null);
 });
 
 test("both handlers reject invalid time before persistence", async () => {
   for (const endpoint of ["create-wallet-transfer", "update-wallet-transfer"]) {
-    const invoke = await loadHandler(endpoint);
-    const response = await invoke({ ...transferBody, transferId: "transfer", time: "24:00:00" });
+    const loaded = await loadEndpoint(endpoint);
+    const response = await loaded.invoke({ ...transferBody, transferId: TRANSFER, time: "24:00:00" });
     assert.equal(response.status, 400);
     assert.equal(response.body.code, "VALIDATION_ERROR");
+    assert.deepEqual(loaded.payloads(), [], `${endpoint}: nothing reaches the database`);
   }
 });
 
 test("idempotent create compares recorded time as well as date", async () => {
-  const invoke = await loadHandler("create-wallet-transfer", {
-    id: "transfer", from_account_id: "from", to_account_id: "to",
-    amount_cents: 1000, currency: "USD", date: "2026-10-01", time: "09:30:00",
-    note: null, household_id: null, created_by_user_id: "user",
-  });
+  // The retry key and the clock both reach the database function, which
+  // compares the stored transfer, time included
+  // (wallet_transfer_baseline_values_v2), and raises IDEMPOTENCY_CONFLICT.
+  // Live coverage of the comparison: wallets-journeys.local.mjs "duplicate
+  // transfer submissions apply once ..." (a reused key with another amount).
+  const stored = { id: TRANSFER, date: "2026-10-01", time: "09:30:00" };
+  const endpoint = await loadEndpoint("create-wallet-transfer", (args) =>
+    args.p_payload.time === stored.time
+      ? { data: { applied: true, data: stored }, error: null }
+      : { data: null, error: { message: "IDEMPOTENCY_CONFLICT", code: "23505" } });
   const request = { ...transferBody, clientRecordId: "retry", time: "09:30:00" };
-  assert.equal((await invoke(request)).status, 200);
-  assert.equal((await invoke({ ...request, time: "14:45:00" })).status, 409);
+  assert.equal((await endpoint.invoke(request)).status, 200);
+  const conflict = await endpoint.invoke({ ...request, time: "14:45:00" });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.code, "IDEMPOTENCY_CONFLICT");
+  assert.deepEqual(endpoint.payloads().map(({ clientRecordId, time }) => [clientRecordId, time]),
+    [["retry", "09:30:00"], ["retry", "14:45:00"]]);
 });

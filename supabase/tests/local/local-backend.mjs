@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,16 @@ import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 
 const modes = ["all", "database", "integration", "contracts", "regression", "migrations", "inventory", "clients"];
 const mode = process.argv[2] ?? "all";
+// Focused run for one domain while developing: MONEKO_LOCAL_SUITES lists live
+// suite files and/or "mobile", "desktop" (client contracts). Database, native,
+// inventory and migration checks are skipped; final verification runs `all`
+// without it.
+const focus = new Set((process.env.MONEKO_LOCAL_SUITES ?? "").split(",").map((name) => name.trim()).filter(Boolean));
+const focused = focus.size > 0;
+for (const name of focus) {
+  assert(name === "mobile" || name === "desktop" || existsSync(fileURLToPath(new URL(name, import.meta.url))),
+    `Unknown entry in MONEKO_LOCAL_SUITES: ${name}`);
+}
 assert(process.argv.length <= 3 && modes.includes(mode), `Choose: ${modes.join(", ")}`);
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -49,13 +59,52 @@ const databaseSuites = [
   "user_contacts_user_id_unique_test.sql",
 ];
 let hasPortLock = false;
+let hasStackLock = false;
+// One disposable stack at a time on this host: parallel agents queue here
+// instead of exhausting Docker memory.
+const stackLock = join(scratch, "moneko-test-stack.lock");
+
+async function acquireStackLock() {
+  const deadline = Date.now() + 90 * 60_000;
+  for (;;) {
+    try {
+      mkdirSync(stackLock);
+      writeFileSync(join(stackLock, "pid"), String(process.pid));
+      hasStackLock = true;
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let owner = NaN;
+      try { owner = Number(readFileSync(join(stackLock, "pid"), "utf8")); } catch { /* being created */ }
+      let alive = true;
+      if (Number.isInteger(owner)) {
+        try { process.kill(owner, 0); } catch { alive = false; }
+      }
+      if (!alive) {
+        // Move the stale lock aside under a unique name first, so two waiters
+        // cannot both delete it and then both start a stack.
+        const stale = `${stackLock}.stale-${process.pid}-${Date.now()}`;
+        try {
+          renameSync(stackLock, stale);
+          rmSync(stale, { recursive: true, force: true });
+        } catch (renameError) {
+          if (renameError.code !== "ENOENT") throw renameError;
+        }
+        continue;
+      }
+      assert(!interrupted, "Local backend run interrupted while waiting for the stack lock");
+      assert(Date.now() < deadline, "Timed out waiting for another local stack run");
+      await new Promise((resolveWait) => setTimeout(resolveWait, 5000));
+    }
+  }
+}
 let started = false;
 let interrupted = false;
 let active;
 let failures = 0;
 const suiteResults = {};
 
-function run(binary, args, { capture = false, extraEnv = {}, cwd = home } = {}) {
+function run(binary, args, { capture = false, extraEnv = {}, cwd = home, timeoutMs = 0 } = {}) {
   assert(!interrupted, "Local backend run interrupted");
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(binary, args, {
@@ -65,10 +114,13 @@ function run(binary, args, { capture = false, extraEnv = {}, cwd = home } = {}) 
       stdio: ["ignore", capture ? "pipe" : "inherit", "inherit"],
     });
     active = child;
+    // A hung client contract must not hold the host-wide stack lock forever.
+    const timer = timeoutMs ? setTimeout(() => child.kill("SIGKILL"), timeoutMs) : null;
     let output = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
     child.once("error", rejectRun);
     child.once("close", (code, signal) => {
+      if (timer) clearTimeout(timer);
       active = undefined;
       if (code === 0 && !interrupted) resolveRun(output.trim());
       else rejectRun(new Error(`${binary} ${args[0]} exited with ${signal ?? code}`));
@@ -127,6 +179,7 @@ async function verifyLoopbackBindings() {
 }
 
 try {
+  await acquireStackLock();
   mkdirSync(portLock);
   hasPortLock = true;
   mkdirSync(bin);
@@ -164,10 +217,10 @@ try {
   const connectionEnv = { MONEKO_LOCAL_API: api, MONEKO_LOCAL_ANON_KEY: anonKey };
   const suiteEnv = { ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db };
 
-  if (mode === "all" || mode === "database") {
+  if (!focused && (mode === "all" || mode === "database")) {
     await check("Database pgTAP", () => run("supabase", ["test", "db"]));
   }
-  if (["all", "database", "regression"].includes(mode)) {
+  if (!focused && ["all", "database", "regression"].includes(mode)) {
     const pgModule = process.env.MONEKO_TEST_PG_MODULE;
     if (pgModule) {
       await check("Native PostgreSQL contention and release fixtures", () => run(process.execPath, [
@@ -188,18 +241,21 @@ try {
   }
   if (["all", "integration", "contracts", "regression"].includes(mode)) {
     const filter = mode === "contracts" || mode === "regression" ? `${mode}:` : "";
-    for (const suite of Object.keys(liveSuites)) {
+    const suites = focused
+      ? [...focus].filter((name) => name.endsWith(".local.mjs") && existsSync(join(here, name)))
+      : Object.keys(liveSuites);
+    for (const suite of suites) {
       // A filtered run reports failure when no scenario matches, so select only
       // suites that declare scenarios for this mode.
       if (filter && !readFileSync(join(here, suite), "utf8").includes(`test("${filter}`)) continue;
       const result = await check(`Edge and API scenarios (${suite})`, () => run(
         process.execPath, [join(here, "run-suites.mjs"), filter, join(here, suite)],
-        { extraEnv: suiteEnv },
+        { extraEnv: suiteEnv, timeoutMs: 30 * 60_000 },
       ));
       if (!filter) suiteResults[suite] = result;
     }
   }
-  if (mode === "clients" || mode === "all") {
+  if ((mode === "clients" || mode === "all") && (!focused || focus.has("mobile") || focus.has("desktop"))) {
     let fixture;
     await check("Client fixtures", async () => {
       fixture = JSON.parse(await run(process.execPath, [join(here, "client-fixture.mjs")], {
@@ -215,23 +271,27 @@ try {
         MONEKO_LOCAL_EMAIL: fixture.email,
         MONEKO_LOCAL_PASSWORD: fixture.password,
       };
-      await check("Mobile client contract", () =>
+      if (!focused || focus.has("mobile")) await check("Mobile client contract", () =>
         run("flutter", ["test", "--no-pub", "tool/local_backend"], {
-          cwd: join(workspace, "moneko-mobile"), extraEnv,
+          cwd: join(workspace, "moneko-mobile"), extraEnv, timeoutMs: 20 * 60_000,
         }));
-      await check("Desktop client contract", () =>
-        run("bun", ["run", "--no-env-file", "src/test-support/local-transaction-contract.ts"], {
-          cwd: join(workspace, "moneko-desktop"), extraEnv,
-        }));
-      await check("Desktop settlement contract", () =>
-        run("bun", ["run", "--no-env-file", "src/test-support/local-settlement-contract.ts"], {
-          cwd: join(workspace, "moneko-desktop"), extraEnv,
-        }));
+      if (!focused || focus.has("desktop")) {
+        // Every Desktop live contract script: src/test-support/local-*-contract.ts.
+        const desktopSupport = join(workspace, "moneko-desktop", "src", "test-support");
+        const contracts = readdirSync(desktopSupport)
+          .filter((name) => name.startsWith("local-") && name.endsWith("-contract.ts")).sort();
+        for (const contract of contracts) {
+          await check(`Desktop contract (${contract})`, () =>
+            run("bun", ["run", "--no-env-file", `src/test-support/${contract}`], {
+              cwd: join(workspace, "moneko-desktop"), extraEnv, timeoutMs: 10 * 60_000,
+            }));
+        }
+      }
     } else {
       console.error("Client contracts were not run because their Auth/data fixture failed.");
     }
   }
-  if (mode === "inventory" || mode === "all") {
+  if (!focused && (mode === "inventory" || mode === "all")) {
     const database = JSON.parse(await sql(db, "catalog.sql"));
     const edgeFunctions = edgeInventory(suiteResults);
     if (mode === "inventory") {
@@ -245,7 +305,7 @@ try {
       ), null, 2));
     }
   }
-  if (mode === "all" || mode === "migrations") {
+  if (!focused && (mode === "all" || mode === "migrations")) {
     await check("Fresh migration ledger and historical-data upgrade", async () => {
       const migrations = readdirSync(join(staged, "migrations"))
         .filter((name) => name.endsWith(".sql")).sort();
@@ -287,6 +347,7 @@ try {
   } else {
     rmSync(home, { recursive: true, force: true });
     if (hasPortLock) rmdirSync(portLock);
+    if (hasStackLock) rmSync(stackLock, { recursive: true, force: true });
     if (stop) console.error("Local cleanup: no project containers remain; removed staging directory");
   }
 }

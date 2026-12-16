@@ -23,6 +23,110 @@ silently treated as current access-control coverage or run against a hosted
 environment. The new suite creates real local users and verifies actual reads
 before acceptance and after removal.
 
+## Business-logic decisions and release integration — 2026-12-16
+
+The "Open decisions" of the evening section are resolved by owner decision
+(rules in root `AGENTS.md`, "Decided Business Invariants"; affected suites in
+README.md "Operation-to-dependency matrix").
+
+| Decision                                                                          | Implementation                                                                                                                                                                                     | Regression                                                                                                                                           |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Only creator / Space owner / admin edit or delete another member's shared expense | `shared/space-expense-permissions.ts`; update-expense, delete-expense, update-transactions-batch (403 `SPACE_ROLE_REQUIRED`); `20261217100000` (DELETE policy); read-only UI on both clients       | `spaces-journeys`, handler tests (plain member refused, no learning row)                                                                             |
+| Settled expenses cannot be deleted; no reversal workflow yet (owner: not now)     | `20261217101000` trigger, 422 `SETTLED_EXPENSE_LOCKED`; wallet deletion refused up front (`20261217103000`, delete-wallet)                                                                         | `spaces-journeys` (expense, batch, wallet; nothing changed)                                                                                          |
+| Removed members settle only historical pair debts                                 | `20261217102000` (transaction-local pair scope, `households_get_former_space_balances_v1`); both clients                                                                                           | `spaces-journeys`, `database-privileges`, Desktop settlement contract                                                                                |
+| Email import to an unavailable Space asks for a destination                       | `shared/email-import-review.ts`, inspect/submit, `resend-inbound-webhook`; chosen Space's own Portfolio flag; >100 review items rejected whole before any save (`EMAIL_IMPORT_TOO_MANY_TO_REVIEW`) | `automation-journeys`, webhook/submit handler tests (102 items, redelivery, already-saved items)                                                     |
+| Cross-currency transfers (v2)                                                     | `20261217110000`, `mutate_wallet_transfer_v2`, `shared/wallet-transfer-mutation.ts`; Desktop; Mobile SQLite 17 (`transfer_fee_transfer_id`)                                                        | `transfers-journeys`, Desktop and Mobile transfer contracts, `schema_v17_upgrade_test.dart` (rows, outbox drain, interrupted upgrade, fresh install) |
+| One east-positive timezone reading; template edits only affect future slots       | `20261217140000`–`142000`; update-preferred-timezone, manage-user-categories                                                                                                                       | `recurring-journeys`, `preferences`                                                                                                                  |
+| Single explicit Pocket; Track automatically clears decisions                      | `20261217120000`, `20261217120100`; single-select pickers (Desktop copy singular)                                                                                                                  | `pockets-journeys`, PGlite `pockets_v2_*`                                                                                                            |
+
+Independent review findings fixed: wallet deletion with a settled expense
+returned a retryable 500; a chosen email-import Space inherited the left
+Space's Portfolio flag; held imports over 100 items failed without review (now
+rejected whole, see above). Pockets rollout (other session, audited together):
+`20261215120000` restored to the SQL Dev recorded; `20261215120100` retires the
+hourly job (its termination block first collects matching sessions only);
+`20261215123000` rewritten. Its documented "clients first" order would drop
+transfer fees and Pocket choices; the order is now migrations → Edge Functions
+→ clients and minimum versions.
+
+Dependencies: 9 esm.sh hashes refreshed with provenance; 16 `import_map.json`
+pins to already-locked sub-packages (supabase-js 2.7.1/2.20.0/2.39.3,
+get-intrinsic 1.3.0) and 2 verified lock entries; 46 unverified floating entries
+written by an unknown non-frozen run were pruned. `deno cache --frozen`: 120/120
+entry points. 5 of the 19 previously unbuildable functions have pre-existing
+`deno check` type errors in their own `index.ts`.
+
+Final verification on the combined code (after all edits): `all` exit 0 — 30/30
+runner checks, **130 live scenarios, 0 failed, 0 skipped**, Mobile contracts
+12/12, Desktop contracts 4/4, 115 pgTAP, fresh install and historical upgrade
+of all 48 migrations, cleanup verified; Edge 81/120 live. Node 1,789 / 1 fail
+(editorial freshness, content maintenance) / 12 skip; Deno 1,582 / 0; PGlite
+Pockets 33 / 0; Mobile 4,553 / 0, analyzer 0 errors/warnings (816 framework
+deprecation infos); Desktop 1,924 / 0 after `bun run build`, typecheck clean.
+
+Remaining: no settlement reversal workflow; production migration readiness is
+NO-GO until a populated rehearsal of the 48-file chain
+(`docs/releases/2026-12-production-migration-readiness.md`); Mobile Pocket
+envelope editor always saves all currencies (`a2f36d6b`, other workstream);
+the untracked Desktop `moneko-saving.png` must be committed with
+`pockets-page.tsx`; Web code still calls removed `premium-dashboard-summary`,
+`premium-export-center`, `chat_stream`, `update_guest_session` (pre-existing).
+
+## Cross-feature journeys — 2026-12-15 (evening)
+
+Seven domain agents added live journey suites (`transactions-journeys`,
+`wallets-journeys`, `pockets-journeys`, `spaces-journeys`, `recurring-journeys`,
+`automation-journeys`) and client contracts (Mobile `outbox_offline_lifecycle`,
+`outbox_ordering_session`; Desktop `local-offline-queue-contract.ts`). Each
+operation's affected features and suites are in README.md
+"Operation-to-dependency matrix". The runner gained a focused mode
+(`MONEKO_LOCAL_SUITES`), a host-wide stack lock, and runs every Desktop
+`local-*-contract.ts`.
+
+Final `all` run (`all-10`, exit 0): **120 live scenarios in 23 suites, 0 failed,
+0 skipped**; Mobile contracts 11/11; Desktop contracts 3/3; 115 pgTAP; 11 native
+fixtures; fresh install + historical upgrade including the two new migrations;
+cleanup verified. Edge entry points (120): 81 live (was 73 of 122), 16 isolated,
+1 retired, 4 abandoned Goals, 18 without evidence (Stripe checkout/portal/
+payment/subscription changes, App Store/IAP, Telegram/WhatsApp binding,
+`creator-user-lookup` and `resend-inbound-webhook` blocked by `deno.lock`,
+`ai-scenario-planner`, `edge-error-digest`, `twilio-sms-receiver`,
+`app-store-reviews`). Node 1,758 / 1 fail (editorial date) / 12 skip; Deno
+1,581 / 0; Mobile 4,483 / 0 (lines 57.96 %, branches 50.33 %); Desktop 1,904 /
+2 fail (lines 66.38 %, functions 84.57 %) — both Desktop failures come from
+another workstream's uncommitted `pockets-page.tsx` / locale edits
+(`pocketsPersistentAnnouncement*` missing in 14 locales; `max-w-[480px]`
+production-style contract).
+
+| Severity | Defect fixed                                                                                                                   | Where                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| High     | Space admins could promote themselves to owner, rewrite a membership's user, or take `households.owner_id`                     | migration `20261216130000_space_membership_write_guards.sql`                                 |
+| High     | Missing/unknown currency silently saved (or edited) as USD                                                                     | `parseSupportedCurrency`; save-expense, save-income, save-transactions-batch, update-expense |
+| Medium   | Any Space member could split another member's expense and create a debt for them                                               | households-compute-splits (owner or Space owner/admin)                                       |
+| Medium   | Keyless save naming a foreign Space was stored as Personal                                                                     | save-expense, save-income (403)                                                              |
+| Medium   | Undo/repricing of any split recurring payment refused as "settled"; re-confirm after undo always failed in Spaces              | migration `20261216140000_recurring_occurrence_undo_fixes.sql`                               |
+| Medium   | `wallets-overview` counted other members' private rows, ignored transfers in past months, reported all-time totals as monthly  | wallets-overview                                                                             |
+| Medium   | Free 2-wallet limit bypassed via archive → create → restore                                                                    | restore-wallet (+ Mobile/Desktop Plus sheet)                                                 |
+| Medium   | `update-wallet` could change a bank-linked wallet's opening balance                                                            | update-wallet (409 on change only)                                                           |
+| Low      | Batch edits accepted zero/negative/fractional amounts; 0.004 stored as 0 cents                                                 | update-transactions-batch, save-transactions-batch                                           |
+| Low      | archive/restore revealed default/existing wallets to outsiders; Pocket month review returned retryable 500 for a foreign Space | archive-wallet, restore-wallet, generate-pocket-month-review                                 |
+
+Removed: `newsletter-subscription` (no live caller) and the retired
+`log-dev-env-values` stub; `/early-access` dropped from `sitemap-generator`
+(owner: page retired; the Web page/sitemap files still reference it).
+
+Open decisions: members may edit/delete each other's shared expenses (clients
+allow it; RLS allows only owner/admin for direct updates); deleting a settled
+expense leaves the settlement calculation and `households-summary` disagreeing;
+debts with a removed member cannot be settled; email-import review keeps a
+Space-refused review pending; "Track automatically" kept explicit Pocket
+inclusions (resolved 2026-12-15 by owner decision: the restore now clears
+every decision of the expense, `20261217120000`); template amount edits
+re-price due-but-unrecorded slots; transfer v2 (cross-currency) described in
+AGENTS.md is not implemented in the backend; `UTC+5:30`-style timezones are read
+with opposite signs by different recurring SQL paths; future-dated transfers
+count in today's balance.
+
 ## Coverage and defect continuation — 2026-12-15 (afternoon)
 
 Final official-stack `all` run (`all-8`, exit 0): 115 pgTAP assertions (9 files),
@@ -89,9 +193,9 @@ migrations, scripts): `premium-dashboard-summary`, `premium-export-center`,
 functions (`creator-user-lookup`, `creator-notification-delivery-health`,
 `send-email-raw`) are kept. Six orphaned shared modules and their tests were
 removed; tables, migrations and DB-level tests are unchanged. **They remain
-deployed until the owner runs `supabase functions delete` for each**, and
-`deploy-premium-functions.sh` / `deploy-release-2026-12-transaction-loading.sh`
-still list some of them. `goal-tracker-ai` and `shared/activity-logger.ts`
+deployed until the owner runs `supabase functions delete` for each**. The
+deploy scripts no longer list them (`deploy-premium-functions.sh`, which
+deployed only removed functions, was deleted). `goal-tracker-ai` and `shared/activity-logger.ts`
 still call removed names and now fail gracefully. Further deletion candidates
 with no live caller: `newsletter-subscription`, `pseo-manager`,
 `app-store-reviews`, `categories`, `check-user-claim`, `log-dev-env-values`,
@@ -141,13 +245,13 @@ Deno 1,581 / 0.
 
 ### Suites and coverage outside the stack
 
-| Suite                                    | Result                                                                                                                                                                                                |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web/Node Edge (arm64 Node 22.18)         | 1,755 pass / 1 fail (editorial freshness) / 12 skip (11 native fixtures run by the stack instead, 1 opt-in import worker). An order-dependent category-learning assertion was made order-independent. |
-| Deno Edge                                | 1,593 pass / 0 fail                                                                                                                                                                                   |
+| Suite                                                | Result                                                                                                                                                                                                                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web/Node Edge (arm64 Node 22.18)                     | 1,755 pass / 1 fail (editorial freshness) / 12 skip (11 native fixtures run by the stack instead, 1 opt-in import worker). An order-dependent category-learning assertion was made order-independent.                                                                                |
+| Deno Edge                                            | 1,593 pass / 0 fail                                                                                                                                                                                                                                                                  |
 | Mobile (`flutter test --coverage --branch-coverage`) | 4,460 pass / 0 fail; application code (generated localization excluded) lines 57.49 % → 57.85 % (65,947 / 113,996), branches 49.51 % → 50.26 % (15,893 / 31,621); new tests take entitlement parsing, date formatting, recurring reads and onboarding budget sync to 523 / 527 lines |
-| Desktop (`bun test --coverage`)          | 1,895 pass / 0 fail; lines 64.21 % → 66.33 %, functions 83.11 % → 84.47 % (same scope); wallets 64.8 → 75.5 %                                                                                         |
-| Web `tsc` (src, Web UI now out of scope) | 364 → 96 (37 abandoned Goals, 59 need behavior/product decisions)                                                                                                                                     |
+| Desktop (`bun test --coverage`)                      | 1,895 pass / 0 fail; lines 64.21 % → 66.33 %, functions 83.11 % → 84.47 % (same scope); wallets 64.8 → 75.5 %                                                                                                                                                                        |
+| Web `tsc` (src, Web UI now out of scope)             | 364 → 96 (37 abandoned Goals, 59 need behavior/product decisions)                                                                                                                                                                                                                    |
 
 Desktop's 8 pre-existing failures were stale worker mocks (production cannot
 receive household data without `members`). Web UI coverage and remaining Web

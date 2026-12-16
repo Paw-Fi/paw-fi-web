@@ -4,6 +4,10 @@ import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
 import { PLAID_PROVIDER } from "../shared/plaid-client.ts";
 import {
+  SETTLED_EXPENSE_LOCKED_CODE,
+  SETTLED_WALLET_LOCKED_MESSAGE,
+} from "../shared/space-expense-permissions.ts";
+import {
   type PlaidRemovableConnection,
   removePlaidConnection,
 } from "../shared/plaid-remove.ts";
@@ -80,6 +84,15 @@ function knownDeleteErrorResponse(error: unknown): Response | null {
   }
 
   const message = typeof error.message === "string" ? error.message : "";
+  // The settled-expense trigger refused to delete one of the wallet's rows
+  // (a payment recorded after the check below): final, nothing was written.
+  if (message === SETTLED_EXPENSE_LOCKED_CODE) {
+    return errorResponse(
+      SETTLED_WALLET_LOCKED_MESSAGE,
+      SETTLED_EXPENSE_LOCKED_CODE,
+      422,
+    );
+  }
   if (message.includes("System account cannot be deleted")) {
     return errorResponse(
       SYSTEM_WALLET_DELETE_MESSAGE,
@@ -258,6 +271,24 @@ Deno.serve(withCors(async (req: Request) => {
           400,
         );
       }
+    }
+
+    // Deleting the wallet deletes its transactions; one with a recorded
+    // settlement payment stays until that settlement is reversed. Refused
+    // before any write, as a final 422.
+    const { data: holdsSettled, error: settledError } = await supabase.rpc(
+      "account_has_settled_expenses_v1",
+      { p_account_id: accountId },
+    );
+    if (settledError) {
+      throw settledError;
+    }
+    if (holdsSettled === true) {
+      return errorResponse(
+        SETTLED_WALLET_LOCKED_MESSAGE,
+        SETTLED_EXPENSE_LOCKED_CODE,
+        422,
+      );
     }
 
     const { data: deleteResult, error: deleteError } = await supabase.rpc(

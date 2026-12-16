@@ -13,7 +13,10 @@ import {
   monthRead,
   type PocketDraft,
   savePlan,
+  SINGLE_POCKET_MIGRATION,
   space,
+  TRACK_AUTOMATICALLY_MIGRATION,
+  V2_MIGRATIONS,
   withTransactionSaveReceipts,
 } from "./pockets_v2_fixture.ts";
 
@@ -60,9 +63,9 @@ const pocket = (
   ...extra,
 });
 
-async function setup(db: PGlite) {
+async function setup(db: PGlite, files: string[] = V2_MIGRATIONS) {
   await withTransactionSaveReceipts(db);
-  await applyV2(db);
+  await applyV2(db, files);
   await db.query(
     `insert into currency_rate_snapshots(base_currency, rates, source, source_updated_at, fetched_at, expires_at)
     values ('USD', '{"USD":1,"EUR":0.8,"MYR":4}'::jsonb, 'test', '2026-12-20T00:02:00Z', now(), now() + interval '12 hours')`,
@@ -295,6 +298,303 @@ Deno.test(
         `restored: ${JSON.stringify(spent(after))}`,
       );
       assert(automatic.length > 0, "automatic expense seeded");
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+const decisions = async (db: PGlite) =>
+  Object.fromEntries(
+    (
+      await db.query<{ expense_id: string; pocket_id: string; state: string }>(
+        "select expense_id, pocket_id, state from pocket_transaction_assignments",
+      )
+    ).rows.map((row) => [`${row.expense_id}|${row.pocket_id}`, row.state]),
+  );
+
+Deno.test(
+  "Track automatically removes the explicit Pocket and every decision; the category rules decide",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await setup(db, [...V2_MIGRATIONS, TRACK_AUTOMATICALLY_MIGRATION]);
+      // Dining matches only Food automatically.
+      const chosen = expenseId(
+        await saveWithPocket(db, "holiday-dining", holiday, {
+          category: "dining",
+        }),
+      );
+      const excluded = await change(db, "exclude-food", [
+        { expenseId: chosen, pocketId: food, state: "exclude" },
+      ]);
+      assert(excluded.success === true, JSON.stringify(excluded));
+      let after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 0, Holiday: 2000, Lifestyle: 0 }),
+        `explicit-only: ${JSON.stringify(spent(after))}`,
+      );
+
+      const restore = [{ expenseId: chosen, membershipPolicy: "automatic" }];
+      const restored = await change(db, "restore-dining", restore);
+      const cleared = (restored.assignments as Record<string, unknown>[])
+        .map((row) => `${row.pocketId}:${row.state}:${row.revision}`)
+        .sort();
+      assert(
+        restored.success === true &&
+          JSON.stringify(cleared) ===
+            JSON.stringify(
+              [`${food}:automatic:2`, `${holiday}:automatic:2`].sort(),
+            ) &&
+          JSON.stringify(restored.policies) ===
+            JSON.stringify(
+              restore.map(({ expenseId }) => ({
+                expenseId,
+                membershipPolicy: "automatic",
+              })),
+            ),
+        `the restore clears the inclusion and the exclusion: ${JSON.stringify(restored)}`,
+      );
+      assert(
+        JSON.stringify(await change(db, "restore-dining", restore)) ===
+          JSON.stringify(restored),
+        "a replayed restore returns the stored response",
+      );
+      assert(
+        Object.values(await decisions(db)).every(
+          (state) => state === "automatic",
+        ),
+        JSON.stringify(await decisions(db)),
+      );
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 2000, Holiday: 0, Lifestyle: 0 }) &&
+          after.pocket_membership_policies.length === 0 &&
+          !unassignedIds(after).includes(chosen),
+        `counted once, by category only: ${JSON.stringify(spent(after))}`,
+      );
+
+      // Without a matching category the restored expense is unassigned.
+      const travel = expenseId(
+        await saveWithPocket(db, "holiday-travel", holiday, {
+          amount: 500,
+          category: "travel",
+        }),
+      );
+      await change(db, "restore-travel", [
+        { expenseId: travel, membershipPolicy: "automatic" },
+      ]);
+      after = await read(db);
+      assert(
+        named(after, "Holiday").spent_cents === 0 &&
+          unassignedIds(after).includes(travel),
+        `unassigned: ${JSON.stringify(spent(after))}`,
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "an explicit Pocket is a single Pocket: adding moves the expense, switching moves it again",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      await setup(db, [
+        ...V2_MIGRATIONS,
+        TRACK_AUTOMATICALLY_MIGRATION,
+        SINGLE_POCKET_MIGRATION,
+      ]);
+      // Automatic tracking is unchanged: one category linked to two Pockets.
+      const tracked = await plainExpense(db, {
+        amount: 2000,
+        category: "food",
+      });
+      let after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 2000, Holiday: 0, Lifestyle: 2000 }),
+        `automatic: ${JSON.stringify(spent(after))}`,
+      );
+
+      // Explicitly adding it to Holiday: only Holiday counts it.
+      const added = await change(db, "add-holiday", [
+        { expenseId: tracked, pocketId: holiday, state: "include" },
+      ]);
+      assert(
+        added.success === true &&
+          JSON.stringify(added.policies) ===
+            JSON.stringify([
+              { expenseId: tracked, membershipPolicy: "explicit" },
+            ]),
+        JSON.stringify(added),
+      );
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 0, Holiday: 2000, Lifestyle: 0 }) &&
+          after.pocket_membership_policies.some(
+            (p) => p.expense_id === tracked,
+          ),
+        `explicit add: ${JSON.stringify(spent(after))}`,
+      );
+
+      // Choosing another Pocket moves it; the previous inclusion is cleared.
+      const moved = await change(db, "move-lifestyle", [
+        { expenseId: tracked, pocketId: lifestyle, state: "include" },
+      ]);
+      const movedRows = (moved.assignments as Record<string, unknown>[])
+        .map((row) => `${row.pocketId}:${row.state}:${row.revision}`)
+        .sort();
+      assert(
+        JSON.stringify(movedRows) ===
+          JSON.stringify(
+            [`${holiday}:automatic:2`, `${lifestyle}:include:1`].sort(),
+          ),
+        `move: ${JSON.stringify(moved)}`,
+      );
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 0, Holiday: 0, Lifestyle: 2000 }),
+        `moved: ${JSON.stringify(spent(after))}`,
+      );
+      assert(
+        JSON.stringify(
+          Object.entries(await decisions(db))
+            .filter(
+              ([key, state]) => key.startsWith(tracked) && state === "include",
+            )
+            .map(([key]) => key.split("|")[1]),
+        ) === JSON.stringify([lifestyle]),
+        "one explicit Pocket",
+      );
+
+      // Two Pockets in one request are refused; nothing changes.
+      let refused = "";
+      try {
+        await change(db, "two-pockets", [
+          { expenseId: tracked, pocketId: food, state: "include" },
+          { expenseId: tracked, pocketId: holiday, state: "include" },
+        ]);
+      } catch (error) {
+        refused = String((error as { code?: string }).code ?? error);
+      }
+      assert(refused === "22023", `refused: ${refused}`);
+      assert(
+        JSON.stringify(spent(await read(db))) ===
+          JSON.stringify({ Food: 0, Holiday: 0, Lifestyle: 2000 }),
+        "unchanged after the refusal",
+      );
+
+      // A save with a Pocket, then another Pocket: it moves.
+      const saved = expenseId(
+        await saveWithPocket(db, "saved-holiday", holiday, {
+          amount: 500,
+          category: "dining",
+        }),
+      );
+      await change(db, "saved-to-food", [
+        { expenseId: saved, pocketId: food, state: "include" },
+      ]);
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 500, Holiday: 0, Lifestyle: 2000 }),
+        `saved then moved: ${JSON.stringify(spent(after))}`,
+      );
+
+      // Track automatically: category rules again, in both linked Pockets.
+      await change(db, "restore-tracked", [
+        { expenseId: tracked, membershipPolicy: "automatic" },
+      ]);
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 2500, Holiday: 0, Lifestyle: 2000 }),
+        `restored: ${JSON.stringify(spent(after))}`,
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test(
+  "the correction clears only decisions an earlier Track automatically kept",
+  async () => {
+    const db = await legacyFixture();
+    try {
+      // The previous rule: a restore kept the explicit inclusion.
+      await setup(db);
+      const kept = expenseId(
+        await saveWithPocket(db, "a", holiday, { category: "dining" }),
+      );
+      const movedLater = expenseId(
+        await saveWithPocket(db, "b", holiday, {
+          amount: 3000,
+          category: "dining",
+        }),
+      );
+      for (const id of [kept, movedLater]) {
+        const restored = await change(db, `restore-${id}`, [
+          { expenseId: id, membershipPolicy: "automatic" },
+        ]);
+        assert(restored.success === true, JSON.stringify(restored));
+      }
+      // Deliberate decisions after the restore, and decisions without one.
+      await change(db, "after-restore", [
+        { expenseId: movedLater, pocketId: lifestyle, state: "include" },
+      ]);
+      const plain = await plainExpense(db, { amount: 500, category: "travel" });
+      await change(db, "plain", [
+        { expenseId: plain, pocketId: holiday, state: "include" },
+      ]);
+      const exclusive = expenseId(
+        await saveWithPocket(db, "d", holiday, {
+          amount: 700,
+          category: "dining",
+        }),
+      );
+      let after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 5000, Holiday: 6200, Lifestyle: 3000 }),
+        `double counted before the correction: ${JSON.stringify(spent(after))}`,
+      );
+
+      await applyV2(db, [TRACK_AUTOMATICALLY_MIGRATION]);
+      after = await read(db);
+      assert(
+        JSON.stringify(spent(after)) ===
+          JSON.stringify({ Food: 5000, Holiday: 1200, Lifestyle: 3000 }),
+        `corrected: ${JSON.stringify(spent(after))}`,
+      );
+      const states = await decisions(db);
+      assert(
+        states[`${kept}|${holiday}`] === "automatic" &&
+          states[`${movedLater}|${holiday}`] === "automatic" &&
+          states[`${movedLater}|${lifestyle}`] === "include" &&
+          states[`${plain}|${holiday}`] === "include" &&
+          states[`${exclusive}|${holiday}`] === "include",
+        JSON.stringify(states),
+      );
+      const revisions = await db.query<{
+        revision: number;
+        last_mutation_id: string;
+      }>(
+        "select revision, last_mutation_id from pocket_transaction_assignments where expense_id = $1 and pocket_id = $2",
+        [kept, holiday],
+      );
+      assert(
+        revisions.rows[0].revision === 2 &&
+          revisions.rows[0].last_mutation_id ===
+            "migration:20261217120000_track_automatically",
+        `delta sync sees the correction: ${JSON.stringify(revisions.rows)}`,
+      );
     } finally {
       await db.close();
     }

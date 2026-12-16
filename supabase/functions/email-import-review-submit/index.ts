@@ -8,13 +8,20 @@ import {
 import {
   buildEmailImportReviewItem,
   buildEmailImportReviewSource,
+  EMAIL_IMPORT_PERSONAL_DESTINATION,
+  EMAIL_IMPORT_REVIEW_MAX_ITEMS,
+  emailImportDestinationAction,
   hashEmailImportReviewToken,
+  isEmailImportDestinationAvailable,
+  loadEmailImportSpaceIsPortfolio,
+  isHeldEmailImportReviewItem,
   isValidReviewToken,
   resolveStoredReviewDecision,
   reviewAmountEvidence,
   reviewDecisionOptionIds,
   reviewItemSaveStatus,
   validateStoredReviewDecisions,
+  withoutHeldMarker,
 } from "../shared/email-import-review.ts";
 import { sanitizeTransactionSourceGrounding } from "../shared/analyze-core.ts";
 import { createEmailImportAccountResolver } from "../shared/email-import-account.ts";
@@ -23,7 +30,7 @@ import { saveTransactionsBatchInternal } from "../save-transactions-batch/index.
 const url = Deno.env.get("SUPABASE_URL") || "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const MAX_REQUEST_BYTES = 16 * 1024;
-const MAX_REVIEW_ITEMS = 25;
+const MAX_REVIEW_ITEMS = EMAIL_IMPORT_REVIEW_MAX_ITEMS;
 
 serve(async (request) => {
   const headers = {
@@ -43,6 +50,8 @@ serve(async (request) => {
     reviewId: string;
     tokenHash: string;
     attemptCount: number;
+    userId: string;
+    householdId: string | null;
   } | null = null;
   try {
     const body = await readBoundedJson(request, MAX_REQUEST_BYTES);
@@ -52,7 +61,12 @@ serve(async (request) => {
       !isValidReviewToken(body?.token) ||
       !Number.isInteger(body?.version) ||
       !Array.isArray(body?.decisions) ||
-      body.decisions.length > MAX_REVIEW_ITEMS
+      body.decisions.length > MAX_REVIEW_ITEMS ||
+      // Optional: where to save when the import's Space is no longer
+      // available. Personal, or a Space the user belongs to (checked below).
+      (body.destinationId !== undefined &&
+        body.destinationId !== EMAIL_IMPORT_PERSONAL_DESTINATION &&
+        !isUuid(body.destinationId))
     ) {
       return invalid(headers);
     }
@@ -96,6 +110,55 @@ serve(async (request) => {
       return invalid(headers, 400);
     }
 
+    const { data: importEvent, error: importEventError } = await supabase
+      .from("email_import_events")
+      .select("result")
+      .eq("id", existing.email_import_event_id)
+      .maybeSingle();
+    if (importEventError) throw importEventError;
+    const { isChosenSpace, ...savedContext } = reviewSaveContext(
+      importEvent?.result?.importContext,
+      body.destinationId,
+    );
+    let importContext = savedContext;
+    const savesSomething = validatedDecisions.some(
+      (decision) => !decision.decline,
+    );
+    // A Space the user no longer belongs to can never be saved to. Nothing is
+    // claimed or saved and nothing falls back to Personal: the review stays
+    // pending, with its transactions, until the user chooses an available
+    // destination or declines them.
+    let isDestinationAvailable =
+      !savesSomething ||
+      (await isEmailImportDestinationAvailable({
+        supabase,
+        userId: existing.user_id,
+        householdId: importContext.householdId,
+      }));
+    // A chosen Space saves with its own Portfolio setting (Portfolio Spaces
+    // do not split among members), read from that Space. A failed read throws
+    // before anything is claimed; a Space that no longer exists is
+    // unavailable.
+    if (savesSomething && isDestinationAvailable && isChosenSpace) {
+      const isPortfolio = await loadEmailImportSpaceIsPortfolio({
+        supabase,
+        householdId: importContext.householdId!,
+      });
+      if (isPortfolio === null) isDestinationAvailable = false;
+      else importContext = { ...importContext, isPortfolio };
+    }
+    if (!isDestinationAvailable) {
+      return inspectTerminal(
+        supabase,
+        existing.id,
+        headers,
+        await emailImportDestinationAction({
+          supabase,
+          userId: existing.user_id,
+        }),
+      );
+    }
+
     const { data: claimed } = await supabase.rpc("claim_email_import_review", {
       p_review_id: existing.id,
       p_token_hash: tokenHash,
@@ -117,24 +180,10 @@ serve(async (request) => {
       reviewId: existing.id,
       tokenHash,
       attemptCount: claimedAttemptCount,
+      userId: existing.user_id,
+      householdId: importContext.householdId,
     };
 
-    const { data: importEvent, error: importEventError } = await supabase
-      .from("email_import_events")
-      .select("result")
-      .eq("id", existing.email_import_event_id)
-      .maybeSingle();
-    if (importEventError) throw importEventError;
-    const rawImportContext = importEvent?.result?.importContext;
-    const importContext = {
-      householdId: isUuid(rawImportContext?.householdId)
-        ? rawImportContext.householdId
-        : null,
-      isPortfolio: rawImportContext?.isPortfolio === true,
-      accountId: isUuid(rawImportContext?.accountId)
-        ? rawImportContext.accountId
-        : null,
-    };
     const resolveImportAccountId = createEmailImportAccountResolver({
       supabase,
       userId: existing.user_id,
@@ -179,13 +228,15 @@ serve(async (request) => {
             });
       const grounded =
         transaction &&
-        sanitizeTransactionSourceGrounding({
-          sourceText: item.evidence_text,
-          item: {
-            ...transaction,
-            amountEvidence: reviewAmountEvidence(item, optionIds),
-          },
-        });
+        (isHeldEmailImportReviewItem(item)
+          ? { grounded: true, item: withoutHeldMarker(transaction) }
+          : sanitizeTransactionSourceGrounding({
+              sourceText: item.evidence_text,
+              item: {
+                ...transaction,
+                amountEvidence: reviewAmountEvidence(item, optionIds),
+              },
+            }));
       if (!grounded?.grounded) {
         await supabase
           .from("email_import_review_items")
@@ -327,13 +378,27 @@ serve(async (request) => {
     return inspectTerminal(supabase, existing.id, headers);
   } catch (_) {
     if (claimedContext) {
+      // The user may have left the Space while this submission was saving.
+      // That failure is not retried: the review asks for a destination.
+      let isDestinationLost = false;
+      try {
+        isDestinationLost = !(await isEmailImportDestinationAvailable({
+          supabase: claimedContext.supabase,
+          userId: claimedContext.userId,
+          householdId: claimedContext.householdId,
+        }));
+      } catch {
+        // Unknown: report the retryable failure below.
+      }
       try {
         await claimedContext.supabase
           .from("email_import_reviews")
           .update({
             status: "pending",
             processing_started_at: null,
-            last_error: "RETRYABLE_SUBMISSION_FAILURE",
+            last_error: isDestinationLost
+              ? "DESTINATION_UNAVAILABLE"
+              : "RETRYABLE_SUBMISSION_FAILURE",
             updated_at: new Date().toISOString(),
           })
           .eq("id", claimedContext.reviewId)
@@ -343,6 +408,21 @@ serve(async (request) => {
       } catch {
         // The processing lease still permits a safe retry after it becomes stale.
       }
+      if (isDestinationLost) {
+        try {
+          return await inspectTerminal(
+            claimedContext.supabase,
+            claimedContext.reviewId,
+            headers,
+            await emailImportDestinationAction({
+              supabase: claimedContext.supabase,
+              userId: claimedContext.userId,
+            }),
+          );
+        } catch {
+          // Report the retryable failure below; inspect shows the action.
+        }
+      }
     }
     return new Response(JSON.stringify({ status: "retryable_failure" }), {
       status: 503,
@@ -351,10 +431,48 @@ serve(async (request) => {
   }
 });
 
+/**
+ * Where this submission saves: the import's own destination, or the one the
+ * reviewer chose. The import's wallet belongs to its own destination and is
+ * kept only there. A chosen Space (isChosenSpace) takes its Portfolio
+ * setting from that Space, which the caller reads; isPortfolio is false until
+ * then.
+ */
+function reviewSaveContext(
+  rawImportContext: any,
+  destinationId: unknown,
+): {
+  householdId: string | null;
+  isPortfolio: boolean;
+  accountId: string | null;
+  isChosenSpace: boolean;
+} {
+  const original = {
+    householdId: isUuid(rawImportContext?.householdId)
+      ? rawImportContext.householdId
+      : null,
+    isPortfolio: rawImportContext?.isPortfolio === true,
+    accountId: isUuid(rawImportContext?.accountId)
+      ? rawImportContext.accountId
+      : null,
+    isChosenSpace: false,
+  };
+  if (destinationId === undefined) return original;
+  const householdId = isUuid(destinationId) ? destinationId : null;
+  if (householdId === original.householdId) return original;
+  return {
+    householdId,
+    isPortfolio: false,
+    accountId: null,
+    isChosenSpace: householdId !== null,
+  };
+}
+
 async function inspectTerminal(
   supabase: any,
   reviewId: string,
   headers: Record<string, string>,
+  destinationAction: Record<string, unknown> = {},
 ) {
   const { data: review } = await supabase
     .from("email_import_reviews")
@@ -384,6 +502,7 @@ async function inspectTerminal(
       items: (items ?? []).map((item: Record<string, unknown>) =>
         buildEmailImportReviewItem(item),
       ),
+      ...(review.status === "pending" ? destinationAction : {}),
     }),
     { headers },
   );

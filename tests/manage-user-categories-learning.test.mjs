@@ -755,6 +755,10 @@ test("rename carries the user's learning over to the new name", async () => {
     { status: 200, body: { success: true } },
   );
   assert.deepEqual(fixture.rpcCalls(), [{
+    table: "relabel_recurring_category_v1",
+    op: "rpc",
+    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "cafés", p_transaction_type: "expense" },
+  }, {
     table: "rename_user_category_learning",
     op: "rpc",
     values: { p_user_id: alice, p_transaction_type: "expense", p_old: "coffee", p_new: "cafés" },
@@ -806,6 +810,10 @@ test("delete removes what was remembered for the category instead of repointing 
     ],
   );
   assert.deepEqual(fixture.rpcCalls(), [{
+    table: "relabel_recurring_category_v1",
+    op: "rpc",
+    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "dining", p_transaction_type: "expense" },
+  }, {
     table: "delete_user_category_learning",
     op: "rpc",
     values: { p_user_id: alice, p_transaction_type: "expense", p_name: "coffee" },
@@ -818,6 +826,28 @@ test("delete removes what was remembered for the category instead of repointing 
     ["bob:dining>coffee"],
   );
   assert.deepEqual(fixture.tables.user_transaction_categories.map((row) => row.user_id), [bob]);
+});
+
+// Recurring templates and the terms their due slots keep are relabelled
+// first (relabel_recurring_category_v1, migration 20261217141000).
+test("a failed recurring relabel fails the request before any row changes; a missing function is tolerated", async () => {
+  for (const body of [
+    { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" },
+    { action: "delete", name: "coffee", transactionType: "expense", fallbackCategory: "dining" },
+  ]) {
+    const failing = harness(categorySeed(), {
+      rpc: { relabel_recurring_category_v1: () => ({ data: null, error: { code: "40001" } }) },
+    });
+    assert.deepEqual(await failing.call(alice, body), {
+      status: 500,
+      body: { success: false, error: "Error: recurring relabel failed (40001)" },
+    });
+    assert.deepEqual(failing.tables.expenses.map((row) => row.category), ["coffee", "coffee", "coffee", "coffee"]);
+    const older = harness(categorySeed(), {
+      rpc: { relabel_recurring_category_v1: () => ({ data: null, error: { code: "PGRST202" } }) },
+    });
+    assert.equal((await older.call(alice, body)).status, 200);
+  }
 });
 
 test("a failed learning cleanup fails the delete and leaves it retryable", async () => {

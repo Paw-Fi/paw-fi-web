@@ -1,30 +1,25 @@
 // A late transfer edit never undoes a newer confirmed change
-// (update-wallet-transfer `baseline`). The real handler runs in its own vm
-// realm, as in supabase/functions/_tests/wallet_transfer_time_node_test.mjs,
-// against a scripted service client. Only Auth and CORS are stubbed; the
-// shared account, date, time and baseline modules are the real ones.
+// (update-wallet-transfer `baseline`).
+//
+// Since transfer contract version 2 the comparison runs inside
+// mutate_wallet_transfer_v2: it locks the transfer row, compares the baseline
+// with the stored values and writes in one transaction. This file checks the
+// Edge boundary: the real handler and shared/wallet-transfer-mutation.ts run
+// with a scripted service client, so the assertions are what reaches the
+// database function, what never does, and how its outcome is answered. The
+// comparison itself is exercised against real PostgreSQL by the live suites
+// named in each test (supabase/tests/local).
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
-import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
-import * as accounts from "../supabase/functions/shared/accounts.ts";
-import * as dateNormalization from "../supabase/functions/shared/date-normalization.ts";
-import * as editBaseline from "../supabase/functions/shared/transaction-edit-baseline.ts";
-import * as transferTime from "../supabase/functions/shared/wallet-transfer-time.ts";
+import { createScriptedClient, loadHandler, sessionHeaders } from "./security-harness.mjs";
 
-const functionsDir = new URL("../supabase/functions/", import.meta.url);
-const ENTRY = new URL("update-wallet-transfer/index.ts", functionsDir);
-const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.39.7";
-
+const TOKEN = "session-token";
 const OWNER = "a0000000-0000-4000-8000-000000000001";
-const STRANGER = "a0000000-0000-4000-8000-000000000002";
 const TRANSFER_ID = "b0000000-0000-4000-8000-000000000001";
 const CHECKING = "c0000000-0000-4000-8000-000000000001";
 const SAVINGS = "c0000000-0000-4000-8000-000000000002";
+const OTHER_WALLET = "c0000000-0000-4000-8000-000000000003";
 const HOUSEHOLD = "d0000000-0000-4000-8000-000000000001";
-
-const asOwner = { success: true, userId: OWNER };
 
 /** The transfer as stored when this device made its edit. */
 const original = {
@@ -38,8 +33,6 @@ const original = {
   note: null,
   created_by_user_id: OWNER,
   household_id: null,
-  created_at: "2026-10-01T01:30:00+00:00",
-  updated_at: "2026-10-01T01:30:00+00:00",
 };
 
 /** The stored values this device's edit was made from. */
@@ -65,173 +58,70 @@ const edit = {
   note: "Rent share",
 };
 
-/** What that edit writes, exactly as before baselines existed. */
-const editPatch = {
-  from_account_id: CHECKING,
-  to_account_id: SAVINGS,
-  amount_cents: 1500,
+/** What a version 1 edit asks the database function to store. */
+const editPayload = {
+  transferId: TRANSFER_ID,
+  fromAccountId: CHECKING,
+  toAccountId: SAVINGS,
+  amountCents: "1500",
   currency: "MYR",
+  toAmountCents: "1500",
+  toCurrency: "MYR",
+  exchangeRate: "1",
+  feeAmountCents: "0",
+  transferContractVersion: 1,
   date: "2026-10-01",
   time: "09:30:00",
   note: "Rent share",
 };
-
-const wallet = (id, scope = {}) => ({
-  id,
-  user_id: OWNER,
-  household_id: null,
-  currency: "MYR",
-  is_archived: false,
-  ...scope,
-});
-const personalWallets = [wallet(CHECKING), wallet(SAVINGS)];
-const sharedWallets = [
-  wallet(CHECKING, { household_id: HOUSEHOLD }),
-  wallet(SAVINGS, { household_id: HOUSEHOLD }),
-];
+const edited = {
+  ...original,
+  amount_cents: 1500,
+  note: "Rent share",
+};
 
 /**
- * The service client the handler receives: rows by table, `select` column
- * lists projected as PostgREST returns them, and a record of every write.
+ * The real update-wallet-transfer handler. `outcome(args)` stands in for
+ * mutate_wallet_transfer_v2 and returns `{ data, error }` as PostgREST does.
  */
-function scriptedDatabase({
-  transfer,
-  wallets,
-  members = [],
-  afterOwnershipRead,
-  beforeUpdate,
-}) {
-  const tables = {
-    account_transfers: [structuredClone(transfer)],
-    accounts: structuredClone(wallets),
-    household_members: structuredClone(members),
-  };
-  const updates = [];
-  let transferReads = 0;
-  const client = {
-    from(table) {
-      const filters = [];
-      let columns = "*";
-      let patch;
-      const matching = () =>
-        tables[table].filter((row) =>
-          filters.every(([column, value]) => row[column] === value),
-        );
-      const project = (row) =>
-        columns === "*"
-          ? structuredClone(row)
-          : Object.fromEntries(
-              columns
-                .split(",")
-                .map((column) => [column.trim(), row[column.trim()]]),
-            );
-      const query = {
-        select(value = "*") {
-          columns = value;
-          return query;
-        },
-        eq(column, value) {
-          filters.push([column, value]);
-          return query;
-        },
-        is(column, value) {
-          return query.eq(column, value);
-        },
-        update(value) {
-          patch = structuredClone(value);
-          return query;
-        },
-        async maybeSingle() {
-          if (patch) {
-            beforeUpdate?.(tables);
-            const [row] = matching();
-            if (!row) return { data: null, error: null };
-            updates.push(patch);
-            Object.assign(row, patch);
-            return { data: project(row), error: null };
-          }
-          const [row] = matching();
-          if (table === "account_transfers" && ++transferReads === 1) {
-            afterOwnershipRead?.(tables);
-          }
-          return { data: row ? project(row) : null, error: null };
-        },
-      };
-      return query;
-    },
-  };
+async function update(body, outcome, { signedIn = true } = {}) {
+  const client = createScriptedClient({
+    sessions: { [TOKEN]: OWNER },
+    rpc: (_name, args) => outcome(args),
+  });
+  const { send } = await loadHandler("update-wallet-transfer/index.ts", { client });
+  const reply = await send(body, signedIn ? sessionHeaders(TOKEN) : {});
   return {
-    client,
-    updates: () => updates,
-    transferReads: () => transferReads,
-    storedTransfer: () => tables.account_transfers[0] ?? null,
+    reply,
+    calls: client.rpcCalls.map(({ name, args }) => ({
+      name,
+      // The handler runs in its own realm; compare plain JSON values.
+      args: JSON.parse(JSON.stringify(args)),
+    })),
+    tableQueries: client.queries,
   };
 }
 
-/** The real handler, with this service client and this Auth answer. */
-async function loadHandler({ auth, db }) {
-  let serve;
-  const context = createContext({
-    Request,
-    Response,
-    console,
-    Deno: {
-      serve(handler) {
-        serve = handler;
-      },
-      env: { get: () => "test" },
-    },
-  });
-  const shared = (path) => new URL(`shared/${path}`, functionsDir).href;
-  const modules = new Map([
-    [SUPABASE_JS, { createClient: () => db.client }],
-    [shared("cors.ts"), { corsHeaders: {}, withCors: (handler) => handler }],
-    [shared("auth.ts"), { authenticateUserOrInternalSecret: async () => auth }],
-    [shared("accounts.ts"), accounts],
-    [shared("date-normalization.ts"), dateNormalization],
-    [shared("wallet-transfer-time.ts"), transferTime],
-    [shared("transaction-edit-baseline.ts"), editBaseline],
-  ]);
-  const source = stripTypeScriptTypes(await readFile(ENTRY, "utf8"));
-  const module = new SourceTextModule(source, {
-    context,
-    identifier: ENTRY.href,
-  });
-  await module.link((specifier) => {
-    const exports = modules.get(
-      specifier.startsWith(".") ? new URL(specifier, ENTRY).href : specifier,
-    );
-    if (!exports) throw new Error(`Unexpected import ${specifier}`);
-    return new SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [name, value] of Object.entries(exports)) {
-          this.setExport(name, value);
-        }
-      },
-      { context },
-    );
-  });
-  await module.evaluate();
-  return async (body) => {
-    const response = await serve(
-      new Request("https://test.invalid/update-wallet-transfer", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
-    );
-    return { status: response.status, body: await response.json() };
-  };
-}
+const applied = (data) => () => ({ data: { applied: true, data }, error: null });
+const kept = (data, conflicts) => () => ({
+  data: { applied: false, conflicts, data },
+  error: null,
+});
+const raised = (message, code) => () => ({ data: null, error: { message, code } });
 
-async function editAs(auth, db, body) {
-  const invoke = await loadHandler({ auth, db });
-  return invoke(body);
+function onlyCall(calls) {
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "mutate_wallet_transfer_v2");
+  assert.equal(calls[0].args.p_actor_user_id, OWNER);
+  assert.equal(calls[0].args.p_operation, "update");
+  return calls[0].args.p_payload;
 }
 
 test("without a baseline the edit writes exactly as before", async () => {
-  // Web, Desktop and older Mobile builds send none; a value that is not an
-  // object is none either.
+  // Web and older builds send none; a value that is not an object is none
+  // either. The database function then writes without a comparison.
+  // Live: transactions.local.mjs "same-currency transfer preserves both ledger
+  // legs and does not count as spending" (its later edits).
   const withoutBaseline = [
     {},
     { baseline: null },
@@ -239,26 +129,33 @@ test("without a baseline the edit writes exactly as before", async () => {
     { baseline: "1000" },
   ];
   for (const extra of withoutBaseline) {
-    const db = scriptedDatabase({ transfer: original, wallets: personalWallets });
-    const reply = await editAs(asOwner, db, { ...edit, ...extra });
+    const { reply, calls, tableQueries } = await update({ ...edit, ...extra }, applied(edited));
     assert.equal(reply.status, 200);
-    assert.deepEqual(reply.body, {
-      success: true,
-      data: { ...original, ...editPatch },
-    });
-    assert.deepEqual(db.updates(), [editPatch]);
-    // Only the ownership check reads the transfer.
-    assert.equal(db.transferReads(), 1);
+    assert.deepEqual(reply.body, { success: true, data: edited });
+    assert.deepEqual(onlyCall(calls), editPayload);
+    assert.deepEqual(tableQueries, [], "the handler reads and writes no table itself");
   }
 });
 
 test("an edit made from the stored transfer applies", async () => {
+  // The baseline reaches the database function in the text form it compares
+  // with (wallet_transfer_baseline_values_v2): formatting the database does
+  // not keep is not a change, and only the fields sent are compared.
+  // Live: transactions.local.mjs "same-currency transfer preserves both ledger
+  // legs and does not count as spending" and transfers-journeys.local.mjs
+  // "a cross-currency transfer with a fee moves each wallet natively, ...".
+  const stored = {
+    from_account_id: CHECKING,
+    to_account_id: SAVINGS,
+    amount_cents: "1000",
+    currency: "MYR",
+    date: "2026-10-01",
+    time: "09:30:00",
+    note: null,
+  };
   const cases = [
-    // The baseline as the client keeps it.
-    [original, baseline],
-    // Formatting the database does not keep is not a change.
+    [baseline, stored],
     [
-      original,
       {
         from_account_id: CHECKING.toUpperCase(),
         to_account_id: SAVINGS.toUpperCase(),
@@ -268,57 +165,55 @@ test("an edit made from the stored transfer applies", async () => {
         time: "09:30:00",
         note: "",
       },
+      stored,
     ],
-    // Any subset of the fields.
-    [original, { amount_cents: 1000 }],
-    // No recorded time matches no recorded time.
-    [{ ...original, time: null }, { ...baseline, time: null }],
+    [{ amount_cents: 1000 }, { amount_cents: "1000" }],
+    // No recorded time is sent as no recorded time.
+    [{ ...baseline, time: null }, { ...stored, time: null }],
   ];
-  for (const [stored, sent] of cases) {
-    const db = scriptedDatabase({ transfer: stored, wallets: personalWallets });
-    const reply = await editAs(asOwner, db, { ...edit, baseline: sent });
+  for (const [sent, compared] of cases) {
+    const { reply, calls } = await update({ ...edit, baseline: sent }, applied(edited));
     assert.equal(reply.status, 200);
-    assert.deepEqual(reply.body, {
-      success: true,
-      data: { ...stored, ...editPatch },
-    });
-    assert.deepEqual(db.updates(), [editPatch]);
+    assert.deepEqual(reply.body, { success: true, data: edited });
+    assert.deepEqual(onlyCall(calls), { ...editPayload, baseline: compared });
   }
 });
 
 test("a replay of an edit that already applied is not a conflict", async () => {
-  // The first attempt was written but its reply was lost; the outbox sends
-  // the same edit with the same baseline again.
-  const applied = { ...original, ...editPatch };
-  const db = scriptedDatabase({ transfer: applied, wallets: personalWallets });
-  const reply = await editAs(asOwner, db, { ...edit, baseline });
+  // The first attempt was written but its reply was lost; the outbox sends the
+  // same edit with the same baseline. The database function finds every
+  // requested value already stored and answers applied, without a write.
+  // Live: transfers-journeys.local.mjs "a cross-currency transfer with a fee
+  // ..." ("The same edit replayed after a lost reply is already applied").
+  const { reply, calls } = await update({ ...edit, baseline }, applied(edited));
   assert.equal(reply.status, 200);
-  assert.deepEqual(reply.body, { success: true, data: applied });
-  assert.deepEqual(db.updates(), [editPatch]);
+  assert.deepEqual(reply.body, { success: true, data: edited });
+  assert.equal(Object.hasOwn(reply.body, "applied"), false);
+  assert.equal(calls.length, 1, "one request, never a second write");
 });
 
 test("a concurrent duplicate confirms the stored edit without a second write", async () => {
-  const db = scriptedDatabase({
-    transfer: original,
-    wallets: personalWallets,
-    beforeUpdate: ({ account_transfers }) => Object.assign(account_transfers[0], editPatch),
-  });
-  const reply = await editAs(asOwner, db, { ...edit, baseline });
-  assert.equal(reply.status, 200);
-  assert.deepEqual(reply.body, { success: true, data: { ...original, ...editPatch } });
-  assert.deepEqual(db.updates(), []);
+  // The lock, comparison and write are one database call, so a duplicate that
+  // waited on the row lock sees the stored edit. The handler makes exactly
+  // one call and no follow-up read or write of its own.
+  // Live: transactions.local.mjs "two overlapping transfer edits cannot both
+  // replace the same baseline" (requests queued behind a held row lock) and
+  // transfers-journeys.local.mjs "overlapping edits of one cross-currency
+  // transfer cannot both replace its baseline".
+  const { reply, calls, tableQueries } = await update({ ...edit, baseline }, applied(edited));
+  assert.deepEqual(reply.body, { success: true, data: edited });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(tableQueries, []);
 });
 
 test("an edit made before another device's newer change leaves that change", async () => {
   // Another device changed RM 10.00 to RM 25.00 while this device's edit,
-  // made from RM 10.00, waited offline.
-  const newer = {
-    ...original,
-    amount_cents: 2500,
-    updated_at: "2026-10-02T08:00:00+00:00",
-  };
-  const db = scriptedDatabase({ transfer: newer, wallets: personalWallets });
-  const reply = await editAs(asOwner, db, { ...edit, baseline });
+  // made from RM 10.00, waited offline. The database function keeps the
+  // stored transfer and names the field; the handler answers it unchanged.
+  // Live: transactions.local.mjs "same-currency transfer preserves both ledger
+  // legs ..." (late edit with conflicts ["amount_cents"]).
+  const newer = { ...original, amount_cents: 2500, updated_at: "2026-10-02T08:00:00+00:00" };
+  const { reply } = await update({ ...edit, baseline }, kept(newer, ["amount_cents"]));
   assert.equal(reply.status, 200);
   assert.deepEqual(reply.body, {
     success: true,
@@ -326,74 +221,53 @@ test("an edit made before another device's newer change leaves that change", asy
     data: newer,
     conflicts: ["amount_cents"],
   });
-  assert.deepEqual(db.updates(), []);
-  assert.deepEqual(db.storedTransfer(), newer);
 });
 
 test("a newer change to any field the baseline names keeps the whole transfer", async () => {
-  // This edit changes the amount and the note; the other device changed
-  // something else. A transfer is one movement of money, so none of this
-  // edit applies.
-  const OTHER_WALLET = "c0000000-0000-4000-8000-000000000003";
+  // A transfer is one movement of money: the database function keeps all of
+  // it and lists every changed baseline field in column order. The handler
+  // passes the list through as is.
+  // Live: transfers-journeys.local.mjs "a cross-currency transfer with a fee
+  // ..." (late edit with conflicts ["to_amount_cents", "exchange_rate",
+  // "fee_amount_cents"]).
   const cases = [
     [{ ...original, date: "2026-10-03", note: "Paid on Friday" }, ["date", "note"]],
     [{ ...original, time: null }, ["time"]],
     [{ ...original, to_account_id: OTHER_WALLET }, ["to_account_id"]],
   ];
   for (const [newer, conflicts] of cases) {
-    const db = scriptedDatabase({
-      transfer: newer,
-      wallets: [...personalWallets, wallet(OTHER_WALLET)],
-    });
-    const reply = await editAs(asOwner, db, { ...edit, baseline });
+    const { reply } = await update({ ...edit, baseline }, kept(newer, conflicts));
     assert.equal(reply.status, 200);
-    assert.deepEqual(reply.body, {
-      success: true,
-      applied: false,
-      data: newer,
-      conflicts,
-    });
-    assert.deepEqual(db.updates(), []);
-    assert.deepEqual(db.storedTransfer(), newer);
+    assert.deepEqual(reply.body, { success: true, applied: false, data: newer, conflicts });
   }
 });
 
 test("a caller the checks refuse never receives the stored transfer", async () => {
-  // Every stored transfer here conflicts with the baseline; only the checks
-  // that already guard the write may answer.
-  const newer = { ...original, amount_cents: 2500 };
-  const sharedNewer = { ...newer, household_id: HOUSEHOLD };
-  const signedOut = { success: false, error: "Unauthorized", statusCode: 401 };
-  const refused = [
-    ["signed out", signedOut, newer, personalWallets, 401],
-    ["not the creator", { success: true, userId: STRANGER }, newer, personalWallets, 403],
-    ["no longer in the Space", asOwner, sharedNewer, sharedWallets, 403],
-    ["wallets of another Space", asOwner, newer, sharedWallets, 400],
+  // Authorization runs before the comparison inside the database function, so
+  // a refused caller gets only the refusal, never the stored values.
+  // Live: wallets-journeys.local.mjs "contracts: Shared Space wallet operations
+  // follow current membership ..." and transfers-journeys.local.mjs
+  // "contracts: Shared Space cross-currency transfers follow membership ...".
+  const signedOut = await update({ ...edit, baseline }, applied(edited), { signedIn: false });
+  assert.equal(signedOut.reply.status, 401);
+  assert.equal(signedOut.calls.length, 0, "no database call without a session");
+  const refusals = [
+    ["not the creator, or no longer in the Space", raised("UNAUTHORIZED", "42501"), 403, "UNAUTHORIZED"],
+    ["wallets of another Space", raised("CROSS_SCOPE", "22023"), 400, "VALIDATION_ERROR"],
   ];
-  for (const [label, auth, transfer, wallets, status] of refused) {
-    const db = scriptedDatabase({ transfer, wallets });
-    const reply = await editAs(auth, db, { ...edit, baseline });
+  for (const [label, outcome, status, code] of refusals) {
+    const { reply } = await update({ ...edit, baseline }, outcome);
     assert.equal(reply.status, status, label);
     assert.equal(reply.body.success, false, label);
+    assert.equal(reply.body.code, code, label);
     for (const key of ["data", "applied", "conflicts"]) {
       assert.equal(Object.hasOwn(reply.body, key), false, `${label}: ${key}`);
     }
-    assert.deepEqual(db.updates(), [], label);
   }
 
-  // The same shared transfer, edited by its creator who is still a member.
-  const db = scriptedDatabase({
-    transfer: sharedNewer,
-    wallets: sharedWallets,
-    members: [
-      {
-        id: "e0000000-0000-4000-8000-000000000001",
-        household_id: HOUSEHOLD,
-        user_id: OWNER,
-      },
-    ],
-  });
-  const reply = await editAs(asOwner, db, { ...edit, baseline });
+  // A creator who is still a member of the Space gets the conflict.
+  const sharedNewer = { ...original, amount_cents: 2500, household_id: HOUSEHOLD };
+  const { reply } = await update({ ...edit, baseline }, kept(sharedNewer, ["amount_cents"]));
   assert.deepEqual(reply.body, {
     success: true,
     applied: false,
@@ -403,19 +277,15 @@ test("a caller the checks refuse never receives the stored transfer", async () =
 });
 
 test("a transfer deleted after the checks is neither written nor shown", async () => {
-  const db = scriptedDatabase({
-    transfer: original,
-    wallets: personalWallets,
-    // Another device deletes it between the ownership read and this edit's
-    // read of the stored values.
-    afterOwnershipRead: (tables) => tables.account_transfers.splice(0),
-  });
-  const reply = await editAs(asOwner, db, { ...edit, baseline });
+  // The database function reads the transfer under its row lock, so a
+  // transfer another device deleted is simply not found.
+  // Live: transfers-journeys.local.mjs "a cross-currency transfer with a fee
+  // ..." (deleting twice; the edit endpoint shares the same lookup).
+  const { reply } = await update({ ...edit, baseline }, raised("TRANSFER_NOT_FOUND", "P0002"));
   assert.equal(reply.status, 404);
   assert.deepEqual(reply.body, {
     success: false,
     error: "Transfer not found",
     code: "NOT_FOUND",
   });
-  assert.deepEqual(db.updates(), []);
 });

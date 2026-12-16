@@ -20,6 +20,10 @@ export const importUnavailableReasons = {
   subscriptionRequired: "subscription_required",
   senderNotVerified: "sender_not_verified",
   noSupportedContent: "no_supported_content",
+  // More transactions need a review than one review can hold.
+  tooManyToReview: "too_many_to_review",
+  // The same, for an import held because its Space is no longer available.
+  tooManyToHold: "too_many_to_hold",
 } as const;
 
 export type ImportUnavailableReason =
@@ -33,6 +37,8 @@ interface ImportUnavailableEmailConfig {
 interface ImportUnavailableEmailParams {
   senderEmail: string;
   reason: ImportUnavailableReason;
+  /** Transactions an earlier attempt already saved to the left Space. */
+  alreadySavedCount?: number;
 }
 
 interface ImportUnavailableEmailContent {
@@ -56,6 +62,7 @@ export function createImportUnavailableEmailBuilder(
       params.reason,
       config.importInboxEmail,
       language,
+      params.alreadySavedCount ?? 0,
     );
     const actionLink = content.actionUrl
       ? h`<p><a href="${
@@ -113,6 +120,7 @@ function resolveContent(
   reason: ImportUnavailableReason,
   importInboxEmail: string,
   language = "en",
+  alreadySavedCount = 0,
 ): ImportUnavailableEmailContent {
   const { t } = createEmailTranslator(language);
 
@@ -173,5 +181,35 @@ function resolveContent(
         actionUrl: HELP_URL,
         actionLabel: t("Learn what you can import"),
       };
+    case importUnavailableReasons.tooManyToReview:
+      return {
+        subject: t("Moneko could not import this email"),
+        heading: t("Too many transactions need your review"),
+        message: t(
+          "More transactions in this email need your review than one review can hold (100), so nothing from this email was imported.",
+        ),
+        action: t(
+          "Forward the transactions in smaller emails, for example by splitting the statement into shorter periods.",
+        ),
+        actionUrl: HELP_URL,
+        actionLabel: t("Learn what you can import"),
+      };
+    case importUnavailableReasons.tooManyToHold: {
+      const alreadySaved = alreadySavedCount > 0
+        ? ` ${t`One exception: ${alreadySavedCount} of them had already been saved to that Space before you left it. They are still there, and forwarding the email again will save them again.`}`
+        : "";
+      return {
+        subject: t("Moneko could not import this email"),
+        heading: t("Choose a new destination for email import"),
+        message: t(
+          "Your email import destination is a Space you no longer belong to, and this email has more transactions than one review can hold (100), so nothing from this email was imported.",
+        ) + alreadySaved,
+        action: t(
+          "Open Moneko, choose a new destination in Email File Import settings, then forward the email again. You can also split the statement into smaller emails.",
+        ),
+        actionUrl: HELP_URL,
+        actionLabel: t("Learn what you can import"),
+      };
+    }
   }
 }

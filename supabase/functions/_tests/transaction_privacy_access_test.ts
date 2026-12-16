@@ -95,8 +95,15 @@ const json = (data: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-/** A PostgREST stand-in that serves the given expense rows. */
-function backend(rows: Record<string, ReturnType<typeof expenseRow>>) {
+/**
+ * A PostgREST stand-in that serves the given expense rows. MEMBER holds
+ * `memberRole` in the Space: only a Space owner or admin may change or delete
+ * another member's expense.
+ */
+function backend(
+  rows: Record<string, ReturnType<typeof expenseRow>>,
+  memberRole = "admin",
+) {
   const trips: Trip[] = [];
   const fetchStub = async (
     input: string | URL | Request,
@@ -143,7 +150,7 @@ function backend(rows: Record<string, ReturnType<typeof expenseRow>>) {
       return json(
         [
           { user_id: OWNER, household_id: SPACE, id: "m1", role: "owner" },
-          { user_id: MEMBER, household_id: SPACE, id: "m2", role: "member" },
+          { user_id: MEMBER, household_id: SPACE, id: "m2", role: memberRole },
         ].filter(
           (member) =>
             !url.searchParams.has("user_id") ||
@@ -307,8 +314,8 @@ Deno.test(
         [],
       );
 
-      // A member's edit and delete of a 'full' transaction are unchanged, and
-      // the other members are told about them.
+      // A Space admin's edit and delete of another member's 'full'
+      // transaction are unchanged, and the other members are told about them.
       const shared = backend({ [FULL_ROW]: expenseRow(FULL_ROW, "full") });
       const memberEdit = await call(update, shared.fetchStub as typeof fetch, {
         userId: MEMBER,
@@ -335,6 +342,47 @@ Deno.test(
           [OWNER],
         );
       }
+    });
+  },
+);
+
+Deno.test(
+  "an ordinary member cannot edit or delete another member's 'full' transaction, alone or in a batch",
+  async () => {
+    await withFunctions(async ({ update, remove }) => {
+      const db = backend(
+        {
+          [PRIVATE_ROW]: expenseRow(PRIVATE_ROW, "private"),
+          [FULL_ROW]: expenseRow(FULL_ROW, "full"),
+        },
+        "member",
+      );
+      const edit = await call(update, db.fetchStub as typeof fetch, {
+        userId: MEMBER,
+        expenseId: FULL_ROW,
+        updates: { raw_text: "Renamed by another member" },
+      });
+      assertEquals(edit.status, 403);
+      assertEquals(edit.body.code, "SPACE_ROLE_REQUIRED");
+      const removal = await call(remove, db.fetchStub as typeof fetch, {
+        userId: MEMBER,
+        expenseId: FULL_ROW,
+      });
+      assertEquals(removal.status, 403);
+      assertEquals(removal.body.code, "SPACE_ROLE_REQUIRED");
+      // The whole request is refused; the private row is still reported only
+      // as not found.
+      const batch = await call(remove, db.fetchStub as typeof fetch, {
+        userId: MEMBER,
+        expenseIds: `${PRIVATE_ROW},${FULL_ROW}`,
+      });
+      assertEquals(batch.status, 403);
+      assertEquals(batch.body.refusedExpenseIds, [FULL_ROW]);
+      assertEquals(batch.body.failedIds, [
+        { id: PRIVATE_ROW, reason: "not_found" },
+        { id: FULL_ROW, reason: "space_role" },
+      ]);
+      assertEquals(writes(db.trips), [], "a refused request writes nothing");
     });
   },
 );

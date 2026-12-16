@@ -220,7 +220,9 @@ const env = {
   CATEGORY_CHOICE_RECORDING_ENABLED: "true",
 };
 
-test("update-expense records the signed-in actor and the category its own update returned", async () => {
+// Only the creator, the Space owner or a Space admin may change another
+// member's shared expense (owner decision 2026-12-15).
+async function editBobsSharedExpense(role) {
   const row = {
     id: EXPENSE,
     user_id: bob,
@@ -240,7 +242,7 @@ test("update-expense records the signed-in actor and the category its own update
     if (request.kind === "auth") return { data: { user: { id: SESSION_USER } }, error: null };
     if (request.kind === "rpc") return { data: null, error: null };
     if (request.name === "household_members")
-      return { data: request.single ? { id: "m", role: "member" } : [{ user_id: SESSION_USER }], error: null };
+      return { data: request.single ? { id: "m", role } : [{ user_id: SESSION_USER }], error: null };
     if (request.name === "expenses") {
       // Another member's edit lands between this update and its recording:
       // the update still returns what this actor wrote.
@@ -260,6 +262,19 @@ test("update-expense records the signed-in actor and the category its own update
     { Authorization: "Bearer session-token" },
   );
   await settle();
+  return { db, result };
+}
+
+test("a plain member cannot change another member's shared expense, and nothing is recorded", async () => {
+  const { db, result } = await editBobsSharedExpense("member");
+  assert.equal(result.status, 403, JSON.stringify(result.body));
+  assert.equal(result.body.code, "SPACE_ROLE_REQUIRED");
+  assert.deepEqual(db.requests.filter((request) => request.name === "record_user_category_choice"), []);
+  assert.deepEqual(db.requests.filter((request) => request.name === "expenses" && request.operation === "update"), []);
+});
+
+test("update-expense records the signed-in actor and the category its own update returned", async () => {
+  const { db, result } = await editBobsSharedExpense("admin");
   assert.equal(result.status, 200, JSON.stringify(result.body));
   const recorded = db.requests.filter((request) => request.name === "record_user_category_choice");
   assert.equal(recorded.length, 1);

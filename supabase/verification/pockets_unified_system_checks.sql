@@ -1,4 +1,5 @@
--- Checks for 20261215120000_pockets_unified_system.sql and
+-- Checks for 20261215120000_pockets_unified_system.sql,
+-- 20261215120100_pockets_unified_continuation_guard.sql and
 -- 20261215123000_pockets_unified_followup.sql.
 --
 -- Run every block as the database owner (SQL editor). Nothing persists:
@@ -10,6 +11,8 @@
 --   §3  After: gates retired, job removed, grants, boundaries.
 --   §4  Impact (BEFORE 20261215123000 only): Pockets whose month-view
 --       spending the one calculation corrects (same category linked twice).
+--   §5  Interim continuation (AFTER): what continuation under the rules of
+--       20261215120000 (job or reads, before 20261215120100) left behind.
 --
 -- Keep the window literals of §2 and §4 identical between runs.
 
@@ -198,9 +201,16 @@ from public.pocket_system_rollout;
 -- Every Pocket uses one calculation. Expect true.
 select public.pocket_envelope_is_v2_v1(gen_random_uuid()) as one_calculation;
 
--- 3.2 The hourly job is gone. Expect no row and a null function.
+-- 3.2 The hourly job is gone (20261215120100). Expect no row and a null
+-- function. Its runs: Production expects no row (or 'failed' only: a run
+-- ended by 20261215120100 is rolled back); Dev lists the runs since it
+-- applied 20261215120000.
 select to_regprocedure('public.continue_due_pocket_months_v1(integer)') as job_function;
 select jobname from cron.job where jobname = 'continue-pocket-months';
+select d.status, count(*) as runs, min(d.start_time) as first_run, max(d.start_time) as last_run
+from cron.job_run_details d
+where d.command = 'select public.continue_due_pocket_months_v1(200);'
+group by 1 order by 1;
 
 -- 3.3 Availability without activation rows: '-infinity' for decisions and
 -- multi-currency; persistence starts per Space (personal: the user's cycle
@@ -228,10 +238,9 @@ where not exists (
   where pb.scope_kind = s.kind and pb.scope_id = s.id
 );
 
--- 3.4 Grants. Expect: false, false, false, false, true, true, false, true.
+-- 3.4 Grants. Expect: false, false, false, true, true, false, true.
 select
   has_function_privilege('authenticated', 'public.ensure_pocket_months_unchecked_v1(uuid,text,uuid,date)', 'execute') as unchecked_by_clients,
-  has_function_privilege('authenticated', 'public.pocket_anchor_month_at_v1(uuid,timestamptz)', 'execute') as anchor_at_by_clients,
   has_function_privilege('anon', 'public.ensure_pocket_months_for_space_v1(uuid,uuid)', 'execute') as continue_by_anon,
   has_table_privilege('authenticated', 'public.pocket_system_rollout', 'select') as rollout_by_clients,
   has_function_privilege('authenticated', 'public.ensure_pocket_months_for_space_v1(uuid,uuid)', 'execute') as continue_by_clients,
@@ -315,3 +324,73 @@ select mode,
 from core_values
 group by mode order by mode;
 rollback;
+
+-- ===========================================================================
+-- §5 Interim continuation (AFTER all three migrations; read-only)
+-- ===========================================================================
+-- Between 20261215120000 and 20261215120100, months were continued by the
+-- hourly job and by reads with that migration's rules (Dev: since it applied
+-- 20261215120000; Production: at most the moment between the two commits).
+-- Expect 0 everywhere in Production.
+
+-- 5.1 Portfolio Spaces whose budgets have more than one owner, or an owner
+-- who is not a member: the only data where the job's owner-specific check (as
+-- deployed) and the Space-wide check differ. Portfolio Spaces refuse
+-- invitations. Production backup 2026-12-15: 0.
+select count(*) as portfolio_spaces_with_other_owners
+from (
+  select b.household_id
+  from public.budgets b
+  join public.households h on h.id = b.household_id and h.is_portfolio
+  group by b.household_id
+  having count(distinct b.user_id) > 1
+    or bool_or(not exists (
+      select 1 from public.household_members m
+      where m.household_id = b.household_id and m.user_id = b.user_id
+    ))
+) p;
+
+-- 5.2 A continued month next to another budget for the same scope, currency
+-- and month (legacy mid-month rows included). Expect 0.
+select count(*) as duplicated_continued_months
+from (
+  select coalesce(b.household_id, b.user_id), b.household_id is null,
+    upper(b.currency), date_trunc('month', b.period_month)
+  from public.budgets b
+  group by 1, 2, 3, 4
+  having count(*) > 1 and bool_or(b.continued_from_budget_id is not null)
+) d;
+
+-- 5.3 Continued months in front of a month saved ahead before the rollout
+-- (20261215120100 leaves those months empty).
+select count(*) as continued_before_saved_ahead
+from public.budgets c
+cross join public.pocket_system_rollout r
+where c.continued_from_budget_id is not null
+  and exists (
+    select 1 from public.budgets f
+    where ((c.household_id is null and f.household_id is null and f.user_id = c.user_id)
+        or (c.household_id is not null and f.household_id = c.household_id))
+      and upper(f.currency) = upper(c.currency)
+      and date_trunc('month', f.period_month) > date_trunc('month', c.period_month)
+      and f.continued_from_budget_id is null
+      and f.created_at < r.created_at
+  );
+
+-- 5.4 Spaces whose recorded boundary month is still empty while a later
+-- continued month exists: a later read fills the boundary month in behind it.
+select count(*) as continued_after_unfilled_boundary
+from public.pocket_persistence_boundaries pb
+where exists (
+    select 1 from public.budgets c
+    where c.continued_from_budget_id is not null
+      and ((pb.scope_kind = 'personal' and c.household_id is null and c.user_id = pb.scope_id)
+        or (pb.scope_kind = 'household' and c.household_id = pb.scope_id))
+      and date_trunc('month', c.period_month)::date > pb.from_month
+  )
+  and not exists (
+    select 1 from public.budgets b
+    where ((pb.scope_kind = 'personal' and b.household_id is null and b.user_id = pb.scope_id)
+        or (pb.scope_kind = 'household' and b.household_id = pb.scope_id))
+      and date_trunc('month', b.period_month)::date = pb.from_month
+  );

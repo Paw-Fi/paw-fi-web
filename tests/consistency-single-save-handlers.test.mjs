@@ -241,14 +241,13 @@ for (const [name, { type, builtIn, ruleTarget }] of Object.entries(SAVES)) {
       merchant,
       householdId: OTHER_SPACE,
     });
-    // save-expense and save-income store such a save as personal today.
-    assert.equal(response.status, 200);
-    assert.equal(f.inserts[0].household_id ?? null, null);
-    assert.equal(f.inserts[0].category, builtIn);
+    // save-expense and save-income refuse a Space the caller does not belong
+    // to (keyed or not); nothing is filed as Personal instead.
+    assert.equal(response.status, 403);
+    assert.deepEqual(f.inserts, []);
     const preferenceReads = f.client.queries.filter(
       (q) => q.table === "user_classification_preferences",
     );
-    assert.ok(preferenceReads.length > 0);
     for (const read of preferenceReads) {
       assert.equal(read.filters.user_id, USER);
       assert.equal(read.filters.household_id, null);

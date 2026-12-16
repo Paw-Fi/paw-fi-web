@@ -21,7 +21,7 @@ import {
   merchantAutoResolutionValidationError,
 } from "../shared/merchant-auto-resolution-policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import { parseSupportedCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -421,7 +421,16 @@ Deno.serve(
       }
 
       // Validate and normalize currency
-      const currency = validateCurrency(body.currency || "USD");
+      // The transaction keeps the currency the caller named; a missing or
+      // unsupported one is refused rather than saved as a guessed default.
+      const currency = parseSupportedCurrency(body.currency);
+      if (!currency) {
+        return errorResponse(
+          "A supported currency is required",
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
 
       const isPortfolio = body.isPortfolio === true;
 
@@ -542,15 +551,13 @@ Deno.serve(
       }
 
       let resolvedHouseholdId: string | null = null;
-      let warningMessage: string | null = null;
       let householdMembers: HouseholdMemberRow[] = [];
       let householdAutoSplitSettings: HouseholdAutoSplitSettings = {
         autoSplitEnabled: true,
         defaultConfig: null,
       };
 
-      // Household mode requires membership; if not a member we store as personal and
-      // return a warning (matching save-expense behavior).
+      // Household mode requires membership.
       if (requestedHouseholdId) {
         const { data: membership, error: membershipError } = await supabase
           .from("household_members")
@@ -586,15 +593,14 @@ Deno.serve(
               requestedHouseholdId,
             );
           }
-        } else if (receiptRequest) {
+        } else {
+          // Keyed or not, a Space the caller does not belong to is refused;
+          // the income is never filed as Personal instead.
           return errorResponse(
             "Forbidden household scope",
             403,
             "UNAUTHORIZED",
           );
-        } else {
-          warningMessage =
-            "Income saved but not shared (not a household member)";
         }
       }
 
@@ -993,7 +999,6 @@ Deno.serve(
           splitSkipped,
           privacyScope: privacyScope,
           ownerType: ownerType,
-          ...(warningMessage ? { warning: warningMessage } : {}),
         }),
         {
           status: 200,

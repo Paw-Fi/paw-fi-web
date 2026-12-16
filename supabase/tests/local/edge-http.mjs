@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { actor, anonKey, api, localPsqlArgs, unwrap } from "./actors.mjs";
 
@@ -80,3 +81,35 @@ export async function sharedSpace(owner, members = [], { name = "Synthetic Space
 }
 
 export { actor, unwrap };
+
+// Legacy fixtures (Production has a few such rows; nothing can write them
+// today). A contact linked to `userId`, created if missing.
+export async function contactOf(userId) {
+  await sql(`insert into public.user_contacts (user_id) values (${literal(userId)})
+    on conflict (user_id) do nothing`);
+  const [row] = await sqlJson(`select id from public.user_contacts where user_id = ${literal(userId)}`);
+  return row.id;
+}
+
+// An owner-less (user_id null) expense saved through a contact, with a stored
+// currency that is not a valid code. The current triggers refuse to write
+// such a row, so the fixture inserts it with ordinary and constraint triggers
+// off for this one transaction (session_replication_role = replica, local to
+// the transaction, disposable database only). Every reference it names must
+// exist: foreign keys are not checked in that mode.
+export async function insertLegacyExpense({ contactId, accountId = null, householdId = null, currency = "xx$", amountCents = 1234 }) {
+  const id = randomUUID();
+  await sql(`begin;
+    set local session_replication_role = replica;
+    insert into public.expenses (id, user_id, contact_id, household_id, account_id, date, amount_cents, currency,
+      category, type, privacy_scope)
+    values (${literal(id)}, null, ${literal(contactId)}, ${householdId ? literal(householdId) : "null"},
+      ${accountId ? literal(accountId) : "null"}, current_date, ${Number(amountCents)}, ${literal(currency)},
+      'groceries', 'expense', 'full');
+    commit;`);
+  return id;
+}
+
+export const legacyRow = async (id) => (await sqlJson(`select user_id, contact_id, household_id, account_id, currency,
+  amount_cents::int as cents, deleted_at is not null as deleted, deleted_reason
+  from public.expenses where id = ${literal(id)}`))[0];

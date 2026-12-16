@@ -47,6 +47,16 @@ export class PocketReviewCycleAnchorError extends Error {
   }
 }
 
+// The requested Space is not one the actor may review (missing, another
+// owner's portfolio, or not a member): an authorization refusal, not a
+// retryable failure.
+export class PocketReviewScopeForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PocketReviewScopeForbiddenError";
+  }
+}
+
 export function pocketReviewCycleKeys(
   cycleStart: string,
   configuredStartDay: number,
@@ -152,7 +162,7 @@ export async function loadPocketReviewEvidence(
       household.is_portfolio !== (input.scope === "portfolio") ||
       (input.scope === "portfolio" && household.owner_id !== userId)
     ) {
-      throw new Error("Unauthorized review space");
+      throw new PocketReviewScopeForbiddenError("Unauthorized review space");
     }
     if (input.scope === "household") {
       const membership = await client
@@ -162,7 +172,11 @@ export async function loadPocketReviewEvidence(
         .eq("user_id", userId)
         .maybeSingle();
       if (membership.error) throw membership.error;
-      if (!membership.data) throw new Error("Unauthorized review membership");
+      if (!membership.data) {
+        throw new PocketReviewScopeForbiddenError(
+          "Unauthorized review membership",
+        );
+      }
     }
     const members = await client
       .from("household_members")

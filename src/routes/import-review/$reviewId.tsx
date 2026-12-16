@@ -47,12 +47,20 @@ interface ReviewSource {
   receivedAt?: string;
   files: ReviewSourceFile[];
 }
+interface ReviewDestination {
+  id: string;
+  kind: "personal" | "space";
+  name: string | null;
+}
 interface Review {
   status: string;
   version: number;
   expiresAt?: string;
   source: ReviewSource;
   items: ReviewItem[];
+  /** "choose_destination" while the import's Space is no longer available. */
+  actionRequired?: string;
+  destinations?: ReviewDestination[];
 }
 
 const REVIEW_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -90,6 +98,7 @@ function ImportReviewPage() {
   const [review, setReview] = useState<Review | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
+  const [destinationId, setDestinationId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasLoadedToken, setHasLoadedToken] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -106,6 +115,7 @@ function ImportReviewPage() {
     setReview(null);
     setToken(null);
     setSelections({});
+    setDestinationId(null);
     setIsSubmitting(false);
     setRequestError(null);
     const cleanup = () => {
@@ -186,6 +196,7 @@ function ImportReviewPage() {
             reviewId,
             token,
             version: review.version,
+            ...(destinationId ? { destinationId } : {}),
             decisions: review.items.map((item) => ({
               itemId: item.id,
               ...(selections[`${item.id}:decline`] === "decline"
@@ -210,10 +221,14 @@ function ImportReviewPage() {
         shouldKeepSubmitting = true;
         await inspect(token);
       } else {
-        try {
-          window.sessionStorage.removeItem(`moneko:import-review:${reviewId}`);
-        } catch {
-          // The bearer may only exist in memory when storage is blocked.
+        if (data.status !== "pending") {
+          try {
+            window.sessionStorage.removeItem(
+              `moneko:import-review:${reviewId}`,
+            );
+          } catch {
+            // The bearer may only exist in memory when storage is blocked.
+          }
         }
         setReview(data as Review);
       }
@@ -290,11 +305,28 @@ function ImportReviewPage() {
     );
   }
 
-  const complete = review.items.every(
-    (item) =>
-      selections[`${item.id}:decline`] === "decline" ||
-      item.issues.every((issue) => selections[`${item.id}:${issue.field}`]),
-  );
+  const destinations =
+    review.actionRequired === "choose_destination"
+      ? (review.destinations ?? [])
+      : [];
+  // A review whose Space is no longer available saves only after the user
+  // picks another destination, unless every transaction is discarded.
+  const needsDestination =
+    destinations.length > 0 &&
+    review.items.some(
+      (item) =>
+        !isFinalItem(item) &&
+        selections[`${item.id}:decline`] !== "decline",
+    );
+  const complete =
+    review.items.every(
+      (item) =>
+        isFinalItem(item) ||
+        selections[`${item.id}:decline`] === "decline" ||
+        item.issues.every((issue) => selections[`${item.id}:${issue.field}`]),
+    ) &&
+    (!needsDestination ||
+      destinations.some((destination) => destination.id === destinationId));
 
   return (
     <ReviewShell>
@@ -309,6 +341,63 @@ function ImportReviewPage() {
       </div>
 
       <ReviewSourceCard source={review.source} />
+
+      {destinations.length > 0 && (
+        <fieldset className="mb-16 rounded-2xl bg-amber-50/60 p-6 dark:bg-amber-500/10">
+          <legend className="sr-only">Choose where to save</legend>
+          <h2 className="text-lg font-medium text-slate-900 dark:text-white">
+            Choose where to save
+          </h2>
+          <p className="mt-2 mb-6 text-base leading-relaxed text-slate-600 dark:text-slate-300">
+            The Space this import was for is no longer available to you. Choose
+            where to save these transactions, or discard them.
+          </p>
+          <div className="flex flex-col gap-3">
+            {destinations.map((destination) => {
+              const isSelected = destinationId === destination.id;
+              return (
+                <label
+                  key={destination.id}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between rounded-2xl p-5 transition-all duration-200",
+                    isSelected
+                      ? "bg-slate-900 dark:bg-slate-100"
+                      : "bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    className="peer sr-only"
+                    name="destination"
+                    checked={isSelected}
+                    onChange={() => setDestinationId(destination.id)}
+                  />
+                  <span
+                    className={cn(
+                      "text-base font-medium",
+                      isSelected
+                        ? "text-white dark:text-slate-900"
+                        : "text-slate-900 dark:text-slate-100",
+                    )}
+                  >
+                    {destination.kind === "personal"
+                      ? "Personal"
+                      : (destination.name ?? "Space")}
+                  </span>
+                  {isSelected ? (
+                    <Check
+                      className="h-5 w-5 text-white dark:text-slate-900"
+                      strokeWidth={3}
+                    />
+                  ) : (
+                    <div className="h-5 w-5 rounded-full border border-slate-300 dark:border-slate-700" />
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
 
       <div className="flex flex-col gap-24">
         {review.items.map((item, index) => {
@@ -337,6 +426,16 @@ function ImportReviewPage() {
                 </div>
 
                 <div className="lg:col-span-7">
+                  {isFinalItem(item) ? (
+                    <p className="flex items-center gap-3 text-base font-medium text-slate-700 dark:text-slate-200">
+                      {isSavedItem(item) ? (
+                        <Check className="h-5 w-5" strokeWidth={3} />
+                      ) : (
+                        <AlertCircle className="h-5 w-5" />
+                      )}
+                      {finalItemLabel(item.saveStatus)}
+                    </p>
+                  ) : (
                   <div className="flex flex-col gap-10">
                     {item.issues.map((issue) => (
                       <div key={issue.field}>
@@ -451,6 +550,7 @@ function ImportReviewPage() {
                       </label>
                     </div>
                   </div>
+                  )}
                 </div>
               </div>
             </section>
@@ -500,6 +600,23 @@ function ImportReviewPage() {
       </div>
     </ReviewShell>
   );
+}
+
+/** Already saved, skipped or refused: the reviewer can no longer change it. */
+function isFinalItem(item: ReviewItem) {
+  return ["saved", "duplicate", "declined", "failed"].includes(
+    item.saveStatus ?? "pending",
+  );
+}
+
+function isSavedItem(item: ReviewItem) {
+  return item.saveStatus === "saved" || item.saveStatus === "duplicate";
+}
+
+function finalItemLabel(status: string | undefined) {
+  if (status === "saved" || status === "duplicate") return "Already saved";
+  if (status === "declined") return "Discarded";
+  return "Could not be saved";
 }
 
 function ReviewResult({

@@ -24,26 +24,46 @@ function error(message: string, status = 400, details?: unknown) {
   return json({ error: message, details }, status);
 }
 
-// Very lightweight validator: allow common IANA / UTC offset formats
+// IANA names, or fixed offsets stored as canonical "UTC±HH:MM".
 function normalizeTimezone(input?: string | null): string | null {
   if (input == null) return null; // explicit clear
   const tz = String(input).trim();
   if (!tz) return null;
-  // Allow UTC offsets like UTC+08:00 or UTC-05
-  if (/^UTC[+-]\d{1,2}(:?\d{2})?$/.test(tz.toUpperCase())) {
-    const normalized = tz.toUpperCase();
-    // Ensure minutes part has colon if provided
-    if (!normalized.includes(":") && normalized.length > 4) {
-      const sign = normalized.slice(3, 4);
-      const rest = normalized.slice(4);
-      return `UTC${sign}${rest.padStart(2, "0")}:00`;
-    }
-    return normalized.replace(
-      /^(UTC[+-]\d{1,2})(\d{2})$/,
-      (_m, h, m) => `${h}:${m}`,
-    );
+  const upper = tz.toUpperCase();
+  const prefix = upper.slice(0, 3);
+  if ((prefix === "UTC" || prefix === "GMT") && upper.length > 3) {
+    const sign = upper[3];
+    return sign === "+" || sign === "-"
+      ? canonicalOffset(sign, upper.slice(4))
+      : timeZoneName(tz);
   }
   return timeZoneName(tz);
+}
+
+// "UTC+5:30", "UTC+0530", "GMT-3" → "UTC+05:30", "UTC+05:30", "UTC-03:00".
+// "+" is ahead of (east of) UTC, the ISO 8601 sign every recurring SQL path
+// reads through user_wall_time_v1. At most 14:00; minutes 00–59.
+function canonicalOffset(sign: string, digits: string): string | null {
+  const parts = digits.split(":");
+  const [hours, minutes] = parts.length === 2
+    ? parts
+    : parts.length === 1 && digits.length <= 2
+    ? [digits, "00"]
+    : parts.length === 1 && digits.length <= 4
+    ? [digits.slice(0, -2), digits.slice(-2)]
+    : [];
+  if (
+    hours === undefined || minutes === undefined ||
+    hours.length < 1 || hours.length > 2 || minutes.length !== 2 ||
+    ![...hours, ...minutes].every((char) => char >= "0" && char <= "9")
+  ) {
+    return null;
+  }
+  const hourValue = Number(hours);
+  const minuteValue = Number(minutes);
+  const total = hourValue * 60 + minuteValue;
+  if (minuteValue > 59 || total > 14 * 60) return null;
+  return `UTC${total === 0 ? "+" : sign}${hours.padStart(2, "0")}:${minutes}`;
 }
 
 // Any zone name the runtime's IANA database knows, with or without a slash

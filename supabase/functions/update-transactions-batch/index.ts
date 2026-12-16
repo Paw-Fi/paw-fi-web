@@ -3,6 +3,11 @@ import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import { sameStoredValue } from "../shared/transaction-edit-baseline.ts";
+import {
+  isSpaceManagerRole,
+  SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
+  SPACE_ROLE_REQUIRED_CODE,
+} from "../shared/space-expense-permissions.ts";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -94,24 +99,49 @@ async function enrichMerchantDomains(
 // (SQLSTATE P0001), written for users; any other database detail stays here.
 function batchRpcError(error: { code?: string; message?: string }) {
   const code = String(error?.code ?? "");
-  console.error("[update-transactions-batch] bulk_update_transactions failed:", code, error?.message);
+  console.error(
+    "[update-transactions-batch] bulk_update_transactions failed:",
+    code,
+    error?.message,
+  );
   if (code === "P0001") {
     return json({ error: error.message, code: "REJECTED" }, 400);
   }
   if (code === "42501") {
-    return json({ error: "You do not have permission to edit these transactions", code: "FORBIDDEN" }, 403);
+    return json(
+      {
+        error: "You do not have permission to edit these transactions",
+        code: "FORBIDDEN",
+      },
+      403,
+    );
   }
   if (code.startsWith("22")) {
-    return json({ error: "The edit contains an invalid value", code: "VALIDATION_ERROR" }, 400);
+    return json(
+      { error: "The edit contains an invalid value", code: "VALIDATION_ERROR" },
+      400,
+    );
   }
   if (code.startsWith("23")) {
-    return json({ error: "The edit conflicts with stored data", code: "CONFLICT" }, 409);
+    return json(
+      { error: "The edit conflicts with stored data", code: "CONFLICT" },
+      409,
+    );
   }
   if (
-    code === "40001" || code === "40P01" || code === "55P03" || code === "57014" ||
-    code.startsWith("08") || code.startsWith("53") || code.startsWith("PGRST") || code === ""
+    code === "40001" ||
+    code === "40P01" ||
+    code === "55P03" ||
+    code === "57014" ||
+    code.startsWith("08") ||
+    code.startsWith("53") ||
+    code.startsWith("PGRST") ||
+    code === ""
   ) {
-    return json({ error: "Temporarily unable to save the edit", code: "RETRYABLE" }, 503);
+    return json(
+      { error: "Temporarily unable to save the edit", code: "RETRYABLE" },
+      503,
+    );
   }
   return json({ error: "Unable to save the edit", code: "SERVER_ERROR" }, 500);
 }
@@ -192,6 +222,23 @@ Deno.serve(
       if (!category) return json({ error: "Invalid category" }, 400);
       updates.category = category;
     }
+    // As in update-expense: a zero or negative amount would turn an expense
+    // into a wallet credit while Pockets still count it as spending.
+    if (
+      updates.amount_cents !== undefined &&
+      !(
+        Number.isSafeInteger(updates.amount_cents) &&
+        (updates.amount_cents as number) > 0
+      )
+    ) {
+      return json(
+        {
+          error: "amount_cents must be a positive integer",
+          code: "VALIDATION_ERROR",
+        },
+        400,
+      );
+    }
     const descriptors =
       body?.descriptorsById && typeof body.descriptorsById === "object"
         ? body.descriptorsById
@@ -201,10 +248,47 @@ Deno.serve(
     // shared/transaction-edit-baseline.ts and bulk_update_transactions).
     const baselines =
       body?.baselinesById &&
-        typeof body.baselinesById === "object" &&
-        !Array.isArray(body.baselinesById)
+      typeof body.baselinesById === "object" &&
+      !Array.isArray(body.baselinesById)
         ? (body.baselinesById as Record<string, unknown>)
         : null;
+    // Only the creator, the Space owner or a Space admin edits another
+    // member's shared expense; the whole batch is refused before any write.
+    if (householdId) {
+      const [{ data: membership, error: membershipError }, othersRows] =
+        await Promise.all([
+          supabase
+            .from("household_members")
+            .select("role")
+            .eq("household_id", householdId)
+            .eq("user_id", auth.userId)
+            .maybeSingle(),
+          supabase
+            .from("expenses")
+            .select("id")
+            .in("id", ids)
+            .eq("household_id", householdId)
+            .neq("user_id", auth.userId)
+            // Another member's restricted row stays "out of scope" (RPC).
+            .eq("privacy_scope", "full")
+            .limit(1),
+        ]);
+      const readError = membershipError ?? othersRows.error;
+      if (readError) return batchRpcError(readError);
+      if (
+        membership &&
+        (othersRows.data ?? []).length > 0 &&
+        !isSpaceManagerRole(membership.role)
+      ) {
+        return json(
+          {
+            error: SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
+            code: SPACE_ROLE_REQUIRED_CODE,
+          },
+          403,
+        );
+      }
+    }
     const { data, error } = await supabase.rpc("bulk_update_transactions", {
       p_actor_user_id: auth.userId,
       p_transaction_ids: ids,
@@ -218,9 +302,8 @@ Deno.serve(
     const conflictsById = baselines
       ? keptNewerValues(data, updates, baselines)
       : {};
-    const conflicts = Object.keys(conflictsById).length > 0
-      ? { conflictsById }
-      : {};
+    const conflicts =
+      Object.keys(conflictsById).length > 0 ? { conflictsById } : {};
     try {
       return json({
         success: true,

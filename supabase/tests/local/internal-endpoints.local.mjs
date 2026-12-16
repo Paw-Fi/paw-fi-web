@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { actor, call, literal, ok, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, call, contactOf, insertLegacyExpense, legacyRow, literal, ok, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // Scheduled jobs, webhooks and service-only routes. A signed-in user's JWT
 // passes the gateway, so these checks reach each function's own guard; routes
@@ -45,19 +45,6 @@ test("contracts: service-only jobs refuse signed-in users and unsigned requests 
   assert.deepEqual(await sideEffects(victim.id), before);
 });
 
-test("contracts: retired secret-dump route returns 410 and no configuration", { timeout: 60_000 }, async () => {
-  const user = await actor();
-  for (const caller of [user, null]) {
-    const reply = await call(caller, "log-dev-env-values", {});
-    assert.equal(reply.status, 410);
-    assert.deepEqual(reply.body, { error: "This endpoint is no longer available", code: "FEATURE_RETIRED" });
-  }
-});
-
-// stripe-webhook validates its Stripe configuration at module load, and
-// resend-inbound-webhook / app-store-notifications fail the committed deno.lock
-// integrity check; booting any of them stops the shared local runtime. They
-// are covered by isolated handler tests instead (see AUDIT.md).
 test("contracts: the Plaid webhook rejects unauthenticated deliveries before any write", { timeout: 60_000 }, async () => {
   const user = await actor();
   const before = await sideEffects(user.id);
@@ -122,4 +109,72 @@ test("regression: a financial reset removes only the caller's data and its stora
   assert.notEqual(replay.status, 200, "a completed job is not claimed again");
   assert.deepEqual(await sqlJson(`select status, removed_object_count from public.financial_storage_cleanup_jobs
     where user_id = ${literal(user.id)}`), [{ status: "completed", removed_object_count: 1 }]);
+});
+
+// Production has owner-less contact rows with a stored currency that was never
+// a valid code (migration 20261218130000). One bound to the user's personal
+// wallet made the reset fail (the wallet could not be deleted under it), and so
+// account deletion too.
+const personalWallet = async (who, name) =>
+  (await ok(who, "save-wallet", { name, currency: "EUR", openingBalanceCents: 0 })).data.id;
+const personalWallets = (who) => sqlJson(`select id from public.accounts
+  where user_id = ${literal(who.id)} and household_id is null`);
+
+test("regression: a financial reset removes the caller's legacy owner-less rows, and only rows that are unambiguously theirs", { timeout: 180_000 }, async () => {
+  const user = await actor();
+  const other = await actor();
+  const [userContact, otherContact] = [await contactOf(user.id), await contactOf(other.id)];
+  const userWallet = await personalWallet(user, "Synthetic legacy wallet");
+  const otherWallet = await personalWallet(other, "Synthetic other wallet");
+  const space = unwrap(await user.client.from("households").insert({
+    name: "Synthetic legacy Space", owner_id: user.id, currency: "EUR",
+  }).select("id").single()).id;
+  const mine = await insertLegacyExpense({ contactId: userContact, accountId: userWallet });
+  const mineUnbound = await insertLegacyExpense({ contactId: userContact });
+  const others = await insertLegacyExpense({ contactId: otherContact, accountId: otherWallet });
+  const mineOnOthersWallet = await insertLegacyExpense({ contactId: userContact, accountId: otherWallet });
+  const mineInSpace = await insertLegacyExpense({ contactId: userContact, householdId: space });
+  const kept = [others, mineOnOthersWallet, mineInSpace];
+  const before = await Promise.all(kept.map(legacyRow));
+  // Learned categories (20261209135000). The user's choice sits on a row the
+  // reset keeps, so only the explicit learning cleanup can remove it.
+  const learn = (who, expenseId, householdId) => sql(`
+    insert into public.user_category_choices (user_id, expense_id, household_id, transaction_type, category_name, source)
+    values (${literal(who.id)}, ${literal(expenseId)}, ${householdId ? literal(householdId) : "null"}, 'expense', 'groceries', 'correction');
+    insert into public.user_classification_preferences (user_id, transaction_type, anchor_kind, anchor_key, label, category_name)
+    values (${literal(who.id)}, 'expense', 'description', 'synthetic market', 'Synthetic market', 'groceries');`);
+  await learn(user, mineInSpace, space);
+  await learn(other, others, null);
+  const learned = async (who) => (await sqlJson(`
+    select (select count(*) from public.user_category_choices where user_id = ${literal(who.id)})::int as choices,
+           (select count(*) from public.user_classification_preferences where user_id = ${literal(who.id)})::int as preferences`))[0];
+  assert.deepEqual(await learned(user), { choices: 1, preferences: 1 });
+
+  const reset = unwrap(await user.client.rpc("reset_user_financial_data"));
+  assert.equal(reset?.success, true, JSON.stringify(reset));
+  assert.equal(await legacyRow(mine), undefined, "the user's legacy row on their wallet is removed");
+  assert.equal(await legacyRow(mineUnbound), undefined, "the user's unbound personal legacy row is removed");
+  assert.deepEqual(await personalWallets(user), [], "the user's personal wallets are removed");
+  assert.deepEqual(await Promise.all(kept.map(legacyRow)), before,
+    "another user's row, a row on another user's wallet and Shared Space rows are untouched");
+  assert.deepEqual(await personalWallets(other), [{ id: otherWallet }]);
+  assert.deepEqual(await learned(user), { choices: 0, preferences: 0 }, "the user's learned categories are cleared");
+  assert.deepEqual(await learned(other), { choices: 1, preferences: 1 }, "another user's learned categories remain");
+});
+
+test("regression: account deletion succeeds with a legacy owner-less row on the user's wallet", { timeout: 180_000 }, async () => {
+  const user = await actor();
+  const bystander = await actor();
+  const wallet = await personalWallet(user, "Synthetic deleted account wallet");
+  const legacy = await insertLegacyExpense({ contactId: await contactOf(user.id), accountId: wallet });
+  const bystanderWallet = await personalWallet(bystander, "Synthetic bystander wallet");
+  const bystanderRow = await insertLegacyExpense({ contactId: await contactOf(bystander.id), accountId: bystanderWallet });
+  const bystanderBefore = await legacyRow(bystanderRow);
+
+  const deleted = unwrap(await user.client.rpc("delete_user_account"));
+  assert.equal(deleted?.success, true, JSON.stringify(deleted));
+  assert.deepEqual(await sqlJson(`select id from auth.users where id = ${literal(user.id)}`), []);
+  assert.equal(await legacyRow(legacy), undefined);
+  assert.deepEqual(await personalWallets(user), []);
+  assert.deepEqual(await legacyRow(bystanderRow), bystanderBefore, "another user's legacy row is untouched");
 });

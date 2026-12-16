@@ -22,7 +22,7 @@ import {
   merchantAutoResolutionValidationError,
 } from "../shared/merchant-auto-resolution-policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import { parseSupportedCurrency } from "../shared/currency-validator.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { separateAssistantActorClaim } from "../shared/assistant-actor.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
@@ -343,8 +343,16 @@ Deno.serve(
       }
       const normalizedReceiptImageUrl = receiptImageUrlResult.value;
 
-      // Validate and normalize currency
-      const currency = validateCurrency(body.currency || "USD");
+      // The transaction keeps the currency the caller named; a missing or
+      // unsupported one is refused rather than saved as a guessed default.
+      const currency = parseSupportedCurrency(body.currency);
+      if (!currency) {
+        return errorResponse(
+          "A supported currency is required",
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
       const resolvedUserMetadata: Record<string, unknown> = {};
       if (detection.conversationId) {
         resolvedUserMetadata.conversationId = detection.conversationId;
@@ -537,7 +545,8 @@ Deno.serve(
       // is a key conflict. The database validates the Pocket, its lifecycle
       // and feature admission.
       const requestedPocketIdRaw = body.pocketId;
-      const hasRequestedPocket = requestedPocketIdRaw != null &&
+      const hasRequestedPocket =
+        requestedPocketIdRaw != null &&
         String(requestedPocketIdRaw).trim().length > 0;
       const requestedPocketId = hasRequestedPocket
         ? sanitizeUuid(String(requestedPocketIdRaw))
@@ -716,7 +725,9 @@ Deno.serve(
           if (!isPortfolio) {
             resolvedSharedHouseholdId = requestedHouseholdId;
           }
-        } else if (isPortfolio || receiptRequest) {
+        } else {
+          // Keyed or not, a Space the caller does not belong to is refused;
+          // the expense is never filed as Personal instead.
           return errorResponse(
             "Forbidden household scope",
             403,

@@ -20,7 +20,8 @@ import {
   merchantAutoResolutionValidationError,
 } from "../shared/merchant-auto-resolution-policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import { parseSupportedCurrency } from "../shared/currency-validator.ts";
+import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
@@ -199,7 +200,10 @@ class SaveTransactionsBatchError extends Error {
 }
 
 function createFallbackCategoryContext(): CategoryContext {
-  const merged = mergeAllowedCategories({ customCategories: [], includeLegacyCategories: true });
+  const merged = mergeAllowedCategories({
+    customCategories: [],
+    includeLegacyCategories: true,
+  });
   return {
     allowedExpenseSet: merged.allowedExpenseSet,
     allowedIncomeSet: merged.allowedIncomeSet,
@@ -333,7 +337,9 @@ export async function saveTransactionsBatchInternal(
     global: {
       headers: {
         "X-Client-Info": "moneko-save-transactions-batch",
-        ...(fileImportLease ? { "X-Moneko-File-Import-Lease": fileImportLease } : {}),
+        ...(fileImportLease
+          ? { "X-Moneko-File-Import-Lease": fileImportLease }
+          : {}),
       },
     },
   });
@@ -347,7 +353,10 @@ export async function saveTransactionsBatchInternal(
     );
   }
 
-  if (body.fileImportLease !== undefined && (!authResult.isInternalService || !fileImportLease)) {
+  if (
+    body.fileImportLease !== undefined &&
+    (!authResult.isInternalService || !fileImportLease)
+  ) {
     throw new SaveTransactionsBatchError("Invalid import worker lease", 403);
   }
 
@@ -669,8 +678,20 @@ export async function saveTransactionsBatchInternal(
       };
     }
 
-    const currency = validateCurrency(tx.currency || "USD");
-    const amountCents = Math.round(tx.amount * 100);
+    // A row keeps the currency it names; a missing or unsupported one is
+    // refused rather than saved as a guessed default.
+    const currency = parseSupportedCurrency(tx.currency);
+    if (!currency) {
+      validationErrors.push({ index: i, error: "A supported currency is required" });
+      continue;
+    }
+    // Same rule as save-expense/save-income: an amount that rounds to zero
+    // cents (or overflows) is not a transaction.
+    const amountCents = positiveTransactionCents(tx.amount);
+    if (amountCents === null) {
+      validationErrors.push({ index: i, error: "Invalid amount" });
+      continue;
+    }
     const rawCategory = String(tx.category ?? "");
     const categoryInput = {
       rawCategory: tx.category,
@@ -776,8 +797,11 @@ export async function saveTransactionsBatchInternal(
           : null;
     const importRequestKey =
       idempotencyKey ?? buildImportRequestKey(body.debugTraceId, i);
-    if (importRequestKey?.startsWith("file-import-v1:") && (!authResult.isInternalService || !fileImportLease)) {
-      validationErrors.push({index:i,error:"Invalid import request key"});
+    if (
+      importRequestKey?.startsWith("file-import-v1:") &&
+      (!authResult.isInternalService || !fileImportLease)
+    ) {
+      validationErrors.push({ index: i, error: "Invalid import request key" });
       continue;
     }
     const importSemanticKey = buildImportSemanticKey({
@@ -921,17 +945,28 @@ export async function saveTransactionsBatchInternal(
       p_semantic_keys: semanticKeys,
     });
     if (error || !Array.isArray(data)) {
-      throw new SaveTransactionsBatchError("Could not check import duplicates", 503);
+      throw new SaveTransactionsBatchError(
+        "Could not check import duplicates",
+        503,
+      );
     }
     for (const row of data) {
-      if (row.request_key) duplicateRequestKeys.set(row.request_key, { id: row.existing_id });
-      if (row.semantic_key) duplicateSemanticKeyCounts.set(row.semantic_key, Number(row.occurrences));
+      if (row.request_key)
+        duplicateRequestKeys.set(row.request_key, { id: row.existing_id });
+      if (row.semantic_key)
+        duplicateSemanticKeyCounts.set(
+          row.semantic_key,
+          Number(row.occurrences),
+        );
     }
   } else if (requestKeys.length > 0 || semanticKeys.length > 0) {
     const [existingRequestRows, existingSemanticRows] = await Promise.all([
       requestKeys.length > 0
-        ? supabase.from("expenses")
-            .select("id, import_request_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category")
+        ? supabase
+            .from("expenses")
+            .select(
+              "id, import_request_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
+            )
             .eq("user_id", resolvedUserId)
             .in("import_request_key", requestKeys)
             .is("deleted_at", null)
@@ -1109,34 +1144,35 @@ export async function saveTransactionsBatchInternal(
               customSplits: effective.customSplits,
               reconcileMemberChanges: effective.source === "default",
             });
-            if (!fileImportLease) console.log("[HouseholdDefaultSplitDecisionTrace]", {
-              stage: "server-decision",
-              trace: body.debugTraceId ?? null,
-              household: resolvedHouseholdId.slice(0, 8),
-              index: meta.index,
-              amountCents: record.amount_cents,
-              requestCustomSplits: summarizeCustomSplits(meta.customSplits),
-              settings: {
-                enabled: householdAutoSplitSettings.autoSplitEnabled,
-                defaultCustomSplits: summarizeCustomSplits(
-                  householdAutoSplitSettings.defaultConfig,
-                ),
-              },
-              effective: {
-                source: effective.source,
-                customSplits: summarizeCustomSplits(effective.customSplits),
-              },
-              result: buildResult.ok
-                ? {
-                    splitType: buildResult.group.split_type,
-                    payer: buildResult.group.payer_user_id.slice(-8),
-                    lines: buildResult.lines.map((line) => ({
-                      member: line.user_id.slice(-8),
-                      cents: line.amount_cents,
-                    })),
-                  }
-                : { error: buildResult.error },
-            });
+            if (!fileImportLease)
+              console.log("[HouseholdDefaultSplitDecisionTrace]", {
+                stage: "server-decision",
+                trace: body.debugTraceId ?? null,
+                household: resolvedHouseholdId.slice(0, 8),
+                index: meta.index,
+                amountCents: record.amount_cents,
+                requestCustomSplits: summarizeCustomSplits(meta.customSplits),
+                settings: {
+                  enabled: householdAutoSplitSettings.autoSplitEnabled,
+                  defaultCustomSplits: summarizeCustomSplits(
+                    householdAutoSplitSettings.defaultConfig,
+                  ),
+                },
+                effective: {
+                  source: effective.source,
+                  customSplits: summarizeCustomSplits(effective.customSplits),
+                },
+                result: buildResult.ok
+                  ? {
+                      splitType: buildResult.group.split_type,
+                      payer: buildResult.group.payer_user_id.slice(-8),
+                      lines: buildResult.lines.map((line) => ({
+                        member: line.user_id.slice(-8),
+                        cents: line.amount_cents,
+                      })),
+                    }
+                  : { error: buildResult.error },
+              });
             if (!buildResult.ok) {
               results.push({
                 id: "",
@@ -1272,7 +1308,8 @@ export async function saveTransactionsBatchInternal(
           });
           if (notifyError) {
             console.error(
-              "[save-transactions-batch] Error creating expense notifications:", notifyError,
+              "[save-transactions-batch] Error creating expense notifications:",
+              notifyError,
             );
           }
           continue;
@@ -1432,7 +1469,7 @@ export async function saveTransactionsBatchInternal(
           result.success === true && result.data?.is_recurring !== true,
       )
       .map((result) =>
-        actorNotificationTransactionFromRow(result.data, isPortfolio)
+        actorNotificationTransactionFromRow(result.data, isPortfolio),
       )
       .filter(
         (transaction): transaction is ActorNotificationTransaction =>
@@ -1555,95 +1592,99 @@ function createSSEStream(
 }
 
 if (import.meta.main) {
-  Deno.serve(withCors(async (req: Request) => {
-    if (req.method === "OPTIONS") {
-      return new Response("ok", { headers: corsHeaders });
-    }
-
-    if (req.method !== "POST") {
-      return errorResponse("Method not allowed. Use POST.", 405);
-    }
-
-    const url = new URL(req.url);
-    const isStreamMode = url.searchParams.get("stream") === "true";
-
-    let body: RequestBody;
-    try {
-      body = await req.json();
-    } catch (_error) {
-      return errorResponse("Invalid JSON body", 400);
-    }
-
-    console.log("[save-transactions-batch] Incoming request:", {
-      debugTraceId: body.debugTraceId,
-      transactionCount: body.transactions?.length || 0,
-      householdId: body.householdId,
-      isPortfolio: body.isPortfolio,
-      progressOffset: body.progressOffset,
-      progressTotal: body.progressTotal,
-      stream: isStreamMode,
-      splitFields: body.fileImportLease ? undefined : body.transactions?.map((transaction, index) => ({
-        index,
-        type: transaction.type,
-        amount: transaction.amount,
-        category: transaction.category,
-        payerUserId: transaction.payerUserId,
-        customSplits: summarizeCustomSplits(transaction.customSplits),
-      })),
-    });
-
-    if (!Array.isArray(body.transactions) || body.transactions.length === 0) {
-      return errorResponse(
-        "transactions array is required and must not be empty",
-        400,
-      );
-    }
-
-    const MAX_BATCH_SIZE = 500;
-    if (body.transactions.length > MAX_BATCH_SIZE) {
-      return errorResponse(
-        `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
-        400,
-      );
-    }
-
-    if (isStreamMode) {
-      const stream = createSSEStream(req, body);
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        },
-      });
-    }
-
-    try {
-      const result = await saveTransactionsBatchInternal(req, body);
-      return new Response(JSON.stringify(result), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    } catch (error) {
-      if (error instanceof SaveTransactionsBatchError) {
-        return errorResponse(error.message, error.status, error.code);
+  Deno.serve(
+    withCors(async (req: Request) => {
+      if (req.method === "OPTIONS") {
+        return new Response("ok", { headers: corsHeaders });
       }
 
-      console.error("[save-transactions-batch] Error:", error);
-      await reportEdgeFunctionError({
-        functionName: "save-transactions-batch",
-        error,
-        context: {
-          step: "unhandled",
-        },
+      if (req.method !== "POST") {
+        return errorResponse("Method not allowed. Use POST.", 405);
+      }
+
+      const url = new URL(req.url);
+      const isStreamMode = url.searchParams.get("stream") === "true";
+
+      let body: RequestBody;
+      try {
+        body = await req.json();
+      } catch (_error) {
+        return errorResponse("Invalid JSON body", 400);
+      }
+
+      console.log("[save-transactions-batch] Incoming request:", {
+        debugTraceId: body.debugTraceId,
+        transactionCount: body.transactions?.length || 0,
+        householdId: body.householdId,
+        isPortfolio: body.isPortfolio,
+        progressOffset: body.progressOffset,
+        progressTotal: body.progressTotal,
+        stream: isStreamMode,
+        splitFields: body.fileImportLease
+          ? undefined
+          : body.transactions?.map((transaction, index) => ({
+              index,
+              type: transaction.type,
+              amount: transaction.amount,
+              category: transaction.category,
+              payerUserId: transaction.payerUserId,
+              customSplits: summarizeCustomSplits(transaction.customSplits),
+            })),
       });
-      return errorResponse(
-        "Failed to save transactions batch",
-        500,
-        "SERVER_ERROR",
-      );
-    }
-  }));
+
+      if (!Array.isArray(body.transactions) || body.transactions.length === 0) {
+        return errorResponse(
+          "transactions array is required and must not be empty",
+          400,
+        );
+      }
+
+      const MAX_BATCH_SIZE = 500;
+      if (body.transactions.length > MAX_BATCH_SIZE) {
+        return errorResponse(
+          `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
+          400,
+        );
+      }
+
+      if (isStreamMode) {
+        const stream = createSSEStream(req, body);
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          },
+        });
+      }
+
+      try {
+        const result = await saveTransactionsBatchInternal(req, body);
+        return new Response(JSON.stringify(result), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (error) {
+        if (error instanceof SaveTransactionsBatchError) {
+          return errorResponse(error.message, error.status, error.code);
+        }
+
+        console.error("[save-transactions-batch] Error:", error);
+        await reportEdgeFunctionError({
+          functionName: "save-transactions-batch",
+          error,
+          context: {
+            step: "unhandled",
+          },
+        });
+        return errorResponse(
+          "Failed to save transactions batch",
+          500,
+          "SERVER_ERROR",
+        );
+      }
+    }),
+  );
 }

@@ -28,8 +28,42 @@ export const liveSuites = {
     "save-expense", "update-expense", "delete-expense",
   ],
   "database-privileges.local.mjs": [],
+  "transactions-journeys.local.mjs": [
+    "acknowledge-income", "delete-expense", "expenses-summary", "households-summary", "income-summary", "list-expenses",
+    "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
+    "save-wallet", "update-expense", "update-transactions-batch",
+  ],
+  "wallets-journeys.local.mjs": [
+    "archive-wallet", "confirm-recurring-occurrence", "create-wallet-transfer", "currency-rates", "delete-wallet",
+    "delete-wallet-transfer", "list-wallets", "recurring-read", "restore-wallet", "save-expense", "save-income",
+    "save-wallet", "update-expense", "update-wallet", "update-wallet-balance", "update-wallet-transfer", "wallets-overview",
+  ],
+  "transfers-journeys.local.mjs": [
+    "create-wallet-transfer", "delete-expense", "delete-wallet", "delete-wallet-transfer", "list-wallets", "save-wallet",
+    "update-wallet-transfer", "wallets-overview",
+  ],
+  "pockets-journeys.local.mjs": [
+    "confirm-recurring-occurrence", "delete-expense", "generate-pocket-month-review", "households-accept-invite",
+    "households-create-invite", "pockets-month-review-notifications", "save-expense", "save-income", "save-wallet",
+    "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense", "update-financial-month-start-day",
+  ],
+  "spaces-journeys.local.mjs": [
+    "delete-expense", "households-accept-invite", "households-compute-splits", "households-create-invite",
+    "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
+  ],
+  "recurring-journeys.local.mjs": [
+    "confirm-recurring-occurrence", "delete-recurring-template", "list-recurring-occurrences", "list-wallets",
+    "manage-user-categories", "recurring-lifecycle", "recurring-read", "save-expense", "save-income", "save-recurring-occurrence-override",
+    "save-wallet", "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense",
+    "update-financial-month-start-day", "update-preferred-timezone", "update-recurring-occurrence",
+  ],
+  "automation-journeys.local.mjs": [
+    "classify-notification-capture", "email-import-review-inspect", "file-import-maintenance", "list-wallets",
+    "save-expense", "save-income", "save-transactions-batch", "save-wallet", "siri-assistant",
+    "update-wallet-capture-setting",
+  ],
   "public-growth-content.local.mjs": [
-    "check-user-claim", "newsletter-subscription", "sitemap-generator", "pseo-manager",
+    "check-user-claim", "sitemap-generator", "pseo-manager",
   ],
   "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
   "merchants-and-categories.local.mjs": ["merchant-user-search", "merchant-logo-bootstrap", "categories"],
@@ -48,9 +82,9 @@ export const liveSuites = {
     "file-import-maintenance", "reset-financial-storage-cleanup", "plaid-user-offboarding-cleanup",
     "merchant-resolution-worker", "process-subscription-followup-emails", "send-email", "expense-daily-nudges",
     "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
-    "households-send-nudge", "households-process-invite-reminders", "log-dev-env-values",
+    "households-send-nudge", "households-process-invite-reminders",
     "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
-    "save-expense",
+    "save-expense", "save-wallet",
   ],
 };
 
@@ -58,7 +92,8 @@ export const liveSuites = {
 // Register a suite only after checking the assertions and the handler it runs.
 export const isolatedSuites = {
   "tests/retired-goal-acknowledgement.test.mjs": ["acknowledge-goal"],
-  "tests/public-endpoint-exposure.test.mjs": ["log-dev-env-values", "send-email"],
+  "tests/public-endpoint-exposure.test.mjs": ["send-email"],
+  "tests/email-import-review-submit-handler.test.mjs": ["email-import-review-submit"],
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
   "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
   "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
@@ -93,7 +128,7 @@ export const isolatedSuites = {
   "supabase/functions/_tests/whatsapp_bot_grounding_e2e_test.ts": ["twilio-whatsapp-ai-bot"],
 };
 
-const retired = new Set(["acknowledge-goal", "log-dev-env-values"]);
+const retired = new Set(["acknowledge-goal"]);
 // AGENTS.md: Goals is abandoned; new work must not call or rely on it.
 const abandonedGoals = new Set([
   "add-contribution", "create-goal", "goal-tracker-ai", "list-goals",

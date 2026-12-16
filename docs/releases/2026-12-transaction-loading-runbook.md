@@ -13,7 +13,7 @@ It supersedes every earlier report, checklist and instruction for them. Nothing 
 
 | Part | Source | What ships |
 |---|---|---|
-| Backend | `moneko-web`, branch `production`, at or after the commit that adds this version of the file | **14 migrations (§A1):** the 9 of the transaction-loading release and 5 from the audit. Before them, an online index script. **61 Edge Functions (§A4).** **Later:** one cleanup migration, after the forced update (§14). Every other workstream's pending migration (§A2) is applied by the same push (§5) |
+| Backend | `moneko-web`, branch `production`, at or after the commit that adds this version of the file | **14 migrations (§A1):** the 9 of the transaction-loading release and 5 from the audit. Before them, an online index script. **57 Edge Functions (§A4).** **Later:** one cleanup migration, after the forced update (§14). Every other workstream's pending migration (§A2) is applied by the same push (§5) |
 | Mobile app | `moneko-mobile`, branch `main` | One iOS and one Android build, then the forced update |
 | Desktop app | `moneko-desktop`, branch `main` | Settlement and late-edit fixes and the audit fixes; own schedule, no forced update |
 | Web frontend (`moneko-web/src`) | — | Nothing to deploy. Its direct `expenses` writes now require membership of the row's Space (§17) |
@@ -73,7 +73,7 @@ Stop and do not continue if any of these happens:
 
 1. Preflight check 1 shows a migration of §A1 already applied, unless an earlier attempt of this runbook applied it.
 2. `supabase migration list` or the dry run shows a local-only migration that is in neither §A1 nor §A2, or any remote-only version.
-3. After §7, `supabase migration list` still shows a local-only version. The 61 functions include other workstreams' code that needs their migrations, so every repository migration must be applied before §8.
+3. After §7, `supabase migration list` still shows a local-only version. The 57 functions include other workstreams' code that needs their migrations, so every repository migration must be applied before §8.
 4. Any of these CLI errors appears:
    - "Found local migration files to be inserted before the last migration on remote database". Never use `--include-all` for this release.
    - "Remote migration versions not found in local migrations directory".
@@ -100,7 +100,7 @@ Stop and do not continue if any of these happens:
    curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
      "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$RELEASE_DIR/functions-before.json"
    ```
-3. Download the live source of the 61 functions (the `FUNCTIONS` list of the deploy script) into the release directory. Never download inside the repository: that overwrites `supabase/functions/<name>`.
+3. Download the live source of the 57 functions (the `FUNCTIONS` list of the deploy script) into the release directory. Never download inside the repository: that overwrites `supabase/functions/<name>`.
    ```bash
    mkdir -p "$RELEASE_DIR/functions-before/supabase"
    cp supabase/config.toml "$RELEASE_DIR/functions-before/supabase/"
@@ -147,7 +147,7 @@ Both must be present. Migration `130000` schedules a job with `cron.schedule` (s
 supabase migration list | tee "$RELEASE_DIR/migration-list-before.txt"
 ```
 
-`db push` applies every pending migration in version order, and this release requires all of them: the 61 functions (§A4) carry other workstreams' merged code, and that code needs their migrations. Every local-only version (empty REMOTE column) must therefore be either one of the 14 migrations of §A1, or one of the other workstreams' migrations in §A2.
+`db push` applies every pending migration in version order, and this release requires all of them: the 57 functions (§A4) carry other workstreams' merged code, and that code needs their migrations. Every local-only version (empty REMOTE column) must therefore be either one of the 14 migrations of §A1, or one of the other workstreams' migrations in §A2.
 
 Review the pending §A2 migrations with their owners before the push. They are part of this release now:
 - the mobile build (§12.1) contains their features: Pockets V2 and explicit selection, classification learning, category icons, issue reporting, QR invitations;
@@ -222,7 +222,7 @@ Deploy the Edge Functions (§8) right after the push. The functions now live kee
 ```
 
 **What the script does:**
-- deploys the 61 functions of §A4 from the committed tree, and stops if `supabase/functions` has uncommitted changes;
+- deploys the 57 functions of §A4 from the committed tree, and stops if `supabase/functions` has uncommitted changes;
 - reads each function's live JWT verification setting and deploys it with that same setting;
 - stops if a function isn't deployed live, or if a function that `config.toml` marks `verify_jwt = false` is `true` live (deploying would switch it off).
 
@@ -639,7 +639,7 @@ Their deployment status is unknown. The push must apply every one still pending,
 | 161000 | `update_recurring_occurrence_v1` (adds `p_clear_account`; the previous signature is dropped) | — | Grants unchanged |
 | 162000 | `sanitize_bank_connection_metadata` | — | Revoke unchanged |
 
-### A4. Edge Functions to deploy (61)
+### A4. Edge Functions to deploy (57)
 
 **How the list was found:** from git, every function whose relative-import closure contains a file this initiative changed, in the transaction-loading release or in the audit. That includes the shared modules `accounts.ts`, `category-colors.ts`, `ai-category-classifier.ts`, `transaction-privacy.ts`, `transaction-edit-baseline.ts`, `recurring-occurrence-errors.ts` and `email-import-review.ts`.
 
@@ -660,7 +660,6 @@ Their deployment status is unknown. The push must apply every one still pending,
 | `archive-wallet` | Shared: a failed wallet read is a 500 | not set | Yes |
 | `bank-sync-processor` | Shared: Transportation built in | not set | Yes |
 | `categories` | Internal-service secret required: it acted on any phone number for anyone with the public key | not set | No |
-| `chat_stream` | Push category labels. also: Transportation built in | not set | Yes |
 | `classify-notification-capture` | Shared: a failed wallet read is a 500; Transportation built in | not set | Yes |
 | `confirm-recurring-occurrence` | Duplicate-record answer is a final 400 (with migration 160000: imported series confirm again). also: duplicate record is a final 400 | not set | Yes |
 | `create-wallet-transfer` | Shared: a failed wallet read is a 500 | not set | Yes |
@@ -691,8 +690,6 @@ Their deployment status is unknown. The push must apply every one still pending,
 | `plaid-sync-transactions` | Shared: a failed wallet read is a 500; Transportation built in | not set | Yes |
 | `plaid-user-offboarding-cleanup` | Shared: Transportation built in | not set | Yes |
 | `plaid-webhook` | Shared: Transportation built in | not set (public webhook) | Yes |
-| `premium-dashboard-summary` | Shared: a failed wallet read is a 500 | not set | Yes |
-| `premium-export-center` | Shared: a failed wallet read is a 500 | not set | Yes |
 | `recurring-lifecycle` | Shared: duplicate record is a final 400 | not set | Yes |
 | `resend-inbound-webhook` | Batch save handler, labels, privacy. also: privacy rule; a failed wallet read is a 500; Transportation built in; classifier ignores malformed learned choices; push category labels; review replays counted as saved; imports the batch save handler | not set (public webhook) | No |
 | `restore-wallet` | Shared: a failed wallet read is a 500 | not set | Yes |
@@ -714,7 +711,6 @@ Their deployment status is unknown. The push must apply every one still pending,
 | `update-wallet` | Shared: a failed wallet read is a 500 | not set | Yes |
 | `update-wallet-balance` | Balance from the ledger total, like list-wallets (needs migration 140000). also: a failed wallet read is a 500 | not set | No |
 | `update-wallet-transfer` | Transfer baseline, applied:false. also: a failed wallet read is a 500; late-edit baselines | not set | Yes |
-| `update_guest_session` | Sign-in required; a body userId must be the caller | not set | No |
 | `wallets-overview` | Shared: a failed wallet read is a 500 | not set | Yes |
 
 ### A5. Functions changed only by other workstreams (not deployed by this release)

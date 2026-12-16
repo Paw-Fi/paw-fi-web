@@ -4,7 +4,9 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import {
   buildEmailImportReviewItem,
   buildEmailImportReviewSource,
+  emailImportDestinationAction,
   hashEmailImportReviewToken,
+  isEmailImportDestinationAvailable,
   isValidReviewToken,
 } from "../shared/email-import-review.ts";
 
@@ -41,7 +43,7 @@ serve(async (request) => {
     const { data: review, error: reviewError } = await supabase
       .from("email_import_reviews")
       .select(
-        "id, email_import_event_id, status, version, expires_at, completed_at, declined_at, last_error",
+        "id, email_import_event_id, user_id, status, version, expires_at, completed_at, declined_at, last_error",
       )
       .eq("id", body.reviewId)
       .eq("token_hash", tokenHash)
@@ -80,6 +82,28 @@ serve(async (request) => {
     ]);
     if (itemsError) throw itemsError;
     if (eventError) throw eventError;
+    // A pending review whose Space the user has left asks where to save its
+    // unsaved items. Items already saved stay where they are.
+    const householdId = event?.result?.importContext?.householdId;
+    const hasUnsavedItem = (items ?? []).some(
+      (item: { save_status?: unknown }) =>
+        !["saved", "duplicate", "declined", "failed"].includes(
+          String(item.save_status ?? "pending"),
+        ),
+    );
+    const destinationAction =
+      review.status === "pending" &&
+      hasUnsavedItem &&
+      !(await isEmailImportDestinationAvailable({
+        supabase,
+        userId: review.user_id,
+        householdId: isUuid(householdId) ? householdId : null,
+      }))
+        ? await emailImportDestinationAction({
+            supabase,
+            userId: review.user_id,
+          })
+        : {};
     return new Response(
       JSON.stringify({
         status: review.status,
@@ -87,8 +111,9 @@ serve(async (request) => {
         expiresAt: review.expires_at,
         source: buildEmailImportReviewSource(event),
         items: (items ?? []).map((item: Record<string, unknown>) =>
-          buildEmailImportReviewItem(item)
+          buildEmailImportReviewItem(item),
         ),
+        ...destinationAction,
       }),
       { headers },
     );
@@ -107,10 +132,9 @@ function invalidResponse(headers: Record<string, string>, status = 404) {
 function isUuid(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-      .test(
-        value,
-      )
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
   );
 }
 

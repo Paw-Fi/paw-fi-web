@@ -108,13 +108,12 @@ for (const keyed of [false, true]) {
 }
 
 test("save-expense: an assistant request cannot write into a space it does not belong to", async () => {
-  // Not a member: an ordinary request is saved as the guest's own personal
-  // expense (unchanged behaviour); a private-space request is refused.
+  // Not a member: an ordinary request and a private-space request are both
+  // refused; nothing is filed as the guest's personal expense instead.
   const personal = await saveExpense();
   const saved = await personal.save({ householdId: VICTIM_SPACE }, assistantHeaders);
-  assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  assert.equal(personal.inserts[0].user_id, GUEST);
-  assert.equal(personal.inserts[0].household_id, null);
+  assert.equal(saved.status, 403, JSON.stringify(saved.body));
+  assert.deepEqual(personal.inserts, []);
 
   const portfolio = await saveExpense();
   const refused = await portfolio.save(

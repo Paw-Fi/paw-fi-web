@@ -19,6 +19,13 @@ import {
   isPrivateToAnotherMember,
   isRestrictedTransaction,
 } from "../shared/transaction-privacy.ts";
+import {
+  canManageSpaceExpense,
+  SETTLED_EXPENSE_LOCKED_CODE,
+  SETTLED_EXPENSE_LOCKED_MESSAGE,
+  SPACE_EXPENSE_DELETE_FORBIDDEN_MESSAGE,
+  SPACE_ROLE_REQUIRED_CODE,
+} from "../shared/space-expense-permissions.ts";
 
 interface DeleteExpenseRequest {
   expenseIds?: string;
@@ -65,12 +72,18 @@ function resolveErrorCode(status: number): string {
   return "VALIDATION_ERROR";
 }
 
-function errorResponse(message: string, status = 400, code?: string) {
+function errorResponse(
+  message: string,
+  status = 400,
+  code?: string,
+  extra: Record<string, unknown> = {},
+) {
   return new Response(
     JSON.stringify({
       success: false,
       error: message,
       code: code ?? resolveErrorCode(status),
+      ...extra,
     }),
     {
       status,
@@ -286,13 +299,16 @@ Deno.serve(withCors(async (req: Request) => {
       nonPortfolioHouseholdIds.length > 0
         ? await supabase
             .from("household_members")
-            .select("household_id")
+            .select("household_id, role")
             .eq("user_id", userId)
             .in("household_id", nonPortfolioHouseholdIds)
-        : { data: [] as { household_id: string }[] };
+        : { data: [] as { household_id: string; role: string | null }[] };
 
     const membershipSet = new Set(
       (membershipRows || []).map((row) => row.household_id),
+    );
+    const roleByHouseholdId = new Map(
+      (membershipRows || []).map((row) => [row.household_id, row.role]),
     );
 
     const failedIds: { id: string; reason: string }[] = [];
@@ -356,6 +372,18 @@ Deno.serve(withCors(async (req: Request) => {
           // Another member's private transaction does not exist for the caller.
           failedIds.push({ id, reason: "not_found" });
           continue;
+        } else if (
+          membershipSet.has(householdId) &&
+          !canManageSpaceExpense({
+            actorUserId: userId,
+            expenseUserId,
+            actorRole: roleByHouseholdId.get(householdId),
+          })
+        ) {
+          // Only the creator, the Space owner or a Space admin deletes
+          // another member's shared expense.
+          failedIds.push({ id, reason: "space_role" });
+          continue;
         } else {
           allowed = membershipSet.has(householdId);
         }
@@ -370,6 +398,47 @@ Deno.serve(withCors(async (req: Request) => {
         } else {
           allowedExpenseIds.push(id);
         }
+      }
+    }
+
+    // A request naming another member's expense the caller may not manage is
+    // refused as a whole: nothing is deleted, so clients restore every row.
+    const roleRefusedIds = failedIds
+      .filter(({ reason }) => reason === "space_role")
+      .map(({ id }) => id);
+    if (roleRefusedIds.length > 0) {
+      return errorResponse(
+        SPACE_EXPENSE_DELETE_FORBIDDEN_MESSAGE,
+        403,
+        SPACE_ROLE_REQUIRED_CODE,
+        { failedIds, refusedExpenseIds: roleRefusedIds },
+      );
+    }
+
+    // An expense a recorded settlement payment was allocated to stays until
+    // that settlement is reversed. The whole request is refused (final 422)
+    // and nothing is deleted.
+    if (allowedExpenseIds.length > 0) {
+      const { data: settledIds, error: settledError } = await supabase.rpc(
+        "expenses_with_settlement_activity_v1",
+        { p_expense_ids: allowedExpenseIds },
+      );
+      if (settledError) {
+        console.error(
+          "[delete-expense] Unable to check settlement activity:",
+          settledError,
+        );
+        return errorResponse("Failed to delete expense", 500);
+      }
+      const settledExpenseIds = (Array.isArray(settledIds) ? settledIds : [])
+        .map((value) => String(value));
+      if (settledExpenseIds.length > 0) {
+        return errorResponse(
+          SETTLED_EXPENSE_LOCKED_MESSAGE,
+          422,
+          SETTLED_EXPENSE_LOCKED_CODE,
+          { settledExpenseIds },
+        );
       }
     }
 
@@ -474,6 +543,18 @@ Deno.serve(withCors(async (req: Request) => {
           "A recurring series with history cannot be deleted. Stop it instead.",
           403,
           "RECURRING_HAS_HISTORY",
+        );
+      }
+      // The database refuses a settled expense (a payment allocated between
+      // the check above and this write).
+      if (
+        softDeleteError.code === "P0001" &&
+        softDeleteError.message === SETTLED_EXPENSE_LOCKED_CODE
+      ) {
+        return errorResponse(
+          SETTLED_EXPENSE_LOCKED_MESSAGE,
+          422,
+          SETTLED_EXPENSE_LOCKED_CODE,
         );
       }
       return errorResponse("Failed to delete expense", 500);

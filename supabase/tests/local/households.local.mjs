@@ -108,7 +108,8 @@ test("regression: concurrent compute-splits requests on one expense create exact
   });
   const replies = await Promise.all([
     call(owner, "households-compute-splits", request(owner.id)),
-    call(member, "households-compute-splits", request(member.id)),
+    // The owner records the race; any member may be named as payer.
+    call(owner, "households-compute-splits", request(member.id)),
     call(owner, "households-compute-splits", request(owner.id)),
   ]);
   const statuses = replies.map(({ status }) => status);
@@ -191,7 +192,7 @@ test("contracts: households-register-device moves a push token to its latest use
 
 });
 
-test("regression: a settled split cannot be restructured and its settlement history survives edits and deletion", { timeout: 180_000 }, async () => {
+test("regression: a settled split cannot be restructured or deleted and its settlement history survives", { timeout: 180_000 }, async () => {
   const owner = await actor();
   const member = await actor();
   const settlementDate = new Date().toISOString().slice(0, 10);
@@ -233,10 +234,14 @@ test("regression: a settled split cannot be restructured and its settlement hist
   assert.deepEqual(await lines(), settledLines, "the settled split is unchanged");
   assert.equal((await balance()).net_cents, 0);
 
-  await ok(owner, "delete-expense", { expenseId: expense.id });
-  assert.deepEqual(await history(), settledHistory, "a recorded payment is never erased by deleting its expense");
-  const after = await balance();
-  assert.equal(typeof after.net_cents, "number");
+  // A settled expense cannot be deleted (owner decision 2026-12-15): final
+  // 422, and the expense, split and payment stay as they are.
+  const removal = await call(owner, "delete-expense", { expenseId: expense.id });
+  assert.equal(removal.status, 422, removal.text);
+  assert.equal(removal.body.code, "SETTLED_EXPENSE_LOCKED");
+  assert.deepEqual(await history(), settledHistory, "a recorded payment is never erased");
+  assert.deepEqual(await lines(), settledLines, "the settled split is kept");
+  assert.equal((await balance()).net_cents, 0);
   assert.deepEqual(unwrap(await member.client.rpc("households_settle_amount_and_notify_v2", settlement)), { ...applied, replayed: true });
   assert.deepEqual(await history(), settledHistory, "replaying the payment adds nothing");
 });

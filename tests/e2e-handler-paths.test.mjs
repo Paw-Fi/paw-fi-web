@@ -55,16 +55,32 @@ const learningTables = async (pg) => ({
 
 // ── 1. Household edit ────────────────────────────────────────────────────────
 
+// Only the expense's creator, the Space owner or a Space admin may change
+// another member's shared expense (owner decision 2026-12-15). Bob is a plain
+// member of HOME in the seed; tests that need his edit to land promote him.
+const makeBobAdmin = (pg) =>
+  pg.query("update public.household_members set role = 'admin' where household_id = $1 and user_id = $2", [HOME, BOB]);
+
 async function householdEdits(pg, env) {
   const id = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "satay" });
+  // As a plain member Bob is refused first, and nothing is learned.
+  const plainMember = await edit(pg, id, { category: "snacks" }, { token: "bob", env });
+  const categoryAfterRefusal = (await expenseRow(pg, id)).category;
+  await makeBobAdmin(pg);
   const member = await edit(pg, id, { category: "snacks" }, { token: "bob", env });
   const outsider = await edit(pg, id, { category: "groceries" }, { token: "carol", env });
-  return { id, member, outsider, handlers: [member.f, outsider.f] };
+  return { id, plainMember, categoryAfterRefusal, member, outsider, handlers: [member.f, outsider.f] };
 }
 
 test("1. a member's edit of another member's shared expense is the editor's evidence, in that space only", () =>
   withDatabase(async (pg) => {
-    const { id, member, outsider } = await householdEdits(pg, ON);
+    const { id, plainMember, categoryAfterRefusal, member, outsider } = await householdEdits(pg, ON);
+    // A plain member may not change it: final refusal, row unchanged, no learning.
+    assert.equal(plainMember.result.status, 403, JSON.stringify(plainMember.result.body));
+    assert.equal(plainMember.result.body.code, "SPACE_ROLE_REQUIRED");
+    assert.equal(categoryAfterRefusal, "other");
+    assert.deepEqual(plainMember.f.db.learningTrips(), []);
+    // A Space admin's edit is recorded as the admin's evidence.
     assert.equal(member.result.status, 200, JSON.stringify(member.result.body));
     assert.equal(member.result.body.shared, true);
     assert.equal((await expenseRow(pg, id)).user_id, ALICE, "the author is unchanged");
@@ -733,6 +749,8 @@ for (const [firstUpdate, secondUpdate] of [
 ])
   test(`7. concurrent member edits, ${firstUpdate}'s update lands first: evidence only for the final category's editor`, () =>
     withDatabase(async (pg) => {
+      // Bob edits Alice's expense, which only a Space admin (or owner) may.
+      await makeBobAdmin(pg);
       const id = await insertExpense(pg, { household: HOME, merchant: "Pasar Malam", description: "satay" });
       const picks = { alice: "snacks", bob: "restaurants" };
       const users = { alice: ALICE, bob: BOB };
@@ -781,6 +799,7 @@ test("8. with both switches unset, items 1, 5 and 6 write no learning row and to
   withDatabase(async (pg) => {
     const handlers = [];
     const household = await householdEdits(pg, OFF);
+    assert.equal(household.plainMember.result.status, 403);
     assert.equal(household.member.result.status, 200);
     assert.equal(household.outsider.result.status, 403);
     handlers.push(...household.handlers);
@@ -805,7 +824,7 @@ test("8. with both switches unset, items 1, 5 and 6 write no learning row and to
       const result = await replayed.send({ expenseId: target, updates: { category }, clientMutationId: "m" }, session("alice"));
       assert.equal(result.status, 200);
     }
-    handlers.push(replayed);
+    handlers.push(replayed, household.plainMember.f);
 
     assert.deepEqual(await learningTables(pg), { choices: 0, preferences: 0 });
     assert.deepEqual(handlers.flatMap((f) => f.db.learningTrips()), []);

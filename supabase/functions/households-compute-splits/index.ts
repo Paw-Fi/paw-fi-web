@@ -234,7 +234,7 @@ serve(async (req) => {
     // Verify user is a member of the household
     const { data: membership, error: membershipError } = await supabase
       .from("household_members")
-      .select("id")
+      .select("id, role")
       .eq("household_id", household_id)
       .eq("user_id", user.id)
       .single();
@@ -271,6 +271,26 @@ serve(async (req) => {
         status: 404,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+    // A split decides who owes the payer, so it is an edit of the expense.
+    // Same authority as direct expense edits (policy "Users can update their
+    // own transactions", 20261212123500_authorization_hardening.sql): the
+    // expense's owner, or an owner/admin of its Space. Those callers may name
+    // any member as payer, as save-expense lets the recorder do.
+    const mayEditExpense =
+      expense.user_id === user.id ||
+      (expense.household_id === household_id &&
+        (membership.role === "owner" || membership.role === "admin"));
+    if (!mayEditExpense) {
+      return new Response(
+        JSON.stringify({
+          error: "Only the expense's owner or a Space admin can split it",
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
     if (
       String(expense.type ?? "expense") !== "expense" ||

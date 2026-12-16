@@ -28,12 +28,12 @@ const members = [{ user_id: OWNER }, { user_id: MEMBER }];
 
 // ── households-compute-splits ───────────────────────────────────────────────
 
-async function computeSplits({ caller, privacyScope }) {
+async function computeSplits({ caller, privacyScope, role = "member" }) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: caller } }, error: null };
     if (request.kind === "rpc") return { data: { split_lines: [] }, error: null };
     if (request.name === "household_members")
-      return { data: request.single ? { id: "membership" } : members, error: null };
+      return { data: request.single ? { id: "membership", role } : members, error: null };
     if (request.name === "expenses" && request.operation === "select")
       return {
         data: {
@@ -102,8 +102,13 @@ test("compute-splits: the owner splits a private transaction without a Space not
   assert.ok(owner.trips.includes("rpc households_commit_expense_split_write_v3"));
   assert.ok(!owner.trips.includes("insert notification_events"));
 
-  // A 'full' transaction is split by any member and announced as before.
-  const member = await computeSplits({ caller: MEMBER, privacyScope: "full" });
+  // Another member's 'full' transaction may be split by a Space admin (the
+  // same rule as direct expense edits) and is announced as before; a plain
+  // member is refused before any write.
+  const plain = await computeSplits({ caller: MEMBER, privacyScope: "full" });
+  assert.equal(plain.status, 403, JSON.stringify(plain.body));
+  assert.ok(!plain.trips.includes("rpc households_commit_expense_split_write_v3"));
+  const member = await computeSplits({ caller: MEMBER, privacyScope: "full", role: "admin" });
   assert.equal(member.status, 200, JSON.stringify(member.body));
   const inserted = member.db.requests.filter(
     (request) => describeTrip(request) === "insert notification_events",

@@ -35,7 +35,6 @@ FUNCTIONS=(
   archive-wallet
   bank-sync-processor
   categories
-  chat_stream
   classify-notification-capture
   confirm-recurring-occurrence
   create-wallet-transfer
@@ -66,8 +65,6 @@ FUNCTIONS=(
   plaid-sync-transactions
   plaid-user-offboarding-cleanup
   plaid-webhook
-  premium-dashboard-summary
-  premium-export-center
   recurring-lifecycle
   resend-inbound-webhook
   restore-wallet
@@ -89,7 +86,6 @@ FUNCTIONS=(
   update-wallet
   update-wallet-balance
   update-wallet-transfer
-  update_guest_session
   wallets-overview
 )
 

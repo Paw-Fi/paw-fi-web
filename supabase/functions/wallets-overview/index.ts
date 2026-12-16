@@ -73,6 +73,15 @@ interface RecurringTransaction {
   recurrenceRule: RecurringRule | null;
 }
 
+interface WalletTransfer {
+  fromAccountId: string;
+  toAccountId: string;
+  amountCents: number;
+  /** What the destination wallet received, in its own currency. */
+  toAmountCents: number;
+  date: Date;
+}
+
 interface WalletSnapshot {
   totalIncomeCents: number;
   totalSpentCents: number;
@@ -256,9 +265,13 @@ function buildWalletAvailableMonths(
   return months;
 }
 
+// Balances are cumulative up to the end of the month; income and spending
+// count only that month (Mobile's buildWalletSnapshot with periodStart).
 function buildWalletSnapshot(
   wallets: WalletRow[],
   transactions: WalletTransaction[],
+  transfers: WalletTransfer[],
+  periodStart: Date,
   endExclusive: Date,
 ): WalletSnapshot {
   const excludedWalletIds = new Set(
@@ -273,6 +286,7 @@ function buildWalletSnapshot(
   let totalIncomeCents = 0;
   let totalSpentCents = 0;
   for (const transaction of filteredTransactions) {
+    if (transaction.date.getTime() < periodStart.getTime()) continue;
     if (!transaction.analyticsIsFinal) continue;
     const resolvedWalletId = resolveTransactionWalletId(transaction, wallets);
     if (resolvedWalletId && excludedWalletIds.has(resolvedWalletId)) continue;
@@ -302,6 +316,18 @@ function buildWalletSnapshot(
       walletBalances[resolvedWalletId] += amountCents;
     } else {
       walletBalances[resolvedWalletId] -= amountCents;
+    }
+  }
+
+  // Transfer principals move money between wallets; they are neither
+  // income nor spending.
+  for (const transfer of transfers) {
+    if (transfer.date.getTime() >= endExclusive.getTime()) continue;
+    if (transfer.fromAccountId in walletBalances) {
+      walletBalances[transfer.fromAccountId] -= transfer.amountCents;
+    }
+    if (transfer.toAccountId in walletBalances) {
+      walletBalances[transfer.toAccountId] += transfer.toAmountCents;
     }
   }
 
@@ -723,82 +749,64 @@ Deno.serve(withCors(async (req: Request) => {
     }));
     const accountIds = wallets.map((wallet) => wallet.id);
 
+    const transfers: WalletTransfer[] = [];
     if (accountIds.length > 0) {
-      const { data: expenseRows } = await supabase
-        .from("expenses")
-        .select("account_id, amount_cents, type, currency, analytics_is_final")
-        .in("account_id", accountIds)
-        .eq("is_recurring", false)
-        .lte("date", formatDateOnly(new Date()))
-        .is("deleted_at", null);
-
-      const expenseOut = new Map<string, number>();
-      const incomeIn = new Map<string, number>();
-      for (const row of (expenseRows ?? []) as Array<Record<string, unknown>>) {
-        const accountId = `${row.account_id ?? ""}`;
-        if (!accountId) continue;
-        if (`${row.currency ?? ""}`.trim().toUpperCase() !== selectedCurrency) {
-          continue;
-        }
-        if (row.analytics_is_final === false) continue;
-        const amount = toNumber(row.amount_cents);
-        if (`${row.type ?? "expense"}`.toLowerCase() === "income") {
-          incomeIn.set(accountId, (incomeIn.get(accountId) ?? 0) + amount);
-        } else {
-          expenseOut.set(accountId, (expenseOut.get(accountId) ?? 0) + amount);
-        }
-      }
-
-      const { data: transferOutRows } = await supabase
-        .from("account_transfers")
-        .select("from_account_id, amount_cents, currency")
-        .in("from_account_id", accountIds);
-      const { data: transferInRows } = await supabase
-        .from("account_transfers")
-        .select("to_account_id, amount_cents, currency")
-        .in("to_account_id", accountIds);
-
-      const transferOut = new Map<string, number>();
-      for (const row of (transferOutRows ?? []) as Array<
-        Record<string, unknown>
-      >) {
-        const key = `${row.from_account_id ?? ""}`;
-        if (!key) continue;
-        if (`${row.currency ?? ""}`.trim().toUpperCase() !== selectedCurrency) {
-          continue;
-        }
-        transferOut.set(
-          key,
-          (transferOut.get(key) ?? 0) + toNumber(row.amount_cents),
-        );
-      }
-
-      const transferIn = new Map<string, number>();
-      for (const row of (transferInRows ?? []) as Array<
-        Record<string, unknown>
-      >) {
-        const key = `${row.to_account_id ?? ""}`;
-        if (!key) continue;
-        if (`${row.currency ?? ""}`.trim().toUpperCase() !== selectedCurrency) {
-          continue;
-        }
-        transferIn.set(
-          key,
-          (transferIn.get(key) ?? 0) + toNumber(row.amount_cents),
-        );
-      }
-
+      // Current balances come from the wallet ledger that list-wallets reads,
+      // so both apply the same row rules, including which rows of other
+      // Space members count.
+      const { data: ledgerRows, error: ledgerError } = await supabase.rpc(
+        "get_wallet_ledger_totals_v1",
+        {
+          p_user_id: userId,
+          p_household_id: householdId,
+          p_account_ids: accountIds,
+          p_selected_currency: selectedCurrency,
+          p_today: formatDateOnly(new Date()),
+        },
+      );
+      if (ledgerError) throw ledgerError;
+      const ledgerByWallet = new Map(
+        ((ledgerRows ?? []) as Array<Record<string, unknown>>).map(
+          (row) => [`${row.account_id}`, row] as const,
+        ),
+      );
       for (const wallet of wallets) {
-        const opening = toNumber(wallet.opening_balance_cents);
-        (
-          wallet as WalletRow & { current_balance_cents?: number }
-        ).current_balance_cents =
-          opening +
-          (incomeIn.get(wallet.id) ?? 0) -
-          (expenseOut.get(wallet.id) ?? 0) +
-          (transferIn.get(wallet.id) ?? 0) -
-          (transferOut.get(wallet.id) ?? 0);
+        const ledger = ledgerByWallet.get(wallet.id);
+        wallet.current_balance_cents = toNumber(wallet.opening_balance_cents) +
+          toNumber(ledger?.income_in_cents) -
+          toNumber(ledger?.expense_out_cents) +
+          toNumber(ledger?.transfer_in_cents) -
+          toNumber(ledger?.transfer_out_cents);
         wallet.has_provider_balance = false;
+      }
+
+      // Dated transfers for the month-end balances. A transfer between two
+      // listed wallets is returned by both reads.
+      const transferRows = new Map<string, Record<string, unknown>>();
+      for (const column of ["from_account_id", "to_account_id"]) {
+        const { data, error } = await supabase
+          .from("account_transfers")
+          .select("id, from_account_id, to_account_id, amount_cents, to_amount_cents, date")
+          .in(column, accountIds);
+        if (error) throw error;
+        for (const row of (data ?? []) as Array<Record<string, unknown>>) {
+          transferRows.set(`${row.id}`, row);
+        }
+      }
+      // Only wallets of the selected currency are listed and each leg is in
+      // its own wallet's currency: the source wallet sends amount_cents, the
+      // destination receives to_amount_cents. A leg on a wallet that is not
+      // listed is skipped when the balances are built.
+      for (const row of transferRows.values()) {
+        const date = parseDateOnly(row.date);
+        if (date == null) continue;
+        transfers.push({
+          fromAccountId: `${row.from_account_id}`,
+          toAccountId: `${row.to_account_id}`,
+          amountCents: toNumber(row.amount_cents),
+          toAmountCents: toNumber(row.to_amount_cents ?? row.amount_cents),
+          date: normalizeDate(date),
+        });
       }
 
       const linkedBankAccountIds = wallets
@@ -839,7 +847,7 @@ Deno.serve(withCors(async (req: Request) => {
     let actualTransactionsQuery = supabase
       .from("expenses")
       .select(
-        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income",
+        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
       )
       .eq("is_recurring", false)
       .is("deleted_at", null)
@@ -863,9 +871,17 @@ Deno.serve(withCors(async (req: Request) => {
       throw actualError;
     }
 
+    // The wallet ledger's rule: in a Shared Space, the caller's own rows and
+    // other members' rows that are not private.
+    const visibleToCaller = (row: Record<string, unknown>) =>
+      householdId == null ||
+      row.user_id === userId ||
+      row.privacy_scope === "full" ||
+      row.privacy_scope === "balances_only";
+
     const actualTransactions: WalletTransaction[] = (
       (actualRows ?? []) as Array<Record<string, unknown>>
-    ).map((row) => ({
+    ).filter(visibleToCaller).map((row) => ({
       id: `${row.id ?? ""}`,
       userId: row.user_id == null ? null : `${row.user_id}`,
       householdId: row.household_id == null ? null : `${row.household_id}`,
@@ -885,7 +901,7 @@ Deno.serve(withCors(async (req: Request) => {
     let recurringQuery = supabase
       .from("expenses")
       .select(
-        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, recurrence_rule, type",
+        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, recurrence_rule, type, privacy_scope",
       )
       .eq("is_recurring", true)
       // A series converted between reminder and transaction may have
@@ -907,8 +923,11 @@ Deno.serve(withCors(async (req: Request) => {
     if (recurringError) {
       throw recurringError;
     }
+    const visibleRecurringRows = (
+      (recurringRows ?? []) as Array<Record<string, unknown>>
+    ).filter(visibleToCaller);
     const datedIds = new Set(
-      ((recurringRows ?? []) as Array<Record<string, unknown>>).flatMap((row) =>
+      visibleRecurringRows.flatMap((row) =>
         (row.recurrence_rule as Record<string, unknown> | null)
             ?.has_dated_terms === true
           ? [`${row.id}`]
@@ -916,9 +935,8 @@ Deno.serve(withCors(async (req: Request) => {
       ),
     );
 
-    const recurringTransactions: RecurringTransaction[] = (
-      (recurringRows ?? []) as Array<Record<string, unknown>>
-    ).map((row) => ({
+    const recurringTransactions: RecurringTransaction[] = visibleRecurringRows
+      .map((row) => ({
       id: `${row.id ?? ""}`,
       userId: row.user_id == null ? null : `${row.user_id}`,
       householdId: row.household_id == null ? null : `${row.household_id}`,
@@ -1000,6 +1018,8 @@ Deno.serve(withCors(async (req: Request) => {
       const baseSnapshot = buildWalletSnapshot(
         wallets,
         recurringAwareTransactions,
+        transfers,
+        monthStart,
         walletSnapshotEndExclusive(monthStart, now),
       );
       const snapshot =
@@ -1016,6 +1036,8 @@ Deno.serve(withCors(async (req: Request) => {
       const baseSnapshot = buildWalletSnapshot(
         wallets,
         recurringAwareTransactions,
+        transfers,
+        monthStart,
         walletSnapshotEndExclusive(monthStart, now),
       );
       const snapshot =

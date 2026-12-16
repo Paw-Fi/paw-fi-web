@@ -494,13 +494,6 @@ function mergeFixedPublicUrls(xmlContent) {
       },
     },
     {
-      url: "https://moneko.io/early-access",
-      page: {
-        changefreq: "weekly",
-        priority: "0.8",
-      },
-    },
-    {
       url: "https://moneko.io/referral",
       page: {
         changefreq: "weekly",

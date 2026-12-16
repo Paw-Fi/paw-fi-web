@@ -96,17 +96,6 @@ Deno.serve(withCors(async (req: Request) => {
         404,
       );
     }
-    if (account.is_default && !account.is_system) {
-      return jsonResponse(
-        {
-          success: false,
-          error: "Default account cannot be archived",
-          code: "VALIDATION_ERROR",
-        },
-        400,
-      );
-    }
-
     const householdId = account.household_id as string | null;
     if (!householdId && account.user_id !== userId) {
       return jsonResponse(
@@ -127,6 +116,17 @@ Deno.serve(withCors(async (req: Request) => {
           403,
         );
       }
+    }
+    // Only a caller who may manage the wallet learns that it is the default.
+    if (account.is_default && !account.is_system) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "Default account cannot be archived",
+          code: "VALIDATION_ERROR",
+        },
+        400,
+      );
     }
 
     const { error: archiveError } = await supabase
