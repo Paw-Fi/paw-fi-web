@@ -293,6 +293,47 @@ test("regression: identical rows in one file are separate transactions; only row
   ]);
 });
 
+// Desktop's import request (moneko-desktop src/features/import/api/import-api.ts
+// buildImportBatchBody): one durable batch, stable per-row keys, and the
+// server deciding which rows are already stored.
+const desktopBatch = (user, batchId, rows) => call(user, "save-transactions-batch", {
+  userId: user.id,
+  manualImportMode: true,
+  skipSemanticDuplicates: true,
+  transactions: rows.map(([description, amount], index) => ({
+    type: "expense", amount, category: "uncategorized", currency: "EUR", date: "2026-12-16",
+    description, merchant: description, accountId: null,
+    clientRecordId: `${batchId}-${index}`,
+    clientMutationId: `desktop:${batchId}-${index}`,
+    idempotencyKey: `desktop:${batchId}-${index}`,
+  })),
+});
+const outcomes = (reply) => reply.body.results
+  .map(({ index, success, duplicate, duplicateKind }) => [index, success ? "saved" : duplicate ? duplicateKind : "failed"])
+  .sort(([a], [b]) => a - b).map(([, outcome]) => outcome);
+
+test("regression: Desktop's import keeps identical rows of one statement and adds no duplicate from an overlapping one", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const rides = () => sqlJson(`select raw_text, count(*)::int as count from public.expenses
+    where user_id = ${literal(owner.id)} and deleted_at is null group by raw_text order by raw_text`);
+  const first = await desktopBatch(owner, randomUUID(), [["Synthetic U-Bahn", 3.2], ["Synthetic U-Bahn", 3.2], ["Synthetic Mittag", 9.5]]);
+  assert.equal(first.status, 200, first.text);
+  assert.deepEqual(outcomes(first), ["saved", "saved", "saved"], "two identical rides are two rides");
+  const overlapping = [["Synthetic U-Bahn", 3.2], ["Synthetic U-Bahn", 3.2], ["Synthetic U-Bahn", 3.2],
+    ["Synthetic Mittag", 9.5], ["Synthetic Abend", 14]];
+  const batchId = randomUUID();
+  const next = await desktopBatch(owner, batchId, overlapping);
+  assert.deepEqual(outcomes(next), ["semantic", "semantic", "saved", "semantic", "saved"]);
+  const expected = [
+    { raw_text: "Synthetic Abend", count: 1 }, { raw_text: "Synthetic Mittag", count: 1 }, { raw_text: "Synthetic U-Bahn", count: 3 },
+  ];
+  assert.deepEqual(await rides(), expected);
+  // The same request again (its reply was lost): nothing more is stored.
+  const resent = await desktopBatch(owner, batchId, overlapping);
+  assert.deepEqual(outcomes(resent), ["semantic", "semantic", "request", "semantic", "request"]);
+  assert.deepEqual(await rides(), expected);
+});
+
 // Same steps as shared/category-colors.ts normalizePreferenceMatchKey.
 const matchKey = (text) => Array.from(text.normalize("NFKC").toLowerCase().trim()
   .replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s{2,}/g, " ").trim()).slice(0, 80).join("");
