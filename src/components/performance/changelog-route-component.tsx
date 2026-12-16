@@ -8,7 +8,13 @@ import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { HomeHeader } from "@/components/index/header";
 import { Timeline } from "@/components/ui/timeline";
-import { Coins, Landmark, Layers, Loader2, type LucideIcon } from "lucide-react";
+import {
+  Coins,
+  Landmark,
+  Layers,
+  Loader2,
+  type LucideIcon,
+} from "lucide-react";
 import { useSearch } from "@tanstack/react-router";
 
 interface InProgressItem {
@@ -38,16 +44,118 @@ interface ChangelogEntryBase {
   description: string;
 }
 
+interface ChangelogGroup {
+  title: string;
+  items: string[];
+}
+
 type ChangelogEntry = ChangelogEntryBase &
   (
-    | { items: string[]; sections?: never }
+    | { items: string[]; sections?: never; groups?: never }
     | {
         items?: never;
         sections: { improvements: string[]; fixes: string[] };
+        groups?: never;
       }
+    | { items?: never; sections?: never; groups: ChangelogGroup[] }
   );
 
+function getChangelogGroups(entry: ChangelogEntry): ChangelogGroup[] {
+  if (entry.groups) return entry.groups;
+  if (entry.sections) {
+    return [
+      {
+        title: "Improvements & New Features",
+        items: entry.sections.improvements,
+      },
+      { title: "Issues Fixed", items: entry.sections.fixes },
+    ];
+  }
+  return [];
+}
+
 const changelogs: ChangelogEntry[] = [
+  {
+    title: "A Reworked, Faster Moneko",
+    date: "2026-12-16",
+    version: "6.0.0",
+    tags: ["Performance", "AI", "Feature", "Pockets", "Recurring"],
+    description:
+      "Moneko 6.0.0 has been reworked from the inside out, including the AI, so the app processes your data faster and AI expense analysis responds faster. It also brings Pockets that carry forward every month, recurring reminders, transfers between wallets in different currencies, and more reliable saving.",
+    groups: [
+      {
+        title: "✨ New Features",
+        items: [
+          "A reworked Moneko, built for speed. We've reworked the app from the inside out, including the AI. Moneko now processes your data faster, and AI expense analysis responds faster",
+          "Pockets now carry forward automatically every month, in personal and shared Spaces, so your budgets are already in place when a new month starts. You'll see a short note the first time you open Pockets",
+          "Choose exactly which Pocket an expense counts in. Pick a Pocket when you log an expense with the AI button, by hand, or from a Pocket's own page, add or remove single expenses from a Pocket, and switch back to “Track automatically” whenever you like. An expense counts in one Pocket only, and Pockets no longer need categories",
+          "Pockets now work across currencies. Expenses you add to a Pocket yourself count in any currency, converted at the rate on the day of the expense, and Moneko tells you when a total includes estimates or an expense can't be counted because no exchange rate is available",
+          "Add recurring reminders for things that repeat. Reminders don't create transactions or change your balances, budgets, or reports. Mark them as done, undo it if you slip, and get a notification when one is due",
+          "A clearer Recurring page, organized into All, Bills & subscriptions, Income, and Reminders, with a monthly overview. Tap the monthly total to see a breakdown by how often items repeat and by currency",
+          "More control over recurring schedules: end a schedule after a set number of times or on a date, stop one while keeping its history, or change how it repeats from a future date",
+          "Transfer money between wallets in different currencies. See a suggested exchange rate or enter your own, check the amounts sent and received, and add an optional fee that comes out of the sending wallet and counts as spending",
+          "Moneko can remember a merchant's category. After you change a category, choose whether to remember it, and it will be filled in next time you add that merchant. Review or remove remembered categories in your category settings",
+          "Invite people to a Space with a QR code that you can show, share, or download",
+          "Settle up after leaving a Space. “Balances from Spaces you left” shows what you still owe or are owed by each person and lets you mark it as settled, without giving you access to anything else in that Space",
+          "Send a diagnostic report straight from an error message with the new “Report issue” button",
+        ],
+      },
+        {
+        title: "🚀 Improvements",
+        items: [
+          "Faster loading. Transactions, reports, wallets, and recurring items load faster. Once a Space has been checked on your device, Home, Wallets, Reports, and search read from your device instead of waiting on the network",
+          "More dependable offline use. Manual entries, edits, wallet changes, and transfers stay safely queued while you're offline and are sent in order when you're back. If a change is refused, you're told it was undone, and if one is held up for a while you'll see a “Not synced” label while it stays saved on your device",
+          "Edits can't overwrite newer changes. If a transaction was changed on another device while you were editing, Moneko keeps the newer version and lets you know that some of your changes were not applied",
+          "Smoother AI expense entry. A small activity indicator shows what's processing, needs attention, or has been added, so you can keep adding expenses while Moneko works. Success and warning feedback uses native haptics, and the receipt names the Pocket and wallet your expense was saved to once saving is confirmed",
+          "Faster AI. Expense analysis for text, voice, and receipts has been reworked and responds faster",
+          "Get a confirmation when a transaction you added is stored, showing the amount, Space, category, and Pocket or budget position, or one summary for a multi-item receipt. It works for transactions added in the app, Telegram, and WhatsApp",
+          "A redesigned Create Space page makes the choice between Private and Shared clearer and shows how many Plus seats are left to share with members",
+          "Your currency choice is now remembered separately for each Space and for Personal",
+          "The Telegram and WhatsApp assistants are more reliable. They keep edits and deletes on the transaction you name, and tell you when a requested change wasn't confirmed or part of your message couldn't be answered",
+          "Siri on iPhone now confirms the budget before changing it, and keeps your original question and period when it needs to ask a follow-up",
+          "Notifications show category names in your language, and recurring reminders follow your own time zone and day. You no longer get reminders for schedules you've stopped or reminders you've completed",
+          "File imports check for duplicates before anything is imported, and amounts such as 100.000 or 1.234 are read correctly for your currency",
+          "Clearer messages when something can't be done. Telegram, WhatsApp, checkout, and support errors now show the real reason, and Plus-only actions such as AI Pocket plans, turning on capture, and bank sync open the Plus screen instead of a generic error",
+        ],
+      },
+      {
+        title: "🔄 What's Changed",
+        items: [
+          "Simpler default categories. Moneko now uses a shorter, clearer built-in list (for example, restaurants, takeout, and bars are now “Dining Out”), organized into groups and translated into 15 languages, with matching AI and budget template suggestions. Your existing transactions keep their categories",
+          "AI logging now follows where you are. The Space picker inside the AI input is gone: entries go to the Space shown on Home, or to the Pocket you're viewing, and you can choose a wallet and an optional Pocket. If your text names a different wallet, or the wallet can't hold that currency, Moneko asks before saving",
+          "Shared expenses are better protected. Only the person who added a shared expense, the Space owner, or a Space admin can change or delete it, and an expense that is part of a recorded settlement can no longer be deleted, nor can a wallet that holds one",
+          "Private transactions stay private. Other members' private transactions no longer appear in shared lists, settle-up details, or notifications, and settle-up shows them as “Private transaction” with only your share",
+          "A recurring schedule that has history can't be deleted. Stop it instead so your records stay intact. Editing a schedule now only affects future occurrences, and ones already due keep their original details",
+          "“Full name” is now “Nickname”. Accounts without a name are asked what to call you, and your nickname is visible to people you share Spaces with",
+          "Home opens on the current period each time you launch Moneko, and each account follows its own month start day",
+          "If the Space an emailed import was meant for is no longer available to you, you now choose where to save it instead of it going to Personal. An email with more than 100 items to review is declined in full, and you'll get an email explaining how to import it in smaller parts",
+          "Restoring an archived wallet now counts toward the free plan's wallet limit",
+          "New Pockets start with manual allocation. If you add a Pocket before setting a budget, Moneko points you to set the budget first, and an edit pencil now sits beside the Pocket amount",
+        ],
+      },
+      {
+        title: "🐛 Bug Fixes",
+        items: [
+          "Fixed an issue where changing a transaction's category could fail and undo other changes saved with it, such as the amount, date, or wallet",
+          "“Edit amount” on a wallet now lands on the balance you typed",
+          "“Sync bank” on an expired bank login now asks you to reconnect, and linking a bank that's already connected opens that connection",
+          "Editing a transaction that has no wallet no longer attaches your default wallet and changes its balance",
+          "A retried wallet transfer is saved only once, even if the connection drops, and a late transfer edit no longer undoes a newer one",
+          "A receipt photo is no longer lost when an expense fails to save and is retried",
+          "Payments for recurring series created by file import or batch saving can be confirmed again. Undoing or editing a split recurring payment in a shared Space, and changing the amount of a shared recurring item that has a split, no longer fail",
+          "Choosing “No wallet” on a recorded recurring payment now takes it out of the wallet, and upcoming recurring items no longer disappear from a Pocket's total after you log another expense",
+          "An invitation that has already been used no longer says “Welcome aboard”. Only a Space's owner is offered Remove for members, and a refused removal is now reported",
+          "Settle-up balances update correctly right after you delete a split expense",
+          "A Space member can now edit a wallet whose custom logo was uploaded by someone else, and bank connection cards show the bank's logo",
+          "Setting up starter Pockets in a second currency no longer overwrites Pockets you already have in another currency",
+          "A retried import now counts rows saved by an earlier attempt as imported, and a retried email import review counts earlier saves as saved",
+          "Android purchases made through Stripe now confirm properly instead of ending in “not activated”, and choosing UTC as your time zone now saves",
+          "On iPhone, a capture refused for one Space no longer blocks later Siri and Wallet captures, Siri's spoken spending total counts spending only, and turning on notifications from Settings asks for permission correctly",
+          "Moneko checks for a required update every time you return to the app, not just once",
+        ],
+      },
+    ],
+  },
   {
     title: "More Reliable Tracking & Everyday Fixes",
     date: "2026-12-03",
@@ -956,15 +1064,20 @@ export function ChangelogRouteComponent() {
 
               <Separator className="bg-border/70" />
 
-              {changelog.sections ? (
+              {changelog.items ? (
+                <ul className="text-foreground/90 list-none space-y-3.5 pl-0 text-sm sm:text-[15px]">
+                  {changelog.items.map((item, i) => (
+                    <li key={i} className="group/item flex items-start gap-3.5">
+                      <span className="border-primary/35 bg-primary/70 group-hover/item:bg-primary mt-[7px] h-2 w-2 shrink-0 rounded-sm border transition-colors" />
+                      <span className="text-foreground/85 leading-6">
+                        {item}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
                 <div className="space-y-6">
-                  {[
-                    {
-                      title: "Improvements & New Features",
-                      items: changelog.sections.improvements,
-                    },
-                    { title: "Issues Fixed", items: changelog.sections.fixes },
-                  ]
+                  {getChangelogGroups(changelog)
                     .filter((section) => section.items.length > 0)
                     .map((section) => (
                       <section key={section.title} className="space-y-3">
@@ -987,17 +1100,6 @@ export function ChangelogRouteComponent() {
                       </section>
                     ))}
                 </div>
-              ) : (
-                <ul className="text-foreground/90 list-none space-y-3.5 pl-0 text-sm sm:text-[15px]">
-                  {changelog.items.map((item, i) => (
-                    <li key={i} className="group/item flex items-start gap-3.5">
-                      <span className="border-primary/35 bg-primary/70 group-hover/item:bg-primary mt-[7px] h-2 w-2 shrink-0 rounded-sm border transition-colors" />
-                      <span className="text-foreground/85 leading-6">
-                        {item}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
               )}
             </div>
           </Card>

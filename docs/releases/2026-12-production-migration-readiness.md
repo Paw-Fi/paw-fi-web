@@ -1,18 +1,29 @@
 # Moneko Phase 3 production migration readiness
 
+## 16 December operator handoff for the 55-migration database release
+
+**Production database migration NO-GO.** Final verification found `20261219111000_pocket_successor_category_links.sql` in the authoritative migration directory. Production rejected the 56-file checkout against the approved 55-file manifest. Keep the 55-file procedure on hold and use its runbook as audit evidence. It covers the live ledgers, exact release manifest and pending list, backup checks, scheduler coordination, both operator confirmations, postflight and recovery. The earlier audit below documents the previous 48-file candidate.
+
+- Dev `qbuynyxyemigtnvdujts` has 55 verified versions and one pending. The guarded dry run lists only `20261219111000_pocket_successor_category_links.sql`. The prior read-only Pocket postflight passed and the obsolete hourly job is retired.
+- Production `pbopcsmrcykdzbilpilf` has 19 verified legacy ledger entries and zero canonical versions. Baseline adoption is ledger-only. The guarded local rehearsal applied all 54 forward migrations, restored the captured scheduler flags and confirmed zero pending. The 425 historical files remain archived and byte-identical.
+- The installed Production approval remains pinned to the 55-file manifest `bbcb60e22c1452a3505267b1073fc10164ce4b0cce22b7aa959ccfa00708e01f`. The 56-file candidate is awaiting Dev deployment and Production review. The Production cutover is on hold until the new candidate is deployed on Dev and its approval and guards are refreshed. Ordinary Production push and migration repair commands remain locked.
+
+[Latest database readiness report](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md) · [Held operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-cutover.md) · [Held 55-file SHA-256 manifest](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/published-manifest.sha256) · [Held 54-file pending list](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/prod-expected.txt)
+
+
 Independent audit · December 16, 2026 · Europe/Dublin
 
 | Decision | Verdict |
 |---|---|
-| Ready for manual Dev database deployment | **GO.** The installed, guarded wrapper verifies the target and the exact 16 pending files. The full isolated integration run passed. Follow the quiet-window and postflight procedure below. |
+| Routine Dev database deployment | **GO.** The operator runs `supabase-dev db push`. The wrapper verifies Dev and previews the live pending list before asking for confirmation. |
 | Production technical preparation | **FAIL for the complete application release.** The database chain passed both rehearsals. The existing Edge release script fails on required first-time publications and omits required functions. Verify the corrected Edge release plan and agreed first-publish settings on Dev before Production. |
 | Production deployment authorization | **LOCKED.** The owner must complete and verify Dev and explicitly authorize Production. |
 
 The audit performed only read-only inspections of persistent projects. All migration pushes, ledger repairs, job manipulations and simulated writes used disposable databases. All source and tooling changes remain local.
 
-## Release pin and ledger
+## Release pin and ledger at the time of the audit
 
-The authoritative checkout has **48 unique active migrations**. This audit rebuilt the SHA-256 manifest from all current files. The result is `3a8c142dcc7b25d0d6ab85c0120073edc8677ae43fe6d5786c98a5ff2bc623f4`. It matches the final Pocket-agent manifest byte-for-byte. The baseline and all 425 archived files match their original fingerprints. There is no obsolete timezone-cache migration. The added wallet migration is `20261217103000_wallet_settled_expense_check.sql`, covered by the native Spaces wallet-deletion regression. [Complete migration manifest](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/published-manifest.sha256) · [Ledger and archive integrity](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/ledger-integrity.txt)
+The authoritative checkout contained **48 unique active migrations** at the time of this audit. The audit rebuilt the SHA-256 manifest from those files. The result is `3a8c142dcc7b25d0d6ab85c0120073edc8677ae43fe6d5786c98a5ff2bc623f4`. It matches the final Pocket-agent manifest byte-for-byte. The baseline and all 425 archived files match their original fingerprints. There is no obsolete timezone-cache migration. The added wallet migration is `20261217103000_wallet_settled_expense_check.sql`, covered by the native Spaces wallet-deletion regression. [Complete migration manifest](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/published-manifest.sha256) · [Ledger and archive integrity](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/ledger-integrity.txt)
 
 | Source | Commit | Worktree status at pin |
 |---|---|---:|
@@ -67,83 +78,25 @@ Before remote Dev deployment, verification §3 confirms that the job is expected
 
 For already deployed entries in the verified TSV, the operator uses the ordered slug with `supabase functions deploy <slug> --project-ref <verified-ref>`. Preserve the live JWT setting and require source configuration to agree. `--no-verify-jwt` applies only where it was already false or explicitly approved for a first publication with verified internal authorization. Stop at an absent setting or mismatched release file. No production function deletion is part of this migration.
 
-## Manual Dev migration procedure
+## Routine Dev migration workflow
 
-1. In a terminal outside the application checkout, confirm the Development project reference and take and verify a fresh private backup. Run the existing preflight including the job history, and capture the financial fingerprints before writes. Do not copy the postflight to the remote database as SQL migration source.
-
-```bash
-cd /private/tmp
-supabase-dev release check
-"$HOME/side-projects/Moneko/tools/moneko-db/phase3-capture.py" dev --backup
-supabase-dev migration list
-supabase-dev db push --dry-run
-```
-
-The expected dry run is **16** files, beginning with `20261215120100_pockets_unified_continuation_guard.sql` and ending with `20261217142000_recurring_template_split_owns_amount.sql`. It prints the source and staged execution checksums. The locally installed alias now uses the guarded tool, and the tool recognizes the two independently verified Dev ledger records. It verifies the exact source pin and target and uses an executor-session advisory lock plus the expected ledger in each staged migration. The audited canonical files themselves stay unchanged. [Exact installed dry-run output](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/installed-dev-dry-run.txt) · [Exact Dev list](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/dev-expected.txt) · [Tool rejection checks](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/tool-negative-checks.txt)
-
-2. With the writer window confirmed, record the UTC watermark and personally run the Dev deployment. Confirm only `DEPLOY qbuynyxyemigtnvdujts` after the fresh preview matches. Dev needs no ledger repair.
+Run this one command from a terminal outside the application checkout.
 
 ```bash
-moneko_dev_cutover_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 supabase-dev db push
 ```
 
-3. Require a 48-row matched ledger, a zero-pending dry run, and the full Pocket postflight. The installed postflight verifies exact ledger versions, old job and function absence, no completed job after the watermark, the unvalidated FKs, and §3 and §5. Compare the private before-and-after financial fingerprints and recheck any active Dev continuation rows and allocation contracts. Exercise the app smoke tests listed above after the matching backend handlers are available.
+The wrapper verifies the audited Dev history and checks the live ledger for project `qbuynyxyemigtnvdujts`. It runs a dry run, lists the pending files and their SHA-256 checksums, and waits for the operator to type `DEPLOY qbuynyxyemigtnvdujts`. Confirm only when the project and files match the intended change. A blank confirmation cancels. The wrapper rechecks the approved files and ledger before applying the pending migrations and verifies zero pending afterward.
 
-```bash
-supabase-dev migration list
-supabase-dev db push --dry-run
-"$HOME/side-projects/Moneko/tools/moneko-db/phase3-pocket-postflight.py" dev --cutover-utc "$moneko_dev_cutover_utc"
-```
+Add new files only under `moneko-web/supabase/migrations/`. Use a unique UTC `YYYYMMDDHHMMSS_description.sql` version later than the latest version applied on Dev. Existing migration files and their checksums are protected. Add a forward migration to correct applied SQL. The wrapper records verified deployments locally, so future forward migrations require no manual Dev manifest update.
 
-## Manual Production migration procedure — future owner execution
+For a separate read-only review, `supabase-dev migration list` shows local and remote versions and `supabase-dev db push --dry-run` shows the exact pending files. The push already runs those pending-file checks.
 
-Production writes and ledger commands remain disabled in the installed wrapper. The negative tests rejected a wrong project, changed SQL, an unexpected active file, and both production deploy paths. Normal Production dry run currently exits because the baseline is absent. The forthcoming owner authorization and verified Dev release are required before enabling any Production write path. [Pre-ledger wrapper response](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/installed-prod-dry-run.txt) · [Negative guard tests](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/tool-negative-checks.txt)
+The original 16-file preview and the Pocket cutover postflight are Phase 3 audit evidence. Keep any release-specific backup, writer-window, or application checks required by the migration being deployed. [Historical Phase 3 Dev preview](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/installed-dev-dry-run.txt)
 
-1. Verify the target and full release manifest again. Freshly capture private Production catalog, financial fingerprints, scheduler and legacy ledger evidence. The private logical backup must pass archive decode and integrity checks. [Supabase backup scope and recovery](https://supabase.com/docs/guides/platform/backups) Separately confirm the hosted recovery point and Storage byte recovery strategy.
+## Manual Production migration procedure
 
-```bash
-cd /private/tmp
-supabase-prod release check
-supabase-prod migration list
-"$HOME/side-projects/Moneko/tools/moneko-db/phase3-capture.py" prod --backup
-```
-
-In both environments, capture the same financial queries before and after the writer window. Use the existing read-only connection loader, and choose a private output file for each run.
-
-```bash
-python3 -B "$HOME/.local/share/moneko-db/phase3-final/readonly.py" prod \
-  "$HOME/.local/share/moneko-db/phase3-final/readiness-20261216/financial-postflight.sql" \
-  "$moneko_private_output_path"
-```
-
-2. Schedule the writer window and stage the reviewed Edge changes. Identify and preserve the original job IDs, active state and command hashes for bank sync, file-import worker, financial reset processing, recurring and Pocket notifications, and stop only work that can interfere. Pause any selected jobs through the authorized host operator, do not discard queued work, and wait for in-flight work to finish. Record the state once more before the push and resume only the preserved IDs once verification passes. Production must finish with zero successful interim Pocket hourly runs across its entire history. [Live Production job and role facts](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/live-prod-release-facts.txt)
-
-3. After the owner authorizes the release and the wrapper is enabled under that authorization, export and retain the original legacy records and run these exact ledger-only reconciliations. The baseline SQL is excluded from the push. [Supabase migration history and repair](https://supabase.com/docs/guides/deployment/database-migrations)
-
-```bash
-# Future operator commands after explicit authorization and wrapper enablement.
-supabase-prod migration repair 20250929091358 20250929091412 20250929091513 20250929093220 20250929094613 \
-  20250929095202 20250929095217 20250929095233 20250929095247 20250929095304 \
-  20250929100253 20250929102217 20250929102343 20250929102414 20250929102640 \
-  20250929102705 20250929102719 20250929102745 20250929103052 \
-  --status reverted
-supabase-prod migration repair 20261205000000 --status applied
-```
-
-4. Require the exact 47 pending files from the companion list and hash manifest. Start with `20261209120000_user_category_choices.sql` and end at `20261217142000_recurring_template_split_owns_amount.sql`. The obsolete drafts and archived versions must stay out.
-
-```bash
-supabase-prod migration list
-supabase-prod db push --dry-run
-supabase-prod db push
-supabase-prod migration list
-supabase-prod db push --dry-run
-"$HOME/side-projects/Moneko/tools/moneko-db/phase3-pocket-postflight.py" prod
-```
-
-5. Expect a matched 48-row ledger and zero pending. Compare the postflight fingerprints and known DML, confirm the old job is absent and never succeeded, and then follow the reviewed Edge sequence. Run the mixed-version smoke checks before distributing clients or forcing an upgrade. Users stay on the compatible existing release through this interval.
-6. If a push fails, stop new deployments, preserve queues, verify actual ledger rows and schema through the read-only loader, and isolate the failed SQL and last committed stage. The continuation guard has an explicit commit followed by a termination block, so a failed ledger row alone cannot establish that its earlier changes rolled back. Review actual job removal, activity and effects before retrying or making a forward correction. Use the verified backup only through separately authorized recovery.
+Production deployment is on hold. The [55-version operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-cutover.md) preserves the rehearsed ledger reconciliation and deployment order for the previously approved candidate. The baseline is recorded through the ledger. Ordinary Production write commands stay locked.
 
 ## Limits
 

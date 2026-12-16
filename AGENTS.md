@@ -8,7 +8,7 @@ TypeScript, Node.js, TanStack Router/Query, React and Tailwind CSS conventions f
 
 - Create new migrations only in the actual `moneko-web/supabase/migrations/` checkout. Use a unique UTC `YYYYMMDDHHMMSS_description.sql` filename and add a forward migration for changes to already applied SQL.
 - `moneko-web/supabase/migrations-archive/` preserves historical SQL as reference and test fixtures. Keep it outside the deployment chain. Keep temporary audit workspaces and Dev credentials outside migration discovery.
-- For authorized Dev verification, run `supabase-dev migration list` and `supabase-dev db push --dry-run` from outside this checkout. `moneko-db` reads the real repository and uses the existing private Dev credentials.
+- For routine Dev migrations, tell the operator to run `supabase-dev db push` from outside this checkout. It verifies Dev `qbuynyxyemigtnvdujts`, runs the dry run, checks checksums and asks for `DEPLOY qbuynyxyemigtnvdujts`. Use a new version later than the latest applied on Dev. Forward migrations require no manual Dev manifest update. Production writes remain locked. [Dev migration workflow](docs/releases/2026-12-production-migration-readiness.md#routine-dev-migration-workflow)
 
 ⸻
 

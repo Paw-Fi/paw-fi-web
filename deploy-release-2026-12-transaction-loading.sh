@@ -7,19 +7,15 @@
 # release commit, AFTER every migration of the repository is applied (runbook
 # section 7: LOCAL and REMOTE identical).
 #
-#   SUPABASE_ACCESS_TOKEN=... ./deploy-release-2026-12-transaction-loading.sh --prod --dry-run
-#   SUPABASE_ACCESS_TOKEN=... ./deploy-release-2026-12-transaction-loading.sh --prod
+#   ./deploy-release-2026-12-transaction-loading.sh --prod --dry-run
+#   ./deploy-release-2026-12-transaction-loading.sh --prod
 #   (--dev targets the development project instead)
 #
-# Every function is deployed with the JWT verification it has live, read from
-# the Management API, because the repository's deploy scripts disagree about
-# several of them. Functions that supabase/config.toml marks `verify_jwt =
-# false` must already be false live: the CLI applies config.toml, so deploying
-# one that is live `true` would switch it off. The script stops in that case,
-# and when a function is not deployed live at all.
-#
-# LIVE_VERIFY_JWT_FILE=<file> (lines "slug<TAB>true|false") replaces the
-# Management API read, for testing the script without a project.
+# The script deploys functions only, authenticating through the Supabase CLI's
+# own login like every other deploy script of the repository; no Management
+# API token is needed. Each function's verify_jwt intent is hardcoded in
+# NO_VERIFY_JWT below: the CLI would otherwise reset it to true on a plain
+# deploy, breaking public webhooks and internal service-to-service calls.
 
 set -euo pipefail
 
@@ -89,8 +85,17 @@ FUNCTIONS=(
   wallets-overview
 )
 
-# supabase/config.toml sets verify_jwt = false for these.
-CONFIG_JWT_OFF=(
+# Functions deployed with --no-verify-jwt. Sources:
+# 1. supabase/config.toml entries with verify_jwt = false.
+# 2. Public provider webhooks (telegram, whatsapp, plaid, resend inbound):
+#    no user JWT exists at invocation time.
+# 3. Internal service/cron functions called with the internal function key
+#    rather than a user JWT (deploy-bank-sync-functions.sh,
+#    deploy-category-functions.sh, deploy-merchant-logo-functions.sh,
+#    deploy-telegram-functions.sh; telegram-ai-bot calls its siblings through
+#    resolveInternalFunctionKey, so they cannot require a user JWT).
+NO_VERIFY_JWT=(
+  # config.toml
   email-import-review-inspect
   email-import-review-submit
   households-process-notifications
@@ -98,7 +103,31 @@ CONFIG_JWT_OFF=(
   households-send-push-notification
   list-wallets
   save-wallet-transaction
+  # public webhooks
+  telegram-ai-bot
+  twilio-whatsapp-ai-bot
+  plaid-webhook
+  resend-inbound-webhook
+  # internal service / cron
+  bank-sync-processor
+  plaid-maintenance
+  plaid-sync-transactions
+  # internal tool calls (telegram/whatsapp AI bots, batch importers)
+  save-expense
+  save-income
+  save-transactions-batch
+  update-transactions-batch
+  update-expense
+  delete-expense
 )
+
+jwt_off() {
+  local name="$1" entry
+  for entry in "${NO_VERIFY_JWT[@]}"; do
+    [[ "$entry" == "$name" ]] && return 0
+  done
+  return 1
+}
 
 TARGET=""
 DRY_RUN=0
@@ -131,50 +160,13 @@ fi
 echo "Repository: $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD)"
 echo "Project:    $TARGET ($PROJECT_REF)"
 
-LIVE_FILE="$(mktemp)"
-trap 'rm -f "$LIVE_FILE"' EXIT
-if [[ -n "${LIVE_VERIFY_JWT_FILE:-}" ]]; then
-  cp "$LIVE_VERIFY_JWT_FILE" "$LIVE_FILE"
-else
-  if [[ -z "${SUPABASE_ACCESS_TOKEN:-}" ]]; then
-    echo "STOP: set SUPABASE_ACCESS_TOKEN (a personal access token) to read live settings." >&2
-    exit 1
-  fi
-  curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
-    "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" |
-    jq -r '.[] | "\(.slug)\t\(.verify_jwt)"' >"$LIVE_FILE"
-fi
-
-live_setting() {
-  awk -F '\t' -v name="$1" '$1 == name { print $2 }' "$LIVE_FILE"
-}
-
-failed=0
-for name in "${FUNCTIONS[@]}"; do
-  value="$(live_setting "$name")"
-  if [[ "$value" != "true" && "$value" != "false" ]]; then
-    echo "STOP: $name has no live JWT setting (not deployed, or unreadable: '${value}')." >&2
-    failed=1
-  fi
-done
-for name in "${CONFIG_JWT_OFF[@]}"; do
-  if [[ "$(live_setting "$name")" == "true" ]]; then
-    echo "STOP: $name is verify_jwt=true live but false in config.toml; deploying would turn it off. Decide first." >&2
-    failed=1
-  fi
-done
-if [[ "$failed" != 0 ]]; then
-  exit 1
-fi
-
 echo
-echo "Function                             live verify_jwt -> deploy command"
+echo "Function                             deploy command"
 for name in "${FUNCTIONS[@]}"; do
-  value="$(live_setting "$name")"
-  if [[ "$value" == "false" ]]; then
-    printf '%-36s %-5s -> supabase functions deploy %s --project-ref %s --no-verify-jwt\n' "$name" "$value" "$name" "$PROJECT_REF"
+  if jwt_off "$name"; then
+    printf '%-36s supabase functions deploy %s --project-ref %s --no-verify-jwt\n' "$name" "$name" "$PROJECT_REF"
   else
-    printf '%-36s %-5s -> supabase functions deploy %s --project-ref %s\n' "$name" "$value" "$name" "$PROJECT_REF"
+    printf '%-36s supabase functions deploy %s --project-ref %s\n' "$name" "$name" "$PROJECT_REF"
   fi
 done
 
@@ -194,7 +186,7 @@ if [[ "$TARGET" == "prod" ]]; then
 fi
 
 for name in "${FUNCTIONS[@]}"; do
-  if [[ "$(live_setting "$name")" == "false" ]]; then
+  if jwt_off "$name"; then
     supabase functions deploy "$name" --project-ref "$PROJECT_REF" --no-verify-jwt
   else
     supabase functions deploy "$name" --project-ref "$PROJECT_REF"
@@ -203,3 +195,4 @@ for name in "${FUNCTIONS[@]}"; do
 done
 echo
 echo "All ${#FUNCTIONS[@]} functions deployed. Continue with the runbook's section 9 (verification)."
+any

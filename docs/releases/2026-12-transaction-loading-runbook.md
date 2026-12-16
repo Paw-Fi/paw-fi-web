@@ -9,6 +9,8 @@ It supersedes every earlier report, checklist and instruction for them. Nothing 
 
 **[M]** marks mandatory steps and **[O]** optional diagnostics. Work through the sections in order, and never continue past a stop condition (§2). The audit's contract matrix is in `docs/releases/2026-12-contract-audit-matrix.md`.
 
+**Current Dev workflow.** For routine Dev migrations, follow the [one-command Dev workflow](2026-12-production-migration-readiness.md#routine-dev-migration-workflow). The release-specific steps below are historical. For the first Production database deployment, use the [current guarded operator runbook](2026-12-production-migration-readiness.md#16-december-operator-handoff-for-the-55-migration-database-release). Ordinary Production writes remain locked.
+
 ## 0. What is released
 
 | Part | Source | What ships |
