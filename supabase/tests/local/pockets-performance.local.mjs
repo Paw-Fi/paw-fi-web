@@ -59,6 +59,26 @@ assert.equal(projectionFiles.indexOf(REFERENCE_FILE), projectionFiles.length - 2
   `${REFERENCE_FILE} must be the projection definition right before the active one`);
 const REFERENCE_PROJECTION = functionSql(REFERENCE_FILE, PROJECTION);
 const REFERENCE_COPY = REFERENCE_PROJECTION.replace(`public.${PROJECTION}(`, "perf_reference.projection(");
+// As released (6.0.0/6.0.1), month reads and Pocket members still counted
+// forecasts, so they called the projection. Since 20261220110000
+// (confirmed-only spending) they no longer do; the concurrent ticket
+// reproduction restores these definitions with the released projection.
+const FINANCIAL = "get_pockets_month_v2_financial_impl";
+const MEMBERS = "pocket_envelope_members_v1";
+const baselineFunctionSql = (name) => {
+  const text = readFileSync(join(migrations, "20261205000000_production_schema_baseline.sql"), "utf8");
+  const start = text.indexOf(`CREATE FUNCTION public.${name}(`);
+  assert(start >= 0, `the baseline defines ${name}`);
+  return `CREATE OR REPLACE${text.slice(start + "CREATE".length, text.indexOf("$$;", start) + 3)}`;
+};
+const RELEASED_MONTH_READ = [
+  baselineFunctionSql(FINANCIAL),
+  functionSql("20261212090000_pockets_v2_explicit_selection.sql", MEMBERS),
+];
+const ACTIVE_MONTH_READ = [
+  functionSql(definingFiles(FINANCIAL).at(-1), FINANCIAL),
+  functionSql(definingFiles(MEMBERS).at(-1), MEMBERS),
+];
 
 const BACKGROUND_USERS = 1500;
 const BACKGROUND_SPACES = 300;
@@ -531,11 +551,11 @@ async function concurrentDashboards(sessions, timeoutMs) {
 const logLoad = (phase, load) =>
   console.log(`[pockets-performance] concurrent ${phase}: ${JSON.stringify({ ...load, otherErrors: load.otherErrors.length })}`);
 async function releasedLoad(sessions, timeoutMs) {
-  await useDefinitions(RELEASED_PROJECTION, RELEASED_WRAPPER);
+  await useDefinitions(RELEASED_PROJECTION, RELEASED_WRAPPER, ...RELEASED_MONTH_READ);
   try {
     return await concurrentDashboards(sessions, timeoutMs);
   } finally {
-    await useDefinitions(ACTIVE_PROJECTION, ACTIVE_WRAPPER);
+    await useDefinitions(ACTIVE_PROJECTION, ACTIVE_WRAPPER, ...ACTIVE_MONTH_READ);
   }
 }
 
