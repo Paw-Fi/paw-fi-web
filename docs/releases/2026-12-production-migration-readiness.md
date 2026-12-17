@@ -1,14 +1,26 @@
 # Moneko Phase 3 production migration readiness
 
-## 16 December final 59-migration database operator handoff
+## Routine Dev and Production migration workflow
 
-**Database migration GO for the manual Production cutover.** The audited release is Production commit `252d046f6caa2fa70fbaf096c9f163dbb438c88`, with manifest `52b0f9df93ade66008e9ed565d55443c35320ac4f575b4df0ce8f4649646322b`. The earlier sections document superseded migration candidates.
+1. Run `supabase-dev db push`. Check that it displays Dev project ref `qbuynyxyemigtnvdujts`, then type `yes`.
+2. Verify the migration on Dev. Use `supabase-dev migration list` to confirm that the intended versions are recorded and test the behavior the migration changes.
+3. Run `supabase-prod db push`. Check that it displays Production project ref `pbopcsmrcykdzbilpilf`, then type `yes`.
+
+Each push asks once and uses the Supabase CLI to apply pending migrations from `moneko-web/supabase/migrations/`. A blank answer cancels. Release manifests, checksum approvals, automatic Dev verification, mandatory dry runs, and deployment time windows were features of the cutover workflow. For an optional read-only preview, run `supabase-dev db push --dry-run` or `supabase-prod db push --dry-run`.
+
+Create new files in the active migrations directory with a unique UTC `YYYYMMDDHHMMSS_description.sql` version. Correct applied SQL by adding a forward migration. The `migrations-archive/` directory remains historical reference.
+
+If a push fails, inspect the CLI error, `migration list`, and the affected database objects before retrying. Some earlier migrations may already be recorded. Never use blanket ledger repair to resume a failed push.
+
+## Historical 16 December database operator handoff
+
+**Database migration GO for the manual Production cutover.** The audited release is Production commit `252d046f6caa2fa70fbaf096c9f163dbb438c88`, with manifest `52b0f9df93ade66008e9ed565d55443c35320ac4f575b4df0ce8f4649646322b`. The remaining audit sections document earlier migration candidates.
 
 - Dev `qbuynyxyemigtnvdujts` has 59 verified canonical versions and zero pending. The 59-file Pocket and restricted RPC postflight passed.
 - Production `pbopcsmrcykdzbilpilf` has 19 verified legacy ledger entries and zero canonical versions. The baseline is adopted through the ledger. A fresh populated native replay and the separate guarded local sequence both applied exactly 58 forward migrations and verified zero pending.
-- Use the owner-confirmed `supabase-prod cutover` procedure during the scheduled quiet window. The reviewed operator command binds the exact source, validates the fresh backup, reconciles the known legacy entries, checks the dry run and preserves protected financial data. Ordinary Production push and migration repair commands remain locked.
+- The owner-confirmed `supabase-prod cutover` procedure was for initial ledger adoption. It tied execution to the reviewed source, a verified backup, a dry run, and the financial data checks. Routine deployments use the workflow above.
 
-[Current 59-file database operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md) · [Final SHA-256 manifest](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/published-manifest-59.sha256) · [Exact 58 pending filenames](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/prod-pending-59.txt)
+[Historical 59-file database operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md) · [Final SHA-256 manifest](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/published-manifest-59.sha256) · [Exact 58 pending filenames](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/prod-pending-59.txt)
 
 ## Release pin and ledger at the time of the audit
 
@@ -67,27 +79,7 @@ Before remote Dev deployment, verification §3 confirms that the job is expected
 
 For already deployed entries in the verified TSV, the operator uses the ordered slug with `supabase functions deploy <slug> --project-ref <verified-ref>`. Preserve the live JWT setting and require source configuration to agree. `--no-verify-jwt` applies only where it was already false or explicitly approved for a first publication with verified internal authorization. Stop at an absent setting or mismatched release file. No production function deletion is part of this migration.
 
-## Routine Dev migration workflow
-
-Run this one command from a terminal outside the application checkout.
-
-```bash
-supabase-dev db push
-```
-
-The wrapper verifies the audited Dev history and checks the live ledger for project `qbuynyxyemigtnvdujts`. It runs a dry run, lists the pending files and their SHA-256 checksums, and waits for the operator to type `DEPLOY qbuynyxyemigtnvdujts`. Confirm only when the project and files match the intended change. A blank confirmation cancels. The wrapper rechecks the approved files and ledger before applying the pending migrations and verifies zero pending afterward.
-
-Add new files only under `moneko-web/supabase/migrations/`. Use a unique UTC `YYYYMMDDHHMMSS_description.sql` version later than the latest version applied on Dev. Existing migration files and their checksums are protected. Add a forward migration to correct applied SQL. The wrapper records verified deployments locally, so future forward migrations require no manual Dev manifest update.
-
-For a separate read-only review, `supabase-dev migration list` shows local and remote versions and `supabase-dev db push --dry-run` shows the exact pending files. The push already runs those pending-file checks.
-
-The original 16-file preview and the Pocket cutover postflight are Phase 3 audit evidence. Keep any release-specific backup, writer-window, or application checks required by the migration being deployed. [Historical Phase 3 Dev preview](/Users/charles/.local/share/moneko-db/phase3-final/readiness-20261216/installed-dev-dry-run.txt)
-
-## Manual Production migration procedure
-
-Use the [current 59-file database operator runbook](/Users/charles/.local/share/moneko-db/phase3-final/production-operator-20261216/2026-12-production-db-final-readiness.md). It contains exact read-only preflight and backup commands, the owner-confirmed ledger and deployment steps, the expected migration order, postflight and recovery. The baseline is recorded through the ledger. Ordinary Production write commands stay locked.
-
 ## Limits
 
-Hosted data reflects its preflight instant and can change before the owner’s cutover. Hosted post-deployment checks, the final first-publication/JWT decisions, signed client release distribution, Production recovery time, and external Storage object recovery remain unverified. The Production deployment lock remains in place. The archived database repertoire and dirty application worktrees were preserved throughout this audit.
+Hosted data reflects its preflight instant and can change before the owner’s cutover. Hosted post-deployment checks, the final first-publication/JWT decisions, signed client release distribution, Production recovery time, and external Storage object recovery remain unverified. The archived database repertoire and dirty application worktrees were preserved throughout this audit.
 
