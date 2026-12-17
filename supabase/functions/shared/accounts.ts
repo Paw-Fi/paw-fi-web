@@ -36,11 +36,34 @@ export async function assertScopeAccess(
     .eq("user_id", userId)
     .maybeSingle();
 
+  // A failed read is not "no access": a 403 is final for queued client
+  // writes, while the caller's 500 is retried (and reported).
   if (error) {
     console.error("[accounts] Failed to verify household membership", error);
-    return false;
+    throw new Error("Failed to verify Space membership");
   }
 
+  return !!data;
+}
+
+/**
+ * Like assertScopeAccess, but a failed membership read throws instead of
+ * reading as "no access": a 403 is final for queued client writes, while the
+ * caller's 500 is retried.
+ */
+export async function assertScopeAccessStrict(
+  supabase: SupabaseClient,
+  userId: string,
+  householdId: string | null,
+): Promise<boolean> {
+  if (!householdId) return true;
+  const { data, error } = await supabase
+    .from("household_members")
+    .select("id")
+    .eq("household_id", householdId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
   return !!data;
 }
 
@@ -56,9 +79,11 @@ export async function resolveDefaultAccountId(
     p_currency: context.currency ?? null,
   });
 
+  // A failed lookup is not "no default wallet": saving unassigned would
+  // silently leave the wallet balance wrong. Callers answer 500 and retry.
   if (error) {
     console.error("[accounts] resolve_default_account failed", error);
-    return null;
+    throw new Error("Failed to resolve the default wallet");
   }
 
   return typeof data === "string" ? data : null;
@@ -91,7 +116,11 @@ export async function assertAccountInScope(
     .eq("id", accountId)
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
+    console.error("[accounts] Failed to load account scope", error);
+    throw new Error("Failed to load the wallet");
+  }
+  if (!data) {
     return false;
   }
 

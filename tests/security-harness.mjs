@@ -214,11 +214,17 @@ export async function loadHandler(entry, options = {}) {
     [SUPABASE_JS, { createClient: () => options.client }],
     [
       href("shared/edge-error-alert.ts"),
-      { reportEdgeFunctionError: async () => {} },
+      {
+        reportEdgeFunctionError: async () => {},
+        reportEdgeFunctionErrorInBackground: () => {},
+        withEdgeErrorReporting: (_functionName, handler) => handler,
+        markEdgeErrorReported: (response) => response,
+      },
     ],
   ]);
+  // A test's stub replaces the exports it names; the defaults above remain.
   for (const [path, exports] of Object.entries(options.stubs ?? {}))
-    stubbed.set(href(path), exports);
+    stubbed.set(href(path), { ...(stubbed.get(href(path)) ?? {}), ...exports });
   for (const [specifier, exports] of Object.entries(options.externals ?? {}))
     stubbed.set(specifier, exports);
   const stubbedRelative = new Set(

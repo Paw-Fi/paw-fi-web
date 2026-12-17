@@ -2,9 +2,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { authenticateInternalSecret } from "../shared/auth.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import { fileImportMessage } from "../shared/file-import-message.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 if (import.meta.main) {
-  Deno.serve(async (req) => {
+  Deno.serve(withEdgeErrorReporting("file-import-maintenance", async (req) => {
     if (
       req.method !== "POST" || !(await authenticateInternalSecret(req)).success
     ) return new Response(null, { status: 403 });
@@ -36,7 +40,7 @@ if (import.meta.main) {
       }
     }
     return new Response(null, { status: 204 });
-  });
+  }));
 }
 
 export async function deliverFileImportEmails(
@@ -73,8 +77,22 @@ export async function deliverFileImportEmails(
       const { error: ackError } = await db.from("file_import_email_events")
         .update({ delivered_at: new Date().toISOString() }).eq("id", event.id);
       if (ackError) throw ackError;
-    } catch {
+    } catch (error) {
       console.error("File import email deferred", event.id);
+      // A failed send was reported by the email service; a failed lookup or
+      // acknowledgement is reported here. The next run retries the event.
+      if (!(error instanceof Error && error.message === "Email deferred")) {
+        await reportEdgeFunctionError({
+          functionName: "file-import-maintenance",
+          error,
+          severity: "warning",
+          code: "FILE_IMPORT_EMAIL_DEFERRED",
+          phase: "deliver_email",
+          retryable: true,
+          recovery: "retrying",
+          context: { eventId: event.id },
+        });
+      }
     }
   }
 }

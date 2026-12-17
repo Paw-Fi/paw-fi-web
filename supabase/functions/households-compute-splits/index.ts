@@ -2,6 +2,11 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
 import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import {
   commitHouseholdSplitRecords,
   expectedSplitParentFromTransaction,
 } from "../shared/household-auto-split.ts";
@@ -104,7 +109,7 @@ function allocateCentsByWeights(
   return floors;
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-compute-splits", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -261,9 +266,25 @@ serve(async (req) => {
       .eq("id", expense_id)
       .is("deleted_at", null)
       .maybeSingle();
+    if (expenseError) {
+      // A failed read is not a missing expense: answer retryably.
+      await reportEdgeFunctionError({
+        functionName: "households-compute-splits",
+        error: expenseError,
+        code: "SPLIT_EXPENSE_READ_FAILED",
+        phase: "load_expense",
+        retryable: true,
+        persistence: "not_persisted",
+        userId: user.id,
+        context: { expenseId: expense_id, householdId: household_id },
+      });
+      return new Response(JSON.stringify({ error: "Failed to load expense" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     // Another member's private transaction does not exist for the caller.
     if (
-      expenseError ||
       !expense ||
       isPrivateToAnotherMember(expense, user.id)
     ) {
@@ -345,6 +366,16 @@ serve(async (req) => {
 
     if (membersError) {
       console.error("Error validating participants:", membersError);
+      await reportEdgeFunctionError({
+        functionName: "households-compute-splits",
+        error: membersError,
+        code: "SPLIT_MEMBERS_READ_FAILED",
+        phase: "validate_participants",
+        retryable: true,
+        persistence: "not_persisted",
+        userId: user.id,
+        context: { expenseId: expense_id, householdId: household_id },
+      });
       return new Response(
         JSON.stringify({ error: "Failed to validate participants" }),
         {
@@ -569,6 +600,21 @@ serve(async (req) => {
 
     if (commitError) {
       console.error("Error committing split write:", commitError);
+      await reportEdgeFunctionError({
+        functionName: "households-compute-splits",
+        error: commitError,
+        code: "SPLIT_COMMIT_FAILED",
+        phase: "commit_split",
+        persistence: "unknown",
+        userId: user.id,
+        context: {
+          expenseId: expense_id,
+          householdId: household_id,
+          splitGroupId,
+          splitType: split_type,
+          lineCount: splitLinesData.length,
+        },
+      });
       return new Response(JSON.stringify({ error: "Failed to create split" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -629,6 +675,23 @@ serve(async (req) => {
         .insert(notificationRows);
       if (notificationError) {
         console.error("Error creating split notifications:", notificationError);
+        // The split is committed; only the members' notification is missing.
+        reportEdgeFunctionErrorInBackground({
+          functionName: "households-compute-splits",
+          error: notificationError,
+          severity: "warning",
+          code: "SPLIT_NOTIFICATION_INSERT_FAILED",
+          phase: "insert_split_notifications",
+          recovery: "degraded",
+          persistence: "persisted",
+          userId: user.id,
+          context: {
+            expenseId: expense_id,
+            householdId: household_id,
+            splitGroupId,
+            recipientCount: notificationRows.length,
+          },
+        });
       }
     }
 
@@ -647,6 +710,13 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-compute-splits",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+      persistence: "unknown",
+    });
     return new Response(
       JSON.stringify({ error: "An unexpected error occurred" }),
       {
@@ -655,4 +725,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

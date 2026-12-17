@@ -45,10 +45,10 @@ export async function updatePreferredCurrency(
       await reportEdgeFunctionError({
         functionName: "shared/currency-helpers",
         error: syncError,
+        userId: result.data.user_id,
         context: {
           operation: "user_contacts.sync_preferred_currency_by_user",
           contactId,
-          userId: result.data.user_id,
           currency,
         },
       });

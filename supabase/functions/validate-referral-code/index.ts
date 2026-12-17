@@ -1,6 +1,10 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3'
 import { getCorsHeaders } from '../shared/cors.ts'
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from '../shared/edge-error-alert.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL') ?? '',
@@ -13,7 +17,7 @@ const supabase = createClient(
   }
 )
 
-serve(async (req) => {
+serve(withEdgeErrorReporting('validate-referral-code', async (req) => {
   const origin = req.headers.get('origin') || ''
   const corsHeaders = getCorsHeaders(origin)
 
@@ -31,7 +35,8 @@ serve(async (req) => {
       })
     }
 
-    const { code } = await req.json()
+    // Public endpoint: a malformed body is a client error, not a failure.
+    const { code } = (await req.json().catch(() => null)) ?? {}
 
     if (!code || typeof code !== 'string') {
       return new Response(JSON.stringify({ error: 'Invalid code parameter' }), {
@@ -51,6 +56,12 @@ serve(async (req) => {
 
     if (codeError) {
       console.error('Error looking up referral code:', codeError)
+      await reportEdgeFunctionError({
+        functionName: 'validate-referral-code',
+        error: codeError,
+        code: 'REFERRAL_CODE_LOOKUP_FAILED',
+        phase: 'lookup_referral_code',
+      })
       return new Response(JSON.stringify({ error: 'Failed to validate code' }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -92,6 +103,15 @@ serve(async (req) => {
 
     if (userError || !referrer) {
       console.error('Error fetching referrer:', userError)
+      // A missing referrer is a stale code; a query failure refuses a valid one.
+      if (userError && userError.code !== 'PGRST116') {
+        await reportEdgeFunctionError({
+          functionName: 'validate-referral-code',
+          error: userError,
+          code: 'REFERRAL_REFERRER_LOOKUP_FAILED',
+          phase: 'fetch_referrer',
+        })
+      }
       return new Response(
         JSON.stringify({
           valid: false,
@@ -138,4 +158,4 @@ serve(async (req) => {
       }
     )
   }
-})
+}))

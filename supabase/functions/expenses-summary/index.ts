@@ -19,6 +19,7 @@ import {
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
 import { getDaysInMonth } from "../shared/date-utils.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 
 // ---------- Types ----------
 interface RequestBody {
@@ -79,6 +80,15 @@ function errorResponse(
 }
 
 // ---------- QuickChart rendering ----------
+const CHART_PROVIDER_ERROR = "ChartProviderError";
+
+/** A QuickChart failure; carries no provider response text. */
+function chartProviderError(reason: string): Error {
+  const error = new Error(`QuickChart error ${reason}`);
+  error.name = CHART_PROVIDER_ERROR;
+  return error;
+}
+
 async function renderChartPNG(
   chartConfig: unknown,
   opts?: {
@@ -100,15 +110,20 @@ async function renderChartPNG(
     devicePixelRatio: opts?.devicePixelRatio ?? 2,
   };
 
-  const res = await fetch("https://quickchart.io/chart", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch("https://quickchart.io/chart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    throw chartProviderError(error instanceof Error ? error.name : "fetch");
+  }
 
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`QuickChart error ${res.status}: ${text}`);
+    await res.body?.cancel().catch(() => {});
+    throw chartProviderError(String(res.status));
   }
 
   const ab = await res.arrayBuffer();
@@ -129,6 +144,15 @@ async function uploadPngToBucket(
   });
   if (error) {
     console.error("[expenses-summary] upload error:", error);
+    // The chart is still answered inline as a data URL.
+    await reportEdgeFunctionError({
+      functionName: "expenses-summary",
+      error,
+      severity: "warning",
+      code: "CHART_UPLOAD_FAILED",
+      phase: "upload_chart",
+      recovery: "degraded",
+    });
     return null;
   }
   const { data } = supabase.storage.from(bucket).getPublicUrl(key);
@@ -419,6 +443,12 @@ Deno.serve(withCors(async (req) => {
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      await reportEdgeFunctionError({
+        functionName: "expenses-summary",
+        error: new Error("Supabase configuration missing"),
+        code: "SERVER_CONFIG_MISSING",
+        phase: "configuration",
+      });
       return new Response(
         JSON.stringify({ error: "Server configuration error" }),
         {
@@ -497,6 +527,12 @@ Deno.serve(withCors(async (req) => {
           "[expenses-summary] Guest identity error:",
           identityError,
         );
+        await reportEdgeFunctionError({
+          functionName: "expenses-summary",
+          error: identityError,
+          code: "GUEST_IDENTITY_FAILED",
+          phase: "resolve_guest_identity",
+        });
         return new Response(
           JSON.stringify({ error: "Failed to prepare GPT guest user" }),
           {
@@ -669,6 +705,19 @@ Deno.serve(withCors(async (req) => {
     });
   } catch (error) {
     console.error("[expenses-summary] Error:", error);
+    const isChartProviderFailure = error instanceof Error &&
+      error.name === CHART_PROVIDER_ERROR;
+    await reportEdgeFunctionError({
+      functionName: "expenses-summary",
+      error,
+      // A chart provider outage is retryable and alerts only when frequent.
+      severity: isChartProviderFailure ? "warning" : "error",
+      code: isChartProviderFailure
+        ? "CHART_PROVIDER_FAILED"
+        : "EXPENSES_SUMMARY_FAILED",
+      phase: isChartProviderFailure ? "render_chart" : "expenses_summary",
+      retryable: isChartProviderFailure,
+    });
     return new Response(
       JSON.stringify({
         success: false,

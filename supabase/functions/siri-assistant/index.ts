@@ -10,7 +10,10 @@ import {
 import { amountPrecisionIssue } from "../shared/currency-precision.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   makeBudgetConfirmation,
   readBudgetConfirmation,
@@ -106,12 +109,8 @@ async function loadUserContext(supabase: BudgetSupabaseClient, userId: string) {
     .limit(1)
     .maybeSingle();
 
+  // Reported once, by the request handler.
   if (error) {
-    await reportEdgeFunctionError({
-      functionName: "siri-assistant",
-      error,
-      context: { operation: "user_contacts.load_user_context", userId },
-    });
     throw new Error(`Failed to load user context: ${error.message}`);
   }
 
@@ -555,7 +554,7 @@ async function buildSpendAnalysisResponse(
   };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -753,7 +752,16 @@ Deno.serve(async (req: Request) => {
         );
 
         if (budgetResponse.error || !budgetResponse.data?.id) {
-          throw new Error("Failed to save budget.");
+          const cause = budgetResponse.error as { message?: unknown } | null;
+          throw new Error(
+            `Failed to save budget: ${
+              typeof cause?.message === "string"
+                ? cause.message
+                : cause
+                ? String(cause)
+                : "no budget row returned"
+            }`,
+          );
         }
 
         return respond({
@@ -827,7 +835,17 @@ Deno.serve(async (req: Request) => {
         status = 404;
       }
     }
+    if (status === 500) {
+      await reportEdgeFunctionError({
+        functionName: "siri-assistant",
+        error,
+        code: "SIRI_REQUEST_FAILED",
+        phase: action,
+        persistence: action === "budget.set_total" ? "unknown" : undefined,
+        userId: authResult.userId,
+      });
+    }
 
     return errorResponse(safeMessage, status);
   }
-});
+}));

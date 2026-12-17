@@ -11,7 +11,10 @@ import {
 } from "../shared/bank-retry.ts";
 import { buildBankSyncJobFailureUpdate } from "../shared/bank-sync-job-retry.ts";
 import { requiresPlaidRelinkForError } from "../shared/plaid-update-mode.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   canUsePlaidBankSync,
   loadPlaidUserAccessState,
@@ -63,7 +66,7 @@ interface BankConnection {
   item_status?: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -220,11 +223,19 @@ Deno.serve(async (req) => {
         webhooksRecovered = await recoverStalePlaidWebhookEvents(supabase);
         recoveryQueued = await enqueueStalePlaidRecoveryJobs(supabase as any);
       } catch (recoveryError) {
+        // The next scheduled run repeats the recovery scan.
+        const isTransportFailure = isTransientBankNetworkError(recoveryError);
         await reportEdgeFunctionError({
           functionName: "bank-sync-processor",
-          error: isTransientBankNetworkError(recoveryError)
+          error: isTransportFailure
             ? new Error("Bank sync recovery transport failed after retries")
             : recoveryError,
+          severity: isTransportFailure ? "warning" : "error",
+          code: isTransportFailure
+            ? "RECOVERY_SCAN_TRANSPORT_FAILED"
+            : "RECOVERY_SCAN_FAILED",
+          retryable: isTransportFailure,
+          recovery: "retrying",
           context: { phase: "enqueue_stale_plaid_recovery" },
         });
       }
@@ -440,6 +451,7 @@ Deno.serve(async (req) => {
           await reportEdgeFunctionError({
             functionName: "bank-sync-processor",
             error: failureUpdateError,
+            code: "JOB_RETRY_STATE_UPDATE_FAILED",
             context: {
               phase: "update_job_retry_state",
               job_id: job.id,
@@ -453,10 +465,18 @@ Deno.serve(async (req) => {
           );
         }
 
+        // Earlier attempts were reported (as warnings when transient) by the
+        // failing function itself; exhaustion is the actionable failure.
         if (failureUpdate.status === "failed") {
           await reportEdgeFunctionError({
             functionName: "bank-sync-processor",
             error,
+            severity: "error",
+            code: "BANK_SYNC_JOB_EXHAUSTED",
+            phase: "bank_sync_job_exhausted",
+            retryable: false,
+            recovery: "failed",
+            persistence: "not_persisted",
             context: {
               phase: "bank_sync_job_exhausted",
               job_id: job.id,
@@ -497,7 +517,7 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+}));
 
 async function claimPendingSyncJobsWithTimeoutRetry(
   supabase: ReturnType<typeof createClient>,
@@ -635,6 +655,10 @@ async function alertPlaidWebhookDeadLetters(
       error: new Error(
         String(event.processing_error || "Plaid webhook recovery exhausted"),
       ),
+      severity: "error",
+      code: "PLAID_WEBHOOK_DEAD_LETTER",
+      retryable: false,
+      recovery: "failed",
       context: {
         phase: "plaid_webhook_dead_letter",
         webhook_event_id: event.id,

@@ -139,7 +139,7 @@ export async function createBotWallet(params: {
       formatted,
       error: error ?? data?.error,
       targetFunction: "save-wallet",
-      context: { householdId: params.householdId, name: params.name },
+      context: { householdId: params.householdId },
     },
   };
 }
@@ -234,10 +234,7 @@ export async function updateBotWallet(params: {
       formatted,
       error: error ?? data?.error,
       targetFunction: "update-wallet",
-      context: {
-        householdId: params.householdId,
-        walletName: params.walletName,
-      },
+      context: { householdId: params.householdId },
     },
   };
 }
@@ -394,9 +391,6 @@ export async function createBotWalletTransfer(params: {
       targetFunction: "create-wallet-transfer",
       context: {
         householdId: params.householdId,
-        fromWallet: params.fromWalletName,
-        toWallet: params.toWalletName,
-        amount: params.amount,
         currency: params.currency,
       },
     },

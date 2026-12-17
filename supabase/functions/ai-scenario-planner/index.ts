@@ -8,6 +8,8 @@ import {
   getVertexAiConfigFromEnv,
 } from "../shared/vertex-ai-chat.ts";
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { isRetryableGeminiError } from "../shared/gemini-retry.ts";
 import {
   resolveGeminiModelFallbacks,
 } from "../shared/gemini-models.ts";
@@ -574,6 +576,20 @@ serve(async (req: Request): Promise<Response> => {
     if (budgetsError) {
       console.warn("Budgets fetch error:", budgetsError.message);
     }
+    if (expensesError || budgetsError) {
+      // The advice is still generated, from incomplete figures: an error,
+      // not a mere degradation.
+      await reportEdgeFunctionError({
+        functionName: "ai-scenario-planner",
+        error: expensesError ?? budgetsError,
+        severity: "error",
+        code: "SCENARIO_DATA_READ_FAILED",
+        phase: expensesError ? "expenses_read" : "budgets_read",
+        recovery: "degraded",
+        userId,
+        context: { mode },
+      });
+    }
 
     // Aggregate stats
     function centsToAmount(x?: number | null) {
@@ -952,6 +968,12 @@ LANGUAGE:
             error: err,
             phase: "scenario_generation",
             modelName: modelNames[0],
+            // The user sees a failed answer and can ask again; a refused
+            // credential or a missing model is an error.
+            severity: isRetryableGeminiError(err) ? "warning" : "error",
+            code: "SCENARIO_GENERATION_FAILED",
+            retryable: isRetryableGeminiError(err),
+            userId,
             context: {
               fallbackModelName: modelNames.slice(1).join(","),
               mode,
@@ -983,6 +1005,12 @@ LANGUAGE:
       error instanceof Error ? error.message : "Unknown internal server error";
     console.error("Scenario planner error:", errorMessage);
     if (error instanceof Error && error.stack) console.error(error.stack);
+    await reportEdgeFunctionError({
+      functionName: "ai-scenario-planner",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "request",
+    });
     return new Response(
       JSON.stringify({ error: scenarioClientErrorMessage(error) }),
       {

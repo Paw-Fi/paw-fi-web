@@ -1,7 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
+import { assertScopeAccessStrict, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
 
 interface RequestBody {
@@ -105,7 +109,7 @@ function normalizeDate(value?: string | null): string | null {
   return trimmed;
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("list-wallets", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -130,6 +134,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     if (body.currencies != null && !Array.isArray(body.currencies)) {
@@ -215,7 +220,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -229,7 +234,11 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const canAccess = await assertScopeAccess(supabase, userId, householdId);
+    const canAccess = await assertScopeAccessStrict(
+      supabase,
+      userId,
+      householdId,
+    );
     if (!canAccess) {
       return jsonResponse(
         { success: false, error: "Forbidden scope", code: "UNAUTHORIZED" },
@@ -266,6 +275,14 @@ Deno.serve(withCors(async (req: Request) => {
 
     const { data: accounts, error: accountsError } = await accountsQuery;
     if (accountsError) {
+      await reportEdgeFunctionError({
+        functionName: "list-wallets",
+        error: accountsError,
+        code: "WALLET_LIST_READ_FAILED",
+        phase: "read_accounts",
+        retryable: true,
+        userId,
+      });
       return jsonResponse(
         {
           success: false,
@@ -336,6 +353,14 @@ Deno.serve(withCors(async (req: Request) => {
     return jsonResponse({ success: true, data: payload });
   } catch (error) {
     console.error("[list-accounts]", error);
+    await reportEdgeFunctionError({
+      functionName: "list-wallets",
+      error,
+      code: "WALLET_LIST_FAILED",
+      phase: "list_wallets",
+      retryable: true,
+      userId,
+    });
     return jsonResponse(
       {
         success: false,
@@ -345,4 +370,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

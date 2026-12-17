@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
   hashSenderVerificationToken,
   isValidSenderVerificationToken,
@@ -74,7 +75,13 @@ export async function handleSenderVerification(
     );
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key)
+  if (!url || !key) {
+    await reportEdgeFunctionError({
+      functionName: "email-import-sender-verify",
+      error: new Error("Sender verification configuration missing"),
+      code: "SERVER_CONFIGURATION_MISSING",
+      phase: "configuration",
+    });
     return json(
       {
         success: false,
@@ -84,6 +91,7 @@ export async function handleSenderVerification(
       },
       503,
     );
+  }
   try {
     const client = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -121,7 +129,14 @@ export async function handleSenderVerification(
       throw new Error("INVALID_VERIFICATION_RESULT");
     }
     return json({ success: true, data });
-  } catch (_) {
+  } catch (error) {
+    await reportEdgeFunctionError({
+      functionName: "email-import-sender-verify",
+      error,
+      code: "SENDER_VERIFICATION_FAILED",
+      phase: "confirm_verification",
+      retryable: true,
+    });
     return json(
       {
         success: false,

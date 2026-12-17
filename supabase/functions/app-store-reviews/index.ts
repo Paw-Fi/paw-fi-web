@@ -3,6 +3,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { withCors } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 const APP_STORE_CONNECT_API_BASE = "https://api.appstoreconnect.apple.com/v1";
 const APP_ID = "6753925279";
@@ -15,7 +16,7 @@ interface FetchReviewsRequest {
 }
 
 serve(
-  withCors(async (req) => {
+  withEdgeErrorReporting("app-store-reviews", withCors(async (req) => {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
       return new Response(null, {
@@ -140,5 +141,5 @@ serve(
         },
       );
     }
-  }),
+  })),
 );

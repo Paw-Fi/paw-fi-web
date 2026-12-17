@@ -3,14 +3,19 @@ import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { recurringLifecycleRequest } from "../shared/recurring-lifecycle-request.ts";
 import { recurringOccurrenceDatabaseFailure } from "../shared/recurring-occurrence-errors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "recurring-lifecycle";
 
 // Stop, replace and reminder completion commands for recurring series. The
 // database functions authorize the actor and own idempotency.
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: corsHeaders });
 
-Deno.serve(
-  withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(
+  FUNCTION_NAME,
+  async (req: Request) => {
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
     }
@@ -35,9 +40,21 @@ Deno.serve(
     }
     const { data, error } = await db.rpc(operation.rpc, operation.args);
     if (error) {
-      const failure = recurringOccurrenceDatabaseFailure(error);
-      return json(failure.body, failure.status);
+      return await recurringFailureResponse(
+        recurringOccurrenceDatabaseFailure(error),
+        json,
+        {
+          functionName: FUNCTION_NAME,
+          phase: operation.rpc,
+          error,
+          userId: auth.userId,
+        },
+      );
     }
     return json({ success: true, data });
-  }),
+  },
 );
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

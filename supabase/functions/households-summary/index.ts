@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import {
   householdIncomeEffectCents,
@@ -85,7 +89,7 @@ interface HouseholdSummaryResponse {
   balances: Record<string, number>; // user_id -> net balance
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-summary", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -222,6 +226,15 @@ serve(async (req) => {
 
     if (expensesError) {
       console.error("Error fetching expenses:", expensesError);
+      await reportEdgeFunctionError({
+        functionName: "households-summary",
+        error: expensesError,
+        code: "SUMMARY_EXPENSES_READ_FAILED",
+        phase: "load_expenses",
+        retryable: true,
+        userId: user.id,
+        context: { householdId: household_id },
+      });
       return new Response(
         JSON.stringify({ error: "Failed to fetch expenses" }),
         {
@@ -281,6 +294,19 @@ serve(async (req) => {
 
     if (splitGroupsError) {
       console.error("Error fetching split groups:", splitGroupsError);
+      await reportEdgeFunctionError({
+        functionName: "households-summary",
+        error: splitGroupsError,
+        code: "SUMMARY_SPLIT_GROUPS_READ_FAILED",
+        phase: "load_split_groups",
+        retryable: true,
+        userId: user.id,
+        context: { householdId: household_id },
+      });
+      return new Response(JSON.stringify({ error: "Failed to fetch splits" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const balances: Record<string, number> = {};
@@ -338,9 +364,21 @@ serve(async (req) => {
           "Error fetching settlement allocations:",
           settlementAllocationsError,
         );
-      } else {
-        settlementAllocations = data || [];
+        await reportEdgeFunctionError({
+          functionName: "households-summary",
+          error: settlementAllocationsError,
+          code: "SUMMARY_SETTLEMENTS_READ_FAILED",
+          phase: "load_settlement_allocations",
+          retryable: true,
+          userId: user.id,
+          context: { householdId: household_id },
+        });
+        return new Response(JSON.stringify({ error: "Failed to fetch settlements" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
+      settlementAllocations = data || [];
     }
 
     for (const ev of settlementAllocations) {
@@ -557,11 +595,27 @@ serve(async (req) => {
     }
 
     // Fetch budgets and calculate status
-    const { data: budgets } = await supabase
+    const { data: budgets, error: budgetsError } = await supabase
       .from("shared_budgets")
       .select("*")
       .eq("household_id", household_id)
       .eq("is_active", true);
+    if (budgetsError) {
+      console.error("Error fetching budgets:", budgetsError);
+      await reportEdgeFunctionError({
+        functionName: "households-summary",
+        error: budgetsError,
+        code: "SUMMARY_BUDGETS_READ_FAILED",
+        phase: "load_budgets",
+        retryable: true,
+        userId: user.id,
+        context: { householdId: household_id },
+      });
+      return new Response(JSON.stringify({ error: "Failed to fetch budgets" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     const budgetStatuses: BudgetStatus[] = [];
 
@@ -637,6 +691,12 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-summary",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+    });
     return new Response(
       JSON.stringify({ error: "An unexpected error occurred" }),
       {
@@ -645,4 +705,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

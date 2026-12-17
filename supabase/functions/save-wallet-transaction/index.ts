@@ -810,6 +810,31 @@ async function releaseWalletCaptureEvent(
   }
 }
 
+/**
+ * Reports a server failure answered with 5xx before anything was stored. The
+ * device retries the capture with the same idempotency key.
+ */
+function reportCaptureServerFailure(params: {
+  error: unknown;
+  code: string;
+  phase: string;
+  userId: string | null;
+  captureSource: string | null;
+  severity?: "warning" | "error";
+}): Promise<boolean> {
+  return reportEdgeFunctionError({
+    functionName: "save-wallet-transaction",
+    error: params.error,
+    severity: params.severity ?? "error",
+    code: params.code,
+    phase: params.phase,
+    retryable: true,
+    persistence: "not_persisted",
+    userId: params.userId,
+    context: { captureSource: params.captureSource },
+  });
+}
+
 function requireWalletCaptureClaimId(claimId: string | null): string {
   if (!claimId) {
     throw new Error("Missing idempotency claim id");
@@ -836,7 +861,6 @@ async function categorizeWithAI(params: {
   note?: string | null;
   expenseCategories: string[];
   incomeCategories: string[];
-  redactFailureContext?: boolean;
   captureId?: string | null;
   initialCategory?: string | null;
   initialCategoryModel?: string | null;
@@ -934,6 +958,15 @@ async function categorizeWithAI(params: {
       functionName: "save-wallet-transaction",
       error,
       phase: "ai_categorization",
+      // The transaction is still saved, with the fallback category: a
+      // degraded success that alerts only when it becomes frequent.
+      severity: "warning",
+      recovery: "degraded",
+      retryable: true,
+      code: error instanceof Error &&
+          error.message === "Transaction categorization timed out"
+        ? "CATEGORIZATION_TIMEOUT"
+        : "CATEGORIZATION_FAILED",
       modelName:
         attempts.filter((attempt) => attempt.outcome !== "cancelled").at(-1)
           ?.model ?? GEMINI_CATEGORIZATION_MODELS[0],
@@ -947,12 +980,6 @@ async function categorizeWithAI(params: {
         fallbackModelName: GEMINI_CATEGORIZATION_MODELS.slice(1).join(","),
         transactionType: params.transactionType,
         currency: params.currency,
-        ...(params.redactFailureContext
-          ? { redacted: true }
-          : {
-              merchantName: params.merchantName,
-              amount: params.amount,
-            }),
       },
     });
 
@@ -982,6 +1009,7 @@ Deno.serve(async (req: Request) => {
   let idempotencyClaimId: string | null = null;
   let captureEventClaimId: string | null = null;
   let requestDebugContext: Record<string, unknown> | null = null;
+  let reportUserId: string | null = null;
 
   try {
     // ── Method gate ───────────────────────────────────────────────────
@@ -1109,6 +1137,12 @@ Deno.serve(async (req: Request) => {
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      await reportEdgeFunctionError({
+        functionName: "save-wallet-transaction",
+        error: new Error("Server configuration error"),
+        code: "SERVER_CONFIGURATION_MISSING",
+        phase: "configuration",
+      });
       return errorResponse("Server configuration error", 500, "SERVER_ERROR");
     }
 
@@ -1176,6 +1210,7 @@ Deno.serve(async (req: Request) => {
       );
       return errorResponse("Unable to resolve user identity", 400);
     }
+    reportUserId = userId;
 
     try {
       const subscription = await loadLatestSubscriptionForUser(
@@ -1202,6 +1237,13 @@ Deno.serve(async (req: Request) => {
         "[save-wallet-transaction] Failed to verify subscription:",
         error,
       );
+      await reportCaptureServerFailure({
+        error,
+        code: "SUBSCRIPTION_CHECK_FAILED",
+        phase: "subscription_check",
+        userId,
+        captureSource,
+      });
       return errorResponse(
         "Failed to verify subscription",
         500,
@@ -1353,6 +1395,13 @@ Deno.serve(async (req: Request) => {
           "[save-wallet-transaction] Failed to look up user contact:",
           contactError,
         );
+        await reportCaptureServerFailure({
+          error: contactError,
+          code: "CONTACT_LOOKUP_FAILED",
+          phase: "contact_lookup",
+          userId,
+          captureSource,
+        });
         return errorResponse(
           "Failed to resolve user contact",
           500,
@@ -1532,6 +1581,13 @@ Deno.serve(async (req: Request) => {
           "[save-wallet-transaction] Failed to look up default wallet:",
           error,
         );
+        await reportCaptureServerFailure({
+          error,
+          code: "DEFAULT_WALLET_LOOKUP_FAILED",
+          phase: "default_wallet",
+          userId,
+          captureSource,
+        });
         return errorResponse(
           "Failed to look up a same-currency default wallet",
           500,
@@ -1761,6 +1817,13 @@ Deno.serve(async (req: Request) => {
         "[save-wallet-transaction] Wallet logical deduplication failed:",
         dedupError,
       );
+      await reportCaptureServerFailure({
+        error: dedupError,
+        code: "CAPTURE_DEDUP_FAILED",
+        phase: "deduplication",
+        userId,
+        captureSource,
+      });
       await releaseWalletCaptureIdempotencyClaim(supabase, idempotencyClaimId);
       return errorResponse(
         "Failed to deduplicate wallet capture",
@@ -1881,7 +1944,6 @@ Deno.serve(async (req: Request) => {
                   : undefined,
               expenseCategories: expenseCategoryList,
               incomeCategories: incomeCategoryList,
-              redactFailureContext: isNotificationCapture,
               userChoices: pastChoices,
               // The resolver's lookups and the model share today's budget.
               deadlineAt: enrichmentDeadlineAt,
@@ -1956,7 +2018,6 @@ Deno.serve(async (req: Request) => {
                   : undefined,
               expenseCategories: expenseCategoryList,
               incomeCategories: incomeCategoryList,
-              redactFailureContext: isNotificationCapture,
               deadlineAt: enrichmentDeadlineAt,
             });
         const usableCategories = useVerifiedHint
@@ -2028,6 +2089,14 @@ Deno.serve(async (req: Request) => {
         "[save-wallet-transaction] Category resolution failed:",
         catError,
       );
+      await reportCaptureServerFailure({
+        error: catError,
+        code: "CATEGORY_RESOLUTION_FAILED",
+        phase: "category_resolution",
+        userId,
+        captureSource,
+        severity: "warning",
+      });
       await releaseWalletCaptureEvent(
         supabase,
         captureEventClaimId,
@@ -2285,6 +2354,13 @@ Deno.serve(async (req: Request) => {
         "[save-wallet-transaction] Error saving expense:",
         expenseError,
       );
+      await reportCaptureServerFailure({
+        error: expenseError,
+        code: "EXPENSE_INSERT_FAILED",
+        phase: "insert_expense",
+        userId,
+        captureSource,
+      });
       await releaseWalletCaptureEvent(
         supabase,
         captureEventClaimId,
@@ -2551,9 +2627,18 @@ Deno.serve(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "save-wallet-transaction",
       error,
-      context: requestDebugContext
-        ? { step: "unhandled", request: requestDebugContext }
-        : { step: "unhandled" },
+      code: "UNHANDLED_EXCEPTION",
+      phase: "unhandled",
+      retryable: true,
+      // A stored transaction is found again by its idempotency key on retry.
+      persistence: transactionPersisted ? "persisted" : "unknown",
+      userId: reportUserId,
+      // Never the request summary: it holds merchant, card and note text.
+      context: {
+        step: "unhandled",
+        captureSource: requestDebugContext?.captureSource ?? null,
+        captureId: idempotencyClaimId,
+      },
     });
     return errorResponse(
       "Failed to save wallet transaction",

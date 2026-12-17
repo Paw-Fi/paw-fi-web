@@ -22,6 +22,7 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 // Import CORS headers from shared utility
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 // Types
 interface StaticRoute {
@@ -209,7 +210,7 @@ Sitemap: https://pbopcsmrcykdzbilpilf.supabase.co/functions/v1/sitemap-generator
 }
 
 // Main handler for all routes
-serve(withCors(async (req: Request) => {
+serve(withEdgeErrorReporting("sitemap-generator", withCors(async (req: Request) => {
   // Handle OPTIONS request for CORS preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -238,4 +239,4 @@ serve(withCors(async (req: Request) => {
     status: 404,
     headers: { "Content-Type": "application/json", ...corsHeaders },
   });
-}));
+})));

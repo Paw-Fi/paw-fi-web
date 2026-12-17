@@ -24,6 +24,10 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.20.0";
 // Import CORS headers from shared utility
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 // Create a single Supabase client for all functions
 const getSupabaseClient = () => {
@@ -71,10 +75,7 @@ async function getSeoPageData(slug: string) {
     );
   } catch (error) {
     console.error('💥 Error in getSeoPageData:', error);
-    return new Response(
-      JSON.stringify({ error: 'Failed to load SEO page' }),
-      { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-    );
+    return await failureResponse(error, 'get_seo_page', 'Failed to load SEO page');
   }
 }
 
@@ -100,10 +101,7 @@ async function getAllSlugs() {
     );
   } catch (error) {
     console.error('💥 Error in getAllSlugs:', error);
-    return new Response(
-      JSON.stringify({ error: 'Failed to load SEO pages' }),
-      { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-    );
+    return await failureResponse(error, 'get_all_slugs', 'Failed to load SEO pages');
   }
 }
 
@@ -149,15 +147,33 @@ async function getRelatedPages(slug: string) {
     );
   } catch (error) {
     console.error('💥 Error in getRelatedPages:', error);
-    return new Response(
-      JSON.stringify({ error: 'Failed to load related SEO pages' }),
-      { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-    );
+    return await failureResponse(error, 'get_related_pages', 'Failed to load related SEO pages');
   }
 }
 
+// An unknown slug (no row for .single()) is a normal 404 on this public
+// endpoint; any other error is a database failure and is reported.
+async function failureResponse(error: unknown, phase: string, message: string) {
+  if ((error as { code?: unknown } | null)?.code === 'PGRST116') {
+    return new Response(
+      JSON.stringify({ error: 'Page not found' }),
+      { status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+    );
+  }
+  await reportEdgeFunctionError({
+    functionName: 'pseo-manager',
+    error,
+    code: 'SEO_PAGE_QUERY_FAILED',
+    phase,
+  });
+  return new Response(
+    JSON.stringify({ error: message }),
+    { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+  );
+}
+
 // Main handler for all routes
-serve(withCors(async (req) => {
+serve(withEdgeErrorReporting('pseo-manager', withCors(async (req) => {
   console.log('🌐 Incoming request:', req.method, req.url);
   
   // Handle OPTIONS request for CORS preflight
@@ -219,4 +235,4 @@ serve(withCors(async (req) => {
     JSON.stringify({ error: 'Not found', method: req.method, path, action: actionHeader }),
     { status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
   );
-}));
+})));

@@ -82,6 +82,7 @@ export const liveSuites = {
     "check-user-claim", "sitemap-generator", "pseo-manager",
   ],
   "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
+  "edge-error-reporting.local.mjs": ["edge-error-digest"],
   "merchants-and-categories.local.mjs": ["merchant-user-search", "merchant-logo-bootstrap", "categories"],
   "invites-and-imports.local.mjs": [
     "households-validate-invite", "households-revoke-invite", "email-import-settings", "email-import-sender-verify",
@@ -132,6 +133,8 @@ export const liveSuites = {
     "save-transactions-batch", "file-import-maintenance", "save-wallet", "list-wallets",
     "households-create-invite", "households-accept-invite",
   ],
+  // RPC-only; loads and removes ~300k synthetic rows, so it runs last.
+  "pockets-performance.local.mjs": [],
 };
 
 // These tests invoke handlers with fixture transports or provider replies.

@@ -6,6 +6,13 @@ import {
   legacyReminderOccurrence,
   withRecurringLifecycleContext,
 } from "../shared/recurring-lifecycle-context.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import {
+  recurringFailureResponse,
+  reportRecurringFailure,
+} from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "recurring-read";
 
 type Operation =
   | "badge"
@@ -49,7 +56,7 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -77,6 +84,7 @@ Deno.serve(withCors(async (req) => {
     );
   }
 
+  let validated = false;
   try {
     const body: RequestBody = await req.json();
     const operation = body.operation;
@@ -128,6 +136,7 @@ Deno.serve(withCors(async (req) => {
       );
     }
 
+    validated = true;
     const supabase = createClient(url, key, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
@@ -202,6 +211,18 @@ Deno.serve(withCors(async (req) => {
       const code =
         String(error.message).match(/OCCURRENCE_[A-Z_]+/)?.[0] ??
         "OCCURRENCE_FAILED";
+      // Not a domain refusal: the read itself failed.
+      if (code === "OCCURRENCE_FAILED") {
+        await reportRecurringFailure({
+          functionName: FUNCTION_NAME,
+          phase: operation,
+          error,
+          status: 400,
+          code,
+          refusal: false,
+          userId: actorUserId,
+        });
+      }
       return json(
         { success: false, code, error: error.message },
         code === "OCCURRENCE_UNAUTHORIZED"
@@ -213,13 +234,26 @@ Deno.serve(withCors(async (req) => {
     }
 
     if (operation === "getSeries" || operation === "listSeries") {
+      let contextError: unknown = null;
       const enriched = await withRecurringLifecycleContext(
         supabase,
         actorUserId,
         operation === "getSeries" ? [data] : (data?.items ?? []),
+        (failure) => {
+          contextError = failure;
+        },
       );
       if (!enriched) {
-        return json({ success: false, code: "SERVER_ERROR" }, 503);
+        return await recurringFailureResponse(
+          { status: 503, body: { success: false, code: "SERVER_ERROR" } },
+          json,
+          {
+            functionName: FUNCTION_NAME,
+            phase: "read_lifecycle_context",
+            error: contextError,
+            userId: actorUserId,
+          },
+        );
       }
       const filtered = operation === "listSeries" &&
           body.includeHistoricalCurrencies === true && currencies
@@ -251,6 +285,17 @@ Deno.serve(withCors(async (req) => {
     }
     return json({ success: true, data });
   } catch (error) {
+    if (validated) {
+      // Past validation an exception is a defect, not a bad request.
+      await reportRecurringFailure({
+        functionName: FUNCTION_NAME,
+        phase: "unexpected_exception",
+        error,
+        status: 400,
+        code: "VALIDATION_ERROR",
+        refusal: false,
+      });
+    }
     return json(
       {
         success: false,
@@ -260,7 +305,11 @@ Deno.serve(withCors(async (req) => {
       400,
     );
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));
 
 function seriesUsesCurrency(
   row: Record<string, unknown>,

@@ -82,7 +82,7 @@ const copy = {
 };
 
 function fixture(options = {}) {
-  const sent = [], reads = [], insights = [], errors = [];
+  const sent = [], reads = [], insights = [], errors = [], reports = [];
   const client = {
     from(table) {
       let column, filter, ordering, limit;
@@ -148,6 +148,10 @@ function fixture(options = {}) {
       return Promise.resolve(Response.json({ name: "sent" }));
     },
     console: { log() {}, warn() {}, error: (...args) => errors.push(args) },
+    reportEdgeFunctionError: (input) => {
+      reports.push(input);
+      return Promise.resolve(true);
+    },
     exports: {},
   };
   runInNewContext(code, scope);
@@ -157,6 +161,7 @@ function fixture(options = {}) {
     reads,
     insights,
     errors,
+    reports,
     send: (params = {}) =>
       scope.sendWalletPocketNotificationBestEffort({
         ...base,
@@ -410,6 +415,14 @@ test("contact read failure stays non-blocking after save and sends no guessed-la
   assert.equal(app.sent.length, 0);
   assert.equal(app.insights.length, 0);
   assert.ok(app.errors.length);
+  // The saved transaction is fine; the missing push is a degraded warning
+  // with no personal values in its context.
+  assert.equal(app.reports.length, 1);
+  assert.equal(app.reports[0].severity, "warning");
+  assert.equal(app.reports[0].recovery, "degraded");
+  assert.equal(app.reports[0].code, "WALLET_POCKET_NOTIFICATION_FAILED");
+  // The report comes from the module's own realm.
+  assert.deepEqual(JSON.parse(JSON.stringify(app.reports[0].context)), { expenseId });
 });
 
 test("an actor without active devices does not trigger preference or budget queries", async () => {

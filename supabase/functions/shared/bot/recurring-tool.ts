@@ -1144,8 +1144,6 @@ export async function executeManageRecurringTool(
       context: {
         action,
         type: transaction.type,
-        amount: transaction.amount,
-        category: transaction.category,
         householdId,
       },
     });

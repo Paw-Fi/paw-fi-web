@@ -5,6 +5,7 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { type EmailOptions, sendEmail } from "../shared/email-service.ts";
 import { buildTicketClosedEmail } from "../shared/ticket-closed-email.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 interface SendEmailRawRequest {
   template?: "ticket_closed";
@@ -31,7 +32,7 @@ const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
   },
 });
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("send-email-raw", async (req) => {
   const corsHeaders = getCorsHeaders(req.headers.get("origin") ?? undefined);
 
   if (req.method === "OPTIONS") {
@@ -163,7 +164,7 @@ serve(async (req) => {
     result.success ? 200 : 500,
     corsHeaders,
   );
-});
+}));
 
 async function sendTicketClosedEmail(
   ticketId: string,

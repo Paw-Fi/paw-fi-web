@@ -1,6 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
+import {
+  markEdgeErrorReported,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { reportRecurringFailure } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "delete-recurring-template";
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -11,7 +18,7 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -36,9 +43,10 @@ Deno.serve(withCors(async (req) => {
   }
 
   try {
-    const body = await req.json();
+    // Malformed JSON is a bad request, not a server failure to retry.
+    const body = await req.json().catch(() => null);
     const recurringId =
-      typeof body.recurringId === "string" && uuid.test(body.recurringId)
+      typeof body?.recurringId === "string" && uuid.test(body.recurringId)
         ? body.recurringId
         : null;
     if (!recurringId) {
@@ -81,6 +89,19 @@ Deno.serve(withCors(async (req) => {
     const result = data as Record<string, unknown> | null;
     if (result?.success !== true) {
       const code = result?.code === "NOT_FOUND" ? "NOT_FOUND" : "UNAUTHORIZED";
+      // A refusal (e.g. RECURRING_HAS_HISTORY) is counted; an already
+      // deleted series is an ordinary replay.
+      if (code !== "NOT_FOUND") {
+        const refusal = String(result?.code ?? code);
+        await reportRecurringFailure({
+          functionName: FUNCTION_NAME,
+          phase: "delete_series",
+          error: refusal,
+          status: 403,
+          code: refusal,
+          userId: actorUserId,
+        });
+      }
       return json(
         result ?? {
           success: false,
@@ -93,7 +114,14 @@ Deno.serve(withCors(async (req) => {
 
     return json(result);
   } catch (error) {
-    return json(
+    await reportRecurringFailure({
+      functionName: FUNCTION_NAME,
+      phase: "delete_series",
+      error,
+      status: 500,
+      code: "DELETE_RECURRING_FAILED",
+    });
+    return markEdgeErrorReported(json(
       {
         success: false,
         code: "DELETE_RECURRING_FAILED",
@@ -102,6 +130,10 @@ Deno.serve(withCors(async (req) => {
           : "Unable to delete recurring template",
       },
       500,
-    );
+    ));
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

@@ -2,7 +2,11 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  type EdgeErrorSeverity,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import { sanitizeUrl } from "../shared/email-security.ts";
 
@@ -47,14 +51,14 @@ function reportProcessSubscriptionFollowupEmailsError(
   phase: string,
   error: unknown,
   context?: Record<string, unknown>,
+  options: { severity?: EdgeErrorSeverity; code?: string } = {},
 ): void {
-  void reportEdgeFunctionError({
+  reportEdgeFunctionErrorInBackground({
     functionName: "process-subscription-followup-emails",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    ...options,
+    context,
   });
 }
 
@@ -66,7 +70,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   },
 });
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("process-subscription-followup-emails", async (req: Request) => {
   const corsHeaders = getCorsHeaders(req.headers.get("origin") ?? undefined);
 
   if (req.method === "OPTIONS") {
@@ -130,7 +134,6 @@ serve(async (req: Request) => {
         apikeyKind: detectTokenKind(apikeyHeader || null),
         presentedTokenCount: presentedTokens.length,
         presentedTokenKinds: presentedTokens.map((token) => detectTokenKind(token)),
-        bearerTokenPreview: bearerToken ? bearerToken.substring(0, 15) + "..." + bearerToken.substring(Math.max(0, bearerToken.length - 5)) : null,
         acceptedKeyCount: acceptedKeys.length,
         acceptedKeyLengths: acceptedKeys.map((key) => key.length),
         acceptedKeyKinds: acceptedKeys.map((key) => detectTokenKind(key)),
@@ -139,6 +142,7 @@ serve(async (req: Request) => {
         hasSecretSupabaseServiceRoleApiKey: SECRET_SUPABASE_SERVICE_ROLE_API_KEY.length > 0,
         allowServiceTokenFallback: ALLOW_SERVICE_TOKEN_FALLBACK,
       },
+      { severity: "warning", code: "SCHEDULER_UNAUTHORIZED" },
     );
 
     console.error("[process-subscription-followup-emails] unauthorized request", {
@@ -201,7 +205,7 @@ serve(async (req: Request) => {
       corsHeaders,
     );
   }
-});
+}));
 
 async function processDueEmails(): Promise<{
   fetched: number;
@@ -249,6 +253,8 @@ async function processDueEmails(): Promise<{
       html: textToSimpleHtml(claimedRow.body_text),
       from: FOUNDER_FROM,
       replyTo: FOUNDER_REPLY_TO,
+      // The queue retries; this job reports an email it gives up on.
+      failureReport: "caller",
     });
 
     if (emailResult.success) {
@@ -267,6 +273,12 @@ async function processDueEmails(): Promise<{
     });
 
     if (nextStatus === "failed") {
+      reportProcessSubscriptionFollowupEmailsError(
+        "send_followup_email",
+        new Error("Follow-up email failed after the last attempt"),
+        { queueRowId: claimedRow.id, attempts: claimedRow.attempt_count },
+        { severity: "warning", code: "FOLLOWUP_EMAIL_FAILED" },
+      );
       failed += 1;
     } else {
       retried += 1;

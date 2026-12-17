@@ -25,7 +25,11 @@ import { parseSupportedCurrency } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   normalizeCategoryForStorage,
@@ -186,6 +190,8 @@ interface RequestBody {
 }
 
 Deno.serve(
+  withEdgeErrorReporting(
+  "save-income",
   withCors(async (req: Request) => {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
@@ -228,13 +234,15 @@ Deno.serve(
         sanitizedCategory ?? normalizeCategoryForStorage(body.category);
       let effectiveCategory = resolvedCategory;
       if (!sanitizedCategory && rawCategory.trim().length > 0) {
-        await reportEdgeFunctionError({
+        // The saved category is a fallback; the user's text never leaves here.
+        reportEdgeFunctionErrorInBackground({
           functionName: "save-income",
           error: new Error("CATEGORY_SANITIZE_FALLBACK"),
-          context: {
-            rawCategory,
-            finalCategory: resolvedCategory,
-          },
+          severity: "warning",
+          code: "CATEGORY_SANITIZE_FALLBACK",
+          phase: "sanitize_category",
+          recovery: "degraded",
+          context: { rawCategoryLength: rawCategory.length },
         });
       }
 
@@ -829,9 +837,28 @@ Deno.serve(
         if (incomeError) {
           const guardFailure = recurringSeriesGuardFailure(incomeError);
           if (guardFailure) {
+            reportEdgeFunctionErrorInBackground({
+              functionName: "save-income",
+              error: new Error(guardFailure.reason),
+              severity: "expected",
+              code: guardFailure.reason,
+              phase: "insert_income",
+              retryable: false,
+              persistence: "not_persisted",
+              userId,
+            });
             return errorResponse(guardFailure.message, 400, "VALIDATION_ERROR");
           }
           console.error("[save-income] Error saving income:", incomeError);
+          await reportEdgeFunctionError({
+            functionName: "save-income",
+            error: incomeError,
+            code: "INCOME_INSERT_FAILED",
+            phase: atomicResult ? "insert_income_with_split" : "insert_income",
+            retryable: true,
+            persistence: "not_persisted",
+            userId,
+          });
           return errorResponse("Failed to save income", 500, "SERVER_ERROR");
         }
         income =
@@ -1033,4 +1060,5 @@ Deno.serve(
       return errorResponse("Failed to save income", 500, "SERVER_ERROR");
     }
   }),
+  ),
 );

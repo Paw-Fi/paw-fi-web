@@ -10,6 +10,10 @@ import {
   assertEquals,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import { runAnalyzeExpenseWithTimeout } from "../shared/bot/media-utils.ts";
+import {
+  type EdgeErrorRecord,
+  setEdgeErrorTransportForTests,
+} from "../shared/edge-error-alert.ts";
 import type { CategoryContext } from "../shared/category-resolution.ts";
 import { normalizeCategoryMatchKey } from "../shared/category-colors.ts";
 
@@ -408,8 +412,10 @@ test("bot analysis, resolver in flag mode: follows the per-user flag", async () 
 test("bot analysis, resolver on: unreadable rules fail the analysis as the bot's failures do today, without calling the model", async () => {
   const db = fakeDb({ fail: { user_category_remaps: { code: "XX000" } } });
   const errors: unknown[] = [];
+  const reports: EdgeErrorRecord[] = [];
   const originalError = console.error;
   console.error = (...args: unknown[]) => errors.push(args);
+  setEdgeErrorTransportForTests(async (record) => void reports.push(record));
   try {
     const { result, calls } = await analyze({ mode: "on", db, spaceId: null });
     assertEquals(calls.length, 0);
@@ -417,8 +423,10 @@ test("bot analysis, resolver on: unreadable rules fail the analysis as the bot's
     assertEquals(result.error, "timed out");
   } finally {
     console.error = originalError;
+    setEdgeErrorTransportForTests(null);
   }
   assertEquals(errors.length, 1);
+  assertEquals(reports.length, 1, "the failed analysis is reported once");
 });
 
 test("both bots pass their default save space to every analysis call", async () => {

@@ -4,6 +4,10 @@ import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
+import {
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -30,7 +34,7 @@ function hasRemainingCommitmentPayments(
     currentPeriodEnd < commitmentEnd;
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -189,6 +193,15 @@ serve(async (req: Request) => {
     );
 
     if (featuresError) {
+      reportEdgeFunctionErrorInBackground({
+        functionName: "get-subscription",
+        error: featuresError,
+        severity: "warning",
+        recovery: "degraded",
+        code: "PLAN_FEATURES_UNAVAILABLE",
+        phase: "load_plan_features",
+        userId,
+      });
       console.error("Error getting features:", featuresError);
     }
 
@@ -311,4 +324,4 @@ serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

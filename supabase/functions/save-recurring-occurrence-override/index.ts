@@ -8,6 +8,10 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "save-recurring-occurrence-override";
 
 interface RequestBody {
   userId?: string;
@@ -38,7 +42,7 @@ const response = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -153,12 +157,27 @@ Deno.serve(withCors(async (req) => {
       },
     );
     if (error) {
-      const failure = recurringOccurrenceRecordFailure(error);
-      return response(failure.body, failure.status);
+      return await recurringFailureResponse(
+        recurringOccurrenceRecordFailure(error),
+        response,
+        {
+          functionName: FUNCTION_NAME,
+          phase: "save_occurrence_override",
+          error,
+          userId: actorUserId,
+        },
+      );
     }
     return response({ success: true, data });
-  } catch {
-    const failure = recurringOccurrenceDatabaseFailure({});
-    return response(failure.body, failure.status);
+  } catch (error) {
+    return await recurringFailureResponse(
+      recurringOccurrenceDatabaseFailure({}),
+      response,
+      { functionName: FUNCTION_NAME, phase: "unexpected_exception", error },
+    );
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

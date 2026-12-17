@@ -17,7 +17,10 @@ import {
   shouldProcessInboundRecipients,
 } from "../shared/email-import.ts";
 import { resolveVerifiedSenderAccountIds } from "../shared/email-sender-verification.ts";
-import { createEmailImportAccountResolver } from "../shared/email-import-account.ts";
+import {
+  createEmailImportAccountResolver,
+  EmailImportAccountLookupError,
+} from "../shared/email-import-account.ts";
 import {
   analyzedMerchantSaveFields,
   blockAnalyzedMerchantIdentity,
@@ -57,7 +60,11 @@ import {
   type InboundEventLeaseOwner,
 } from "../shared/email-import-event-state.ts";
 import { saveTransactionsBatchInternal } from "../save-transactions-batch/index.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { createFollowupEmailBuilder } from "./email-templates/import-followup-email.ts";
 import { buildImportReviewRequiredEmail } from "./email-templates/import-review-required-email.ts";
 import {
@@ -146,6 +153,13 @@ interface AttachmentProcessingResult {
 }
 
 class RetryableInboundError extends Error {}
+
+// Failures whose cause was already reported, here or by the email service;
+// the delivery's failure handler does not report them again.
+const reportedInboundErrors = new WeakSet<object>();
+function markInboundErrorReported(error: unknown): void {
+  if (error && typeof error === "object") reportedInboundErrors.add(error);
+}
 
 type InboundEventStatus =
   | "received"
@@ -279,6 +293,7 @@ function isRetryableAnalyzeFailure(result: {
 
 function isRetryableAttachmentError(error: unknown): boolean {
   if (error instanceof RetryableInboundError) return true;
+  if (error instanceof EmailImportAccountLookupError) return true;
   const message = error instanceof Error ? error.message : String(error);
   return matchesRetryableFailurePattern(message);
 }
@@ -824,17 +839,8 @@ async function resolveOwnerBySender(params: {
         .maybeSingle(),
     ]);
 
-  if (contactError) {
-    await reportEdgeFunctionError({
-      functionName: "resend-inbound-webhook",
-      error: contactError,
-      context: {
-        operation: "user_contacts.select_email_import_settings",
-        userId,
-      },
-    });
-    throw contactError;
-  }
+  // Reported once by the delivery's failure handler, which retries it.
+  if (contactError) throw contactError;
 
   const defaultEmail =
     normalizeEmailAddress(user?.email) || normalizedSenderEmail;
@@ -1537,11 +1543,24 @@ export async function handleResendInboundWebhook(
       senderEmail,
       receivedAt,
     );
-  } catch (_) {
-    return errorResponse(
-      "Unable to resolve verified receipt destinations",
-      503,
-      "SERVER_ERROR",
+  } catch (error) {
+    // Resend redelivers the email.
+    await reportEdgeFunctionError({
+      functionName: "resend-inbound-webhook",
+      error,
+      code: "SENDER_LOOKUP_FAILED",
+      phase: "sender_lookup",
+      retryable: true,
+      recovery: "retrying",
+      persistence: "not_persisted",
+      context: { providerEmailId: emailData.email_id },
+    });
+    return markEdgeErrorReported(
+      errorResponse(
+        "Unable to resolve verified receipt destinations",
+        503,
+        "SERVER_ERROR",
+      ),
     );
   }
   const deliveryResults: Array<Record<string, unknown>> = [];
@@ -1746,9 +1765,15 @@ export async function handleResendInboundWebhook(
           await reportEdgeFunctionError({
             functionName: "resend-inbound-webhook",
             error: subscriptionError,
+            code: "SUBSCRIPTION_CHECK_FAILED",
+            phase: "subscription_check",
+            retryable: true,
+            recovery: "retrying",
+            persistence: "not_persisted",
+            userId: owner.userId,
             context: {
               operation: "subscriptions.select_entitlement",
-              userId: owner.userId,
+              providerEmailId: emailData.email_id,
             },
           });
           await markInboundEventRetryableFailure({
@@ -2182,6 +2207,17 @@ export async function handleResendInboundWebhook(
                 error: error instanceof Error ? error.message : String(error),
               },
             );
+            // Final for this attachment: the import continues without it.
+            await reportEdgeFunctionError({
+              functionName: "resend-inbound-webhook",
+              error,
+              code: "EMAIL_ATTACHMENT_PROCESSING_FAILED",
+              phase: "attachment_processing",
+              recovery: "failed",
+              persistence: "not_persisted",
+              userId: owner.userId,
+              context: { providerEmailId: emailData.email_id },
+            });
             attachmentResults.push({
               filename: attachment.filename,
               success: false,
@@ -2246,6 +2282,13 @@ export async function handleResendInboundWebhook(
               await reportEdgeFunctionError({
                 functionName: "resend-inbound-webhook",
                 error: retryableError,
+                severity: "warning",
+                code: "EMAIL_BODY_ANALYSIS_RETRYABLE",
+                phase: "email_body_analysis",
+                retryable: true,
+                recovery: "retrying",
+                persistence: "not_persisted",
+                userId: owner.userId,
                 context: {
                   operation: "email_body_analysis_retryable_failure",
                   providerEmailId: emailData.email_id,
@@ -2254,6 +2297,7 @@ export async function handleResendInboundWebhook(
                   resultStatus: result.status || null,
                 },
               });
+              markInboundErrorReported(retryableError);
               throw retryableError;
             }
             const analyzedBodyItems: any[] = Array.isArray(result.items)
@@ -2445,17 +2489,24 @@ export async function handleResendInboundWebhook(
                 error: error instanceof Error ? error.message : String(error),
               },
             );
-            if (supportedAttachments.length === 0) {
-              await reportEdgeFunctionError({
-                functionName: "resend-inbound-webhook",
-                error,
-                context: {
-                  operation: "email_body_processing_exception",
-                  providerEmailId: emailData.email_id,
-                  emailBodySource: resolvedEmailBody.source,
-                },
-              });
-            }
+            // Without attachments the email imports nothing; with them, only
+            // the body's transactions are missing.
+            const hasAttachments = supportedAttachments.length > 0;
+            await reportEdgeFunctionError({
+              functionName: "resend-inbound-webhook",
+              error,
+              severity: hasAttachments ? "warning" : "error",
+              code: "EMAIL_BODY_PROCESSING_FAILED",
+              phase: "email_body_processing",
+              recovery: hasAttachments ? "degraded" : "failed",
+              persistence: "not_persisted",
+              userId: owner.userId,
+              context: {
+                operation: "email_body_processing_exception",
+                providerEmailId: emailData.email_id,
+                emailBodySource: resolvedEmailBody.source,
+              },
+            });
             attachmentResults.push({
               filename: "Email body",
               success: false,
@@ -2810,14 +2861,8 @@ export async function handleResendInboundWebhook(
               eventId: leaseOwner.rowId,
               eventAttemptCount: leaseOwner.attemptCount,
             });
-            await reportEdgeFunctionError({
-              functionName: "resend-inbound-webhook",
-              error,
-              context: {
-                operation: "email_import_review_delivery_failed",
-                providerEmailId: emailData.email_id,
-              },
-            });
+            // The email service reported the delivery failure.
+            markInboundErrorReported(error);
             console.error("[resend-inbound-webhook] review delivery failed", {
               emailId: emailData.email_id,
               message: error instanceof Error ? error.message : String(error),
@@ -3022,14 +3067,8 @@ export async function handleResendInboundWebhook(
               eventId: leaseOwner.rowId,
               eventAttemptCount: leaseOwner.attemptCount,
             });
-            await reportEdgeFunctionError({
-              functionName: "resend-inbound-webhook",
-              error,
-              context: {
-                operation: "email_import_review_delivery_failed",
-                providerEmailId: emailData.email_id,
-              },
-            });
+            // The email service reported the delivery failure.
+            markInboundErrorReported(error);
             console.error("[resend-inbound-webhook] review delivery failed", {
               emailId: emailData.email_id,
               message: error instanceof Error ? error.message : String(error),
@@ -3114,10 +3153,40 @@ export async function handleResendInboundWebhook(
           },
         });
       } catch (error) {
+        const failedStage = currentStage;
         setStage("background_error", {
           error: error instanceof Error ? error.message : String(error),
         });
         console.error("[resend-inbound-webhook] failed", error);
+        if (
+          !(error && typeof error === "object" && reportedInboundErrors.has(error))
+        ) {
+          const retryableFailure = isRetryableAttachmentError(error);
+          const incompleteSave =
+            error instanceof Error &&
+            error.message === "INCOMPLETE_EMAIL_IMPORT_BATCH_SAVE";
+          // Resend redelivers the email. A transient failure is a warning
+          // until it repeats; a partly stored batch or a defect is an error.
+          await reportEdgeFunctionError({
+            functionName: "resend-inbound-webhook",
+            error,
+            severity: retryableFailure && !incompleteSave ? "warning" : "error",
+            code: incompleteSave
+              ? "EMAIL_IMPORT_BATCH_SAVE_INCOMPLETE"
+              : retryableFailure
+                ? "EMAIL_IMPORT_RETRYABLE_FAILURE"
+                : "EMAIL_IMPORT_PROCESSING_FAILED",
+            phase: failedStage,
+            retryable: true,
+            recovery: "retrying",
+            persistence: "unknown",
+            userId: deliveryUserId,
+            context: {
+              providerEmailId: emailData.email_id,
+              attemptCount: leaseOwner.attemptCount,
+            },
+          });
+        }
         try {
           await markInboundEventRetryableFailure({
             supabase,
@@ -3189,12 +3258,18 @@ export async function handleResendInboundWebhook(
       localize: unavailable.localize,
     });
   }
-  return jsonResponse(
-    { success: !deliveryFailed, deliveries: deliveryResults },
-    deliveryFailed ? 503 : 200,
+  // Each failed delivery reported its own cause; one still in progress
+  // elsewhere is expected and Resend redelivers it.
+  return markEdgeErrorReported(
+    jsonResponse(
+      { success: !deliveryFailed, deliveries: deliveryResults },
+      deliveryFailed ? 503 : 200,
+    ),
   );
 }
 
 if (import.meta.main) {
-  Deno.serve(handleResendInboundWebhook);
+  Deno.serve(
+    withEdgeErrorReporting("resend-inbound-webhook", handleResendInboundWebhook),
+  );
 }

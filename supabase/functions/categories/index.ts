@@ -5,7 +5,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { getExpenseCategories } from "../shared/category-colors.ts";
 
 function json(body: unknown, status = 200) {
@@ -16,7 +19,7 @@ function json(body: unknown, status = 200) {
 }
 
 Deno.serve(
-  withCors(async (req) => {
+  withEdgeErrorReporting("categories", withCors(async (req) => {
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
     }
@@ -70,7 +73,8 @@ Deno.serve(
       await reportEdgeFunctionError({
         functionName: "categories",
         error: contactResult.error,
-        context: { operation: "user_contacts.select_by_phone", phone },
+        code: "CONTACT_LOOKUP_FAILED",
+        phase: "user_contacts.select_by_phone",
       });
       return json({ error: "Contact lookup failed" }, 500);
     }
@@ -89,7 +93,8 @@ Deno.serve(
         await reportEdgeFunctionError({
           functionName: "categories",
           error: upsertErr ?? new Error("Missing upserted contact id"),
-          context: { operation: "user_contacts.upsert_by_phone", phone },
+          code: "CONTACT_CREATE_FAILED",
+          phase: "user_contacts.upsert_by_phone",
         });
         return json({ error: "Contact create failed" }, 500);
       }
@@ -138,5 +143,5 @@ Deno.serve(
         ),
       ],
     });
-  }),
+  })),
 );

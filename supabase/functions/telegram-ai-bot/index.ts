@@ -7,6 +7,7 @@ import {
   createClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { hasPlusEntitlement, PRICING_URL } from "../shared/plus-entitlement.ts";
 import {
   formatInvokeError,
@@ -83,7 +84,7 @@ const SYSTEM_INSTRUCTION = buildBotSystemInstruction("Telegram");
 const TELEGRAM_ANALYZE_EXPENSE_TOOL = {
   name: "analyze_expense",
   description:
-    "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Pass the user's caption as text together with the file reference when there is one.",
+    "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Provide either text or the file reference, not both: for an attachment pass only the file reference; its caption is already in the conversation.",
   parameters: {
     type: "OBJECT",
     properties: {
@@ -480,7 +481,7 @@ function resolveTextFromCallbackChoice(
   return `${option.index}. ${option.label}`;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -675,9 +676,11 @@ Deno.serve(async (req: Request) => {
       let interruptedLedger: BotTurnLedger | null = null;
       let replyLanguage = "en";
       try {
+        // A chat that was never linked has no row: that is the unverified
+        // path below, not an error.
         const { data: contextDataRaw, error: contextError } = await supabase
           .rpc("get_telegram_context", { p_telegram_chat_id: String(chatId) })
-          .single();
+          .maybeSingle();
         const contextData: any = contextDataRaw as any;
 
         const contact = contextData
@@ -1308,4 +1311,4 @@ Deno.serve(async (req: Request) => {
   );
 
   return jsonResponse({ ok: true });
-});
+}));

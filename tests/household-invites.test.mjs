@@ -155,6 +155,7 @@ function harness(endpoint, options = {}) {
     "../shared/household-invites.ts": { createHouseholdInvite },
     "../shared/edge-error-alert.ts": {
       reportEdgeFunctionError: async () => {},
+      withEdgeErrorReporting: (_name, handler) => handler,
     },
     "../shared/email-service.ts": {
       sendEmail: async () => ({ success: true }),

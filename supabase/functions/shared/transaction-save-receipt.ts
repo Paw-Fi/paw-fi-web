@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "./cors.ts";
+import { reportEdgeFunctionErrorInBackground } from "./edge-error-alert.ts";
+import { recurringSeriesGuardFailure } from "./recurring-occurrence-errors.ts";
 import type {
   SplitGroupRecord,
   SplitLineRecord,
@@ -151,6 +153,30 @@ export async function transactionSaveReceipt(
         success: false,
         code: pocketRejectionCode(error.details),
         error: "The selected Pocket could not accept this expense.",
+      }),
+    };
+  }
+  // A recurring template the series guard refuses (an invalid occurrence
+  // limit or frequency) can never be saved as sent: a final 400 like the
+  // unkeyed insert, not a retryable 500 the outbox would resend forever.
+  const guardFailure = create ? recurringSeriesGuardFailure(error) : null;
+  if (guardFailure) {
+    reportEdgeFunctionErrorInBackground({
+      functionName: `save-${request.intent.kind}`,
+      error: new Error(guardFailure.reason),
+      severity: "expected",
+      code: guardFailure.reason,
+      phase: "create_transaction_save",
+      retryable: false,
+      persistence: "not_persisted",
+      userId: request.actor,
+    });
+    return {
+      response: reply(guardFailure.status, {
+        success: false,
+        code: "VALIDATION_ERROR",
+        reason: guardFailure.reason,
+        error: guardFailure.message,
       }),
     };
   }

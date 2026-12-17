@@ -2,6 +2,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface RequestBody {
   accountId: string;
@@ -15,7 +19,7 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("archive-wallet", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -40,6 +44,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     const accountId = sanitizeUuid(body.accountId ?? null);
@@ -75,7 +80,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -104,12 +109,14 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
     if (householdId) {
-      const { data: membership } = await supabase
+      const { data: membership, error: membershipError } = await supabase
         .from("household_members")
         .select("id")
         .eq("household_id", householdId)
         .eq("user_id", userId)
         .maybeSingle();
+      // A failed read is not a refusal: 403 would drop a queued change.
+      if (membershipError) throw membershipError;
       if (!membership) {
         return jsonResponse(
           { success: false, error: "Forbidden", code: "UNAUTHORIZED" },
@@ -138,6 +145,16 @@ Deno.serve(withCors(async (req: Request) => {
       })
       .eq("id", accountId);
     if (archiveError) {
+      await reportEdgeFunctionError({
+        functionName: "archive-wallet",
+        error: archiveError,
+        code: "WALLET_ARCHIVE_FAILED",
+        phase: "archive_wallet",
+        retryable: true,
+        persistence: "not_persisted",
+        userId,
+        context: { wallet_id: accountId, dbCode: archiveError.code ?? null },
+      });
       return jsonResponse(
         {
           success: false,
@@ -154,6 +171,14 @@ Deno.serve(withCors(async (req: Request) => {
     });
   } catch (error) {
     console.error("[archive-account]", error);
+    await reportEdgeFunctionError({
+      functionName: "archive-wallet",
+      error,
+      code: "WALLET_ARCHIVE_UNHANDLED",
+      phase: "unhandled",
+      persistence: "not_persisted",
+      userId,
+    });
     return jsonResponse(
       {
         success: false,
@@ -163,4 +188,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

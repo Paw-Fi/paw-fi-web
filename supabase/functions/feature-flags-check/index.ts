@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 const supabaseServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -20,7 +21,7 @@ interface CheckFeatureResponse {
   error?: string;
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting('feature-flags-check', async (req) => {
   const origin = req.headers.get('origin') || '';
   const corsHeaders = getCorsHeaders(origin);
 
@@ -70,7 +71,18 @@ serve(async (req) => {
 
     // Parse request body. A flag is evaluated for the signed-in user only:
     // a user_id in the body must be theirs.
-    const body: CheckFeatureRequest = await req.json();
+    let body: CheckFeatureRequest;
+    try {
+      body = ((await req.json()) ?? {}) as CheckFeatureRequest;
+    } catch {
+      return new Response(
+        JSON.stringify({ error: 'Invalid JSON body' }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
     const {
       feature_key,
       environment = 'production'
@@ -145,4 +157,4 @@ serve(async (req) => {
       }
     );
   }
-});
+}));

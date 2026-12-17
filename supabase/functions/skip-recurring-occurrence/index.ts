@@ -6,6 +6,10 @@ import {
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "skip-recurring-occurrence";
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -15,7 +19,7 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -98,12 +102,27 @@ Deno.serve(withCors(async (req) => {
       p_scheduled_occurrence_date: scheduledDate,
     });
     if (error) {
-      const failure = recurringOccurrenceDatabaseFailure(error);
-      return json(failure.body, failure.status);
+      return await recurringFailureResponse(
+        recurringOccurrenceDatabaseFailure(error),
+        json,
+        {
+          functionName: FUNCTION_NAME,
+          phase: "skip_occurrence",
+          error,
+          userId: actorUserId,
+        },
+      );
     }
     return json({ success: true, data });
-  } catch {
-    const failure = recurringOccurrenceDatabaseFailure({});
-    return json(failure.body, failure.status);
+  } catch (error) {
+    return await recurringFailureResponse(
+      recurringOccurrenceDatabaseFailure({}),
+      json,
+      { functionName: FUNCTION_NAME, phase: "unexpected_exception", error },
+    );
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

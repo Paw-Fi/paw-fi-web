@@ -62,11 +62,12 @@ test("contracts: sitemap-generator and pseo-manager publish only stored SEO page
   const missing = await call(null, "pseo-manager", undefined, { method: "GET", headers: { "X-Slug": `${slug}-missing` } });
   assert([400, 404].includes(missing.status), `unknown slug returned ${missing.status}`);
   assert.equal(missing.body?.data, undefined);
-  // Failures carry a fixed message; database error text stays in the server log.
-  assert.deepEqual(missing.body, { error: "Failed to load SEO page" }, missing.text);
+  // An unknown slug is a plain 404 (not a reported server error) with a fixed
+  // message; database error text stays in the server log.
+  assert.deepEqual(missing.body, { error: "Page not found" }, missing.text);
   const missingRelated = await call(null, "pseo-manager", undefined, { method: "GET", headers: { "X-Action": "related", "X-Slug": `${slug}-missing` } });
-  assert.equal(missingRelated.status, 400, missingRelated.text);
-  assert.deepEqual(missingRelated.body, { error: "Failed to load related SEO pages" }, missingRelated.text);
+  assert.equal(missingRelated.status, 404, missingRelated.text);
+  assert.deepEqual(missingRelated.body, { error: "Page not found" }, missingRelated.text);
 
   for (const method of ["POST", "PUT", "DELETE"]) {
     const write = await call(null, "pseo-manager", { slug, title: "Overwritten" }, { method, headers: { "X-Slug": slug } });

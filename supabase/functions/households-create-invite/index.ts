@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { createHouseholdInvite } from "../shared/household-invites.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -22,7 +26,7 @@ interface CreateInviteRequest {
   invited_role?: "admin" | "member";
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-create-invite", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -105,13 +109,20 @@ serve(async (req) => {
     );
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-create-invite",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+      persistence: "unknown",
+    });
     return jsonResponse(
       { error: "An unexpected error occurred" },
       500,
       corsHeaders,
     );
   }
-});
+}));
 
 function jsonResponse(
   body: Record<string, unknown>,

@@ -32,8 +32,9 @@ export async function shouldExcludeCaptureAlert(
   if (row.count !== 1) return false;
   try {
     if (
+      // Fingerprints depend on severity and phase since 2026-12-20; the
+      // message, phase and outcome identify this degradation on their own.
       row.function_name === "save-wallet-transaction" &&
-      row.fingerprint === "5c5cec67" &&
       row.sample_message === "MODEL_OUTPUT_TRUNCATED" &&
       ctx.phase === "ai_categorization" &&
       ctx.outcome === "category_degraded" &&

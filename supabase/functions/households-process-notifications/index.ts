@@ -9,7 +9,10 @@ import {
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
 import { getLocalTimeMinutes, isInQuietHours } from "../shared/timezone.ts";
@@ -181,9 +184,11 @@ async function sendFCMv1Notification(
   imageUrl?: string,
   platform?: string,
   targetUserId?: string,
+  onProviderFailure?: () => void,
 ): Promise<boolean> {
   if (!firebaseProjectId) {
     console.error("[fcm-v1] FIREBASE_PROJECT_ID not configured");
+    onProviderFailure?.();
     return false;
   }
 
@@ -256,6 +261,7 @@ async function sendFCMv1Notification(
         );
       }
 
+      if (!errorText.includes("UNREGISTERED")) onProviderFailure?.();
       if (errorText.includes("UNREGISTERED")) {
         console.warn("[fcm-v1] Invalid or expired device token - deactivating");
         try {
@@ -276,6 +282,7 @@ async function sendFCMv1Notification(
     }
   } catch (error) {
     console.error("[fcm-v1] Error sending notification:", error);
+    onProviderFailure?.();
     return false;
   }
 }
@@ -445,7 +452,7 @@ function normalizeNotificationPayloadData(
  * - Via pg_cron scheduler (every 5 minutes)
  * - Via webhook/trigger on notification_events insert
  */
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-process-notifications", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -535,6 +542,15 @@ serve(async (req) => {
       console.error(
         "[process-notifications] Failed to obtain FCM access token",
       );
+      // The whole batch stays undelivered until Firebase auth works again.
+      await reportEdgeFunctionError({
+        functionName: "households-process-notifications",
+        error: new Error("Failed to obtain FCM access token"),
+        code: "FCM_AUTH_FAILED",
+        phase: "get_access_token",
+        retryable: true,
+        context: { pendingEvents: unsentEvents.length },
+      });
       return new Response(
         JSON.stringify({
           success: false,
@@ -553,6 +569,13 @@ serve(async (req) => {
     let sentCount = 0;
     let failedCount = 0;
     const errors: string[] = [];
+    // Run-level delivery health, reported once after the loop.
+    let claimFailures = 0;
+    let firstClaimError: unknown = null;
+    let statusUpdateFailures = 0;
+    let firstStatusUpdateError: unknown = null;
+    let devicePushesSent = 0;
+    let providerFailures = 0;
 
     // Process each event
     for (const event of unsentEvents) {
@@ -564,6 +587,8 @@ serve(async (req) => {
         if (claimError || claimed !== true) {
           if (claimError) {
             errors.push(`Event ${event.id}: Failed to claim for processing`);
+            claimFailures++;
+            firstClaimError ??= claimError;
           }
           continue;
         }
@@ -686,10 +711,11 @@ serve(async (req) => {
           userIds = [targetUserId];
         } else if (event.household_id) {
           // Household-wide notification
-          const { data: members } = await supabase
+          const { data: members, error: membersError } = await supabase
             .from("household_members")
             .select("user_id")
             .eq("household_id", event.household_id);
+          if (membersError) throw membersError;
 
           if (members) {
             userIds = members.map((m) => m.user_id);
@@ -845,7 +871,7 @@ serve(async (req) => {
           // Treat NULL as active for legacy rows to avoid dropping deliveries.
           .or("is_active.is.true,is_active.is.null");
 
-        if (devicesError && event.event_type === "file_import_status") throw devicesError;
+        if (devicesError) throw devicesError;
         if (!devices || devices.length === 0) {
           // Mark as sent (but no devices)
           await supabase
@@ -928,11 +954,15 @@ serve(async (req) => {
             imageUrl,
             device.platform,
             device.user_id,
+            () => {
+              providerFailures++;
+            },
           );
 
           const success = event.event_type === "file_import_status"
             ? await deliverFileImportPush(supabase, event.id, device.id, send)
             : await send();
+          if (success) devicePushesSent++;
 
           return { device, success };
         });
@@ -949,7 +979,7 @@ serve(async (req) => {
 
         const delivered = eventSentCount > 0 && (event.event_type !== "file_import_status" || eventFailedCount === 0);
         // Update event as sent
-        await supabase
+        const { error: statusUpdateError } = await supabase
           .from("notification_events")
           .update({
             is_sent: delivered,
@@ -965,6 +995,12 @@ serve(async (req) => {
             },
           })
           .eq("id", event.id);
+        if (statusUpdateError) {
+          // The push went out but the event still looks claimed/undelivered,
+          // so a later run may deliver it again.
+          statusUpdateFailures++;
+          firstStatusUpdateError ??= statusUpdateError;
+        }
 
         if (eventSentCount > 0) {
           sentCount++;
@@ -977,11 +1013,14 @@ serve(async (req) => {
         await reportEdgeFunctionError({
           functionName: "households-process-notifications",
           error,
+          code: "NOTIFICATION_EVENT_FAILED",
+          phase: "process_single_event",
+          retryable: true,
+          userId: event.user_id,
           context: {
             step: "process_single_event",
             eventId: event.id,
             eventType: event.event_type,
-            userId: event.user_id,
             householdId: event.household_id,
           },
         });
@@ -1000,6 +1039,40 @@ serve(async (req) => {
           })
           .eq("id", event.id);
       }
+    }
+
+    if (claimFailures > 0) {
+      await reportEdgeFunctionError({
+        functionName: "households-process-notifications",
+        error: firstClaimError,
+        code: "NOTIFICATION_CLAIM_FAILED",
+        phase: "claim_event",
+        retryable: true,
+        context: { claimFailures, pendingEvents: unsentEvents.length },
+      });
+    }
+    if (statusUpdateFailures > 0) {
+      await reportEdgeFunctionError({
+        functionName: "households-process-notifications",
+        error: firstStatusUpdateError,
+        code: "NOTIFICATION_STATUS_UPDATE_FAILED",
+        phase: "mark_event_delivered",
+        context: { statusUpdateFailures },
+      });
+    }
+    if (providerFailures > 0) {
+      // Single device failures are routine; a run where nothing reached
+      // Firebase points to an outage or a configuration problem.
+      await reportEdgeFunctionError({
+        functionName: "households-process-notifications",
+        error: new Error("FCM delivery failed"),
+        severity: devicePushesSent === 0 ? "error" : "warning",
+        code: "FCM_DELIVERY_FAILED",
+        phase: "send_push",
+        retryable: true,
+        recovery: devicePushesSent === 0 ? "failed" : "degraded",
+        context: { providerFailures, devicePushesSent },
+      });
     }
 
     const response: ProcessNotificationsResponse = {
@@ -1038,7 +1111,7 @@ serve(async (req) => {
       },
     );
   }
-});
+}));
 
 function buildQueuedNotificationMessage(
   event: {

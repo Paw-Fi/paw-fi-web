@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -25,7 +29,7 @@ interface RegisterDeviceResponse {
   error?: string;
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-register-device", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -225,6 +229,12 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-register-device",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+    });
     return new Response(
       JSON.stringify({ error: "An unexpected error occurred" }),
       {
@@ -233,4 +243,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

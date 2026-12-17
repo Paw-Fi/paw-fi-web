@@ -28,7 +28,11 @@ import {
   createCustomerWithRetry,
   retrieveCustomerWithRetry,
 } from "../shared/stripe-retry.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  type EdgeErrorSeverity,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { hasActiveHouseholdSubscriptionAccess } from "../shared/household-subscription-sharing.ts";
 import {
   BillingInterval,
@@ -61,14 +65,16 @@ function reportCreateCheckoutSessionError(
   phase: string,
   error: unknown,
   context?: Record<string, unknown>,
+  options: { severity?: EdgeErrorSeverity; code?: string } = {},
 ): void {
-  void reportEdgeFunctionError({
+  const { userId, ...diagnostics } = context ?? {};
+  reportEdgeFunctionErrorInBackground({
     functionName: "create-checkout-session",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    userId: typeof userId === "string" ? userId : null,
+    ...options,
+    context: diagnostics,
   });
 }
 
@@ -204,7 +210,7 @@ function sanitizeRedirectUrl(
   return value;
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => {
   // Get CORS headers - proper configuration using shared utility
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
@@ -589,6 +595,7 @@ serve(async (req: Request) => {
             stripeSubscriptionId: existingLiveStripeSubscription.id,
             stripeStatus: existingLiveStripeSubscription.status,
           },
+          { severity: "expected", code: "ACTIVE_STRIPE_SUBSCRIPTION_EXISTS" },
         );
         return new Response(
           JSON.stringify({
@@ -1213,4 +1220,4 @@ serve(async (req: Request) => {
       },
     );
   }
-});
+}));

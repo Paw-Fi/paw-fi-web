@@ -24,6 +24,8 @@ import type {
 import { normalizePreferredTimezone } from "../shared/merchant-regional-selection.ts";
 import type { MerchantAnalysisContext } from "../shared/merchant-analysis.ts";
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { isRetryableGeminiError } from "../shared/gemini-retry.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import {
   fetchConfirmedCategoryPreferences,
@@ -215,6 +217,65 @@ function runInBackground(task: Promise<unknown>) {
   } catch {
     // Background completion is best effort; the response is already correct.
   }
+}
+
+/**
+ * Digest classification of a failed analysis. Nothing was saved and the
+ * client may try again: provider timeouts, rate limits and 5xx are warnings;
+ * a refused credential, a missing model or a code defect is an error.
+ */
+function analysisFailureSeverity(error: unknown): "warning" | "error" {
+  return isRetryableGeminiError(error) ? "warning" : "error";
+}
+
+async function reportInteractiveAnalysisFailure(params: {
+  error: unknown;
+  code: string;
+  stream: boolean;
+  userId: string;
+  signal?: AbortSignal;
+}): Promise<void> {
+  // An unrecordable input is the expected answer, and a caller that went
+  // away needs no alert.
+  if (params.code === "AI_INPUT_NOT_RECORDABLE" || params.signal?.aborted) {
+    return;
+  }
+  await reportVertexAiFailure({
+    functionName: "analyze-expense",
+    error: params.error,
+    phase: "interactive_analysis",
+    severity:
+      params.code === "AI_TEMPORARILY_UNAVAILABLE"
+        ? analysisFailureSeverity(params.error)
+        : "warning",
+    code: params.code,
+    retryable: true,
+    persistence: "not_persisted",
+    userId: params.userId,
+    context: { stream: params.stream },
+  });
+}
+
+/** A 5xx analysis result is a provider outage (503) or a defect (500). */
+async function reportAnalyzeResultFailure(
+  result: { error?: string; status?: number; code?: string },
+  params: { stream: boolean; userId: string },
+): Promise<void> {
+  const status = result.status ?? 400;
+  if (status < 500) return;
+  const code = resolveAnalyzeResultCode(result);
+  await reportVertexAiFailure({
+    functionName: "analyze-expense",
+    error: new Error(result.error || code),
+    phase: "analysis_result",
+    modelName: ANALYZE_PRIMARY_MODEL_NAME,
+    severity: status === 503 ? "warning" : "error",
+    code,
+    retryable: true,
+    persistence: "not_persisted",
+    userId: params.userId,
+    context: { stream: params.stream, status },
+  });
 }
 
 /** One read-only internal lookup per merchant text. */
@@ -683,6 +744,13 @@ async function interactiveAnalysisResponse(
         },
         error,
       );
+      await reportInteractiveAnalysisFailure({
+        error,
+        code: failure.code,
+        stream: false,
+        userId: merchantContext.userId,
+        signal: execution.signal,
+      });
       return errorResponse(failure.error, failure.status, failure.code);
     }
   }
@@ -722,6 +790,13 @@ async function interactiveAnalysisResponse(
             error,
           );
           controller.enqueue(encoder.encode(formatSSEEvent("error", failure)));
+          await reportInteractiveAnalysisFailure({
+            error,
+            code: failure.code,
+            stream: true,
+            userId: merchantContext.userId,
+            signal: execution.signal,
+          });
         } finally {
           if (!closed) {
             closed = true;
@@ -1039,17 +1114,30 @@ function createSSEStream(
               }),
             ),
           );
+          await reportAnalyzeResultFailure(
+            { ...result, status: result.status ?? statusForErrorCode(code) },
+            { stream: true, userId: merchantContext.userId },
+          );
+          if (closed) return;
         }
 
         closed = true;
         controller.close();
       } catch (error) {
         if (closed) return;
+        const message = error instanceof Error ? error.message : String(error);
         await reportVertexAiFailure({
           functionName: "analyze-expense",
           error,
           phase: "streaming_analysis",
           modelName: ANALYZE_PRIMARY_MODEL_NAME,
+          severity: analysisFailureSeverity(error),
+          code: message.includes("timed out")
+            ? "ANALYSIS_TIMEOUT"
+            : "ANALYSIS_FAILED",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: merchantContext.userId,
           context: {
             fallbackModelName: ANALYZE_FALLBACK_MODEL_NAME,
             stream: true,
@@ -1062,7 +1150,6 @@ function createSSEStream(
           },
         });
         if (closed) return;
-        const message = error instanceof Error ? error.message : String(error);
         const code = resolveErrorCode(500);
         controller.enqueue(
           encoder.encode(
@@ -1143,6 +1230,12 @@ Deno.serve(
         !SUPABASE_URL ||
         !SUPABASE_ANON_KEY
       ) {
+        await reportEdgeFunctionError({
+          functionName: "analyze-expense",
+          error: new Error("Server configuration error"),
+          code: "SERVER_CONFIGURATION_MISSING",
+          phase: "configuration",
+        });
         return errorResponse("Server configuration error", 500);
       }
 
@@ -1348,6 +1441,16 @@ Deno.serve(
           preferenceError,
         );
         if (interactive) {
+          await reportEdgeFunctionError({
+            functionName: "analyze-expense",
+            error: preferenceError,
+            severity: "warning",
+            code: "PREFERENCE_READ_FAILED",
+            phase: "preference_read",
+            retryable: true,
+            persistence: "not_persisted",
+            userId: callerId,
+          });
           return errorResponse(
             "Unable to load analysis language preference",
             503,
@@ -1378,6 +1481,16 @@ Deno.serve(
           "[analyze-expense] Failed to load user categories/preferences:",
           categoryRead.reason,
         );
+        await reportEdgeFunctionError({
+          functionName: "analyze-expense",
+          error: categoryRead.reason,
+          severity: "warning",
+          code: "CATEGORY_CONTEXT_UNAVAILABLE",
+          phase: "category_context",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: callerId,
+        });
         return errorResponse(
           "Category context is temporarily unavailable. Please retry.",
           503,
@@ -1569,11 +1682,19 @@ Deno.serve(
         );
         logStage("analyze_core", requestStartedAt);
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const status = message.includes("timed out") ? 504 : 500;
+        if (req.signal.aborted) return errorResponse(message, status);
         await reportVertexAiFailure({
           functionName: "analyze-expense",
           error,
           phase: "analysis_response",
           modelName: ANALYZE_PRIMARY_MODEL_NAME,
+          severity: analysisFailureSeverity(error),
+          code: status === 504 ? "ANALYSIS_TIMEOUT" : "ANALYSIS_FAILED",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: callerId,
           context: {
             fallbackModelName: ANALYZE_FALLBACK_MODEL_NAME,
             stream: false,
@@ -1585,13 +1706,15 @@ Deno.serve(
               typeof body.text === "string" && body.text.trim().length > 0,
           },
         });
-        const message = error instanceof Error ? error.message : String(error);
-        const status = message.includes("timed out") ? 504 : 500;
         return errorResponse(message, status);
       }
 
       if (!result.success) {
         const status = result.status || 400;
+        await reportAnalyzeResultFailure(
+          { ...result, status },
+          { stream: false, userId: callerId },
+        );
         return errorResponse(
           result.error ?? "Failed to analyze expense",
           status,
@@ -1618,6 +1741,13 @@ Deno.serve(
       );
     } catch (error) {
       console.error("[analyze-expense] Error:", error);
+      await reportEdgeFunctionError({
+        functionName: "analyze-expense",
+        error,
+        code: "UNHANDLED_EXCEPTION",
+        phase: "request",
+        persistence: "not_persisted",
+      });
       return errorResponse("Failed to analyze expense", 500, "SERVER_ERROR");
     }
   }),

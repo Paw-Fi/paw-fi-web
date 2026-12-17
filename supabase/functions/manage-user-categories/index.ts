@@ -12,6 +12,7 @@ import {
   fetchUserHiddenCategories,
   mergeAllowedCategories,
 } from "../shared/user-categories.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -226,6 +227,9 @@ Deno.serve(withCors(async (req: Request) => {
   const action = String(body.action ?? "")
     .trim()
     .toLowerCase();
+  // Set once a rename or delete has changed rows: a later failure leaves the
+  // change half-applied until the user retries it (every step is repeatable).
+  let hasWrittenRows = false;
 
   try {
     if (action === "rename") {
@@ -272,6 +276,7 @@ Deno.serve(withCors(async (req: Request) => {
           { onConflict: "user_id,name,transaction_type" },
         );
       if (upsertError) throw upsertError;
+      hasWrittenRows = true;
 
       await relabelRecurringCategory(supabase, userId, oldName, newName, oldType);
       if (oldType === "income") {
@@ -317,45 +322,56 @@ Deno.serve(withCors(async (req: Request) => {
           throw stepFailure("learning rename", learningError);
       }
 
-      await supabase
+      // Every step below is checked: a rename that reports success must not
+      // leave remembered descriptions, rules or the hidden flag on the old name.
+      const { error: rememberedError } = await supabase
         .from("user_category_preferences")
         .update({ category_name: newName })
         .eq("user_id", userId)
         .eq("transaction_type", oldType)
         .eq("category_name", oldName);
+      if (rememberedError) {
+        throw stepFailure("remembered description rename", rememberedError);
+      }
 
-      await supabase
+      const { error: ruleTargetError } = await supabase
         .from("user_category_remaps")
         .update({ to_category_name: newName })
         .eq("user_id", userId)
         .eq("transaction_type", oldType)
         .eq("to_category_name", oldName);
+      if (ruleTargetError) throw stepFailure("rule rename", ruleTargetError);
 
-      await supabase
+      const { error: ruleSourceError } = await supabase
         .from("user_category_remaps")
         .update({ from_category_name: newName })
         .eq("user_id", userId)
         .eq("transaction_type", oldType)
         .eq("from_category_name", oldName);
+      if (ruleSourceError) throw stepFailure("rule rename", ruleSourceError);
 
-      await supabase
+      const { error: hiddenError } = await supabase
         .from("user_hidden_transaction_categories")
         .update({ category_name: newName, transaction_type: newType })
         .eq("user_id", userId)
         .eq("category_name", oldName)
         .eq("transaction_type", oldType);
+      if (hiddenError) throw stepFailure("hidden category rename", hiddenError);
 
       if (oldType === "expense" && oldName !== newName) {
         await remapEnvelopeCategoryLinks(supabase, userId, oldName, newName);
       }
 
       if (oldName !== newName || oldType !== newType) {
-        await supabase
+        const { error: oldRowDeleteError } = await supabase
           .from("user_transaction_categories")
           .delete()
           .eq("user_id", userId)
           .eq("name", oldName)
           .eq("transaction_type", oldType);
+        if (oldRowDeleteError) {
+          throw stepFailure("source category delete", oldRowDeleteError);
+        }
       }
 
       return json({ success: true });
@@ -433,29 +449,37 @@ Deno.serve(withCors(async (req: Request) => {
       }
 
       await relabelRecurringCategory(supabase, userId, name, fallback, type);
+      hasWrittenRows = true;
+      // A failed relabel must fail the delete: the category row is removed
+      // below, and transactions still holding the name would be left behind.
       if (type === "income") {
-        await supabase
+        const { error: incomeError } = await supabase
           .from("expenses")
           .update({ category: fallback })
           .eq("user_id", userId)
           .eq("category", name)
           .eq("type", "income")
           .is("deleted_at", null);
+        if (incomeError) throw stepFailure("transaction relabel", incomeError);
       } else {
-        await supabase
+        const { error: expenseError } = await supabase
           .from("expenses")
           .update({ category: fallback })
           .eq("user_id", userId)
           .eq("category", name)
           .eq("type", "expense")
           .is("deleted_at", null);
-        await supabase
+        if (expenseError) throw stepFailure("transaction relabel", expenseError);
+        const { error: nullTypeError } = await supabase
           .from("expenses")
           .update({ category: fallback })
           .eq("user_id", userId)
           .eq("category", name)
           .is("type", null)
           .is("deleted_at", null);
+        if (nullTypeError) {
+          throw stepFailure("transaction relabel", nullTypeError);
+        }
       }
 
       // What the user taught for this category goes with it. It is never
@@ -479,33 +503,39 @@ Deno.serve(withCors(async (req: Request) => {
 
       // A rule that pointed at the deleted category is removed. Repointing it
       // to the fallback would silently send a whole category to "other".
-      await supabase
+      const { error: ruleTargetError } = await supabase
         .from("user_category_remaps")
         .delete()
         .eq("user_id", userId)
         .eq("transaction_type", type)
         .eq("to_category_name", name);
+      if (ruleTargetError) throw stepFailure("rule delete", ruleTargetError);
 
-      await supabase
+      const { error: ruleSourceError } = await supabase
         .from("user_category_remaps")
         .delete()
         .eq("user_id", userId)
         .eq("transaction_type", type)
         .eq("from_category_name", name);
+      if (ruleSourceError) throw stepFailure("rule delete", ruleSourceError);
 
-      await supabase
+      const { error: hiddenError } = await supabase
         .from("user_hidden_transaction_categories")
         .delete()
         .eq("user_id", userId)
         .eq("category_name", name)
         .eq("transaction_type", type);
+      if (hiddenError) throw stepFailure("hidden category delete", hiddenError);
 
-      await supabase
+      const { error: categoryDeleteError } = await supabase
         .from("user_transaction_categories")
         .delete()
         .eq("user_id", userId)
         .eq("name", name)
         .eq("transaction_type", type);
+      if (categoryDeleteError) {
+        throw stepFailure("category delete", categoryDeleteError);
+      }
 
       if (type === "expense") {
         await remapEnvelopeCategoryLinks(supabase, userId, name, fallback);
@@ -825,6 +855,25 @@ Deno.serve(withCors(async (req: Request) => {
     return json({ success: false, error: "Unsupported action" }, 400);
   } catch (error) {
     console.error("[manage-user-categories] error", error);
+    await reportEdgeFunctionError({
+      functionName: "manage-user-categories",
+      // Database errors can carry category names; report the code only.
+      error: error instanceof Error
+        ? error
+        : stepFailure(action || "request", error as { code?: string } | null),
+      code: hasWrittenRows ? "CATEGORY_CHANGE_PARTIAL" : "CATEGORY_ACTION_FAILED",
+      phase: action || "unknown",
+      retryable: true,
+      // Part of the change is stored and a retry completes it (the old row is
+      // deleted last): an error to investigate, not a critical page.
+      ...(hasWrittenRows
+        ? {
+          persistence: "unknown" as const,
+          context: { partialChange: true, retryCompletes: true },
+        }
+        : {}),
+      userId,
+    });
     return json({ success: false, error: String(error) }, 500);
   }
 }));

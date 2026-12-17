@@ -1691,3 +1691,21 @@ test("resolver on: the resolution log carries the origin, ids and counts, never 
   for (const content of [MERCHANT, NOTE, "car repairs", "dining out", "groceries", "12.99"])
     assert.equal(text.includes(content), false, content);
 });
+
+test("a failed insert is reported once as an unsaved capture, without the transaction's text or amount", async () => {
+  const f = await fixture({
+    claim: { status: "claimed", claimId: "capture-owner" },
+    insertError: { code: "XX000", message: "internal error" },
+  });
+  const result = await f.send("ios_wallet_shortcut", {
+    transaction: { merchantName: "佐藤商店", note: "牛乳と卵", cardLabel: "Visa 4242", amount: 12.99, currency: "MYR", date: "2026-10-21" },
+  });
+  assert.equal(result.status, 500);
+  assert.deepEqual(
+    f.reports.map(({ functionName, code, phase, persistence, userId }) => [functionName, code, phase, persistence, userId]),
+    [["save-wallet-transaction", "EXPENSE_INSERT_FAILED", "insert_expense", "not_persisted", user]],
+  );
+  const text = JSON.stringify(f.reports.map(({ context }) => context));
+  for (const content of ["佐藤商店", "牛乳と卵", "Visa 4242", "12.99"])
+    assert.equal(text.includes(content), false, content);
+});

@@ -1718,3 +1718,33 @@ test("timezone, wallet, scope, currency and category changes invalidate checkpoi
     );
   }
 });
+
+test("failure reports are classified: provider retries warn, defects are errors, save refusals are expected", async () => {
+  const outcome = (report) => [report.severity, report.code, report.phase, report.recovery, report.persistence];
+  const timeout = await handlerFixture({
+    classificationError: new classifier.AndroidNotificationClassificationError(
+      "NOTIFICATION_CLASSIFICATION_TIMEOUT", [],
+    ),
+  });
+  assert.equal(timeout.status, 503);
+  assert.deepEqual(timeout.reports.map(outcome),
+    [["warning", "NOTIFICATION_CLASSIFICATION_TIMEOUT", "classification", "retrying", "not_persisted"]]);
+  assert.equal(timeout.reports[0].userId, user);
+
+  const defect = await handlerFixture({
+    saveError: new Error(privateFailure),
+    proposal: { ...proposal, isRecurring: false },
+  });
+  assert.deepEqual(defect.reports.map(outcome),
+    [["error", "unknown_error", "wallet_capture_save", "retrying", "unknown"]]);
+  assert.equal(JSON.stringify(defect.reports).includes(privateFailure), false);
+
+  const refused = await handlerFixture({
+    proposal: { ...proposal, isRecurring: false, recurrenceRule: undefined },
+    status: 400,
+    payload: { success: false, code: "WALLET_CURRENCY_MISMATCH" },
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(refused.reports.map(({ severity, persistence }) => [severity, persistence]),
+    [["expected", "not_persisted"]]);
+});

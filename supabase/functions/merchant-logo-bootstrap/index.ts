@@ -3,6 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { searchLogoDevCandidates } from "../shared/logo-dev-discovery.ts";
 import {
   canonicalMerchantDomain,
@@ -18,7 +19,7 @@ function response(body: Record<string, unknown>, status = 200) {
 }
 
 // Explicit user bootstrap: groups safe structured names, never raw descriptors.
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("merchant-logo-bootstrap", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -52,38 +53,47 @@ Deno.serve(async (req) => {
   }
   const runId = typeof body.runId === "string" ? body.runId : "";
   if (!runId) return response({ error: "runId is required" }, 400);
-  const { data: run } = await supabase
+  // Every read and write below is checked: a failed read must not answer
+  // "not found" or mark the run completed, and a failed write must not
+  // answer success. The 503s are reported by withEdgeErrorReporting.
+  const { data: run, error: runError } = await supabase
     .from("merchant_logo_bootstrap_runs")
     .select("id, total_groups, status")
     .eq("id", runId)
     .eq("user_id", auth.userId)
     .maybeSingle();
+  if (runError) {
+    return response({ error: "Unable to load merchant scan" }, 503);
+  }
   if (!run) return response({ error: "Bootstrap run not found" }, 404);
   if (action === "cancel") {
-    await supabase
+    const { error: cancelError } = await supabase
       .from("merchant_logo_bootstrap_runs")
       .update({ status: "cancelled" })
       .eq("id", runId)
       .eq("user_id", auth.userId);
+    if (cancelError) return response({ error: "Unable to update merchant scan" }, 503);
     return response({ success: true, cancelled: true });
   }
   const groupId = typeof body.groupId === "string" ? body.groupId : "";
   if (action === "skip") {
-    await supabase
+    const { error: skipError } = await supabase
       .from("merchant_logo_bootstrap_groups")
       .update({ status: "skipped" })
       .eq("id", groupId)
       .eq("run_id", runId)
       .eq("user_id", auth.userId);
+    if (skipError) return response({ error: "Unable to update merchant scan" }, 503);
   }
   if (action === "select") {
-    const { data: group } = await supabase
+    const { data: group, error: groupError } = await supabase
       .from("merchant_logo_bootstrap_groups")
       .select("id, structured_key, display_name")
       .eq("id", groupId)
       .eq("run_id", runId)
       .eq("user_id", auth.userId)
       .maybeSingle();
+    if (groupError) return response({ error: "Unable to update merchant scan" }, 503);
     const selectedDomain = canonicalMerchantDomain(
       typeof body.selectedDomain === "string" ? body.selectedDomain : null,
     );
@@ -139,13 +149,17 @@ Deno.serve(async (req) => {
       verificationStatus: "user_confirmed",
       resolutionSource: "user_correction",
     });
-    await supabase.rpc("apply_merchant_bootstrap_mapping", {
-      p_run_id: runId,
-      p_group_id: groupId,
-      p_user_id: auth.userId,
-      p_merchant_id: merchant.id,
-      p_user_confirmed: true,
-    });
+    const { error: mappingError } = await supabase.rpc(
+      "apply_merchant_bootstrap_mapping",
+      {
+        p_run_id: runId,
+        p_group_id: groupId,
+        p_user_id: auth.userId,
+        p_merchant_id: merchant.id,
+        p_user_confirmed: true,
+      },
+    );
+    if (mappingError) return response({ error: "Unable to update merchant scan" }, 503);
   }
 
   let quotaExhausted = false;
@@ -186,13 +200,17 @@ Deno.serve(async (req) => {
           discover: () => searchLogoDevCandidates(group.display_name, logoKey),
         });
         if (resolution.merchantId) {
-          await supabase.rpc("apply_merchant_bootstrap_mapping", {
-            p_run_id: runId,
-            p_group_id: group.id,
-            p_user_id: auth.userId,
-            p_merchant_id: resolution.merchantId,
-            p_user_confirmed: false,
-          });
+          const { error: mappingError } = await supabase.rpc(
+            "apply_merchant_bootstrap_mapping",
+            {
+              p_run_id: runId,
+              p_group_id: group.id,
+              p_user_id: auth.userId,
+              p_merchant_id: resolution.merchantId,
+              p_user_confirmed: false,
+            },
+          );
+          if (mappingError) throw mappingError;
           continue;
         }
         const distinctDomains = new Set(
@@ -222,23 +240,28 @@ Deno.serve(async (req) => {
               resolutionSource: "logo_dev_search",
               confidence: 0.99,
             });
-            await supabase.rpc("apply_merchant_bootstrap_mapping", {
-              p_run_id: runId,
-              p_group_id: group.id,
-              p_user_id: auth.userId,
-              p_merchant_id: merchant.id,
-              p_user_confirmed: false,
-            });
+            const { error: mappingError } = await supabase.rpc(
+              "apply_merchant_bootstrap_mapping",
+              {
+                p_run_id: runId,
+                p_group_id: group.id,
+                p_user_id: auth.userId,
+                p_merchant_id: merchant.id,
+                p_user_confirmed: false,
+              },
+            );
+            if (mappingError) throw mappingError;
             continue;
           }
         }
-        await supabase
+        const { error: groupUpdateError } = await supabase
           .from("merchant_logo_bootstrap_groups")
           .update({
             status: resolution.candidates.length ? "ambiguous" : "unresolved",
             candidates: resolution.candidates,
           })
           .eq("id", group.id);
+        if (groupUpdateError) throw groupUpdateError;
       } catch (error) {
         if (String(error).includes("QUOTA_EXCEEDED")) {
           quotaExhausted = true;
@@ -248,22 +271,28 @@ Deno.serve(async (req) => {
       }
     }
   }
-  const { data: allGroups } = await supabase
+  const { data: allGroups, error: allGroupsError } = await supabase
     .from("merchant_logo_bootstrap_groups")
     .select("id, structured_key, display_name, status, candidates, merchant_id")
     .eq("run_id", runId)
     .eq("user_id", auth.userId)
     .order("structured_key");
+  // An unreadable group list would otherwise count as zero pending groups
+  // and mark the run completed.
+  if (allGroupsError) {
+    return response({ error: "Unable to load merchant groups" }, 503);
+  }
   const groups = allGroups ?? [];
   const counts = (status: string) =>
     groups.filter((group) => group.status === status).length;
   const remainingGroups = counts("pending");
   if (remainingGroups === 0) {
-    await supabase
+    const { error: completeError } = await supabase
       .from("merchant_logo_bootstrap_runs")
       .update({ status: "completed" })
       .eq("id", runId)
       .eq("user_id", auth.userId);
+    if (completeError) return response({ error: "Unable to update merchant scan" }, 503);
   }
   return response({
     success: true,
@@ -277,4 +306,4 @@ Deno.serve(async (req) => {
     quotaExhausted,
     groups: groups.filter((group) => group.status === "ambiguous").slice(0, 10),
   });
-});
+}));

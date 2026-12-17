@@ -3,6 +3,10 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { legacyReminderOccurrence } from "../shared/recurring-lifecycle-context.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { reportRecurringFailure } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "list-recurring-occurrences";
 
 interface RequestBody {
   userId?: string;
@@ -25,7 +29,7 @@ const json = (body: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -51,6 +55,7 @@ Deno.serve(withCors(async (req) => {
       500,
     );
   }
+  let validated = false;
   try {
     const body: RequestBody = await req.json();
     const batch = body.recurringIds === undefined
@@ -84,6 +89,7 @@ Deno.serve(withCors(async (req) => {
         400,
       );
     }
+    validated = true;
     const supabase = createClient(url, key, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
@@ -101,6 +107,7 @@ Deno.serve(withCors(async (req) => {
         auth.statusCode ?? 401,
       );
     }
+    let readFailureReported = false;
     const readSeries = async (id: string) => {
       const { data, error } = await supabase.rpc(
         "list_recurring_occurrences_v2",
@@ -115,6 +122,20 @@ Deno.serve(withCors(async (req) => {
         const code =
           String(error.message).match(/OCCURRENCE_[A-Z_]+/)?.[0] ??
           "OCCURRENCE_FAILED";
+        // Not a domain refusal: the read itself failed. Reported once per
+        // request, however many series of a batch it failed.
+        if (code === "OCCURRENCE_FAILED" && !readFailureReported) {
+          readFailureReported = true;
+          await reportRecurringFailure({
+            functionName: FUNCTION_NAME,
+            phase: "list_occurrences",
+            error,
+            status: 400,
+            code,
+            refusal: false,
+            userId: actorUserId,
+          });
+        }
         return {
           status: code === "OCCURRENCE_UNAUTHORIZED" ? 403 : 400,
           body: { success: false, code, error: error.message },
@@ -148,6 +169,17 @@ Deno.serve(withCors(async (req) => {
     const single = await readSeries(recurringId);
     return json(single.body, single.status);
   } catch (error) {
+    if (validated) {
+      // Past validation an exception is a defect, not a bad request.
+      await reportRecurringFailure({
+        functionName: FUNCTION_NAME,
+        phase: "unexpected_exception",
+        error,
+        status: 400,
+        code: "VALIDATION_ERROR",
+        refusal: false,
+      });
+    }
     return json(
       {
         success: false,
@@ -157,4 +189,8 @@ Deno.serve(withCors(async (req) => {
       400,
     );
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

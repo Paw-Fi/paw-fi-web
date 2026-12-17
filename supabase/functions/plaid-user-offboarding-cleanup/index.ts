@@ -1,7 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { authenticateInternalSecret } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { decryptSecret } from "../shared/token-encryption.ts";
 import { PlaidError, removePlaidItem } from "../shared/plaid-client.ts";
 import {
@@ -38,7 +41,7 @@ interface PlaidOffboardingJob extends OffboardingConnectionPayload {
   link_completion_nonce?: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("plaid-user-offboarding-cleanup", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -192,13 +195,18 @@ Deno.serve(async (req) => {
             }
 
             if (shouldAlert) {
+              // Plaid removed the Item, but local cleanup kept failing.
               await reportEdgeFunctionError({
                 functionName: "plaid-user-offboarding-cleanup",
                 error: cleanupError,
-                context: {
-                  connection_id: connectionId || null,
-                  user_id: job.user_id || body.userId || null,
-                },
+                severity: "error",
+                code: "PLAID_OFFBOARDING_LOCAL_CLEANUP_EXHAUSTED",
+                phase: "local_cleanup_exhausted",
+                retryable: false,
+                recovery: "failed",
+                persistence: "unknown",
+                userId: job.user_id || body.userId || null,
+                context: { connection_id: connectionId || null },
               });
             }
             continue;
@@ -250,13 +258,19 @@ Deno.serve(async (req) => {
         }
 
         if (shouldAlert) {
+          // Earlier attempts retry silently; exhaustion leaves a Plaid Item
+          // that may still be billed.
           await reportEdgeFunctionError({
             functionName: "plaid-user-offboarding-cleanup",
             error: new Error(result.error || "Plaid offboarding exhausted"),
-            context: {
-              connection_id: connectionId || null,
-              user_id: job.user_id || body.userId || null,
-            },
+            severity: "error",
+            code: "PLAID_OFFBOARDING_REMOVAL_EXHAUSTED",
+            phase: "plaid_item_removal_exhausted",
+            retryable: false,
+            recovery: "failed",
+            persistence: "not_persisted",
+            userId: job.user_id || body.userId || null,
+            context: { connection_id: connectionId || null },
           });
         }
       }
@@ -279,7 +293,7 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));
 
 async function removePlaidConnectionPayload(params: {
   connection: OffboardingConnectionPayload;
@@ -403,6 +417,9 @@ async function resolvePlaidExchangeEscrow(params: {
       error: new Error(
         "Preserved live Plaid Item because exchange escrow identity was incomplete",
       ),
+      code: "PLAID_EXCHANGE_ESCROW_PRESERVED",
+      phase: "resolve_exchange_escrow",
+      userId: params.job.user_id,
       context: {
         connection_id: connection.id,
         provider_item_id: params.job.provider_item_id,

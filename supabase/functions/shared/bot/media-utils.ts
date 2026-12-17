@@ -262,22 +262,34 @@ export async function runAnalyzeExpenseWithTimeout(
   } catch (error) {
     console.error(`[${logPrefix}] analyze-expense timeout/error:`, error);
     const isTimeout = error instanceof Error && error.message === "timeout";
-    const backendFailureReported = isTimeout
-      ? false
-      : await reportEdgeFunctionError({
-          functionName: logPrefix,
-          error,
-          context: {
-            phase: "analyze_expense",
-            hasText:
-              typeof payload?.text === "string" && payload.text.length > 0,
-            hasImage: payload?.image != null,
-            hasAudio: payload?.audio != null,
-            hasAttachments:
-              Array.isArray(payload?.attachments) &&
-              payload.attachments.length > 0,
-          },
-        });
+    // A slow provider is a warning; the user is asked to try again.
+    const backendFailureReported = await reportEdgeFunctionError({
+      functionName: logPrefix,
+      error,
+      ...(isTimeout
+        ? {
+            severity: "warning" as const,
+            code: "BOT_ANALYSIS_TIMEOUT",
+            retryable: true,
+          }
+        : { code: "BOT_ANALYSIS_FAILED" }),
+      phase: "analyze_expense",
+      persistence: "not_persisted",
+      ...(typeof payload?.userId === "string"
+        ? { userId: payload.userId }
+        : {}),
+      context: {
+        phase: "analyze_expense",
+        timeoutMs,
+        hasText:
+          typeof payload?.text === "string" && payload.text.length > 0,
+        hasImage: payload?.image != null,
+        hasAudio: payload?.audio != null,
+        hasAttachments:
+          Array.isArray(payload?.attachments) &&
+          payload.attachments.length > 0,
+      },
+    });
     return {
       success: false,
       error: timeoutError,

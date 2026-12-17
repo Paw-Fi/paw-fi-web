@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
   buildInternalInvokeHeaders,
   resolveInternalFunctionKey,
@@ -74,12 +75,13 @@ serve(async (request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const tokenHash = await hashEmailImportReviewToken(body.token);
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from("email_import_reviews")
       .select("id, email_import_event_id, user_id, status, version, expires_at")
       .eq("id", body.reviewId)
       .eq("token_hash", tokenHash)
       .maybeSingle();
+    if (existingError) throw existingError;
     if (!existing || new Date(existing.expires_at).getTime() <= Date.now()) {
       return invalid(headers);
     }
@@ -99,9 +101,11 @@ serve(async (request) => {
       )
       .eq("review_id", existing.id)
       .order("source_index");
-    if (itemsError || !items || items.length > MAX_REVIEW_ITEMS) {
+    if (itemsError || !items) {
       throw itemsError ?? new Error("EMAIL_IMPORT_REVIEW_ITEMS_INVALID");
     }
+    // A review never holds more; refused whole, as a final answer.
+    if (items.length > MAX_REVIEW_ITEMS) return invalid(headers, 422);
     const validatedDecisions = validateStoredReviewDecisions(
       items as Array<any>,
       body.decisions,
@@ -159,11 +163,12 @@ serve(async (request) => {
       );
     }
 
-    const { data: claimed } = await supabase.rpc("claim_email_import_review", {
+    const { data: claimed, error: claimError } = await supabase.rpc("claim_email_import_review", {
       p_review_id: existing.id,
       p_token_hash: tokenHash,
       p_version: body.version,
     });
+    if (claimError) throw claimError;
     if (!claimed) {
       return new Response(JSON.stringify({ status: "processing" }), {
         status: 202,
@@ -203,7 +208,7 @@ serve(async (request) => {
         continue;
       }
       if (decision?.decline === true) {
-        await supabase
+        const { error: declineError } = await supabase
           .from("email_import_review_items")
           .update({
             save_status: "declined",
@@ -213,6 +218,7 @@ serve(async (request) => {
           })
           .eq("id", item.id)
           .in("save_status", ["pending", "processing"]);
+        if (declineError) throw declineError;
         continue;
       }
       const optionIds = reviewDecisionOptionIds({ item, decision });
@@ -238,7 +244,7 @@ serve(async (request) => {
               },
             }));
       if (!grounded?.grounded) {
-        await supabase
+        const { error: groundingError } = await supabase
           .from("email_import_review_items")
           .update({
             save_status: "failed",
@@ -247,6 +253,7 @@ serve(async (request) => {
             updated_at: new Date().toISOString(),
           })
           .eq("id", item.id);
+        if (groundingError) throw groundingError;
         continue;
       }
       const accountId = await resolveImportAccountId(grounded.item.currency);
@@ -256,7 +263,7 @@ serve(async (request) => {
         ...(accountId ? { accountId } : {}),
         idempotencyKey: item.save_idempotency_key,
       });
-      await supabase
+      const { error: processingError } = await supabase
         .from("email_import_review_items")
         .update({
           save_status: "processing",
@@ -266,6 +273,7 @@ serve(async (request) => {
         })
         .eq("id", item.id)
         .in("save_status", ["pending", "processing"]);
+      if (processingError) throw processingError;
     }
     if (resolved.length > 0) {
       const result = await saveTransactionsBatchInternal(
@@ -289,7 +297,9 @@ serve(async (request) => {
       for (const resultItem of result.results) {
         const transaction = resolved[resultItem.index];
         if (!transaction) continue;
-        await supabase
+        // An unrecorded result leaves the review retryable: the retry finds
+        // the stored transaction by its idempotency key.
+        const { error: resultError } = await supabase
           .from("email_import_review_items")
           .update({
             save_status: reviewItemSaveStatus(resultItem),
@@ -300,12 +310,18 @@ serve(async (request) => {
             updated_at: new Date().toISOString(),
           })
           .eq("save_idempotency_key", transaction.idempotencyKey);
+        if (resultError) throw resultError;
       }
     }
-    const { data: pending } = await supabase
+    // Without the item statuses the review must not be finalized: an empty
+    // list would otherwise read as every item settled.
+    const { data: pending, error: pendingError } = await supabase
       .from("email_import_review_items")
       .select("id, save_status")
       .eq("review_id", existing.id);
+    if (pendingError || !pending) {
+      throw pendingError ?? new Error("EMAIL_IMPORT_REVIEW_ITEMS_UNREADABLE");
+    }
     const itemStatuses = (pending ?? []).map((item: any) => item.save_status);
     const isDeclined =
       itemStatuses.length > 0 &&
@@ -356,12 +372,16 @@ serve(async (request) => {
       failedCount: itemStatuses.filter((status: string) => status === "failed")
         .length,
     };
-    const { data: parentEvent } = await supabase
+    // The review is final and its transactions are stored; a failure to
+    // record the summary on the import event is reported, not retried.
+    const { data: parentEvent, error: parentEventError } = await supabase
       .from("email_import_events")
       .select("result")
       .eq("id", existing.email_import_event_id)
       .maybeSingle();
-    await supabase
+    const { error: eventUpdateError } = parentEventError
+      ? { error: parentEventError }
+      : await supabase
       .from("email_import_events")
       .update({
         status: hasFailed ? "failed" : "processed",
@@ -375,8 +395,21 @@ serve(async (request) => {
       })
       .eq("id", existing.email_import_event_id)
       .eq("status", "awaiting_review");
+    if (eventUpdateError) {
+      await reportEdgeFunctionError({
+        functionName: "email-import-review-submit",
+        error: eventUpdateError,
+        severity: "warning",
+        code: "EMAIL_IMPORT_EVENT_SUMMARY_FAILED",
+        phase: "finalize_event",
+        recovery: "degraded",
+        persistence: "persisted",
+        userId: existing.user_id,
+        context: { reviewId: existing.id },
+      });
+    }
     return inspectTerminal(supabase, existing.id, headers);
-  } catch (_) {
+  } catch (error) {
     if (claimedContext) {
       // The user may have left the Space while this submission was saving.
       // That failure is not retried: the review asks for a destination.
@@ -424,6 +457,17 @@ serve(async (request) => {
         }
       }
     }
+    await reportEdgeFunctionError({
+      functionName: "email-import-review-submit",
+      error,
+      code: "EMAIL_IMPORT_REVIEW_SUBMIT_FAILED",
+      phase: claimedContext ? "after_claim" : "before_claim",
+      retryable: true,
+      // Saved items keep their idempotency keys; a retry stores none twice.
+      persistence: claimedContext ? "unknown" : "not_persisted",
+      userId: claimedContext?.userId ?? null,
+      context: { reviewId: claimedContext?.reviewId ?? null },
+    });
     return new Response(JSON.stringify({ status: "retryable_failure" }), {
       status: 503,
       headers,

@@ -3,6 +3,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { type LogoDevCandidate } from "../shared/merchant-resolution.ts";
 import { searchLogoDevCandidates } from "../shared/logo-dev-discovery.ts";
 import {
@@ -19,6 +23,9 @@ function json(body: Record<string, unknown>, status = 200): Response {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }
+
+/** PostgreSQL invalid_text_representation, e.g. a malformed uuid. */
+const INVALID_TEXT_REPRESENTATION = "22P02";
 
 function validQuery(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -39,7 +46,10 @@ async function loadEditableExpense(params: {
     .eq("id", params.transactionId)
     .is("deleted_at", null)
     .maybeSingle();
-  if (error || !expense) return null;
+  // A malformed id names no transaction. Any other failure is an outage and
+  // must not be answered as "Transaction not found".
+  if (error && error.code !== INVALID_TEXT_REPRESENTATION) throw error;
+  if (!expense) return null;
   // Corrections train user-scoped evidence. Do not let a household role create
   // a mapping for the member who originally created a shared transaction.
   return expense.user_id === params.userId ? expense : null;
@@ -61,7 +71,7 @@ async function resolveEvidenceKey(params: {
   return typeof data === "string" && data.length > 0 ? data : null;
 }
 
-Deno.serve(withCors(async (req) => {
+Deno.serve(withEdgeErrorReporting("merchant-user-search", withCors(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -116,6 +126,15 @@ Deno.serve(withCors(async (req) => {
         p_merchant_id: null,
       });
       if (error) {
+        await reportEdgeFunctionError({
+          functionName: "merchant-user-search",
+          error,
+          code: "MERCHANT_RESET_FAILED",
+          phase: "clear",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: auth.userId,
+        });
         return json({ error: "Unable to reset merchant" }, 503);
       }
     }
@@ -253,13 +272,14 @@ Deno.serve(withCors(async (req) => {
     if (selectedSource === "manual") {
       candidate = { name: selectedName, domain: selectedDomain };
     } else if (selectedSource === "moneko") {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("merchants")
         .select("id, canonical_name, domain")
         .eq("id", selectedMerchantId)
         .eq("canonical_name", selectedName)
         .eq("domain", selectedDomain)
         .maybeSingle();
+      if (error && error.code !== INVALID_TEXT_REPRESENTATION) throw error;
       internalMerchant = data;
     } else {
       if (!logoDevSecretKey) {
@@ -389,6 +409,16 @@ Deno.serve(withCors(async (req) => {
     return json({ success: true, merchant });
   } catch (error) {
     console.error("[merchant-user-search]", error);
+    // Logo.dev outages are absorbed by the resolver; what reaches here is a
+    // database or RPC failure.
+    await reportEdgeFunctionError({
+      functionName: "merchant-user-search",
+      error,
+      code: "MERCHANT_SEARCH_FAILED",
+      phase: String(body.action),
+      retryable: true,
+      userId: auth.userId,
+    });
     return json({ error: "Merchant search is temporarily unavailable" }, 503);
   }
-}));
+})));

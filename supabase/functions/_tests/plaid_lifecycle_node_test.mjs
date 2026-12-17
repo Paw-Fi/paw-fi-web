@@ -22,7 +22,15 @@ async function handler(endpoint, client, overrides = {}) {
       authenticateUser: async () => ({ success: true, userId: user }),
       buildInternalInvokeHeaders: (key) => ({ "X-Moneko-Internal-Key": key, "X-Internal-Service-Secret": key }),
     },
-    "edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
+    "edge-error-alert.ts": {
+      reportEdgeFunctionError: async () => {},
+      reportEdgeFunctionErrorInBackground: () => {},
+      withEdgeErrorReporting: (_name, handler) => handler,
+      markEdgeErrorReported: (response) => response,
+    },
+    "plaid-error-report.ts": {
+      classifyPlaidFailure: () => ({ severity: "error", retryable: false, plaidCode: null }),
+    },
     "plaid-access.ts": {
       loadPlaidUserAccessState: async () => ({ isConvertedPaidUser: true }),
       canUsePlaidBankSync: () => true,
@@ -39,6 +47,7 @@ async function handler(endpoint, client, overrides = {}) {
     },
     "token-encryption.ts": { decryptSecret: async () => "access-test", encryptSecret: async () => "encrypted-test" },
     "plaid-client.ts": {
+      PlaidError: class PlaidError extends Error {},
       PLAID_PROVIDER: "plaid",
       getPlaidConfig: () => ({ products: ["transactions"] }),
       createPlaidLinkToken: async () => ({ link_token: "link-test", expiration: "2099-01-01T00:00:00Z" }),
@@ -129,6 +138,7 @@ test("Plaid exchange rejects a nonce from another Space before consuming a publi
     rpc: async () => ({ data: [{ id: "session" }], error: null }),
   }, {
     "plaid-client.ts": {
+      PlaidError: class PlaidError extends Error {},
       PLAID_PROVIDER: "plaid",
       exchangePublicToken: async () => { exchanged = true; throw new Error("Token was consumed"); },
       getPlaidAccountsWithItem: async () => ({}), removePlaidItem: async () => ({}),
@@ -192,6 +202,7 @@ test("Plaid idempotency recovery rejects an incomplete selected-account snapshot
     rpc: async () => ({ data: true, error: null }),
   }, {
     "plaid-client.ts": {
+      PlaidError: class PlaidError extends Error {},
       PLAID_PROVIDER: "plaid", exchangePublicToken: async () => { throw new Error("Retry must not exchange again"); },
       getPlaidAccountsWithItem: async () => ({ itemId: "item-test", accounts: [{ account_id: "first" }] }), removePlaidItem: async () => ({}),
     },

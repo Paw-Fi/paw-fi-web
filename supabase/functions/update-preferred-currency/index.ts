@@ -4,7 +4,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 // Types
 interface SetBudgetRequest {
@@ -24,7 +27,7 @@ function errorResponse(message: string, status = 400, details?: unknown) {
   return jsonResponse({ error: message, details }, status);
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -198,7 +201,8 @@ Deno.serve(withCors(async (req: Request) => {
         await reportEdgeFunctionError({
           functionName: "update-preferred-currency",
           error: insertErr,
-          context: { operation: "user_contacts.upsert_by_user_id", userId },
+          userId,
+          context: { operation: "user_contacts.upsert_by_user_id" },
         });
         return errorResponse("Failed to create contact", 500);
       }
@@ -217,10 +221,10 @@ Deno.serve(withCors(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "update-preferred-currency",
       error: updateErr,
+      userId,
       context: {
         operation: "user_contacts.update_preferred_currency",
         contactId,
-        userId,
       },
     });
     return errorResponse("Failed to update contact", 500);
@@ -238,9 +242,9 @@ Deno.serve(withCors(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "update-preferred-currency",
         error: syncErr,
+        userId: syncUserId,
         context: {
           operation: "user_contacts.sync_preferred_currency_by_user",
-          userId: syncUserId,
         },
       });
       return errorResponse("Failed to sync contact currency", 500);
@@ -253,4 +257,4 @@ Deno.serve(withCors(async (req: Request) => {
   };
 
   return jsonResponse({ ok: true, results });
-}));
+})));

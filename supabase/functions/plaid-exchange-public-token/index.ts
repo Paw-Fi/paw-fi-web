@@ -2,7 +2,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, getCorsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser, buildInternalInvokeHeaders } from "../shared/auth.ts";
 import { resolvePlaidConnectionAccess } from "../shared/plaid-connection-access.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { classifyPlaidFailure } from "../shared/plaid-error-report.ts";
 import {
   canUsePlaidBankSync,
   loadPlaidUserAccessState,
@@ -61,7 +67,9 @@ interface ExchangeRequest {
   linkCompletionNonce?: string;
 }
 
-Deno.serve(withCors(async (req) => {
+// The reporter sits inside withCors: withCors rebuilds the Response, which
+// would drop markEdgeErrorReported.
+Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-exchange-public-token", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -740,9 +748,13 @@ Deno.serve(withCors(async (req) => {
                 : String(logoError),
           }),
         );
+        // Cosmetic: the connection is created without a stored logo.
         await reportEdgeFunctionError({
           functionName: "plaid-exchange-public-token",
           error: logoError,
+          severity: "warning",
+          code: "PLAID_INSTITUTION_LOGO_FAILED",
+          recovery: "degraded",
           context: {
             stage: "institution_logo_fetch_store",
             institution_id: resolvedInstitutionId,
@@ -929,11 +941,17 @@ Deno.serve(withCors(async (req) => {
             console.error(
               `[plaid-exchange] Immediate bank-sync-processor trigger failed for connection ${connectionId}: ${processorResponse.status} ${processorError}`,
             );
+            // The sync job is queued; the scheduled processor run picks it up
+            // and the processor reports its own failures.
             await reportEdgeFunctionError({
               functionName: "plaid-exchange-public-token",
               error: new Error(
                 `Immediate bank-sync-processor trigger failed: ${processorResponse.status} ${processorError}`,
               ),
+              severity: "warning",
+              code: "SYNC_PROCESSOR_KICK_FAILED",
+              recovery: "degraded",
+              persistence: "persisted",
               context: {
                 stage: "trigger_bank_sync_processor",
                 connection_id: connectionId,
@@ -961,6 +979,10 @@ Deno.serve(withCors(async (req) => {
           await reportEdgeFunctionError({
             functionName: "plaid-exchange-public-token",
             error: processorError,
+            severity: "warning",
+            code: "SYNC_PROCESSOR_KICK_FAILED",
+            recovery: "degraded",
+            persistence: "persisted",
             context: {
               stage: "trigger_bank_sync_processor",
               connection_id: connectionId,
@@ -982,9 +1004,15 @@ Deno.serve(withCors(async (req) => {
               supabase,
             });
           } catch (rollbackError) {
+            // The failed exchange left a half-rolled-back bank connection
+            // while its Plaid Item is removed below.
             await reportEdgeFunctionError({
               functionName: "plaid-exchange-public-token",
               error: rollbackError,
+              code: "PLAID_EXCHANGE_ROLLBACK_FAILED",
+              phase: "post_exchange_local_rollback",
+              persistence: "partial",
+              userId: authResult.userId,
               context: {
                 stage: "post_exchange_local_rollback",
                 connection_id: connectionId,
@@ -1088,33 +1116,55 @@ Deno.serve(withCors(async (req) => {
     );
   } catch (error) {
     console.error("[plaid-exchange-public-token] Unexpected error", error);
-    await reportEdgeFunctionError({
-      functionName: "plaid-exchange-public-token",
-      error,
-      context: {
-        link_session_id: body.linkSessionId || null,
-        plaid_request_id:
-          error instanceof Error && "requestId" in error
-            ? (error as { requestId?: string }).requestId || null
-            : null,
-      },
-    });
     const errorMessage = error instanceof Error ? error.message : String(error);
     const isScopeMismatch = errorMessage.includes("different space");
-    return new Response(
-      JSON.stringify({
-        error: isScopeMismatch
-          ? "Bank connection belongs to a different wallet space"
-          : "Failed to exchange public token",
-        errorCode: isScopeMismatch ? "connection_scope_mismatch" : undefined,
-      }),
-      {
-        status: isScopeMismatch ? 409 : 500,
-        headers: { ...headers, "Content-Type": "application/json" },
-      },
+    const reportContext = {
+      link_session_id: body.linkSessionId || null,
+      plaid_request_id:
+        error instanceof Error && "requestId" in error
+          ? (error as { requestId?: string }).requestId || null
+          : null,
+    };
+    if (isScopeMismatch) {
+      // A supported refusal answered 409, not a server failure.
+      reportEdgeFunctionErrorInBackground({
+        functionName: "plaid-exchange-public-token",
+        error,
+        severity: "expected",
+        code: "CONNECTION_SCOPE_MISMATCH",
+        phase: "exchange_public_token",
+        context: reportContext,
+      });
+    } else {
+      // Plaid or institution outages are warnings; other failures are defects.
+      const failure = classifyPlaidFailure(error);
+      await reportEdgeFunctionError({
+        functionName: "plaid-exchange-public-token",
+        error,
+        severity: failure.severity,
+        code: failure.plaidCode ?? "PLAID_EXCHANGE_FAILED",
+        phase: "exchange_public_token",
+        retryable: failure.retryable,
+        persistence: "unknown",
+        context: reportContext,
+      });
+    }
+    return markEdgeErrorReported(
+      new Response(
+        JSON.stringify({
+          error: isScopeMismatch
+            ? "Bank connection belongs to a different wallet space"
+            : "Failed to exchange public token",
+          errorCode: isScopeMismatch ? "connection_scope_mismatch" : undefined,
+        }),
+        {
+          status: isScopeMismatch ? 409 : 500,
+          headers: { ...headers, "Content-Type": "application/json" },
+        },
+      ),
     );
   }
-}));
+})));
 
 interface PlaidDuplicateAccountRecord extends PlaidDuplicateAccountIdentity {
   bankAccountId: string;

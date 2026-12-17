@@ -23,6 +23,7 @@ import {
   householdSpendingEffectCents,
 } from "./household-summary-economics.ts";
 import { readWalletLedgerPages } from "./wallet-ledger-pages.ts";
+import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 
 const readRuntimeEnv = (name: string): string | null => {
   const env = (
@@ -199,6 +200,17 @@ export async function getFcmAccessToken(): Promise<string | null> {
     });
 
     if (!tokenResponse.ok) {
+      // Every push of this isolate fails until the token works again.
+      await reportEdgeFunctionError({
+        functionName: "shared/wallet-pocket-notification",
+        error: new Error(`FCM access token request failed: ${tokenResponse.status}`),
+        severity: "warning",
+        code: "FCM_ACCESS_TOKEN_FAILED",
+        phase: "fcm_access_token",
+        retryable: tokenResponse.status >= 500,
+        recovery: "degraded",
+        context: { provider: "fcm", status: tokenResponse.status },
+      });
       return null;
     }
 
@@ -206,6 +218,15 @@ export async function getFcmAccessToken(): Promise<string | null> {
     return tokenData.access_token as string;
   } catch (error) {
     console.error("[wallet-pocket-notification] FCM token error:", error);
+    await reportEdgeFunctionError({
+      functionName: "shared/wallet-pocket-notification",
+      error,
+      severity: "warning",
+      code: "FCM_ACCESS_TOKEN_FAILED",
+      phase: "fcm_access_token",
+      recovery: "degraded",
+      context: { provider: "fcm" },
+    });
     return null;
   }
 }
@@ -843,5 +864,17 @@ export async function sendWalletPocketNotificationBestEffort(params: {
       "[wallet-pocket-notification] Wallet pocket notification failed (non-blocking):",
       error,
     );
+    // The transaction is saved; only its push is missing.
+    await reportEdgeFunctionError({
+      functionName: "shared/wallet-pocket-notification",
+      error,
+      severity: "warning",
+      code: "WALLET_POCKET_NOTIFICATION_FAILED",
+      phase: "send_wallet_pocket_notification",
+      recovery: "degraded",
+      persistence: "persisted",
+      userId,
+      context: { expenseId },
+    });
   }
 }

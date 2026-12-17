@@ -4,10 +4,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { handleUpdateFinancialMonthStartDayRequest } from "../shared/financial-month-start-day.ts";
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-financial-month-start-day", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return handleUpdateFinancialMonthStartDayRequest(req, {
       supabase: null,
@@ -40,4 +43,4 @@ Deno.serve(withCors(async (req: Request) => {
     authenticate: authenticateUserOrInternalSecret,
     reportError: reportEdgeFunctionError,
   });
-}));
+})));

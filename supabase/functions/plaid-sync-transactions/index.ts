@@ -3,8 +3,12 @@ import { assertScopeAccess } from "../shared/accounts.ts";
 import { corsHeaders, getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUserOrInternal } from "../shared/auth.ts";
 import { decryptSecret } from "../shared/token-encryption.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { isTransientBankNetworkError } from "../shared/bank-retry.ts";
+import { classifyPlaidFailure } from "../shared/plaid-error-report.ts";
 import {
   canUsePlaidBankSync,
   loadPlaidUserAccessState,
@@ -81,7 +85,7 @@ interface SyncSummary {
   } | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -168,10 +172,10 @@ Deno.serve(async (req) => {
         await reportEdgeFunctionError({
           functionName: "plaid-sync-transactions",
           error: accountError,
+          userId: authResult.userId,
           context: {
             phase: "load_bank_account",
             bank_account_id: body.bankAccountId,
-            user_id: authResult.userId,
           },
         });
         return new Response(
@@ -237,10 +241,10 @@ Deno.serve(async (req) => {
       await reportEdgeFunctionError({
         functionName: "plaid-sync-transactions",
         error: connectionsError,
+        userId: authResult.userId,
         context: {
           phase: "load_bank_connections",
           connection_id: body.connectionId || null,
-          user_id: authResult.userId,
         },
       });
       return new Response(
@@ -306,10 +310,10 @@ Deno.serve(async (req) => {
       await reportEdgeFunctionError({
         functionName: "plaid-sync-transactions",
         error: bankAccountError,
+        userId: authResult.userId,
         context: {
           phase: "load_bank_accounts",
           connection_ids: connectionIds,
-          user_id: authResult.userId,
         },
       });
       return new Response(
@@ -429,7 +433,7 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+}));
 
 async function syncConnection(params: {
   connection: BankConnectionRow;
@@ -538,6 +542,22 @@ async function syncConnection(params: {
       error_message: summary.error,
       error_code: summary.errorCode,
       finished_at: new Date().toISOString(),
+    });
+    // The job queue (or the user) retries; a transport blip is a warning, any
+    // other lock RPC failure is a defect.
+    await reportEdgeFunctionError({
+      functionName: "plaid-sync-transactions",
+      error: lockResult.error,
+      severity: isTransientSyncTransportError(lockResult.error)
+        ? "warning"
+        : "error",
+      code: "LOCK_ACQUIRE_FAILED",
+      phase: "acquire_sync_lock",
+      retryable: true,
+      recovery: "retrying",
+      persistence: "not_persisted",
+      userId: params.userId,
+      context: { connection_id: params.connection.id },
     });
     return summary;
   }
@@ -924,12 +944,16 @@ async function syncConnection(params: {
         summary.status = "error";
         summary.errorCode = "POST_PROCESSING_FAILED";
         summary.error = "Transactions synced, but post-processing failed";
+        // The batch and cursor are committed; only the wallet rebind lagged.
         await reportEdgeFunctionError({
           functionName: "plaid-sync-transactions",
           error: postProcessingError,
-          context: {
-            phase: "post_process_after_atomic_batch",
-          },
+          code: "POST_PROCESSING_FAILED",
+          phase: "post_process_after_atomic_batch",
+          recovery: "degraded",
+          persistence: "persisted",
+          userId: params.userId,
+          context: { connection_id: params.connection.id },
         });
       }
     }
@@ -1013,14 +1037,26 @@ async function syncConnection(params: {
         }
       } catch (recurringError) {
         console.warn("[plaid-sync] Recurring refresh failed", recurringError);
+        // Transactions are committed and the recurring refresh stays pending,
+        // so scheduled recovery retries it. Provider or transport failures are
+        // warnings; anything else is a defect.
+        const recurringFailure = classifyPlaidFailure(recurringError);
         await reportEdgeFunctionError({
           functionName: "plaid-sync-transactions",
           error: isTransientSyncTransportError(recurringError)
             ? new Error("Bank sync transport failed after retries")
             : recurringError,
+          severity: recurringFailure.severity,
+          code: recurringFailure.plaidCode ?? "RECURRING_REFRESH_FAILED",
+          phase: "refresh_recurring_templates",
+          retryable: recurringFailure.retryable,
+          recovery: "retrying",
+          persistence: "persisted",
+          userId: params.userId,
           context: {
             phase: "refresh_recurring_templates",
             recurring_refresh_phase: recurringRefreshPhase,
+            connection_id: params.connection.id,
           },
         });
       }
@@ -1081,11 +1117,25 @@ async function syncConnection(params: {
         error_code: summary.errorCode,
         finished_at: new Date().toISOString(),
       });
+      // Retried by the job queue; bank-sync-processor reports an error once
+      // the job's retries are exhausted.
       await reportEdgeFunctionError({
         functionName: "plaid-sync-transactions",
         error: new Error("Bank sync transport failed after retries"),
+        severity: "warning",
+        code: "SYNC_NETWORK_ERROR",
+        retryable: true,
+        recovery: "retrying",
+        // A lost response to the atomic batch may still have committed; the
+        // cursor generation check makes the retry safe either way.
+        persistence:
+          syncDatabasePhase === "apply_atomic_sync_batch"
+            ? "unknown"
+            : "not_persisted",
+        userId: params.userId,
         context: {
           phase: "sync_network_error",
+          sync_database_phase: syncDatabasePhase,
           connection_id: params.connection.id,
         },
       });
@@ -1101,9 +1151,16 @@ async function syncConnection(params: {
         error_code: errorCode,
         finished_at: new Date().toISOString(),
       });
+      // The timed-out statement rolled back and the job queue retries.
       await reportEdgeFunctionError({
         functionName: "plaid-sync-transactions",
         error,
+        severity: "warning",
+        code: "SYNC_DATABASE_TIMEOUT",
+        retryable: true,
+        recovery: "retrying",
+        persistence: "not_persisted",
+        userId: params.userId,
         context: {
           phase: "sync_database_timeout",
           sync_database_phase: syncDatabasePhase,
@@ -1173,6 +1230,17 @@ async function syncConnection(params: {
             error_code: summary.errorCode,
             finished_at: new Date().toISOString(),
           });
+          await reportEdgeFunctionError({
+            functionName: "plaid-sync-transactions",
+            error: cursorResetError,
+            code: "CURSOR_RESET_FAILED",
+            phase: "reset_invalid_cursor",
+            retryable: true,
+            recovery: "retrying",
+            persistence: "not_persisted",
+            userId: params.userId,
+            context: { connection_id: params.connection.id },
+          });
           return summary;
         }
         if (cursorReset !== true) {
@@ -1228,20 +1296,47 @@ async function syncConnection(params: {
       error_code: errorCode,
       finished_at: new Date().toISOString(),
     });
+    // Nothing was committed: the batch and cursor apply in one transaction.
+    // Plaid or institution outages are warnings the job queue retries.
+    const failure = classifyPlaidFailure(error);
     await reportEdgeFunctionError({
       functionName: "plaid-sync-transactions",
       error,
+      severity: failure.severity,
+      code: errorCode ?? "PLAID_SYNC_FAILED",
+      phase: "sync_connection",
+      retryable: failure.retryable,
+      recovery: failure.retryable ? "retrying" : "failed",
+      persistence: "not_persisted",
+      userId: params.userId,
       context: {
         phase: "sync_connection",
         sync_database_phase: syncDatabasePhase,
         error_code: errorCode,
+        connection_id: params.connection.id,
       },
     });
   } finally {
-    await params.supabase.rpc("release_bank_sync_lock_v2", {
-      p_bank_connection_id: params.connection.id,
-      p_lock_token: lockToken,
-    });
+    const { error: releaseLockError } = await params.supabase.rpc(
+      "release_bank_sync_lock_v2",
+      {
+        p_bank_connection_id: params.connection.id,
+        p_lock_token: lockToken,
+      },
+    );
+    if (releaseLockError) {
+      // The lease expires on its own; until then syncs report SYNC_IN_PROGRESS.
+      await reportEdgeFunctionError({
+        functionName: "plaid-sync-transactions",
+        error: releaseLockError,
+        severity: "warning",
+        code: "LOCK_RELEASE_FAILED",
+        phase: "release_sync_lock",
+        recovery: "degraded",
+        userId: params.userId,
+        context: { connection_id: params.connection.id },
+      });
+    }
   }
 
   return summary;

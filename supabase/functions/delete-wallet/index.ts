@@ -2,6 +2,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { PLAID_PROVIDER } from "../shared/plaid-client.ts";
 import {
   SETTLED_EXPENSE_LOCKED_CODE,
@@ -142,7 +147,7 @@ async function hasReplacementDefaultWallet(params: {
   return Array.isArray(data) && data.length > 0;
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("delete-wallet", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -167,6 +172,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     const accountId = sanitizeUuid(body.accountId ?? null);
@@ -202,7 +208,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -284,6 +290,7 @@ Deno.serve(withCors(async (req: Request) => {
       throw settledError;
     }
     if (holdsSettled === true) {
+      reportSettledWalletLock(userId, accountId, "settled_precheck");
       return errorResponse(
         SETTLED_WALLET_LOCKED_MESSAGE,
         SETTLED_EXPENSE_LOCKED_CODE,
@@ -375,6 +382,21 @@ Deno.serve(withCors(async (req: Request) => {
         "[delete-wallet] bank provider cleanup failed",
         bankCleanupError,
       );
+      // The wallet is deleted; its bank account or Plaid connection may stay
+      // active (and keep syncing) until removed by hand.
+      await reportEdgeFunctionError({
+        functionName: "delete-wallet",
+        error: bankCleanupError,
+        code: "WALLET_BANK_CLEANUP_FAILED",
+        phase: "bank_cleanup",
+        recovery: "failed",
+        persistence: "persisted",
+        userId,
+        context: {
+          wallet_id: accountId,
+          linked_bank_account_id: account.linked_bank_account_id ?? null,
+        },
+      });
       bankCleanup = {
         ...bankCleanup,
         bankConnectionStatus:
@@ -398,6 +420,7 @@ Deno.serve(withCors(async (req: Request) => {
       });
     } catch (logoCleanupError) {
       console.error("[delete-wallet] logo cleanup failed", logoCleanupError);
+      reportLogoCleanupFailure(logoCleanupError, userId, accountId);
       logoCleanup = {
         ...logoCleanup,
         skippedReason: "cleanup_failed",
@@ -416,8 +439,20 @@ Deno.serve(withCors(async (req: Request) => {
     console.error("[delete-wallet]", error);
     const knownResponse = knownDeleteErrorResponse(error);
     if (knownResponse) {
+      if (knownResponse.status === 422) {
+        reportSettledWalletLock(userId, null, "delete_wallet_hard");
+      }
       return knownResponse;
     }
+    await reportEdgeFunctionError({
+      functionName: "delete-wallet",
+      error,
+      code: "WALLET_DELETE_FAILED",
+      phase: "delete_wallet",
+      // delete_wallet_hard is one transaction; reads before it write nothing.
+      persistence: "not_persisted",
+      userId,
+    });
 
     return jsonResponse(
       {
@@ -431,7 +466,45 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));
+
+// A meaningful final refusal: counted, alerting only at regression volume.
+function reportSettledWalletLock(
+  userId: string | null | undefined,
+  accountId: string | null,
+  phase: string,
+) {
+  reportEdgeFunctionErrorInBackground({
+    functionName: "delete-wallet",
+    error: SETTLED_EXPENSE_LOCKED_CODE,
+    severity: "expected",
+    code: SETTLED_EXPENSE_LOCKED_CODE,
+    phase,
+    retryable: false,
+    persistence: "not_persisted",
+    userId,
+    context: accountId ? { wallet_id: accountId } : undefined,
+  });
+}
+
+// The wallet is deleted; only its logo file stays in Storage.
+function reportLogoCleanupFailure(
+  error: unknown,
+  userId: string | null | undefined,
+  accountId: string,
+) {
+  reportEdgeFunctionErrorInBackground({
+    functionName: "delete-wallet",
+    error,
+    severity: "warning",
+    code: "WALLET_LOGO_CLEANUP_FAILED",
+    phase: "logo_cleanup",
+    recovery: "degraded",
+    persistence: "persisted",
+    userId,
+    context: { wallet_id: accountId },
+  });
+}
 
 async function cleanupWalletLogo(params: {
   supabase: FunctionSupabaseClient;
@@ -486,6 +559,7 @@ async function cleanupWalletLogo(params: {
 
   if (removeError) {
     console.error("[delete-wallet] logo cleanup failed", removeError);
+    reportLogoCleanupFailure(removeError, params.userId, params.accountId);
     return {
       logoUrl: params.logoUrl,
       storagePath,

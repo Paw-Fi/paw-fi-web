@@ -23,8 +23,13 @@ interface FinancialMonthStartDayHandlerDeps {
   reportError?: (input: {
     functionName: string;
     error: unknown;
+    severity?: "error";
+    code?: string;
+    phase?: string;
+    persistence?: "persisted" | "not_persisted";
+    userId?: string | null;
     context?: Record<string, unknown>;
-  }) => Promise<void>;
+  }) => Promise<unknown>;
   now?: () => Date;
 }
 
@@ -50,15 +55,28 @@ export function normalizeFinancialMonthStartDay(value: unknown): number | null {
   return null;
 }
 
+// The start day is a single column write: a failure leaves the previous
+// day (and every cycle derived from it) intact, so these are errors, not
+// partial writes.
 async function reportHandlerError(
   deps: FinancialMonthStartDayHandlerDeps,
   errorValue: unknown,
-  context: Record<string, unknown>,
+  details: {
+    phase: string;
+    persistence: "persisted" | "not_persisted";
+    userId?: string | null;
+    context: Record<string, unknown>;
+  },
 ) {
   await deps.reportError?.({
     functionName: "update-financial-month-start-day",
     error: errorValue,
-    context,
+    severity: "error",
+    code: "FINANCIAL_MONTH_START_DAY_UPDATE_FAILED",
+    phase: details.phase,
+    persistence: details.persistence,
+    userId: details.userId ?? null,
+    context: details.context,
   });
 }
 
@@ -141,14 +159,21 @@ export async function handleUpdateFinancialMonthStartDayRequest(
 
   if (contactErr) {
     await reportHandlerError(deps, contactErr, {
-      operation: "user_contacts.select",
-      hasPhone: Boolean(effectivePhone),
-      hasUserId: Boolean(userId),
+      phase: "user_contacts.select",
+      persistence: "not_persisted",
+      userId,
+      context: {
+        operation: "user_contacts.select",
+        hasPhone: Boolean(effectivePhone),
+        hasUserId: Boolean(userId),
+      },
     });
     return error("Failed to fetch contact", 500);
   }
 
   let contactId: string | null = contact?.id ?? null;
+  // A contact created here already stores the new start day.
+  const createdContact = !contactId;
   if (!contactId) {
     const updatedAt = (deps.now?.() ?? new Date()).toISOString();
     if (effectivePhone) {
@@ -167,8 +192,13 @@ export async function handleUpdateFinancialMonthStartDayRequest(
         .single();
       if (upsertErr) {
         await reportHandlerError(deps, upsertErr, {
-          operation: "user_contacts.upsert_by_phone",
-          hasUserId: Boolean(userId),
+          phase: "user_contacts.upsert_by_phone",
+          persistence: "not_persisted",
+          userId,
+          context: {
+            operation: "user_contacts.upsert_by_phone",
+            hasUserId: Boolean(userId),
+          },
         });
         return error("Failed to create contact", 500, upsertErr);
       }
@@ -188,8 +218,10 @@ export async function handleUpdateFinancialMonthStartDayRequest(
         .single();
       if (insertErr) {
         await reportHandlerError(deps, insertErr, {
-          operation: "user_contacts.upsert_by_user_id",
+          phase: "user_contacts.upsert_by_user_id",
+          persistence: "not_persisted",
           userId,
+          context: { operation: "user_contacts.upsert_by_user_id" },
         });
         return error("Failed to create contact", 500, insertErr);
       }
@@ -206,9 +238,13 @@ export async function handleUpdateFinancialMonthStartDayRequest(
 
   if (updateErr) {
     await reportHandlerError(deps, updateErr, {
-      operation: "user_contacts.update_financial_month_start_day",
-      contactId,
+      phase: "user_contacts.update_financial_month_start_day",
+      persistence: createdContact ? "persisted" : "not_persisted",
       userId,
+      context: {
+        operation: "user_contacts.update_financial_month_start_day",
+        contactId,
+      },
     });
     return error("Failed to update contact", 500, updateErr);
   }

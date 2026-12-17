@@ -4,7 +4,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { isFreeUser } from "../shared/is-free-user.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface UserContactRow {
   id: string;
@@ -41,7 +44,8 @@ async function selectBestContactForUser(
     await reportEdgeFunctionError({
       functionName: "verify-telegram-binding",
       error: preferred.error,
-      context: { operation: "user_contacts.select_preferred", userId },
+      userId,
+      context: { operation: "user_contacts.select_preferred" },
     });
     return null;
   }
@@ -66,7 +70,8 @@ async function selectBestContactForUser(
     await reportEdgeFunctionError({
       functionName: "verify-telegram-binding",
       error: fallback.error,
-      context: { operation: "user_contacts.select_fallback", userId },
+      userId,
+      context: { operation: "user_contacts.select_fallback" },
     });
     return null;
   }
@@ -150,7 +155,7 @@ async function sendTelegramPhoto(
   return res.ok;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request) => {
   const cors = getCorsHeaders(req.headers.get("Origin") ?? undefined);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
@@ -211,6 +216,16 @@ Deno.serve(async (req: Request) => {
       .gt("expires_at", new Date().toISOString())
       .single();
 
+    // No row (PGRST116) is a wrong or expired code; anything else is a
+    // database failure.
+    if (verifyError && verifyError.code !== "PGRST116") {
+      await reportEdgeFunctionError({
+        functionName: "verify-telegram-binding",
+        error: verifyError,
+        phase: "verification_lookup",
+        userId: user.id,
+      });
+    }
     if (verifyError || !verification) {
       return new Response(
         JSON.stringify({ error: "Invalid or expired verification code" }),
@@ -229,6 +244,14 @@ Deno.serve(async (req: Request) => {
       .select("id, subject")
       .maybeSingle();
 
+    if (claimError) {
+      await reportEdgeFunctionError({
+        functionName: "verify-telegram-binding",
+        error: claimError,
+        phase: "verification_claim",
+        userId: user.id,
+      });
+    }
     if (claimError || !claimedVerification) {
       return new Response(
         JSON.stringify({ error: "Invalid or expired verification code" }),
@@ -336,9 +359,9 @@ Deno.serve(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "verify-telegram-binding",
         error: upsertError,
+        userId: user.id,
         context: {
           operation: "user_contacts.bind_telegram",
-          userId: user.id,
           isValidChatId: Number.isFinite(chatId),
         },
       });
@@ -397,9 +420,15 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     console.error("Error:", error);
+    await reportEdgeFunctionError({
+      functionName: "verify-telegram-binding",
+      error,
+      phase: "unhandled_exception",
+      persistence: "unknown",
+    });
     return new Response(JSON.stringify({ error: "Internal server error" }), {
       status: 500,
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

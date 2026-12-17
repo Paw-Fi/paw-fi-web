@@ -274,3 +274,39 @@ Deno.test("update financial month start creates missing internal phone contact",
     { method: "eq", args: ["id", "contact-created"] },
   ]);
 });
+
+Deno.test("update financial month start reports a failed write once with its classification", async () => {
+  const userId = "00000000-0000-4000-8000-000000000001";
+  const reports: Array<Record<string, unknown>> = [];
+  const supabase = new FakeSupabase();
+  supabase.table.selectResult = {
+    data: [{ id: "contact-existing", user_id: userId }],
+    error: null,
+  };
+  supabase.table.updateError = { code: "57014", message: "statement timeout" };
+
+  const response = await handleUpdateFinancialMonthStartDayRequest(
+    request({ financialMonthStartDay: 25 }),
+    {
+      supabase,
+      authenticate: async () => ({ success: true, userId }),
+      reportError: async (input) => {
+        reports.push(input as Record<string, unknown>);
+      },
+    },
+  );
+
+  assertEquals(response.status, 500);
+  assertEquals(reports.length, 1);
+  assertEquals(reports[0].severity, "error");
+  assertEquals(reports[0].code, "FINANCIAL_MONTH_START_DAY_UPDATE_FAILED");
+  assertEquals(reports[0].phase, "user_contacts.update_financial_month_start_day");
+  // The single-column update failed: the previous start day still stands.
+  assertEquals(reports[0].persistence, "not_persisted");
+  // The user is counted through the reporter's hash, never as raw context.
+  assertEquals(reports[0].userId, userId);
+  assert(
+    !JSON.stringify(reports[0].context).includes(userId),
+    "raw user id must stay out of report context",
+  );
+});

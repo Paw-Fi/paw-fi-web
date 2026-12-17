@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-response-language.ts";
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
+import { isRetryableGeminiError } from "../supabase/functions/shared/gemini-retry.ts";
 import { loadHouseholdMembersWithNames } from "../supabase/functions/shared/bot/household-utils.ts";
 import {
   parseInteractiveDestinationPolicy,
@@ -92,7 +93,9 @@ function harness({
         return resolverSession;
       },
     },
-    "../shared/report-vertex-ai-failure.ts": {},
+    "../shared/report-vertex-ai-failure.ts": { reportVertexAiFailure: async () => {} },
+    "../shared/edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
+    "../shared/gemini-retry.ts": { isRetryableGeminiError },
     "../shared/user-categories.ts": {
       fetchUserCustomCategories: async () => [],
       fetchUserHiddenCategories: async () => [],

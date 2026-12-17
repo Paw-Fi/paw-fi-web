@@ -8,6 +8,10 @@ import {
 
 import { deriveKnownCashFlow } from "../generate-pocket-month-review/review-analysis.ts";
 import { buildPocketReviewResponseSchema } from "../generate-pocket-month-review/review-generation.ts";
+import {
+  type EdgeErrorRecord,
+  setEdgeErrorTransportForTests,
+} from "../shared/edge-error-alert.ts";
 
 // Import production pure functions without opening the Edge HTTP listener.
 const serve = Deno.serve;
@@ -463,6 +467,17 @@ Deno.test(
     let legacyHistory = false;
     const prompts: string[] = [];
     let suppliedContext: Record<string, unknown> = {};
+    const reports: EdgeErrorRecord[] = [];
+    setEdgeErrorTransportForTests(async (record) => {
+      reports.push(record);
+    });
+    // Background reports settle after the response.
+    const settledReports = async (count: number) => {
+      for (let attempt = 0; attempt < 50 && reports.length < count; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return reports.splice(0);
+    };
     const reply = (body: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), {
         headers: { "Content-Type": "application/json", ...headers },
@@ -808,6 +823,10 @@ Deno.test(
           "Explicit locale must override stored Arabic",
         );
       }
+      assert(
+        (await settledReports(0)).length === 0,
+        "Successful reviews and supported refusals report nothing",
+      );
       previousRpcFails = true;
       plan = "current";
       const failedHistory = await handler(request());
@@ -818,6 +837,14 @@ Deno.test(
       assert(
         Number(modelCalls) === 5,
         "Incomplete shared history must not reach the model",
+      );
+      const failedReports = await settledReports(1);
+      assert(
+        failedReports.length === 1 &&
+          failedReports[0].severity === "error" &&
+          failedReports[0].code === "POCKET_REVIEW_FAILED" &&
+          failedReports[0].phase === "load_previous_month",
+        "A failed required read is reported once as an error",
       );
       // Regression (Dev 2026-12-16): a first-plan answer using a category
       // from the previous catalog failed the whole review with 502. Users keep
@@ -876,7 +903,16 @@ Deno.test(
       assert(rejected.status === 502);
       assert((await rejected.json()).code === "AI_SUGGESTION_SCHEMA_INVALID");
       assert(prompts.length === 2, "Never more than one attempt per model");
+      const rejectedReports = await settledReports(1);
+      assert(
+        rejectedReports.length === 1 &&
+          rejectedReports[0].severity === "warning" &&
+          rejectedReports[0].code === "AI_SUGGESTION_SCHEMA_INVALID" &&
+          rejectedReports[0].recovery === "failed",
+        "Unusable AI answers are one warning, not an extra generic 5xx error",
+      );
     } finally {
+      setEdgeErrorTransportForTests(null);
       globalThis.fetch = originalFetch;
       envNames.forEach((name, index) =>
         priorEnv[index] == null

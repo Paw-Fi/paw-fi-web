@@ -75,3 +75,34 @@ Deno.test(
     assertEquals(await resolveAccountId("CNY"), null);
   },
 );
+
+Deno.test(
+  "email import account resolver: a failed wallet read is a retryable lookup error, never 'no wallet'",
+  async () => {
+    const { EmailImportAccountLookupError } = await import("../shared/email-import-account.ts");
+    const failing = {
+      from: () => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: "57014", message: "timeout" } }) }) }),
+      }),
+    };
+    const resolve = createEmailImportAccountResolver({
+      supabase: failing as never,
+      userId,
+      householdId: null,
+      accountId: personalAccountId,
+    });
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      let thrown: unknown = null;
+      try {
+        await resolve("EUR");
+      } catch (error) {
+        thrown = error;
+      }
+      assertEquals(thrown instanceof EmailImportAccountLookupError, true);
+    } finally {
+      console.error = originalError;
+    }
+  },
+);

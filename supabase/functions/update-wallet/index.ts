@@ -2,6 +2,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface RequestBody {
   userId?: string;
@@ -22,6 +27,21 @@ function jsonResponse(payload: unknown, status = 200) {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+// Database failures a retry can get past (no response, connection, pool,
+// timeout, lock or serialization). Anything else is the database refusing
+// this edit, which a retry repeats.
+const TRANSIENT_DB_CODE_PREFIXES = ["08", "53", "57P", "PGRST00"];
+const TRANSIENT_DB_CODES = new Set(["40001", "40P01", "55P03", "57014"]);
+
+function isTransientDbError(error: { code?: string | null }): boolean {
+  const code = String(error.code ?? "");
+  return (
+    code === "" ||
+    TRANSIENT_DB_CODES.has(code) ||
+    TRANSIENT_DB_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
+  );
 }
 
 function normalizeCurrency(value?: string | null): string | null {
@@ -68,7 +88,7 @@ function parseOptionalLogoUrl(
   }
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-wallet", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -93,6 +113,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     const accountId = sanitizeUuid(body.accountId ?? null);
@@ -128,7 +149,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -159,12 +180,14 @@ Deno.serve(withCors(async (req: Request) => {
     }
 
     if (householdId) {
-      const { data: membership } = await supabase
+      const { data: membership, error: membershipError } = await supabase
         .from("household_members")
         .select("id")
         .eq("household_id", householdId)
         .eq("user_id", userId)
         .maybeSingle();
+      // A failed read is not a refusal: 403 would drop a queued edit.
+      if (membershipError) throw membershipError;
       if (!membership) {
         return jsonResponse(
           { success: false, error: "Forbidden", code: "UNAUTHORIZED" },
@@ -311,6 +334,16 @@ Deno.serve(withCors(async (req: Request) => {
       );
       demotedDefaultIds = (demoted ?? []).map(({ id }) => String(id));
       if (resetError) {
+        await reportEdgeFunctionError({
+          functionName: "update-wallet",
+          error: resetError,
+          code: "WALLET_DEFAULT_RESET_FAILED",
+          phase: "reset_default_wallet",
+          retryable: true,
+          persistence: "not_persisted",
+          userId,
+          context: { wallet_id: accountId },
+        });
         return jsonResponse(
           {
             success: false,
@@ -341,24 +374,75 @@ Deno.serve(withCors(async (req: Request) => {
           .eq("is_archived", false);
         if (restoreError) {
           console.error("[update-account] default restore", restoreError);
+          // The currency's previous default stays demoted: no default.
+          await reportEdgeFunctionError({
+            functionName: "update-wallet",
+            error: restoreError,
+            severity: "critical",
+            code: "WALLET_DEFAULT_RESTORE_FAILED",
+            phase: "restore_default_wallet",
+            persistence: "partial",
+            userId,
+            context: { wallet_id: accountId, demoted_wallet_ids: demotedDefaultIds },
+          });
         }
+      }
+      // A transient database failure is retryable (500); only the database
+      // refusing this edit is final (400).
+      const isServerFailure = error == null || isTransientDbError(error);
+      if (isServerFailure) {
+        await reportEdgeFunctionError({
+          functionName: "update-wallet",
+          error: error ?? "Wallet update returned no row",
+          code: "WALLET_UPDATE_FAILED",
+          phase: "update_wallet",
+          retryable: true,
+          persistence: "not_persisted",
+          userId,
+          context: { wallet_id: accountId, dbCode: error?.code ?? null },
+        });
+      } else {
+        // Constraint, data and trigger refusals are business refusals; any
+        // other final database error (e.g. a missing column) is a defect.
+        const dbCode = String(error.code ?? "");
+        const isRefusal = ["22", "23", "P0"].some((prefix) =>
+          dbCode.startsWith(prefix)
+        ) || dbCode === "PGRST116";
+        reportEdgeFunctionErrorInBackground({
+          functionName: "update-wallet",
+          error,
+          severity: isRefusal ? "expected" : "error",
+          code: "WALLET_UPDATE_REFUSED",
+          phase: "update_wallet",
+          retryable: false,
+          persistence: "not_persisted",
+          userId,
+          context: { wallet_id: accountId, dbCode: error.code ?? null },
+        });
       }
       return jsonResponse(
         {
           success: false,
-          error:
-            error == null
-              ? "Failed to update account"
-              : "Wallet update is not allowed for the current state",
-          code: error == null ? "SERVER_ERROR" : "VALIDATION_ERROR",
+          error: isServerFailure
+            ? "Failed to update account"
+            : "Wallet update is not allowed for the current state",
+          code: isServerFailure ? "SERVER_ERROR" : "VALIDATION_ERROR",
         },
-        error == null ? 500 : 400,
+        isServerFailure ? 500 : 400,
       );
     }
 
     return jsonResponse({ success: true, data });
   } catch (error) {
     console.error("[update-account]", error);
+    await reportEdgeFunctionError({
+      functionName: "update-wallet",
+      error,
+      code: "WALLET_UPDATE_UNHANDLED",
+      phase: "update_wallet",
+      persistence: "unknown",
+      userId,
+    });
     return jsonResponse(
       {
         success: false,
@@ -368,4 +452,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

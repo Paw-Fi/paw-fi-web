@@ -4,7 +4,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface RequestBody {
   phone?: string;
@@ -34,7 +37,7 @@ function normalizePlatform(input?: string | null): string | null {
   return null;
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-preferred-platform", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -176,7 +179,8 @@ Deno.serve(withCors(async (req: Request) => {
         await reportEdgeFunctionError({
           functionName: "update-preferred-platform",
           error: insertErr,
-          context: { operation: "user_contacts.upsert_by_user_id", userId },
+          userId,
+          context: { operation: "user_contacts.upsert_by_user_id" },
         });
         return error("Failed to create contact", 500, insertErr);
       }
@@ -197,8 +201,8 @@ Deno.serve(withCors(async (req: Request) => {
       context: {
         operation: "user_contacts.update_platform",
         contactId,
-        userId,
       },
+      userId,
     });
     return error("Failed to update contact", 500, updateErr);
   }
@@ -207,4 +211,4 @@ Deno.serve(withCors(async (req: Request) => {
     ok: true,
     results: { contactId, platform: preferredPlatform },
   });
-}));
+})));

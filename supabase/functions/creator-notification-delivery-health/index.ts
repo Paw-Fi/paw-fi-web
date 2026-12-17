@@ -11,6 +11,10 @@ import {
   getNotificationHealthStatus,
   type NotificationOutcome,
 } from "../shared/creator-notification-health.ts";
+import {
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -33,7 +37,7 @@ const responseCache = new Map<
   { expiresAt: number; body: Record<string, unknown> }
 >();
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("creator-notification-delivery-health", async (req) => {
   const origin = req.headers.get("origin") ?? "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -202,6 +206,18 @@ serve(async (req) => {
     activeWebDevicesResult,
   ];
   const databaseReady = queryResults.every((result) => !result.error);
+  if (!databaseReady) {
+    // The dashboard still answers, showing the database check as unavailable.
+    const failedQueries = queryResults.filter((result) => result.error);
+    reportEdgeFunctionErrorInBackground({
+      functionName: "creator-notification-delivery-health",
+      error: failedQueries[0].error,
+      code: "DELIVERY_HEALTH_QUERY_FAILED",
+      phase: "load_delivery_health",
+      recovery: "degraded",
+      context: { failedQueryCount: failedQueries.length },
+    });
+  }
   const firebase = getFirebaseConfigurationHealth(
     firebaseServiceAccount,
     firebaseProjectId,
@@ -280,7 +296,7 @@ serve(async (req) => {
     body: responseBody,
   });
   return jsonResponse(responseBody, 200, corsHeaders);
-});
+}));
 
 function deviceCountQuery(platform?: "ios" | "android" | "web") {
   let query = supabase.from("devices").select("*", {

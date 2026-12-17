@@ -14,7 +14,11 @@ import {
   verifyUserMatch,
 } from "../shared/auth.ts";
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   isPrivateToAnotherMember,
   isRestrictedTransaction,
@@ -92,7 +96,42 @@ function errorResponse(
   );
 }
 
-Deno.serve(withCors(async (req: Request) => {
+// Refusals clients should already prevent; counted so a regression that
+// sends them in volume still alerts.
+function countExpectedRefusal(code: string, userId: string | null) {
+  reportEdgeFunctionErrorInBackground({
+    functionName: "delete-expense",
+    error: new Error(code),
+    severity: "expected",
+    code,
+    phase: "delete_expense",
+    retryable: false,
+    persistence: "not_persisted",
+    userId,
+  });
+}
+
+// A failed read or write is retryable, never a final 403/404 that would make
+// an outbox drop the delete while the row stays stored.
+async function serverFailure(
+  error: unknown,
+  code: string,
+  phase: string,
+  userId: string | null,
+) {
+  await reportEdgeFunctionError({
+    functionName: "delete-expense",
+    error,
+    code,
+    phase,
+    retryable: true,
+    persistence: "not_persisted",
+    userId,
+  });
+  return errorResponse("Failed to delete expense", 500);
+}
+
+Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -219,7 +258,10 @@ Deno.serve(withCors(async (req: Request) => {
       )
       .in("id", expenseIds);
 
-    if (error || !expenses) {
+    if (error) {
+      return await serverFailure(error, "EXPENSE_READ_FAILED", "load_expenses", userId);
+    }
+    if (!expenses) {
       return errorResponse("Expense not found", 404);
     }
 
@@ -280,12 +322,20 @@ Deno.serve(withCors(async (req: Request) => {
         .map((row) => [row.id, row.user_id as string]),
     );
 
-    const { data: householdRows } = householdIds.length
+    const { data: householdRows, error: householdReadError } = householdIds.length
       ? await supabase
           .from("households")
           .select("id, is_portfolio")
           .in("id", householdIds)
-      : { data: [] as { id: string; is_portfolio: boolean | null }[] };
+      : { data: [] as { id: string; is_portfolio: boolean | null }[], error: null };
+    if (householdReadError) {
+      return await serverFailure(
+        householdReadError,
+        "HOUSEHOLD_READ_FAILED",
+        "load_households",
+        userId,
+      );
+    }
 
     const householdPortfolioMap = new Map(
       (householdRows || []).map((row) => [row.id, row.is_portfolio === true]),
@@ -295,14 +345,22 @@ Deno.serve(withCors(async (req: Request) => {
       (id) => householdPortfolioMap.get(id) !== true,
     );
 
-    const { data: membershipRows } =
+    const { data: membershipRows, error: membershipReadError } =
       nonPortfolioHouseholdIds.length > 0
         ? await supabase
             .from("household_members")
             .select("household_id, role")
             .eq("user_id", userId)
             .in("household_id", nonPortfolioHouseholdIds)
-        : { data: [] as { household_id: string; role: string | null }[] };
+        : { data: [] as { household_id: string; role: string | null }[], error: null };
+    if (membershipReadError) {
+      return await serverFailure(
+        membershipReadError,
+        "HOUSEHOLD_MEMBERSHIP_READ_FAILED",
+        "load_memberships",
+        userId,
+      );
+    }
 
     const membershipSet = new Set(
       (membershipRows || []).map((row) => row.household_id),
@@ -407,6 +465,7 @@ Deno.serve(withCors(async (req: Request) => {
       .filter(({ reason }) => reason === "space_role")
       .map(({ id }) => id);
     if (roleRefusedIds.length > 0) {
+      countExpectedRefusal(SPACE_ROLE_REQUIRED_CODE, userId);
       return errorResponse(
         SPACE_EXPENSE_DELETE_FORBIDDEN_MESSAGE,
         403,
@@ -428,11 +487,17 @@ Deno.serve(withCors(async (req: Request) => {
           "[delete-expense] Unable to check settlement activity:",
           settledError,
         );
-        return errorResponse("Failed to delete expense", 500);
+        return await serverFailure(
+          settledError,
+          "SETTLEMENT_ACTIVITY_CHECK_FAILED",
+          "check_settlement_activity",
+          userId,
+        );
       }
       const settledExpenseIds = (Array.isArray(settledIds) ? settledIds : [])
         .map((value) => String(value));
       if (settledExpenseIds.length > 0) {
+        countExpectedRefusal(SETTLED_EXPENSE_LOCKED_CODE, userId);
         return errorResponse(
           SETTLED_EXPENSE_LOCKED_MESSAGE,
           422,
@@ -539,6 +604,7 @@ Deno.serve(withCors(async (req: Request) => {
         softDeleteError.code === "P0001" &&
         softDeleteError.message === "RECURRING_HAS_HISTORY"
       ) {
+        countExpectedRefusal("RECURRING_HAS_HISTORY", userId);
         return errorResponse(
           "A recurring series with history cannot be deleted. Stop it instead.",
           403,
@@ -551,13 +617,19 @@ Deno.serve(withCors(async (req: Request) => {
         softDeleteError.code === "P0001" &&
         softDeleteError.message === SETTLED_EXPENSE_LOCKED_CODE
       ) {
+        countExpectedRefusal(SETTLED_EXPENSE_LOCKED_CODE, userId);
         return errorResponse(
           SETTLED_EXPENSE_LOCKED_MESSAGE,
           422,
           SETTLED_EXPENSE_LOCKED_CODE,
         );
       }
-      return errorResponse("Failed to delete expense", 500);
+      return await serverFailure(
+        softDeleteError,
+        "EXPENSE_SOFT_DELETE_FAILED",
+        "soft_delete",
+        userId,
+      );
     }
 
     console.log("[delete-expense] Successfully deleted expenses", {
@@ -704,4 +776,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

@@ -13,6 +13,7 @@ async function sendEmailHandler() {
   const loaded = await loadModule("send-email/index.ts", {
     env: { SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY },
     stubs: {
+      "shared/edge-error-alert.ts": {},
       "https://deno.land/std@0.177.0/http/server.ts": { serve: (callback) => { handler = callback; } },
       "https://esm.sh/@supabase/supabase-js@2.49.4": {
         createClient: () => ({ from: () => { throw new Error("Unexpected database access"); } }),

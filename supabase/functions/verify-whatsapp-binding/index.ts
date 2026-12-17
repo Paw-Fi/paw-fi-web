@@ -5,7 +5,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { TWILIO_TEMPLATES } from "../shared/twilio-templates.ts";
 import { isFreeUser } from "../shared/is-free-user.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface UserContactRow {
   id: string;
@@ -118,7 +121,7 @@ async function mergeContacts(
   return true;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request) => {
   const cors = getCorsHeaders(req.headers.get("Origin") ?? undefined);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
@@ -222,6 +225,13 @@ Deno.serve(async (req: Request) => {
           "Verification lookup (public scope) error:",
           publicScoped.error,
         );
+        await reportEdgeFunctionError({
+          functionName: "verify-whatsapp-binding",
+          error: publicScoped.error,
+          phase: "verification_lookup_public",
+          userId: user.id,
+          context: { userScopeFailed: !!userScoped.error },
+        });
         return new Response(
           JSON.stringify({ error: "Failed to verify code" }),
           {
@@ -280,6 +290,14 @@ Deno.serve(async (req: Request) => {
       .select("id, phone_e164, subject, user_id")
       .maybeSingle();
 
+    if (claimError) {
+      await reportEdgeFunctionError({
+        functionName: "verify-whatsapp-binding",
+        error: claimError,
+        phase: "verification_claim",
+        userId: user.id,
+      });
+    }
     if (claimError || !claimedVerification) {
       return new Response(
         JSON.stringify({ error: "Invalid or expired verification code" }),
@@ -558,9 +576,15 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     console.error("Error:", error);
+    await reportEdgeFunctionError({
+      functionName: "verify-whatsapp-binding",
+      error,
+      phase: "unhandled_exception",
+      persistence: "unknown",
+    });
     return new Response(JSON.stringify({ error: "Internal server error" }), {
       status: 500,
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

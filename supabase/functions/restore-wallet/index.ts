@@ -3,6 +3,11 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
 import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import {
   countActiveWallets,
   FREE_WALLET_LIMIT,
   walletLimitReachedBody,
@@ -24,7 +29,7 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("restore-wallet", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -49,6 +54,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     const accountId = sanitizeUuid(body.accountId ?? null);
@@ -84,7 +90,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -113,12 +119,14 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
     if (householdId) {
-      const { data: membership } = await supabase
+      const { data: membership, error: membershipError } = await supabase
         .from("household_members")
         .select("id")
         .eq("household_id", householdId)
         .eq("user_id", userId)
         .maybeSingle();
+      // A failed read is not a refusal: 403 would drop a queued change.
+      if (membershipError) throw membershipError;
       if (!membership) {
         return jsonResponse(
           { success: false, error: "Forbidden", code: "UNAUTHORIZED" },
@@ -149,11 +157,30 @@ Deno.serve(withCors(async (req: Request) => {
         );
         if (countError) throw countError;
         if ((count ?? 0) >= FREE_WALLET_LIMIT) {
+          reportEdgeFunctionErrorInBackground({
+            functionName: "restore-wallet",
+            error: "WALLET_LIMIT_REACHED",
+            severity: "expected",
+            code: "WALLET_LIMIT_REACHED",
+            phase: "wallet_limit",
+            retryable: false,
+            persistence: "not_persisted",
+            userId,
+          });
           return jsonResponse(walletLimitReachedBody(), 403);
         }
       }
     } catch (error) {
       console.error("[restore-account] wallet limit check failed", error);
+      await reportEdgeFunctionError({
+        functionName: "restore-wallet",
+        error,
+        code: "WALLET_LIMIT_CHECK_FAILED",
+        phase: "wallet_limit",
+        retryable: true,
+        persistence: "not_persisted",
+        userId,
+      });
       return jsonResponse(
         {
           success: false,
@@ -173,6 +200,16 @@ Deno.serve(withCors(async (req: Request) => {
       .eq("id", accountId);
 
     if (restoreError) {
+      await reportEdgeFunctionError({
+        functionName: "restore-wallet",
+        error: restoreError,
+        code: "WALLET_RESTORE_FAILED",
+        phase: "restore_wallet",
+        retryable: true,
+        persistence: "not_persisted",
+        userId,
+        context: { wallet_id: accountId, dbCode: restoreError.code ?? null },
+      });
       return jsonResponse(
         {
           success: false,
@@ -189,6 +226,14 @@ Deno.serve(withCors(async (req: Request) => {
     });
   } catch (error) {
     console.error("[restore-account]", error);
+    await reportEdgeFunctionError({
+      functionName: "restore-wallet",
+      error,
+      code: "WALLET_RESTORE_UNHANDLED",
+      phase: "unhandled",
+      persistence: "not_persisted",
+      userId,
+    });
     return jsonResponse(
       {
         success: false,
@@ -198,4 +243,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

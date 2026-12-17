@@ -8,6 +8,7 @@ import {
   type SupabaseClient as SupabaseJsClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import {
   buildVerificationPrompt,
   sendWhatsAppMessage,
@@ -518,7 +519,7 @@ async function validateTwilioRequest(
 
 // --- Main Handler ---
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -1142,6 +1143,14 @@ Deno.serve(async (req: Request) => {
           .eq("key", idempotencyKey)
           .eq("result->>status", "failed")
           .select("key");
+        if (claimError) {
+          // The failed turn stays failed and this redelivery is dropped.
+          await reportBotBackendError({
+            functionName: "twilio-whatsapp-ai-bot",
+            phase: "idempotency_retake_failed_turn",
+            error: claimError,
+          });
+        }
         if (claimError || !Array.isArray(claimed) || claimed.length === 0) {
           return xmlResponse(buildTwimlMessage(null));
         }
@@ -1873,6 +1882,14 @@ Deno.serve(async (req: Request) => {
           "[twilio-whatsapp-ai-bot] Failed to send media WhatsApp message:",
           { error: sendResult.error, deliveryMode },
         );
+        await reportBotBackendError({
+          functionName: "twilio-whatsapp-ai-bot",
+          phase: "deliver_media_reply",
+          error: new Error(sendResult.error || "WhatsApp delivery failed"),
+          severity: "warning",
+          code: "WHATSAPP_REPLY_DELIVERY_FAILED",
+          context: { deliveryMode },
+        });
         const fallbackResult = await sendWhatsAppMessage(
           twilioAccountSid,
           twilioAuthToken,
@@ -1932,6 +1949,14 @@ Deno.serve(async (req: Request) => {
             totalChunks: (sendResult as any).totalChunks,
           },
         );
+        await reportBotBackendError({
+          functionName: "twilio-whatsapp-ai-bot",
+          phase: "deliver_api_reply",
+          error: new Error(sendResult.error || "WhatsApp delivery failed"),
+          severity: "warning",
+          code: "WHATSAPP_REPLY_DELIVERY_FAILED",
+          context: { deliveryMode },
+        });
         const fallbackResult = await sendWhatsAppMessage(
           twilioAccountSid,
           twilioAuthToken,
@@ -1989,6 +2014,14 @@ Deno.serve(async (req: Request) => {
             totalChunks: sendResult.totalChunks,
           },
         );
+        await reportBotBackendError({
+          functionName: "twilio-whatsapp-ai-bot",
+          phase: "deliver_long_reply",
+          error: new Error(sendResult.error || "WhatsApp delivery failed"),
+          severity: "warning",
+          code: "WHATSAPP_REPLY_DELIVERY_FAILED",
+          context: { deliveryMode },
+        });
         const fallbackResult = await sendWhatsAppMessage(
           twilioAccountSid,
           twilioAuthToken,
@@ -2064,6 +2097,15 @@ Deno.serve(async (req: Request) => {
             "[twilio-whatsapp-ai-bot] Async processing failed:",
             error,
           );
+          await reportBotBackendError({
+            functionName: "twilio-whatsapp-ai-bot",
+            phase: "process_async_request",
+            error,
+            ...(isRetryableGeminiError(error)
+              ? { severity: "warning" as const, retryable: true }
+              : {}),
+            context: { idempotencyKey },
+          });
           const errorMessage = buildInterruptedTurnText(
             twilioTurnLedger,
             userLang,
@@ -2193,6 +2235,19 @@ Deno.serve(async (req: Request) => {
         if (result.type === "done") {
           await deliverTwilioResponse(result.data, "api");
         } else {
+          console.error(
+            "[twilio-whatsapp-ai-bot] Processing failed:",
+            result.error,
+          );
+          await reportBotBackendError({
+            functionName: "twilio-whatsapp-ai-bot",
+            phase: "process_request",
+            error: result.error,
+            ...(isRetryableGeminiError(result.error)
+              ? { severity: "warning" as const, retryable: true }
+              : {}),
+            context: { idempotencyKey },
+          });
           const errorMessage = buildInterruptedTurnText(
             twilioTurnLedger,
             userLang,
@@ -2244,4 +2299,4 @@ Deno.serve(async (req: Request) => {
   );
 
   return xmlResponse(buildTwimlMessage(null));
-});
+}));

@@ -5,7 +5,10 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { getPriceId } from "../shared/stripe-subscription-prices.ts";
 import { createCheckoutSessionWithRetry } from "../shared/stripe-retry.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
@@ -25,9 +28,13 @@ const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
 const APP_URL = Deno.env.get("APP_URL") || "https://moneko.io";
 const REFERRAL_PROMO_CODE = "LIFETIME50";
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("accept-referral", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
+  // Failures below throw to the catch, which reports them once with the
+  // phase that failed.
+  let phase = "authenticate";
+  let reportUserId: string | null = null;
 
   try {
     // Handle CORS preflight
@@ -54,8 +61,9 @@ serve(async (req) => {
     }
 
     const refereeUserId = authResult.userId!;
+    reportUserId = refereeUserId;
 
-    const { code } = await req.json();
+    const { code } = (await req.json().catch(() => null)) ?? {};
 
     if (!code || typeof code !== "string") {
       return new Response(JSON.stringify({ error: "Invalid code parameter" }), {
@@ -73,6 +81,15 @@ serve(async (req) => {
       .eq("code", code.toUpperCase())
       .maybeSingle();
 
+    if (codeError) {
+      await reportEdgeFunctionError({
+        functionName: "accept-referral",
+        error: codeError,
+        code: "REFERRAL_CODE_LOOKUP_FAILED",
+        phase: "lookup_referral_code",
+        userId: refereeUserId,
+      });
+    }
     if (codeError || !referralCode) {
       console.error("Error looking up referral code:", codeError);
       return new Response(JSON.stringify({ error: "Invalid referral code" }), {
@@ -117,6 +134,7 @@ serve(async (req) => {
       );
     }
 
+    phase = "fetch_referee_contact";
     const { data: refereeContact, error: refereeContactError } = await supabase
       .from("user_contacts")
       .select("id, preferred_currency")
@@ -125,15 +143,6 @@ serve(async (req) => {
 
     if (refereeContactError) {
       console.error("Error fetching referee contact:", refereeContactError);
-      await reportEdgeFunctionError({
-        functionName: "accept-referral",
-        error: refereeContactError,
-        context: {
-          referrerUserId,
-          refereeUserId,
-          step: "fetch-referee-contact",
-        },
-      });
       throw refereeContactError;
     }
 
@@ -143,6 +152,7 @@ serve(async (req) => {
       referrerUserId
     ) {
       const refereeContactId = refereeContact.id;
+      phase = "fetch_referrer_contact";
       const { data: referrerContact, error: referrerContactError } =
         await supabase
           .from("user_contacts")
@@ -152,19 +162,11 @@ serve(async (req) => {
 
       if (referrerContactError) {
         console.error("Error fetching referrer contact:", referrerContactError);
-        await reportEdgeFunctionError({
-          functionName: "accept-referral",
-          error: referrerContactError,
-          context: {
-            referrerUserId,
-            refereeUserId,
-            step: "fetch-referrer-contact",
-          },
-        });
         throw referrerContactError;
       }
 
       if (referrerContact?.preferred_currency) {
+        phase = "update_referee_preferred_currency";
         const { error: updateContactError } = await supabase
           .from("user_contacts")
           .update({ preferred_currency: referrerContact.preferred_currency })
@@ -176,26 +178,30 @@ serve(async (req) => {
             "Error updating referee preferred currency:",
             updateContactError,
           );
-          await reportEdgeFunctionError({
-            functionName: "accept-referral",
-            error: updateContactError,
-            context: {
-              referrerUserId,
-              refereeUserId,
-              step: "update-referee-preferred-currency",
-            },
-          });
           throw updateContactError;
         }
       }
     }
 
     // Eligibility: Block users who already have premium/lifetime
-    const { data: existingSub } = await supabase
+    phase = "check_eligibility";
+    const { data: existingSub, error: existingSubError } = await supabase
       .from("subscriptions")
       .select("plan, status")
       .eq("user_id", refereeUserId)
       .maybeSingle();
+    if (existingSubError) {
+      // The eligibility guard below cannot run without the subscription row.
+      await reportEdgeFunctionError({
+        functionName: "accept-referral",
+        error: existingSubError,
+        code: "REFERRAL_ELIGIBILITY_LOOKUP_FAILED",
+        phase,
+        recovery: "degraded",
+        severity: "error",
+        userId: refereeUserId,
+      });
+    }
 
     if (
       existingSub &&
@@ -223,6 +229,15 @@ serve(async (req) => {
 
     if (refereeError || !referee) {
       console.error("Error fetching referee:", refereeError);
+      if (refereeError && refereeError.code !== "PGRST116") {
+        await reportEdgeFunctionError({
+          functionName: "accept-referral",
+          error: refereeError,
+          code: "REFERRAL_REFEREE_LOOKUP_FAILED",
+          phase: "fetch_referee",
+          userId: refereeUserId,
+        });
+      }
       return new Response(JSON.stringify({ error: "User not found" }), {
         status: 404,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -263,6 +278,7 @@ serve(async (req) => {
 
     if (!customerId) {
       console.log("Creating new Stripe customer for referee:", refereeUserId);
+      phase = "create_stripe_customer";
 
       const customer = await stripe.customers.create({
         email: referee.email,
@@ -274,13 +290,26 @@ serve(async (req) => {
 
       customerId = customer.id;
 
-      await supabase.from("user_stripe_mapping").upsert(
-        {
-          user_id: refereeUserId,
-          stripe_customer_id: customerId,
-        },
-        { onConflict: "user_id" },
-      );
+      const { error: mappingError } = await supabase
+        .from("user_stripe_mapping")
+        .upsert(
+          {
+            user_id: refereeUserId,
+            stripe_customer_id: customerId,
+          },
+          { onConflict: "user_id" },
+        );
+      if (mappingError) {
+        // Checkout still works; a later checkout creates another customer.
+        await reportEdgeFunctionError({
+          functionName: "accept-referral",
+          error: mappingError,
+          code: "STRIPE_CUSTOMER_MAPPING_NOT_SAVED",
+          phase: "save_stripe_customer_mapping",
+          recovery: "degraded",
+          userId: refereeUserId,
+        });
+      }
     }
 
     // Prevent same email between referrer and referee (even if different user IDs)
@@ -292,6 +321,13 @@ serve(async (req) => {
 
     if (referrerUserError) {
       console.error("Error fetching referrer:", referrerUserError);
+      await reportEdgeFunctionError({
+        functionName: "accept-referral",
+        error: referrerUserError,
+        code: "REFERRAL_REFERRER_LOOKUP_FAILED",
+        phase: "fetch_referrer",
+        userId: refereeUserId,
+      });
       return new Response(JSON.stringify({ error: "Referrer not found" }), {
         status: 404,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -335,6 +371,15 @@ serve(async (req) => {
       });
 
       if (promotionCodes.data.length === 0) {
+        // Configuration problem: every referral checkout is refused until the
+        // promotion code exists and is active in Stripe again.
+        await reportEdgeFunctionError({
+          functionName: "accept-referral",
+          error: new Error("Referral promotion code is missing or inactive"),
+          code: "REFERRAL_PROMO_CODE_UNAVAILABLE",
+          phase: "lookup_promotion_code",
+          userId: refereeUserId,
+        });
         return new Response(
           JSON.stringify({
             error: "Referral discount unavailable",
@@ -365,6 +410,13 @@ serve(async (req) => {
       promotionCodeId = promotionCode.id;
     } catch (promoError) {
       console.error("Error looking up referral promotion code:", promoError);
+      await reportEdgeFunctionError({
+        functionName: "accept-referral",
+        error: promoError,
+        code: "STRIPE_PROMO_CODE_LOOKUP_FAILED",
+        phase: "lookup_promotion_code",
+        userId: refereeUserId,
+      });
       return new Response(
         JSON.stringify({
           error: "Referral discount unavailable",
@@ -429,6 +481,7 @@ serve(async (req) => {
 
     // Create checkout session with retry. If stored customer is stale (deleted), recreate and retry.
     let session;
+    phase = "create_checkout_session";
     try {
       session = await createCheckoutSessionWithRetry(stripe, sessionConfig);
     } catch (sessionError) {
@@ -452,12 +505,22 @@ serve(async (req) => {
           metadata: { userId: refereeUserId },
         });
         customerId = newCustomer.id;
-        await supabase
+        const { error: retryMappingError } = await supabase
           .from("user_stripe_mapping")
           .upsert(
             { user_id: refereeUserId, stripe_customer_id: customerId },
             { onConflict: "user_id" },
           );
+        if (retryMappingError) {
+          await reportEdgeFunctionError({
+            functionName: "accept-referral",
+            error: retryMappingError,
+            code: "STRIPE_CUSTOMER_MAPPING_NOT_SAVED",
+            phase: "save_stripe_customer_mapping",
+            recovery: "degraded",
+            userId: refereeUserId,
+          });
+        }
         // Update config with new customer and retry
         sessionConfig.customer = customerId;
         session = await createCheckoutSessionWithRetry(stripe, sessionConfig);
@@ -495,7 +558,17 @@ serve(async (req) => {
 
     if (acceptanceError) {
       console.error("Error creating referral acceptance:", acceptanceError);
-      // Don't fail - session is already created
+      // Don't fail - session is already created. The Stripe webhook only
+      // completes referrals that have this row, so the referral is lost.
+      await reportEdgeFunctionError({
+        functionName: "accept-referral",
+        error: acceptanceError,
+        code: "REFERRAL_ACCEPTANCE_NOT_PERSISTED",
+        phase: "save_referral_acceptance",
+        persistence: "not_persisted",
+        userId: refereeUserId,
+        context: { checkoutSessionId: session.id },
+      });
     }
 
     return new Response(
@@ -511,6 +584,13 @@ serve(async (req) => {
     );
   } catch (error: any) {
     console.error("Error in accept-referral:", error);
+    await reportEdgeFunctionError({
+      functionName: "accept-referral",
+      error,
+      code: "REFERRAL_ACCEPT_FAILED",
+      phase,
+      userId: reportUserId,
+    });
     return new Response(
       JSON.stringify({
         error: "Internal server error",
@@ -522,4 +602,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

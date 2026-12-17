@@ -337,7 +337,12 @@ async function fixture(name, options = {}) {
     [SUPABASE_JS, { createClient: () => client }],
     [
       href("shared/edge-error-alert.ts"),
-      { reportEdgeFunctionError: async (report) => void reports.push(report) },
+      {
+        reportEdgeFunctionError: async (report) => void reports.push(report),
+        reportEdgeFunctionErrorInBackground: (report) => void reports.push(report),
+        withEdgeErrorReporting: (_name, handler) => handler,
+        markEdgeErrorReported: (response) => response,
+      },
     ],
     [href("shared/household-expense-notifications.ts"), {}],
     // No wallet is requested and the user has no default one.

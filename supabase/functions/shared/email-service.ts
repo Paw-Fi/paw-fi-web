@@ -30,6 +30,11 @@ export interface EmailOptions {
   idempotencyKey?: string;
   localize?: (language: string) => EmailContent;
   recipientUserId?: string;
+  /**
+   * "caller" when the caller reports the failure itself or queues the email
+   * again; the default reports a lost email as an error here.
+   */
+  failureReport?: "here" | "caller";
 }
 
 interface ResendApiResponse {
@@ -75,7 +80,12 @@ export async function sendEmail({
   idempotencyKey,
   localize,
   recipientUserId,
+  failureReport = "here",
 }: EmailOptions) {
+  // Diagnostics for the failure report; never the recipient, subject or body.
+  let phase = "resolve_language";
+  let providerStatus: number | null = null;
+  let attempts = 0;
   try {
     if (localize) {
       const language = await loadRecipientEmailLanguage(to, recipientUserId);
@@ -94,6 +104,7 @@ export async function sendEmail({
     }
 
     // Enforce rate limiting before sending
+    phase = "resend_send";
     await waitForRateLimit();
 
     // Send the actual email with retry logic for rate limit errors
@@ -102,6 +113,7 @@ export async function sendEmail({
 
     while (attempt < maxAttempts) {
       try {
+        attempts = attempt + 1;
         const response = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: {
@@ -129,6 +141,7 @@ export async function sendEmail({
           .json()
           .catch(() => ({}))) as ResendApiResponse;
         if (!response.ok) {
+          providerStatus = response.status;
           const message = getResendErrorMessage(
             result,
             `Resend API request failed with status ${response.status}`,
@@ -143,7 +156,7 @@ export async function sendEmail({
           if (isModifiedIdempotentRequest) {
             console.warn(
               "Email already sent for idempotency key; acknowledging modified retry",
-              { idempotencyKey, subject },
+              { idempotencyKey },
             );
             return {
               success: true,
@@ -211,11 +224,25 @@ export async function sendEmail({
 
     throw new Error("Failed to send email after maximum retry attempts");
   } catch (error) {
-    console.error("Error sending email:", error);
+    // Provider messages can quote the recipient address: the scrubbed message
+    // is in the report below.
+    console.error("Error sending email:", { phase, providerStatus, attempts });
+    // The provider retries above are exhausted (or the failure is final), so
+    // the email is lost unless the caller queues it again.
+    if (failureReport === "caller") {
+      return { success: false, error: (error as any).message };
+    }
     await reportEdgeFunctionError({
       functionName: "email-service",
       error,
-      context: { subject },
+      code: "EMAIL_DELIVERY_FAILED",
+      phase,
+      retryable: providerStatus === null || providerStatus === 429 ||
+        providerStatus >= 500,
+      recovery: "failed",
+      persistence: "not_persisted",
+      userId: recipientUserId ?? null,
+      context: { providerStatus, attempts },
     });
     return { success: false, error: (error as any).message };
   }
@@ -227,6 +254,7 @@ export async function sendUserEmail(
   name: string,
   emailTemplate: LocalizedEmailContent,
   idempotencyKey?: string,
+  failureReport: EmailOptions["failureReport"] = "here",
 ) {
   // Replace template variables
   const html = emailTemplate.html
@@ -252,6 +280,7 @@ export async function sendUserEmail(
     text,
     replyTo: "hello@moneko.io",
     idempotencyKey,
+    failureReport,
     localize: emailTemplate.localize
       ? (language) => {
         const localized = emailTemplate.localize!(language);

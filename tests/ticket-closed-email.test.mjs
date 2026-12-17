@@ -227,7 +227,17 @@ function server(options = {}) {
   );
   const sender = scope.exports;
   let handler;
-  scope.require = (path) => {
+  // The endpoint runs in its own context: it and the sender both import the
+  // error reporter, and their compiled top-level bindings would collide.
+  const endpointRequire = (path) => {
+    if (path.endsWith("edge-error-alert.ts")) {
+      return {
+        reportEdgeFunctionError: () => Promise.resolve(),
+        reportEdgeFunctionErrorInBackground: () => {},
+        withEdgeErrorReporting: (_name, value) => value,
+        markEdgeErrorReported: (response) => response,
+      };
+    }
     if (path.includes("/http/server.ts")) {
       return {
         serve: (value) => {
@@ -255,7 +265,7 @@ function server(options = {}) {
   };
   runInNewContext(
     compile(read("supabase/functions/send-email-raw/index.ts")),
-    scope,
+    { ...scope, require: endpointRequire, exports: {} },
   );
   return {
     reads,

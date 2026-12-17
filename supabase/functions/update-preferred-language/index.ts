@@ -5,7 +5,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizePreferredLanguage } from "../shared/currency-helpers.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface RequestBody {
   phone?: string;
@@ -30,7 +33,7 @@ function normalizeLanguage(input?: string | null): string | null {
   return normalizePreferredLanguage(String(input));
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-preferred-language", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -174,7 +177,8 @@ Deno.serve(withCors(async (req: Request) => {
         await reportEdgeFunctionError({
           functionName: "update-preferred-language",
           error: insertErr,
-          context: { operation: "user_contacts.upsert_by_user_id", userId },
+          userId,
+          context: { operation: "user_contacts.upsert_by_user_id" },
         });
         return error("Failed to create contact", 500, insertErr);
       }
@@ -196,11 +200,11 @@ Deno.serve(withCors(async (req: Request) => {
       context: {
         operation: "user_contacts.update_preferred_language",
         contactId,
-        userId,
       },
+      userId,
     });
     return error("Failed to update contact", 500, updateErr);
   }
 
   return json({ ok: true, results: { contactId, preferredLanguage } });
-}));
+})));

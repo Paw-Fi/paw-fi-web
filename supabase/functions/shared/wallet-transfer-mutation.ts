@@ -5,6 +5,10 @@ import { sanitizeUuid } from "./accounts.ts";
 import { parseSupportedCurrency } from "./currency-validator.ts";
 import { normalizeCalendarDateString } from "./date-normalization.ts";
 import { normalizeWalletTransferTime } from "./wallet-transfer-time.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+} from "./edge-error-alert.ts";
 
 // create-, update- and delete-wallet-transfer validate the request here and
 // write through `mutate_wallet_transfer_v2`: both legs and the optional fee
@@ -100,6 +104,17 @@ const SPLIT_FEE_REFUSALS = [
   "settlement_split_group_with_payments_is_immutable",
   "settlement_split_parent_account_scope_mismatch",
 ];
+
+// Final business refusals counted as expected: a sudden volume points to a
+// client or server regression (replays, stale edits, settled fees).
+const COUNTED_REFUSALS = new Set([
+  "IDEMPOTENCY_CONFLICT",
+  "TRANSFER_CLIENT_UPDATE_REQUIRED",
+  "TRANSFER_FEE_CONFLICT",
+  "SETTLED_EXPENSE_LOCKED",
+  "TRANSFER_DELETED",
+  "TRANSFER_FEE_SPLIT",
+]);
 
 /** Fields an edit's `baseline` may describe, as the database compares them. */
 export const WALLET_TRANSFER_BASELINE_FIELDS = [
@@ -454,7 +469,9 @@ export async function handleWalletTransferMutation(
       500,
     );
   }
-  const label = `[${operation}-wallet-transfer]`;
+  const functionName = `${operation}-wallet-transfer`;
+  const label = `[${functionName}]`;
+  let userId: string | null | undefined = null;
   try {
     let body: unknown;
     try {
@@ -489,8 +506,24 @@ export async function handleWalletTransferMutation(
         auth.statusCode ?? 401,
       );
     }
-    const userId = auth.isInternalService ? uuid(body.userId) : auth.userId;
+    userId = auth.isInternalService ? uuid(body.userId) : auth.userId;
     if (!userId) return fail("VALIDATION_ERROR", "Valid userId is required");
+    const refused = (key: string) => {
+      if (COUNTED_REFUSALS.has(key)) {
+        reportEdgeFunctionErrorInBackground({
+          functionName,
+          error: key,
+          severity: "expected",
+          code: key,
+          phase: "mutate_wallet_transfer",
+          retryable: false,
+          persistence: "not_persisted",
+          userId,
+          context: { operation },
+        });
+      }
+      return fail(key);
+    };
 
     const { data, error } = await supabase.rpc("mutate_wallet_transfer_v2", {
       p_actor_user_id: userId,
@@ -498,9 +531,9 @@ export async function handleWalletTransferMutation(
       p_payload: normalized.payload,
     });
     if (error) {
-      if (failures[error.message]) return fail(error.message);
+      if (failures[error.message]) return refused(error.message);
       if (SPLIT_FEE_REFUSALS.some((code) => error.message?.includes(code))) {
-        return fail("TRANSFER_FEE_SPLIT");
+        return refused("TRANSFER_FEE_SPLIT");
       }
       // A wallet check in the table trigger (a wallet archived or moved
       // between the function's checks and its write).
@@ -514,6 +547,18 @@ export async function handleWalletTransferMutation(
         error.code,
         error.message,
       );
+      // The database function is one transaction: a database error rolled
+      // both legs and the fee back. Without a code (network) it is unknown.
+      await reportEdgeFunctionError({
+        functionName,
+        error,
+        code: "WALLET_TRANSFER_RPC_FAILED",
+        phase: "mutate_wallet_transfer",
+        retryable: true,
+        persistence: error.code ? "rolled_back" : "unknown",
+        userId,
+        context: { operation, dbCode: error.code ?? null },
+      });
       return jsonResponse(
         {
           success: false,
@@ -525,6 +570,16 @@ export async function handleWalletTransferMutation(
     }
     if (!isRecord(data) || !isRecord(data.data)) {
       console.error(`${label} empty mutation result`);
+      // The transaction committed, but the reply cannot tell what it did.
+      await reportEdgeFunctionError({
+        functionName,
+        error: new Error("mutate_wallet_transfer_v2 returned no transfer"),
+        code: "WALLET_TRANSFER_EMPTY_RESULT",
+        phase: "mutate_wallet_transfer",
+        persistence: "unknown",
+        userId,
+        context: { operation },
+      });
       return jsonResponse(
         {
           success: false,
@@ -545,6 +600,15 @@ export async function handleWalletTransferMutation(
     return jsonResponse({ success: true, data: data.data });
   } catch (error) {
     console.error(label, error instanceof Error ? error.message : error);
+    await reportEdgeFunctionError({
+      functionName,
+      error,
+      code: "WALLET_TRANSFER_UNHANDLED",
+      phase: "handle_wallet_transfer",
+      persistence: "unknown",
+      userId,
+      context: { operation },
+    });
     return jsonResponse(
       {
         success: false,

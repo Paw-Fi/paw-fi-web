@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { getSubscriptionDisplayPrice } from "../shared/subscription-display-prices.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -32,7 +33,7 @@ function isPlatform(value: unknown): value is Platform {
   return value === "ios" || value === "android";
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("get-subscription-products", async (req: Request) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -133,4 +134,4 @@ serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

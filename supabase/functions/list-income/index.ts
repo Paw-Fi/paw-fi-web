@@ -6,6 +6,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -79,6 +80,12 @@ Deno.serve(withCors(async (req: Request) => {
     const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
+      await reportEdgeFunctionError({
+        functionName: "list-income",
+        error: new Error("Supabase configuration missing"),
+        code: "SERVER_CONFIG_MISSING",
+        phase: "configuration",
+      });
       return new Response(
         JSON.stringify({ error: "Server configuration error" }),
         {
@@ -168,12 +175,33 @@ Deno.serve(withCors(async (req: Request) => {
       new Set([...memberHouseholdIds, ...ownedHouseholdIds]),
     );
 
-    const { data: householdRows } = accessibleHouseholdIds.length
-      ? await supabaseAdmin
-        .from("households")
-        .select("id, is_portfolio")
-        .in("id", accessibleHouseholdIds)
-      : { data: [] as any[] };
+    const { data: householdRows, error: householdRowsError } =
+      accessibleHouseholdIds.length
+        ? await supabaseAdmin
+          .from("households")
+          .select("id, is_portfolio")
+          .in("id", accessibleHouseholdIds)
+        : { data: [] as any[], error: null };
+
+    // Without the caller's Spaces the filters below would silently drop
+    // portfolio income, answer an empty Space list, or refuse a Space the
+    // caller belongs to as forbidden.
+    const spacesError = memberRows.error ?? ownedRows.error ??
+      householdRowsError;
+    if (spacesError) {
+      await reportEdgeFunctionError({
+        functionName: "list-income",
+        error: spacesError,
+        code: "SPACE_ACCESS_READ_FAILED",
+        phase: "load_spaces",
+        retryable: true,
+        userId: callerId,
+      });
+      return new Response(JSON.stringify({ error: "Failed to fetch income" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     const portfolioHouseholdIds = (householdRows || [])
       .filter((h: any) => h?.is_portfolio === true)
@@ -328,6 +356,14 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (error) {
       console.error("[list-income] Database error:", error);
+      await reportEdgeFunctionError({
+        functionName: "list-income",
+        error,
+        code: "INCOME_READ_FAILED",
+        phase: "load_income",
+        retryable: true,
+        userId: callerId,
+      });
       return new Response(JSON.stringify({ error: "Failed to fetch income" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -545,6 +581,12 @@ Deno.serve(withCors(async (req: Request) => {
     );
   } catch (error) {
     console.error("[list-income] Error:", error);
+    await reportEdgeFunctionError({
+      functionName: "list-income",
+      error,
+      code: "LIST_INCOME_FAILED",
+      phase: "list_income",
+    });
     return new Response(
       JSON.stringify({
         success: false,

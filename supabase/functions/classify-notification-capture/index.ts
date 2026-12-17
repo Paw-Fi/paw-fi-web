@@ -8,6 +8,7 @@ import {
 } from "../shared/auth.ts";
 import {
   ANDROID_NOTIFICATION_CLASSIFIER_PIPELINE_VERSION,
+  AndroidNotificationClassificationError,
   type AndroidNotificationClassification,
   type AndroidNotificationCheckpoint,
   type AndroidNotificationInput,
@@ -528,6 +529,7 @@ Deno.serve(async (req: Request) => {
     body: Record<string, unknown>;
     status: number;
   } | null = null;
+  let reportUserId: string | null = null;
   try {
     const rawBody = await req.text();
     if (
@@ -585,6 +587,7 @@ Deno.serve(async (req: Request) => {
     if (!userId) {
       return respond({ success: false, error: "Unable to resolve user" }, 401);
     }
+    reportUserId = userId;
 
     setStage("subscription");
     const subscription = await loadLatestSubscriptionForUser(supabase, userId);
@@ -898,9 +901,19 @@ Deno.serve(async (req: Request) => {
         saved.response.status,
       );
       if (attemptNumber === 1) {
+        // The save endpoint reports its own server failures; a refusal (wrong
+        // wallet currency, a Space the user left, no Plus) is an answer.
+        const isServerFailure = saved.response.status >= 500;
         await reportEdgeFunctionError({
           functionName: "classify-notification-capture",
           error: new Error(saveFailureResult.diagnosticCode),
+          severity: isServerFailure ? "warning" : "expected",
+          code: saveFailureResult.diagnosticCode,
+          phase: stage,
+          retryable: saveFailureResult.retryable,
+          ...(isServerFailure ? { recovery: "retrying" as const } : {}),
+          persistence: isServerFailure ? "unknown" : "not_persisted",
+          userId,
           context: {
             stage,
             eventId,
@@ -1000,9 +1013,29 @@ Deno.serve(async (req: Request) => {
       if (failureLocation) {
         reportError.stack = `Error: ${failureResult.diagnosticCode}\n    at functions/${failureLocation}`;
       }
+      // A model timeout, rate limit or invalid answer is retried by the
+      // device; a refused credential or any other exception is an error.
+      const isProviderFailure =
+        error instanceof AndroidNotificationClassificationError &&
+        !failureResult.diagnostics.some((diagnostic) =>
+          [401, 403, 404].includes(Number(diagnostic.httpStatus))
+        );
       await reportEdgeFunctionError({
         functionName: "classify-notification-capture",
         error: reportError,
+        severity: isProviderFailure ? "warning" : "error",
+        code: failureResult.diagnosticCode,
+        phase: stage,
+        retryable: failureResult.retryable,
+        recovery: failureResult.retryable ? "retrying" : "failed",
+        persistence:
+          stage === "event_finalization"
+            ? "persisted"
+            : stage === "wallet_capture_save" ||
+                stage === "recurring_confirmation"
+              ? "unknown"
+              : "not_persisted",
+        userId: reportUserId,
         context: failureContext,
       });
     }

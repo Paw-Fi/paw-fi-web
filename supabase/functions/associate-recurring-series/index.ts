@@ -1,6 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
+import {
+  markEdgeErrorReported,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { reportRecurringFailure } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "associate-recurring-series";
 
 interface PaymentAssociation {
   importedTransactionId: string;
@@ -65,7 +72,7 @@ function isAssociationRequest(value: unknown): value is AssociationRequest {
   return [...imported].every((id) => !canonical.has(id));
 }
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS")
     return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST")
@@ -109,7 +116,17 @@ Deno.serve(withCors(async (req) => {
         /^(ASSOCIATION|OCCURRENCE)_[A-Z_]+$/.test(error.message ?? "")
           ? error.message
           : null;
-      if (!code) return unavailable();
+      if (!code) {
+        await reportRecurringFailure({
+          functionName: FUNCTION_NAME,
+          phase: "associate_series",
+          error,
+          status: 503,
+          code: "SERVER_ERROR",
+          userId: auth.userId,
+        });
+        return markEdgeErrorReported(unavailable());
+      }
       const status = code.endsWith("UNAUTHORIZED")
         ? 403
         : code === "ASSOCIATION_NOT_FOUND"
@@ -117,6 +134,14 @@ Deno.serve(withCors(async (req) => {
           : code === "ASSOCIATION_INVALID_INPUT"
             ? 400
             : 409;
+      await reportRecurringFailure({
+        functionName: FUNCTION_NAME,
+        phase: "associate_series",
+        error,
+        status,
+        code,
+        userId: auth.userId,
+      });
       return response({ success: false, code, error: code }, status);
     }
     if (
@@ -124,10 +149,31 @@ Deno.serve(withCors(async (req) => {
       typeof data !== "object" ||
       data.canonicalRecurringId?.toLowerCase() !==
         body.canonicalRecurringId.toLowerCase()
-    )
-      return unavailable();
+    ) {
+      // The association ran, but its result does not match the request.
+      await reportRecurringFailure({
+        functionName: FUNCTION_NAME,
+        phase: "association_result",
+        error: new Error("Association result does not match the request"),
+        status: 503,
+        code: "SERVER_ERROR",
+        userId: auth.userId,
+      });
+      return markEdgeErrorReported(unavailable());
+    }
     return response({ success: true, data });
-  } catch {
-    return unavailable();
+  } catch (error) {
+    await reportRecurringFailure({
+      functionName: FUNCTION_NAME,
+      phase: "unexpected_exception",
+      error,
+      status: 503,
+      code: "SERVER_ERROR",
+    });
+    return markEdgeErrorReported(unavailable());
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));

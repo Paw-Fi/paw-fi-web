@@ -41,7 +41,13 @@ import {
 } from "../shared/stripe-subscription-prices.ts";
 import { resolveStripeCurrentPeriodEnd } from "../shared/stripe-subscription-period.ts";
 import { resolveStripeSubscriptionUserCandidate } from "../shared/stripe-subscription-user.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  type EdgeErrorPersistence,
+  type EdgeErrorRecovery,
+  type EdgeErrorSeverity,
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   allowZeroAmountLifetimeGrants,
   isPositiveStripeAmount,
@@ -77,17 +83,27 @@ async function flushQueuedEmails(emails: QueuedEmail[]): Promise<void> {
         item.name,
         item.template,
         item.idempotencyKey,
+        "caller",
       );
       if (!result?.success) {
         throw new Error(result?.error || "Email provider rejected the email");
       }
     } catch (error) {
-      reportStripeWebhookError("flush_queued_emails", error, {
-        email: item.email,
-      });
+      // Stripe redelivers the event; the entitlement write already happened.
+      reportStripeWebhookError(
+        "flush_queued_emails",
+        error,
+        { idempotencyKey: item.idempotencyKey },
+        {
+          severity: "warning",
+          code: "WEBHOOK_EMAIL_DELIVERY_FAILED",
+          retryable: true,
+          recovery: "retrying",
+        },
+      );
       const msg = error instanceof Error ? error.message : String(error);
       console.error("Failed to send queued email:", {
-        email: item.email,
+        idempotencyKey: item.idempotencyKey,
         error: msg,
       });
       throw error;
@@ -262,18 +278,48 @@ const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey);
 // Dashboard URL for links in emails
 const DASHBOARD_URL = env.appUrl;
 
+interface StripeWebhookReportOptions {
+  severity?: EdgeErrorSeverity;
+  code?: string;
+  recovery?: EdgeErrorRecovery;
+  persistence?: EdgeErrorPersistence;
+  retryable?: boolean;
+}
+
+// Handlers report their own failure and rethrow it; the event-level catch must
+// not report the same error a second time.
+const reportedStripeWebhookErrors = new WeakSet<object>();
+
 function reportStripeWebhookError(
   phase: string,
   error: unknown,
   context?: Record<string, unknown>,
+  options: StripeWebhookReportOptions = {},
 ): Promise<boolean> {
+  if (error !== null && typeof error === "object") {
+    if (reportedStripeWebhookErrors.has(error)) return Promise.resolve(true);
+    reportedStripeWebhookErrors.add(error);
+  }
+  const { userId, ...diagnostics } = context ?? {};
+  // A permanent error is acknowledged and never redelivered: the payment
+  // event stays without its entitlement until someone resolves it.
+  const permanent = isPermanentWebhookError(error)
+    ? {
+      severity: "critical" as const,
+      code: error.code,
+      recovery: "failed" as const,
+      persistence: "not_persisted" as const,
+      retryable: false,
+    }
+    : {};
   const report = reportEdgeFunctionError({
     functionName: "stripe-webhook",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    userId: typeof userId === "string" ? userId : null,
+    ...permanent,
+    ...options,
+    context: diagnostics,
   });
   const edgeRuntime = (
     globalThis as unknown as {
@@ -359,12 +405,17 @@ async function cancelAndRefundDuplicateStripeSubscription(params: {
       duplicateSubscriptionId: params.subscription.id,
       latestInvoiceId,
       paymentIntentId,
-      amountPaid,
+      refunded: amountPaid > 0 && paymentIntentId !== null,
+    },
+    {
+      severity: "warning",
+      code: "DUPLICATE_STRIPE_SUBSCRIPTION_CANCELED",
+      recovery: "recovered",
     },
   );
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("stripe-webhook", async (req) => {
   const startTime = Date.now();
   const queuedEmails: QueuedEmail[] = [];
   let webhookEventId = "unknown";
@@ -427,7 +478,16 @@ serve(async (req) => {
 
       console.log(`Webhook verified: ${event.type} (${event.id})`);
     } catch (err) {
-      reportStripeWebhookError("verify_webhook_signature", err);
+      // An invalid signature is a refusal; a sudden volume means a secret
+      // mismatch, which the expected-volume regression alert catches.
+      reportStripeWebhookError(
+        "verify_webhook_signature",
+        err,
+        undefined,
+        env.stripeWebhookSecret
+          ? { severity: "expected", code: "WEBHOOK_SIGNATURE_INVALID" }
+          : { code: "WEBHOOK_SECRET_MISSING" },
+      );
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`Webhook signature verification failed:`, {
         error: msg,
@@ -701,10 +761,17 @@ serve(async (req) => {
         },
       );
     } catch (error: any) {
-      await reportStripeWebhookError("process_webhook_event", error, {
-        eventId: event.id,
-        eventType: event.type,
-      });
+      // Stripe redelivers on a non-2xx answer; a permanent error is
+      // acknowledged and classified critical by reportStripeWebhookError.
+      await reportStripeWebhookError(
+        "process_webhook_event",
+        error,
+        {
+          eventId: event.id,
+          eventType: event.type,
+        },
+        isPermanentWebhookError(error) ? {} : { retryable: true },
+      );
       const processingTime = Date.now() - startTime;
       const errorMessage = error instanceof Error
         ? error.message
@@ -769,7 +836,7 @@ serve(async (req) => {
       },
     );
   }
-});
+}));
 
 // Handler for refunded charges (revoke lifetime access if applicable)
 async function handleChargeRefunded(charge: Stripe.Charge, eventId: string) {
@@ -1094,8 +1161,7 @@ async function restoreLifetimeAccessAfterFailedRefund(params: {
       {
         refundId: params.refund.id,
         customerId: params.customerId,
-        mappedUserId: params.userId,
-        metadataUserId: paymentUserId,
+        userId: params.userId,
       },
     );
     return false;
@@ -1332,8 +1398,7 @@ async function getUserForStripeSubscription(
       {
         subscriptionId: subscription.id,
         customerId,
-        mappedUserId: candidate.userId,
-        metadataUserId: candidate.metadataUserId,
+        userId: candidate.userId,
       },
     );
     console.error(
@@ -1674,7 +1739,19 @@ async function handleSubscriptionUpdated(
       reportStripeWebhookError(
         "handle_subscription_updated_missing_user",
         new Error("No user mapping found for Stripe subscription customer"),
-        { customerId, subscriptionId: subscription.id },
+        {
+          customerId,
+          subscriptionId: subscription.id,
+          status: subscription.status,
+        },
+        isAccessGrantingStatus(subscription.status)
+          ? {
+            severity: "critical",
+            code: "STRIPE_SUBSCRIPTION_USER_NOT_RESOLVED",
+            recovery: "failed",
+            persistence: "not_persisted",
+          }
+          : { code: "STRIPE_SUBSCRIPTION_USER_NOT_RESOLVED" },
       );
       return;
     }
@@ -2670,8 +2747,7 @@ async function handleInvoicePaymentSucceeded(
           {
             invoiceId: invoice.id,
             customerId,
-            mappedUserId,
-            metadataUserId,
+            userId: mappedUserId,
           },
         );
         console.error(

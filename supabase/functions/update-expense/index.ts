@@ -25,7 +25,11 @@ import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.
 import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { resolveRecurrenceAnchorUpdate } from "../shared/recurrence-anchor.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+} from "../shared/edge-error-alert.ts";
 import {
   isPrivateToAnotherMember,
   isRestrictedTransaction,
@@ -105,6 +109,37 @@ const SETTLED_SPLIT_REFUSALS = [
 function isSettledSplitRefusal(error: { message?: string }): boolean {
   const message = String(error.message ?? "");
   return SETTLED_SPLIT_REFUSALS.some((code) => message.includes(code));
+}
+
+// guard_recurring_series_v1 refusals are final: the edit can never succeed
+// as sent. Counted as expected so a client regression that sends them in
+// volume still alerts.
+function recurringSeriesGuardResponse(
+  error: { code?: string; message?: string } | null | undefined,
+  phase: string,
+  userId: string | null | undefined,
+): Response | null {
+  const guardFailure = recurringSeriesGuardFailure(error);
+  if (!guardFailure) return null;
+  reportEdgeFunctionErrorInBackground({
+    functionName: "update-expense",
+    error: new Error(guardFailure.reason),
+    severity: "expected",
+    code: guardFailure.reason,
+    phase,
+    retryable: false,
+    persistence: "not_persisted",
+    userId,
+  });
+  return jsonResponse(
+    {
+      success: false,
+      code: "VALIDATION_ERROR",
+      reason: guardFailure.reason,
+      error: guardFailure.message,
+    },
+    guardFailure.status,
+  );
 }
 
 interface UpdateExpenseRequest {
@@ -577,14 +612,16 @@ Deno.serve(
         const sanitizedCategory = sanitizeCategoryName(rawCategory);
         updates.category = sanitizedCategory ?? "other";
         if (!sanitizedCategory && rawCategory.trim().length > 0) {
-          await reportEdgeFunctionError({
+          // The saved category is a fallback; the user's text never leaves here.
+          reportEdgeFunctionErrorInBackground({
             functionName: "update-expense",
             error: new Error("CATEGORY_SANITIZE_FALLBACK"),
-            context: {
-              expenseId,
-              rawCategory,
-              finalCategory: updates.category,
-            },
+            severity: "warning",
+            code: "CATEGORY_SANITIZE_FALLBACK",
+            phase: "sanitize_category",
+            recovery: "degraded",
+            userId,
+            context: { expenseId, rawCategoryLength: rawCategory.length },
           });
         }
         console.log(
@@ -1179,6 +1216,16 @@ Deno.serve(
             delete (updates as any)[key];
           }
         }
+      }
+      // A template's anchor_date moves only when its start date (the row
+      // date) moves; 6.0.0 clients rebuild it from the date on every edit.
+      const anchoredRecurrenceRule = resolveRecurrenceAnchorUpdate(
+        expense,
+        updates,
+      );
+      if (anchoredRecurrenceRule !== undefined) {
+        updates.recurrence_rule =
+          anchoredRecurrenceRule as typeof updates.recurrence_rule;
       }
       // A recurring row needs its schedule. Without it the database trigger
       // (validate_recurrence_rule) refuses the write, which surfaced as a 500.
@@ -2517,6 +2564,15 @@ Deno.serve(
             "VALIDATION_ERROR",
           );
         }
+        // The split RPC writes the template through guard_recurring_series_v1
+        // like the plain update below; its refusals are the same final 400,
+        // not a retryable server failure.
+        const splitGuardRefusal = recurringSeriesGuardResponse(
+          commitSplitError,
+          "commit_split_write",
+          userId,
+        );
+        if (splitGuardRefusal) return splitGuardRefusal;
         if (commitSplitError) {
           console.error(
             "[update-expense] Failed to commit split write:",
@@ -2566,6 +2622,12 @@ Deno.serve(
             "VALIDATION_ERROR",
           );
         }
+        const removeGuardRefusal = recurringSeriesGuardResponse(
+          removePreviousSplitError as { code?: string; message?: string } | null,
+          "remove_split_write",
+          userId,
+        );
+        if (removeGuardRefusal) return removeGuardRefusal;
         if (removePreviousSplitError) {
           console.error(
             "[update-expense] Failed to remove previous split group after scope change:",
@@ -2595,18 +2657,12 @@ Deno.serve(
           if (guardRevision && updateError.code === "PGRST116") {
             return retryRevision();
           }
-          const guardFailure = recurringSeriesGuardFailure(updateError);
-          if (guardFailure) {
-            return jsonResponse(
-              {
-                success: false,
-                code: "VALIDATION_ERROR",
-                reason: guardFailure.reason,
-                error: guardFailure.message,
-              },
-              guardFailure.status,
-            );
-          }
+          const guardRefusal = recurringSeriesGuardResponse(
+            updateError,
+            "expense_update",
+            userId,
+          );
+          if (guardRefusal) return guardRefusal;
           console.error("[update-expense] Update error:", updateError);
           if (updateError.code === "22P02") {
             return errorResponse(
@@ -2840,6 +2896,9 @@ Deno.serve(
         (updatedExpense as any)?.merchant_id &&
         !merchantKeptAsStored
       ) {
+        // The edit is already committed: learning the descriptor (like in
+        // save-expense) and the logo lookup below are best effort. Failing
+        // them answered a stored edit with a retryable 500.
         const { error } = await supabase.rpc(
           "record_confirmed_merchant_descriptor",
           {
@@ -2850,7 +2909,18 @@ Deno.serve(
               body.merchantEvidenceAllowStructured === true,
           },
         );
-        if (error) throw error;
+        if (error) {
+          reportEdgeFunctionErrorInBackground({
+            functionName: "update-expense",
+            error,
+            severity: "warning",
+            code: "MERCHANT_DESCRIPTOR_LEARNING_FAILED",
+            phase: "record_merchant_descriptor",
+            recovery: "degraded",
+            persistence: "persisted",
+            userId,
+          });
+        }
       }
 
       if ((updatedExpense as any)?.merchant_id) {
@@ -2859,7 +2929,18 @@ Deno.serve(
           .select("domain, logo_identifier")
           .eq("id", (updatedExpense as any).merchant_id)
           .maybeSingle();
-        if (merchantError) throw merchantError;
+        if (merchantError) {
+          reportEdgeFunctionErrorInBackground({
+            functionName: "update-expense",
+            error: merchantError,
+            severity: "warning",
+            code: "MERCHANT_ENRICHMENT_FAILED",
+            phase: "merchant_enrichment",
+            recovery: "degraded",
+            persistence: "persisted",
+            userId,
+          });
+        }
         (updatedExpense as any).merchant_domain = merchant?.domain ?? null;
         (updatedExpense as any).merchant_logo_url =
           merchant?.logo_identifier ?? null;

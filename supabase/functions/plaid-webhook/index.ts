@@ -1,7 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { authenticateInternalSecret } from "../shared/auth.ts";
+import { isTransientBankNetworkError } from "../shared/bank-retry.ts";
 import { PLAID_PROVIDER } from "../shared/plaid-client.ts";
 import { enqueuePlaidSyncJob } from "../shared/plaid-sync-jobs.ts";
 import { mergePlaidSyncStatusMetadata } from "../shared/plaid-sync-status.ts";
@@ -55,7 +61,7 @@ interface PlaidWebhookPayload {
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("plaid-webhook", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -148,6 +154,17 @@ Deno.serve(async (req) => {
           verificationToken,
         );
         if (!verificationResult.valid) {
+          // An expected refusal, counted so that a burst (forged traffic or a
+          // verification-key misconfiguration) reaches the digest.
+          reportEdgeFunctionErrorInBackground({
+            functionName: "plaid-webhook",
+            error: new Error("Plaid webhook signature verification failed"),
+            severity: "expected",
+            code: "PLAID_WEBHOOK_SIGNATURE_INVALID",
+            phase: "verify_signature",
+            retryable: false,
+            context: { has_verification_header: Boolean(verificationToken) },
+          });
           return new Response(
             JSON.stringify({ error: "Invalid webhook signature" }),
             {
@@ -266,14 +283,17 @@ Deno.serve(async (req) => {
       );
       if (claimError) throw claimError;
       if (claimed !== true) {
-        return new Response(JSON.stringify({ received: false, retry: true }), {
-          status: 503,
-          headers: {
-            ...headers,
-            "Content-Type": "application/json",
-            "Retry-After": "60",
-          },
-        });
+        // Another delivery holds the claim; Plaid redelivers. Not a failure.
+        return markEdgeErrorReported(
+          new Response(JSON.stringify({ received: false, retry: true }), {
+            status: 503,
+            headers: {
+              ...headers,
+              "Content-Type": "application/json",
+              "Retry-After": "60",
+            },
+          }),
+        );
       }
     }
 
@@ -534,9 +554,21 @@ Deno.serve(async (req) => {
     } catch {
       // Best-effort failure annotation only.
     }
+    // The event is queued for retry (and Plaid redelivers after a 500); a
+    // dead-lettered event is reported separately as an error. Timeouts and
+    // transport failures are therefore warnings.
+    const isTransientFailure =
+      errorCode === POSTGRES_STATEMENT_TIMEOUT_CODE ||
+      isTransientBankNetworkError(error);
     await reportEdgeFunctionError({
       functionName: "plaid-webhook",
       error,
+      severity: isTransientFailure ? "warning" : "error",
+      code: errorCode ?? "PLAID_WEBHOOK_PROCESSING_FAILED",
+      phase: "process_verified_webhook",
+      retryable: true,
+      recovery: "retrying",
+      persistence: "unknown",
       context: {
         phase: "process_verified_webhook",
         operation_phase: operationPhase,
@@ -545,15 +577,17 @@ Deno.serve(async (req) => {
         schema_probe: schemaProbe,
       },
     });
-    return new Response(
-      JSON.stringify({ error: "Failed to process webhook" }),
-      {
-        status: 500,
-        headers: { ...headers, "Content-Type": "application/json" },
-      },
+    return markEdgeErrorReported(
+      new Response(
+        JSON.stringify({ error: "Failed to process webhook" }),
+        {
+          status: 500,
+          headers: { ...headers, "Content-Type": "application/json" },
+        },
+      ),
     );
   }
-});
+}));
 
 async function transitionBankWebhookEvent(params: {
   supabase: ReturnType<typeof createClient>;
@@ -598,6 +632,10 @@ async function transitionBankWebhookEvent(params: {
       await reportEdgeFunctionError({
         functionName: "plaid-webhook",
         error: new Error(params.error || "Plaid webhook recovery exhausted"),
+        severity: "error",
+        code: "PLAID_WEBHOOK_DEAD_LETTER",
+        retryable: false,
+        recovery: "failed",
         context: {
           phase: "webhook_dead_letter",
           webhook_event_id: params.eventId,

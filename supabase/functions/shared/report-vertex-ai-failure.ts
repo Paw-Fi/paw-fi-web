@@ -1,10 +1,9 @@
-import { reportEdgeFunctionError } from "./edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  type ReportEdgeFunctionErrorInput,
+} from "./edge-error-alert.ts";
 
-type EdgeReporterInput = {
-  functionName: string;
-  error: unknown;
-  context?: Record<string, unknown>;
-};
+type EdgeReporterInput = ReportEdgeFunctionErrorInput;
 
 type ReportVertexAiFailureInput = {
   functionName: string;
@@ -12,7 +11,14 @@ type ReportVertexAiFailureInput = {
   phase: string;
   modelName?: string;
   context?: Record<string, unknown>;
-  reportImpl?: (input: EdgeReporterInput) => Promise<void>;
+  /** Classification; see shared/edge-error-alert.ts. Defaults to error. */
+  severity?: EdgeReporterInput["severity"];
+  code?: string;
+  retryable?: boolean;
+  recovery?: EdgeReporterInput["recovery"];
+  persistence?: EdgeReporterInput["persistence"];
+  userId?: string | null;
+  reportImpl?: (input: EdgeReporterInput) => Promise<unknown>;
   logImpl?: (...args: unknown[]) => void;
 };
 
@@ -26,6 +32,13 @@ export async function reportVertexAiFailure(
     await reportImpl({
       functionName: input.functionName,
       error: input.error,
+      ...(input.severity ? { severity: input.severity } : {}),
+      ...(input.code ? { code: input.code } : {}),
+      phase: input.phase,
+      ...(input.retryable !== undefined ? { retryable: input.retryable } : {}),
+      ...(input.recovery ? { recovery: input.recovery } : {}),
+      ...(input.persistence ? { persistence: input.persistence } : {}),
+      ...(input.userId ? { userId: input.userId } : {}),
       context: {
         provider: "vertex-ai",
         phase: input.phase,

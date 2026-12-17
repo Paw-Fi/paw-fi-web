@@ -1,9 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
+import { assertScopeAccessStrict, sanitizeUuid } from "../shared/accounts.ts";
 import { rebindBankAccountExpensesToWallet } from "../shared/bank-wallet-binding.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   hasPlusEntitlement,
   loadLatestSubscriptionForUser,
@@ -91,7 +95,7 @@ function parseOptionalLogoUrl(
   }
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -201,7 +205,11 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const canAccess = await assertScopeAccess(supabase, userId, householdId);
+    const canAccess = await assertScopeAccessStrict(
+      supabase,
+      userId,
+      householdId,
+    );
     if (!canAccess) {
       return jsonResponse(
         { success: false, error: "Forbidden scope", code: "UNAUTHORIZED" },
@@ -237,6 +245,16 @@ Deno.serve(withCors(async (req: Request) => {
         }
 
         if ((count ?? 0) >= FREE_WALLET_LIMIT) {
+          reportEdgeFunctionErrorInBackground({
+            functionName: "save-wallet",
+            error: "WALLET_LIMIT_REACHED",
+            severity: "expected",
+            code: "WALLET_LIMIT_REACHED",
+            phase: "wallet_limit",
+            retryable: false,
+            persistence: "not_persisted",
+            userId,
+          });
           return jsonResponse(walletLimitReachedBody(), 403);
         }
       }
@@ -600,6 +618,17 @@ Deno.serve(withCors(async (req: Request) => {
           .eq("is_archived", false);
         if (restoreError) {
           console.error("[save-account] default restore", restoreError);
+          // The currency's previous default stays demoted: no default.
+          await reportEdgeFunctionError({
+            functionName: "save-wallet",
+            error: restoreError,
+            severity: "critical",
+            code: "WALLET_DEFAULT_RESTORE_FAILED",
+            phase: "restore_default_wallet",
+            persistence: "partial",
+            userId,
+            context: { demoted_wallet_ids: demotedDefaultIds, currency },
+          });
         }
       }
       await reportSaveWalletServerError(
@@ -633,14 +662,34 @@ Deno.serve(withCors(async (req: Request) => {
       ? fallbackDefaultQuery.eq("household_id", householdId)
       : fallbackDefaultQuery.eq("user_id", userId).is("household_id", null);
 
-    const { data: fallbackDefault } = await fallbackDefaultQuery.maybeSingle();
+    const { data: fallbackDefault, error: fallbackDefaultError } =
+      await fallbackDefaultQuery.maybeSingle();
 
+    // Unread or absent default: promote the new wallet. The unique default
+    // index refuses the promotion (23505) when another default exists.
     if (!fallbackDefault) {
-      await supabase
+      const { error: promoteError } = await supabase
         .from("accounts")
         .update({ is_default: true })
         .eq("id", data.id);
-      data.is_default = true;
+      if (!promoteError) {
+        data.is_default = true;
+      } else if (promoteError.code !== "23505") {
+        await reportEdgeFunctionError({
+          functionName: "save-wallet",
+          error: promoteError,
+          severity: "critical",
+          code: "WALLET_DEFAULT_PROMOTION_FAILED",
+          phase: "promote_default_wallet",
+          persistence: "partial",
+          userId,
+          context: {
+            wallet_id: data.id,
+            currency,
+            default_read_failed: Boolean(fallbackDefaultError),
+          },
+        });
+      }
     }
 
     if (linkedBankAccountId != null) {
@@ -684,4 +733,4 @@ Deno.serve(withCors(async (req: Request) => {
       500,
     );
   }
-}));
+})));

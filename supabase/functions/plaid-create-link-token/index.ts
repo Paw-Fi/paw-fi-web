@@ -1,7 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, getCorsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { classifyPlaidFailure } from "../shared/plaid-error-report.ts";
 import {
   canUsePlaidBankSync,
   loadPlaidUserAccessState,
@@ -42,7 +47,9 @@ interface CreateLinkTokenRequest {
   mode?: "new" | "update" | "reconnect" | "duplicate_blocked";
 }
 
-Deno.serve(withCors(async (req) => {
+// The reporter sits inside withCors: withCors rebuilds the Response, which
+// would drop markEdgeErrorReported.
+Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-create-link-token", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -236,10 +243,10 @@ Deno.serve(withCors(async (req) => {
         await reportEdgeFunctionError({
           functionName: "plaid-create-link-token",
           error: connectionError,
+          userId: authResult.userId,
           context: {
             phase: "load_existing_connection",
             connection_id: resolvedConnectionId,
-            user_id: authResult.userId,
           },
         });
         return new Response(
@@ -404,18 +411,26 @@ Deno.serve(withCors(async (req) => {
     );
   } catch (error) {
     console.error("[plaid-create-link-token] Unexpected error", error);
+    // Plaid or institution outages are warnings; other failures are defects.
+    const failure = classifyPlaidFailure(error);
     await reportEdgeFunctionError({
       functionName: "plaid-create-link-token",
       error,
+      severity: failure.severity,
+      code: failure.plaidCode ?? "PLAID_LINK_TOKEN_FAILED",
+      phase: "create_link_token",
+      retryable: failure.retryable,
     });
-    return new Response(
-      JSON.stringify({
-        error: "Failed to create link token",
-      }),
-      {
-        status: 500,
-        headers: { ...headers, "Content-Type": "application/json" },
-      },
+    return markEdgeErrorReported(
+      new Response(
+        JSON.stringify({
+          error: "Failed to create link token",
+        }),
+        {
+          status: 500,
+          headers: { ...headers, "Content-Type": "application/json" },
+        },
+      ),
     );
   }
-}));
+})));

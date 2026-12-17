@@ -6,7 +6,10 @@ import { createEmailTranslator } from "../shared/automated-email-localization.ts
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import { htmlToText } from "../shared/email-html-to-text.ts";
 import {
@@ -47,7 +50,7 @@ interface SubscriptionBindingEmailContext {
   isOwnerTrialing: boolean;
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -110,6 +113,14 @@ serve(async (req) => {
     );
     if (acceptanceError || !acceptance) {
       console.error("Error accepting household invitation:", acceptanceError);
+      await reportEdgeFunctionError({
+        functionName: "households-accept-invite",
+        error: acceptanceError ?? new Error("Invite acceptance returned no result"),
+        code: "INVITE_ACCEPT_RPC_FAILED",
+        phase: "accept_invite",
+        persistence: "unknown",
+        userId: user.id,
+      });
       return new Response(
         JSON.stringify({ error: "Failed to join household" }),
         {
@@ -141,6 +152,16 @@ serve(async (req) => {
         },
       };
       const mapped = errors[acceptance.error_code];
+      if (!mapped) {
+        await reportEdgeFunctionError({
+          functionName: "households-accept-invite",
+          error: new Error("Unmapped invite acceptance error code"),
+          code: "INVITE_ACCEPT_UNMAPPED_CODE",
+          phase: "accept_invite",
+          userId: user.id,
+          context: { errorCode: String(acceptance.error_code ?? "") },
+        });
+      }
       return new Response(
         JSON.stringify({
           error: mapped?.message ?? "Failed to join household",
@@ -182,15 +203,6 @@ serve(async (req) => {
           "[accept-invite] Error fetching invitee contact:",
           inviteeContactError,
         );
-        await reportEdgeFunctionError({
-          functionName: "households-accept-invite",
-          error: inviteeContactError,
-          context: {
-            inviteId: invite?.id,
-            step: "fetch-invitee-contact",
-            userId: user.id,
-          },
-        });
         throw inviteeContactError;
       }
 
@@ -213,16 +225,6 @@ serve(async (req) => {
             "[accept-invite] Error fetching inviter contact:",
             inviterContactError,
           );
-          await reportEdgeFunctionError({
-            functionName: "households-accept-invite",
-            error: inviterContactError,
-            context: {
-              inviterUserId,
-              inviteId: invite?.id,
-              step: "fetch-inviter-contact",
-              userId: user.id,
-            },
-          });
           throw inviterContactError;
         }
 
@@ -238,14 +240,18 @@ serve(async (req) => {
               "[accept-invite] Error updating invitee preferred currency:",
               updateContactError,
             );
+            // The member joined; only the currency default was not copied.
             await reportEdgeFunctionError({
               functionName: "households-accept-invite",
               error: updateContactError,
+              severity: "warning",
+              code: "INVITEE_CURRENCY_UPDATE_FAILED",
+              phase: "update-invitee-preferred-currency",
+              recovery: "degraded",
+              userId: user.id,
               context: {
                 inviteId: invite?.id,
-                inviterUserId,
                 step: "update-invitee-preferred-currency",
-                userId: user.id,
               },
             });
             throw updateContactError;
@@ -280,6 +286,12 @@ serve(async (req) => {
           "[accept-invite] Error fetching household:",
           householdError,
         );
+        await reportSubscriptionBindingFailure(
+          householdError ?? new Error("Household not found after acceptance"),
+          "load_household",
+          user.id,
+          invite.id,
+        );
       } else {
         console.log(`[accept-invite] Household owner: ${household.owner_id}`);
 
@@ -298,6 +310,12 @@ serve(async (req) => {
           console.error(
             "[accept-invite] Error checking owner subscription:",
             ownerSubError,
+          );
+          await reportSubscriptionBindingFailure(
+            ownerSubError,
+            "load_owner_subscription",
+            user.id,
+            invite.id,
           );
         } else if (!ownerSub) {
           console.log(
@@ -371,6 +389,12 @@ serve(async (req) => {
               console.warn(
                 "[accept-invite] Skipping subscription binding because grant limit check failed",
               );
+              await reportSubscriptionBindingFailure(
+                grantCountError ?? existingGrantError,
+                "check_grant_limit",
+                user.id,
+                invite.id,
+              );
             } else if (hasReachedGrantLimit) {
               console.log(
                 `[accept-invite] Subscription grant limit reached for owner ${subscriptionGrantOwnerId}; invitee will join without shared subscription access (limit: ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT})`,
@@ -396,6 +420,12 @@ serve(async (req) => {
                   details: bindError.details,
                   hint: bindError.hint,
                 });
+                await reportSubscriptionBindingFailure(
+                  bindError,
+                  "bind_subscription",
+                  user.id,
+                  invite.id,
+                );
               } else if (bindResult) {
                 console.log(
                   `✅ [accept-invite] User ${user.id} successfully bound to household subscription`,
@@ -457,6 +487,12 @@ serve(async (req) => {
                   console.warn(
                     "[accept-invite] WARNING: RPC returned true but no subscription found!",
                   );
+                  await reportSubscriptionBindingFailure(
+                    new Error("Bound subscription not found after binding"),
+                    "verify_binding",
+                    user.id,
+                    invite.id,
+                  );
                 }
               } else {
                 console.log(
@@ -478,7 +514,13 @@ serve(async (req) => {
         error,
       );
       console.error("[accept-invite] Error stack:", errorStack);
-      // Don't fail the invite acceptance, just log the error
+      // Don't fail the invite acceptance, but record the failure
+      await reportSubscriptionBindingFailure(
+        error,
+        "bind_subscription_unexpected",
+        user.id,
+        invite.id,
+      );
     }
 
     // 4. Notify ALL household members about new member joining
@@ -542,6 +584,16 @@ serve(async (req) => {
         "[accept-invite] Error fetching household members:",
         membersError,
       );
+      // Existing members are not told about the new member.
+      await reportEdgeFunctionError({
+        functionName: "households-accept-invite",
+        error: membersError,
+        code: "MEMBER_JOINED_NOTIFICATION_FAILED",
+        phase: "load_members_for_notifications",
+        persistence: "not_persisted",
+        userId: user.id,
+        context: { inviteId: invite.id },
+      });
     }
 
     const notifications: Array<{
@@ -608,10 +660,6 @@ serve(async (req) => {
       console.log(
         `[accept-invite] Inserting ${notifications.length} total notifications into notification_events table`,
       );
-      console.log(
-        "[accept-invite] Notification events:",
-        JSON.stringify(notifications, null, 2),
-      );
 
       const { data: insertedEvents, error: notificationError } = await supabase
         .from("notification_events")
@@ -629,16 +677,24 @@ serve(async (req) => {
           details: notificationError.details,
           hint: notificationError.hint,
         });
-        // Don't fail the invite acceptance, but log the error for investigation
+        // Don't fail the invite acceptance, but record it for investigation
+        await reportEdgeFunctionError({
+          functionName: "households-accept-invite",
+          error: notificationError,
+          code: "MEMBER_JOINED_NOTIFICATION_FAILED",
+          phase: "insert_notifications",
+          persistence: "not_persisted",
+          userId: user.id,
+          context: {
+            inviteId: invite.id,
+            notificationCount: notifications.length,
+          },
+        });
       } else {
         console.log(
           `[accept-invite] ✅ Successfully inserted ${
             insertedEvents?.length || 0
           } notification events`,
-        );
-        console.log(
-          "[accept-invite] Inserted events:",
-          JSON.stringify(insertedEvents, null, 2),
         );
       }
     } else {
@@ -659,6 +715,13 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-accept-invite",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+      persistence: "unknown",
+    });
     return new Response(
       JSON.stringify({ error: "An unexpected error occurred" }),
       {
@@ -667,7 +730,25 @@ serve(async (req) => {
       },
     );
   }
-});
+}));
+
+/** The member joined; shared Plus access may be missing. */
+async function reportSubscriptionBindingFailure(
+  error: unknown,
+  phase: string,
+  userId: string,
+  inviteId: string,
+) {
+  await reportEdgeFunctionError({
+    functionName: "households-accept-invite",
+    error,
+    code: "SUBSCRIPTION_BINDING_FAILED",
+    phase,
+    persistence: "not_persisted",
+    userId,
+    context: { inviteId },
+  });
+}
 
 async function sendSubscriptionBindingEmails(params: {
   inviterUserId: string | null;

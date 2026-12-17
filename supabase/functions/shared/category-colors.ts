@@ -710,9 +710,8 @@ export function normalizeCategory(raw: string | null): string {
     return categoryMappings[normalized];
   }
 
-  console.warn(
-    `[normalizeCategory] Unknown category "${raw}" mapped to "other"`,
-  );
+  // The label itself is user text and is not logged.
+  console.warn("[normalizeCategory] Unknown category mapped to \"other\"");
   return "other";
 }
 

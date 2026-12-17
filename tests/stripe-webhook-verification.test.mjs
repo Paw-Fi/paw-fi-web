@@ -74,8 +74,9 @@ test("stripe-webhook refuses unsigned and forged events before reading or writin
   assert.equal(forged.status, 400);
   assert.equal(forged.body.error, "Webhook verification failed");
   assert.deepEqual(verified, [{ signature: "t=1,v1=forged", secret: env.STRIPE_WEBHOOK_SECRET }]);
-  // Only the failure alert is recorded; no subscription or event row is read or written.
-  assert.deepEqual(db.requests.filter((request) => request.kind !== "rpc" || request.name !== "record_edge_error_aggregate")
+  // Only the refusal is counted; no subscription or event row is read or written.
+  const alertRpcs = new Set(["record_edge_error_aggregate", "record_edge_error_aggregate_v2"]);
+  assert.deepEqual(db.requests.filter((request) => request.kind !== "rpc" || !alertRpcs.has(request.name))
     .map((request) => `${request.kind} ${request.name}`), []);
 });
 

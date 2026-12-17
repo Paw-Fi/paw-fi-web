@@ -23,7 +23,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { parseSupportedCurrency } from "../shared/currency-validator.ts";
 import { positiveTransactionCents } from "../shared/positive-transaction-cents.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   ensureUserCategory,
@@ -192,6 +198,8 @@ const IMPORT_REQUEST_REPLAY_MESSAGE =
 class SaveTransactionsBatchError extends Error {
   status: number;
   code: string;
+  // Set when the cause was already reported, so no layer reports it again.
+  reported = false;
 
   constructor(message: string, status = 400, code?: string) {
     super(message);
@@ -425,15 +433,18 @@ export async function saveTransactionsBatchInternal(
       await reportEdgeFunctionError({
         functionName: "save-transactions-batch",
         error: membershipError,
-        context: {
-          step: "verify_household_membership",
-          householdId: requestedHouseholdId,
-        },
+        code: "HOUSEHOLD_MEMBERSHIP_READ_FAILED",
+        phase: "verify_household_membership",
+        persistence: "not_persisted",
+        userId: resolvedUserId,
+        context: { householdId: requestedHouseholdId },
       });
-      throw new SaveTransactionsBatchError(
+      const failure = new SaveTransactionsBatchError(
         "Failed to verify household membership",
         500,
       );
+      failure.reported = true;
+      throw failure;
     }
 
     if (!membership) {
@@ -458,19 +469,25 @@ export async function saveTransactionsBatchInternal(
           "[save-transactions-batch] Failed to load household members for split:",
           error,
         );
+        // Nothing is saved and the caller retries the 503.
         await reportEdgeFunctionError({
           functionName: "save-transactions-batch",
           error,
-          context: {
-            step: "load_household_members_for_split",
-            householdId: requestedHouseholdId,
-          },
+          severity: "warning",
+          code: "HOUSEHOLD_MEMBERS_READ_FAILED",
+          phase: "load_household_members_for_split",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: resolvedUserId,
+          context: { householdId: requestedHouseholdId },
         });
-        throw new SaveTransactionsBatchError(
+        const failure = new SaveTransactionsBatchError(
           "Unable to load household members for split",
           503,
           "SERVER_ERROR",
         );
+        failure.reported = true;
+        throw failure;
       }
 
       householdMembers = members;
@@ -734,20 +751,19 @@ export async function saveTransactionsBatchInternal(
     }
     const effectiveCategory = resolvedCategory.category;
     if (resolvedCategory.usedFallback && rawCategory.trim().length > 0) {
-      void reportEdgeFunctionError({
+      // The saved category is a fallback; the user's text never leaves here.
+      reportEdgeFunctionErrorInBackground({
         functionName: "save-transactions-batch",
         error: new Error("CATEGORY_SANITIZE_FALLBACK"),
+        severity: "warning",
+        code: "CATEGORY_SANITIZE_FALLBACK",
+        phase: "sanitize_category",
+        recovery: "degraded",
         context: {
           index: i,
           transactionType: tx.type || "expense",
-          rawCategory,
-          finalCategory: effectiveCategory,
+          rawCategoryLength: rawCategory.length,
         },
-      }).catch((error) => {
-        console.error(
-          "[save-transactions-batch] Failed to report category sanitize fallback:",
-          error,
-        );
       });
     }
 
@@ -1014,6 +1030,27 @@ export async function saveTransactionsBatchInternal(
         "[save-transactions-batch] Failed to load import semantic keys:",
         existingSemanticRows.error,
       );
+      // Without the stored keys the requested duplicate skip cannot work and
+      // every matching row would be imported again (the import-worker path
+      // above answers the same 503). Nothing is saved yet.
+      if (body.skipSemanticDuplicates === true) {
+        await reportEdgeFunctionError({
+          functionName: "save-transactions-batch",
+          error: existingSemanticRows.error,
+          severity: "warning",
+          code: "IMPORT_DUPLICATE_CHECK_FAILED",
+          phase: "load_import_semantic_keys",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: resolvedUserId,
+        });
+        const failure = new SaveTransactionsBatchError(
+          "Could not check import duplicates",
+          503,
+        );
+        failure.reported = true;
+        throw failure;
+      }
     } else if (Array.isArray(existingSemanticRows.data)) {
       for (const existingRow of existingSemanticRows.data) {
         const semanticKey =
@@ -1123,6 +1160,9 @@ export async function saveTransactionsBatchInternal(
     type: "expense" | "income";
     row: any;
   }> = [];
+  // Database failures of individual rows (not series-guard refusals). The
+  // reply lists them per row with HTTP 200, so they are reported once below.
+  const rowWriteFailureCodes: string[] = [];
 
   async function storedImportRequestRowId(
     requestKey: string,
@@ -1268,6 +1308,9 @@ export async function saveTransactionsBatchInternal(
             });
             return;
           }
+          if (!recurringSeriesGuardFailure(writeResult.error)) {
+            rowWriteFailureCodes.push(String(writeResult.error.code ?? "unknown"));
+          }
           results.push({
             id: "",
             index: meta.index,
@@ -1290,6 +1333,7 @@ export async function saveTransactionsBatchInternal(
           successfulHouseholdRows.push({ type, row: saved });
         }
       } catch (error) {
+        rowWriteFailureCodes.push("exception");
         results.push({
           id: "",
           index: meta.index,
@@ -1308,6 +1352,22 @@ export async function saveTransactionsBatchInternal(
 
   await persistPreparedRows("income", incomeRecords, incomeMeta);
   await persistPreparedRows("expense", expenseRecords, expenseMeta);
+  if (rowWriteFailureCodes.length > 0) {
+    await reportEdgeFunctionError({
+      functionName: "save-transactions-batch",
+      error: new Error("Batch rows failed to save"),
+      code: "BATCH_ROW_WRITE_FAILED",
+      phase: "persist_rows",
+      persistence: "not_persisted",
+      userId: resolvedUserId,
+      context: {
+        failedRows: rowWriteFailureCodes.length,
+        attemptedRows: incomeRecords.length + expenseRecords.length,
+        errorCodes: [...new Set(rowWriteFailureCodes)].slice(0, 10),
+        isFileImport: fileImportLease !== null,
+      },
+    });
+  }
 
   // Notifications are derived only from rows whose parent/split transaction
   // completed successfully. A rejected row never produces a user-visible
@@ -1617,18 +1677,25 @@ function createSSEStream(
             ? error.message
             : "Failed to save transactions batch";
 
+        // The stream answers HTTP 200, so the request wrapper never sees a
+        // server failure sent as an error event: report it here.
         if (!(error instanceof SaveTransactionsBatchError)) {
           await reportEdgeFunctionError({
             functionName: "save-transactions-batch",
             error,
-            context: {
-              step: "stream_unhandled",
-            },
-          }).catch((reportError) => {
-            console.error(
-              "[save-transactions-batch] Failed to report stream error:",
-              reportError,
-            );
+            code: "UNHANDLED_EXCEPTION",
+            phase: "stream_unhandled",
+            persistence: "unknown",
+          });
+        } else if (status >= 500 && !error.reported) {
+          await reportEdgeFunctionError({
+            functionName: "save-transactions-batch",
+            error,
+            severity: status === 503 || status === 504 ? "warning" : "error",
+            code: code ?? `HTTP_${status}`,
+            phase: "stream_server_error",
+            retryable: status === 503 || status === 504,
+            persistence: "not_persisted",
           });
         }
 
@@ -1653,6 +1720,8 @@ function createSSEStream(
 
 if (import.meta.main) {
   Deno.serve(
+    withEdgeErrorReporting(
+    "save-transactions-batch",
     withCors(async (req: Request) => {
       if (req.method === "OPTIONS") {
         return new Response("ok", { headers: corsHeaders });
@@ -1728,7 +1797,12 @@ if (import.meta.main) {
         });
       } catch (error) {
         if (error instanceof SaveTransactionsBatchError) {
-          return errorResponse(error.message, error.status, error.code);
+          const response = errorResponse(
+            error.message,
+            error.status,
+            error.code,
+          );
+          return error.reported ? markEdgeErrorReported(response) : response;
         }
 
         console.error("[save-transactions-batch] Error:", error);
@@ -1746,5 +1820,6 @@ if (import.meta.main) {
         );
       }
     }),
+    ),
   );
 }

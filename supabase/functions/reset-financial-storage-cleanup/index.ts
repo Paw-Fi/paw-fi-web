@@ -1,6 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateInternalSecret } from "../shared/auth.ts";
 import { corsHeaders } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -12,7 +16,7 @@ interface CleanupTarget {
   prefix: string;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("reset-financial-storage-cleanup", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -46,8 +50,24 @@ Deno.serve(async (req) => {
     "claim_financial_storage_cleanup_job",
     { p_user_id: userId },
   );
-  if (claimError || claimed !== true) {
+  if (claimError) {
+    await reportEdgeFunctionError({
+      functionName: "reset-financial-storage-cleanup",
+      error: claimError,
+      code: "STORAGE_CLEANUP_CLAIM_FAILED",
+      phase: "claim_job",
+      persistence: "not_persisted",
+      userId,
+    });
     return jsonResponse({ error: "Failed to claim cleanup job" }, 500);
+  }
+  if (claimed !== true) {
+    // No pending or failed job: a duplicate dispatch while it is processing
+    // or after it completed. Nothing to do and nothing failed.
+    return jsonResponse(
+      { error: "Cleanup job is not claimable", code: "CLEANUP_JOB_NOT_CLAIMABLE" },
+      409,
+    );
   }
 
   const targets: CleanupTarget[] = [
@@ -56,12 +76,14 @@ Deno.serve(async (req) => {
     { bucket: "public", prefix: `${userId}/pocket-logos` },
   ];
 
+  let removed = 0;
+  let cleanupPhase = "remove_objects";
   try {
-    let removed = 0;
     for (const target of targets) {
       removed += await removePrefix(supabase, target.bucket, target.prefix);
     }
 
+    cleanupPhase = "mark_completed";
     const { error: completeError } = await supabase
       .from("financial_storage_cleanup_jobs")
       .update({
@@ -76,7 +98,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ success: true, removed });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await supabase
+    const { error: failedStatusError } = await supabase
       .from("financial_storage_cleanup_jobs")
       .update({
         status: "failed",
@@ -84,9 +106,25 @@ Deno.serve(async (req) => {
         updated_at: new Date().toISOString(),
       })
       .eq("user_id", userId);
+    // Nothing retries a failed job automatically: the reset user's receipts
+    // and logos stay in Storage until an operator re-runs the cleanup. If the
+    // failed status was not recorded either, the job stays "processing" and
+    // cannot be claimed again.
+    await reportEdgeFunctionError({
+      functionName: "reset-financial-storage-cleanup",
+      error,
+      code: "FINANCIAL_STORAGE_CLEANUP_FAILED",
+      phase: cleanupPhase,
+      recovery: "failed",
+      userId,
+      context: {
+        removedBeforeFailure: removed,
+        failedStatusRecorded: !failedStatusError,
+      },
+    });
     return jsonResponse({ error: "Storage cleanup failed" }, 500);
   }
-});
+}));
 
 async function removePrefix(
   supabase: any,

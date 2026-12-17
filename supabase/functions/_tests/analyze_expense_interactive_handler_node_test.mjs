@@ -189,6 +189,8 @@ function fixture({
             return { corsHeaders: {}, withCors: (value) => value };
           if (specifier.endsWith("report-vertex-ai-failure.ts"))
             return { reportVertexAiFailure: async () => {} };
+          if (specifier.endsWith("edge-error-alert.ts"))
+            return { reportEdgeFunctionError: async () => {} };
           if (specifier.endsWith("user-categories.ts"))
             return { ...load(new URL(specifier, url)), ...categories };
           if (specifier.endsWith("user-preferred-currency.ts"))

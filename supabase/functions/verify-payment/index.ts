@@ -4,7 +4,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { validate as validateUuid } from "https://deno.land/std@0.177.0/uuid/mod.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  type EdgeErrorRecovery,
+  type EdgeErrorSeverity,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   allowZeroAmountLifetimeGrants,
   isPositiveStripeAmount,
@@ -33,6 +39,15 @@ const stripe = new Stripe(stripeSecretKey, {
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
+// The cascade reports its own failure; the persistence catch that receives
+// the rethrown error must not report it again.
+const reportedCascadeErrors = new WeakSet<object>();
+
+function wasCascadeErrorReported(error: unknown): boolean {
+  return error !== null && typeof error === "object" &&
+    reportedCascadeErrors.has(error);
+}
+
 async function cascadeHouseholdSubscriptionUpgrade(params: {
   userId: string;
   plan: string;
@@ -54,12 +69,16 @@ async function cascadeHouseholdSubscriptionUpgrade(params: {
       );
     }
   } catch (cascadeError) {
+    if (cascadeError !== null && typeof cascadeError === "object") {
+      reportedCascadeErrors.add(cascadeError);
+    }
     await reportEdgeFunctionError({
       functionName: "verify-payment",
       error: cascadeError,
+      code: "HOUSEHOLD_ENTITLEMENT_CASCADE_FAILED",
+      userId: params.userId,
       context: {
         phase: "cascade_verified_household_entitlement",
-        userId: params.userId,
         sessionId: params.sessionId,
         subscriptionId: params.subscriptionId ?? null,
         plan: params.plan,
@@ -74,14 +93,17 @@ function reportVerifyPaymentError(
   phase: string,
   error: unknown,
   context?: Record<string, unknown>,
+  options: { severity?: EdgeErrorSeverity; recovery?: EdgeErrorRecovery } =
+    {},
 ): void {
-  void reportEdgeFunctionError({
+  const { callerUserId, ...diagnostics } = context ?? {};
+  reportEdgeFunctionErrorInBackground({
     functionName: "verify-payment",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    userId: typeof callerUserId === "string" ? callerUserId : null,
+    ...options,
+    context: diagnostics,
   });
 }
 
@@ -140,7 +162,7 @@ function getStripeCustomerId(session: Stripe.Checkout.Session): string | null {
   return null;
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -243,6 +265,7 @@ serve(async (req: Request) => {
             sessionId,
             callerUserId,
           },
+          { severity: "warning" },
         );
         return new Response(
           JSON.stringify({ error: "Verification temporarily unavailable" }),
@@ -292,13 +315,19 @@ serve(async (req: Request) => {
               sessionId,
               callerUserId,
             },
+            { severity: "warning", recovery: "degraded" },
           );
         }
       } catch (error) {
-        reportVerifyPaymentError("update_verification_session_usage", error, {
-          sessionId,
-          callerUserId,
-        });
+        reportVerifyPaymentError(
+          "update_verification_session_usage",
+          error,
+          {
+            sessionId,
+            callerUserId,
+          },
+          { severity: "warning", recovery: "degraded" },
+        );
       }
 
       expectedUserIdFromVerification =
@@ -589,15 +618,17 @@ serve(async (req: Request) => {
         }
       } catch (dbError) {
         persistenceError = dbError;
-        await reportEdgeFunctionError({
-          functionName: "verify-payment",
-          error: dbError,
-          context: {
-            phase: "persist_lifetime_entitlement_unexpected",
-            userId,
-            sessionId,
-          },
-        });
+        if (!wasCascadeErrorReported(dbError)) {
+          await reportEdgeFunctionError({
+            functionName: "verify-payment",
+            error: dbError,
+            context: {
+              phase: "persist_lifetime_entitlement_unexpected",
+              userId,
+              sessionId,
+            },
+          });
+        }
         console.error("Failed to upsert lifetime subscription:", dbError);
       }
 
@@ -802,16 +833,18 @@ serve(async (req: Request) => {
       }
     } catch (dbError) {
       persistenceError = dbError;
-      await reportEdgeFunctionError({
-        functionName: "verify-payment",
-        error: dbError,
-        context: {
-          phase: "persist_recurring_entitlement_unexpected",
-          userId,
-          sessionId,
-          subscriptionId,
-        },
-      });
+      if (!wasCascadeErrorReported(dbError)) {
+        await reportEdgeFunctionError({
+          functionName: "verify-payment",
+          error: dbError,
+          context: {
+            phase: "persist_recurring_entitlement_unexpected",
+            userId,
+            sessionId,
+            subscriptionId,
+          },
+        });
+      }
       console.error("Database error:", dbError);
     }
 
@@ -859,4 +892,4 @@ serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

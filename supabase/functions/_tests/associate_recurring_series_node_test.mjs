@@ -25,6 +25,13 @@ async function load({ auth = { success: true, userId: actor }, error = null, thr
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase") ? { createClient: () => client }
       : specifier.endsWith("cors.ts") ? { corsHeaders: {}, withCors: (handler) => handler }
+      : specifier.endsWith("edge-error-alert.ts") ? {
+        reportEdgeFunctionError: async () => true,
+        reportEdgeFunctionErrorInBackground: () => {},
+        withEdgeErrorReporting: (_name, handler) => handler,
+        markEdgeErrorReported: (response) => response,
+      }
+      : specifier.endsWith("recurring-failure-reporting.ts") ? { reportRecurringFailure: async () => {} }
       : { authenticateUser: async () => auth };
     return new SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value);

@@ -2,6 +2,12 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7
 
 import { assertAccountInScope } from "./accounts.ts";
 
+/**
+ * The import wallet could not be read. Retryable: the import must not save
+ * the email's transactions without their wallet, nor drop them.
+ */
+export class EmailImportAccountLookupError extends Error {}
+
 export function createEmailImportAccountResolver(params: {
   supabase: SupabaseClient;
   userId: string;
@@ -20,7 +26,9 @@ export function createEmailImportAccountResolver(params: {
       return resolvedAccountIds.get(normalizedCurrency) ?? null;
     }
 
-    const accountId = (await assertAccountInScope(
+    let inScope: boolean;
+    try {
+      inScope = await assertAccountInScope(
         params.supabase,
         params.accountId,
         {
@@ -28,9 +36,13 @@ export function createEmailImportAccountResolver(params: {
           householdId: params.householdId,
           currency: normalizedCurrency,
         },
-      ))
-      ? params.accountId
-      : null;
+      );
+    } catch (error) {
+      throw new EmailImportAccountLookupError(
+        error instanceof Error ? error.message : "Failed to load the wallet",
+      );
+    }
+    const accountId = inScope ? params.accountId : null;
     resolvedAccountIds.set(normalizedCurrency, accountId);
     return accountId;
   };

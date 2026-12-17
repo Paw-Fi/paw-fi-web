@@ -10,6 +10,7 @@ import type {
 import { authenticateUser } from "../shared/auth.ts";
 import { buildCheckoutPageUrl } from "../shared/checkout-redirect.ts";
 import { getSubscriptionChangePolicy } from "../shared/subscription-change-policy.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -80,7 +81,7 @@ function isProrationLineItem(line: any): boolean {
   );
 }
 
-serve(withCors(async (req) => {
+serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req) => {
   try {
     // Handle CORS preflight OPTIONS request
     if (req.method === "OPTIONS") {
@@ -546,4 +547,4 @@ serve(withCors(async (req) => {
       },
     );
   }
-}));
+})));

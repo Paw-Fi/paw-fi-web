@@ -5,7 +5,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   hasPlusEntitlement,
   jsonSubscriptionRequired,
@@ -27,7 +30,7 @@ function errorResponse(message: string, status = 400, details?: unknown) {
   return jsonResponse({ error: message, details }, status);
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("update-wallet-capture-setting", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -107,7 +110,8 @@ Deno.serve(withCors(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "update-wallet-capture-setting",
         error,
-        context: { operation: "subscriptions.select_entitlement", userId },
+        userId,
+        context: { operation: "subscriptions.select_entitlement" },
       });
       return errorResponse("Failed to verify subscription", 500);
     }
@@ -127,7 +131,8 @@ Deno.serve(withCors(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "update-wallet-capture-setting",
       error: selectErr,
-      context: { operation: "user_contacts.select", userId },
+      userId,
+      context: { operation: "user_contacts.select" },
     });
     return errorResponse("Failed to fetch contact", 500);
   }
@@ -146,9 +151,9 @@ Deno.serve(withCors(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "update-wallet-capture-setting",
         error: updateErr,
+        userId,
         context: {
           operation: "user_contacts.update_wallet_capture",
-          userId,
           contactId: existing.id,
         },
       });
@@ -176,7 +181,8 @@ Deno.serve(withCors(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "update-wallet-capture-setting",
         error: insertErr,
-        context: { operation: "user_contacts.upsert_wallet_capture", userId },
+        userId,
+        context: { operation: "user_contacts.upsert_wallet_capture" },
       });
       return errorResponse("Failed to create contact", 500);
     }
@@ -184,4 +190,4 @@ Deno.serve(withCors(async (req: Request) => {
   }
 
   return jsonResponse({ ok: true, contactId, enabled: payload.enabled });
-}));
+})));

@@ -33,6 +33,7 @@ async function load(entry, specifiers) {
   let handler = null;
   const stubs = { [specifiers.supabase]: { createClient: db.createClient } };
   stubs[specifiers.server] = { serve: (callback) => { handler = callback; } };
+  stubs["shared/edge-error-alert.ts"] = {};
   await loadModule(entry, { stubs, env });
   const send = async (body, headers = {}) => {
     const response = await handler(new Request(`https://example.invalid/${entry}`, {

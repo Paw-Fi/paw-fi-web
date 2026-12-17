@@ -10,7 +10,10 @@ import { createEmailTranslator } from "../shared/automated-email-localization.ts
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
 import { notificationTemplate } from "../shared/email-templates.ts";
@@ -489,9 +492,11 @@ async function sendFCMv1Notification(
   imageUrl?: string,
   platform?: string,
   targetUserId?: string,
+  onProviderFailure?: () => void,
 ): Promise<boolean> {
   if (!firebaseProjectId) {
     console.error("[fcm-v1] FIREBASE_PROJECT_ID not configured");
+    onProviderFailure?.();
     return false;
   }
 
@@ -591,6 +596,7 @@ async function sendFCMv1Notification(
 
       // Handle specific errors
       // Deactivate token ONLY for actual token issues (UNREGISTERED/NOT_FOUND), not for generic INVALID_ARGUMENT
+      let isTokenRejected = false;
       try {
         const parsed = JSON.parse(errorText);
         const status = parsed?.error?.status || "";
@@ -603,6 +609,7 @@ async function sendFCMv1Notification(
           /No matching registration token/i.test(message) ||
           /Requested entity was not found/i.test(message);
         if (hasUnregistered) {
+          isTokenRejected = true;
           console.warn(
             "[fcm-v1] Invalid or expired device token - deactivating",
           );
@@ -626,15 +633,17 @@ async function sendFCMv1Notification(
         // If parsing fails, do not deactivate blindly
       }
 
+      if (!isTokenRejected) onProviderFailure?.();
       return false;
     }
   } catch (error) {
     console.error("[fcm-v1] Error sending notification:", error);
+    onProviderFailure?.();
     return false;
   }
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("households-send-push-notification", async (req: Request) => {
   const url = new URL(req.url);
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
@@ -707,7 +716,24 @@ serve(async (req: Request) => {
       .eq("id", requestedEventId)
       .maybeSingle();
 
-    if (storedEventError || !storedEvent) {
+    if (storedEventError) {
+      await reportEdgeFunctionError({
+        functionName: "households-send-push-notification",
+        error: storedEventError,
+        code: "NOTIFICATION_EVENT_READ_FAILED",
+        phase: "load_event",
+        retryable: true,
+        context: { eventId: requestedEventId },
+      });
+      return new Response(
+        JSON.stringify({ error: "Failed to load notification event" }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+    if (!storedEvent) {
       return new Response(
         JSON.stringify({ error: "Notification event not found" }),
         {
@@ -853,6 +879,13 @@ serve(async (req: Request) => {
       console.warn(
         "[send-push] Firebase not configured (missing FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_PROJECT_ID)",
       );
+      await reportEdgeFunctionError({
+        functionName: "households-send-push-notification",
+        error: new Error("Firebase not configured"),
+        code: "FCM_NOT_CONFIGURED",
+        phase: "check_configuration",
+        context: { eventId: notification_event_id, eventType: event_type },
+      });
 
       await supabase
         .from("notification_events")
@@ -883,10 +916,13 @@ serve(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "households-send-push-notification",
         error: new Error("Failed to obtain FCM access token"),
+        code: "FCM_AUTH_FAILED",
+        phase: "get_access_token",
+        retryable: true,
+        userId: user_id,
         context: {
           step: "get_access_token",
           notification_event_id,
-          user_id,
           event_type,
         },
       });
@@ -1055,8 +1091,8 @@ serve(async (req: Request) => {
       .eq("user_id", user_id)
       .or("is_active.is.true,is_active.is.null");
 
-    if (devicesError && event_type === "file_import_status") throw devicesError;
-    if (devicesError || !devices || devices.length === 0) {
+    if (devicesError) throw devicesError;
+    if (!devices || devices.length === 0) {
       // Debug: check if user has devices but all inactive
       const { data: existingDevices } = await supabase
         .from("devices")
@@ -1198,6 +1234,7 @@ serve(async (req: Request) => {
     // Send push notification to all active devices using FCM V1 API
     let sentCount = 0;
     let failedCount = 0;
+    let providerFailures = 0;
 
     for (const device of devices) {
       const send = () => sendFCMv1Notification(
@@ -1214,6 +1251,9 @@ serve(async (req: Request) => {
         imageUrl,
         device.platform,
         user_id,
+        () => {
+          providerFailures++;
+        },
       );
 
       const success = event_type === "file_import_status"
@@ -1229,7 +1269,7 @@ serve(async (req: Request) => {
 
     const delivered = sentCount > 0 && (event_type !== "file_import_status" || failedCount === 0);
     // Update notification event status
-    await supabase
+    const { error: statusUpdateError } = await supabase
       .from("notification_events")
       .update({
         is_sent: delivered,
@@ -1241,6 +1281,35 @@ serve(async (req: Request) => {
             : null,
       })
       .eq("id", notification_event_id);
+    if (statusUpdateError) {
+      // Delivered, but the event still looks claimed: the fallback worker may
+      // deliver it again.
+      await reportEdgeFunctionError({
+        functionName: "households-send-push-notification",
+        error: statusUpdateError,
+        code: "NOTIFICATION_STATUS_UPDATE_FAILED",
+        phase: "mark_event_delivered",
+        context: { eventId: notification_event_id, eventType: event_type },
+      });
+    }
+    if (providerFailures > 0 && sentCount === 0) {
+      // Nothing reached the user; the fallback worker retries the event.
+      await reportEdgeFunctionError({
+        functionName: "households-send-push-notification",
+        error: new Error("FCM delivery failed"),
+        severity: "warning",
+        code: "FCM_DELIVERY_FAILED",
+        phase: "send_push",
+        retryable: true,
+        recovery: "retrying",
+        context: {
+          eventId: notification_event_id,
+          eventType: event_type,
+          providerFailures,
+          deviceCount: devices.length,
+        },
+      });
+    }
 
     console.log("[send-push] Result", {
       sent: sentCount,
@@ -1266,8 +1335,12 @@ serve(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "households-send-push-notification",
       error,
+      code: "NOTIFICATION_EVENT_FAILED",
+      phase: "handler",
+      retryable: true,
       context: {
         step: "unhandled",
+        eventId: activeNotificationEventId,
       },
     });
 
@@ -1300,7 +1373,7 @@ serve(async (req: Request) => {
       },
     );
   }
-});
+}));
 
 /**
  * Build notification message based on event type

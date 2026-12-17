@@ -5,6 +5,7 @@
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,7 +25,7 @@ interface RequestBody {
   includeForecast?: boolean; // Include 3-month forecast from recurring income (v1.5)
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("income-summary", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -325,4 +326,4 @@ Deno.serve(withCors(async (req: Request) => {
       },
     );
   }
-}));
+})));

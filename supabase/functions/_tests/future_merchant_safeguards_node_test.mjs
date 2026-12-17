@@ -40,6 +40,14 @@ function fixture(options = {}) {
         Date,
         Deno: { env: { get: () => undefined } },
         require(specifier) {
+          // The error reporter's database transport is outside this fixture.
+          if (specifier.endsWith("edge-error-alert.ts"))
+            return {
+              reportEdgeFunctionError: async () => true,
+              reportEdgeFunctionErrorInBackground: () => {},
+              withEdgeErrorReporting: (_name, handler) => handler,
+              markEdgeErrorReported: (response) => response,
+            };
           if (specifier.includes("encoding/base64"))
             return {
               encodeBase64: (value) => Buffer.from(value).toString("base64"),

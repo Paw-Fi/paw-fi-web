@@ -1,4 +1,5 @@
 import { type LogoDevCandidate } from "./merchant-resolution.ts";
+import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 
 export type MerchantResolutionMode =
   | "INTERNAL_ONLY"
@@ -362,6 +363,9 @@ export async function cachedLogoDevCandidates(params: {
     }
     throw new Error("MERCHANT_SEARCH_IN_PROGRESS");
   }
+  // Set once the quota allowed the request, so a quota refusal is not
+  // reported as a provider failure.
+  let isProviderCalled = false;
   try {
     await params.beforeExternalFetch?.();
     console.log(
@@ -371,6 +375,7 @@ export async function cachedLogoDevCandidates(params: {
         provider: "logo_dev",
       }),
     );
+    isProviderCalled = true;
     const candidates = sanitizeLogoDevCandidates(
       await params.fetchCandidates(),
     );
@@ -428,6 +433,23 @@ export async function cachedLogoDevCandidates(params: {
           : null,
       },
     );
+    if (isProviderCalled) {
+      // A network error can name the request URL, which carries the merchant
+      // query: report the status (LOGO_DEV_<status>) or error name only.
+      const reason = error instanceof Error
+        ? (error.message.startsWith("LOGO_DEV_") ? error.message : error.name)
+        : "UnknownError";
+      await reportEdgeFunctionError({
+        functionName: "merchant-resolution",
+        error: new Error(`Logo.dev search failed: ${reason}`),
+        severity: "warning",
+        code: "LOGO_DEV_SEARCH_FAILED",
+        phase: "logo_dev_search",
+        retryable: true,
+        recovery: "degraded",
+        context: { mode: params.mode },
+      });
+    }
     return { candidates: [], cacheHit: false };
   }
 }

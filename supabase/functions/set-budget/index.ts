@@ -14,7 +14,10 @@ import {
   assistantClaimMatches,
   resolveBodyNamedCaller,
 } from "../shared/body-named-caller.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 // Types
 interface SetBudgetRequest {
@@ -36,7 +39,7 @@ function errorResponse(message: string, status = 400, details?: unknown) {
   return jsonResponse({ error: message, details }, status);
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("set-budget", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -216,10 +219,21 @@ Deno.serve(async (req: Request) => {
       .select("id, user_id, preferred_currency, phone_e164")
       .eq("id", contactId)
       .single();
-    if (!contactFetchErr) {
-      contact = contactRow;
-      resolvedUserId = resolvedUserId ?? contactRow?.user_id ?? null;
+    if (contactFetchErr) {
+      // Without the contact the budget would silently fall back to USD.
+      await reportEdgeFunctionError({
+        functionName: "set-budget",
+        error: contactFetchErr,
+        code: "CONTACT_READ_FAILED",
+        phase: "user_contacts.select_by_id",
+        persistence: "not_persisted",
+        userId: resolvedUserId,
+        context: { operation: "user_contacts.select_by_id", contactId },
+      });
+      return errorResponse("Failed to fetch contact", 500);
     }
+    contact = contactRow;
+    resolvedUserId = resolvedUserId ?? contactRow?.user_id ?? null;
   }
 
   const budgetCurrency =
@@ -228,8 +242,8 @@ Deno.serve(async (req: Request) => {
 
   if (!contactId) {
     console.error("set-budget could not resolve contact id", {
-      phone,
-      resolvedUserId,
+      hasPhone: Boolean(phone),
+      hasUserId: Boolean(resolvedUserId),
       conversationId,
     });
     await reportEdgeFunctionError({
@@ -299,9 +313,9 @@ Deno.serve(async (req: Request) => {
         await reportEdgeFunctionError({
           functionName: "set-budget",
           error: insertErr,
+          userId: resolvedUserId,
           context: {
             operation: "user_contacts.upsert_by_user_id",
-            userId: resolvedUserId,
             conversationId,
           },
         });
@@ -330,11 +344,19 @@ Deno.serve(async (req: Request) => {
 
   if (upsertErr) {
     console.error("budget upsert error", upsertErr);
+    await reportEdgeFunctionError({
+      functionName: "set-budget",
+      error: upsertErr,
+      code: "DAILY_BUDGET_SAVE_FAILED",
+      phase: "daily_budgets.upsert",
+      persistence: "not_persisted",
+      userId: resolvedUserId,
+    });
     return errorResponse("Failed to save budget", 500);
   }
 
   // Get totals for today - ONLY sum expenses matching the budget currency
-  const { data: expenseRows } = await supabase
+  const { data: expenseRows, error: expenseErr } = await supabase
     .from("expenses")
     .select(
       "amount_cents,currency,analytics_is_final,analytics_spending_multiplier",
@@ -344,6 +366,19 @@ Deno.serve(async (req: Request) => {
     .eq("currency", budgetCurrency)
     .eq("analytics_is_final", true)
     .is("deleted_at", null);
+  if (expenseErr) {
+    // The budget is saved; only today's spent figure in the reply is missing.
+    await reportEdgeFunctionError({
+      functionName: "set-budget",
+      error: expenseErr,
+      severity: "warning",
+      code: "BUDGET_SPENDING_READ_FAILED",
+      phase: "expenses.select",
+      recovery: "degraded",
+      persistence: "persisted",
+      userId: resolvedUserId,
+    });
+  }
 
   const totalSpentCents = (expenseRows || []).reduce(
     (sum, r: any) =>
@@ -392,4 +427,4 @@ Deno.serve(async (req: Request) => {
   }
 
   return jsonResponse({ ok: true, results, reply, meta: identityMeta });
-});
+}));

@@ -19,6 +19,7 @@ import { authenticateUser } from "../shared/auth.ts";
 import { validateEnvironment } from "../shared/env-validation.ts";
 import { generateIdempotencyKey } from "../shared/idempotency.ts";
 import { createCustomerWithRetry } from "../shared/stripe-retry.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 // Validate environment on startup
 const env = validateEnvironment();
@@ -53,7 +54,7 @@ function sanitizeReturnUrl(
   return parsed.toString();
 }
 
-serve(withCors(async (req: Request): Promise<Response> => {
+serve(withEdgeErrorReporting("create-portal-session", withCors(async (req: Request): Promise<Response> => {
   try {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
@@ -241,4 +242,4 @@ serve(withCors(async (req: Request): Promise<Response> => {
       },
     );
   }
-}));
+})));

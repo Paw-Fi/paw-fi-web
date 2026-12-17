@@ -3,6 +3,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { resolveMerchant } from "../shared/merchant-resolver.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface ResolutionJob {
   id: string;
@@ -45,7 +49,7 @@ async function finishJobs(params: {
   return Number(data ?? 0);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("merchant-resolution-worker", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -105,6 +109,10 @@ Deno.serve(async (req) => {
     failed: 0,
     logoDevQueried: 0,
   };
+  // Failures other than a transaction deleted after it was queued; reported
+  // once per batch by kind (code or error name), never by content.
+  let unexpectedFailures = 0;
+  const failureKinds = new Set<string>();
   for (const job of claimedJobs) {
     metrics.processed += 1;
     try {
@@ -169,6 +177,15 @@ Deno.serve(async (req) => {
       });
       metrics.resolved += count;
     } catch (error) {
+      const kind = error instanceof Error
+        ? (error.message === "TRANSACTION_NOT_FOUND"
+          ? error.message
+          : error.name)
+        : String((error as { code?: unknown } | null)?.code ?? "unknown");
+      if (kind !== "TRANSACTION_NOT_FOUND") {
+        unexpectedFailures += 1;
+        failureKinds.add(kind);
+      }
       await finishJobs({
         supabase,
         jobId: job.id,
@@ -180,5 +197,25 @@ Deno.serve(async (req) => {
       metrics.failed += 1;
     }
   }
+  if (unexpectedFailures > 0) {
+    // Background enrichment only: transactions keep their merchant text and
+    // the jobs are marked failed. Alerts when it persists.
+    await reportEdgeFunctionError({
+      functionName: "merchant-resolution-worker",
+      error: new Error(
+        `${unexpectedFailures} of ${metrics.processed} merchant resolution jobs failed`,
+      ),
+      severity: "warning",
+      code: "MERCHANT_RESOLUTION_JOBS_FAILED",
+      phase: "resolve_jobs",
+      retryable: true,
+      recovery: "degraded",
+      context: {
+        failed: unexpectedFailures,
+        processed: metrics.processed,
+        failureKinds: [...failureKinds].slice(0, 5),
+      },
+    });
+  }
   return response({ success: true, metrics });
-});
+}));

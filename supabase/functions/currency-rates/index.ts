@@ -4,12 +4,16 @@ import {
   normalizeExchangeRatePayload,
   shouldRefreshCurrencyRates,
 } from "../shared/currency-rates.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const RATE_BASE_CURRENCY = "USD";
 const RATE_TTL_HOURS = 12;
 const PROVIDER_URL = "https://open.er-api.com/v6/latest/USD";
 const SOURCE = "open.er-api.com";
+const PROVIDER_TIMEOUT_MS = 10_000;
 
 /* 
 Sample API Response:
@@ -219,7 +223,8 @@ function toClientPayload(row: Record<string, unknown>, isStale = false) {
   };
 }
 
-Deno.serve(
+Deno.serve(withEdgeErrorReporting(
+  "currency-rates",
   withCors(async (req: Request) => {
     if (req.method === "OPTIONS") {
       return new Response("ok");
@@ -258,6 +263,9 @@ Deno.serve(
       await reportEdgeFunctionError({
         functionName: "currency-rates",
         error: selectError,
+        code: "CURRENCY_RATES_READ_FAILED",
+        phase: "read_snapshot",
+        retryable: true,
         context: { operation: "currency_rate_snapshots.select" },
       });
       return errorResponse("Failed to load currency rates", 500);
@@ -276,49 +284,29 @@ Deno.serve(
       return jsonResponse(toClientPayload(existing));
     }
 
+    let snapshot: ReturnType<typeof normalizeExchangeRatePayload>;
     try {
       const providerResponse = await fetch(PROVIDER_URL, {
         headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       });
       if (!providerResponse.ok) {
         throw new Error(`Provider request failed (${providerResponse.status})`);
       }
 
-      const snapshot = normalizeExchangeRatePayload(
-        await providerResponse.json(),
-      );
-      const fetchedAtIso = now.toISOString();
-      const expiresAtIso = new Date(
-        now.getTime() + RATE_TTL_HOURS * 60 * 60 * 1000,
-      ).toISOString();
-
-      const row = {
-        base_currency: snapshot.baseCurrency,
-        rates: snapshot.rates,
-        source: SOURCE,
-        source_updated_at: snapshot.sourceUpdatedAt,
-        fetched_at: fetchedAtIso,
-        expires_at: expiresAtIso,
-        updated_at: fetchedAtIso,
-      };
-
-      const { data: saved, error: upsertError } = await supabase
-        .from("currency_rate_snapshots")
-        .upsert(row, { onConflict: "base_currency" })
-        .select(
-          "base_currency,rates,source,source_updated_at,fetched_at,expires_at",
-        )
-        .single();
-
-      if (upsertError) {
-        throw upsertError;
-      }
-
-      return jsonResponse(toClientPayload(saved));
+      snapshot = normalizeExchangeRatePayload(await providerResponse.json());
     } catch (error) {
+      // With a stored snapshot the caller gets the last rates, marked stale:
+      // degraded, alerting only when the outage persists. Without one there
+      // are no rates at all.
       await reportEdgeFunctionError({
         functionName: "currency-rates",
         error,
+        severity: existing ? "warning" : "error",
+        code: "CURRENCY_RATES_PROVIDER_FAILED",
+        phase: "provider_fetch",
+        retryable: true,
+        recovery: existing ? "degraded" : "failed",
         context: { operation: "currency_rates.refresh" },
       });
 
@@ -328,5 +316,47 @@ Deno.serve(
 
       return errorResponse("Failed to refresh currency rates", 502);
     }
+
+    const fetchedAtIso = now.toISOString();
+    const expiresAtIso = new Date(
+      now.getTime() + RATE_TTL_HOURS * 60 * 60 * 1000,
+    ).toISOString();
+
+    const row = {
+      base_currency: snapshot.baseCurrency,
+      rates: snapshot.rates,
+      source: SOURCE,
+      source_updated_at: snapshot.sourceUpdatedAt,
+      fetched_at: fetchedAtIso,
+      expires_at: expiresAtIso,
+      updated_at: fetchedAtIso,
+    };
+
+    const { data: saved, error: upsertError } = await supabase
+      .from("currency_rate_snapshots")
+      .upsert(row, { onConflict: "base_currency" })
+      .select(
+        "base_currency,rates,source,source_updated_at,fetched_at,expires_at",
+      )
+      .single();
+
+    if (upsertError || !saved) {
+      // Fresh rates that were not stored: this caller gets them, but every
+      // server-side conversion keeps reading the old snapshot.
+      await reportEdgeFunctionError({
+        functionName: "currency-rates",
+        error: upsertError ?? "Currency rate upsert returned no row",
+        severity: "error",
+        code: "CURRENCY_RATES_PERSIST_FAILED",
+        phase: "persist_snapshot",
+        retryable: true,
+        recovery: "degraded",
+        persistence: "not_persisted",
+        context: { operation: "currency_rate_snapshots.upsert" },
+      });
+      return jsonResponse(toClientPayload(row));
+    }
+
+    return jsonResponse(toClientPayload(saved));
   }),
-);
+));

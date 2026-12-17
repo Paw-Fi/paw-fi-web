@@ -1321,3 +1321,306 @@ test("regression: configured recurring reminders (\"check_recurring_reminders\",
   }
   assert.deepEqual(await state(), settled);
 });
+
+// Production 2026-12-17 (update-expense, phase commit_split_write): a cadence
+// change of a Shared Space template that has a template split and history went
+// through the split RPC, whose recurring-series guard refusal was answered as
+// a retryable 500 "Failed to finalize expense splits" and reported as an
+// error. It is the same final 400 as on templates without a split, and is
+// counted as an expected refusal (alerting only at regression volume).
+test("regression: a refused schedule change of a split Space template (\"update-expense\") is a final 400 counted as expected", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const anchor = firstOfMonth(-1);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const rent = await series(owner, { anchor, amount: 30, householdId, category: "housing", customSplits: split });
+  await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, anchor, { amount: 30, customSplits: split }));
+  const stored = async () => ({
+    template: await sqlJson(`select amount_cents::int, date::text, recurrence_rule, split_group_id, updated_at
+      from public.expenses where id = ${literal(rent.id)}`),
+    lines: await sqlJson(`select line.user_id, line.amount_cents::int from public.expense_split_groups grp
+      join public.expense_split_lines line on line.split_group_id = grp.id
+      where grp.expense_id = ${literal(rent.id)} order by line.user_id`),
+  });
+  const before = await stored();
+
+  // An amount edit with a moved start date: the split commit owns the write.
+  const refusal = await refused(owner, "update-expense", {
+    expenseId: rent.id, updates: { amount_cents: 4000, date: addDays(anchor, 3) }, customSplits: split,
+  }, 400);
+  assert.deepEqual([refusal.code, refusal.reason], ["VALIDATION_ERROR", "OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED"]);
+  assert.deepEqual(await stored(), before, "the refused edit changes neither the template nor its split");
+
+  // Reported in the background: poll briefly for the aggregate.
+  let reports = [];
+  for (let attempt = 0; attempt < 20 && !reports.length; attempt++) {
+    reports = await sqlJson(`select severity, error_code, phase, persistence, retryable,
+        cardinality(affected_user_hashes) as users, sample_context::text as context
+      from public.edge_error_aggregates
+      where function_name = 'update-expense' and error_code = 'OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED'
+        and public.edge_error_user_hash(${literal(owner.id)}) = any(affected_user_hashes)`);
+    if (!reports.length) await delay(250);
+  }
+  assert.equal(reports.length, 1, "one expected report");
+  const [report] = reports;
+  assert.deepEqual([report.severity, report.phase, report.persistence, report.retryable, report.users],
+    ["expected", "commit_split_write", "not_persisted", false, 1]);
+  assert.equal(report.context.includes(owner.id), false, "no raw user id in the report");
+  assert.deepEqual(await sqlJson(`select severity from public.edge_error_aggregates
+    where function_name = 'update-expense' and severity in ('error', 'critical')
+      and public.edge_error_user_hash(${literal(owner.id)}) = any(affected_user_hashes)`), []);
+});
+
+// Production 2026-12-17 (update-expense, OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED):
+// app 6.0.0 rebuilds recurrence_rule.anchor_date from the row date on every
+// template save. A template whose stored anchor differs from its date (a legal
+// state left by older timezone handling) could then never be edited once it
+// had history. The anchor moves only when the start date (the row date) moves.
+const anchorState = async (seriesId) => (await sqlJson(`select date::text as date,
+    recurrence_rule ->> 'anchor_date' as anchor, amount_cents::int as cents
+  from public.expenses where id = ${literal(seriesId)}`))[0];
+const recordedHistory = async (seriesId) => ({
+  occurrences: await sqlJson(`select scheduled_occurrence_date::text as day, status, actual_transaction_id,
+      amount_cents::int as cents, paid_date::text as paid
+    from public.recurring_occurrences where recurring_id = ${literal(seriesId)} order by scheduled_occurrence_date`),
+  payments: await sqlJson(`select id, date::text as date, amount_cents::int as cents, currency, category,
+      account_id, split_group_id
+    from public.expenses where parent_recurring_id = ${literal(seriesId)} and deleted_at is null order by date`),
+});
+// The stored date drifts one day before the anchor. greatest(anchor, date) and
+// the anchor stay as they were, so the series guard accepts it with history.
+const driftTemplateDate = async (seriesId, anchor) => {
+  await sql(`update public.expenses set date = ${literal(addDays(anchor, -1))}::date where id = ${literal(seriesId)}`);
+  assert.deepEqual(await anchorState(seriesId).then(({ date, anchor: stored }) => [date, stored]),
+    [addDays(anchor, -1), anchor]);
+  return addDays(anchor, -1);
+};
+// The exact rule an app 6.0.0 editor sends: anchor_date rebuilt from the date.
+const appRule = (date, overrides = {}) => ({ frequency: "monthly", interval: 1, anchor_date: date, ...overrides });
+
+test("regression: a 6.0.0 amount edit (\"update-expense\") of a template with history keeps its drifted anchor; a moved start date or cadence stays refused", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const [s0, s1, f1] = [-1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const bill = await series(owner, { anchor: s0, amount: 30 });
+  await ok(owner, "confirm-recurring-occurrence", confirmation(bill.id, s0, { amount: 30 }));
+  const shownDate = await driftTemplateDate(bill.id, s0);
+  const history = await recordedHistory(bill.id);
+  assert.equal(history.payments.length, 1);
+
+  await ok(owner, "update-expense", { expenseId: bill.id, updates: {
+    amount_cents: 4000, date: shownDate, is_recurring: true, recurrence_rule: appRule(shownDate),
+  } });
+  assert.deepEqual(await anchorState(bill.id), { date: shownDate, anchor: s0, cents: 4000 });
+  assert.deepEqual(await recordedHistory(bill.id), history, "recorded occurrences and payments are unchanged");
+  assert.deepEqual(await datedTerms(owner, bill.id), [true, [[s1, 3000, "EUR", "groceries", null]]]);
+  assert.deepEqual(await slotTerms(owner, bill.id, s0, end),
+    [[s1, 3000, "EUR", "groceries"], [f1, 4000, "EUR", "groceries"]], "slots stay on the stored anchor");
+
+  // An intentional start-date change, or a cadence change, still moves
+  // historical occurrence identities: refused, and nothing changes.
+  const after = { state: await anchorState(bill.id), history: await recordedHistory(bill.id),
+    terms: await datedTerms(owner, bill.id) };
+  const moved = addDays(s0, 3);
+  for (const updates of [
+    { amount_cents: 4500, date: moved, is_recurring: true, recurrence_rule: appRule(moved) },
+    { date: moved },
+    { amount_cents: 4500, date: shownDate, is_recurring: true, recurrence_rule: appRule(shownDate, { frequency: "weekly" }) },
+    { date: shownDate, is_recurring: true, recurrence_rule: appRule(shownDate, { interval: 2 }) },
+  ]) {
+    const refusal = await refused(owner, "update-expense", { expenseId: bill.id, updates }, 400);
+    assert.deepEqual([refusal.code, refusal.reason], ["VALIDATION_ERROR", "OCCURRENCE_HISTORICAL_SCHEDULE_LOCKED"],
+      JSON.stringify(updates));
+  }
+  assert.deepEqual({ state: await anchorState(bill.id), history: await recordedHistory(bill.id),
+    terms: await datedTerms(owner, bill.id) }, after, "refused edits change nothing");
+});
+
+test("regression: a 6.0.0 amount edit with customSplits (\"update-expense\") of a split Space template with history keeps its drifted anchor", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const [s0, s1, f1] = [-1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const rent = await series(owner, { anchor: s0, amount: 30, householdId, category: "housing", customSplits: split });
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s0, { amount: 30, customSplits: split }))).data;
+  const shownDate = await driftTemplateDate(rent.id, s0);
+  const templateLines = async () => (await sqlJson(`select line.amount_cents::int as cents
+    from public.expense_split_groups grp join public.expense_split_lines line on line.split_group_id = grp.id
+    where grp.expense_id = ${literal(rent.id)} order by line.amount_cents, line.user_id`)).map(({ cents }) => cents);
+  const paidLines = async () => (await sqlJson(`select user_id, amount_cents::int as cents, is_settled
+    from public.expense_split_lines where split_group_id = ${literal(paid.split_group_id)} order by user_id`));
+  const history = { recorded: await recordedHistory(rent.id), lines: await paidLines() };
+
+  // The production shape: an amount edit with the template split re-sent.
+  await ok(owner, "update-expense", { expenseId: rent.id, updates: {
+    amount_cents: 4000, date: shownDate, is_recurring: true, recurrence_rule: appRule(shownDate),
+  }, customSplits: split });
+  assert.deepEqual(await anchorState(rent.id), { date: shownDate, anchor: s0, cents: 4000 });
+  assert.deepEqual(await templateLines(), [2000, 2000]);
+  assert.deepEqual({ recorded: await recordedHistory(rent.id), lines: await paidLines() }, history,
+    "the recorded payment and its split are unchanged");
+  assert.deepEqual(await datedTerms(owner, rent.id), [true, [[s1, 3000, "EUR", "housing", null]]]);
+  // The kept anchor keeps every slot identity; only the slot after the due
+  // cutoff takes the new amount. The rule the edit sent had no excluded_dates:
+  // the paid slot stays excluded and is not projected next to its payment.
+  assert((await template(owner, rent.id)).recurrence_rule.excluded_dates.includes(s0));
+  assert.deepEqual(await slotTerms(owner, rent.id, s0, end, { householdId }),
+    [[s1, 3000, "EUR", "housing"], [f1, 4000, "EUR", "housing"]]);
+  // Every member still sees and lists the series on the stored anchor.
+  assert.deepEqual((await dueSlots(member, rent.id)).map(([day, status]) => [day, status]),
+    [[s1, "pending"], [s0, "confirmed"]]);
+});
+
+test("regression: without history a start-date change (\"update-expense\") moves the anchor with the date; other edits keep it", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const [f1, f2, f3] = [1, 2, 3].map(firstOfMonth);
+  const plan = await series(owner, { anchor: f1, amount: 30 });
+  assert.deepEqual(await anchorState(plan.id), { date: f1, anchor: f1, cents: 3000 });
+
+  // A rule whose anchor disagrees with an unchanged date keeps the stored anchor.
+  await ok(owner, "update-expense", { expenseId: plan.id, updates: {
+    amount_cents: 3500, is_recurring: true, recurrence_rule: appRule(addDays(f1, 2)),
+  } });
+  assert.deepEqual(await anchorState(plan.id), { date: f1, anchor: f1, cents: 3500 });
+
+  // A moved start date moves the anchor, whatever anchor the request carries.
+  const moved = addDays(f1, 4);
+  await ok(owner, "update-expense", { expenseId: plan.id, updates: {
+    date: moved, is_recurring: true, recurrence_rule: appRule(f1),
+  } });
+  assert.deepEqual(await anchorState(plan.id), { date: moved, anchor: moved, cents: 3500 });
+
+  // A date-only edit (no rule) moves the anchor too, keeping the rest of the rule.
+  const later = addDays(f1, 6);
+  await ok(owner, "update-expense", { expenseId: plan.id, updates: { date: later } });
+  assert.deepEqual(await anchorState(plan.id), { date: later, anchor: later, cents: 3500 });
+  assert.deepEqual((await template(owner, plan.id)).recurrence_rule.frequency, "monthly");
+  assert.deepEqual((await slotTerms(owner, plan.id, f1, f3)).map(([day]) => day), [later, addDays(f2, 6)]);
+});
+
+// Production 6.0.0 (20261220091000): a template edit whose recurrence_rule had
+// no excluded_dates (6.0.0 and web editors, update-expense, Space patches)
+// replaced the stored list. Skipped slots and payments that differ from the
+// template (another date or amount, or a split with its own group) were then
+// projected again next to the payment: a double count in Pockets.
+const excludedDates = async (caller, seriesId) =>
+  [...((await template(caller, seriesId)).recurrence_rule.excluded_dates ?? [])].sort();
+// The read wallets-overview and month reviews use for dated series: [date, amount].
+const projectedRpc = async (caller, seriesId, start, endExclusive, householdId = null) =>
+  unwrap(await caller.client.rpc("get_projected_scoped_recurring_expenses_v1", {
+    p_user_id: caller.id, p_scope: householdId ? "household" : "personal", p_household_id: householdId,
+    p_currency: "EUR", p_range_start: start, p_range_end: addDays(endExclusive, -1),
+  })).filter(({ recurring_id }) => recurring_id === seriesId)
+    .map(({ date, amount_cents }) => [date, Number(amount_cents)])
+    .sort(([a], [b]) => a.localeCompare(b));
+
+test("regression: a personal template edit without excluded_dates (\"update-expense\") keeps skipped and differently paid slots unprojected; undo and re-confirm still work", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const [s0, s1, s2, f1] = [-2, -1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const bill = await series(owner, { anchor: s0, amount: 30, category: "utilities" });
+  await ok(owner, "skip-recurring-occurrence", { recurringId: bill.id, scheduledOccurrenceDate: s0 });
+  // Paid two days late and for more: no projected row matches the payment exactly.
+  await ok(owner, "confirm-recurring-occurrence", confirmation(bill.id, s1, { amount: 31, paidDate: addDays(s1, 2) }));
+  assert.deepEqual(await excludedDates(owner, bill.id), [s0, s1]);
+  const history = await recordedHistory(bill.id);
+
+  // The app 6.0.0 shape: an amount edit with a rebuilt rule and no excluded_dates.
+  await ok(owner, "update-expense", { expenseId: bill.id, updates: {
+    amount_cents: 3500, date: s0, is_recurring: true, recurrence_rule: appRule(s0),
+  } });
+  assert.deepEqual(await excludedDates(owner, bill.id), [s0, s1], "the stored list is kept");
+  assert.deepEqual(await recordedHistory(bill.id), history, "payments and ledger rows are unchanged");
+  const expected = [[s2, 3000, "EUR", "utilities"], [f1, 3500, "EUR", "utilities"]];
+  assert.deepEqual(await slotTerms(owner, bill.id, s0, end), expected);
+  assert.deepEqual(await projectedRpc(owner, bill.id, s0, end), [[s2, 3000], [f1, 3500]]);
+  assert.deepEqual((await dueSlots(owner, bill.id)).map(([day, status]) => [day, status]),
+    [[s2, "pending"], [s1, "confirmed"], [s0, "skipped"]]);
+
+  // An explicit empty or stale list cannot drop a slot the ledger records.
+  for (const excluded_dates of [[], [s0]]) {
+    await ok(owner, "update-expense", { expenseId: bill.id, updates: {
+      date: s0, is_recurring: true, recurrence_rule: appRule(s0, { excluded_dates }),
+    } });
+    assert.deepEqual(await excludedDates(owner, bill.id), [s0, s1], JSON.stringify(excluded_dates));
+    assert.deepEqual(await slotTerms(owner, bill.id, s0, end), expected, JSON.stringify(excluded_dates));
+  }
+
+  // Undo projects the slot again on its own terms; recording it again hides it.
+  await ok(owner, "unconfirm-recurring-occurrence", { recurringId: bill.id, scheduledOccurrenceDate: s1 });
+  assert.deepEqual(await excludedDates(owner, bill.id), [s0]);
+  assert.deepEqual(await slotTerms(owner, bill.id, s0, end), [[s1, 3000, "EUR", "utilities"], ...expected]);
+  assert.deepEqual(await projectedRpc(owner, bill.id, s0, end), [[s1, 3000], [s2, 3000], [f1, 3500]]);
+  await ok(owner, "confirm-recurring-occurrence", confirmation(bill.id, s1, {
+    amount: 32, paidDate: addDays(s1, 3), expectedTerms: { amount_cents: 3000, currency: "EUR", account_id: null },
+  }));
+  assert.deepEqual(await excludedDates(owner, bill.id), [s0, s1]);
+  assert.deepEqual(await slotTerms(owner, bill.id, s0, end), expected);
+  assert.deepEqual(await projectedRpc(owner, bill.id, s0, end), [[s2, 3000], [f1, 3500]]);
+});
+
+test("regression: a Shared Space template edit without excluded_dates (\"update-expense\") keeps skipped and split-paid slots unprojected for every member", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const [s0, s1, s2, f1] = [-2, -1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const rent = await series(owner, { anchor: s0, amount: 30, householdId, category: "housing" });
+  await ok(owner, "skip-recurring-occurrence", { recurringId: rent.id, scheduledOccurrenceDate: s0 });
+  // The split payment has its own split group, so it never matches the template exactly.
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s1, { amount: 30, customSplits: split }))).data;
+  const paidLines = async () => await sqlJson(`select user_id, amount_cents::int as cents, is_settled
+    from public.expense_split_lines where split_group_id = ${literal(paid.split_group_id)} order by user_id`);
+  const history = { recorded: await recordedHistory(rent.id), lines: await paidLines() };
+
+  await ok(owner, "update-expense", { expenseId: rent.id, updates: {
+    amount_cents: 4000, date: s0, is_recurring: true, recurrence_rule: appRule(s0),
+  } });
+  assert.deepEqual(await excludedDates(owner, rent.id), [s0, s1], "the stored list is kept");
+  assert.deepEqual({ recorded: await recordedHistory(rent.id), lines: await paidLines() }, history,
+    "the payment, its split and the ledger are unchanged");
+  const expected = [[s2, 3000, "EUR", "housing"], [f1, 4000, "EUR", "housing"]];
+  for (const caller of [owner, member]) {
+    assert.deepEqual(await slotTerms(caller, rent.id, s0, end, { householdId }), expected);
+    assert.deepEqual((await dueSlots(caller, rent.id)).map(([day, status]) => [day, status]),
+      [[s2, "pending"], [s1, "confirmed"], [s0, "skipped"]]);
+  }
+  assert.deepEqual(await projectedRpc(owner, rent.id, s0, end, householdId), [[s2, 3000], [f1, 4000]]);
+
+  // Undo by the member who paid projects the slot again; recording it again hides it.
+  await ok(member, "unconfirm-recurring-occurrence", { recurringId: rent.id, scheduledOccurrenceDate: s1 });
+  assert.deepEqual(await excludedDates(owner, rent.id), [s0]);
+  assert.deepEqual(await slotTerms(member, rent.id, s0, end, { householdId }), [[s1, 3000, "EUR", "housing"], ...expected]);
+  await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s1, {
+    amount: 30, customSplits: split, expectedTerms: { amount_cents: 3000, currency: "EUR", account_id: null },
+  }));
+  assert.deepEqual(await excludedDates(owner, rent.id), [s0, s1]);
+  assert.deepEqual(await slotTerms(owner, rent.id, s0, end, { householdId }), expected);
+});
+
+test("regression: slots the ledger records but a pre-fix edit dropped from excluded_dates are not projected, and the next edit restores them", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const [s0, s1, f1] = [-1, 0, 1].map(firstOfMonth);
+  const end = addDays(f1, 1);
+  const gym = await series(owner, { anchor: s0, amount: 20, category: "health" });
+  await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, s0, { amount: 21 }));
+  await ok(owner, "skip-recurring-occurrence", { recurringId: gym.id, scheduledOccurrenceDate: s1 });
+  // The state a 6.0.0 edit left before 20261220091000. The guard now keeps the
+  // list, so the fixture writes it with triggers off (disposable database only).
+  await sql(`begin;
+    set local session_replication_role = replica;
+    update public.expenses set recurrence_rule = recurrence_rule - 'excluded_dates' where id = ${literal(gym.id)};
+    commit;`);
+  assert.deepEqual(await excludedDates(owner, gym.id), []);
+  // The ledger alone keeps both slots out of the projection.
+  assert.deepEqual(await slotTerms(owner, gym.id, s0, end), [[f1, 2000, "EUR", "health"]]);
+  assert.deepEqual(await projectedRpc(owner, gym.id, s0, end), [[f1, 2000]]);
+  // Any later write through the series guard, here a name-only edit, restores them.
+  await ok(owner, "update-expense", { expenseId: gym.id, updates: { raw_text: "Synthetic renamed gym" } });
+  assert.deepEqual(await excludedDates(owner, gym.id), [s0, s1]);
+  assert.deepEqual(await slotTerms(owner, gym.id, s0, end), [[f1, 2000, "EUR", "health"]]);
+});

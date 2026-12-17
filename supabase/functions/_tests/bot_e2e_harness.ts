@@ -82,6 +82,9 @@ export interface Outcome {
   toolModes: string[];
   // Calls to the functions scripted in `Scenario.functions`.
   functionCalls: Array<{ name: string; body: Json }>;
+  // Transaction analysis requests to the model: their text parts and the
+  // MIME types of their inline attachments.
+  analysisRequests: Array<{ texts: string[]; inlineMimeTypes: string[] }>;
   unusedModelTurns: number;
 }
 
@@ -222,6 +225,7 @@ export async function withBotBackend(
     verifierPrompts: [],
     toolModes: [],
     functionCalls: [],
+    analysisRequests: [],
     unusedModelTurns: 0,
   };
   const modelQueue = [...scenario.model];
@@ -303,6 +307,22 @@ export async function withBotBackend(
     })();
 
     if (url.hostname === "api.telegram.org") {
+      // A sent attachment: four bytes of a JPEG.
+      if (url.pathname.endsWith("/getFile")) {
+        return json({
+          ok: true,
+          result: {
+            file_id: url.searchParams.get("file_id"),
+            file_path: "photos/receipt.jpg",
+            file_size: 4,
+          },
+        });
+      }
+      if (url.pathname.startsWith("/file/bot")) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+          headers: { "Content-Type": "image/jpeg" },
+        });
+      }
       if (url.pathname.endsWith("/sendMessage")) {
         outcome.telegramMessages.push(String(body.text ?? ""));
       }
@@ -411,7 +431,19 @@ export async function withBotBackend(
           ],
         });
       }
-      // Optional helpers (merchant enrichment) are not under test.
+      const parts = contents.flatMap((content) =>
+        (content.parts ?? []) as Array<{
+          text?: string;
+          inlineData?: { mimeType?: string };
+        }>
+      );
+      outcome.analysisRequests.push({
+        texts: parts.flatMap((part) => part.text ? [part.text] : []),
+        inlineMimeTypes: parts.flatMap((part) =>
+          part.inlineData ? [String(part.inlineData.mimeType ?? "")] : []
+        ),
+      });
+      // Analysis and optional helpers (merchant enrichment) are unavailable.
       return json({ error: { message: "not available in this test" } }, 503);
     }
     if (url.hostname === "supabase.test.invalid") {

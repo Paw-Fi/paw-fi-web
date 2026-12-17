@@ -24,6 +24,7 @@ const matches = (row, filters) => filters.every(([method, column, value]) => {
 function database({
   importContext = { accountId: eurWallet }, items, rejectExpense, crashOnSavedStatus, holdFirstInsert,
   memberships = [], spaces = [], leaveSpaceOnClaim, expenses = [], otherMembers = [], failHouseholdsRead,
+  failRead, // (request) => true answers that round trip with a database error
 } = {}) {
   const token = randomBytes(32).toString("base64url");
   const review = {
@@ -61,6 +62,7 @@ function database({
     return answer(request);
   });
   function answer(request) {
+    if (failRead?.(request)) return { data: null, error: { code: "08006", message: "connection failure" } };
     const { kind, name, operation, filters, single } = request;
     if (kind === "rpc") {
       if (name === "claim_email_import_review") {
@@ -535,4 +537,87 @@ test("an expired review or the wrong token saves nothing", async () => {
   state.tables.email_import_reviews[0].expires_at = new Date(Date.now() - 1000).toISOString();
   assert.deepEqual((await submit(body)).body, { status: "invalid" });
   assert.deepEqual(state.tables.expenses, []);
+});
+
+// Error reporting: a server failure is reported once, with its cause, and
+// leaves the review retryable; it never finalizes or hides the review.
+async function reportingSubmitter(state) {
+  const reports = [];
+  const loaded = await loadModule("email-import-review-submit/index.ts", {
+    env: {
+      SUPABASE_URL: "https://example.invalid",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role",
+      SECRET_SUPABASE_SERVICE_ROLE_API_KEY: INTERNAL_KEY,
+    },
+    stubs: {
+      "https://deno.land/std@0.224.0/http/server.ts": { serve: (fn) => { reportingHandler = fn; } },
+      [SUPABASE_JS]: { createClient: state.db.createClient },
+      "https://esm.sh/@supabase/supabase-js@2.49.4": { createClient: state.db.createClient },
+      "https://deno.land/std@0.224.0/encoding/base64.ts": {},
+      "https://esm.sh/franc@6": {},
+      "https://esm.sh/pdf-lib@1.17.1?target=deno": {},
+      "https://esm.sh/pdfjs-dist@4.10.38/legacy/build/pdf.mjs?no-dts": {},
+      "https://esm.sh/xlsx@0.18.5?no-dts": {},
+      "shared/edge-error-alert.ts": { reportEdgeFunctionError: async (report) => { reports.push(report); return true; } },
+    },
+  });
+  const handler = reportingHandler;
+  assert.ok(loaded && handler);
+  const submit = async (body) => {
+    const response = await handler(new Request("https://example.invalid/email-import-review-submit", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reviewId: state.review.id, token: state.token, version: 1, ...body }),
+    }));
+    return { status: response.status, body: await response.json() };
+  };
+  return { submit, reports };
+}
+let reportingHandler;
+const ownReports = (reports) => reports.filter((report) => report.functionName === "email-import-review-submit");
+
+test("an unreadable item list after the save keeps the review retryable instead of calling it complete", async () => {
+  let failures = 1;
+  const state = database({
+    items: [bakery],
+    failRead: (request) => request.name === "email_import_review_items" &&
+      request.columns === "id, save_status" && failures-- > 0,
+  });
+  const { submit, reports } = await reportingSubmitter(state);
+  const body = decide(state.tables, [["issue:0:EUR"]]);
+
+  const interrupted = await submit(body);
+  assert.deepEqual([interrupted.status, interrupted.body], [503, { status: "retryable_failure" }]);
+  assert.equal(state.tables.email_import_reviews[0].status, "pending", "the review is not finalized");
+  assert.equal(state.tables.email_import_events[0].status, "awaiting_review");
+  const [report, ...others] = ownReports(reports);
+  assert.deepEqual(others, [], "reported once");
+  assert.deepEqual([report.code, report.phase, report.persistence, report.userId],
+    ["EMAIL_IMPORT_REVIEW_SUBMIT_FAILED", "after_claim", "unknown", userId]);
+  assert.equal(JSON.stringify(report.context).includes("Panadería"), false, "no imported content");
+
+  const retried = await submit(body);
+  assert.equal(retried.body.status, "completed", JSON.stringify(retried.body));
+  assert.equal(state.tables.expenses.length, 1, "the retry stores nothing twice");
+  assert.equal(ownReports(reports).length, 1, "a successful retry adds no report");
+});
+
+test("a failed claim is a retryable failure, not a submission in progress", async () => {
+  const state = database({
+    items: [bakery],
+    failRead: (request) => request.kind === "rpc" && request.name === "claim_email_import_review",
+  });
+  const { submit, reports } = await reportingSubmitter(state);
+  const reply = await submit(decide(state.tables, [["issue:0:EUR"]]));
+  assert.deepEqual([reply.status, reply.body], [503, { status: "retryable_failure" }]);
+  assert.deepEqual(state.tables.expenses, []);
+  assert.deepEqual(ownReports(reports).map(({ code, phase, persistence }) => [code, phase, persistence]),
+    [["EMAIL_IMPORT_REVIEW_SUBMIT_FAILED", "before_claim", "not_persisted"]]);
+});
+
+test("refusals are answered without an error report", async () => {
+  const state = database({ items: [bakery] });
+  const { submit, reports } = await reportingSubmitter(state);
+  assert.equal((await submit({ ...decide(state.tables, [["issue:0:EUR"]]), version: 2 })).status, 409);
+  assert.equal((await submit(decide(state.tables, [["issue:0:USD"]]))).status, 400);
+  assert.deepEqual(ownReports(reports), []);
 });

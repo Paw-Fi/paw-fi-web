@@ -64,12 +64,8 @@ async function resolveUserSettings(params: {
     .limit(1)
     .maybeSingle();
 
+  // Reported once by the request's failure handler.
   if (contactError) {
-    await reportEdgeFunctionError({
-      functionName: "email-import-settings",
-      error: contactError,
-      context: { operation: "user_contacts.select_settings", userId },
-    });
     throw new Error(
       `Failed to load email import settings: ${contactError.message}`,
     );
@@ -254,7 +250,10 @@ async function handleRequest(req: Request): Promise<Response> {
     await reportEdgeFunctionError({
       functionName: "email-import-settings",
       error: contactSelectError,
-      context: { operation: "user_contacts.select_existing", userId },
+      code: "SETTINGS_READ_FAILED",
+      phase: "select_existing",
+      userId,
+      context: { operation: "user_contacts.select_existing" },
     });
     return errorResponse(
       "We couldn't load your email import settings. Please try again.",
@@ -297,7 +296,10 @@ async function handleRequest(req: Request): Promise<Response> {
         await reportEdgeFunctionError({
           functionName: "email-import-settings",
           error,
-          context: { operation: "subscriptions.select_entitlement", userId },
+          code: "SUBSCRIPTION_CHECK_FAILED",
+          phase: "subscription_check",
+          userId,
+          context: { operation: "subscriptions.select_entitlement" },
         });
         return errorResponse(
           "We couldn't check your Plus access. Please try again.",
@@ -382,9 +384,12 @@ async function handleRequest(req: Request): Promise<Response> {
         await reportEdgeFunctionError({
           functionName: "email-import-settings",
           error: updateError,
+          code: "SETTINGS_SAVE_FAILED",
+          phase: "update_settings",
+          persistence: "not_persisted",
+          userId,
           context: {
             operation: "user_contacts.update_email_import_settings",
-            userId,
             contactId: existingContact.id,
           },
         });
@@ -409,9 +414,12 @@ async function handleRequest(req: Request): Promise<Response> {
         await reportEdgeFunctionError({
           functionName: "email-import-settings",
           error: insertError,
+          code: "SETTINGS_SAVE_FAILED",
+          phase: "upsert_settings",
+          persistence: "not_persisted",
+          userId,
           context: {
             operation: "user_contacts.upsert_email_import_settings",
-            userId,
           },
         });
         return errorResponse(
@@ -532,6 +540,14 @@ async function handleRequest(req: Request): Promise<Response> {
       .eq("user_id", userId)
       .eq("normalized_sender_email", normalizedEmail);
     if (deleteError) {
+      await reportEdgeFunctionError({
+        functionName: "email-import-settings",
+        error: deleteError,
+        code: "SENDER_REMOVE_FAILED",
+        phase: "remove_whitelist",
+        persistence: "not_persisted",
+        userId,
+      });
       return errorResponse(
         "We couldn't remove this sender. Please try again.",
         500,
@@ -563,6 +579,8 @@ Deno.serve(
         await reportEdgeFunctionError({
           functionName: "email-import-settings",
           error,
+          code: "UNHANDLED_EXCEPTION",
+          phase: "unhandled_request",
           context: { operation: "unhandled_request" },
         });
       } catch (_) {

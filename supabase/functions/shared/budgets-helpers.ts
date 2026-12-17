@@ -3,6 +3,7 @@ import {
   type SupabaseClient as SupabaseJsClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCurrencySymbol } from "./currency-symbols.ts";
+import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 
 export type SupabaseClient = SupabaseJsClient;
 
@@ -1293,10 +1294,29 @@ export async function ensurePocketMonthsForSpace(
       console.warn("[pockets] continuation skipped", {
         code: (error as { code?: string }).code ?? null,
       });
+      await reportPocketContinuationSkipped(error, userId);
     }
   } catch (error) {
     console.warn("[pockets] continuation skipped", {
       message: error instanceof Error ? error.message : String(error),
     });
+    await reportPocketContinuationSkipped(error, userId);
   }
+}
+
+// Best effort, but a continuation that keeps failing leaves bots, Siri and
+// notifications reading last cycle's Pockets.
+async function reportPocketContinuationSkipped(
+  error: unknown,
+  userId: string,
+): Promise<void> {
+  await reportEdgeFunctionError({
+    functionName: "shared/budgets-helpers",
+    error,
+    severity: "warning",
+    code: "POCKET_CONTINUATION_FAILED",
+    phase: "ensure_pocket_months_for_space",
+    recovery: "degraded",
+    userId,
+  });
 }

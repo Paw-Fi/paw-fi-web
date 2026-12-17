@@ -15,7 +15,11 @@ import {
   shouldEnforceAppStoreOwnershipBinding,
   shouldUseAppStoreOwnershipBindingForNotificationResolution,
 } from "../shared/iap-ownership.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   AppStoreApiError,
   findAppStoreSubscriptionStatusWithEnvironmentFallback,
@@ -179,6 +183,22 @@ function summarizePrivateKeyMaterial(
       ? normalized.split("\n").length
       : 0,
   };
+}
+
+// Errors reported where they occurred; the request-level catch answers 500
+// (Apple redelivers) without reporting them a second time.
+const reportedAppStoreErrors = new WeakSet<object>();
+
+function markAppStoreErrorReported<T>(error: T): T {
+  if (error !== null && typeof error === "object") {
+    reportedAppStoreErrors.add(error);
+  }
+  return error;
+}
+
+function wasAppStoreErrorReported(error: unknown): boolean {
+  return error !== null && typeof error === "object" &&
+    reportedAppStoreErrors.has(error);
 }
 
 function getAppStoreDiagnosticsContext(
@@ -396,7 +416,7 @@ async function resolveVerifiedUserId(params: {
 
     const context = getAppStoreDiagnosticsContext({
       phase: "candidate_user_not_found",
-      candidateUserId: params.candidateUserId,
+      targetUserId: params.candidateUserId,
       candidateUserSource: params.candidateSource,
       originalTransactionId: params.originalTransactionId,
       transactionId: params.transactionId,
@@ -404,17 +424,12 @@ async function resolveVerifiedUserId(params: {
     });
 
     if (shouldReportMissingCandidateUser(params.candidateSource)) {
-      void reportEdgeFunctionError({
+      reportEdgeFunctionErrorInBackground({
         functionName: "app-store-notifications",
         error: new Error(
           "Candidate App Store user does not exist in public.users",
         ),
         context,
-      }).catch((reportError) => {
-        console.error(
-          "Failed to report missing candidate App Store user:",
-          reportError,
-        );
       });
     } else {
       console.warn(
@@ -429,14 +444,14 @@ async function resolveVerifiedUserId(params: {
       error,
       context: getAppStoreDiagnosticsContext({
         phase: "verify_candidate_user",
-        candidateUserId: params.candidateUserId,
+        targetUserId: params.candidateUserId,
         candidateUserSource: params.candidateSource,
         originalTransactionId: params.originalTransactionId,
         transactionId: params.transactionId,
         environment: params.environment,
       }),
     });
-    throw error;
+    throw markAppStoreErrorReported(error);
   }
 }
 
@@ -727,9 +742,11 @@ async function decodeNotification(signedPayload: string): Promise<
   try {
     privateKey = getValidatedApplePrivateKey();
   } catch (error) {
-    void reportEdgeFunctionError({
+    await reportEdgeFunctionError({
       functionName: "app-store-notifications",
       error,
+      severity: "critical",
+      code: "APP_STORE_PRIVATE_KEY_INVALID",
       context: {
         ...getAppStoreDiagnosticsContext({
           phase: "private_key_validation",
@@ -740,7 +757,7 @@ async function decodeNotification(signedPayload: string): Promise<
         ),
       },
     });
-    throw error;
+    throw markAppStoreErrorReported(error);
   }
 
   const decoded = decodeJwsPayload<AppStoreNotificationDecodedPayload>(
@@ -777,6 +794,7 @@ async function decodeNotification(signedPayload: string): Promise<
   const transactionId = asString(transactionHint.transactionId);
   const originalTransactionId = asString(transactionHint.originalTransactionId);
   let verifiedTransaction: JWSTransactionDecodedPayload | null = null;
+  let transactionLookupFailureReported = false;
 
   try {
     const transactionLookup =
@@ -807,9 +825,14 @@ async function decodeNotification(signedPayload: string): Promise<
         ? error.responseBody.slice(0, 1000)
         : null,
     });
-    void reportEdgeFunctionError({
+    transactionLookupFailureReported = true;
+    await reportEdgeFunctionError({
       functionName: "app-store-notifications",
       error,
+      severity: "warning",
+      code: "APP_STORE_TRANSACTION_LOOKUP_FAILED",
+      retryable: true,
+      recovery: "retrying",
       context: {
         ...getAppStoreDiagnosticsContext(),
         phase: "lookup_notification_transaction",
@@ -837,7 +860,12 @@ async function decodeNotification(signedPayload: string): Promise<
       transactionId,
       originalTransactionId,
     });
-    throw new Error("Unable to validate App Store transaction via server API");
+    const unvalidated = new Error(
+      "Unable to validate App Store transaction via server API",
+    );
+    throw transactionLookupFailureReported
+      ? markAppStoreErrorReported(unvalidated)
+      : unvalidated;
   }
 
   if (
@@ -870,8 +898,10 @@ async function decodeNotification(signedPayload: string): Promise<
           verifiedTransaction.originalTransactionId ?? null,
       }),
     });
-    throw new Error(
-      "Notification transaction does not match verified App Store transaction",
+    throw markAppStoreErrorReported(
+      new Error(
+        "Notification transaction does not match verified App Store transaction",
+      ),
     );
   }
 
@@ -887,7 +917,7 @@ async function decodeNotification(signedPayload: string): Promise<
         receivedBundleId: verifiedTransaction.bundleId ?? null,
       }),
     });
-    throw new Error("App Store bundleId mismatch");
+    throw markAppStoreErrorReported(new Error("App Store bundleId mismatch"));
   }
 
   return {
@@ -901,7 +931,7 @@ async function decodeNotification(signedPayload: string): Promise<
   };
 }
 
-serve(async (req: Request): Promise<Response> => {
+serve(withEdgeErrorReporting("app-store-notifications", async (req: Request): Promise<Response> => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
   let notificationLogContext: Record<string, unknown> =
@@ -927,6 +957,8 @@ serve(async (req: Request): Promise<Response> => {
       await reportEdgeFunctionError({
         functionName: "app-store-notifications",
         error: new Error("App Store identifiers not configured"),
+        severity: "critical",
+        code: "APP_STORE_CONFIG_MISSING",
         context: getAppStoreDiagnosticsContext({
           phase: "configuration_validation",
           hasBundleId: Boolean(appStoreBundleId),
@@ -1241,6 +1273,7 @@ serve(async (req: Request): Promise<Response> => {
     let resolvedCancelAtPeriodEnd: boolean | null = null;
     let resolvedAuthoritativeLifecycle = false;
 
+    let statusLookupFailureReported = false;
     if (catalogProduct.plan !== "lifetime" && transactionId) {
       try {
         const subscriptionStatusLookup =
@@ -1343,9 +1376,14 @@ serve(async (req: Request): Promise<Response> => {
             ? error.responseBody.slice(0, 1000)
             : null,
         });
+        statusLookupFailureReported = true;
         await reportEdgeFunctionError({
           functionName: "app-store-notifications",
           error,
+          severity: "warning",
+          code: "APP_STORE_STATUS_LOOKUP_FAILED",
+          recovery: "degraded",
+          userId: resolvedUserId,
           context: getAppStoreDiagnosticsContext({
             phase: "resolve_subscription_status_lifecycle",
             userId: resolvedUserId,
@@ -1385,9 +1423,12 @@ serve(async (req: Request): Promise<Response> => {
         transactionId,
         environmentHint: environment,
       });
-      throw new Error(
+      const unresolved = new Error(
         `Unable to resolve authoritative App Store lifecycle for ${notificationType}`,
       );
+      throw statusLookupFailureReported
+        ? markAppStoreErrorReported(unresolved)
+        : unresolved;
     }
 
     if (catalogProduct.plan !== "lifetime" && !resolvedExpiresIso) {
@@ -1437,6 +1478,9 @@ serve(async (req: Request): Promise<Response> => {
         await reportEdgeFunctionError({
           functionName: "app-store-notifications",
           error,
+          severity: "warning",
+          recovery: "degraded",
+          userId: resolvedUserId,
           context: getAppStoreDiagnosticsContext({
             phase: "resolve_notification_period_end",
             userId: resolvedUserId,
@@ -1585,6 +1629,9 @@ serve(async (req: Request): Promise<Response> => {
         await reportEdgeFunctionError({
           functionName: "app-store-notifications",
           error,
+          severity: "warning",
+          recovery: "degraded",
+          userId: resolvedUserId,
           context: getAppStoreDiagnosticsContext({
             phase: "recover_original_trial_history",
             userId: resolvedUserId,
@@ -1638,8 +1685,20 @@ serve(async (req: Request): Promise<Response> => {
         },
       );
       if (revocationError) {
-        throw new Error(
-          `Failed to apply source-verified App Store Lifetime revocation: ${revocationError.message}`,
+        await reportEdgeFunctionError({
+          functionName: "app-store-notifications",
+          error: revocationError,
+          code: "APP_STORE_LIFETIME_REVOCATION_FAILED",
+          phase: "revoke_lifetime_entitlement",
+          retryable: true,
+          persistence: "not_persisted",
+          userId: resolvedUserId,
+          context: { originalTransactionId, transactionId },
+        });
+        throw markAppStoreErrorReported(
+          new Error(
+            `Failed to apply source-verified App Store Lifetime revocation: ${revocationError.message}`,
+          ),
         );
       }
       if (revoked === true) {
@@ -1855,6 +1914,10 @@ serve(async (req: Request): Promise<Response> => {
       await reportEdgeFunctionError({
         functionName: "app-store-notifications",
         error: upsertError,
+        code: "APP_STORE_ENTITLEMENT_WRITE_FAILED",
+        retryable: true,
+        persistence: "not_persisted",
+        userId: resolvedUserId,
         context: getAppStoreDiagnosticsContext({
           phase: "upsert_subscription",
           userId: resolvedUserId,
@@ -1921,8 +1984,10 @@ serve(async (req: Request): Promise<Response> => {
             environment: resolvedEnvironment,
           }),
         });
-        throw new Error(
-          `Failed to cascade App Store subscription update: ${cascadeError.message}`,
+        throw markAppStoreErrorReported(
+          new Error(
+            `Failed to cascade App Store subscription update: ${cascadeError.message}`,
+          ),
         );
       } else if (cascadeResult && cascadeResult > 0) {
         console.log(
@@ -1935,19 +2000,21 @@ serve(async (req: Request): Promise<Response> => {
         );
       }
     } catch (cascadeError) {
-      await reportEdgeFunctionError({
-        functionName: "app-store-notifications",
-        error: cascadeError,
-        context: getAppStoreDiagnosticsContext({
-          phase: "cascade_household_subscription_update_unexpected",
-          userId: resolvedUserId,
-          storeProductId,
-          originalTransactionId,
-          transactionId,
-          environment: resolvedEnvironment,
-        }),
-      });
-      throw cascadeError;
+      if (!wasAppStoreErrorReported(cascadeError)) {
+        await reportEdgeFunctionError({
+          functionName: "app-store-notifications",
+          error: cascadeError,
+          context: getAppStoreDiagnosticsContext({
+            phase: "cascade_household_subscription_update_unexpected",
+            userId: resolvedUserId,
+            storeProductId,
+            originalTransactionId,
+            transactionId,
+            environment: resolvedEnvironment,
+          }),
+        });
+      }
+      throw markAppStoreErrorReported(cascadeError);
     }
 
     return new Response(JSON.stringify({ status: "ok" }), {
@@ -1955,18 +2022,20 @@ serve(async (req: Request): Promise<Response> => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {
-    await reportEdgeFunctionError({
-      functionName: "app-store-notifications",
-      error,
-      context: {
-        ...notificationLogContext,
-        phase: "serve_handler",
-      },
-    });
+    if (!wasAppStoreErrorReported(error)) {
+      await reportEdgeFunctionError({
+        functionName: "app-store-notifications",
+        error,
+        context: {
+          ...notificationLogContext,
+          phase: "serve_handler",
+        },
+      });
+    }
     console.error("app-store-notifications error:", error);
     return new Response(JSON.stringify({ error: "Internal server error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

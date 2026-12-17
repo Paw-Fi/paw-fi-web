@@ -4,7 +4,12 @@ import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { verifyAppleReceipt } from "../shared/apple-verify-receipt.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { hasActiveHouseholdSubscriptionAccess } from "../shared/household-subscription-sharing.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
 import {
@@ -435,7 +440,7 @@ async function fetchLatestAppStoreTransaction(params: {
   });
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
   let errorReportContext: Record<string, unknown> = {
@@ -931,6 +936,8 @@ serve(async (req: Request) => {
                   error: new Error(
                     "App Store API returned no transaction for submitted purchase",
                   ),
+                  severity: "warning",
+                  code: "APP_STORE_TRANSACTION_NOT_FOUND",
                   context: {
                     ...verificationLogContext,
                     phase: "app_store_api_transaction_not_found",
@@ -1034,6 +1041,8 @@ serve(async (req: Request) => {
             await reportEdgeFunctionError({
               functionName: "verify-iap-purchase",
               error: new Error("App Store API configuration missing"),
+              severity: "critical",
+              code: "APP_STORE_API_CONFIG_MISSING",
               context: {
                 ...verificationLogContext,
                 phase: "app_store_api_config_missing",
@@ -1268,15 +1277,18 @@ serve(async (req: Request) => {
               },
             );
           } else {
-            await reportEdgeFunctionError({
+            reportEdgeFunctionErrorInBackground({
               functionName: "verify-iap-purchase",
               error: new Error(
                 "Verified App Store appAccountToken does not match auth user",
               ),
+              severity: "expected",
+              code: PURCHASE_OWNED_BY_ANOTHER_ACCOUNT_CODE,
+              userId,
               context: {
                 ...verificationLogContext,
                 phase: "verified_app_account_token_mismatch",
-                verifiedTransactionAppAccountUserId,
+                targetUserId: verifiedTransactionAppAccountUserId,
                 authUserId: userId,
                 transferBlockedReason: transferResult.reason,
               },
@@ -1308,11 +1320,14 @@ serve(async (req: Request) => {
         }
 
         if (requestAppAccountToken && requestAppAccountToken !== userId) {
-          await reportEdgeFunctionError({
+          reportEdgeFunctionErrorInBackground({
             functionName: "verify-iap-purchase",
             error: new Error(
               "Request appAccountToken does not match auth user",
             ),
+            severity: "expected",
+            code: "APP_ACCOUNT_TOKEN_MISMATCH",
+            userId,
             context: {
               ...verificationLogContext,
               phase: "request_app_account_token_mismatch",
@@ -1389,6 +1404,10 @@ serve(async (req: Request) => {
               await reportEdgeFunctionError({
                 functionName: "verify-iap-purchase",
                 error,
+                severity: "warning",
+                recovery: "degraded",
+                code: "APP_STORE_STATUS_LOOKUP_FAILED",
+                userId,
                 context: {
                   ...verificationLogContext,
                   phase: "app_store_subscription_status_lookup_failed",
@@ -1606,6 +1625,9 @@ serve(async (req: Request) => {
               await reportEdgeFunctionError({
                 functionName: "verify-iap-purchase",
                 error,
+                severity: "warning",
+                recovery: "degraded",
+                userId,
                 context: {
                   ...verificationLogContext,
                   phase: "recover_original_trial_history",
@@ -2127,9 +2149,12 @@ serve(async (req: Request) => {
               },
             );
           } else {
-            await reportEdgeFunctionError({
+            reportEdgeFunctionErrorInBackground({
               functionName: "verify-iap-purchase",
               error: new Error("App Store ownership bound to another user"),
+              severity: "expected",
+              code: PURCHASE_OWNED_BY_ANOTHER_ACCOUNT_CODE,
+              userId,
               context: {
                 ...verificationLogContext,
                 phase: "ownership_bound_to_another_user",
@@ -2308,6 +2333,17 @@ serve(async (req: Request) => {
             },
           );
         } catch (cancelError) {
+          await reportEdgeFunctionError({
+            functionName: "verify-iap-purchase",
+            error: cancelError,
+            code: "STRIPE_CANCEL_BEFORE_APP_STORE_FAILED",
+            phase: "cancel_previous_stripe_subscription",
+            recovery: "failed",
+            userId,
+            context: {
+              stripeSubscriptionId: (existingSub as any).stripe_subscription_id,
+            },
+          });
           console.error("Failed to cancel previous Stripe subscription:", {
             userId,
             stripe_subscription_id: (existingSub as any).stripe_subscription_id,
@@ -2324,6 +2360,16 @@ serve(async (req: Request) => {
         .upsert(subscriptionUpdate, { onConflict: "user_id" });
 
       if (upsertError) {
+        await reportEdgeFunctionError({
+          functionName: "verify-iap-purchase",
+          error: upsertError,
+          code: "APP_STORE_ENTITLEMENT_WRITE_FAILED",
+          phase: "upsert_app_store_subscription",
+          retryable: true,
+          persistence: "not_persisted",
+          userId,
+          context: { originalTransactionId, transactionId },
+        });
         console.error("Failed to upsert subscription:", upsertError);
         return new Response(
           JSON.stringify({ error: "Failed to update subscription" }),
@@ -2346,20 +2392,38 @@ serve(async (req: Request) => {
               }`,
             });
           if (revocationError) {
-            throw new Error(
-              `Failed to source-verify previous App Store Lifetime owner: ${revocationError.message}`,
+            await reportEdgeFunctionError({
+              functionName: "verify-iap-purchase",
+              error: revocationError,
+              code: "LIFETIME_TRANSFER_REVOKE_FAILED",
+              phase: "revoke_previous_lifetime_owner",
+              persistence: "partial",
+              userId,
+              context: {
+                targetUserId: transferredOwnershipFromUserId,
+                originalTransactionId,
+              },
+            });
+            return markEdgeErrorReported(
+              new Response(JSON.stringify({ error: "Internal server error" }), {
+                status: 500,
+                headers: { ...corsHeaders, "Content-Type": "application/json" },
+              }),
             );
           }
           if (revokedPreviousOwner !== true) {
-            await reportEdgeFunctionError({
+            reportEdgeFunctionErrorInBackground({
               functionName: "verify-iap-purchase",
               error: new Error(
                 "Transferred App Store Lifetime ownership did not revoke the expected previous entitlement",
               ),
+              severity: "expected",
+              code: "LIFETIME_TRANSFER_PREVIOUS_GRANT_ABSENT",
+              userId,
               context: {
                 ...verificationLogContext,
                 phase: "lifetime_ownership_transfer_source_mismatch",
-                previousOwnerUserId: transferredOwnershipFromUserId,
+                targetUserId: transferredOwnershipFromUserId,
                 originalTransactionId,
                 transactionId,
               },
@@ -2398,10 +2462,13 @@ serve(async (req: Request) => {
             await reportEdgeFunctionError({
               functionName: "verify-iap-purchase",
               error: resetPreviousOwnerError,
+              code: "OWNERSHIP_TRANSFER_RESET_FAILED",
+              persistence: "partial",
+              userId,
               context: {
                 ...verificationLogContext,
                 phase: "reset_previous_owner_subscription_after_transfer",
-                previousOwnerUserId: transferredOwnershipFromUserId,
+                targetUserId: transferredOwnershipFromUserId,
                 originalTransactionId,
               },
             });
@@ -2428,6 +2495,9 @@ serve(async (req: Request) => {
           await reportEdgeFunctionError({
             functionName: "verify-iap-purchase",
             error: backlogResolveError,
+            severity: "warning",
+            recovery: "degraded",
+            persistence: "persisted",
             context: {
               ...verificationLogContext,
               phase: "resolve_pending_notification_backlog",
@@ -2558,9 +2628,25 @@ serve(async (req: Request) => {
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data) {
+        // An invalid token is a refusal; a Google outage or a credential
+        // failure is answered the same way but needs attention.
+        if (resp.status >= 500 || resp.status === 401 || resp.status === 403) {
+          await reportEdgeFunctionError({
+            functionName: "verify-iap-purchase",
+            error: new Error(
+              `Google subscriptionsv2.get failed with HTTP ${resp.status}`,
+            ),
+            severity: resp.status >= 500 ? "warning" : "error",
+            code: "GOOGLE_PLAY_VERIFY_FAILED",
+            phase: "google_subscriptions_get",
+            retryable: resp.status >= 500,
+            userId,
+            context: { status: resp.status },
+          });
+        }
         console.error("Google subscriptionsv2.get failed:", {
           status: resp.status,
-          data,
+          hasBody: Boolean(data),
         });
         return new Response(
           JSON.stringify({ error: "Invalid purchase token" }),
@@ -2789,6 +2875,17 @@ serve(async (req: Request) => {
           },
         );
       } catch (cancelError) {
+        await reportEdgeFunctionError({
+          functionName: "verify-iap-purchase",
+          error: cancelError,
+          code: "STRIPE_CANCEL_BEFORE_PLAY_FAILED",
+          phase: "cancel_previous_stripe_subscription",
+          recovery: "failed",
+          userId,
+          context: {
+            stripeSubscriptionId: (existingSub as any).stripe_subscription_id,
+          },
+        });
         console.error("Failed to cancel previous Stripe subscription:", {
           userId,
           stripe_subscription_id: (existingSub as any).stripe_subscription_id,
@@ -2804,6 +2901,15 @@ serve(async (req: Request) => {
       .upsert(subscriptionUpdate, { onConflict: "user_id" });
 
     if (upsertError) {
+      await reportEdgeFunctionError({
+        functionName: "verify-iap-purchase",
+        error: upsertError,
+        code: "PLAY_ENTITLEMENT_WRITE_FAILED",
+        phase: "upsert_play_subscription",
+        retryable: true,
+        persistence: "not_persisted",
+        userId,
+      });
       console.error("Failed to upsert subscription:", upsertError);
       return new Response(
         JSON.stringify({ error: "Failed to update subscription" }),
@@ -2851,4 +2957,4 @@ serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

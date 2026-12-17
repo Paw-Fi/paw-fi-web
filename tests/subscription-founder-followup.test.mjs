@@ -109,6 +109,11 @@ function harness(options = {}) {
           reportEdgeFunctionError: (error) => {
             errors.push(error);
           },
+          reportEdgeFunctionErrorInBackground: (error) => {
+            errors.push(error);
+          },
+          withEdgeErrorReporting: (_name, handler) => handler,
+          markEdgeErrorReported: (response) => response,
         };
       }
       if (specifier === "./email-copy.ts") return { buildFounderFollowupEmail };

@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -42,7 +46,7 @@ interface ValidateInviteResponse {
     | "INVALID_STATUS";
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -109,6 +113,28 @@ serve(async (req) => {
       )
       .eq("token", token)
       .single();
+
+    // PGRST116 is .single() finding no row; any other error is a failed read,
+    // not an invalid token.
+    if (inviteError && inviteError.code !== "PGRST116") {
+      await reportEdgeFunctionError({
+        functionName: "households-validate-invite",
+        error: inviteError,
+        code: "INVITE_LOOKUP_FAILED",
+        phase: "load_invite",
+        retryable: true,
+      });
+      return new Response(
+        JSON.stringify({
+          valid: false,
+          error: "Failed to validate invitation",
+        } as ValidateInviteResponse),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
     if (inviteError || !invite) {
       return new Response(
@@ -261,6 +287,12 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-validate-invite",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+    });
     return new Response(
       JSON.stringify({
         valid: false,
@@ -272,4 +304,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

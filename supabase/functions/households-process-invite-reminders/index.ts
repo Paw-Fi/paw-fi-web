@@ -2,6 +2,10 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
 import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import {
   inviteReminderInviteeTemplate,
   inviteReminderInviterTemplate,
 } from "../shared/email-templates.ts";
@@ -425,6 +429,7 @@ async function updateInviteReminderTracking(inviteId: string): Promise<void> {
 async function processInvite(invite: EligibleInvite): Promise<{
   success: boolean;
   error?: string;
+  failure?: unknown;
   inviterNotified: boolean;
   inviteeNotified: boolean;
 }> {
@@ -487,6 +492,7 @@ async function processInvite(invite: EligibleInvite): Promise<{
     return {
       success: false,
       error: error instanceof Error ? error.message : "Unknown error",
+      failure: error ?? new Error("Unknown error"),
       inviterNotified: false,
       inviteeNotified: false,
     };
@@ -496,7 +502,7 @@ async function processInvite(invite: EligibleInvite): Promise<{
 /**
  * Main handler function
  */
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("households-process-invite-reminders", async (req: Request) => {
   const startTime = Date.now();
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
@@ -553,6 +559,9 @@ serve(async (req: Request) => {
       },
       execution_time_ms: 0,
     };
+    let failedInvites = 0;
+    let firstFailure: unknown = null;
+    let firstFailedInviteId: string | null = null;
 
     for (const invite of eligibleInvites) {
       const processResult = await processInvite(invite);
@@ -567,6 +576,13 @@ serve(async (req: Request) => {
         }
       } else {
         result.skipped++;
+        if (processResult.failure) {
+          failedInvites++;
+          if (firstFailedInviteId === null) {
+            firstFailure = processResult.failure;
+            firstFailedInviteId = invite.id;
+          }
+        }
         if (processResult.error) {
           result.errors.push({
             invite_id: invite.id,
@@ -577,6 +593,23 @@ serve(async (req: Request) => {
     }
 
     result.execution_time_ms = Date.now() - startTime;
+
+    // One report per run: the cron caller ignores the response body.
+    if (failedInvites > 0) {
+      await reportEdgeFunctionError({
+        functionName: "households-process-invite-reminders",
+        error: firstFailure,
+        code: "INVITE_REMINDER_FAILED",
+        phase: "process_invite",
+        retryable: true,
+        context: {
+          source,
+          failedInvites,
+          eligibleInvites: eligibleInvites.length,
+          firstFailedInviteId,
+        },
+      });
+    }
 
     console.log(
       `Processing complete: ${result.processed} processed, ${result.skipped} skipped, ${result.errors.length} errors`,
@@ -591,6 +624,13 @@ serve(async (req: Request) => {
     });
   } catch (error) {
     console.error("Fatal error in invitation reminder processing:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-process-invite-reminders",
+      error,
+      code: "INVITE_REMINDER_RUN_FAILED",
+      phase: "run",
+      retryable: true,
+    });
 
     return new Response(
       JSON.stringify({
@@ -604,4 +644,4 @@ serve(async (req: Request) => {
       },
     );
   }
-});
+}));

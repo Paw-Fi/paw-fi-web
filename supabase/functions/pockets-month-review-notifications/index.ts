@@ -3,8 +3,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("pockets-month-review-notifications", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -53,6 +57,15 @@ Deno.serve(async (req) => {
       "[pockets-month-review-notifications] failed",
       error instanceof Error ? error.message : String(error),
     );
+    // Scheduled run: nobody sees this response, so the report is the alert.
+    await reportEdgeFunctionError({
+      functionName: "pockets-month-review-notifications",
+      error,
+      severity: "error",
+      code: "POCKETS_MONTH_REVIEW_ENQUEUE_FAILED",
+      phase: "enqueue_notifications",
+      persistence: "not_persisted",
+    });
     return new Response(
       JSON.stringify({
         error: "Unable to enqueue pocket review notifications",
@@ -63,4 +76,4 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+}));

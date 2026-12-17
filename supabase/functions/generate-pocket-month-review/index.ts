@@ -32,6 +32,12 @@ import {
 } from "./review-proposals.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
 import {
   isRetryableGeminiError,
@@ -793,6 +799,19 @@ async function loadKnownIncome(
   const [projected] = await Promise.allSettled([
     loadProjectedRecurringIncome(client, userId, input, nextCycleStart),
   ]);
+  if (projected.status === "rejected") {
+    // The review continues with income marked partial; persistent failures
+    // still need attention.
+    reportEdgeFunctionErrorInBackground({
+      functionName: "generate-pocket-month-review",
+      error: projected.reason,
+      severity: "warning",
+      code: "POCKET_REVIEW_RECURRING_INCOME_UNAVAILABLE",
+      phase: "load_income",
+      recovery: "degraded",
+      userId,
+    });
+  }
   return {
     // Household RLS may withhold other members' balance-only income. The Pocket
     // RPC restores redacted spending, but does not establish complete income.
@@ -1466,9 +1485,12 @@ export function previousMonthKey(
     .join("-");
 }
 
-const handler = withCors(async (req) => {
+const handleReviewRequest = withEdgeErrorReporting(
+  "generate-pocket-month-review",
+  async (req: Request) => {
   const requestId = crypto.randomUUID();
   let stage = "request_received";
+  let actorUserId: string | null = null;
 
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -1551,6 +1573,7 @@ const handler = withCors(async (req) => {
       );
     }
     logReviewEvent(requestId, "authenticated");
+    actorUserId = auth.userId;
     stage = "check_entitlement";
     if (
       !hasPlusEntitlement(
@@ -1661,6 +1684,7 @@ const handler = withCors(async (req) => {
     });
     const historicalCycles: PocketMonthContext[] = [];
     let previousMonthError: unknown = null;
+    let failedHistoryCount = 0;
     let historicalCycleStart = evidence.previousCycleStart;
     let previousContext: PocketMonthContext | null = null;
     for (let index = 0; index < 3; index++) {
@@ -1691,6 +1715,7 @@ const handler = withCors(async (req) => {
         );
       }
       if (historicalMonthError) {
+        failedHistoryCount++;
         logReviewEvent(requestId, "historical_month_failed", {
           history_index: index,
           error: errorLogDetails(historicalMonthError),
@@ -1755,7 +1780,22 @@ const handler = withCors(async (req) => {
       (currentContext.pockets.length === 0 || input.scope === "household") &&
       previousMonthError
     ) {
+      stage = "load_previous_month";
       throw previousMonthError;
+    }
+    if (failedHistoryCount > 0) {
+      // Older cycles only add context; the review continues without them.
+      reportEdgeFunctionErrorInBackground({
+        functionName: "generate-pocket-month-review",
+        error: previousMonthError ??
+          new Error("Historical Pocket month unavailable"),
+        severity: "warning",
+        code: "POCKET_REVIEW_HISTORY_DEGRADED",
+        phase: "load_historical_month",
+        recovery: "degraded",
+        userId: auth.userId,
+        context: { failedHistoryCount, scope: input.scope },
+      });
     }
     const planContext = usesPreviousMonthPockets
       ? withNextMonthCarry(previousContext!)
@@ -1891,13 +1931,27 @@ const handler = withCors(async (req) => {
           rejection_reason: failure?.reason ?? "unknown",
           ...(failure?.details ?? {}),
         });
-        return jsonResponse(
+        reportEdgeFunctionErrorInBackground({
+          functionName: "generate-pocket-month-review",
+          error: new Error("AI review failed validation"),
+          severity: "warning",
+          code: "AI_SUGGESTION_SCHEMA_INVALID",
+          phase: "validate_ai_review",
+          recovery: "failed",
+          userId: auth.userId,
+          context: {
+            provider: "vertex-ai",
+            model: generated.model,
+            rejectionReason: failure?.reason ?? "unknown",
+          },
+        });
+        return markEdgeErrorReported(jsonResponse(
           {
             success: false,
             code: "AI_SUGGESTION_SCHEMA_INVALID",
           },
           502,
-        );
+        ));
       }
       logReviewEvent(requestId, "review_completed", {
         model: generated.model,
@@ -1918,7 +1972,22 @@ const handler = withCors(async (req) => {
       if (!(error instanceof SyntaxError) && !isRetryableGeminiError(error)) {
         throw error;
       }
-      return jsonResponse(
+      // Provider outage or unusable answers after every model: nothing was
+      // saved and the client may retry.
+      reportEdgeFunctionErrorInBackground({
+        functionName: "generate-pocket-month-review",
+        error,
+        severity: "warning",
+        code: error instanceof SyntaxError
+          ? "AI_SUGGESTION_RESPONSE_INVALID"
+          : "AI_SUGGESTION_UNAVAILABLE",
+        phase: "generate_ai_review",
+        retryable: !(error instanceof SyntaxError),
+        recovery: "failed",
+        userId: auth.userId,
+        context: { provider: "vertex-ai" },
+      });
+      return markEdgeErrorReported(jsonResponse(
         {
           success: false,
           code:
@@ -1927,7 +1996,7 @@ const handler = withCors(async (req) => {
               : "AI_SUGGESTION_UNAVAILABLE",
         },
         error instanceof SyntaxError ? 502 : 503,
-      );
+      ));
     }
   } catch (error) {
     logReviewEvent(requestId, "request_failed", {
@@ -1944,7 +2013,23 @@ const handler = withCors(async (req) => {
         403,
       );
     }
+    if (stage === "request_parsed" && error instanceof SyntaxError) {
+      // A malformed body is a client error, not a server failure.
+      return jsonResponse(
+        { success: false, error: "Invalid suggestion request" },
+        400,
+      );
+    }
     if (error instanceof PocketReviewCycleAnchorError) {
+      // A rising count means clients and server disagree on cycles.
+      reportEdgeFunctionErrorInBackground({
+        functionName: "generate-pocket-month-review",
+        error,
+        severity: "expected",
+        code: "POCKET_REVIEW_CYCLE_START_MISMATCH",
+        phase: stage,
+        userId: actorUserId,
+      });
       return jsonResponse(
         {
           success: false,
@@ -1955,6 +2040,14 @@ const handler = withCors(async (req) => {
         400,
       );
     }
+    await reportEdgeFunctionError({
+      functionName: "generate-pocket-month-review",
+      error,
+      severity: "error",
+      code: "POCKET_REVIEW_FAILED",
+      phase: stage,
+      userId: actorUserId,
+    });
     return jsonResponse(
       {
         success: false,
@@ -1963,6 +2056,11 @@ const handler = withCors(async (req) => {
       500,
     );
   }
-});
+  },
+);
+
+// Reporting sits inside CORS so a response marked as already reported
+// keeps its identity.
+const handler = withCors((req) => handleReviewRequest(req, undefined));
 
 Deno.serve(handler);

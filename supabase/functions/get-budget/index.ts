@@ -14,7 +14,10 @@ import {
   assistantClaimMatches,
   resolveBodyNamedCaller,
 } from "../shared/body-named-caller.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { parseFinancialPeriodRangeUtc } from "../shared/budgets-helpers.ts";
 
 interface GetBudgetRequest {
@@ -41,7 +44,7 @@ function formatMoney(cents: number, currency: string) {
   return `${symbol}${(cents / 100).toFixed(2)}`;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("get-budget", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -152,6 +155,12 @@ Deno.serve(async (req: Request) => {
       };
     } catch (identityError) {
       console.error("get-budget identity error", identityError);
+      await reportEdgeFunctionError({
+        functionName: "get-budget",
+        error: identityError,
+        code: "GPT_GUEST_IDENTITY_FAILED",
+        phase: "ensure_guest_identity",
+      });
       return errorResponse("Failed to resolve GPT session", 500);
     }
   }
@@ -197,6 +206,9 @@ Deno.serve(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "get-budget",
         error: contactFetchErr,
+        code: "CONTACT_READ_FAILED",
+        phase: "user_contacts.select_by_id",
+        userId: resolvedUserId,
         context: { operation: "user_contacts.select_by_id", contactId },
       });
     }
@@ -207,10 +219,12 @@ Deno.serve(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "get-budget",
       error: contactErr,
+      code: "CONTACT_READ_FAILED",
+      phase: "user_contacts.resolve_contact",
+      userId: resolvedUserId,
       context: {
         operation: "user_contacts.resolve_contact",
-        phone,
-        resolvedUserId,
+        hasPhone: Boolean(phone),
       },
     });
     return errorResponse("Failed to fetch contact", 500);
@@ -238,6 +252,13 @@ Deno.serve(async (req: Request) => {
 
   if (budgetErr) {
     console.error("daily_budgets query error", budgetErr);
+    await reportEdgeFunctionError({
+      functionName: "get-budget",
+      error: budgetErr,
+      code: "DAILY_BUDGET_READ_FAILED",
+      phase: "daily_budgets.select",
+      userId: resolvedUserId,
+    });
     return errorResponse("Failed to fetch budget", 500);
   }
 
@@ -303,6 +324,13 @@ Deno.serve(async (req: Request) => {
 
   if (expenseErr) {
     console.error("expenses query error", expenseErr);
+    await reportEdgeFunctionError({
+      functionName: "get-budget",
+      error: expenseErr,
+      code: "BUDGET_SPENDING_READ_FAILED",
+      phase: "expenses.select",
+      userId: resolvedUserId,
+    });
     return errorResponse("Failed to compute expenses", 500);
   }
 
@@ -363,4 +391,4 @@ Deno.serve(async (req: Request) => {
   }
 
   return jsonResponse({ ok: true, results: report, meta: identityMeta });
-});
+}));

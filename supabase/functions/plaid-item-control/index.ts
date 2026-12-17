@@ -3,7 +3,12 @@ import { authenticateUserOrInternal } from "../shared/auth.ts";
 import { assertScopeAccess } from "../shared/accounts.ts";
 import { corsHeaders, getCorsHeaders, withCors } from "../shared/cors.ts";
 import { decryptSecret } from "../shared/token-encryption.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { classifyPlaidFailure } from "../shared/plaid-error-report.ts";
 import {
   canUsePlaidBankSync,
   loadPlaidUserAccessState,
@@ -62,7 +67,9 @@ function isSupportedAction(value: unknown): value is PlaidItemAction {
   );
 }
 
-Deno.serve(withCors(async (req) => {
+// The reporter sits inside withCors: withCors rebuilds the Response, which
+// would drop markEdgeErrorReported.
+Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (req) => {
   const debugId = crypto.randomUUID();
   let body: PlaidItemControlBody = {};
 
@@ -433,9 +440,13 @@ Deno.serve(withCors(async (req) => {
                   : String(logoError),
             }),
           );
+          // Cosmetic: the update continues without a stored logo.
           await reportEdgeFunctionError({
             functionName: "plaid-item-control",
             error: logoError,
+            severity: "warning",
+            code: "PLAID_INSTITUTION_LOGO_FAILED",
+            recovery: "degraded",
             context: {
               stage: "institution_logo_fetch_store",
               debug_id: debugId,
@@ -853,28 +864,37 @@ Deno.serve(withCors(async (req) => {
         ...serializeErrorForLog(error),
       }),
     );
+    // Plaid or institution outages are warnings; other failures are defects.
+    const failure = classifyPlaidFailure(error);
     await reportEdgeFunctionError({
       functionName: "plaid-item-control",
       error,
+      severity: failure.severity,
+      code: failure.plaidCode ?? "PLAID_ITEM_CONTROL_FAILED",
+      phase: body.action ?? "unknown_action",
+      retryable: failure.retryable,
+      persistence: "unknown",
       context: {
         debug_id: debugId,
         action: body.action ?? null,
         connection_id: body.connectionId ?? null,
       },
     });
-    return new Response(
-      JSON.stringify({
-        error: "Failed to execute Plaid item action",
-        errorCode: "plaid_item_control_failed",
-        debugId,
-      }),
-      {
-        status: 500,
-        headers: { ...headers, "Content-Type": "application/json" },
-      },
+    return markEdgeErrorReported(
+      new Response(
+        JSON.stringify({
+          error: "Failed to execute Plaid item action",
+          errorCode: "plaid_item_control_failed",
+          debugId,
+        }),
+        {
+          status: 500,
+          headers: { ...headers, "Content-Type": "application/json" },
+        },
+      ),
     );
   }
-}));
+})));
 
 function serializeErrorForLog(error: unknown): Record<string, unknown> {
   if (error instanceof Error) {

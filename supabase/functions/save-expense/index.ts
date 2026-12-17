@@ -28,7 +28,11 @@ import { separateAssistantActorClaim } from "../shared/assistant-actor.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -168,6 +172,8 @@ interface RequestBody {
 }
 
 Deno.serve(
+  withEdgeErrorReporting(
+  "save-expense",
   withCors(async (req: Request) => {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
@@ -384,13 +390,15 @@ Deno.serve(
         sanitizedCategory ?? normalizeCategoryForStorage(body.category);
       let effectiveCategory = resolvedCategory;
       if (!sanitizedCategory && rawCategory.trim().length > 0) {
-        await reportEdgeFunctionError({
+        // The saved category is a fallback; the user's text never leaves here.
+        reportEdgeFunctionErrorInBackground({
           functionName: "save-expense",
           error: new Error("CATEGORY_SANITIZE_FALLBACK"),
-          context: {
-            rawCategory,
-            finalCategory: resolvedCategory,
-          },
+          severity: "warning",
+          code: "CATEGORY_SANITIZE_FALLBACK",
+          phase: "sanitize_category",
+          recovery: "degraded",
+          context: { rawCategoryLength: rawCategory.length },
         });
       }
 
@@ -927,9 +935,28 @@ Deno.serve(
         if (expenseError) {
           const guardFailure = recurringSeriesGuardFailure(expenseError);
           if (guardFailure) {
+            reportEdgeFunctionErrorInBackground({
+              functionName: "save-expense",
+              error: new Error(guardFailure.reason),
+              severity: "expected",
+              code: guardFailure.reason,
+              phase: "insert_expense",
+              retryable: false,
+              persistence: "not_persisted",
+              userId,
+            });
             return errorResponse(guardFailure.message, 400, "VALIDATION_ERROR");
           }
           console.error("[save-expense] Error saving expense:", expenseError);
+          await reportEdgeFunctionError({
+            functionName: "save-expense",
+            error: expenseError,
+            code: "EXPENSE_INSERT_FAILED",
+            phase: atomicResult ? "insert_expense_with_split" : "insert_expense",
+            retryable: true,
+            persistence: "not_persisted",
+            userId,
+          });
           return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
         }
         expense =
@@ -1402,4 +1429,5 @@ Deno.serve(
       return errorResponse("Failed to save expense", 500, "SERVER_ERROR");
     }
   }),
+  ),
 );

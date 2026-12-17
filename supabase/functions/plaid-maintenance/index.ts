@@ -1,8 +1,11 @@
 import { createEmailTranslator } from "../shared/automated-email-localization.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
-import { PLAID_PROVIDER } from "../shared/plaid-client.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { PLAID_PROVIDER, PlaidError } from "../shared/plaid-client.ts";
 import { enqueuePlaidSyncJob } from "../shared/plaid-sync-jobs.ts";
 import { removePlaidConnection } from "../shared/plaid-remove.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
@@ -271,16 +274,26 @@ async function sendPlaidRemovalReminderEmail(params: {
     name: userName,
     removalDate: params.removalDate,
   });
-  const result = await sendUserEmail(params.user.email, userName, email);
+  // Reported below as a warning: the next maintenance run retries it.
+  const result = await sendUserEmail(
+    params.user.email,
+    userName,
+    email,
+    undefined,
+    "caller",
+  );
 
   if (!result.success) {
+    // warning_sent_at stays unset, so the next maintenance run retries.
     await reportEdgeFunctionError({
       functionName: "plaid-maintenance",
       error: new Error(result.error || "Failed to send Plaid removal reminder"),
-      context: {
-        phase: "send_plaid_removal_reminder",
-        userId: params.userId,
-      },
+      severity: "warning",
+      code: "PLAID_REMOVAL_REMINDER_SEND_FAILED",
+      phase: "send_plaid_removal_reminder",
+      retryable: true,
+      recovery: "retrying",
+      userId: params.userId,
     });
     return false;
   }
@@ -519,25 +532,48 @@ async function enforceLifecyclePolicies(
         });
 
         if (reminderSent) {
-          await supabase
+          const { error: warningMarkError } = await supabase
             .from("bank_connections")
             .update({
               warning_sent_at: now.toISOString(),
               updated_at: now.toISOString(),
             })
             .eq("id", connection.id);
+          if (warningMarkError) {
+            // The email went out but is not recorded: the next run would
+            // send the same reminder again.
+            await reportEdgeFunctionError({
+              functionName: "plaid-maintenance",
+              error: warningMarkError,
+              code: "PLAID_REMOVAL_WARNING_MARK_FAILED",
+              phase: "mark_plaid_removal_warning_sent",
+              persistence: "not_persisted",
+              userId: connection.user_id,
+              context: { connection_id: connection.id },
+            });
+          }
           warned += 1;
         }
       }
     } catch (error) {
       failed += 1;
+      // A Plaid removal failure is already queued for the offboarding retry,
+      // which reports once its attempts are exhausted.
+      const isQueuedRemovalRetry = error instanceof PlaidError;
       await reportEdgeFunctionError({
         functionName: "plaid-maintenance",
         error,
+        severity: isQueuedRemovalRetry ? "warning" : "error",
+        code: isQueuedRemovalRetry
+          ? "PLAID_REMOVAL_RETRY_QUEUED"
+          : "PLAID_LIFECYCLE_ENFORCEMENT_FAILED",
+        phase: "enforce_lifecycle_connection",
+        retryable: isQueuedRemovalRetry,
+        recovery: isQueuedRemovalRetry ? "retrying" : "failed",
+        userId: connection.user_id,
         context: {
           phase: "enforce_lifecycle_connection",
           connection_id: connection.id,
-          user_id: connection.user_id,
         },
       });
       console.error("[plaid-maintenance] Failed lifecycle enforcement", {
@@ -687,7 +723,7 @@ async function cleanupRetentionData(
   return { success: true };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withEdgeErrorReporting("plaid-maintenance", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -805,4 +841,4 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+}));

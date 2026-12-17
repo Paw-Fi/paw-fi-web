@@ -2,11 +2,12 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7
 
 // Adds deletion eligibility, occurrence-limit progress and historical terms
 // (series converted between reminder and transaction) to series rows. Returns
-// null when the context cannot be read.
+// null when the context cannot be read; onError receives the cause.
 export async function withRecurringLifecycleContext(
   supabase: SupabaseClient,
   actorUserId: string,
   rows: Array<Record<string, unknown>>,
+  onError?: (error: unknown) => void,
 ): Promise<Array<Record<string, unknown>> | null> {
   const ids = rows.flatMap((row) =>
     typeof row?.id === "string" ? [row.id] : [],
@@ -16,7 +17,10 @@ export async function withRecurringLifecycleContext(
     "list_recurring_series_lifecycle_context_v1",
     { p_actor_user_id: actorUserId, p_series_ids: ids },
   );
-  if (error) return null;
+  if (error) {
+    onError?.(error);
+    return null;
+  }
   return rows.map((row) => {
     const entry = (context as Record<string, Record<string, unknown>> | null)?.[
       String(row.id)

@@ -6,7 +6,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 
 interface ContactRow {
@@ -214,7 +217,7 @@ function findNearestAllowedHour(target: number, allowed: number[]) {
   return best;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -325,6 +328,8 @@ Deno.serve(async (req: Request) => {
       await reportEdgeFunctionError({
         functionName: "expense-daily-nudges",
         error: contactErr,
+        code: "NUDGE_CONTACTS_LOAD_FAILED",
+        phase: "load_user_contacts",
         context: {
           step: "load_user_contacts",
         },
@@ -362,6 +367,12 @@ Deno.serve(async (req: Request) => {
     // Keep PostgREST `in(...)` query strings small to avoid transport/proxy URL limits.
     const chunkSize = 120;
     let recentReminderGuardFailed = false;
+    // Optional inputs: a failed chunk is used without them, which can nudge a
+    // user who logged recently or ignore the reminder pause. Aggregated into
+    // one report per run.
+    let lastExpenseFailedChunks = 0;
+    let reminderStatsFailedChunks = 0;
+    let firstDegradedError: unknown = null;
     const runContext = {
       runStartedAt,
       userIdsCount: userIds.length,
@@ -454,9 +465,16 @@ Deno.serve(async (req: Request) => {
           "[expense-daily-nudges] recent reminder batch error",
           reminderErr,
         );
+        // Transport failures after retries recover on the next hourly run.
+        const isTransient = isTransientTransportError(reminderRootError);
         await reportEdgeFunctionError({
           functionName: "expense-daily-nudges",
-          error: reminderErr,
+          error: reminderRootError,
+          severity: isTransient ? "warning" : "error",
+          code: "RECENT_REMINDER_GUARD_FAILED",
+          phase: "load_recent_reminders",
+          retryable: isTransient,
+          persistence: "not_persisted",
           context: {
             step: "load_recent_reminders",
             operation: "recent_reminder_guard",
@@ -497,6 +515,8 @@ Deno.serve(async (req: Request) => {
           "[expense-daily-nudges] last expense batch error",
           lastExpenseErr,
         );
+        lastExpenseFailedChunks++;
+        firstDegradedError ??= lastExpenseErr;
       }
 
       (lastExpenseRows || []).forEach((row: LastExpenseRow) => {
@@ -582,6 +602,11 @@ Deno.serve(async (req: Request) => {
           "[expense-daily-nudges] reminder stats batch error",
           reminderStatsErr,
         );
+        reminderStatsFailedChunks++;
+        const statsErrObject = typeof reminderStatsErr === "object"
+          ? (reminderStatsErr as Record<string, unknown>)
+          : null;
+        firstDegradedError ??= statsErrObject?.cause ?? reminderStatsErr;
       }
 
       (reminderStatsRows || []).forEach((row: ReminderStatsRow) => {
@@ -605,6 +630,21 @@ Deno.serve(async (req: Request) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
+    }
+
+    if (firstDegradedError) {
+      await reportEdgeFunctionError({
+        functionName: "expense-daily-nudges",
+        error: firstDegradedError,
+        code: "NUDGE_INPUTS_DEGRADED",
+        phase: "load_nudge_inputs",
+        recovery: "degraded",
+        context: {
+          lastExpenseFailedChunks,
+          reminderStatsFailedChunks,
+          ...runContext,
+        },
+      });
     }
 
     let toInsert: any[] = [];
@@ -769,6 +809,9 @@ Deno.serve(async (req: Request) => {
         await reportEdgeFunctionError({
           functionName: "expense-daily-nudges",
           error: insertErr,
+          code: "NUDGE_INSERT_FAILED",
+          phase: "insert_notifications",
+          persistence: "not_persisted",
           context: {
             step: "insert_notifications",
             operation: "insert_notification_events",
@@ -809,6 +852,8 @@ Deno.serve(async (req: Request) => {
     await reportEdgeFunctionError({
       functionName: "expense-daily-nudges",
       error,
+      code: "NUDGE_RUN_FAILED",
+      phase: "unhandled",
       context: {
         step: "unhandled",
         operation: "handler_top_level",
@@ -831,4 +876,4 @@ Deno.serve(async (req: Request) => {
       }
     }
   }
-});
+}));

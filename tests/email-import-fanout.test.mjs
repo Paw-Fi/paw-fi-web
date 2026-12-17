@@ -46,6 +46,7 @@ function harness(options = {}) {
   const saves = [];
   const emails = [];
   const errors = [];
+  const reports = []; // edge error reports
   const logs = []; // every console line, to check what reaches the logs
   const reviews = [];
   const storedRows = []; // transactions the batch stored, by request key
@@ -243,6 +244,7 @@ function harness(options = {}) {
     "../shared/email-import-account.ts": {
       createEmailImportAccountResolver: ({ userId }) => async () =>
         userId === userA ? walletA : walletB,
+      EmailImportAccountLookupError: class extends Error {},
     },
     "../shared/analyzed-merchant-enrichment.ts": {
       runEnrichedTransactionAnalysis: async ({ body }) =>
@@ -299,7 +301,11 @@ function harness(options = {}) {
       loadLatestSubscriptionForUser,
     },
     "../shared/edge-error-alert.ts": {
-      reportEdgeFunctionError: async () => {},
+      reportEdgeFunctionError: async (report) => {
+        reports.push(report);
+      },
+      markEdgeErrorReported: (response) => response,
+      withEdgeErrorReporting: (_name, handler) => handler,
     },
     "./email-templates/import-followup-email.ts": {
       createFollowupEmailBuilder: () => () => email,
@@ -438,6 +444,7 @@ function harness(options = {}) {
     failedEmails,
     failUsers,
     errors,
+    reports,
     logs,
     async deliver() {
       const result = await exports.handleResendInboundWebhook(
@@ -763,4 +770,34 @@ test("failed post-save follow-up is logged without replaying a finalized import"
   );
   assert.equal((await app.deliver()).status, 200);
   assert.equal(app.saves.length, 2);
+});
+
+test("a delivery that fails inside processing is reported once, with its stage and without email content", async () => {
+  const app = harness({
+    extraAccepted: 1,
+    failSave: (body, index) =>
+      body.userId === userA && index === 1 &&
+      app.saves.filter((save) => save.userId === userA).length === 1,
+  });
+  assert.equal((await app.deliver()).status, 503);
+  const own = app.reports.filter((report) => report.functionName === "resend-inbound-webhook");
+  assert.deepEqual(own.map(({ code, severity, recovery, userId }) => [code, severity, recovery, userId]),
+    [["EMAIL_IMPORT_BATCH_SAVE_INCOMPLETE", "error", "retrying", userA]]);
+  assert.equal(typeof own[0].phase, "string");
+  assert.notEqual(own[0].phase, "background_error", "the failing stage, not the handler's own");
+  const reported = JSON.stringify(app.reports);
+  for (const privateValue of ["sender@example.com", "12.5", transaction.merchant]) {
+    assert.equal(reported.includes(privateValue), false, privateValue);
+  }
+  app.options.failSave = undefined;
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.reports.length, own.length, "a successful redelivery adds no report");
+});
+
+test("a provider outage on the email body is one warning, not a second report from the delivery", async () => {
+  const app = harness({ failUsers: [userB] });
+  assert.equal((await app.deliver()).status, 503);
+  const own = app.reports.filter((report) => report.functionName === "resend-inbound-webhook");
+  assert.deepEqual(own.map(({ code, severity, recovery, userId }) => [code, severity, recovery, userId]),
+    [["EMAIL_BODY_ANALYSIS_RETRYABLE", "warning", "retrying", userB]]);
 });

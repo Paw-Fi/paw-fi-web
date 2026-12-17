@@ -156,3 +156,67 @@ e2e(
     assertEquals(outcome.saveCalls.length, 0);
   },
 );
+
+// Production 2026-12-17: Telegram's tool description asked the model to pass
+// the caption with the file, and every captioned receipt was refused with
+// "Cannot process multiple input types simultaneously" (analyze-core reads
+// one input). The attachment is analyzed; the caption stays in the turn.
+e2e(
+  "shared turn: a captioned Telegram photo is analyzed as the photo",
+  async () => {
+    const caption = "almuerzo con Ana";
+    const fileId = "AgADphoto-captioned";
+    const messageId = nextTelegramMessage++;
+    const outcome = await withBotBackend(
+      {
+        model: [
+          {
+            calls: [
+              {
+                name: "analyze_expense",
+                args: { text: caption, media: { kind: "image", file_id: fileId } },
+              },
+            ],
+          },
+          { reply: { kind: "conversation", text: "Todavía no he guardado nada." } },
+        ],
+        verifier: [{}],
+      },
+      async () => {
+        telegram ??= await loadWebhookHandler("../telegram-ai-bot/index.ts");
+        const response = await telegram(
+          new Request("https://bot.test.invalid/telegram-ai-bot", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET,
+            },
+            body: JSON.stringify({
+              update_id: messageId,
+              message: {
+                message_id: messageId,
+                caption,
+                photo: [{ file_id: fileId, width: 1, height: 1 }],
+                chat: { id: 424242, type: "private" },
+                from: { id: 424242, language_code: "es" },
+              },
+            }),
+          }),
+        );
+        assertEquals(response.status, 200);
+      },
+    );
+    const withImage = outcome.analysisRequests.filter((request) =>
+      request.inlineMimeTypes.includes("image/jpeg")
+    );
+    assert(withImage.length > 0, "the photo reached the analysis model");
+    for (const request of outcome.analysisRequests) {
+      for (const text of request.texts) {
+        assertEquals(text.includes(caption), false, "caption sent as input");
+      }
+    }
+    for (const prompt of outcome.modelPrompts) {
+      assertEquals(prompt.includes("multiple input types"), false);
+    }
+  },
+);

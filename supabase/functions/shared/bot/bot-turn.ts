@@ -32,7 +32,7 @@ import {
   getInvokeHttpStatus,
   reportBotBackendError,
   reportBotToolInvokeFailure,
-  shouldReportBotToolResult,
+  reportBotToolResultError,
 } from "./error-reporting.ts";
 import {
   buildGeminiHighDemandMessage,
@@ -280,17 +280,23 @@ export async function runBotTurn(
   } = options.categories;
   let { userCurrency, preferredSpaceId, sessionState } = options;
   const declaredToolNames = new Set(tools.map((tool) => tool.name));
+  // A tool call's failure is reported once: where its backend call failed,
+  // otherwise from its result.
+  let toolCallFailureReported = false;
   const reportToolInvokeFailure = (
     params: Omit<
       Parameters<typeof reportBotToolInvokeFailure>[0],
-      "functionName" | "traceId"
+      "functionName" | "traceId" | "userId"
     >,
-  ) =>
-    reportBotToolInvokeFailure({
+  ) => {
+    toolCallFailureReported = true;
+    return reportBotToolInvokeFailure({
       functionName: logPrefix,
       ...(traceId ? { traceId } : {}),
+      userId,
       ...params,
     });
+  };
 
   // Drafts and listed rows a past turn left behind expire; they are cleared
   // before this turn can act on them.
@@ -493,16 +499,21 @@ export async function runBotTurn(
     response = await result.response;
   } catch (e) {
     console.error(`[${logPrefix}] Initial AI call failed:`, e);
+    // The user's message is not recorded, only its size.
     await reportVertexAiFailure({
       functionName: logPrefix,
       error: e,
       phase: "initial_ai_response",
       modelName: BOT_CHAT_MODEL,
+      ...(isRetryableGeminiError(e)
+        ? { severity: "warning" as const, retryable: true }
+        : {}),
+      userId,
       context: {
         hasAttachment,
-        message: typeof userMessageContent === "string"
-          ? userMessageContent
-          : "[non-string-message]",
+        messageLength: typeof userMessageContent === "string"
+          ? userMessageContent.length
+          : null,
       },
     });
     finalResponseText = isRetryableGeminiError(e)
@@ -637,6 +648,7 @@ export async function runBotTurn(
     finalResponseText = "";
     for (const call of functionCalls) {
       let toolResult = {};
+      toolCallFailureReported = false;
       applyPreferredSpaceDefaultToToolCall(call, preferredSpaceId);
       const executionToolName = call.name === "list_expenses" &&
           shouldRouteListExpensesToFinancialInsight(call.args)
@@ -714,8 +726,10 @@ export async function runBotTurn(
             toolResult = await runAnalyzeExpenseWithTimeout(
               {
                 userId,
-                ...(text ? { text } : {}),
-                ...(media ? analysisMediaFields(media) : {}),
+                // analyze-core reads exactly one input and refuses text with
+                // an attachment. A caption is already in the conversation, so
+                // the model applies it when it saves the draft.
+                ...(media ? analysisMediaFields(media) : { text }),
                 currency: userCurrency,
                 allowedExpenseCategories,
                 allowedIncomeCategories,
@@ -726,6 +740,7 @@ export async function runBotTurn(
               30000,
               ANALYSIS_TIMEOUT_MESSAGES[media ? media.kind : "text"],
               {
+                logPrefix,
                 preferredTimezone: userTimezone,
                 merchantEnrichment: { supabase },
                 categorySpaceId: preferredSpaceId,
@@ -934,8 +949,6 @@ export async function runBotTurn(
               error: error ?? data?.error,
               context: {
                 type,
-                amount: transaction.amount,
-                category: transaction.category,
                 householdId,
               },
             });
@@ -1601,9 +1614,8 @@ export async function runBotTurn(
                             context: {
                               status,
                               code,
-                              backendMessage: (data as any)?.error,
                               updatesKeys: Object.keys(updates),
-                              candidateSummary,
+                              expenseId,
                             },
                           });
                         toolResult = {
@@ -2156,13 +2168,13 @@ export async function runBotTurn(
         error: (toolResult as any)?.error || null,
       });
 
-      if (shouldReportBotToolResult(toolResult)) {
-        await reportBotBackendError({
+      if (!toolCallFailureReported) {
+        await reportBotToolResultError({
           functionName: logPrefix,
-          phase: "tool_result",
           ...(traceId ? { traceId } : {}),
-          error: (toolResult as any).error,
-          context: { toolName: call.name },
+          toolName: call.name,
+          toolResult,
+          userId,
         });
       }
 
@@ -2240,6 +2252,10 @@ export async function runBotTurn(
         error: e,
         phase: "final_ai_response",
         modelName: BOT_CHAT_MODEL,
+        ...(isRetryableGeminiError(e)
+          ? { severity: "warning" as const, retryable: true }
+          : {}),
+        userId,
         context: {
           toolIterations,
           lastToolCalls: functionCalls?.length || 0,

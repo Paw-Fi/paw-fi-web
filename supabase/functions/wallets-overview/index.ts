@@ -1,6 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import { assertScopeAccess, sanitizeUuid } from "../shared/accounts.ts";
+import { assertScopeAccessStrict, sanitizeUuid } from "../shared/accounts.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
@@ -633,7 +637,7 @@ function resolveProjectionRangeStart(
   return earliest;
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -651,6 +655,7 @@ Deno.serve(withCors(async (req: Request) => {
     );
   }
 
+  let userId: string | null | undefined = null;
   try {
     const body = (await req.json()) as RequestBody;
     const householdId = sanitizeUuid(body.householdId ?? null);
@@ -705,7 +710,7 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const userId = auth.isInternalService
+    userId = auth.isInternalService
       ? sanitizeUuid(body.userId ?? null)
       : auth.userId;
     if (!userId) {
@@ -715,7 +720,11 @@ Deno.serve(withCors(async (req: Request) => {
       );
     }
 
-    const canAccess = await assertScopeAccess(supabase, userId, householdId);
+    const canAccess = await assertScopeAccessStrict(
+      supabase,
+      userId,
+      householdId,
+    );
     if (!canAccess) {
       return jsonResponse({ success: false, error: "Forbidden scope" }, 403);
     }
@@ -1080,9 +1089,17 @@ Deno.serve(withCors(async (req: Request) => {
     });
   } catch (error) {
     console.error("[wallets-overview]", error);
+    await reportEdgeFunctionError({
+      functionName: "wallets-overview",
+      error,
+      code: "WALLETS_OVERVIEW_FAILED",
+      phase: "wallets_overview",
+      retryable: true,
+      userId,
+    });
     return jsonResponse(
       { success: false, error: "Failed to load wallet overview" },
       500,
     );
   }
-}));
+})));

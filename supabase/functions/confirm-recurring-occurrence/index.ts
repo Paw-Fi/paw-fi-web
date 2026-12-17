@@ -8,6 +8,10 @@ import {
   recurringOccurrenceDatabaseFailure,
   recurringOccurrenceRecordFailure,
 } from "../shared/recurring-occurrence-errors.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
+
+const FUNCTION_NAME = "confirm-recurring-occurrence";
 
 interface RequestBody {
   userId?: string;
@@ -38,7 +42,7 @@ const response = (body: unknown, status = 200) =>
 const validUuid = (value?: string) =>
   value != null && UUID.test(value.trim()) ? value.trim() : null;
 
-Deno.serve(withCors(async (req) => {
+const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -147,8 +151,16 @@ Deno.serve(withCors(async (req) => {
         .eq("id", recurringId)
         .maybeSingle();
       if (recurringError) {
-        const failure = recurringOccurrenceDatabaseFailure(recurringError);
-        return response(failure.body, failure.status);
+        return await recurringFailureResponse(
+          recurringOccurrenceDatabaseFailure(recurringError),
+          response,
+          {
+            functionName: FUNCTION_NAME,
+            phase: "read_series_scope",
+            error: recurringError,
+            userId: actorUserId,
+          },
+        );
       }
       const householdId = recurring?.household_id;
       if (typeof householdId === "string" && householdId.length > 0) {
@@ -158,8 +170,16 @@ Deno.serve(withCors(async (req) => {
           .eq("household_id", householdId)
           .order("joined_at", { ascending: true });
         if (membersError) {
-          const failure = recurringOccurrenceDatabaseFailure(membersError);
-          return response(failure.body, failure.status);
+          return await recurringFailureResponse(
+            recurringOccurrenceDatabaseFailure(membersError),
+            response,
+            {
+              functionName: FUNCTION_NAME,
+              phase: "read_space_members",
+              error: membersError,
+              userId: actorUserId,
+            },
+          );
         }
         try {
           customSplits = completeRecurringOccurrenceSplitMembers(
@@ -199,21 +219,30 @@ Deno.serve(withCors(async (req) => {
       },
     );
     if (error) {
-      const failure = recurringOccurrenceRecordFailure(error);
-      return response(failure.body, failure.status);
+      return await recurringFailureResponse(
+        recurringOccurrenceRecordFailure(error),
+        response,
+        {
+          functionName: FUNCTION_NAME,
+          phase: "confirm_occurrence",
+          error,
+          userId: actorUserId,
+        },
+      );
     }
     return response({ success: true, data });
-  } catch {
-    return response(
-      {
-        success: false,
-        code: "SERVER_ERROR",
-        error: "Temporary recurring occurrence failure",
-      },
-      503,
+  } catch (error) {
+    return await recurringFailureResponse(
+      recurringOccurrenceDatabaseFailure({}),
+      response,
+      { functionName: FUNCTION_NAME, phase: "unexpected_exception", error },
     );
   }
-}));
+});
+
+// The reporter runs inside CORS so it sees the handler's own responses,
+// including the ones already marked as reported.
+Deno.serve(withCors((req) => handleRequest(req, undefined)));
 
 function validExpectedTerms(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

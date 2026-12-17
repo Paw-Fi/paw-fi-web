@@ -4,6 +4,11 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import { sameStoredValue } from "../shared/transaction-edit-baseline.ts";
 import {
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
+import {
   isSpaceManagerRole,
   SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
   SPACE_ROLE_REQUIRED_CODE,
@@ -97,13 +102,39 @@ async function enrichMerchantDomains(
 // Clients retry 5xx and give up on 4xx, so the status must say which this
 // is. bulk_update_transactions refuses requests with its own messages
 // (SQLSTATE P0001), written for users; any other database detail stays here.
-function batchRpcError(error: { code?: string; message?: string }) {
+function batchRpcError(
+  error: { code?: string; message?: string },
+  userId: string,
+) {
   const code = String(error?.code ?? "");
   console.error(
     "[update-transactions-batch] bulk_update_transactions failed:",
     code,
     error?.message,
   );
+  // A recurring series in the batch whose schedule the series guard locks:
+  // final like every P0001 refusal, with the guard's own explanation.
+  const guardFailure = recurringSeriesGuardFailure(error);
+  if (guardFailure) {
+    reportEdgeFunctionErrorInBackground({
+      functionName: "update-transactions-batch",
+      error: new Error(guardFailure.reason),
+      severity: "expected",
+      code: guardFailure.reason,
+      phase: "bulk_update_transactions",
+      retryable: false,
+      persistence: "not_persisted",
+      userId,
+    });
+    return json(
+      {
+        error: guardFailure.message,
+        code: "REJECTED",
+        reason: guardFailure.reason,
+      },
+      400,
+    );
+  }
   if (code === "P0001") {
     return json({ error: error.message, code: "REJECTED" }, 400);
   }
@@ -143,10 +174,21 @@ function batchRpcError(error: { code?: string; message?: string }) {
       503,
     );
   }
+  reportEdgeFunctionErrorInBackground({
+    functionName: "update-transactions-batch",
+    error,
+    code: "BULK_UPDATE_FAILED",
+    phase: "bulk_update_transactions",
+    persistence: "not_persisted",
+    userId,
+    context: { databaseCode: code },
+  });
   return json({ error: "Unable to save the edit", code: "SERVER_ERROR" }, 500);
 }
 
 Deno.serve(
+  withEdgeErrorReporting(
+  "update-transactions-batch",
   withCors(async (req) => {
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
@@ -274,7 +316,7 @@ Deno.serve(
             .limit(1),
         ]);
       const readError = membershipError ?? othersRows.error;
-      if (readError) return batchRpcError(readError);
+      if (readError) return batchRpcError(readError, auth.userId);
       if (
         membership &&
         (othersRows.data ?? []).length > 0 &&
@@ -298,7 +340,7 @@ Deno.serve(
       p_descriptors_by_id: descriptors,
       ...(baselines ? { p_baselines_by_id: baselines } : {}),
     });
-    if (error) return batchRpcError(error);
+    if (error) return batchRpcError(error, auth.userId);
     const conflictsById = baselines
       ? keptNewerValues(data, updates, baselines)
       : {};
@@ -318,4 +360,5 @@ Deno.serve(
       return json({ success: true, data: data ?? [], ...conflicts });
     }
   }),
+  ),
 );

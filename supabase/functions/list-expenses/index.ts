@@ -14,6 +14,7 @@ import {
 } from "../shared/category-colors.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -115,6 +116,12 @@ Deno.serve(withCors(async (req: Request) => {
 
     const limit = Math.max(1, Math.min(body.limit ?? DEFAULT_LIMIT, MAX_LIMIT));
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      await reportEdgeFunctionError({
+        functionName: "list-expenses",
+        error: new Error("Supabase configuration missing"),
+        code: "SERVER_CONFIG_MISSING",
+        phase: "configuration",
+      });
       return new Response(
         JSON.stringify({ error: "Server configuration error" }),
         {
@@ -184,6 +191,12 @@ Deno.serve(withCors(async (req: Request) => {
           "[list-expenses] Failed to resolve GPT guest identity:",
           guestError,
         );
+        await reportEdgeFunctionError({
+          functionName: "list-expenses",
+          error: guestError,
+          code: "GUEST_IDENTITY_FAILED",
+          phase: "resolve_guest_identity",
+        });
         return new Response(
           JSON.stringify({ error: "Failed to prepare GPT guest user" }),
           {
@@ -221,12 +234,12 @@ Deno.serve(withCors(async (req: Request) => {
 
     // Resolve the user's spaces so we can build safe portfolio/non-portfolio filters.
     // No SQL interpolation; everything is done with `.eq`/`.in`.
-    const { data: ownedSpaces } = await supabase
+    const { data: ownedSpaces, error: ownedSpacesError } = await supabase
       .from("households")
       .select("id, is_portfolio")
       .eq("owner_id", userId);
 
-    const { data: memberRows } = await supabase
+    const { data: memberRows, error: memberRowsError } = await supabase
       .from("household_members")
       .select("household_id")
       .eq("user_id", userId);
@@ -235,12 +248,35 @@ Deno.serve(withCors(async (req: Request) => {
       (memberRows || []).map((r: any) => r?.household_id),
     );
 
-    const { data: memberSpaces } = memberSpaceIds.length
+    const { data: memberSpaces, error: memberSpacesError } = memberSpaceIds
+        .length
       ? await supabase
         .from("households")
         .select("id, is_portfolio")
         .in("id", memberSpaceIds)
-      : { data: [] };
+      : { data: [], error: null };
+
+    // Without the caller's Spaces the filters below would silently drop
+    // portfolio rows, or refuse a Space the caller belongs to as not found.
+    const spacesError = ownedSpacesError ?? memberRowsError ??
+      memberSpacesError;
+    if (spacesError) {
+      await reportEdgeFunctionError({
+        functionName: "list-expenses",
+        error: spacesError,
+        code: "SPACE_ACCESS_READ_FAILED",
+        phase: "load_spaces",
+        retryable: true,
+        userId,
+      });
+      return new Response(
+        JSON.stringify({ error: "Failed to fetch expenses" }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
     const allSpaces = [...(ownedSpaces || []), ...(memberSpaces || [])];
     const portfolioSpaceIds = uniqueStrings(
@@ -377,6 +413,14 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (error) {
       console.error("[list-expenses] Database error:", error);
+      await reportEdgeFunctionError({
+        functionName: "list-expenses",
+        error,
+        code: "EXPENSES_READ_FAILED",
+        phase: "load_expenses",
+        retryable: true,
+        userId,
+      });
       return new Response(
         JSON.stringify({ error: "Failed to fetch expenses" }),
         {
@@ -482,6 +526,12 @@ Deno.serve(withCors(async (req: Request) => {
     );
   } catch (error) {
     console.error("[list-expenses] Error:", error);
+    await reportEdgeFunctionError({
+      functionName: "list-expenses",
+      error,
+      code: "LIST_EXPENSES_FAILED",
+      phase: "list_expenses",
+    });
     return new Response(
       JSON.stringify({
         success: false,

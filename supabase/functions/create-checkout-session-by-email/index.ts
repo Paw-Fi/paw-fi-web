@@ -27,7 +27,11 @@ import {
   createCustomerWithRetry,
   retrieveCustomerWithRetry,
 } from "../shared/stripe-retry.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  type EdgeErrorSeverity,
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { hasActiveHouseholdSubscriptionAccess } from "../shared/household-subscription-sharing.ts";
 import {
   BillingInterval,
@@ -50,14 +54,16 @@ function reportCreateCheckoutSessionError(
   phase: string,
   error: unknown,
   context?: Record<string, unknown>,
+  options: { severity?: EdgeErrorSeverity; code?: string } = {},
 ): void {
-  void reportEdgeFunctionError({
+  const { userId, ...diagnostics } = context ?? {};
+  reportEdgeFunctionErrorInBackground({
     functionName: "create-checkout-session-by-email",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    userId: typeof userId === "string" ? userId : null,
+    ...options,
+    context: diagnostics,
   });
 }
 
@@ -117,7 +123,7 @@ function validateEmail(email: string): boolean {
   return emailRegex.test(email);
 }
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("create-checkout-session-by-email", async (req: Request) => {
   // Get CORS headers - proper configuration using shared utility
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
@@ -980,4 +986,4 @@ serve(async (req: Request) => {
       },
     );
   }
-});
+}));

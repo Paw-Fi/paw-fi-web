@@ -13,6 +13,7 @@ import {
 } from "../shared/app-store-api.ts";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { normalizeLookupEmail } from "../shared/creator-user-lookup.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 interface LookupRequest {
   email?: string | null;
@@ -75,7 +76,7 @@ const stripe = stripeSecretKey
   ? new Stripe(stripeSecretKey, { httpClient: Stripe.createFetchHttpClient() })
   : null;
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("creator-user-lookup", async (req) => {
   const corsHeaders = getCorsHeaders(req.headers.get("origin") ?? "");
 
   if (req.method === "OPTIONS") {
@@ -198,7 +199,7 @@ serve(async (req) => {
     200,
     corsHeaders,
   );
-});
+}));
 
 // ====================
 // SECTION COUNTS (for summary mode)

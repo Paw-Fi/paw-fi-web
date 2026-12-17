@@ -61,6 +61,11 @@ async function computeSplits({ caller, privacyScope, role = "member" }) {
         },
       },
       "https://esm.sh/@supabase/supabase-js@2": { createClient: db.createClient },
+      "shared/edge-error-alert.ts": {
+        reportEdgeFunctionError: async () => true,
+        reportEdgeFunctionErrorInBackground: () => {},
+        withEdgeErrorReporting: (_name, handler) => handler,
+      },
     },
     env,
   });

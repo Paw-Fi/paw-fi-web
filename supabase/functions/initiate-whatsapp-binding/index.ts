@@ -3,8 +3,12 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("initiate-whatsapp-binding", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -100,6 +104,13 @@ Deno.serve(withCors(async (req: Request) => {
 
     if (insertError) {
       console.error("Failed to store verification:", insertError);
+      await reportEdgeFunctionError({
+        functionName: "initiate-whatsapp-binding",
+        error: insertError,
+        phase: "store_verification",
+        persistence: "not_persisted",
+        userId: user.id,
+      });
       return new Response(
         JSON.stringify({ error: "Failed to generate verification code" }),
         {
@@ -150,6 +161,16 @@ Deno.serve(withCors(async (req: Request) => {
     if (!twilioResponse.ok) {
       const error = await twilioResponse.text();
       console.error("Twilio error:", error);
+      // The response body can quote the phone number: only its status is
+      // recorded.
+      await reportEdgeFunctionError({
+        functionName: "initiate-whatsapp-binding",
+        error: new Error(`Twilio rejected the code message (${twilioResponse.status})`),
+        code: "WHATSAPP_OTP_DELIVERY_FAILED",
+        phase: "send_code",
+        userId: user.id,
+        context: { twilioStatus: twilioResponse.status },
+      });
       return new Response(
         JSON.stringify({ error: "Failed to send verification code" }),
         {
@@ -171,9 +192,14 @@ Deno.serve(withCors(async (req: Request) => {
     );
   } catch (error) {
     console.error("Error:", error);
+    await reportEdgeFunctionError({
+      functionName: "initiate-whatsapp-binding",
+      error,
+      phase: "unhandled_exception",
+    });
     return new Response(JSON.stringify({ error: "Internal server error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})));

@@ -63,12 +63,13 @@ export async function markWebhookEventProcessed(
   });
 
   if (error) {
-    // Handle unique constraint violation (event already processed)
+    // A concurrent delivery of the same event recorded it first: the event
+    // is recorded, which is what the caller needs (not a failure to retry).
     if (error.code === "23505") {
       console.log(
         `Webhook event ${eventId} already processed (duplicate delivery)`,
       );
-      return false;
+      return true;
     }
 
     console.error("Error marking webhook event as processed:", error);

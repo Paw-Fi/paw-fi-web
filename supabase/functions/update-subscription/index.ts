@@ -11,6 +11,10 @@ import type {
 import { buildCheckoutPageUrl } from "../shared/checkout-redirect.ts";
 import { getSubscriptionChangePolicy } from "../shared/subscription-change-policy.ts";
 import { reconcileHouseholdSubscriptionLifecycle } from "../shared/household-subscription-lifecycle.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -33,7 +37,7 @@ async function releaseStripeScheduleIfPresent(
   }
 }
 
-serve(withCors(async (req) => {
+serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
   try {
     // Handle CORS preflight OPTIONS request
     if (req.method === "OPTIONS") {
@@ -406,6 +410,16 @@ serve(withCors(async (req) => {
             .eq("id", subscription.id);
 
           if (localUpdateError) {
+            await reportEdgeFunctionError({
+              functionName: "update-subscription",
+              error: localUpdateError,
+              code: "SUBSCRIPTION_CHANGE_LOCAL_WRITE_FAILED",
+              phase: "persist_immediate_change",
+              recovery: "retrying",
+              persistence: "not_persisted",
+              userId,
+              context: { stripeUpdated: true, subscriptionId: subscription.id },
+            });
             throw new Error(
               `Failed to persist immediate subscription change: ${localUpdateError.message}`,
             );
@@ -477,7 +491,7 @@ serve(withCors(async (req) => {
           });
 
           // Track pending change in database
-          await supabase
+          const { error: pendingChangeError } = await supabase
             .from("subscriptions")
             .update({
               pending_plan: plan,
@@ -488,6 +502,20 @@ serve(withCors(async (req) => {
               updated_at: new Date().toISOString(),
             })
             .eq("id", subscription.id);
+          if (pendingChangeError) {
+            // The Stripe schedule exists; only the pending-change display is
+            // missing until the next subscription webhook.
+            await reportEdgeFunctionError({
+              functionName: "update-subscription",
+              error: pendingChangeError,
+              severity: "warning",
+              code: "PENDING_CHANGE_WRITE_FAILED",
+              phase: "persist_pending_change",
+              recovery: "degraded",
+              userId,
+              context: { subscriptionId: subscription.id },
+            });
+          }
 
           return new Response(
             JSON.stringify({
@@ -817,6 +845,15 @@ serve(withCors(async (req) => {
             .eq("paywall_return_trial_granted_at", trialGrantedAt);
 
           if (rollbackError) {
+            // The marker stays set although no trial was granted.
+            await reportEdgeFunctionError({
+              functionName: "update-subscription",
+              error: rollbackError,
+              code: "RETURN_TRIAL_MARKER_ROLLBACK_FAILED",
+              phase: "rollback_return_trial_marker",
+              persistence: "unknown",
+              userId,
+            });
             console.error(
               "Failed to rollback paywall return trial marker:",
               rollbackError,
@@ -953,4 +990,4 @@ serve(withCors(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})));

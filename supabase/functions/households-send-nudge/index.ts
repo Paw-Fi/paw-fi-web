@@ -5,6 +5,10 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
 import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import {
   buildBudgetNudgeData,
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
@@ -217,7 +221,7 @@ async function sendFCMv1Notification(
   }
 }
 
-serve(async (req) => {
+serve(withEdgeErrorReporting("households-send-nudge", async (req) => {
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
 
@@ -326,7 +330,7 @@ serve(async (req) => {
     }
 
     // Get all household members with their sharing preferences
-    const { data: members } = await supabase
+    const { data: members, error: membersError } = await supabase
       .from("household_members")
       .select(
         `
@@ -339,6 +343,7 @@ serve(async (req) => {
       `,
       )
       .eq("household_id", household_id);
+    if (membersError) throw membersError;
 
     if (!members || members.length === 0) {
       return new Response(
@@ -408,11 +413,12 @@ serve(async (req) => {
     // Get active devices for eligible members
     const memberUserIds = eligibleMembers.map((m) => m.user_id);
 
-    const { data: devices } = await supabase
+    const { data: devices, error: devicesError } = await supabase
       .from("devices")
       .select("user_id, push_token, platform")
       .in("user_id", memberUserIds)
       .or("is_active.is.true,is_active.is.null");
+    if (devicesError) throw devicesError;
 
     if (!devices || devices.length === 0) {
       return new Response(
@@ -437,6 +443,14 @@ serve(async (req) => {
     const accessToken = await getAccessToken();
     if (!accessToken) {
       console.error("[send-nudge] Failed to obtain FCM access token");
+      await reportEdgeFunctionError({
+        functionName: "households-send-nudge",
+        error: new Error("Failed to obtain FCM access token"),
+        code: "FCM_AUTH_FAILED",
+        phase: "get_access_token",
+        retryable: true,
+        context: { householdId: household_id },
+      });
       return new Response(
         JSON.stringify({
           success: false,
@@ -523,6 +537,12 @@ serve(async (req) => {
     });
   } catch (error) {
     console.error("Unexpected error:", error);
+    await reportEdgeFunctionError({
+      functionName: "households-send-nudge",
+      error,
+      code: "UNHANDLED_EXCEPTION",
+      phase: "handler",
+    });
     return new Response(
       JSON.stringify({ error: "An unexpected error occurred" }),
       {
@@ -531,7 +551,7 @@ serve(async (req) => {
       },
     );
   }
-});
+}));
 
 function buildBudgetNudgeMessage(
   nudge_type: NudgeType,

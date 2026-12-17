@@ -15,6 +15,7 @@ import {
 } from "../shared/email-templates.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -62,7 +63,7 @@ interface SendEmailResponse {
 }
 
 serve(
-  withCors(async (req) => {
+  withEdgeErrorReporting("send-email", withCors(async (req) => {
     try {
       // Handle CORS preflight OPTIONS request
       if (req.method === "OPTIONS") {
@@ -180,7 +181,7 @@ serve(
         },
       );
     }
-  }),
+  })),
 );
 
 // Handle direct/template emails
@@ -246,7 +247,8 @@ async function handleWebhookEmail(
         // Skip welcome email on user creation, wait for first login after verification
         if (webhook.record?.email) {
           console.log(
-            `User record created for: ${webhook.record.email}, skipping welcome email until verified`,
+            "User record created, skipping welcome email until verified",
+            { userId: webhook.record.id },
           );
           return { success: true, id: "user-created-no-email" };
         }
@@ -263,9 +265,9 @@ async function handleWebhookEmail(
           webhook.record.last_login !== null;
 
         if (wasFirstLogin) {
-          console.log(
-            `First login detected for verified user: ${webhook.record.email}`,
-          );
+          console.log("First login detected for verified user", {
+            userId: webhook.record.id,
+          });
 
           // Verify user is actually confirmed by checking auth.users
           const { data: authUser, error: authError } =
@@ -277,15 +279,15 @@ async function handleWebhookEmail(
           }
 
           if (!authUser?.user?.email_confirmed_at) {
-            console.log(
-              `User ${webhook.record.email} still not verified, skipping welcome email`,
-            );
+            console.log("User still not verified, skipping welcome email", {
+              userId: webhook.record.id,
+            });
             return { success: true, id: "user-not-verified-yet" };
           }
 
-          console.log(
-            `Sending welcome email to newly verified user: ${webhook.record.email}`,
-          );
+          console.log("Sending welcome email to newly verified user", {
+            userId: webhook.record.id,
+          });
 
           // Send welcome email to newly verified users
           const fullName = resolveUserDisplayName(
@@ -307,9 +309,9 @@ async function handleWebhookEmail(
     // Handle early access claims table events
     if (webhook.table === "early_access_claims" && webhook.type === "INSERT") {
       if (webhook.record?.email) {
-        console.log(
-          `Sending early access welcome email to: ${webhook.record.email}`,
-        );
+        console.log("Sending early access welcome email", {
+          claimId: webhook.record.id,
+        });
 
         const userName = webhook.record.first_name || "Early Access Member";
 
@@ -336,7 +338,9 @@ async function handleWebhookEmail(
           return { success: false, error: "User not found" };
         }
 
-        console.log(`Sending subscription welcome email to: ${userData.email}`);
+        console.log("Sending subscription welcome email", {
+          subscriptionId: webhook.record.id,
+        });
 
         // Send welcome email for new subscriptions
         const status = String(webhook.record.status || "").toLowerCase();
@@ -404,7 +408,9 @@ async function handleWebhookEmail(
           return { success: false, error: "User not found" };
         }
 
-        console.log(`Sending subscription update email to: ${userData.email}`);
+        console.log("Sending subscription update email", {
+          subscriptionId: webhook.record.id,
+        });
 
         const copy = buildSubscriptionUpdateEmailCopy(
           webhook.record,

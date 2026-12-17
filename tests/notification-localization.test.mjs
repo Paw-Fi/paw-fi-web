@@ -85,7 +85,10 @@ export function loadEndpoint(name, {
       }
       if (path.endsWith("cors.ts")) return { getCorsHeaders: () => ({}) };
       if (path.endsWith("edge-error-alert.ts")) {
-        return { reportEdgeFunctionError: () => Promise.resolve() };
+        return {
+          reportEdgeFunctionError: () => Promise.resolve(),
+          withEdgeErrorReporting: (_name, handler) => handler,
+        };
       }
       return {};
     },

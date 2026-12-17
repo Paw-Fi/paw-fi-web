@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
+import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import {
   buildEmailImportReviewItem,
   buildEmailImportReviewSource,
@@ -48,7 +49,8 @@ serve(async (request) => {
       .eq("id", body.reviewId)
       .eq("token_hash", tokenHash)
       .maybeSingle();
-    if (reviewError || !review) return invalidResponse(headers);
+    if (reviewError) throw reviewError;
+    if (!review) return invalidResponse(headers);
     if (
       new Date(review.expires_at).getTime() <= Date.now() &&
       review.status === "pending"
@@ -117,8 +119,19 @@ serve(async (request) => {
       }),
       { headers },
     );
-  } catch (_) {
-    return invalidResponse(headers);
+  } catch (error) {
+    // A server failure is not an invalid link: the reviewer can try again.
+    await reportEdgeFunctionError({
+      functionName: "email-import-review-inspect",
+      error,
+      code: "EMAIL_IMPORT_REVIEW_INSPECT_FAILED",
+      phase: "inspect",
+      retryable: true,
+    });
+    return new Response(JSON.stringify({ status: "retryable_failure" }), {
+      status: 503,
+      headers,
+    });
   }
 });
 

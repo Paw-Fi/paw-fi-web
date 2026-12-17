@@ -2,7 +2,10 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionErrorInBackground,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { buildFounderFollowupEmail } from "./email-copy.ts";
 
 interface SubscriptionRecord {
@@ -69,13 +72,13 @@ function reportSubscriptionFounderFollowupError(
   error: unknown,
   context?: Record<string, unknown>,
 ): void {
-  void reportEdgeFunctionError({
+  const { userId, ...diagnostics } = context ?? {};
+  reportEdgeFunctionErrorInBackground({
     functionName: "subscription-founder-followup",
     error,
-    context: {
-      phase,
-      ...context,
-    },
+    phase,
+    userId: typeof userId === "string" ? userId : null,
+    context: diagnostics,
   });
 }
 
@@ -87,7 +90,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   },
 });
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("subscription-founder-followup", async (req: Request) => {
   const corsHeaders = getCorsHeaders(req.headers.get("origin") ?? undefined);
 
   if (req.method === "OPTIONS") {
@@ -190,7 +193,7 @@ serve(async (req: Request) => {
       corsHeaders,
     );
   }
-});
+}));
 
 async function handleInsert(
   payload: InsertWebhookPayload,

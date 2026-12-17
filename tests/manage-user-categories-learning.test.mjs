@@ -129,6 +129,7 @@ function harness(seed = {}, options = {}) {
   const database = memoryDatabase(tables, options);
   const logs = [];
   const clients = [];
+  const reports = [];
   let handler;
   runInNewContext(compiled, {
     exports: {},
@@ -142,6 +143,8 @@ function harness(seed = {}, options = {}) {
       if (specifier === "../shared/auth.ts") return auth;
       if (specifier === "../shared/category-colors.ts") return categoryColors;
       if (specifier === "../shared/user-categories.ts") return userCategories;
+      if (specifier === "../shared/edge-error-alert.ts")
+        return { reportEdgeFunctionError: async (input) => (reports.push(input), true) };
       throw new Error(`Unexpected import ${specifier}`);
     },
     Deno: { serve: (callback) => (handler = callback), env: { get: () => "test-config" } },
@@ -150,6 +153,7 @@ function harness(seed = {}, options = {}) {
     tables,
     logs,
     clients,
+    reports,
     operations: database.operations,
     rpcCalls: () => database.operations.filter((entry) => entry.op === "rpc"),
     async call(user, body, { method = "POST", raw } = {}) {
@@ -870,4 +874,83 @@ test("a failed learning cleanup fails the delete and leaves it retryable", async
     });
     assert.ok(fixture.tables.user_transaction_categories.some((row) => row.user_id === alice && row.name === "coffee"));
   }
+});
+
+/** The single report of a failed request, checked to carry no category name. */
+function onlyReport(fixture) {
+  assert.equal(fixture.reports.length, 1);
+  const [report] = fixture.reports;
+  assert.equal(report.functionName, "manage-user-categories");
+  assert.equal(report.userId, alice);
+  for (const name of ["coffee", "cafés", "dining"])
+    assert.ok(!JSON.stringify({ ...report, error: String(report.error) }).includes(name), name);
+  return report;
+}
+
+test("a rename step that fails after the first write fails the request and is reported as a partial change", async () => {
+  for (const [failure, error] of [
+    ["user_category_preferences.update", "Error: remembered description rename failed (57014)"],
+    ["user_category_remaps.update", "Error: rule rename failed (57014)"],
+    ["user_hidden_transaction_categories.update", "Error: hidden category rename failed (57014)"],
+    ["user_transaction_categories.delete", "Error: source category delete failed (57014)"],
+  ]) {
+    const fixture = harness(categorySeed(), { failures: { [failure]: { code: "57014", message: "timeout near coffee" } } });
+    assert.deepEqual(
+      await fixture.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" }),
+      { status: 500, body: { success: false, error } },
+      failure,
+    );
+    const report = onlyReport(fixture);
+    assert.equal(report.code, "CATEGORY_CHANGE_PARTIAL", failure);
+    assert.equal(report.persistence, "unknown", failure);
+    assert.equal(report.context?.partialChange, true, failure);
+    assert.equal(report.phase, "rename");
+    // The source category is still there, so the same request can run again.
+    assert.ok(fixture.tables.user_transaction_categories.some((row) => row.user_id === alice && row.name === "coffee"));
+  }
+});
+
+test("a delete never reports success while transactions or rules keep the deleted name", async () => {
+  for (const [failure, error] of [
+    ["expenses.update", "Error: transaction relabel failed (40001)"],
+    ["user_category_remaps.delete", "Error: rule delete failed (40001)"],
+    ["user_hidden_transaction_categories.delete", "Error: hidden category delete failed (40001)"],
+    ["user_transaction_categories.delete", "Error: category delete failed (40001)"],
+  ]) {
+    const fixture = harness(categorySeed(), { failures: { [failure]: { code: "40001", message: "conflict on coffee" } } });
+    assert.deepEqual(
+      await fixture.call(alice, { action: "delete", name: "coffee", transactionType: "expense", fallbackCategory: "dining" }),
+      { status: 500, body: { success: false, error } },
+      failure,
+    );
+    const report = onlyReport(fixture);
+    assert.equal(report.code, "CATEGORY_CHANGE_PARTIAL", failure);
+    assert.equal(report.persistence, "unknown", failure);
+    assert.equal(report.context?.partialChange, true, failure);
+    assert.ok(fixture.tables.user_transaction_categories.some((row) => row.user_id === alice && row.name === "coffee"));
+  }
+});
+
+test("a failure before any write is reported without claiming a partial change; success reports nothing", async () => {
+  const failing = harness(categorySeed(), {
+    rpc: { relabel_recurring_category_v1: () => ({ data: null, error: { code: "40001" } }) },
+  });
+  assert.equal((await failing.call(alice, { action: "delete", name: "coffee", transactionType: "expense" })).status, 500);
+  const report = onlyReport(failing);
+  assert.equal(report.code, "CATEGORY_ACTION_FAILED");
+  assert.equal(report.persistence, undefined);
+
+  // A raw database error is reported by its code only.
+  const unreadable = harness(categorySeed(), {
+    failures: { "user_transaction_categories.select": { code: "57014", message: "timeout near coffee" } },
+  });
+  assert.equal(
+    (await unreadable.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" })).status,
+    500,
+  );
+  assert.equal(String(onlyReport(unreadable).error), "Error: rename failed (57014)");
+
+  const fine = harness(categorySeed());
+  assert.equal((await fine.call(alice, { action: "delete", name: "coffee", transactionType: "expense" })).status, 200);
+  assert.deepEqual(fine.reports, []);
 });

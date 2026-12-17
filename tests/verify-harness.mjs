@@ -141,6 +141,13 @@ export function timeoutSignalOn(setTimeoutImpl, requested = []) {
   };
 }
 
+const EDGE_ERROR_ALERT_DEFAULTS = {
+  reportEdgeFunctionError: async () => true,
+  reportEdgeFunctionErrorInBackground: () => {},
+  withEdgeErrorReporting: (_functionName, handler) => handler,
+  markEdgeErrorReported: (response) => response,
+};
+
 /**
  * Load an edge function (or any module) from source into its own realm.
  *
@@ -151,11 +158,19 @@ export function timeoutSignalOn(setTimeoutImpl, requested = []) {
  */
 export async function loadModule(entryPath, options = {}) {
   const entry = href(entryPath);
+  const errorAlert = href("shared/edge-error-alert.ts");
   const stubs = new Map(
-    Object.entries(options.stubs ?? {}).map(([key, value]) => [
-      key.includes(":") ? key : href(key),
-      value,
-    ]),
+    Object.entries(options.stubs ?? {}).map(([key, value]) => {
+      const resolved = key.includes(":") ? key : href(key);
+      // A stubbed error reporter keeps pass-through versions of the exports
+      // the test does not name (handler wrapper, background report).
+      return [
+        resolved,
+        resolved === errorAlert && typeof value !== "function"
+          ? { ...EDGE_ERROR_ALERT_DEFAULTS, ...value }
+          : value,
+      ];
+    }),
   );
   // A stub given as a function wraps the real module: (real) => overrides.
   const replaced = [...stubs].filter(([, value]) => typeof value !== "function").map(([key]) => key);

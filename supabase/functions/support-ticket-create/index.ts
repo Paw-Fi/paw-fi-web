@@ -3,7 +3,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 
 interface AttachmentPayload {
   base64: string;
@@ -31,7 +34,7 @@ const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
-serve(async (req: Request) => {
+serve(withEdgeErrorReporting("support-ticket-create", async (req: Request) => {
   const corsHeaders = getCorsHeaders(req.headers.get("Origin") ?? undefined);
 
   if (req.method === "OPTIONS") {
@@ -42,8 +45,17 @@ serve(async (req: Request) => {
     return jsonResponse({ error: "Method not allowed" }, 405, corsHeaders);
   }
 
+  let body: SupportTicketRequest;
   try {
-    const body = (await req.json()) as SupportTicketRequest;
+    body = ((await req.json()) ?? {}) as SupportTicketRequest;
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400, corsHeaders);
+  }
+
+  let phase = "authenticate";
+  let reportUserId: string | null = null;
+  let ticketId: string | null = null;
+  try {
     const validationError = validateRequest(body);
     if (validationError) {
       return jsonResponse({ error: validationError }, 400, corsHeaders);
@@ -58,6 +70,8 @@ serve(async (req: Request) => {
       );
     }
 
+    reportUserId = authResult.userId;
+    phase = "insert_ticket";
     const { data: ticket, error: insertError } = await supabase
       .from("support_tickets")
       .insert({
@@ -77,9 +91,11 @@ serve(async (req: Request) => {
       console.error("Failed to create support ticket", insertError);
       throw new Error("Unable to create ticket");
     }
+    ticketId = ticket.id;
 
     const attachments = body.attachments ?? [];
     if (attachments.length > 0) {
+      phase = "upload_attachments";
       const uploadResults = await uploadAttachments(
         attachments,
         ticket.id,
@@ -87,6 +103,7 @@ serve(async (req: Request) => {
       );
 
       if (uploadResults.length > 0) {
+        phase = "record_attachments";
         const { error: attachmentError } = await supabase
           .from("support_ticket_attachments")
           .insert(uploadResults);
@@ -105,13 +122,20 @@ serve(async (req: Request) => {
     );
   } catch (error) {
     console.error("[support-ticket-create] Unexpected error", error);
+    // After the ticket row exists, the failure response makes the user
+    // resubmit, so the report says whether the ticket itself was stored.
     await reportEdgeFunctionError({
       functionName: "support-ticket-create",
       error,
+      code: "SUPPORT_TICKET_CREATE_FAILED",
+      phase,
+      persistence: ticketId ? "persisted" : "not_persisted",
+      userId: reportUserId,
+      context: { ticketId, ticketPersisted: ticketId !== null },
     });
     return jsonResponse({ error: "Failed to submit ticket" }, 500, corsHeaders);
   }
-});
+}));
 
 function validateRequest(payload: SupportTicketRequest): string | null {
   if (!payload.message || typeof payload.message !== "string") {

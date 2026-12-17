@@ -254,7 +254,6 @@ export async function enrichAnalyzedMerchantItems(params: {
             });
             console.log("[merchant-enrichment] candidate_selection_result", {
               itemIndex,
-              merchant,
               candidateCount: resolution.candidates.length,
               selected: selected != null,
               selectedDomain: selected?.domain ?? null,
@@ -288,7 +287,6 @@ export async function enrichAnalyzedMerchantItems(params: {
                   "[merchant-enrichment] candidate_normalization_failed",
                   {
                     itemIndex,
-                    merchant,
                     selectedDomain: selected.domain,
                     hasNormalizedName:
                       typeof normalizedName === "string" &&
