@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, type ReactNode } from "react";
+import { Suspense, lazy, type ComponentType, type ReactNode } from "react";
 import "@/types/route-types";
 import { HomeHeader } from "@/components/index/header";
 import { useInView } from "react-intersection-observer";
@@ -12,7 +12,14 @@ import { HeroV2 } from "@/components/homepage/v2/hero-v2";
 // Existing Components
 import { Footer } from "@/components/homepage/footer";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
-import AmbientHalo from "@/components/ui/ambient-halo";
+
+const AmbientHalo = lazy<ComponentType>(() =>
+  import("@/components/ui/ambient-halo").catch((error: unknown) => {
+    // Keep the landing page usable if the decorative effect fails to load.
+    console.warn("Could not load the homepage background effect", error);
+    return { default: () => null };
+  }),
+);
 
 const UserCommunityShowcase = lazy(() =>
   import("@/components/homepage/user-community-showcase").then((module) => ({
@@ -84,7 +91,9 @@ export function HomePageRouteComponent({
 
   return (
     <div className="bg-background selection:bg-primary/20 relative min-h-screen font-sans">
-      <AmbientHalo />
+      <Suspense fallback={null}>
+        <AmbientHalo />
+      </Suspense>
 
       <HomeHeader />
 

@@ -9,6 +9,11 @@ const comparisonPage = pages["budgeting-app-2026"];
 const freePage = pages["free-budgeting-app"];
 const splitwisePage = pages["splitwise-alternative"];
 
+test("the homepage document revalidates before reusing build-specific assets", () => {
+  const route = read("src/routes/index.tsx");
+  assert.ok(route.includes('"Cache-Control": "no-cache"'));
+});
+
 test("commercial-intent pages have distinct editorial ownership", () => {
   assert.equal(comparisonPage.pageVariant, "editorialComparison");
   assert.equal(freePage.pageVariant, "editorialComparison");

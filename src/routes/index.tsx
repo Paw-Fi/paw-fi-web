@@ -26,6 +26,8 @@ const mainLandingPage = getMainGeoLandingPage();
 
 export const Route = createFileRoute("/")({
   component: HomePageRouteComponent,
+  // Revalidate the document so it references chunks from the current deployment.
+  headers: () => ({ "Cache-Control": "no-cache" }),
   staticData: () => ({}),
   head: () => {
     const pageUrl = getCanonicalUrl("/");
