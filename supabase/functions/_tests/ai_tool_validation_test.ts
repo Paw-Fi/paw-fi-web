@@ -39,6 +39,8 @@ Deno.test(
         {
           ok: false,
           error: "Invalid amount. Ask the user for a value greater than 0.",
+          code: "INVALID_ARGUMENT",
+          error_kind: "refusal",
         },
         `expected invalid amount for ${String(value)}`,
       );
@@ -58,11 +60,18 @@ Deno.test(
       {
         ok: false,
         error: "Invalid amount. Ask the user for a value greater than 0.",
+        code: "INVALID_ARGUMENT",
+        error_kind: "refusal",
       },
     );
     assertEquals(
       normalizeAiToolTransactionFields({ amount: 12, category: "" }),
-      { ok: false, error: "category is required." },
+      {
+        ok: false,
+        error: "category is required.",
+        code: "INVALID_ARGUMENT",
+        error_kind: "refusal",
+      },
     );
     assertEquals(
       normalizeAiToolTransactionFields({
@@ -70,7 +79,12 @@ Deno.test(
         category: "Food",
         type: "transfer",
       }),
-      { ok: false, error: "type must be expense or income." },
+      {
+        ok: false,
+        error: "type must be expense or income.",
+        code: "INVALID_ARGUMENT",
+        error_kind: "refusal",
+      },
     );
   },
 );
@@ -89,10 +103,14 @@ Deno.test(
     assertEquals(normalizeAiToolPercentage("abc", "percentage"), {
       ok: false,
       error: "percentage must be a valid percentage.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
     });
     assertEquals(normalizeAiToolPercentage(-1, "percentage"), {
       ok: false,
       error: "percentage must be between 0 and 100.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
     });
   },
 );
@@ -124,6 +142,8 @@ Deno.test(
     assertEquals(normalizeAiToolMoneyCents("abc", "opening_balance"), {
       ok: false,
       error: "opening_balance must be a valid money amount.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
     });
   },
 );
@@ -138,6 +158,8 @@ Deno.test(
     assertEquals(normalizeRequiredAiToolString("", "category"), {
       ok: false,
       error: "category is required.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
     });
     assertEquals(normalizeAiToolTransactionType(undefined), {
       ok: true,
@@ -150,6 +172,8 @@ Deno.test(
     assertEquals(normalizeAiToolTransactionType("transfer"), {
       ok: false,
       error: "type must be expense or income.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
     });
   },
 );

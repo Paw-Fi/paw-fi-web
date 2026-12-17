@@ -512,7 +512,7 @@ export async function ensureUserCategory(params: {
     .maybeSingle();
 }
 
-const RESERVED_CUSTOM_CATEGORY_NAMES = new Set([
+export const RESERVED_CUSTOM_CATEGORY_NAMES = new Set([
   "other",
   "uncategorized",
   "default",

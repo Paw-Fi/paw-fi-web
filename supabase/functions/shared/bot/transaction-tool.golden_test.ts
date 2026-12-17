@@ -312,6 +312,8 @@ Deno.test(
     assertEquals(result, {
       ok: false,
       error: "Unsupported currency. Ask the user to confirm the currency.",
+      code: "CURRENCY_UNSUPPORTED",
+      error_kind: "refusal",
     });
   },
 );
@@ -348,6 +350,8 @@ Deno.test(
       {
         error:
           "Transaction currency must match the selected wallet currency (EUR).",
+        code: "CURRENCY_MISMATCH",
+        error_kind: "refusal",
       },
     );
   },
@@ -367,7 +371,11 @@ Deno.test(
       { wallet_id: null },
     );
 
-    assertEquals(result, { error: "Wallet id must be a non-empty UUID." });
+    assertEquals(result, {
+      error: "Wallet id must be a non-empty UUID.",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
+    });
   },
 );
 

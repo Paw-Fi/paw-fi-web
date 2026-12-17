@@ -8,6 +8,12 @@ import {
 } from "./household-utils.ts";
 import { createHouseholdInvite } from "../household-invites.ts";
 import { resolveUserDisplayName } from "../user-display-name.ts";
+import {
+  type BotToolError,
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -37,9 +43,14 @@ function normalizeSpaceType(args: Record<string, unknown>): boolean {
   return ["private", "private_space", "portfolio"].includes(rawType);
 }
 
-type DefaultSplitResult = { value: Record<string, unknown> | null } | {
-  error: string;
-};
+type DefaultSplitResult =
+  | { value: Record<string, unknown> | null }
+  | BotToolError;
+
+// A refusal as a plain record, for results typed Record<string, unknown>.
+function refusal(code: string, error: string): Record<string, unknown> {
+  return { ...toolRefusal(code, error) };
+}
 
 const readSplitNumber = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -58,7 +69,10 @@ async function resolveDefaultSplitConfig(params: {
 }): Promise<DefaultSplitResult> {
   if (params.raw === null) return { value: null };
   if (!params.raw || typeof params.raw !== "object" || Array.isArray(params.raw)) {
-    return { error: "ai_default_split_config must be an object." };
+    return toolRefusal(
+      "INVALID_ARGUMENT",
+      "ai_default_split_config must be an object.",
+    );
   }
   const raw = params.raw as Record<string, unknown>;
   const splitType = String(raw.split_type ?? raw.splitType ?? "")
@@ -66,25 +80,33 @@ async function resolveDefaultSplitConfig(params: {
     .toLowerCase();
   if (splitType === "equal") return { value: null };
   if (splitType === "amount") {
-    return {
-      error:
-        "A default split cannot use fixed amounts, because each expense has a different total. Ask for percentages or shares.",
-    };
+    return toolRefusal(
+      "SPLIT_RULE",
+      "A default split cannot use fixed amounts, because each expense has a different total. Ask for percentages or shares.",
+    );
   }
   if (splitType !== "percentage" && splitType !== "shares") {
-    return { error: "split_type must be equal, percentage or shares." };
+    return toolRefusal(
+      "INVALID_ARGUMENT",
+      "split_type must be equal, percentage or shares.",
+    );
   }
   if (!params.householdId) {
-    return {
-      error:
-        "A new space has only its creator as member. Create it with an equal default, and set a custom default split after the members have joined.",
-    };
+    return toolRefusal(
+      "SPLIT_RULE",
+      "A new space has only its creator as member. Create it with an equal default, and set a custom default split after the members have joined.",
+    );
   }
   const members = await loadHouseholdMembersWithNames(
     params.supabase,
     params.householdId,
   );
-  if (!members) return { error: "Could not load the space members." };
+  if (!members) {
+    return toolFailure(
+      "SPACE_MEMBERS_UNAVAILABLE",
+      "Could not load the space members.",
+    );
+  }
   const memberNames = members
     .map((member) => member.users?.full_name || member.users?.email || "")
     .filter(Boolean)
@@ -100,33 +122,41 @@ async function resolveDefaultSplitConfig(params: {
     ).trim();
     const userId = name ? resolveMemberIdByName(members, name) : null;
     if (!userId) {
-      return {
-        error: `"${name}" does not match exactly one member of this space. Members: ${memberNames}.`,
-      };
+      return toolRefusal(
+        "AMBIGUOUS_REFERENCE",
+        `"${name}" does not match exactly one member of this space. Members: ${memberNames}.`,
+      );
     }
     if (memberSplits.some((split) => split.userId === userId)) {
-      return { error: `"${name}" is listed more than once.` };
+      return toolRefusal("SPLIT_RULE", `"${name}" is listed more than once.`);
     }
     const value = readSplitNumber(entry?.[valueKey]);
     if (value === null) {
-      return { error: `Give a ${valueKey} value of 0 or more for "${name}".` };
+      return toolRefusal(
+        "SPLIT_RULE",
+        `Give a ${valueKey} value of 0 or more for "${name}".`,
+      );
     }
     memberSplits.push({ userId, [valueKey]: value });
   }
   if (memberSplits.length !== members.length) {
-    return {
-      error: `A default split must give a ${valueKey} value for every member of this space: ${memberNames}.`,
-    };
+    return toolRefusal(
+      "SPLIT_RULE",
+      `A default split must give a ${valueKey} value for every member of this space: ${memberNames}.`,
+    );
   }
   const total = memberSplits.reduce(
     (sum, split) => sum + Number(split[valueKey]),
     0,
   );
   if (splitType === "percentage" && Math.abs(total - 100) > 0.01) {
-    return { error: "The percentages of a default split must total 100." };
+    return toolRefusal(
+      "SPLIT_RULE",
+      "The percentages of a default split must total 100.",
+    );
   }
   if (splitType === "shares" && total <= 0) {
-    return { error: "At least one member must have a share." };
+    return toolRefusal("SPLIT_RULE", "At least one member must have a share.");
   }
   return { value: { splitType, memberSplits } };
 }
@@ -138,7 +168,7 @@ export async function createBotSpace(params: {
   defaultCurrency: string;
 }): Promise<Record<string, unknown>> {
   const name = readString(params.args.name);
-  if (!name) return { error: "Space name is required." };
+  if (!name) return refusal("INVALID_ARGUMENT", "Space name is required.");
 
   const isPortfolio = normalizeSpaceType(params.args);
   const currency = readString(params.args.currency) || params.defaultCurrency;
@@ -159,7 +189,7 @@ export async function createBotSpace(params: {
       householdId: null,
       raw: params.args.ai_default_split_config,
     });
-    if ("error" in splitConfig) return { error: splitConfig.error };
+    if ("error" in splitConfig) return toolErrorOf(splitConfig);
     payload.ai_default_split_config = splitConfig.value;
   }
 
@@ -191,7 +221,7 @@ async function listBotSpaces(supabase: SupabaseLike, userId: string) {
     const { data, count, error } = await query;
     if (error) return { error };
     if (!Array.isArray(data) || typeof count !== "number") {
-      return { error: "Space list unavailable." };
+      return toolFailure("SPACE_LIST_UNAVAILABLE", "Space list unavailable.");
     }
     for (const { space } of data) {
       spaces.push({
@@ -205,7 +235,7 @@ async function listBotSpaces(supabase: SupabaseLike, userId: string) {
     // PostgREST can cap a page below the exact count of remaining memberships.
     const nextId = data.at(-1)?.household_id;
     if (typeof nextId !== "string" || (lastId && nextId <= lastId)) {
-      return { error: "Space list incomplete." };
+      return toolFailure("SPACE_LIST_UNAVAILABLE", "Space list incomplete.");
     }
     lastId = nextId;
   }
@@ -222,7 +252,9 @@ export async function getBotSpaceInfo(params: {
   }
 
   const { householdId } = resolveBotSpaceScope(params.args, params.spaceMap);
-  if (!householdId) return { error: "Select a space first." };
+  if (!householdId) {
+    return toolRefusal("SPACE_REQUIRED", "Select a space first.");
+  }
 
   const { data: space, error: spaceError } = await params.supabase
     .from("households")
@@ -231,13 +263,24 @@ export async function getBotSpaceInfo(params: {
     )
     .eq("id", householdId)
     .maybeSingle();
-  if (spaceError || !space) return { error: spaceError || "Space not found." };
+  if (spaceError) {
+    return toolFailure(
+      "SPACE_LOOKUP_FAILED",
+      "Unable to load that space right now. Nothing was changed.",
+    );
+  }
+  if (!space) return toolRefusal("NOT_FOUND", "Space not found.");
 
   const isOwner = (space as any).owner_id === params.userId;
   const isMember =
     isOwner ||
     (await ensureHouseholdMember(params.supabase, householdId, params.userId));
-  if (!isMember) return { error: "You do not have access to that space." };
+  if (!isMember) {
+    return toolRefusal(
+      "SPACE_ACCESS_DENIED",
+      "You do not have access to that space.",
+    );
+  }
 
   const { data: members, error: membersError } = await params.supabase
     .from("household_members")
@@ -300,26 +343,46 @@ export async function createBotSpaceInvite(params: {
     params.args,
     params.spaceMap,
   );
-  if (!householdId) return { error: "Select a shared space first." };
+  if (!householdId) {
+    return refusal("SPACE_REQUIRED", "Select a shared space first.");
+  }
 
   const invitedEmail = readString(params.args.invited_email);
-  if (!invitedEmail) return { error: "Email address is required." };
+  if (!invitedEmail) {
+    return refusal("INVALID_ARGUMENT", "Email address is required.");
+  }
 
   const { data: space, error: spaceError } = await params.supabase
     .from("households")
     .select("id, name, is_portfolio, owner_id")
     .eq("id", householdId)
     .maybeSingle();
-  if (spaceError || !space) return { error: spaceError || "Space not found." };
+  if (spaceError) {
+    return {
+      ...toolFailure(
+        "SPACE_LOOKUP_FAILED",
+        "Unable to load that space right now. Nothing was changed.",
+      ),
+    };
+  }
+  if (!space) return refusal("NOT_FOUND", "Space not found.");
   if ((space as any).is_portfolio === true) {
-    return { error: "Private spaces cannot have invite links." };
+    return refusal(
+      "NOT_SUPPORTED",
+      "Private spaces cannot have invite links.",
+    );
   }
 
   const isOwner = (space as any).owner_id === params.userId;
   const isMember =
     isOwner ||
     (await ensureHouseholdMember(params.supabase, householdId, params.userId));
-  if (!isMember) return { error: "You do not have access to that space." };
+  if (!isMember) {
+    return refusal(
+      "SPACE_ACCESS_DENIED",
+      "You do not have access to that space.",
+    );
+  }
 
   const rawExpiry = Number(params.args.expires_in_days);
   const expiresInDays = Number.isFinite(rawExpiry) ? rawExpiry : 7;
@@ -366,7 +429,11 @@ export async function createBotSpaceInvite(params: {
     };
   }
 
-  return { error: result.error };
+  // The invite helper reports an HTTP status: a server error is a failure,
+  // anything else a refusal the user can act on.
+  return result.status >= 500
+    ? { ...toolFailure("INVITE_CREATE_FAILED", result.error) }
+    : refusal("INVITE_REFUSED", result.error);
 }
 
 export async function updateBotSpaceSettings(params: {
@@ -376,14 +443,22 @@ export async function updateBotSpaceSettings(params: {
   spaceMap: Map<string, BotSpaceMeta>;
 }) {
   const { householdId } = resolveBotSpaceScope(params.args, params.spaceMap);
-  if (!householdId) return { error: "Select a space first." };
+  if (!householdId) {
+    return toolRefusal("SPACE_REQUIRED", "Select a space first.");
+  }
 
   const { data: space, error: spaceError } = await params.supabase
     .from("households")
     .select("owner_id")
     .eq("id", householdId)
     .maybeSingle();
-  if (spaceError || !space) return { error: spaceError || "Space not found." };
+  if (spaceError) {
+    return toolFailure(
+      "SPACE_LOOKUP_FAILED",
+      "Unable to load that space right now. Nothing was changed.",
+    );
+  }
+  if (!space) return toolRefusal("NOT_FOUND", "Space not found.");
   const isOwner = (space as any).owner_id === params.userId;
 
   const { data: membership, error: membershipError } = await params.supabase
@@ -393,12 +468,18 @@ export async function updateBotSpaceSettings(params: {
     .eq("user_id", params.userId)
     .maybeSingle();
   if (!isOwner && (membershipError || !membership)) {
-    return { error: "You do not have access to that space." };
+    return toolRefusal(
+      "SPACE_ACCESS_DENIED",
+      "You do not have access to that space.",
+    );
   }
 
   const role = String((membership as any)?.role || "").toLowerCase();
   if (!isOwner && !["owner", "admin"].includes(role)) {
-    return { error: "Only space owners or admins can update settings." };
+    return toolRefusal(
+      "PERMISSION_DENIED",
+      "Only space owners or admins can update settings.",
+    );
   }
 
   const updates: Record<string, unknown> = {
@@ -423,12 +504,12 @@ export async function updateBotSpaceSettings(params: {
       householdId,
       raw: params.args.ai_default_split_config,
     });
-    if ("error" in splitConfig) return { error: splitConfig.error };
+    if ("error" in splitConfig) return toolErrorOf(splitConfig);
     updates.ai_default_split_config = splitConfig.value;
   }
 
   if (Object.keys(updates).length === 1) {
-    return { error: "At least one space setting is required." };
+    return toolRefusal("NO_CHANGES", "At least one space setting is required.");
   }
 
   const { data, error } = await params.supabase

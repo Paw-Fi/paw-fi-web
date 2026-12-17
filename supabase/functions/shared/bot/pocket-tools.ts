@@ -18,10 +18,19 @@ import {
   resolveBotSpaceScope,
   type BotSpaceMeta,
 } from "./household-utils.ts";
+import { toolFailure, toolRefusal } from "./tool-errors.ts";
 
 export type BotPocketToolResult = {
   result: Record<string, unknown>;
 };
+
+function refused(code: string, error: string): BotPocketToolResult {
+  return { result: { ...toolRefusal(code, error) } };
+}
+
+function failed(code: string, error: string): BotPocketToolResult {
+  return { result: { ...toolFailure(code, error) } };
+}
 
 function normalizePocketCategories(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -90,7 +99,7 @@ export async function setBotPocketFromToolCall(params: {
   const args = params.args ?? {};
   const name = normalizePocketText(args.name);
   if (!name) {
-    return { result: { error: "Pocket name is required" } };
+    return refused("INVALID_ARGUMENT", "Pocket name is required");
   }
 
   const dateStr = normalizeDateInput(args.date, params.currentDate);
@@ -107,7 +116,10 @@ export async function setBotPocketFromToolCall(params: {
     householdId &&
     !(await ensureHouseholdMember(params.supabase, householdId, params.userId))
   ) {
-    return { result: { error: "You do not have access to that space" } };
+    return refused(
+      "SPACE_ACCESS_DENIED",
+      "You do not have access to that space",
+    );
   }
 
   const budgetRes = await getBudgetStatusDirect(
@@ -120,19 +132,19 @@ export async function setBotPocketFromToolCall(params: {
     params.contactId,
   );
   if ((budgetRes as any)?.error) {
-    return {
-      result: {
-        error:
-          formatInvokeError((budgetRes as any).error) ||
-          "Failed to load budget",
-      },
-    };
+    return failed(
+      "BUDGET_READ_FAILED",
+      formatInvokeError((budgetRes as any).error) || "Failed to load budget",
+    );
   }
 
   const budget = (budgetRes as any)?.budget;
   const budgetId = budget?.id;
   if (!budgetId) {
-    return { result: { error: "Please set a budget first for this month" } };
+    return refused(
+      "BUDGET_REQUIRED",
+      "Please set a budget first for this month",
+    );
   }
 
   const envelopeNameMap = await consolidateDuplicateEnvelopesForBudget(
@@ -155,11 +167,10 @@ export async function setBotPocketFromToolCall(params: {
     existingPercentage: canonical?.budget_percentage,
   });
   if (resolvedPercentage.error || resolvedPercentage.percentage == null) {
-    return {
-      result: {
-        error: resolvedPercentage.error || "Pocket percentage is required",
-      },
-    };
+    return refused(
+      "INVALID_ARGUMENT",
+      resolvedPercentage.error || "Pocket percentage is required",
+    );
   }
 
   const percentage = Number(resolvedPercentage.percentage.toFixed(4));
@@ -173,11 +184,10 @@ export async function setBotPocketFromToolCall(params: {
     .select("id, name, budget_percentage, budget_amount_cents")
     .eq("budget_id", budgetId);
   if (envelopeRowsError) {
-    return {
-      result: {
-        error: formatInvokeError(envelopeRowsError) || "Failed to load pockets",
-      },
-    };
+    return failed(
+      "POCKET_READ_FAILED",
+      formatInvokeError(envelopeRowsError) || "Failed to load pockets",
+    );
   }
 
   let pocketId = canonical?.id as string | undefined;
@@ -200,11 +210,10 @@ export async function setBotPocketFromToolCall(params: {
       .select()
       .maybeSingle();
     if (error || !data?.id) {
-      return {
-        result: {
-          error: formatInvokeError(error) || "Failed to save pocket",
-        },
-      };
+      return failed(
+        "POCKET_SAVE_FAILED",
+        formatInvokeError(error) || "Failed to save pocket",
+      );
     }
     savedPocket = data;
   } else {
@@ -220,18 +229,17 @@ export async function setBotPocketFromToolCall(params: {
       { color, icon },
     );
     if (error || !data?.id) {
-      return {
-        result: {
-          error: formatInvokeError(error) || "Failed to save pocket",
-        },
-      };
+      return failed(
+        "POCKET_SAVE_FAILED",
+        formatInvokeError(error) || "Failed to save pocket",
+      );
     }
     pocketId = data.id as string;
     savedPocket = data;
   }
 
   if (!pocketId) {
-    return { result: { error: "Failed to save pocket" } };
+    return failed("POCKET_SAVE_FAILED", "Failed to save pocket");
   }
 
   const hasCategoriesArg = Object.prototype.hasOwnProperty.call(

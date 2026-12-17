@@ -1,5 +1,6 @@
 import { formatAmount } from "../formatting-helpers.ts";
 import { formatInvokeError } from "../formatting-helpers.ts";
+import { type BotToolError, toolRefusal } from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -534,13 +535,13 @@ export function resolveLastListedSelection(
       needs_disambiguation: true;
       choices: Array<{ index: number; summary: string }>;
     }
-  | { error: string } {
+  | BotToolError {
   const list = Array.isArray(items) ? items : [];
   if (list.length === 0) {
-    return {
-      error:
-        "No matching transaction found. Ask user to list recent transactions first or provide more details.",
-    };
+    return toolRefusal(
+      "NOT_FOUND",
+      "No matching transaction found. Ask user to list recent transactions first or provide more details.",
+    );
   }
 
   const rawIndex = Number(args.selection_index);
@@ -549,9 +550,10 @@ export function resolveLastListedSelection(
     if (idx >= 1 && idx <= list.length) {
       return { candidate: list[idx - 1] };
     }
-    return {
-      error: `Invalid selection_index. Ask the user to reply with a number from the last list (1..${list.length}).`,
-    };
+    return toolRefusal(
+      "INVALID_ARGUMENT",
+      `Invalid selection_index. Ask the user to reply with a number from the last list (1..${list.length}).`,
+    );
   }
 
   const matchRaw = args.match;
@@ -592,8 +594,8 @@ export function resolveLastListedSelection(
     return { needs_disambiguation: true, choices };
   }
 
-  return {
-    error:
-      "No matching transaction found. Ask user to list recent transactions first or provide more details.",
-  };
+  return toolRefusal(
+    "NOT_FOUND",
+    "No matching transaction found. Ask user to list recent transactions first or provide more details.",
+  );
 }

@@ -5,14 +5,18 @@ import {
   type EdgeErrorSeverity,
   reportEdgeFunctionError,
   reportEdgeFunctionErrorInBackground,
+  scrubSensitiveText,
 } from "../edge-error-alert.ts";
 import { readInvokeErrorResponseDetails } from "../formatting-helpers.ts";
+import { BOT_TOOL_ERROR_KIND } from "./tool-errors.ts";
 
-// How a bot reports failures (see shared/edge-error-alert.ts for severities):
-// - a failure the model can correct or the user caused (invalid arguments,
-//   an ambiguous name, a business refusal) is expected: counted only;
-// - a provider timeout or a retryable backend answer is a warning;
-// - anything else is an error.
+// How a bot reports failures (see shared/edge-error-alert.ts for severities),
+// always from structure, never from the wording of a message:
+// - a refusal the model or the user corrects (error_kind "refusal", or a
+//   called function's coded 4xx) is expected: counted only;
+// - a transient provider failure (error_kind "transient", a 503/504, an
+//   unreachable function) is a warning;
+// - anything else, including an error without a classification, is an error.
 // Each tool call's failure is reported once: where the backend call failed,
 // otherwise from the tool result.
 
@@ -98,48 +102,10 @@ export async function reportBotBackendError({
   }
 }
 
-// Refusals that quote a name the user or the model gave. They are corrected
-// in the conversation, so they are counted, never treated as defects.
-const EXPECTED_REFUSAL_PHRASES = [
-  "does not match exactly one member",
-  "is listed more than once",
-  "value of 0 or more",
-  "a default split must give",
-  "only supported between wallets with the same currency",
-];
-
-/** Message-based classification of a tool error; null when there is none. */
-export function classifyBotToolResultError(
-  error: unknown,
-): "error" | "expected" | null {
-  if (error == null) return null;
-  const message = error instanceof Error
-    ? error.message
-    : typeof error === "string"
-    ? error
-    : String(error);
-  if (!message.trim()) return null;
-  if (looksLikeFailure(message)) return "error";
-  const lower = message.toLowerCase();
-  if (
-    /required|invalid|not found|no matching|no pending|no updates|no longer available|select a|choose a|provide |confirmation required|do not have access|don't have access|permission|only space|already exists|cannot have|must be|unknown space|more than one wallet named/i
-      .test(message) ||
-    EXPECTED_REFUSAL_PHRASES.some((phrase) => lower.includes(phrase))
-  ) {
-    return "expected";
-  }
-  return "error";
-}
-
-/** True when a tool error is an application failure, not a refusal. */
-export function shouldReportBotToolResultError(error: unknown): boolean {
-  return classifyBotToolResultError(error) === "error";
-}
-
 /**
- * Classifies a failed tool result from its structure first (operation-guard
- * markers, the analysis status and code), then from its message. Null when
- * there is nothing to report.
+ * Classifies a failed tool result from its structure: operation-guard
+ * markers, the tool's own classification (shared/bot/tool-errors.ts), then a
+ * called function's status and code. Null when there is nothing to report.
  */
 export function classifyBotToolResult(
   toolResult: unknown,
@@ -179,6 +145,14 @@ export function classifyBotToolResult(
   const code = typeof result.code === "string" && result.code.trim()
     ? result.code.trim().slice(0, 64)
     : null;
+  switch (result.error_kind) {
+    case BOT_TOOL_ERROR_KIND.refusal:
+      return { severity: "expected", code: code ?? "BOT_TOOL_REFUSED" };
+    case BOT_TOOL_ERROR_KIND.transient:
+      return { severity: "warning", code: code ?? "BOT_TOOL_TRANSIENT" };
+    case BOT_TOOL_ERROR_KIND.failure:
+      return { severity: "error", code: code ?? "BOT_TOOL_FAILED" };
+  }
   if (status !== null && status >= 500) {
     const transient = status === 503 || status === 504 ||
       code === "AI_TEMPORARILY_UNAVAILABLE";
@@ -190,17 +164,12 @@ export function classifyBotToolResult(
   if (status !== null && status >= 400) {
     // A coded refusal is about the user's input. One without a code is a
     // request this code built wrongly, such as text sent with an attachment.
-    if (!code) return { severity: "error", code: "BOT_TOOL_INVALID_REQUEST" };
-    return looksLikeFailure(String(error))
-      ? { severity: "error", code }
-      : { severity: "expected", code };
+    return code
+      ? { severity: "expected", code }
+      : { severity: "error", code: "BOT_TOOL_INVALID_REQUEST" };
   }
-  const severity = classifyBotToolResultError(error);
-  if (!severity) return null;
-  return {
-    severity,
-    code: severity === "expected" ? "BOT_TOOL_REFUSED" : "BOT_TOOL_FAILED",
-  };
+  // An error nobody classified is never hidden.
+  return { severity: "error", code: code ?? "BOT_TOOL_FAILED" };
 }
 
 /** True when a tool result is an application failure to report as an error. */
@@ -236,7 +205,8 @@ export async function reportBotToolResultError(params: {
     });
     return true;
   }
-  const rawError = (params.toolResult as Record<string, unknown>).error;
+  const result = params.toolResult as Record<string, unknown>;
+  const rawError = result.error;
   return await reportBotBackendError({
     functionName: params.functionName,
     phase: "tool_result",
@@ -247,7 +217,10 @@ export async function reportBotToolResultError(params: {
     ...(severity === "warning" ? { retryable: true } : {}),
     ...(persistence ? { persistence } : {}),
     userId: params.userId,
-    context: { toolName: params.toolName },
+    context: {
+      toolName: params.toolName,
+      ...toolDiagnostics(result.diagnostics),
+    },
   });
 }
 
@@ -288,7 +261,7 @@ export async function reportBotToolInvokeFailure({
   try {
     const responseDetails = await readInvokeErrorResponseDetails(error);
     const httpStatus = responseDetails?.status ?? getInvokeHttpStatus(error);
-    const { severity, code } = classifyInvokeFailure(httpStatus, formatted);
+    const { severity, code } = classifyInvokeFailure(httpStatus, error);
     const targetCode = readResponseCode(responseDetails?.body);
     const report = {
       functionName,
@@ -334,11 +307,11 @@ export async function reportBotToolInvokeFailure({
 
 // A refusal (4xx) is expected, except a rejected internal key (401). A server
 // error (5xx) is reported by the called function itself, so here it is only a
-// warning. Without a status the call did not reach the function, or code
-// refused it before sending: its message decides.
+// warning. Without a status the request did not reach the function: a
+// network or relay failure is transient, anything else is a defect.
 function classifyInvokeFailure(
   httpStatus: number | undefined,
-  formatted: string,
+  error: unknown,
 ): { severity: ToolFailureSeverity; code: string } {
   if (typeof httpStatus === "number" && httpStatus >= 500) {
     return { severity: "warning", code: "BOT_TOOL_BACKEND_SERVER_ERROR" };
@@ -349,9 +322,56 @@ function classifyInvokeFailure(
   if (typeof httpStatus === "number" && httpStatus >= 400) {
     return { severity: "expected", code: "BOT_TOOL_BACKEND_REFUSED" };
   }
-  return classifyBotToolResultError(formatted) === "expected"
-    ? { severity: "expected", code: "BOT_TOOL_BACKEND_REFUSED" }
+  const name = (error as { name?: unknown } | null | undefined)?.name;
+  return name === "FunctionsFetchError" || name === "FunctionsRelayError"
+    ? { severity: "warning", code: "BOT_TOOL_BACKEND_UNREACHABLE" }
     : { severity: "error", code: "BOT_TOOL_BACKEND_FAILED" };
+}
+
+// Diagnostics a tool attached (a provider's status and description): scalar
+// values only, bounded, strings sanitized. The reporter sanitizes them again.
+function toolDiagnostics(value: unknown): Record<string, string | number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string | number> = {};
+  for (const [key, entry] of Object.entries(value).slice(0, 8)) {
+    if (typeof entry === "number" && Number.isFinite(entry)) out[key] = entry;
+    if (typeof entry === "string") {
+      const text = sanitizeProviderDescription(entry);
+      if (text) out[key] = text;
+    }
+  }
+  return out;
+}
+
+const PROVIDER_DESCRIPTION_MAX_LENGTH = 120;
+const PROVIDER_WORD_MAX_LENGTH = 24;
+
+/**
+ * A provider's error description fit for a report: quoted spans, words with
+ * digits (ids, numbers, amounts) and long opaque words (file ids, tokens) are
+ * replaced, whitespace is collapsed and the text is bounded. Undefined when
+ * nothing remains.
+ */
+export function sanitizeProviderDescription(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const spaced = Array.from(withoutQuotedText(value))
+    .map((character) => (character.trim() === "" ? " " : character))
+    .join("");
+  const words = spaced.split(" ").filter((word) => word.length > 0).map(
+    (word) =>
+      word.length > PROVIDER_WORD_MAX_LENGTH ||
+        Array.from(word).some((character) =>
+          character >= "0" && character <= "9"
+        )
+        ? "[…]"
+        : word,
+  );
+  const text = scrubSensitiveText(words.join(" "))
+    .slice(0, PROVIDER_DESCRIPTION_MAX_LENGTH)
+    .trim();
+  return text || undefined;
 }
 
 function readResponseCode(body: unknown): string | null {
@@ -367,7 +387,3 @@ function readResponseCode(body: unknown): string | null {
   }
 }
 
-function looksLikeFailure(message: string): boolean {
-  return /failed|internal|database|timeout|unexpected|configuration|not supported|\[object Object\]/i
-    .test(message);
-}

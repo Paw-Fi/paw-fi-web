@@ -67,6 +67,8 @@ import {
   buildInterruptedTurnText,
 } from "../shared/bot/save-receipt.ts";
 import { createWriteTransport } from "../shared/bot/write-transport.ts";
+import { downloadTwilioMedia } from "../shared/bot/provider-media.ts";
+import type { BotToolError } from "../shared/bot/tool-errors.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import { jsonResponse } from "../shared/bot/http-utils.ts";
 import {
@@ -1702,7 +1704,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     // Reads the WhatsApp attachment an analyze_expense call refers to.
     const loadWhatsAppMedia = async (
       args: Record<string, any>,
-    ): Promise<BotTurnMedia | { error: string } | null> => {
+    ): Promise<BotTurnMedia | BotToolError | null> => {
       const media = args.media && typeof args.media === "object"
         ? args.media
         : null;
@@ -1721,33 +1723,17 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       )
         .split(";")[0]
         .trim();
-      if (!mediaUrl) {
-        return {
-          error:
-            `Missing MediaUrl${index}. Ask the user to resend the attachment.`,
-        };
-      }
-      const accountSid = formData.get("AccountSid")?.toString() ||
-        TWILIO_ACCOUNT_SID || "";
-      const token = TWILIO_AUTH_TOKEN || "";
-      if (!accountSid || !token) {
-        return { error: "Twilio credentials not configured" };
-      }
-      const res = await fetch(mediaUrl, {
-        headers: { Authorization: "Basic " + btoa(`${accountSid}:${token}`) },
+      const downloaded = await downloadTwilioMedia({
+        index,
+        mediaUrl,
+        accountSid: formData.get("AccountSid")?.toString() ||
+          TWILIO_ACCOUNT_SID || "",
+        authToken: TWILIO_AUTH_TOKEN || "",
+        maxBytes: MAX_MEDIA_BYTES,
       });
-      if (!res.ok) {
-        return { error: `Failed to download media (status ${res.status}).` };
-      }
-      const contentType = (res.headers.get("content-type") || mediaType || "")
-        .split(";")[0]
-        .trim();
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.byteLength > MAX_MEDIA_BYTES) {
-        return {
-          error: `Media is too large to process (${buf.byteLength} bytes).`,
-        };
-      }
+      if ("error" in downloaded) return downloaded;
+      const buf = downloaded.bytes;
+      const contentType = downloaded.contentType || mediaType;
       const cleanContentType = contentType ||
         (kind === "image"
           ? "image/jpeg"

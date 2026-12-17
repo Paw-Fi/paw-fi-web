@@ -30,12 +30,30 @@ import {
 import {
   invokeTransactionSave,
   normalizeTransactionToolArgs,
+  type TransactionSaveRefusal,
 } from "./transaction-tool.ts";
 import {
   hasExplicitTransactionCurrency,
   resolveWalletForTransactionToolCall,
   resolveWalletTransactionCurrency,
 } from "./wallet-scope.ts";
+import { toolErrorOf, toolFailure, toolRefusal } from "./tool-errors.ts";
+
+function refusal(code: string, error: string): Record<string, unknown> {
+  return { ...toolRefusal(code, error) };
+}
+
+// A helper's error as this tool's result, keeping its classification.
+function forwardedError(source: {
+  error?: string;
+  code?: unknown;
+  error_kind?: unknown;
+  diagnostics?: unknown;
+}): Record<string, unknown> {
+  return source.error === undefined
+    ? { error: source.error }
+    : toolErrorOf({ ...source, error: source.error });
+}
 
 export type BotToolInvokeFailure = {
   toolName: string;
@@ -199,7 +217,9 @@ async function invokeRecurringFunction(
   includeData = true,
 ): Promise<Record<string, unknown>> {
   if (!params.internalFunctionKey.trim()) {
-    return { error: "Internal key not configured" };
+    return {
+      ...toolFailure("INTERNAL_KEY_MISSING", "Internal key not configured"),
+    };
   }
   const { data, error } = await params.supabase.functions.invoke(
     targetFunction,
@@ -369,9 +389,10 @@ export async function executeManageRecurringTool(
     .trim()
     .toLowerCase();
   if (!recurringActions.includes(requestedAction as RecurringAction)) {
-    return {
-      error: `action must be one of: ${recurringActions.join(", ")}.`,
-    };
+    return refusal(
+      "INVALID_ARGUMENT",
+      `action must be one of: ${recurringActions.join(", ")}.`,
+    );
   }
   const action = requestedAction as RecurringAction;
   console.log(`[${params.logPrefix}] [RecurringSeriesReadTrace]`, {
@@ -393,7 +414,7 @@ export async function executeManageRecurringTool(
   if (action === "list_series") {
     const limit = normalizeLimit(params.args.limit, 25);
     if (limit === null || limit > 25) {
-      return { error: "limit must be between 1 and 25." };
+      return refusal("INVALID_ARGUMENT", "limit must be between 1 and 25.");
     }
     const normalizedScope = String(
       params.args.space_scope || params.args.scope || "",
@@ -415,7 +436,10 @@ export async function executeManageRecurringTool(
         (value: string) => !VALID_CURRENCIES.includes(value),
       )
     ) {
-      return { error: "currencies must contain valid ISO currency codes." };
+      return refusal(
+        "INVALID_ARGUMENT",
+        "currencies must contain valid ISO currency codes.",
+      );
     }
     const currencies =
       requestedCurrencies.length > 0
@@ -442,7 +466,7 @@ export async function executeManageRecurringTool(
     } else if (requestedScope.householdId) {
       scopes = [requestedScope.householdId];
     } else {
-      return { error: "Unknown space" };
+      return refusal("NOT_FOUND", "Unknown space");
     }
     const results = await Promise.all(
       scopes.map((householdId) =>
@@ -550,7 +574,9 @@ export async function executeManageRecurringTool(
       );
     }
     const limit = normalizeLimit(params.args.limit, 50);
-    if (limit === null) return { error: "limit must be between 1 and 100." };
+    if (limit === null) {
+      return refusal("INVALID_ARGUMENT", "limit must be between 1 and 100.");
+    }
     const beforeScheduledDate =
       params.args.before_scheduled_date === undefined
         ? undefined
@@ -559,7 +585,10 @@ export async function executeManageRecurringTool(
       params.args.before_scheduled_date !== undefined &&
       !beforeScheduledDate
     ) {
-      return { error: "before_scheduled_date must use YYYY-MM-DD." };
+      return refusal(
+        "INVALID_ARGUMENT",
+        "before_scheduled_date must use YYYY-MM-DD.",
+      );
     }
     const result = await invokeRecurringFunction(
       params,
@@ -847,7 +876,7 @@ export async function executeManageRecurringTool(
             params.logPrefix,
           )
         : { accountId: series.account_id || null, error: undefined };
-      if (wallet.error) return { error: wallet.error };
+      if (wallet.error) return forwardedError(wallet);
       const hasSplitHints =
         Array.isArray(params.args.member_splits) &&
         params.args.member_splits.length > 0;
@@ -911,21 +940,24 @@ export async function executeManageRecurringTool(
         params.args.scheduled_occurrence_date,
       );
       if (!scheduledOccurrenceDate) {
-        return { error: "scheduled_occurrence_date must use YYYY-MM-DD." };
+        return refusal(
+          "INVALID_ARGUMENT",
+          "scheduled_occurrence_date must use YYYY-MM-DD.",
+        );
       }
       const paidDate =
         params.args.paid_date === undefined
           ? undefined
           : normalizeCalendarDate(params.args.paid_date);
       if (params.args.paid_date !== undefined && !paidDate) {
-        return { error: "paid_date must use YYYY-MM-DD." };
+        return refusal("INVALID_ARGUMENT", "paid_date must use YYYY-MM-DD.");
       }
       const amount =
         params.args.amount === undefined
           ? undefined
           : Number(params.args.amount);
       if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
-        return { error: "amount must be greater than 0." };
+        return refusal("INVALID_ARGUMENT", "amount must be greater than 0.");
       }
       const optionalFields = [
         params.args.paid_date,
@@ -937,7 +969,10 @@ export async function executeManageRecurringTool(
         params.args.description,
       ];
       if (optionalFields.every((value) => value === undefined)) {
-        return { error: "Provide at least one occurrence field to update." };
+        return refusal(
+          "NO_CHANGES",
+          "Provide at least one occurrence field to update.",
+        );
       }
       const hasWalletHint =
         params.args.wallet_name !== undefined ||
@@ -952,7 +987,7 @@ export async function executeManageRecurringTool(
             params.logPrefix,
           )
         : null;
-      if (wallet?.error) return { error: wallet.error };
+      if (wallet?.error) return forwardedError(wallet);
       return await invokeRecurringFunction(
         params,
         action,
@@ -987,7 +1022,10 @@ export async function executeManageRecurringTool(
       params.args.scheduled_occurrence_date,
     );
     if (!scheduledOccurrenceDate) {
-      return { error: "scheduled_occurrence_date must use YYYY-MM-DD." };
+      return refusal(
+        "INVALID_ARGUMENT",
+        "scheduled_occurrence_date must use YYYY-MM-DD.",
+      );
     }
     return await invokeRecurringFunction(
       params,
@@ -1040,7 +1078,7 @@ export async function executeManageRecurringTool(
       currency: params.userCurrency,
       currencyEvidenceText: params.userMessageContent,
     });
-    if (!normalized.ok) return { error: normalized.error };
+    if (!normalized.ok) return toolErrorOf(normalized);
 
     const transaction = normalized.transaction;
     const recurrenceRule = buildRecurrenceRule(
@@ -1069,7 +1107,7 @@ export async function executeManageRecurringTool(
       params.args,
       params.logPrefix,
     );
-    if (wallet.error) return { error: wallet.error };
+    if (wallet.error) return forwardedError(wallet);
     const currency = resolveWalletTransactionCurrency({
       wallet,
       walletName:
@@ -1080,9 +1118,9 @@ export async function executeManageRecurringTool(
       fallbackCurrency: params.userCurrency,
       hasExplicitCurrency: hasExplicitTransactionCurrency(params.args),
     });
-    if (currency.error || !currency.currency) return { error: currency.error };
+    if (currency.error || !currency.currency) return forwardedError(currency);
 
-    const { data, error } = await invokeTransactionSave(
+    const saveOutcome = await invokeTransactionSave(
       params.supabase,
       params.internalFunctionKey,
       params.userId,
@@ -1116,6 +1154,11 @@ export async function executeManageRecurringTool(
         }),
       },
     );
+    // Refused before anything was sent: the user or the model corrects it.
+    const refused = (saveOutcome as { refusal?: TransactionSaveRefusal })
+      .refusal;
+    if (refused) return { ...refused, action };
+    const { data, error } = saveOutcome;
     const success = !error && data?.success === true;
     if (success) {
       // Set the newly created recurring as active context for follow-up operations
@@ -1210,7 +1253,10 @@ export async function executeManageRecurringTool(
   if (params.args.amount != null) {
     const amount = Number(params.args.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      return { error: "Invalid amount. Amount must be greater than 0." };
+      return refusal(
+        "INVALID_ARGUMENT",
+        "Invalid amount. Amount must be greater than 0.",
+      );
     }
     updates.amount_cents = Math.round(amount * 100);
   }
@@ -1218,7 +1264,10 @@ export async function executeManageRecurringTool(
   if (params.args.currency != null) {
     const currency = String(params.args.currency).trim().toUpperCase();
     if (!VALID_CURRENCIES.includes(currency)) {
-      return { error: "currency must be a valid ISO currency code." };
+      return refusal(
+        "INVALID_ARGUMENT",
+        "currency must be a valid ISO currency code.",
+      );
     }
     updates.currency = currency;
   }
@@ -1246,7 +1295,7 @@ export async function executeManageRecurringTool(
       params.args,
       params.logPrefix,
     );
-    if (wallet.error) return { error: wallet.error };
+    if (wallet.error) return forwardedError(wallet);
     const currency = resolveWalletTransactionCurrency({
       wallet,
       walletName:
@@ -1257,7 +1306,7 @@ export async function executeManageRecurringTool(
       fallbackCurrency: params.userCurrency,
       hasExplicitCurrency: hasExplicitTransactionCurrency(params.args),
     });
-    if (currency.error || !currency.currency) return { error: currency.error };
+    if (currency.error || !currency.currency) return forwardedError(currency);
     updates.account_id = wallet.accountId || null;
     updates.currency = currency.currency;
   }

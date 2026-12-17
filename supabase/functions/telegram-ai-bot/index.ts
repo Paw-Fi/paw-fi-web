@@ -44,6 +44,19 @@ import {
   reportBotBackendError,
 } from "../shared/bot/error-reporting.ts";
 import {
+  currentTelegramAttachment,
+  downloadTelegramFileBytes,
+  fetchTelegramFileInfo,
+  resolveTelegramAttachment,
+  TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE,
+  telegramFileReference,
+} from "../shared/bot/telegram-media.ts";
+import { isMediaFetchError } from "../shared/bot/provider-media.ts";
+import {
+  type BotToolError,
+  toolRefusal,
+} from "../shared/bot/tool-errors.ts";
+import {
   buildProcessingFailureMessage,
   runBackgroundTask,
   truncateTextByCodePoints,
@@ -80,16 +93,17 @@ import {
 const MODEL_NAME = BOT_CHAT_MODEL;
 const SYSTEM_INSTRUCTION = buildBotSystemInstruction("Telegram");
 
-// Telegram refers to attachments by file id.
+// The attachment of the current message is read from the message itself
+// (shared/bot/telegram-media.ts); a file id is only needed for an attachment
+// an earlier message recorded.
 const TELEGRAM_ANALYZE_EXPENSE_TOOL = {
   name: "analyze_expense",
   description:
-    "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Provide either text or the file reference, not both: for an attachment pass only the file reference; its caption is already in the conversation.",
+    "Extract one or more transactions from text or a Telegram attachment (receipt image, audio, or file). Provide either text or media, not both: for the attachment of the current message pass only media { kind }; its caption is already in the conversation. For an attachment from an earlier message, also pass the file_id that message recorded.",
   parameters: {
     type: "OBJECT",
     properties: {
       text: { type: "STRING" },
-      telegram_file_id: { type: "STRING" },
       media: {
         type: "OBJECT",
         properties: {
@@ -239,29 +253,6 @@ function pickProcessingMessage(seed?: string | null) {
   return PROCESSING_ACK_MESSAGES[idx];
 }
 
-async function getTelegramFile(
-  token: string,
-  fileId: string,
-): Promise<{ file_path?: string; file_size?: number } | null> {
-  const url = `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(
-    fileId,
-  )}`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  const payload = await res.json();
-  if (!payload?.ok) return null;
-  return payload.result || null;
-}
-
-async function downloadTelegramFile(
-  token: string,
-  filePath: string,
-): Promise<Uint8Array | null> {
-  const url = `https://api.telegram.org/file/bot${token}/${filePath}`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  return new Uint8Array(await res.arrayBuffer());
-}
 
 async function sendTelegramMessage(
   token: string,
@@ -1047,27 +1038,33 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
 
         let userMessageContent = incomingText;
 
-        const photo = message?.photo?.[message.photo.length - 1];
-        const doc = message?.document;
-        const voice = message?.voice || message?.audio;
+        // Only the user's own message carries an attachment: a button tap
+        // arrives with the bot's message, whose photo is not the user's.
+        const userAttachmentMessage = update?.message;
+        const photo = userAttachmentMessage?.photo?.[
+          userAttachmentMessage.photo.length - 1
+        ];
+        const doc = userAttachmentMessage?.document;
+        const voice = userAttachmentMessage?.voice ||
+          userAttachmentMessage?.audio;
 
         if (photo?.file_id) {
           const captionNote = message?.caption
             ? ` Caption: "${message.caption}".`
             : "";
-          userMessageContent = `[User sent an image receipt.${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "image", file_id: "${photo.file_id}" } (or telegram_file_id: "${photo.file_id}").]`;
+          userMessageContent = `[User sent an image receipt.${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "image" }. Recorded as ${telegramFileReference(photo.file_id)}.]`;
         } else if (voice?.file_id) {
           const captionNote = message?.caption
             ? ` Caption: "${message.caption}".`
             : "";
-          userMessageContent = `[User sent an audio message.${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "audio", file_id: "${voice.file_id}" } (or telegram_file_id: "${voice.file_id}").]`;
+          userMessageContent = `[User sent an audio message.${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "audio" }. Recorded as ${telegramFileReference(voice.file_id)}.]`;
         } else if (doc?.file_id) {
           const captionNote = message?.caption
             ? ` Caption: "${message.caption}".`
             : "";
           const nameNote = doc.file_name ? ` Name: "${doc.file_name}".` : "";
           const mimeNote = doc.mime_type ? ` Mime: "${doc.mime_type}".` : "";
-          userMessageContent = `[User sent a file attachment.${nameNote}${mimeNote}${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "file", file_id: "${doc.file_id}" } (or telegram_file_id: "${doc.file_id}").]`;
+          userMessageContent = `[User sent a file attachment.${nameNote}${mimeNote}${captionNote} If you need to extract transactions, call analyze_expense with media { kind: "file" }. Recorded as ${telegramFileReference(doc.file_id)}.]`;
         }
 
         const rawHistory = await historyRead;
@@ -1088,60 +1085,54 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           debugNotes.push("telegram tool set is below parity baseline");
         }
 
-        // Reads the Telegram file an analyze_expense call refers to.
+        // Reads the Telegram file an analyze_expense call refers to: the
+        // current message's attachment, or one the history recorded.
+        const currentAttachment = currentTelegramAttachment(
+          userAttachmentMessage,
+        );
         const loadTelegramMedia = async (
           args: Record<string, any>,
-        ): Promise<BotTurnMedia | { error: string } | null> => {
-          const fileId = (typeof args.telegram_file_id === "string"
-            ? args.telegram_file_id.trim()
-            : "") ||
-            (typeof args.media?.file_id === "string"
-              ? args.media.file_id.trim()
-              : "");
-          if (!fileId) return null;
-          const kindHint = args.media?.kind;
-          const fileMeta = await getTelegramFile(TELEGRAM_BOT_TOKEN, fileId);
-          if (!fileMeta?.file_path) {
-            return {
-              error:
-                "Could not fetch the Telegram file. Ask the user to resend it.",
-            };
-          }
-          if (
-            typeof fileMeta.file_size === "number" &&
-            fileMeta.file_size > MAX_MEDIA_BYTES
-          ) {
-            return {
-              error:
-                "The attachment is too large to process. Ask the user to send a smaller file.",
-            };
-          }
-          const buf = await downloadTelegramFile(
+        ): Promise<BotTurnMedia | BotToolError | null> => {
+          const attachment = resolveTelegramAttachment({
+            args,
+            current: currentAttachment,
+            history: rawHistory,
+            maxBytes: MAX_MEDIA_BYTES,
+          });
+          if (!attachment || "error" in attachment) return attachment;
+          const fileMeta = await fetchTelegramFileInfo(
             TELEGRAM_BOT_TOKEN,
-            fileMeta.file_path,
+            attachment.fileId,
           );
-          if (!buf) {
-            return {
-              error:
-                "Failed to download the Telegram file. Ask the user to resend it.",
-            };
+          if ("error" in fileMeta) return fileMeta;
+          if (
+            typeof fileMeta.fileSize === "number" &&
+            fileMeta.fileSize > MAX_MEDIA_BYTES
+          ) {
+            return toolRefusal(
+              "ATTACHMENT_TOO_LARGE",
+              TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE,
+            );
           }
+          const buf = await downloadTelegramFileBytes(
+            TELEGRAM_BOT_TOKEN,
+            fileMeta.filePath,
+          );
+          if (isMediaFetchError(buf)) return buf;
           if (buf.byteLength > MAX_MEDIA_BYTES) {
-            return {
-              error:
-                "The attachment is too large to process. Ask the user to send a smaller file.",
-            };
+            return toolRefusal(
+              "ATTACHMENT_TOO_LARGE",
+              TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE,
+            );
           }
-          const kind = kindHint === "image" || kindHint === "audio" ||
-              kindHint === "file"
-            ? kindHint
-            : inferTelegramFileKind(fileMeta.file_path);
+          const kind = attachment.kind ??
+            inferTelegramFileKind(fileMeta.filePath);
           return {
             kind,
             data: uint8ToBase64(buf),
             bytes: buf,
-            contentType: guessTelegramContentType(fileMeta.file_path, kind),
-            filename: fileMeta.file_path.split("/").pop() || "attachment",
+            contentType: guessTelegramContentType(fileMeta.filePath, kind),
+            filename: fileMeta.filePath.split("/").pop() || "attachment",
           };
         };
 

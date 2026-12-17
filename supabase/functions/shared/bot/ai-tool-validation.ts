@@ -1,6 +1,12 @@
+import { type BotToolError, toolRefusal } from "./tool-errors.ts";
+
 export type AiToolValidationResult<T> =
   | ({ ok: true } & T)
-  | { ok: false; error: string };
+  | ({ ok: false } & BotToolError);
+
+function invalidArgument(error: string): { ok: false } & BotToolError {
+  return { ok: false, ...toolRefusal("INVALID_ARGUMENT", error) };
+}
 
 const INVALID_AMOUNT_ERROR =
   "Invalid amount. Ask the user for a value greater than 0.";
@@ -31,30 +37,25 @@ export function normalizeAiToolMoneyCents(
   const required = options.required === true;
   if (!isProvided(value)) {
     if (!required) return { ok: true, cents: undefined };
-    return {
-      ok: false,
-      error: options.invalidError || `${fieldName} is required.`,
-    };
+    return invalidArgument(
+      options.invalidError || `${fieldName} is required.`,
+    );
   }
 
   const amount = parseMoneyAmount(value);
   if (amount == null) {
-    return {
-      ok: false,
-      error:
-        options.invalidError || `${fieldName} must be a valid money amount.`,
-    };
+    return invalidArgument(
+      options.invalidError || `${fieldName} must be a valid money amount.`,
+    );
   }
 
   const cents = Math.round(amount * 100);
   const allowZero = options.allowZero !== false;
   const allowNegative = options.allowNegative !== false;
   if ((!allowZero && cents === 0) || (!allowNegative && cents < 0)) {
-    return {
-      ok: false,
-      error:
-        options.invalidError || `${fieldName} must be a valid money amount.`,
-    };
+    return invalidArgument(
+      options.invalidError || `${fieldName} must be a valid money amount.`,
+    );
   }
 
   return { ok: true, cents };
@@ -65,11 +66,11 @@ export function normalizeRequiredAiToolString(
   fieldName: string,
 ): AiToolValidationResult<{ value: string }> {
   if (typeof value !== "string") {
-    return { ok: false, error: `${fieldName} is required.` };
+    return invalidArgument(`${fieldName} is required.`);
   }
   const trimmed = value.trim();
   if (!trimmed) {
-    return { ok: false, error: `${fieldName} is required.` };
+    return invalidArgument(`${fieldName} is required.`);
   }
   return { ok: true, value: trimmed };
 }
@@ -108,13 +109,13 @@ export function normalizeAiToolTransactionType(
 ): AiToolValidationResult<{ type: "expense" | "income" }> {
   if (!isProvided(value)) return { ok: true, type: "expense" };
   if (typeof value !== "string") {
-    return { ok: false, error: "type must be expense or income." };
+    return invalidArgument("type must be expense or income.");
   }
   const normalized = value.trim().toLowerCase();
   if (normalized === "expense" || normalized === "income") {
     return { ok: true, type: normalized };
   }
-  return { ok: false, error: "type must be expense or income." };
+  return invalidArgument("type must be expense or income.");
 }
 
 export function normalizeAiToolPercentage(
@@ -122,21 +123,15 @@ export function normalizeAiToolPercentage(
   fieldName: string,
 ): AiToolValidationResult<{ percentage: number }> {
   if (!isProvided(value)) {
-    return { ok: false, error: `${fieldName} is required.` };
+    return invalidArgument(`${fieldName} is required.`);
   }
 
   const percentage = parsePercentage(value);
   if (percentage == null) {
-    return {
-      ok: false,
-      error: `${fieldName} must be a valid percentage.`,
-    };
+    return invalidArgument(`${fieldName} must be a valid percentage.`);
   }
   if (percentage < 0 || percentage > 100) {
-    return {
-      ok: false,
-      error: `${fieldName} must be between 0 and 100.`,
-    };
+    return invalidArgument(`${fieldName} must be between 0 and 100.`);
   }
 
   return { ok: true, percentage };

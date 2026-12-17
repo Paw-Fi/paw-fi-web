@@ -19,6 +19,12 @@ import {
   normalizeAiToolTransactionType,
   normalizeRequiredAiToolString,
 } from "./ai-tool-validation.ts";
+import {
+  type BotToolError,
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -189,7 +195,7 @@ export async function resolveBotMerchantIdentityFields(params: {
 function resolveTransactionToolCurrency(
   input: Record<string, any>,
   fallback: TransactionToolFallback,
-): { currency?: string } | { error: string } {
+): { currency?: string } | BotToolError {
   const fallbackCurrency = normalizeOptionalString(fallback.currency);
   const rawCurrency = normalizeOptionalString(input.currency);
 
@@ -211,16 +217,16 @@ function resolveTransactionToolCurrency(
   });
   // A currency the user named is never replaced by their default one.
   if (!reading.resolved) {
-    return {
-      error:
-        "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean; do not assume their default currency.",
-    };
+    return toolRefusal(
+      "CURRENCY_UNRESOLVED",
+      "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean; do not assume their default currency.",
+    );
   }
   if (reading.contested) {
-    return {
-      error:
-        `The symbol in the message is used by both ${reading.currency} and ${rawCurrency.toUpperCase()}, and currency_evidence does not quote what names ${rawCurrency.toUpperCase()}. Nothing was saved. Quote the user's exact words in currency_evidence, or ask which currency they mean.`,
-    };
+    return toolRefusal(
+      "CURRENCY_CONTESTED",
+      `The symbol in the message is used by both ${reading.currency} and ${rawCurrency.toUpperCase()}, and currency_evidence does not quote what names ${rawCurrency.toUpperCase()}. Nothing was saved. Quote the user's exact words in currency_evidence, or ask which currency they mean.`,
+    );
   }
   return { currency: reading.currency };
 }
@@ -229,7 +235,7 @@ export function normalizeSignedTransactionAmount(
   value: unknown,
 ):
   | { ok: true; amount: number; cents: number; isNegative: boolean }
-  | { ok: false; error: string } {
+  | ({ ok: false } & BotToolError) {
   const amountResult = normalizeAiToolMoneyCents(value, "amount", {
     required: true,
     allowZero: false,
@@ -252,10 +258,7 @@ export function normalizeTransactionToolArgs(
   fallback: TransactionToolFallback = {},
 ):
   | { ok: true; transaction: NormalizedTransactionToolArgs }
-  | {
-      ok: false;
-      error: string;
-    } {
+  | ({ ok: false } & BotToolError) {
   const input = args && typeof args === "object" ? args : {};
 
   if (
@@ -263,13 +266,21 @@ export function normalizeTransactionToolArgs(
       (value) => value != null,
     )
   ) {
-    return { ok: false, error: "Wallet moves require create_wallet_transfer." };
+    return {
+      ok: false,
+      ...toolRefusal(
+        "INVALID_ARGUMENT",
+        "Wallet moves require create_wallet_transfer.",
+      ),
+    };
   }
   if (typeof input.type !== "string" || !input.type.trim()) {
     return {
       ok: false,
-      error:
+      ...toolRefusal(
+        "INVALID_ARGUMENT",
         "Specify expense or income. Ask if the direction is unclear. Use create_wallet_transfer for movements between the user's own wallets.",
+      ),
     };
   }
   const typeResult = normalizeAiToolTransactionType(input.type);
@@ -297,8 +308,10 @@ export function normalizeTransactionToolArgs(
     if (!normalizedDate) {
       return {
         ok: false,
-        error:
+        ...toolRefusal(
+          "INVALID_ARGUMENT",
           "Invalid date. Pass the date as YYYY-MM-DD; ask the user only if the date they gave is ambiguous.",
+        ),
       };
     }
     date = normalizedDate;
@@ -307,7 +320,10 @@ export function normalizeTransactionToolArgs(
   let description: string | undefined;
   if (input.description !== undefined && input.description !== null) {
     if (typeof input.description !== "string") {
-      return { ok: false, error: "description must be a string." };
+      return {
+        ok: false,
+        ...toolRefusal("INVALID_ARGUMENT", "description must be a string."),
+      };
     }
     description = input.description.trim() || undefined;
   }
@@ -315,13 +331,19 @@ export function normalizeTransactionToolArgs(
   let merchant: string | undefined;
   if (input.merchant !== undefined && input.merchant !== null) {
     if (typeof input.merchant !== "string") {
-      return { ok: false, error: "merchant must be a string." };
+      return {
+        ok: false,
+        ...toolRefusal("INVALID_ARGUMENT", "merchant must be a string."),
+      };
     }
     const trimmedMerchant = input.merchant.trim();
     if (trimmedMerchant.length > 255) {
       return {
         ok: false,
-        error: "merchant must be less than 256 characters.",
+        ...toolRefusal(
+          "INVALID_ARGUMENT",
+          "merchant must be less than 256 characters.",
+        ),
       };
     }
     merchant = trimmedMerchant || undefined;
@@ -331,7 +353,10 @@ export function normalizeTransactionToolArgs(
   let merchantId: string | undefined;
   if (rawMerchantId !== undefined && rawMerchantId !== null) {
     if (typeof rawMerchantId !== "string" || !UUID_REGEX.test(rawMerchantId)) {
-      return { ok: false, error: "merchant_id must be a UUID." };
+      return {
+        ok: false,
+        ...toolRefusal("INVALID_ARGUMENT", "merchant_id must be a UUID."),
+      };
     }
     merchantId = rawMerchantId;
   }
@@ -346,14 +371,20 @@ export function normalizeTransactionToolArgs(
     if (typeof rawMerchantStructuredName !== "string") {
       return {
         ok: false,
-        error: "merchant_structured_name must be a string.",
+        ...toolRefusal(
+          "INVALID_ARGUMENT",
+          "merchant_structured_name must be a string.",
+        ),
       };
     }
     const value = rawMerchantStructuredName.trim();
     if (value.length > 255) {
       return {
         ok: false,
-        error: "merchant_structured_name must be less than 256 characters.",
+        ...toolRefusal(
+          "INVALID_ARGUMENT",
+          "merchant_structured_name must be less than 256 characters.",
+        ),
       };
     }
     merchantStructuredName = value || undefined;
@@ -371,13 +402,16 @@ export function normalizeTransactionToolArgs(
   ) {
     return {
       ok: false,
-      error: "Unsupported currency. Ask the user to confirm the currency.",
+      ...toolRefusal(
+        "CURRENCY_UNSUPPORTED",
+        "Unsupported currency. Ask the user to confirm the currency.",
+      ),
     };
   }
 
   const currencyResult = resolveTransactionToolCurrency(input, fallback);
   if ("error" in currencyResult) {
-    return { ok: false, error: currencyResult.error };
+    return { ok: false, ...currencyResult };
   }
   const currency = currencyResult.currency;
 
@@ -402,6 +436,18 @@ export function normalizeTransactionToolArgs(
   };
 }
 
+// A save refused before anything was sent. `error` stays the message, as
+// in an invoke response; `refusal` keeps its classification.
+export type TransactionSaveRefusal = { error: string } & Partial<BotToolError>;
+
+function refusedBeforeSend(refusal: BotToolError): {
+  data: null;
+  error: string;
+  refusal: TransactionSaveRefusal;
+} {
+  return { data: null, error: refusal.error, refusal: toolErrorOf(refusal) };
+}
+
 export async function invokeTransactionSave(
   supabase: FunctionInvoker,
   internalKey: string,
@@ -409,20 +455,22 @@ export async function invokeTransactionSave(
   params: TransactionSaveParams,
 ) {
   const amountResult = normalizeSignedTransactionAmount(params.amount);
-  if (!amountResult.ok) return { data: null, error: amountResult.error };
+  if (!amountResult.ok) return refusedBeforeSend(amountResult);
 
   const categoryResult = normalizeRequiredAiToolString(
     params.category,
     "category",
   );
-  if (!categoryResult.ok) return { data: null, error: categoryResult.error };
+  if (!categoryResult.ok) return refusedBeforeSend(categoryResult);
 
   const normalizedDate = normalizeCalendarDateString(params.date);
   if (!normalizedDate) {
-    return {
-      data: null,
-      error: "Invalid date. Ask the user for a valid calendar date.",
-    };
+    return refusedBeforeSend(
+      toolRefusal(
+        "INVALID_ARGUMENT",
+        "Invalid date. Ask the user for a valid calendar date.",
+      ),
+    );
   }
 
   const normalizedHouseholdId =
@@ -430,13 +478,20 @@ export async function invokeTransactionSave(
       ? params.householdId.trim()
       : null;
   if (normalizedHouseholdId && !UUID_REGEX.test(normalizedHouseholdId)) {
-    return { data: null, error: "You do not have access to that space." };
+    return refusedBeforeSend(
+      toolRefusal(
+        "SPACE_ACCESS_DENIED",
+        "You do not have access to that space.",
+      ),
+    );
   }
 
   let description: string | undefined;
   if (params.description !== undefined && params.description !== null) {
     if (typeof params.description !== "string") {
-      return { data: null, error: "description must be a string." };
+      return refusedBeforeSend(
+        toolRefusal("INVALID_ARGUMENT", "description must be a string."),
+      );
     }
     description = params.description.trim() || undefined;
   }
@@ -444,14 +499,18 @@ export async function invokeTransactionSave(
   let merchant: string | undefined;
   if (params.merchant !== undefined && params.merchant !== null) {
     if (typeof params.merchant !== "string") {
-      return { data: null, error: "merchant must be a string." };
+      return refusedBeforeSend(
+        toolRefusal("INVALID_ARGUMENT", "merchant must be a string."),
+      );
     }
     const trimmedMerchant = params.merchant.trim();
     if (trimmedMerchant.length > 255) {
-      return {
-        data: null,
-        error: "merchant must be less than 256 characters.",
-      };
+      return refusedBeforeSend(
+        toolRefusal(
+          "INVALID_ARGUMENT",
+          "merchant must be less than 256 characters.",
+        ),
+      );
     }
     merchant = trimmedMerchant || undefined;
   }
@@ -523,7 +582,7 @@ export async function invokeTransactionSave(
 // is never evidence that anything was stored.
 export type TransactionSaveToolResult =
   | { success: true; data: Record<string, unknown>; duplicate?: true }
-  | { error: string; code?: string; outcome_unknown?: true };
+  | ({ error: string; outcome_unknown?: true } & Partial<BotToolError>);
 
 type SaveReading =
   | { state: "persisted"; result: TransactionSaveToolResult }
@@ -541,7 +600,7 @@ function storedRow(data: any): Record<string, unknown> | null {
 }
 
 async function readTransactionSave(
-  outcome: { data: any; error: any },
+  outcome: { data: any; error: any; refusal?: TransactionSaveToolResult },
 ): Promise<SaveReading> {
   const { data, error } = outcome;
   if (!error) {
@@ -573,7 +632,7 @@ async function readTransactionSave(
   }
   // Refused before anything was sent.
   if (typeof error === "string") {
-    return { state: "rejected", result: { error } };
+    return { state: "rejected", result: outcome.refusal ?? { error } };
   }
   const response = error?.context;
   const status = typeof response?.status === "number" ? response.status : 0;
@@ -630,7 +689,13 @@ export async function executeTransactionSave(
   internalKey: string,
   userId: string,
   params: TransactionSaveParams,
-): Promise<{ result: TransactionSaveToolResult; data: any; error: any }> {
+): Promise<{
+  result: TransactionSaveToolResult;
+  data: any;
+  error: any;
+  /** Refused by validation before anything was sent; reported from result. */
+  refusedBeforeSend: boolean;
+}> {
   let outcome = await invokeTransactionSave(
     supabase,
     internalKey,
@@ -652,6 +717,7 @@ export async function executeTransactionSave(
       : reading.result,
     data: outcome.data,
     error: outcome.error,
+    refusedBeforeSend: "refusal" in outcome && !!outcome.refusal,
   };
 }
 
@@ -666,6 +732,8 @@ export async function invokeTransactionDelete(
   error: any;
   success: boolean;
   formatted: string;
+  /** The classified tool error when the delete was refused before sending. */
+  toolError?: BotToolError;
 }> {
   const normalizedExpenseId =
     typeof expenseId === "string" ? expenseId.trim() : "";
@@ -675,6 +743,7 @@ export async function invokeTransactionDelete(
       error: "Invalid transaction id.",
       success: false,
       formatted: "Invalid transaction id.",
+      toolError: toolRefusal("INVALID_ARGUMENT", "Invalid transaction id."),
     };
   }
 
@@ -684,6 +753,10 @@ export async function invokeTransactionDelete(
       error: "Internal key not configured",
       success: false,
       formatted: "Internal key not configured",
+      toolError: toolFailure(
+        "INTERNAL_KEY_MISSING",
+        "Internal key not configured",
+      ),
     };
   }
 

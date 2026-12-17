@@ -484,6 +484,98 @@ test("regression: Pocket month reads no longer scan every expense; before and af
   console.log(`[pockets-performance] summary: ${JSON.stringify(fixture.measurements)}`);
 });
 
+// The Mobile 6.0.0 dashboard reads of the two signed-in users as concurrent
+// database sessions. Each session is the signed-in user (role
+// `authenticated`, its JWT subject) with the given statement timeout. The
+// sessions go straight to PostgreSQL because the local PostgREST pool caps
+// concurrency well below Production's.
+async function concurrentDashboards(sessions, timeoutMs) {
+  const months = [-5, -4, -3, -2, -1, 0, 1, 0].map((delta) => addMonths(fixture.current, delta));
+  const users = [fixture.users.a, fixture.users.b];
+  const script = (user) => `
+    set role authenticated;
+    select set_config('request.jwt.claims', ${literal(JSON.stringify({ sub: user.id, role: "authenticated" }))}, false);
+    set statement_timeout = ${timeoutMs};
+    \\timing on
+    ${months.flatMap((month) => user.currencies.map((currency) => `select public.get_pockets_month_v4(
+      p_user_id => ${literal(user.id)}::uuid, p_scope => 'personal', p_budget_month => ${literal(month)}::date,
+      p_household_id => null::uuid, p_currency => ${literal(currency)}, p_include_projected_recurring => true,
+      p_allow_currency_fallback => false) is not null;`)).join("\n")}`;
+  const runs = await Promise.all(Array.from({ length: sessions }, async (_, index) => {
+    const user = users[index % users.length];
+    const session = spawn("psql", [...localPsqlArgs(), "-v", "ON_ERROR_STOP=0"], { stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    session.stdout.on("data", (chunk) => { stdout += chunk; });
+    session.stderr.on("data", (chunk) => { stderr += chunk; });
+    session.stdin.end(script(user));
+    await once(session, "close");
+    // An answered read prints "t", then its "Time: … ms".
+    const lines = stdout.split("\n").map((line) => line.trim());
+    const latencies = lines.flatMap((line, at) => line === "t" && lines[at + 1]?.startsWith("Time:")
+      ? [Number(lines[at + 1].slice(5).replace("ms", "").trim().split(" ")[0])] : []);
+    return { reads: months.length * user.currencies.length, latencies, stderr };
+  }));
+  const errors = runs.flatMap(({ stderr }) => stderr.split("\n").filter((line) => line.includes("ERROR")));
+  const latencies = runs.flatMap((run) => run.latencies);
+  return {
+    sessions, timeoutMs,
+    reads: runs.reduce((sum, run) => sum + run.reads, 0),
+    answered: latencies.length,
+    timeouts: errors.filter((line) => line.includes("statement timeout")).length,
+    otherErrors: errors.filter((line) => !line.includes("statement timeout")),
+    p50: Math.round(percentile(latencies, 0.5) ?? 0),
+    max: Math.round(Math.max(0, ...latencies)),
+  };
+}
+const logLoad = (phase, load) =>
+  console.log(`[pockets-performance] concurrent ${phase}: ${JSON.stringify({ ...load, otherErrors: load.otherErrors.length })}`);
+async function releasedLoad(sessions, timeoutMs) {
+  await useDefinitions(RELEASED_PROJECTION, RELEASED_WRAPPER);
+  try {
+    return await concurrentDashboards(sessions, timeoutMs);
+  } finally {
+    await useDefinitions(ACTIVE_PROJECTION, ACTIVE_WRAPPER);
+  }
+}
+
+test("regression: the ticket symptom - Pocket reads cancelled by the statement timeout under concurrent load - is reproduced as released and gone after the fix", { timeout: 1_800_000 }, async () => {
+  // Tickets 2026-12-16/17 ("Request timed out", PocketsGridSection): Mobile
+  // 6.0.0 shows the server's statement-timeout cancel (57014) as that toast.
+  // Production logs: 500s of get_pockets_month_v4 at ~8 s for each reporting
+  // user in the minute of each ticket.
+  const [{ free }] = await psqlJson(`select current_setting('max_connections')::int
+    - (select count(*) from pg_stat_activity)::int as free`);
+  const sessions = Math.min(64, free - 10);
+  assert(sessions >= 16, `free connections: ${free}`);
+
+  // Production's limit first: the released reads may already be cancelled.
+  const fixedAt8s = await concurrentDashboards(sessions, 8000);
+  logLoad("after (8 s)", fixedAt8s);
+  assert.equal(fixedAt8s.timeouts, 0);
+  assert.deepEqual(fixedAt8s.otherErrors, []);
+  assert.equal(fixedAt8s.answered, fixedAt8s.reads, "every fixed Pocket read answers under load");
+  const releasedAt8s = await releasedLoad(sessions, 8000);
+  logLoad("before (8 s)", releasedAt8s);
+  if (releasedAt8s.timeouts > 0) return; // the exact Production symptom, gone after the fix
+
+  // This database is faster than Production's under its traffic, so 8 s is
+  // not reached here. Scaled: a limit between the fixed reads' slowest and
+  // the released reads' median cancels the released reads, as in
+  // Production, and none of the fixed ones.
+  assert(releasedAt8s.p50 >= 2 * fixedAt8s.max,
+    `the released reads are much slower under the same load (${releasedAt8s.p50} vs ${fixedAt8s.max} ms)`);
+  const limitMs = Math.round(Math.sqrt(releasedAt8s.p50 * fixedAt8s.max));
+  const released = await releasedLoad(sessions, limitMs);
+  logLoad(`before (${limitMs} ms)`, released);
+  assert(released.timeouts > 0, "reproduction: the released Pocket reads are cancelled by the statement timeout");
+  const fixed = await concurrentDashboards(sessions, limitMs);
+  logLoad(`after (${limitMs} ms)`, fixed);
+  assert.equal(fixed.timeouts, 0, "no fixed Pocket read is cancelled under the same load and limit");
+  assert.deepEqual(fixed.otherErrors, []);
+  assert.equal(fixed.answered, fixed.reads);
+});
+
 test("regression: a Pocket read cancelled by its statement timeout fails instead of returning an unfinished month", { timeout: 300_000 }, async (t) => {
   const owner = await actor();
   const persistentFrom = await rpc(owner, "pocket_feature_from_month_v1", {

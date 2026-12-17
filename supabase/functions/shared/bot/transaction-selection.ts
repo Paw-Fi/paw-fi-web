@@ -4,6 +4,7 @@ import {
   type SessionState,
   readActiveTransactionContext,
 } from "./session-state.ts";
+import { type BotToolError, toolFailure, toolRefusal } from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -46,7 +47,7 @@ function normalizeRow(row: any): LastListedTransaction | null {
 export async function validateActiveBotTransactionId(
   supabase: SupabaseLike,
   expenseId: string,
-): Promise<{ candidate: LastListedTransaction } | { error: string }> {
+): Promise<{ candidate: LastListedTransaction } | BotToolError> {
   const { data, error } = await supabase
     .from("expenses")
     .select(
@@ -57,14 +58,17 @@ export async function validateActiveBotTransactionId(
     .or("is_recurring.eq.false,is_recurring.is.null")
     .maybeSingle();
   if (error) {
-    return { error: "Unable to verify the selected transaction." };
+    return toolFailure(
+      "TRANSACTION_LOOKUP_FAILED",
+      "Unable to verify the selected transaction.",
+    );
   }
   const candidate = normalizeRow(data);
   if (!candidate) {
-    return {
-      error:
-        "That transaction is no longer available. List recent transactions and try again.",
-    };
+    return toolRefusal(
+      "NOT_FOUND",
+      "That transaction is no longer available. List recent transactions and try again.",
+    );
   }
   return { candidate };
 }
@@ -85,7 +89,7 @@ export async function resolveBotTransactionSelection(params: {
       needs_disambiguation: true;
       choices: Array<{ index: number; summary: string }>;
     }
-  | { error: string }
+  | BotToolError
 > {
   // Check for direct transaction ID first
   const directId = [params.args.transaction_id, params.args.expense_id]
@@ -172,7 +176,13 @@ export async function resolveBotTransactionSelection(params: {
   }
 
   const { data, error } = await query;
-  if (error || !Array.isArray(data)) return listedSelection;
+  if (error) {
+    return toolFailure(
+      "TRANSACTION_LOOKUP_FAILED",
+      "Unable to search the transactions right now. Nothing was changed.",
+    );
+  }
+  if (!Array.isArray(data)) return listedSelection;
 
   const matches = data
     .map(normalizeRow)

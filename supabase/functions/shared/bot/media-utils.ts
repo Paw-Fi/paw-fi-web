@@ -7,6 +7,7 @@ import { reportEdgeFunctionError } from "../edge-error-alert.ts";
 import { fetchConfirmedCategoryPreferences } from "../user-categories.ts";
 import { botMessage } from "./bot-messages.ts";
 import { ensureHouseholdMember } from "./household-utils.ts";
+import { toolFailure, toolTransientFailure } from "./tool-errors.ts";
 
 export function buildGeminiHighDemandMessage(language?: string | null): string {
   return botMessage("highDemand", language);
@@ -242,7 +243,11 @@ export async function runAnalyzeExpenseWithTimeout(
           })()
         : Promise.resolve({
             success: false,
-            error: "Merchant enrichment context is required.",
+            // A caller defect: every caller passes the context.
+            ...toolFailure(
+              "MERCHANT_CONTEXT_MISSING",
+              "Merchant enrichment context is required.",
+            ),
             language: "en",
           });
     const timeoutPromise = new Promise((_, reject) => {
@@ -292,7 +297,9 @@ export async function runAnalyzeExpenseWithTimeout(
     });
     return {
       success: false,
-      error: timeoutError,
+      ...(isTimeout
+        ? toolTransientFailure("BOT_ANALYSIS_TIMEOUT", timeoutError)
+        : toolFailure("BOT_ANALYSIS_FAILED", timeoutError)),
       language: "en",
       ...(backendFailureReported ? { _backend_failure_reported: true } : {}),
     };

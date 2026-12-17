@@ -19,6 +19,7 @@ import {
   hasUnknownReadSpace,
   resolveBotSpaceScope,
 } from "./household-utils.ts";
+import { toolErrorOf, toolFailure, toolRefusal } from "./tool-errors.ts";
 
 const views = [
   "spaces",
@@ -96,7 +97,9 @@ export async function executeFinancialRead(
 ): Promise<Record<string, any>> {
   const { supabase, userId, args } = params;
   try {
-    if (!views.includes(args.view)) return { error: "Unknown financial read." };
+    if (!views.includes(args.view)) {
+      return toolRefusal("INVALID_ARGUMENT", "Unknown financial read.");
+    }
     const spaceMap = await loadFinanceSpaces(supabase, userId);
     const spaces = [...new Set(spaceMap.values())];
     if (args.view === "spaces") {
@@ -109,11 +112,11 @@ export async function executeFinancialRead(
       };
     }
     if (hasUnknownReadSpace(args, spaceMap)) {
-      return { error: "Unknown or ambiguous space." };
+      return toolRefusal("AMBIGUOUS_REFERENCE", "Unknown or ambiguous space.");
     }
     if (args.view === "space_details") {
       if (!resolveBotSpaceScope(args, spaceMap).householdId) {
-        return { error: "Choose one named Space." };
+        return toolRefusal("SPACE_REQUIRED", "Choose one named Space.");
       }
       const result = await getBotSpaceInfo({
         supabase,
@@ -122,7 +125,10 @@ export async function executeFinancialRead(
         spaceMap,
       });
       if (!("members" in result)) {
-        return { error: "Unable to read Space details." };
+        return toolFailure(
+          "FINANCE_READ_FAILED",
+          "Unable to read Space details.",
+        );
       }
       return {
         success: true,
@@ -148,7 +154,10 @@ export async function executeFinancialRead(
       )
     ) {
       if (args.cursor || args.series_id) {
-        return { error: "Select the original Space to continue this lookup." };
+        return toolRefusal(
+          "SPACE_REQUIRED",
+          "Select the original Space to continue this lookup.",
+        );
       }
       const all = ["all", "all_spaces"].includes(args.space_scope);
       const scopes: Array<BotSpaceMeta | undefined> = spaces.filter((s) =>
@@ -167,10 +176,13 @@ export async function executeFinancialRead(
     if (
       !householdId && args.space_scope &&
       !["personal", "personal_account"].includes(args.space_scope)
-    ) return { error: "Unknown space scope." };
+    ) return toolRefusal("INVALID_ARGUMENT", "Unknown space scope.");
     return await readScope(params, spaceMeta);
   } catch {
-    return { error: "Unable to read the requested financial records." };
+    return toolFailure(
+      "FINANCE_READ_FAILED",
+      "Unable to read the requested financial records.",
+    );
   }
 }
 
@@ -181,7 +193,10 @@ async function readScope(
   const { supabase, userId, args } = params;
   const householdId = spaceMeta?.id ?? null;
   if (args.view === "settlements" && !householdId) {
-    return { error: "Choose a shared Space for settlements." };
+    return toolRefusal(
+      "SPACE_REQUIRED",
+      "Choose a shared Space for settlements.",
+    );
   }
   const currency = String(args.currency || params.currency).trim()
     .toUpperCase();
@@ -225,7 +240,10 @@ async function readScope(
       };
     }
     if (!args.series_id) {
-      return { error: "Look up the recurring series first." };
+      return toolRefusal(
+        "INVALID_ARGUMENT",
+        "Look up the recurring series first.",
+      );
     }
     const visible = await readChatFinance(
       supabase,
@@ -235,7 +253,10 @@ async function readScope(
       { series_id: args.series_id },
     );
     if (!visible.available) {
-      return { error: "Recurring series unavailable in this Space." };
+      return toolRefusal(
+        "NOT_FOUND",
+        "Recurring series unavailable in this Space.",
+      );
     }
     const { data, error } = await supabase.rpc(
       "list_recurring_occurrences_v2",
@@ -272,7 +293,10 @@ async function readScope(
       internalFunctionKey: resolveAnyInternalFunctionKey(),
     });
     if (!result.success || !Array.isArray(result.data)) {
-      return { error: "Unable to read wallet balances." };
+      return toolFailure(
+        "FINANCE_READ_FAILED",
+        "Unable to read wallet balances.",
+      );
     }
     return {
       success: true,
@@ -301,7 +325,9 @@ async function readScope(
       logPrefix: "chat-finance",
     });
     if (wallet.error || !wallet.accountId) {
-      return { error: wallet.error || "Wallet unavailable." };
+      return wallet.error
+        ? toolErrorOf({ ...wallet, error: wallet.error })
+        : toolRefusal("NOT_FOUND", "Wallet unavailable.");
     }
     options.account_id = wallet.accountId;
     options.currency = wallet.currency || currency;
@@ -310,7 +336,10 @@ async function readScope(
     read === "transactions" && args.cursor &&
     !(args.cursor.date && args.cursor.created_at && args.cursor.id)
   ) {
-    return { error: "Use the complete cursor from the preceding page." };
+    return toolRefusal(
+      "INVALID_ARGUMENT",
+      "Use the complete cursor from the preceding page.",
+    );
   }
   if (["wallet_history", "pockets"].includes(read)) {
     let date = args.date || args.start_date || today;
@@ -327,7 +356,9 @@ async function readScope(
         : range.startDate;
     }
     date = normalizeCalendarDateString(date);
-    if (!date) return { error: "Choose a valid month or date." };
+    if (!date) {
+      return toolRefusal("INVALID_ARGUMENT", "Choose a valid month or date.");
+    }
     options.start_date = read === "wallet_history"
       ? String(date).slice(0, 7) + "-01"
       : (await resolvePeriod(date)).monthStartStr;

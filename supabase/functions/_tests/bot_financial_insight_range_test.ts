@@ -90,7 +90,11 @@ Deno.test("financial insight rejects reversed explicit ranges", async () => {
       today: "2026-07-23",
       resolveFinancialPeriod,
     }),
-    { error: "end_date must be on or after start_date" },
+    {
+      error: "end_date must be on or after start_date",
+      code: "INVALID_ARGUMENT",
+      error_kind: "refusal",
+    },
   );
 });
 

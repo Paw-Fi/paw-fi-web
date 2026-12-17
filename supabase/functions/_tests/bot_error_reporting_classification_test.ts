@@ -21,11 +21,18 @@ import {
 } from "../shared/bot/error-reporting.ts";
 import { runAnalyzeExpenseWithTimeout } from "../shared/bot/media-utils.ts";
 import {
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+  toolTransientFailure,
+} from "../shared/bot/tool-errors.ts";
+import {
   e2e,
   type Json,
   loadWebhookHandler,
   SAVE_ARGS,
   type WebhookHandler,
+  WEBHOOK_SECRET,
   withBotBackend,
 } from "./bot_e2e_harness.ts";
 
@@ -64,7 +71,7 @@ function httpError(status: number, body: Json) {
   };
 }
 
-Deno.test("tool results are classified by structure before wording", () => {
+Deno.test("tool results are classified by structure, never by wording", () => {
   // Production 2026-12-17: text sent with an attachment. A request this code
   // built wrongly stays an error.
   assertEquals(
@@ -85,15 +92,15 @@ Deno.test("tool results are classified by structure before wording", () => {
     }),
     { severity: "expected", code: "FILE_TOO_LARGE" },
   );
-  // A coded 400 whose text reports a failure stays an error.
+  // A coded 400 is the called function's refusal, whatever its text says.
   assertEquals(
     classifyBotToolResult({
       success: false,
       error: "gemini-pro failed: unexpected response",
       code: "VALIDATION_ERROR",
       status: 400,
-    })?.severity,
-    "error",
+    }),
+    { severity: "expected", code: "VALIDATION_ERROR" },
   );
   assertEquals(
     classifyBotToolResult({
@@ -125,22 +132,41 @@ Deno.test("tool results are classified by structure before wording", () => {
     classifyBotToolResult({ error: "Not started.", not_executed: true })?.code,
     "BOT_OPERATION_NOT_STARTED",
   );
-  // Wording: refusals the model corrects are counted; failures are errors.
+  // The tool's own classification decides; the wording never does.
   assertEquals(
-    classifyBotToolResult({
-      error: "More than one wallet named 'Cash' exists in the selected scope.",
-    })?.severity,
-    "expected",
+    classifyBotToolResult(
+      toolRefusal("CURRENCY_UNRESOLVED", "Failed: internal timeout"),
+    ),
+    { severity: "expected", code: "CURRENCY_UNRESOLVED" },
   );
   assertEquals(
-    classifyBotToolResult({
-      error: '"Ana" does not match exactly one member of this space.',
-    })?.severity,
-    "expected",
+    classifyBotToolResult(
+      toolTransientFailure("TELEGRAM_MEDIA_UNAVAILABLE", "Not found"),
+    ),
+    { severity: "warning", code: "TELEGRAM_MEDIA_UNAVAILABLE" },
   );
   assertEquals(
-    classifyBotToolResult({ error: "Failed to save budget" })?.severity,
-    "error",
+    classifyBotToolResult(toolFailure("POCKET_SAVE_FAILED", "Invalid name")),
+    { severity: "error", code: "POCKET_SAVE_FAILED" },
+  );
+  // An error nobody classified is reported, even if it reads like a refusal.
+  assertEquals(
+    classifyBotToolResult({ error: "Wallet name is required" }),
+    { severity: "error", code: "BOT_TOOL_FAILED" },
+  );
+  assertEquals(
+    classifyBotToolResult({ error: "Failed to save budget" }),
+    { severity: "error", code: "BOT_TOOL_FAILED" },
+  );
+  // A refusal of a batch item keeps its kind under the item prefix.
+  assertEquals(
+    classifyBotToolResult(
+      toolErrorOf(
+        toolRefusal("CURRENCY_UNRESOLVED", "Currency unknown"),
+        "Transaction 2",
+      ),
+    ),
+    { severity: "expected", code: "CURRENCY_UNRESOLVED" },
   );
   assertEquals(
     classifyBotToolResult({ error: "x", _backend_failure_reported: true }),
@@ -154,15 +180,16 @@ Deno.test("a refusal is counted without the names it quotes", async () => {
     await reportBotToolResultError({
       functionName: "telegram-ai-bot",
       toolName: "update_wallet",
-      toolResult: {
-        error: "Wallet 'Ana savings' was not found in the selected scope.",
-      },
+      toolResult: toolRefusal(
+        "NOT_FOUND",
+        "Wallet 'Ana savings' was not found in the selected scope.",
+      ),
       userId: USER,
     });
   });
   assertEquals(records.length, 1);
   assertEquals(records[0].severity, "expected");
-  assertEquals(records[0].code, "BOT_TOOL_REFUSED");
+  assertEquals(records[0].code, "NOT_FOUND");
   assertEquals(records[0].message.includes("Ana"), false);
   assert(records[0].userHash, "the affected user is counted");
 });
@@ -195,7 +222,7 @@ Deno.test(
         formatted: "Failed to send a request to the Edge Function",
         error: { name: "FunctionsFetchError", message: "fetch failed" },
       });
-      // Refused by code before anything was sent.
+      // No status and no network failure: a defect, whatever it says.
       await reportBotToolInvokeFailure({
         functionName: "telegram-ai-bot",
         toolName: "delete_transaction",
@@ -215,10 +242,13 @@ Deno.test(
     const deletes = records.filter(
       (record) => record.context.toolName === "delete_transaction",
     );
-    assertEquals(deletes.map((record) => record.severity).sort(), [
-      "error",
-      "expected",
-    ]);
+    assertEquals(
+      deletes.map((record) => [record.severity, record.code]).sort(),
+      [
+        ["error", "BOT_TOOL_BACKEND_FAILED"],
+        ["warning", "BOT_TOOL_BACKEND_UNREACHABLE"],
+      ],
+    );
     for (const record of records) {
       assertEquals("targetResponseBody" in record.context, false);
       assertEquals(JSON.stringify(record).includes("Baluard"), false);
@@ -334,6 +364,116 @@ e2e(
     assertEquals(saveReports[0].severity, "expected");
     assertEquals(saveReports[0].code, "BOT_TOOL_BACKEND_REFUSED");
     assertEquals("targetResponseBody" in saveReports[0].context, false);
+  },
+);
+
+// A reserved category name is the model's to correct, not a defect.
+e2e("a reserved custom category name is a counted refusal", async () => {
+  const records = await captured(async () => {
+    await withBotBackend(
+      {
+        model: [
+          {
+            calls: [{
+              name: "create_custom_category",
+              args: { name: "Other", transaction_type: "expense" },
+            }],
+          },
+          { text: "Elige otro nombre, por favor." },
+        ],
+        verifier: [{}],
+      },
+      async () => {
+        whatsapp ??= await loadWebhookHandler(
+          "../twilio-whatsapp-ai-bot/index.ts",
+        );
+        const response = await whatsapp(
+          new Request("https://bot.test.invalid/twilio-whatsapp-ai-bot", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer test-user-jwt",
+            },
+            body: JSON.stringify({
+              client_message_id: crypto.randomUUID(),
+              message: "crea la categoría Other",
+            }),
+          }),
+        );
+        assertEquals(response.status, 200);
+        await response.body?.cancel();
+      },
+    );
+  });
+  const reports = records.filter(
+    (record) => record.context.toolName === "create_custom_category",
+  );
+  assertEquals(reports.length, 1, JSON.stringify(reports));
+  assertEquals(reports[0].severity, "expected");
+  assertEquals(reports[0].code, "INVALID_ARGUMENT");
+});
+
+let telegram: WebhookHandler | null = null;
+
+// Production 2026-12-17: "Could not fetch the Telegram file" was reported as
+// an error after the model passed a file id no message carried. The bot now
+// reads only an attachment the conversation recorded; anything else is a
+// refusal and Telegram is never asked.
+e2e(
+  "a Telegram file id no message carried is refused without fetching it",
+  async () => {
+    let outcome: Awaited<ReturnType<typeof withBotBackend>> | null = null;
+    const records = await captured(async () => {
+      outcome = await withBotBackend(
+        {
+          model: [
+            {
+              calls: [{
+                name: "analyze_expense",
+                args: { media: { kind: "image", file_id: "AgADinvented" } },
+              }],
+            },
+            {
+              reply: {
+                kind: "conversation",
+                text: "¿Puedes enviar la foto otra vez?",
+              },
+            },
+          ],
+          verifier: [{}],
+        },
+        async () => {
+          telegram ??= await loadWebhookHandler("../telegram-ai-bot/index.ts");
+          const response = await telegram(
+            new Request("https://bot.test.invalid/telegram-ai-bot", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET,
+              },
+              body: JSON.stringify({
+                update_id: 31001,
+                message: {
+                  message_id: 31001,
+                  text: "analiza el recibo de ayer",
+                  chat: { id: 424242, type: "private" },
+                  from: { id: 424242, language_code: "es" },
+                },
+              }),
+            }),
+          );
+          assertEquals(response.status, 200);
+          await response.body?.cancel();
+        },
+      );
+    });
+    assertEquals(outcome!.analysisRequests.length, 0);
+    const analysisReports = records.filter(
+      (record) => record.context.toolName === "analyze_expense",
+    );
+    assertEquals(analysisReports.length, 1, JSON.stringify(analysisReports));
+    assertEquals(analysisReports[0].severity, "expected");
+    assertEquals(analysisReports[0].code, "ATTACHMENT_UNAVAILABLE");
   },
 );
 

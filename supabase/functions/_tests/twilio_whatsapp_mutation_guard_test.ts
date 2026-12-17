@@ -7,9 +7,10 @@ import {
   isWriteMutationToolName,
 } from "../shared/bot/mutation-claim-guard.ts";
 import {
+  classifyBotToolResult,
   shouldReportBotToolResult,
-  shouldReportBotToolResultError,
 } from "../shared/bot/error-reporting.ts";
+import { resolveWalletIdInScope } from "../shared/bot/wallet-scope.ts";
 import { sanitizeBotToolResultForModel } from "../shared/bot/household-utils.ts";
 import { finalizeBotResponseText } from "../shared/bot/response-finalization.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
@@ -150,11 +151,36 @@ Deno.test("identifies record lookup tools", () => {
   assertEquals(isRecordLookupToolName(null), false);
 });
 
-Deno.test("treats duplicate wallet names as user-actionable ambiguity", () => {
-  const error =
-    "More than one wallet named 'Cash' exists in the selected scope. Please rename one of them or be more specific.";
+// A wallet table that answers every query with [rows], or fails.
+function walletTable(rows: unknown[] | null) {
+  const query: Record<string, unknown> = {};
+  for (const method of ["select", "eq", "is", "order"]) {
+    query[method] = () => query;
+  }
+  query.then = (resolve: (value: unknown) => unknown) =>
+    resolve(
+      rows
+        ? { data: rows, error: null }
+        : { data: null, error: { message: "timeout" } },
+    );
+  return { from: () => query };
+}
 
-  assertEquals(shouldReportBotToolResultError(error), false);
+Deno.test("treats duplicate wallet names as user-actionable ambiguity", async () => {
+  const cash = { name: "Cash", household_id: null, is_default: false };
+  const ambiguous = await resolveWalletIdInScope(
+    walletTable([{ ...cash, id: "w1" }, { ...cash, id: "w2" }]),
+    "u1",
+    null,
+    "cash",
+  );
+  assertEquals(classifyBotToolResult(ambiguous), {
+    severity: "expected",
+    code: "AMBIGUOUS_REFERENCE",
+  });
+  // A wallet read that failed is never presented as "not found".
+  const unread = await resolveWalletIdInScope(walletTable(null), "u1", null, "cash");
+  assertEquals(classifyBotToolResult(unread)?.severity, "error");
 });
 
 Deno.test(
@@ -171,6 +197,26 @@ Deno.test(
     });
   },
 );
+
+Deno.test("a classified tool error reaches the model without its diagnostics", () => {
+  assertEquals(
+    sanitizeBotToolResultForModel({
+      error: "Could not fetch the Telegram file. Ask the user to resend it.",
+      code: "TELEGRAM_MEDIA_FAILED",
+      error_kind: "failure",
+      diagnostics: { provider: "telegram", status: 400 },
+    }),
+    {
+      error: "Could not fetch the Telegram file. Ask the user to resend it.",
+      code: "TELEGRAM_MEDIA_FAILED",
+      error_kind: "failure",
+    },
+  );
+  // Other results keep a field of that name.
+  assertEquals(sanitizeBotToolResultForModel({ diagnostics: { rows: 2 } }), {
+    diagnostics: { rows: 2 },
+  });
+});
 
 Deno.test(
   "tool results reach the model with user data unchanged and schema fields renamed",

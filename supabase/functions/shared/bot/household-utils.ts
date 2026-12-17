@@ -152,9 +152,12 @@ export function sanitizeBotToolResultForModel(value: unknown): unknown {
     return value.map(sanitizeBotToolResultForModel);
   }
   if (value && typeof value === "object") {
+    // A classified tool error's diagnostics are for the error report only.
+    const isToolError = "error_kind" in (value as Record<string, unknown>);
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
         .filter(([key]) => key !== "_backend_failure_reported")
+        .filter(([key]) => !(isToolError && key === "diagnostics"))
         .map(([key, item]) => [
           modelFieldName(key),
           sanitizeBotToolResultForModel(item),

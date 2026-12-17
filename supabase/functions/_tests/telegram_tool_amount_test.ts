@@ -32,6 +32,8 @@ Deno.test(
         {
           ok: false,
           error: "Invalid amount. Ask the user for a value greater than 0.",
+          code: "INVALID_ARGUMENT",
+          error_kind: "refusal",
         },
         `expected invalid amount for ${String(value)}`,
       );

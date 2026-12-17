@@ -1,3 +1,9 @@
+import {
+  type BotToolError,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
+
 type SupabaseLike = {
   from: (table: string) => any;
 };
@@ -41,7 +47,7 @@ async function listWalletRowsForScope(
       householdId,
       error,
     });
-    return [];
+    return null;
   }
 
   return (data || []) as Array<{
@@ -57,7 +63,7 @@ export type ResolvedWalletInScope = {
   accountId?: string;
   currency?: string;
   error?: string;
-};
+} & Partial<Omit<BotToolError, "error">>;
 
 export async function resolveWalletIdInScope(
   supabase: SupabaseLike,
@@ -75,24 +81,30 @@ export async function resolveWalletIdInScope(
     householdId,
     logPrefix,
   );
+  const notFound = `Wallet '${String(
+    walletName,
+  ).trim()}' was not found in the selected scope.`;
+  if (!wallets) {
+    return toolFailure(
+      "WALLET_LOOKUP_FAILED",
+      "Unable to load the wallets right now. Nothing was changed.",
+    );
+  }
   const matches = wallets.filter(
     (wallet) => normalizeWalletName(wallet.name) === normalizedName,
   );
 
   if (matches.length === 0) {
-    return {
-      error: `Wallet '${String(
-        walletName,
-      ).trim()}' was not found in the selected scope.`,
-    };
+    return toolRefusal("NOT_FOUND", notFound);
   }
 
   if (matches.length > 1) {
-    return {
-      error: `More than one wallet named '${String(
+    return toolRefusal(
+      "AMBIGUOUS_REFERENCE",
+      `More than one wallet named '${String(
         walletName,
       ).trim()}' exists in the selected scope. Please rename one of them or be more specific.`,
-    };
+    );
   }
 
   return {
@@ -117,7 +129,10 @@ export async function resolveWalletForTransactionToolCall(
 
   if (hasWalletName) {
     if (typeof args.wallet_name !== "string" || !args.wallet_name.trim()) {
-      return { error: "Wallet name must be a non-empty string." };
+      return toolRefusal(
+        "INVALID_ARGUMENT",
+        "Wallet name must be a non-empty string.",
+      );
     }
     return resolveWalletIdInScope(
       supabase,
@@ -135,10 +150,12 @@ export async function resolveWalletForTransactionToolCall(
         ? args.account_id.trim()
         : "";
   if (!rawAccountId) {
-    return hasWalletId ? { error: "Wallet id must be a non-empty UUID." } : {};
+    return hasWalletId
+      ? toolRefusal("INVALID_ARGUMENT", "Wallet id must be a non-empty UUID.")
+      : {};
   }
   if (!UUID_REGEX.test(rawAccountId)) {
-    return { error: "Invalid wallet id." };
+    return toolRefusal("INVALID_ARGUMENT", "Invalid wallet id.");
   }
 
   const { data, error } = await supabase
@@ -152,17 +169,26 @@ export async function resolveWalletForTransactionToolCall(
       householdId,
       error,
     });
-    return { error: "Failed to resolve wallet." };
+    return toolFailure("WALLET_LOOKUP_FAILED", "Failed to resolve wallet.");
   }
   if (!data || data.is_archived) {
-    return { error: "Wallet was not found in the selected scope." };
+    return toolRefusal(
+      "NOT_FOUND",
+      "Wallet was not found in the selected scope.",
+    );
   }
   if (householdId == null) {
     if (data.household_id != null || data.user_id !== userId) {
-      return { error: "Wallet was not found in the selected scope." };
+      return toolRefusal(
+        "NOT_FOUND",
+        "Wallet was not found in the selected scope.",
+      );
     }
   } else if (data.household_id !== householdId) {
-    return { error: "Wallet was not found in the selected scope." };
+    return toolRefusal(
+      "NOT_FOUND",
+      "Wallet was not found in the selected scope.",
+    );
   }
 
   return {
@@ -177,7 +203,7 @@ export function resolveWalletTransferCurrency(params: {
   fromWalletName: unknown;
   toWalletName: unknown;
   requestedCurrency: unknown;
-}): { currency?: string; error?: string } {
+}): { currency?: string } & Partial<BotToolError> {
   const fromCurrency = normalizeWalletCurrency(params.fromWallet.currency);
   const toCurrency = normalizeWalletCurrency(params.toWallet.currency);
   const hasRequestedCurrency =
@@ -186,27 +212,30 @@ export function resolveWalletTransferCurrency(params: {
   const requestedCurrency = normalizeWalletCurrency(params.requestedCurrency);
 
   if (hasRequestedCurrency && !requestedCurrency) {
-    return { error: "Invalid transfer currency." };
+    return toolRefusal("INVALID_ARGUMENT", "Invalid transfer currency.");
   }
 
   if (!fromCurrency || !toCurrency) {
-    return {
-      error: "Could not determine the wallet currency for this transfer.",
-    };
+    return toolFailure(
+      "WALLET_CURRENCY_UNKNOWN",
+      "Could not determine the wallet currency for this transfer.",
+    );
   }
 
   if (fromCurrency !== toCurrency) {
-    return {
-      error: `Transfers are only supported between wallets with the same currency. ${String(
+    return toolRefusal(
+      "CURRENCY_MISMATCH",
+      `Transfers are only supported between wallets with the same currency. ${String(
         params.fromWalletName,
       ).trim()} is ${fromCurrency}, but ${String(params.toWalletName).trim()} is ${toCurrency}.`,
-    };
+    );
   }
 
   if (requestedCurrency && requestedCurrency !== fromCurrency) {
-    return {
-      error: `Transfer currency must match the wallet currency (${fromCurrency}).`,
-    };
+    return toolRefusal(
+      "CURRENCY_MISMATCH",
+      `Transfer currency must match the wallet currency (${fromCurrency}).`,
+    );
   }
 
   return { currency: requestedCurrency || fromCurrency };
@@ -234,7 +263,7 @@ export function resolveWalletTransactionCurrency(params: {
   transactionCurrency: unknown;
   fallbackCurrency: unknown;
   hasExplicitCurrency: boolean;
-}): { currency?: string; error?: string } {
+}): { currency?: string } & Partial<BotToolError> {
   const walletCurrency = normalizeWalletCurrency(params.wallet.currency);
   const transactionCurrency = normalizeWalletCurrency(
     params.transactionCurrency,
@@ -246,11 +275,12 @@ export function resolveWalletTransactionCurrency(params: {
   }
 
   if (!walletCurrency) {
-    return {
-      error: `Could not determine the currency for wallet '${String(
+    return toolFailure(
+      "WALLET_CURRENCY_UNKNOWN",
+      `Could not determine the currency for wallet '${String(
         params.walletName,
       ).trim()}'.`,
-    };
+    );
   }
 
   const currencyLooksIntentional =
@@ -263,9 +293,10 @@ export function resolveWalletTransactionCurrency(params: {
     transactionCurrency &&
     transactionCurrency !== walletCurrency
   ) {
-    return {
-      error: `Transaction currency must match the selected wallet currency (${walletCurrency}).`,
-    };
+    return toolRefusal(
+      "CURRENCY_MISMATCH",
+      `Transaction currency must match the selected wallet currency (${walletCurrency}).`,
+    );
   }
 
   return { currency: walletCurrency };

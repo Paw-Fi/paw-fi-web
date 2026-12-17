@@ -641,7 +641,10 @@ test("regression: multi-currency Pockets convert at each expense date and follow
   await assertSpend(owner, { month }, { Food: 1600, Travel: 21234 });
 });
 
-test("regression: projected recurring expenses count only when included, follow the cycle, and recurring income never counts", { timeout: 300_000 }, async () => {
+// Owner rule (2026-12-17): a recurring occurrence is spending only once it is
+// confirmed. Clients up to 6.0.1 still ask for forecasts (`projected: true`);
+// the server must not count unconfirmed occurrences for them either.
+test("regression: only confirmed recurring occurrences count as Pocket spending, whatever the client asks, and recurring income never counts", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const month = "2026-03-01";
   await save(owner, { month, revision: 0, snapshot: { totalBudgetCents: 40000, pockets: [
@@ -666,32 +669,37 @@ test("regression: projected recurring expenses count only when included, follow 
     })).success, true);
   }
 
-  const withProjections = { month, projected: true };
-  await assertSpend(owner, { month }, { Bills: 0, Pay: 0, Subscriptions: 0 });
-  let plan = await assertSpend(owner, withProjections, { Bills: 5000, Pay: 0, Subscriptions: 5000 });
-  assert.equal(pocketNamed(plan, "Subscriptions").v2_projected_member_count, 5, "five weekly occurrences in March");
-  assert.equal(plan.total_spend_cents, 10000, "recurring and one-time income are not spending");
-  assert(plan.projected_recurring_expenses.every(({ type }) => type !== "income"));
+  const queries = [{ month }, { month, projected: true }];
+  async function assertConfirmedOnly(expected, totalCents) {
+    for (const query of queries) {
+      const plan = await assertSpend(owner, query, expected);
+      const label = `projected=${query.projected === true}`;
+      assert.equal(plan.total_spend_cents, totalCents, `${label}: unconfirmed occurrences and income are not spending`);
+      assert.deepEqual(plan.projected_recurring_expenses ?? [], [], `${label}: no forecast is counted`);
+      for (const envelope of plan.envelopes) {
+        assert.equal(envelope.v2_projected_member_count ?? 0, 0, `${label}: ${envelope.name}`);
+        const details = await pocketDetails(owner, { ...query, pocketId: envelope.pocket_id });
+        assert((details.members ?? []).every(({ is_projected }) => is_projected !== true), `${label}: ${envelope.name} details`);
+      }
+    }
+  }
+  await assertConfirmedOnly({ Bills: 0, Pay: 0, Subscriptions: 0 }, 0);
 
   const occurrence = { recurringId: bills.id, scheduledOccurrenceDate: "2026-03-05" };
   const confirmed = await ok(owner, "confirm-recurring-occurrence", {
     ...occurrence, paidDate: "2026-03-05", amount: 48, accountId: null, clientRecordId: randomUUID(), idempotencyKey: randomUUID(),
   });
   assert.equal(confirmed.success, true);
-  await assertSpend(owner, { month }, { Bills: 4800, Pay: 0, Subscriptions: 0 });
-  plan = await assertSpend(owner, withProjections, { Bills: 4800, Pay: 0, Subscriptions: 5000 });
-  assert.equal(pocketNamed(plan, "Bills").v2_projected_member_count, 0, "a confirmed occurrence replaces its projection");
+  await assertConfirmedOnly({ Bills: 4800, Pay: 0, Subscriptions: 0 }, 4800);
 
   assert.equal((await ok(owner, "unconfirm-recurring-occurrence", occurrence)).success, true);
-  await assertSpend(owner, { month }, { Bills: 0, Pay: 0, Subscriptions: 0 });
-  await assertSpend(owner, withProjections, { Bills: 5000, Pay: 0, Subscriptions: 5000 });
+  await assertConfirmedOnly({ Bills: 0, Pay: 0, Subscriptions: 0 }, 0);
   assert.equal((await ok(owner, "skip-recurring-occurrence", occurrence)).success, true);
-  await assertSpend(owner, withProjections, { Bills: 0, Pay: 0, Subscriptions: 5000 });
+  await assertConfirmedOnly({ Bills: 0, Pay: 0, Subscriptions: 0 }, 0);
 
-  // Start day 10: March's cycle is March 10 – April 9.
+  // Start day 10: March's cycle is March 10 - April 9; still nothing unconfirmed is spending.
   await startDay(owner, 10);
-  plan = await assertSpend(owner, withProjections, { Bills: 5000, Pay: 0, Subscriptions: 4000 });
-  assert.deepEqual(pocketNamed(plan, "Bills").v2_projected_member_count, 1, "the April 5 occurrence belongs to March's cycle");
+  await assertConfirmedOnly({ Bills: 0, Pay: 0, Subscriptions: 0 }, 0);
 });
 
 test("regression: Shared Space Pockets count each member's visible rows once and never expose private rows", { timeout: 300_000 }, async () => {

@@ -11,7 +11,9 @@ import {
   isExplicitPersonalScope,
   resolveBotSpaceScope,
 } from "./household-utils.ts";
+import { toolErrorOf, toolRefusal } from "./tool-errors.ts";
 import {
+  type ResolvedWalletInScope,
   resolveWalletIdInScope,
   resolveWalletTransferCurrency,
 } from "./wallet-scope.ts";
@@ -43,6 +45,21 @@ export type BotWalletToolResult = {
   result: Record<string, unknown>;
   failure?: BotWalletToolFailure;
 };
+
+// A wallet that did not resolve, keeping its classification. A missing
+// wallet without an error is a missing name: [notFound] is the message.
+function unresolvedWallet(
+  wallet: ResolvedWalletInScope,
+  notFound: string,
+): Record<string, unknown> {
+  return wallet.error
+    ? toolErrorOf({ ...wallet, error: wallet.error })
+    : refusal("NOT_FOUND", notFound);
+}
+
+function refusal(code: string, message: string): Record<string, unknown> {
+  return { ...toolRefusal(code, message) };
+}
 
 export async function listBotWallets(params: {
   supabase: SupabaseFunctionInvoker;
@@ -106,7 +123,9 @@ export async function createBotWallet(params: {
     typeof params.currency === "string" && params.currency.trim().length > 0;
   const currency = normalizeOptionalBotCurrency(params.currency);
   if (hasCurrency && !currency) {
-    return { result: { error: "Valid currency is required." } };
+    return {
+      result: refusal("INVALID_ARGUMENT", "Valid currency is required."),
+    };
   }
 
   const { data, error } = await params.supabase.functions.invoke(
@@ -167,13 +186,13 @@ export async function createBotWalletFromToolCall(params: {
   );
 
   if (!walletNameResult.ok) {
-    return { result: { error: walletNameResult.error } };
+    return { result: toolErrorOf(walletNameResult) };
   }
   if (!openingBalanceResult.ok) {
-    return { result: { error: openingBalanceResult.error } };
+    return { result: toolErrorOf(openingBalanceResult) };
   }
   if (!goalAmountResult.ok) {
-    return { result: { error: goalAmountResult.error } };
+    return { result: toolErrorOf(goalAmountResult) };
   }
 
   return createBotWallet({
@@ -257,11 +276,10 @@ export async function updateBotWalletFromToolCall(params: {
   );
   if (requestedWallet.error || !requestedWallet.accountId) {
     return {
-      result: {
-        error:
-          requestedWallet.error ||
-          "Wallet was not found in the selected scope.",
-      },
+      result: unresolvedWallet(
+        requestedWallet,
+        "Wallet was not found in the selected scope.",
+      ),
     };
   }
 
@@ -281,13 +299,13 @@ export async function updateBotWalletFromToolCall(params: {
   );
 
   if (!newNameResult.ok) {
-    return { result: { error: newNameResult.error } };
+    return { result: toolErrorOf(newNameResult) };
   }
   if (!goalAmountResult.ok) {
-    return { result: { error: goalAmountResult.error } };
+    return { result: toolErrorOf(goalAmountResult) };
   }
   if (!openingBalanceResult.ok) {
-    return { result: { error: openingBalanceResult.error } };
+    return { result: toolErrorOf(openingBalanceResult) };
   }
 
   const hasUpdate =
@@ -298,7 +316,12 @@ export async function updateBotWalletFromToolCall(params: {
     goalAmountResult.cents !== undefined ||
     typeof args.is_default === "boolean";
   if (!hasUpdate) {
-    return { result: { error: "At least one wallet update is required." } };
+    return {
+      result: refusal(
+        "NO_CHANGES",
+        "At least one wallet update is required.",
+      ),
+    };
   }
 
   return updateBotWallet({
@@ -416,7 +439,12 @@ export async function createBotWalletTransferFromToolCall(params: {
     (personal && householdId) ||
     ((args.space_scope != null || args.scope != null) && !personal)
   ) {
-    return { result: { error: "Choose one known Space for both wallets." } };
+    return {
+      result: refusal(
+        "SPACE_REQUIRED",
+        "Choose one known Space for both wallets.",
+      ),
+    };
   }
   const rawDate = args.date ?? params.defaultDate;
   const date = typeof rawDate === "string" ? rawDate.trim() : "";
@@ -431,12 +459,15 @@ export async function createBotWalletTransferFromToolCall(params: {
     parsedDate.toISOString() !== utcMidnight
   ) {
     return {
-      result: { error: "Specify a valid calendar date for the transfer." },
+      result: refusal(
+        "INVALID_ARGUMENT",
+        "Specify a valid calendar date for the transfer.",
+      ),
     };
   }
   const amountResult = normalizeAiToolAmount(args.amount);
   if (!amountResult.ok) {
-    return { result: { error: amountResult.error } };
+    return { result: toolErrorOf(amountResult) };
   }
 
   const fromWallet = await resolveWalletIdInScope(
@@ -448,11 +479,10 @@ export async function createBotWalletTransferFromToolCall(params: {
   );
   if (fromWallet.error || !fromWallet.accountId) {
     return {
-      result: {
-        error:
-          fromWallet.error ||
-          "Source wallet was not found in the selected scope.",
-      },
+      result: unresolvedWallet(
+        fromWallet,
+        "Source wallet was not found in the selected scope.",
+      ),
     };
   }
 
@@ -465,16 +495,18 @@ export async function createBotWalletTransferFromToolCall(params: {
   );
   if (toWallet.error || !toWallet.accountId) {
     return {
-      result: {
-        error:
-          toWallet.error ||
-          "Destination wallet was not found in the selected scope.",
-      },
+      result: unresolvedWallet(
+        toWallet,
+        "Destination wallet was not found in the selected scope.",
+      ),
     };
   }
   if (fromWallet.accountId === toWallet.accountId) {
     return {
-      result: { error: "Choose two distinct wallets for the transfer." },
+      result: refusal(
+        "INVALID_ARGUMENT",
+        "Choose two distinct wallets for the transfer.",
+      ),
     };
   }
 
@@ -486,7 +518,11 @@ export async function createBotWalletTransferFromToolCall(params: {
     requestedCurrency: args.currency,
   });
   if (currencyResult.error || !currencyResult.currency) {
-    return { result: { error: currencyResult.error } };
+    return {
+      result: currencyResult.error
+        ? toolErrorOf({ ...currencyResult, error: currencyResult.error })
+        : { error: currencyResult.error },
+    };
   }
 
   const transfer = {

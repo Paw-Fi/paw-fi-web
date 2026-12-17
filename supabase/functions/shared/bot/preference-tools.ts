@@ -7,6 +7,7 @@ import {
   isExplicitPersonalScope,
   resolveBotSpaceScope,
 } from "./household-utils.ts";
+import { toolFailure, toolRefusal } from "./tool-errors.ts";
 
 type SupabasePreferenceClient = {
   from: (table: string) => any;
@@ -187,7 +188,12 @@ export async function setBotPreferredSpace(params: {
       ? formatInvokeError(error)
       : "Contact not found for this bot channel.";
     return {
-      result: { error: formatted },
+      result: {
+        ...toolFailure(
+          error ? "PREFERENCE_SAVE_FAILED" : "CONTACT_NOT_FOUND",
+          formatted,
+        ),
+      },
       failure: {
         formatted,
         error,
@@ -203,8 +209,10 @@ export async function setBotPreferredSpace(params: {
   if (!householdId) {
     return {
       result: {
-        error:
+        ...toolRefusal(
+          "SPACE_REQUIRED",
           "Select a space first, or set space_scope to personal to clear the default.",
+        ),
       },
     };
   }
@@ -214,15 +222,34 @@ export async function setBotPreferredSpace(params: {
     .select("id, name, is_portfolio, owner_id")
     .eq("id", householdId)
     .maybeSingle();
-  if (spaceError || !space) {
-    return { result: { error: "Space not found." } };
+  // Only a missing Space is the user's to correct; a failed read is a
+  // failure.
+  if (spaceError) {
+    return {
+      result: {
+        ...toolFailure(
+          "SPACE_LOOKUP_FAILED",
+          "Unable to load that space right now. Nothing was changed.",
+        ),
+      },
+    };
+  }
+  if (!space) {
+    return { result: { ...toolRefusal("NOT_FOUND", "Space not found.") } };
   }
 
   const isOwner = (space as any).owner_id === params.userId;
   const isMember = isOwner ||
     (await ensureHouseholdMember(params.supabase, householdId, params.userId));
   if (!isMember) {
-    return { result: { error: "You do not have access to that space." } };
+    return {
+      result: {
+        ...toolRefusal(
+          "SPACE_ACCESS_DENIED",
+          "You do not have access to that space.",
+        ),
+      },
+    };
   }
 
   const { data, error } = await params.supabase
@@ -257,7 +284,12 @@ export async function setBotPreferredSpace(params: {
     ? formatInvokeError(error)
     : "Contact not found for this bot channel.";
   return {
-    result: { error: formatted },
+    result: {
+      ...toolFailure(
+        error ? "PREFERENCE_SAVE_FAILED" : "CONTACT_NOT_FOUND",
+        formatted,
+      ),
+    },
     failure: {
       formatted,
       error,

@@ -17,7 +17,11 @@ import {
 import { reportVertexAiFailure } from "../report-vertex-ai-failure.ts";
 import { isRetryableGeminiError } from "../gemini-retry.ts";
 import { buildInternalInvokeHeaders } from "../auth.ts";
-import { upsertUserCustomCategory } from "../user-categories.ts";
+import {
+  RESERVED_CUSTOM_CATEGORY_NAMES,
+  upsertUserCustomCategory,
+} from "../user-categories.ts";
+import { sanitizeCategoryName } from "../category-colors.ts";
 import { normalizePreferredCurrency } from "../user-preferred-currency.ts";
 import { BOT_CHAT_MODEL } from "./bot-models.ts";
 import { startBotChatTurn } from "./chat-turn.ts";
@@ -128,6 +132,11 @@ import { createBotOperationKeys } from "./operation-key.ts";
 import { type BotOperationClaim, claimBotToolCall } from "./operation-guard.ts";
 import type { WriteTransport } from "./write-transport.ts";
 import { botMessage } from "./bot-messages.ts";
+import {
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
   normalizeEnvelopeName,
@@ -365,7 +374,10 @@ export async function runBotTurn(
       ? amountCandidate
       : (fallback?.amount ?? null);
     if (!amountMajor || amountMajor <= 0) {
-      return { error: "Invalid budget amount" };
+      return {
+        error: "Invalid budget amount",
+        failure: toolRefusal("INVALID_ARGUMENT", "Invalid budget amount"),
+      };
     }
     const rawDate = typeof args.date === "string" && args.date.trim()
       ? args.date.trim()
@@ -406,7 +418,13 @@ export async function runBotTurn(
       draft.household_id &&
       !(await ensureHouseholdMember(supabase, draft.household_id, userId))
     ) {
-      return { error: "You do not have access to that space" };
+      return {
+        error: "You do not have access to that space",
+        failure: toolRefusal(
+          "SPACE_ACCESS_DENIED",
+          "You do not have access to that space",
+        ),
+      };
     }
 
     const total_cents = Math.round(draft.amount * 100);
@@ -420,7 +438,10 @@ export async function runBotTurn(
       draft.household_id ? draft.is_portfolio === true : false,
     );
     if (budgetErr || !budgetRow) {
-      return { error: budgetErr ?? "Failed to save budget" };
+      return {
+        error: budgetErr ?? "Failed to save budget",
+        failure: toolFailure("BUDGET_SAVE_FAILED", "Failed to save budget"),
+      };
     }
 
     // Case-insensitive mapping + automatic consolidation of duplicate envelopes.
@@ -665,7 +686,10 @@ export async function runBotTurn(
       let operationClaim: BotOperationClaim | null = null;
       toolDispatch: try {
         if (!declaredToolNames.has(call.name)) {
-          toolResult = { error: "This tool is not available here." };
+          toolResult = toolRefusal(
+            "TOOL_NOT_AVAILABLE",
+            "This tool is not available here.",
+          );
           break toolDispatch;
         }
         operationClaim = await claimBotToolCall({
@@ -688,7 +712,7 @@ export async function runBotTurn(
           ].includes(call.name) &&
           hasUnknownReadSpace(call.args, spaceMap)
         ) {
-          toolResult = { error: "Unknown space." };
+          toolResult = toolRefusal("SPACE_NOT_FOUND", "Unknown space.");
         } else if (
           call.name === "read_finances" ||
           call.name === "get_budget"
@@ -711,17 +735,18 @@ export async function runBotTurn(
           const media: BotTurnMedia | { error: string } | null = loadMedia
             ? await loadMedia(call.args || {})
             : call.args?.media && typeof call.args.media === "object"
-            ? {
-              error:
-                "Media analysis is not available here. Provide text to analyze.",
-            }
+            ? toolRefusal(
+              "MEDIA_UNAVAILABLE",
+              "Media analysis is not available here. Provide text to analyze.",
+            )
             : null;
           if (media && "error" in media) {
-            toolResult = { error: media.error };
+            toolResult = toolErrorOf(media);
           } else if (!media && !text) {
-            toolResult = {
-              error: "Provide either text or an attachment to analyze.",
-            };
+            toolResult = toolRefusal(
+              "INVALID_ARGUMENT",
+              "Provide either text or an attachment to analyze.",
+            );
           } else {
             toolResult = await runAnalyzeExpenseWithTimeout(
               {
@@ -754,6 +779,19 @@ export async function runBotTurn(
                 "income"
               ? "income"
               : "expense";
+          const categoryName = sanitizeCategoryName(
+            String(call.args?.name || ""),
+          );
+          if (
+            !categoryName ||
+            RESERVED_CUSTOM_CATEGORY_NAMES.has(categoryName)
+          ) {
+            toolResult = toolRefusal(
+              "INVALID_ARGUMENT",
+              "Invalid category name",
+            );
+            break toolDispatch;
+          }
           try {
             const created = await upsertUserCustomCategory({
               supabase,
@@ -780,7 +818,10 @@ export async function runBotTurn(
               transaction_type: created.transactionType,
             };
           } catch (error) {
-            toolResult = { error: formatInvokeError(error) };
+            toolResult = toolFailure(
+              "CATEGORY_SAVE_FAILED",
+              formatInvokeError(error),
+            );
           }
         } else if (call.name === "add_transaction") {
           const { householdId, spaceMeta } = resolveBotSpaceScope(
@@ -792,7 +833,10 @@ export async function runBotTurn(
             householdId &&
             !(await ensureHouseholdMember(supabase, householdId, userId))
           ) {
-            toolResult = { error: "You do not have access to that space" };
+            toolResult = toolRefusal(
+              "SPACE_ACCESS_DENIED",
+              "You do not have access to that space",
+            );
             break toolDispatch;
           }
 
@@ -804,7 +848,7 @@ export async function runBotTurn(
             logPrefix,
           );
           if (requestedAccount.error) {
-            toolResult = { error: requestedAccount.error };
+            toolResult = toolErrorOf(requestedAccount);
             break toolDispatch;
           }
 
@@ -821,7 +865,7 @@ export async function runBotTurn(
             },
           );
           if (!normalizedTransaction.ok) {
-            toolResult = { error: normalizedTransaction.error };
+            toolResult = toolErrorOf(normalizedTransaction);
             break toolDispatch;
           }
           const transaction = normalizedTransaction.transaction;
@@ -833,7 +877,7 @@ export async function runBotTurn(
             hasExplicitCurrency: hasExplicitTransactionCurrency(call.args),
           });
           if (currencyResult.error || !currencyResult.currency) {
-            toolResult = { error: currencyResult.error };
+            toolResult = toolErrorOf(currencyResult);
             break toolDispatch;
           }
           const recurrenceRule = call.args.is_recurring
@@ -926,7 +970,8 @@ export async function runBotTurn(
             }
           }
 
-          if (!success) {
+          // A save refused before sending is reported from its result.
+          if (!success && !saved.refusedBeforeSend) {
             if (debugEnabled) {
               debugNotes.push(`add-transaction error: ${formatted}`);
             }
@@ -960,7 +1005,10 @@ export async function runBotTurn(
             : [];
 
           if (rawTransactions.length === 0) {
-            toolResult = { error: "No transactions provided" };
+            toolResult = toolRefusal(
+              "INVALID_ARGUMENT",
+              "No transactions provided",
+            );
             break toolDispatch;
           }
 
@@ -973,7 +1021,10 @@ export async function runBotTurn(
             householdId &&
             !(await ensureHouseholdMember(supabase, householdId, userId))
           ) {
-            toolResult = { error: "You do not have access to that space" };
+            toolResult = toolRefusal(
+              "SPACE_ACCESS_DENIED",
+              "You do not have access to that space",
+            );
             break toolDispatch;
           }
           const isPortfolio = spaceMeta?.isPortfolio ??
@@ -991,9 +1042,10 @@ export async function runBotTurn(
               currencyEvidenceText: userMessageContent,
             });
             if (!transactionResult.ok) {
-              toolResult = {
-                error: `Transaction ${index + 1}: ${transactionResult.error}`,
-              };
+              toolResult = toolErrorOf(
+                transactionResult,
+                `Transaction ${index + 1}`,
+              );
               break;
             }
             const transaction = transactionResult.transaction;
@@ -1005,7 +1057,7 @@ export async function runBotTurn(
               logPrefix,
             );
             if (requestedWallet.error) {
-              toolResult = { error: requestedWallet.error };
+              toolResult = toolErrorOf(requestedWallet);
               break;
             }
             const currencyResult = resolveWalletTransactionCurrency({
@@ -1016,7 +1068,7 @@ export async function runBotTurn(
               hasExplicitCurrency: hasExplicitTransactionCurrency(tx),
             });
             if (currencyResult.error || !currencyResult.currency) {
-              toolResult = { error: currencyResult.error };
+              toolResult = toolErrorOf(currencyResult);
               break;
             }
             const merchantIdentity = await resolveBotMerchantIdentityFields({
@@ -1272,7 +1324,7 @@ export async function runBotTurn(
             ? call.args.updates
             : null;
           if (!updatesArgs) {
-            toolResult = { error: "updates is required" };
+            toolResult = toolRefusal("INVALID_ARGUMENT", "updates is required");
           } else {
             const lastRead = readLastListedTransactions(sessionState);
             if (!lastRead.items && lastRead.expired) {
@@ -1303,7 +1355,7 @@ export async function runBotTurn(
             if ("needs_disambiguation" in resolved) {
               toolResult = withChoicesText(resolved, userLang);
             } else if ("error" in resolved) {
-              toolResult = { error: resolved.error };
+              toolResult = toolErrorOf(resolved);
             } else {
               const expenseId = resolved.candidate.id;
               const { data: expenseRow, error: expenseFetchError } =
@@ -1314,20 +1366,25 @@ export async function runBotTurn(
                   .is("deleted_at", null)
                   .maybeSingle();
 
-              if (expenseFetchError || !expenseRow) {
-                toolResult = {
-                  error:
-                    "No matching transaction found. Ask user to list recent transactions first or provide more details.",
-                };
+              if (expenseFetchError) {
+                toolResult = toolFailure(
+                  "TRANSACTION_LOOKUP_FAILED",
+                  "Unable to load that transaction right now. Nothing was changed.",
+                );
+              } else if (!expenseRow) {
+                toolResult = toolRefusal(
+                  "NOT_FOUND",
+                  "No matching transaction found. Ask user to list recent transactions first or provide more details.",
+                );
               } else {
                 const expenseHouseholdId = (expenseRow as any)
                   .household_id as string | null;
                 if (!expenseHouseholdId) {
                   if ((expenseRow as any).user_id !== userId) {
-                    toolResult = {
-                      error:
-                        "You don't have permission to edit this transaction.",
-                    };
+                    toolResult = toolRefusal(
+                      "PERMISSION_DENIED",
+                      "You don't have permission to edit this transaction.",
+                    );
                   }
                 } else {
                   const isMember = await ensureHouseholdMember(
@@ -1336,10 +1393,10 @@ export async function runBotTurn(
                     userId,
                   );
                   if (!isMember) {
-                    toolResult = {
-                      error:
-                        "You don't have permission to edit this transaction.",
-                    };
+                    toolResult = toolRefusal(
+                      "PERMISSION_DENIED",
+                      "You don't have permission to edit this transaction.",
+                    );
                   }
                 }
 
@@ -1350,9 +1407,10 @@ export async function runBotTurn(
                     // update-expense decides whether 0 is allowed (it is for
                     // reminder templates); a negative amount never is.
                     if (!Number.isFinite(amount) || amount < 0) {
-                      toolResult = {
-                        error: "Invalid amount. Use a value of 0 or more.",
-                      };
+                      toolResult = toolRefusal(
+                        "INVALID_ARGUMENT",
+                        "Invalid amount. Use a value of 0 or more.",
+                      );
                     } else {
                       updates.amount_cents = Math.round(amount * 100);
                     }
@@ -1432,7 +1490,7 @@ export async function runBotTurn(
                         logPrefix,
                       );
                     if (walletResolution.error) {
-                      toolResult = { error: walletResolution.error };
+                      toolResult = toolErrorOf(walletResolution);
                     } else {
                       updates.account_id = walletResolution.accountId || null;
                       const currencyResult = resolveWalletTransactionCurrency(
@@ -1450,7 +1508,7 @@ export async function runBotTurn(
                         },
                       );
                       if (currencyResult.error || !currencyResult.currency) {
-                        toolResult = { error: currencyResult.error };
+                        toolResult = toolErrorOf(currencyResult);
                       } else if (walletResolution.accountId) {
                         updates.currency = currencyResult.currency;
                       }
@@ -1535,7 +1593,7 @@ export async function runBotTurn(
                     !(updateRequestBody as any).splitUpdate &&
                     !(updateRequestBody as any).payerUserId
                   ) {
-                    toolResult = { error: "No updates provided" };
+                    toolResult = toolRefusal("NO_CHANGES", "No updates provided");
                   } else if (!(toolResult as any)?.error) {
                     // No description or Space name: logs carry no user text.
                     const candidateSummary = [
@@ -1558,7 +1616,10 @@ export async function runBotTurn(
                           candidateSummary,
                         },
                       );
-                      toolResult = { error: "Internal key not configured" };
+                      toolResult = toolFailure(
+                        "INTERNAL_KEY_MISSING",
+                        "Internal key not configured",
+                      );
                     } else {
                       const { data, error } = await supabase.functions.invoke(
                         "update-expense",
@@ -1660,7 +1721,7 @@ export async function runBotTurn(
           if ("needs_disambiguation" in resolved) {
             toolResult = withChoicesText(resolved, userLang);
           } else if ("error" in resolved) {
-            toolResult = { error: resolved.error };
+            toolResult = toolErrorOf(resolved);
           } else {
             const expenseId = resolved.candidate.id;
             const deleteResult = await invokeTransactionDelete(
@@ -1671,8 +1732,9 @@ export async function runBotTurn(
             );
             toolResult = deleteResult.success
               ? { success: true, deleted: resolved.candidate }
-              : { error: deleteResult.formatted };
-            if (!deleteResult.success) {
+              : deleteResult.toolError ?? { error: deleteResult.formatted };
+            // A delete refused before sending is reported from its result.
+            if (!deleteResult.success && !deleteResult.toolError) {
               await reportToolInvokeFailure({
                 toolName: "delete_transaction",
                 targetFunction: "delete-expense",
@@ -1691,7 +1753,10 @@ export async function runBotTurn(
             householdId &&
             !(await ensureHouseholdMember(supabase, householdId, userId))
           ) {
-            toolResult = { error: "You do not have access to that space" };
+            toolResult = toolRefusal(
+              "SPACE_ACCESS_DENIED",
+              "You do not have access to that space",
+            );
             break toolDispatch;
           }
           const type = call.args.type || undefined;
@@ -1853,7 +1918,10 @@ export async function runBotTurn(
         } else if (call.name === "draft_budget") {
           const { draft, error } = await buildBudgetDraftFromArgs(call.args);
           if (!draft || error) {
-            toolResult = { error: error || "Invalid budget draft" };
+            toolResult = toolRefusal(
+              "INVALID_ARGUMENT",
+              error || "Invalid budget draft",
+            );
           } else {
             sessionState = setPendingBudget(sessionState, draft);
             await saveSessionState(
@@ -1876,7 +1944,10 @@ export async function runBotTurn(
           }
         } else if (call.name === "confirm_budget") {
           if (call.args.confirm === false) {
-            toolResult = { error: "Confirmation required" };
+            toolResult = toolRefusal(
+              "CONFIRMATION_REQUIRED",
+              "Confirmation required",
+            );
           } else {
             const pending = getPendingBudget(sessionState);
             const { draft, error } = await buildBudgetDraftFromArgs(
@@ -1884,16 +1955,14 @@ export async function runBotTurn(
               pending,
             );
             if (!draft || error) {
-              toolResult = {
-                error: pending
-                  ? error || "Invalid budget draft"
-                  : "No pending budget to confirm",
-              };
+              toolResult = pending
+                ? toolRefusal("INVALID_ARGUMENT", error || "Invalid budget draft")
+                : toolRefusal("NOT_FOUND", "No pending budget to confirm");
             } else {
               const res = await applyBudgetDraft(draft);
               if (res.error) {
                 const formatted = formatInvokeError(res.error);
-                toolResult = { error: res.error ?? "Failed to save budget" };
+                toolResult = res.failure;
                 if (debugEnabled) {
                   debugNotes.push(`confirm-budget error: ${formatted}`);
                 }
@@ -1927,12 +1996,15 @@ export async function runBotTurn(
             pending,
           );
           if (!draft || error) {
-            toolResult = { error: error || "Invalid budget amount" };
+            toolResult = toolRefusal(
+              "INVALID_ARGUMENT",
+              error || "Invalid budget amount",
+            );
           } else {
             const res = await applyBudgetDraft(draft);
             if (res.error) {
               const formatted = formatInvokeError(res.error);
-              toolResult = { error: res.error ?? "Failed to save budget" };
+              toolResult = res.failure;
               if (debugEnabled) {
                 debugNotes.push(`set-budget error: ${formatted}`);
               }
@@ -1985,7 +2057,10 @@ export async function runBotTurn(
             householdId &&
             !(await ensureHouseholdMember(supabase, householdId, userId))
           ) {
-            toolResult = { error: "You do not have access to that space" };
+            toolResult = toolRefusal(
+              "SPACE_ACCESS_DENIED",
+              "You do not have access to that space",
+            );
           } else {
             const { data: budgetRow, error: budgetErr } =
               await resolveBudgetForScope(
@@ -1996,14 +2071,23 @@ export async function runBotTurn(
                 userCurrency,
                 isPortfolio,
               );
-            if (budgetErr || !budgetRow) {
-              toolResult = {
-                error: "Please set a budget first for this month",
-              };
+            if (budgetErr) {
+              toolResult = toolFailure(
+                "BUDGET_LOOKUP_FAILED",
+                "Unable to load the budget right now. Nothing was changed.",
+              );
+            } else if (!budgetRow) {
+              toolResult = toolRefusal(
+                "BUDGET_REQUIRED",
+                "Please set a budget first for this month",
+              );
             } else {
               const name = (call.args.name || "").toString().trim();
               if (!name) {
-                toolResult = { error: "Pocket name is required" };
+                toolResult = toolRefusal(
+                  "INVALID_ARGUMENT",
+                  "Pocket name is required",
+                );
               } else {
                 const { data: envelope } = await resolveEnvelopeByName(
                   supabase,
@@ -2011,14 +2095,17 @@ export async function runBotTurn(
                   name,
                 );
                 if (!envelope?.id) {
-                  toolResult = { error: "Pocket not found" };
+                  toolResult = toolRefusal("NOT_FOUND", "Pocket not found");
                 } else {
                   const { error: deleteErr } = await supabase
                     .from("budget_envelopes")
                     .delete()
                     .eq("id", envelope.id);
                   if (deleteErr) {
-                    toolResult = { error: deleteErr };
+                    toolResult = toolFailure(
+                      "POCKET_DELETE_FAILED",
+                      "Failed to delete pocket",
+                    );
                   } else {
                     toolResult = { success: true };
                   }

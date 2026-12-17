@@ -9,6 +9,12 @@ import {
   listBotSpaceIds,
   resolveBotSpaceScope,
 } from "./household-utils.ts";
+import {
+  type BotToolError,
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 import { resolveWalletIdInScope } from "./wallet-scope.ts";
 
 interface SupabaseLike {
@@ -51,19 +57,27 @@ export async function resolveFinancialInsightDateRange(params: {
   resolveFinancialPeriod: (
     date: string,
   ) => Promise<{ monthStartStr: string; nextMonthStr: string }>;
-}): Promise<FinancialInsightDateRange | { error: string }> {
+}): Promise<FinancialInsightDateRange | BotToolError> {
   const args = params.args || {};
   const today = parseDateOnly(params.today);
-  if (!today) return { error: "Unable to resolve the current date" };
+  if (!today) {
+    return toolFailure("DATE_UNAVAILABLE", "Unable to resolve the current date");
+  }
 
   const explicitStart = parseDateOnly(args.start_date);
   const explicitEnd = parseDateOnly(args.end_date);
   if (args.start_date != null || args.end_date != null) {
     if (!explicitStart || !explicitEnd) {
-      return { error: "Both start_date and end_date must be valid dates" };
+      return toolRefusal(
+        "INVALID_ARGUMENT",
+        "Both start_date and end_date must be valid dates",
+      );
     }
     if (explicitEnd.getTime() < explicitStart.getTime()) {
-      return { error: "end_date must be on or after start_date" };
+      return toolRefusal(
+        "INVALID_ARGUMENT",
+        "end_date must be on or after start_date",
+      );
     }
     return buildRange(explicitStart, explicitEnd, "custom", today);
   }
@@ -163,7 +177,7 @@ export async function executeBotFinancialInsight(params: {
           date,
         ),
     });
-    if ("error" in range) return range;
+    if ("error" in range) return { ...range };
 
     const scope = await resolveInsightScope({
       supabase: params.supabase,
@@ -171,7 +185,7 @@ export async function executeBotFinancialInsight(params: {
       args,
       spaceMap: params.spaceMap,
     });
-    if (scope.error) return { error: scope.error };
+    if (scope.error) return toolErrorOf({ ...scope, error: scope.error });
     const householdId =
       !scope.isAggregate && scope.householdIds.length === 1
         ? scope.householdIds[0]
@@ -181,7 +195,10 @@ export async function executeBotFinancialInsight(params: {
       typeof args.wallet_name === "string" ? args.wallet_name.trim() : "";
     if (walletName && scope.isAggregate) {
       return {
-        error: "Please choose one specific space before selecting a wallet.",
+        ...toolRefusal(
+          "SPACE_REQUIRED",
+          "Please choose one specific space before selecting a wallet.",
+        ),
       };
     }
     const wallet = await resolveInsightWallet({
@@ -191,7 +208,7 @@ export async function executeBotFinancialInsight(params: {
       walletName,
       logPrefix: params.logPrefix,
     });
-    if (wallet.error) return { error: wallet.error };
+    if (wallet.error) return toolErrorOf({ ...wallet, error: wallet.error });
     const requestedCurrency = normalizeCurrency(args.currency);
     const currency = (wallet.currency || requestedCurrency || params.currency)
       .trim()
@@ -354,7 +371,12 @@ export async function executeBotFinancialInsight(params: {
     };
   } catch (error) {
     console.error(`[${params.logPrefix}] financial insight failed`, { error });
-    return { error: "Unable to load financial insight right now." };
+    return {
+      ...toolFailure(
+        "FINANCE_READ_FAILED",
+        "Unable to load financial insight right now.",
+      ),
+    };
   }
 }
 
@@ -402,6 +424,16 @@ function buildRange(
   };
 }
 
+function refusedScope(code: string, error: string) {
+  return {
+    householdIds: [],
+    spaceName: null,
+    includePersonal: false,
+    isAggregate: false,
+    ...toolRefusal(code, error),
+  };
+}
+
 async function resolveInsightScope(params: {
   supabase: SupabaseLike;
   userId: string;
@@ -413,19 +445,13 @@ async function resolveInsightScope(params: {
   includePersonal: boolean;
   isAggregate: boolean;
   error?: string;
-}> {
+} & Partial<Omit<BotToolError, "error">>> {
   const normalizedScope = String(params.args.space_scope || "")
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
   if (hasUnknownReadSpace(params.args, params.spaceMap)) {
-    return {
-      householdIds: [],
-      spaceName: null,
-      includePersonal: false,
-      isAggregate: false,
-      error: "Unknown space",
-    };
+    return refusedScope("NOT_FOUND", "Unknown space");
   }
   if (["personal", "personal_account"].includes(normalizedScope)) {
     return {
@@ -442,13 +468,7 @@ async function resolveInsightScope(params: {
   let includePersonal = false;
   if (resolved.householdId) {
     if (!params.spaceMap.has(resolved.householdId)) {
-      return {
-        householdIds: [],
-        spaceName: null,
-        includePersonal: false,
-        isAggregate: false,
-        error: "Unknown space",
-      };
+      return refusedScope("NOT_FOUND", "Unknown space");
     }
     householdIds = [resolved.householdId];
   } else if (!normalizedScope || isAllSpaces) {
@@ -463,26 +483,17 @@ async function resolveInsightScope(params: {
       wantsPrivate ? "private" : "shared",
     );
     if (!householdIds.length) {
-      return {
-        householdIds: [],
-        spaceName: null,
-        includePersonal: false,
-        isAggregate: false,
-        error: wantsPrivate
+      return refusedScope(
+        "NOT_FOUND",
+        wantsPrivate
           ? "No private spaces are available."
           : "No shared spaces are available.",
-      };
+      );
     }
   }
 
   if (!includePersonal && !householdIds.length) {
-    return {
-      householdIds: [],
-      spaceName: null,
-      includePersonal: false,
-      isAggregate: false,
-      error: "Unknown space scope",
-    };
+    return refusedScope("INVALID_ARGUMENT", "Unknown space scope");
   }
 
   for (const householdId of householdIds) {
@@ -493,13 +504,10 @@ async function resolveInsightScope(params: {
         params.userId,
       ))
     ) {
-      return {
-        householdIds: [],
-        spaceName: null,
-        includePersonal: false,
-        isAggregate: false,
-        error: "You do not have access to that space",
-      };
+      return refusedScope(
+        "SPACE_ACCESS_DENIED",
+        "You do not have access to that space",
+      );
     }
   }
 
@@ -527,7 +535,7 @@ export async function resolveInsightWallet(params: {
   currency?: string;
   name?: string;
   error?: string;
-}> {
+} & Partial<Omit<BotToolError, "error">>> {
   if (!params.walletName) return {};
   // A wallet the user actually named that way always wins. The reserved
   // values below are the tool's own way to ask for the primary wallet, not a
@@ -552,7 +560,7 @@ export async function resolveInsightWallet(params: {
     )
   ) {
     return resolved.error
-      ? { error: resolved.error }
+      ? toolErrorOf({ ...resolved, error: resolved.error })
       : { currency: resolved.currency, name: params.walletName };
   }
   let query = params.supabase
@@ -568,9 +576,17 @@ export async function resolveInsightWallet(params: {
     console.error(`[${params.logPrefix}] primary wallet lookup failed`, {
       error,
     });
-    return { error: "Unable to resolve that wallet right now." };
+    return toolFailure(
+      "WALLET_LOOKUP_FAILED",
+      "Unable to resolve that wallet right now.",
+    );
   }
-  if (!data) return { error: "No primary wallet was found in this scope." };
+  if (!data) {
+    return toolRefusal(
+      "NOT_FOUND",
+      "No primary wallet was found in this scope.",
+    );
+  }
   return { accountId: data.id, currency: data.currency, name: data.name };
 }
 
