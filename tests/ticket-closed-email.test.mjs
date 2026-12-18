@@ -7,6 +7,7 @@ import ts from "typescript";
 import { buildTicketClosedEmail } from "../supabase/functions/shared/ticket-closed-email.ts";
 import { emailCatalogs } from "../supabase/functions/shared/email-translations/catalogs.ts";
 import { resolveEmailLanguage } from "../supabase/functions/shared/email-language.ts";
+import { resolveResendApiBaseUrl } from "../supabase/functions/shared/resend-api.ts";
 import messages from "../supabase/functions/shared/email-translations.json" with {
   type: "json",
 };
@@ -218,6 +219,7 @@ function server(options = {}) {
       if (path.endsWith("edge-error-alert.ts")) {
         return { reportEdgeFunctionError: () => Promise.resolve() };
       }
+      if (path === "./resend-api.ts") return { resolveResendApiBaseUrl };
       throw new Error(`Unexpected sender import: ${path}`);
     },
   };

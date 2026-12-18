@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { authenticateInternalSecret } from "../shared/auth.ts";
+import { resolveResendApiBaseUrl } from "../shared/resend-api.ts";
 import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
@@ -93,21 +94,24 @@ async function sendWithResend(
   to: string,
   email: { subject: string; html: string; text: string },
 ): Promise<{ ok: boolean; error?: string }> {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
+  const response = await fetch(
+    `${resolveResendApiBaseUrl((name) => Deno.env.get(name))}/emails`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: RESEND_FROM,
+        to: [to],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+      }),
+      signal: AbortSignal.timeout(20000),
     },
-    body: JSON.stringify({
-      from: RESEND_FROM,
-      to: [to],
-      subject: email.subject,
-      html: email.html,
-      text: email.text,
-    }),
-    signal: AbortSignal.timeout(20000),
-  });
+  );
   if (response.ok) return { ok: true };
   const detail = (await response.text().catch(() => "")).slice(0, 300);
   return { ok: false, error: `resend_${response.status}:${detail}` };

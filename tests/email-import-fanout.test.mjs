@@ -8,6 +8,7 @@ import * as eventState from "../supabase/functions/shared/email-import-event-sta
 import * as senderVerification from "../supabase/functions/shared/email-sender-verification.ts";
 import * as merchantPolicy from "../supabase/functions/shared/merchant-auto-resolution-policy.ts";
 import * as reviewTokens from "../supabase/functions/shared/email-import-review.ts";
+import { resolveResendApiBaseUrl } from "../supabase/functions/shared/resend-api.ts";
 import {
   hasPlusEntitlement,
   loadLatestSubscriptionForUser,
@@ -222,6 +223,7 @@ function harness(options = {}) {
       resolveInternalFunctionKey: () => "test-internal-key",
       buildInternalInvokeHeaders: () => ({ apikey: "test-internal-key" }),
     },
+    "../shared/resend-api.ts": { resolveResendApiBaseUrl },
     "../shared/email-service.ts": {
       sendEmail: async (value) => {
         emails.push(value);

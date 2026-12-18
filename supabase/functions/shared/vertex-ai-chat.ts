@@ -11,6 +11,58 @@ const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
 const DEFAULT_VERTEX_LOCATION = "global";
 const DEFAULT_VERTEX_BOT_TIMEOUT_MS = 60000;
 
+// Test-only seam for the disposable Local Supabase runner, which serves a
+// deterministic model stub on the Docker host (tests/local/provider-stub.mjs).
+// It is honoured only inside the local CLI stack (the Edge runtime reaches the
+// API as http://kong:8000 there, never in hosted projects), for a plain http
+// origin on the Docker host. Any other value fails closed instead of falling
+// back to Vertex AI. The stub needs no Google OAuth exchange: its requests
+// carry a fixed bearer instead of a service-account token.
+const LOCAL_AI_STUB_URL_ENV = "MONEKO_LOCAL_AI_STUB_URL";
+const LOCAL_AI_STUB_HOST = "host.docker.internal";
+const LOCAL_SUPABASE_EDGE_API_HOST = "kong";
+export const LOCAL_AI_STUB_ACCESS_TOKEN = "moneko-local-ai-stub";
+
+export function resolveVertexAiStubOrigin(
+  readEnv: (name: string) => string | undefined,
+): string | null {
+  const stubUrl = readEnv(LOCAL_AI_STUB_URL_ENV)?.trim();
+  if (!stubUrl) return null;
+  const parse = (value: string | undefined) => {
+    try {
+      return value ? new URL(value) : null;
+    } catch {
+      return null;
+    }
+  };
+  const stub = parse(stubUrl);
+  const api = parse(readEnv("SUPABASE_URL")?.trim());
+  const isLocalStub =
+    api?.hostname === LOCAL_SUPABASE_EDGE_API_HOST &&
+    stub?.protocol === "http:" &&
+    stub.hostname === LOCAL_AI_STUB_HOST &&
+    stub.port !== "" &&
+    stub.username === "" &&
+    stub.password === "" &&
+    stub.pathname === "/" &&
+    stub.search === "" &&
+    stub.hash === "";
+  if (!isLocalStub) {
+    throw new Error(
+      `${LOCAL_AI_STUB_URL_ENV} is only allowed in a local test stack`,
+    );
+  }
+  return stub!.origin;
+}
+
+function readRuntimeEnv(name: string): string | undefined {
+  return (
+    globalThis as {
+      Deno?: { env?: { get?: (name: string) => string | undefined } };
+    }
+  ).Deno?.env?.get?.(name);
+}
+
 type VertexPart = {
   text?: string;
   thought?: boolean;
@@ -137,13 +189,11 @@ type ServiceAccountShape = {
   project_id?: string;
 };
 
-let cachedAccessToken:
-  | {
-    key: string;
-    token: string;
-    expiresAt: number;
-  }
-  | null = null;
+let cachedAccessToken: {
+  key: string;
+  token: string;
+  expiresAt: number;
+} | null = null;
 
 function normalizeVertexLocation(raw: string | undefined): string {
   const value = String(raw || "").trim();
@@ -220,6 +270,9 @@ async function getVertexAccessToken(
   signal?: AbortSignal,
 ): Promise<string> {
   signal?.throwIfAborted();
+  if (resolveVertexAiStubOrigin(readRuntimeEnv)) {
+    return LOCAL_AI_STUB_ACCESS_TOKEN;
+  }
   const cacheKey = serviceAccountJson;
   if (
     cachedAccessToken &&
@@ -280,23 +333,23 @@ function cloneContent(content: VertexContent): VertexContent {
         : {}),
       ...(part.functionCall
         ? {
-          functionCall: {
-            name: part.functionCall.name,
-            ...(part.functionCall.args
-              ? { args: structuredClone(part.functionCall.args) }
-              : {}),
-          },
-        }
+            functionCall: {
+              name: part.functionCall.name,
+              ...(part.functionCall.args
+                ? { args: structuredClone(part.functionCall.args) }
+                : {}),
+            },
+          }
         : {}),
       ...(part.functionResponse
         ? {
-          functionResponse: {
-            name: part.functionResponse.name,
-            ...(part.functionResponse.response
-              ? { response: structuredClone(part.functionResponse.response) }
-              : {}),
-          },
-        }
+            functionResponse: {
+              name: part.functionResponse.name,
+              ...(part.functionResponse.response
+                ? { response: structuredClone(part.functionResponse.response) }
+                : {}),
+            },
+          }
         : {}),
     })),
   };
@@ -365,13 +418,16 @@ function buildEndpoint(
   model: string,
   vertex: { project: string; location: string; regionalHost?: boolean },
 ): string {
-  const modelPath = `projects/${vertex.project}/locations/${vertex.location}` +
+  const modelPath =
+    `projects/${vertex.project}/locations/${vertex.location}` +
     `/publishers/google/models/${model}`;
   // A region is served by its own host; the shared host serves `global`.
-  const host = vertex.regionalHost && vertex.location !== "global"
-    ? `${vertex.location}-aiplatform.googleapis.com`
-    : "aiplatform.googleapis.com";
-  return `https://${host}/v1/${modelPath}:generateContent`;
+  const host =
+    vertex.regionalHost && vertex.location !== "global"
+      ? `${vertex.location}-aiplatform.googleapis.com`
+      : "aiplatform.googleapis.com";
+  const origin = resolveVertexAiStubOrigin(readRuntimeEnv) ?? `https://${host}`;
+  return `${origin}/v1/${modelPath}:generateContent`;
 }
 
 function buildResponseWrapper(payload: any): VertexChatResponse {
@@ -384,7 +440,7 @@ function buildResponseWrapper(payload: any): VertexChatResponse {
         .map((part: any) =>
           part?.thought !== true && typeof part?.text === "string"
             ? part.text
-            : ""
+            : "",
         )
         .join("")
         .trim();
@@ -427,8 +483,8 @@ function parseVertexRetryAfterMs(header: string | null): number | undefined {
   const delayMs = /^\d+(?:\.\d+)?$/.test(value)
     ? Number(value) * 1000
     : /^[a-z]{3}, /i.test(value)
-    ? Math.max(0, Date.parse(value) - Date.now())
-    : NaN;
+      ? Math.max(0, Date.parse(value) - Date.now())
+      : NaN;
   return Number.isFinite(delayMs) ? Math.ceil(delayMs) : undefined;
 }
 
@@ -437,7 +493,8 @@ function buildError(
   payload: unknown,
   retryAfterHeader: string | null = null,
 ): Error {
-  const message = (payload as any)?.error?.message ||
+  const message =
+    (payload as any)?.error?.message ||
     (payload as any)?.message ||
     `Vertex AI request failed with status ${status}`;
   const error = new Error(String(message));
@@ -481,11 +538,11 @@ export function createVertexChatSession(
             contents: requestContents,
             ...(options.systemInstruction
               ? {
-                systemInstruction: {
-                  role: "system",
-                  parts: [{ text: options.systemInstruction }],
-                },
-              }
+                  systemInstruction: {
+                    role: "system",
+                    parts: [{ text: options.systemInstruction }],
+                  },
+                }
               : {}),
             ...(tools ? { tools } : {}),
             ...(perCallOptions?.toolConfig
@@ -493,11 +550,11 @@ export function createVertexChatSession(
               : {}),
             ...(options.generationConfig || perCallOptions?.generationConfig
               ? {
-                generationConfig: {
-                  ...options.generationConfig,
-                  ...perCallOptions?.generationConfig,
-                },
-              }
+                  generationConfig: {
+                    ...options.generationConfig,
+                    ...perCallOptions?.generationConfig,
+                  },
+                }
               : {}),
           }),
           signal: AbortSignal.timeout(options.timeoutMs ?? 30000),
@@ -588,9 +645,10 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
             const generationConfig = request.generationConfig as
               | Record<string, unknown>
               | undefined;
-            const thinkingLevel = generationConfig?.thinkingConfig == null
-              ? options.thinkingLevelForModel?.(modelOptions.model)
-              : undefined;
+            const thinkingLevel =
+              generationConfig?.thinkingConfig == null
+                ? options.thinkingLevelForModel?.(modelOptions.model)
+                : undefined;
             const response = await fetchImpl(
               buildEndpoint(modelOptions.model, options),
               {
@@ -605,20 +663,20 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
                   ...request,
                   ...(thinkingLevel
                     ? {
-                      generationConfig: {
-                        ...generationConfig,
-                        thinkingConfig: { thinkingLevel },
-                      },
-                    }
+                        generationConfig: {
+                          ...generationConfig,
+                          thinkingConfig: { thinkingLevel },
+                        },
+                      }
                     : {}),
                   ...(modelOptions.systemInstruction &&
-                      request.systemInstruction == null
+                  request.systemInstruction == null
                     ? {
-                      systemInstruction: {
-                        role: "system",
-                        parts: [{ text: modelOptions.systemInstruction }],
-                      },
-                    }
+                        systemInstruction: {
+                          role: "system",
+                          parts: [{ text: modelOptions.systemInstruction }],
+                        },
+                      }
                     : {}),
                   ...(modelOptions.tools && request.tools == null
                     ? { tools: normalizeTools(modelOptions.tools) }
@@ -652,7 +710,7 @@ export function createVertexGenerativeAI(options: VertexGenerativeAIOptions) {
                   ].flatMap((key) =>
                     Number.isSafeInteger(usage?.[key]) && usage[key] >= 0
                       ? [[key, usage[key]]]
-                      : []
+                      : [],
                   ),
                 ),
               });

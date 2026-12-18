@@ -112,14 +112,17 @@ test("Edge Function inventory tracks every registered local endpoint without tre
       assert(byName.get(endpoint).registeredLocalSuites.includes(suite));
     }
   }
-  assert.deepEqual(byName.get("analyze-expense").registeredLocalSuites, []);
-  assert(byName.get("analyze-expense").existingTestReferences.length > 0);
-  const [handler] = byName.get("analyze-expense").isolatedEvidence;
+  // analyze-expense runs live against the local provider stub (ai-logging.local.mjs).
+  assert.deepEqual(byName.get("analyze-expense").registeredLocalSuites, ["ai-logging.local.mjs"]);
+  // Stripe handlers must not boot in a live suite (README), so stripe-webhook has isolated evidence only.
+  assert.deepEqual(byName.get("stripe-webhook").registeredLocalSuites, []);
+  assert(byName.get("stripe-webhook").existingTestReferences.length > 0);
+  const [handler] = byName.get("stripe-webhook").isolatedEvidence;
   assert.equal(handler.result, "not run");
-  assert.equal(byName.get("analyze-expense").behavioralStatus, "registered evidence not verified");
+  assert.equal(byName.get("stripe-webhook").behavioralStatus, "registered evidence not verified");
   const executed = new Map(edgeInventory({ [handler.suite]: "passed", "transactions.local.mjs": "failed" })
     .map((entry) => [entry.endpoint, entry]));
-  assert.equal(executed.get("analyze-expense").behavioralStatus, "verified isolated");
+  assert.equal(executed.get("stripe-webhook").behavioralStatus, "verified isolated");
   assert.equal(executed.get("update-expense").behavioralStatus, "registered evidence not verified");
   assert.equal(executed.get("acknowledge-goal").lifecycle, "retired");
 });

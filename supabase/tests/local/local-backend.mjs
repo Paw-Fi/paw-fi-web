@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort } from "./stack-config.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 
 const modes = ["all", "database", "integration", "contracts", "regression", "migrations", "inventory", "clients"];
@@ -217,6 +217,7 @@ try {
   const suiteEnv = {
     ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db,
     MONEKO_LOCAL_PLAID_STUB_PORT: String(plaidStubPort(basePort)),
+    MONEKO_LOCAL_PROVIDER_STUB_PORT: String(providerStubPort(basePort)),
   };
 
   if (!focused && (mode === "all" || mode === "database")) {

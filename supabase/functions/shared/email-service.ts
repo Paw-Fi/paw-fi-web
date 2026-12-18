@@ -4,6 +4,7 @@
 
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 import { loadRecipientEmailLanguage } from "./email-language.ts";
+import { resolveResendApiBaseUrl } from "./resend-api.ts";
 import type {
   EmailContent,
   LocalizedEmailContent,
@@ -105,6 +106,9 @@ export async function sendEmail({
 
     // Enforce rate limiting before sending
     phase = "resend_send";
+    const resendApiBaseUrl = resolveResendApiBaseUrl((name) =>
+      Deno.env.get(name),
+    );
     await waitForRateLimit();
 
     // Send the actual email with retry logic for rate limit errors
@@ -114,7 +118,7 @@ export async function sendEmail({
     while (attempt < maxAttempts) {
       try {
         attempts = attempt + 1;
-        const response = await fetch("https://api.resend.com/emails", {
+        const response = await fetch(`${resendApiBaseUrl}/emails`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY") || ""}`,
@@ -147,7 +151,8 @@ export async function sendEmail({
             `Resend API request failed with status ${response.status}`,
           );
           const errorType = result.name || "";
-          const isModifiedIdempotentRequest = response.status === 409 &&
+          const isModifiedIdempotentRequest =
+            response.status === 409 &&
             (errorType === "invalid_idempotent_request" ||
               message.includes(
                 "idempotency key has been used with this HTTP method and endpoint",
@@ -165,7 +170,8 @@ export async function sendEmail({
             };
           }
 
-          const isConcurrentIdempotentRequest = response.status === 409 &&
+          const isConcurrentIdempotentRequest =
+            response.status === 409 &&
             (errorType === "concurrent_idempotent_requests" ||
               message.includes("original request is still in progress"));
           if (isConcurrentIdempotentRequest && attempt < maxAttempts - 1) {
@@ -190,7 +196,7 @@ export async function sendEmail({
           if (response.status >= 500 && attempt < maxAttempts - 1) {
             attempt++;
             await new Promise((resolve) =>
-              setTimeout(resolve, 1000 * 2 ** (attempt - 1))
+              setTimeout(resolve, 1000 * 2 ** (attempt - 1)),
             );
             continue;
           }
@@ -237,7 +243,9 @@ export async function sendEmail({
       error,
       code: "EMAIL_DELIVERY_FAILED",
       phase,
-      retryable: providerStatus === null || providerStatus === 429 ||
+      retryable:
+        providerStatus === null ||
+        providerStatus === 429 ||
         providerStatus >= 500,
       recovery: "failed",
       persistence: "not_persisted",
@@ -283,27 +291,31 @@ export async function sendUserEmail(
     failureReport,
     localize: emailTemplate.localize
       ? (language) => {
-        const localized = emailTemplate.localize!(language);
-        return {
-          subject: localized.subject,
-          html: localized.html
-            .replace(/{{email}}/g, () => email)
-            .replace(/{{name}}/g, () => name)
-            .replace(/{{unsubscribeUrl}}/g, () =>
-              `https://moneko.io/unsubscribe?email=${
-                encodeURIComponent(email)
-              }`),
-          text: localized.text
-            .replace(/{{email}}/g, () =>
-              email)
-            .replace(/{{name}}/g, () =>
-              name)
-            .replace(/{{unsubscribeUrl}}/g, () =>
-              `https://moneko.io/unsubscribe?email=${
-                encodeURIComponent(email)
-              }`),
-        };
-      }
+          const localized = emailTemplate.localize!(language);
+          return {
+            subject: localized.subject,
+            html: localized.html
+              .replace(/{{email}}/g, () => email)
+              .replace(/{{name}}/g, () => name)
+              .replace(
+                /{{unsubscribeUrl}}/g,
+                () =>
+                  `https://moneko.io/unsubscribe?email=${encodeURIComponent(
+                    email,
+                  )}`,
+              ),
+            text: localized.text
+              .replace(/{{email}}/g, () => email)
+              .replace(/{{name}}/g, () => name)
+              .replace(
+                /{{unsubscribeUrl}}/g,
+                () =>
+                  `https://moneko.io/unsubscribe?email=${encodeURIComponent(
+                    email,
+                  )}`,
+              ),
+          };
+        }
       : undefined,
   });
 }

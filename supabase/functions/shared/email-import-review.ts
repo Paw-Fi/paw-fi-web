@@ -169,23 +169,41 @@ export async function loadSavedEmailImportRows(params: {
   requestKeys: string[];
 }): Promise<Map<string, string>> {
   const saved = new Map<string, string>();
-  if (params.requestKeys.length === 0) return saved;
-  const { data, error } = await params.supabase
-    .from("expenses")
-    .select("id, import_request_key")
-    .eq("user_id", params.userId)
-    .in("import_request_key", params.requestKeys);
-  if (error) throw error;
-  for (const row of Array.isArray(data) ? data : []) {
-    if (
-      typeof row?.import_request_key === "string" &&
-      typeof row?.id === "string"
-    ) {
-      saved.set(row.import_request_key, row.id);
+  // Keys travel in the request URL (~100 encoded characters each); one filter
+  // with a whole statement's keys exceeds the gateway's URI limit.
+  for (
+    let start = 0;
+    start < params.requestKeys.length;
+    start += SAVED_ROW_LOOKUP_BATCH_SIZE
+  ) {
+    const { data, error } = await params.supabase
+      .from("expenses")
+      .select("id, import_request_key")
+      .eq("user_id", params.userId)
+      .in(
+        "import_request_key",
+        params.requestKeys.slice(start, start + SAVED_ROW_LOOKUP_BATCH_SIZE),
+      );
+    if (error) {
+      // A PostgREST error is a plain object; callers classify Error messages.
+      throw new Error(
+        `Email import saved-row lookup failed: ${error.message ?? "unknown error"}`,
+        { cause: error },
+      );
+    }
+    for (const row of Array.isArray(data) ? data : []) {
+      if (
+        typeof row?.import_request_key === "string" &&
+        typeof row?.id === "string"
+      ) {
+        saved.set(row.import_request_key, row.id);
+      }
     }
   }
   return saved;
 }
+
+const SAVED_ROW_LOOKUP_BATCH_SIZE = 40;
 
 /**
  * Gives each held review item the request key the import would have saved it

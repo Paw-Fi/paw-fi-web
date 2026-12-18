@@ -8,6 +8,7 @@ import {
   resolveInternalFunctionKey,
 } from "../shared/auth.ts";
 import { sendEmail, type EmailOptions } from "../shared/email-service.ts";
+import { resolveResendApiBaseUrl } from "../shared/resend-api.ts";
 import { pluralize } from "../shared/email-utils.ts";
 import { buildImportSemanticKey } from "../shared/import-dedupe.ts";
 import {
@@ -1409,7 +1410,7 @@ async function sendImportReviewRequiredNotification(params: {
 
 async function fetchResendJson(path: string): Promise<any> {
   const response = await fetchWithTimeout(
-    `https://api.resend.com${path}`,
+    `${resolveResendApiBaseUrl((name) => Deno.env.get(name))}${path}`,
     {
       headers: {
         Authorization: `Bearer ${RESEND_API_KEY}`,
@@ -3159,7 +3160,11 @@ export async function handleResendInboundWebhook(
         });
         console.error("[resend-inbound-webhook] failed", error);
         if (
-          !(error && typeof error === "object" && reportedInboundErrors.has(error))
+          !(
+            error &&
+            typeof error === "object" &&
+            reportedInboundErrors.has(error)
+          )
         ) {
           const retryableFailure = isRetryableAttachmentError(error);
           const incompleteSave =
@@ -3270,6 +3275,9 @@ export async function handleResendInboundWebhook(
 
 if (import.meta.main) {
   Deno.serve(
-    withEdgeErrorReporting("resend-inbound-webhook", handleResendInboundWebhook),
+    withEdgeErrorReporting(
+      "resend-inbound-webhook",
+      handleResendInboundWebhook,
+    ),
   );
 }

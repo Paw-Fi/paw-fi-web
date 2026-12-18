@@ -1,5 +1,6 @@
 import { loadRecipientEmailLanguageWithClient } from "./email-language.ts";
 import { householdInviteTemplate } from "./email-templates.ts";
+import { resolveResendApiBaseUrl } from "./resend-api.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -223,7 +224,7 @@ async function sendInviteEmail(params: {
   });
   const { html, text, subject } = template.localize?.(language) ?? template;
 
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetch(`${resolveResendApiBaseUrl()}/emails`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${params.apiKey}`,

@@ -9,7 +9,6 @@ type UnsubscribeStatus =
   | "missingEmail"
   | "working"
   | "success"
-  | "notFound"
   | "error";
 
 export const Route = createFileRoute("/unsubscribe")({
@@ -62,22 +61,14 @@ function Unsubscribe() {
       setStatus("working");
       setErrorMessage("");
 
-      const { data, error } = await supabase
-        .from("users")
-        .update({ unsubscribed_from_newsletter: true })
-        .eq("email", normalizedEmail)
-        .select("id")
-        .order("id", { ascending: true })
-        .maybeSingle();
+      // The server never says whether an address exists (no account lookup by email).
+      const { error } = await supabase.rpc("unsubscribe_newsletter_v1", {
+        p_email: normalizedEmail,
+      });
 
       if (error) {
         setErrorMessage(error.message ?? "Unknown error");
         setStatus("error");
-        return;
-      }
-
-      if (!data) {
-        setStatus("notFound");
         return;
       }
 
@@ -91,7 +82,6 @@ function Unsubscribe() {
     missingEmail: "Missing email",
     working: "Unsubscribing...",
     success: "You have been unsubscribed",
-    notFound: "Email not found",
     error: "Something went wrong",
   };
 
@@ -99,7 +89,6 @@ function Unsubscribe() {
     missingEmail: "Please use the unsubscribe link from your email so we can identify your address.",
     working: "We are processing your request...",
     success: "We have marked your email as opted out. You will no longer receive marketing emails.",
-    notFound: "We could not find this email in our records. Please double-check the link or contact support.",
     error: errorMessage || "Unexpected error while processing your request.",
   };
 

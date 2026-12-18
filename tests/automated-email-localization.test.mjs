@@ -11,6 +11,7 @@ import {
   loadRecipientEmailLanguage,
   resolveEmailLanguage,
 } from "../supabase/functions/shared/email-language.ts";
+import { resolveResendApiBaseUrl } from "../supabase/functions/shared/resend-api.ts";
 import messages from "../supabase/functions/shared/email-translations.json" with {
   type: "json",
 };
@@ -368,7 +369,16 @@ function emailServiceHarness() {
   runInNewContext(compiled.outputText, {
     exports,
     fetch: (...args) => globalThis.fetch(...args),
-    Deno: { env: { get: (key) => globalThis.Deno.env.get(key) } },
+    // The per-test environments answer every key; the local-stack Resend
+    // stub is never configured outside the disposable runner.
+    Deno: {
+      env: {
+        get: (key) =>
+          key === "MONEKO_LOCAL_RESEND_STUB_URL"
+            ? undefined
+            : globalThis.Deno.env.get(key),
+      },
+    },
     console: { log() {}, warn() {}, error() {} },
     setTimeout: (callback) => {
       callback();
@@ -378,6 +388,7 @@ function emailServiceHarness() {
       if (specifier === "./email-language.ts") {
         return { loadRecipientEmailLanguage };
       }
+      if (specifier === "./resend-api.ts") return { resolveResendApiBaseUrl };
       if (specifier === "./edge-error-alert.ts") {
         return {
           reportEdgeFunctionError: (error) => {

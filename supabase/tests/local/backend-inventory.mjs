@@ -133,6 +133,37 @@ export const liveSuites = {
     "save-transactions-batch", "file-import-maintenance", "save-wallet", "list-wallets",
     "households-create-invite", "households-accept-invite",
   ],
+  "home-dashboard-reads.local.mjs": [
+    "save-wallet", "save-expense", "save-income", "delete-expense", "create-wallet-transfer", "delete-wallet-transfer",
+    "confirm-recurring-occurrence", "unconfirm-recurring-occurrence", "households-create-invite", "households-accept-invite",
+  ],
+  "pocket-rollover.local.mjs": [
+    "save-expense", "update-financial-month-start-day", "confirm-recurring-occurrence",
+    "unconfirm-recurring-occurrence", "skip-recurring-occurrence", "households-create-invite", "households-accept-invite",
+  ],
+  "recurring-series-context.local.mjs": [
+    "save-wallet", "save-expense", "update-expense", "confirm-recurring-occurrence", "skip-recurring-occurrence", "recurring-lifecycle",
+    "recurring-read", "delete-recurring-template", "associate-recurring-series", "households-create-invite",
+    "households-accept-invite",
+  ],
+  "space-settlements-and-home.local.mjs": [
+    "households-create-invite", "households-accept-invite", "save-expense", "delete-expense",
+  ],
+  "app-start.local.mjs": [
+    "feature-flags-check", "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
+    "update-financial-month-start-day", "save-wallet", "list-wallets", "save-expense", "households-create-invite",
+    "households-accept-invite",
+  ],
+  "bank-review-reads.local.mjs": [
+    "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
+    "plaid-webhook", "plaid-item-control",
+  ],
+  "public-table-access.local.mjs": ["households-create-invite", "households-accept-invite", "save-expense"],
+  "ai-logging.local.mjs": ["analyze-expense", "save-transactions-batch", "save-wallet"],
+  "email-import-inbound.local.mjs": [
+    "resend-inbound-webhook", "email-import-settings", "email-import-sender-verify", "email-import-review-inspect",
+    "email-import-review-submit",
+  ],
   // RPC-only; loads and removes ~300k synthetic rows, so it runs last.
   "pockets-performance.local.mjs": [],
 };

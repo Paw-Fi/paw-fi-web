@@ -61,12 +61,23 @@ export const localEdgeSecretNames = {
   PLAID_ENV: "MONEKO_LOCAL_PLAID_ENV",
   PLAID_ENCRYPTION_KEY: "MONEKO_LOCAL_PLAID_ENCRYPTION_KEY",
   MONEKO_LOCAL_PLAID_STUB_URL: "MONEKO_LOCAL_PLAID_STUB_URL",
+  // The model and Resend boundaries: synthetic credentials for the loopback
+  // provider stub (provider-stub.mjs) that shared/vertex-ai-chat.ts and
+  // shared/resend-api.ts accept only in this stack. The service account has
+  // no private key, so nothing can sign a Google token exchange with it.
+  GOOGLE_CLOUD_SERVICE_ACCOUNT: "MONEKO_LOCAL_GOOGLE_CLOUD_SERVICE_ACCOUNT",
+  GEMINI_API_KEY: "MONEKO_LOCAL_GEMINI_API_KEY",
+  MONEKO_LOCAL_AI_STUB_URL: "MONEKO_LOCAL_AI_STUB_URL",
+  RESEND_API_KEY: "MONEKO_LOCAL_RESEND_API_KEY",
+  RESEND_WEBHOOK_SECRET: "MONEKO_LOCAL_RESEND_WEBHOOK_SECRET",
+  MONEKO_LOCAL_RESEND_STUB_URL: "MONEKO_LOCAL_RESEND_STUB_URL",
 };
 
-// The stub listens on the host loopback in the run's private port block
-// (the stack uses basePort..basePort+7); Docker Desktop forwards
-// host.docker.internal from the Edge runtime to it.
+// The stubs listen on the host loopback in the run's private port block
+// (the stack uses basePort..basePort+7; the file-import worker basePort+11);
+// Docker Desktop forwards host.docker.internal from the Edge runtime to them.
 export const plaidStubPort = (basePort) => basePort + 9;
+export const providerStubPort = (basePort) => basePort + 10;
 
 // Random per-run values for every staged secret; never hosted or provider keys.
 export function localSecretValues(basePort, random) {
@@ -77,6 +88,16 @@ export function localSecretValues(basePort, random) {
     MONEKO_LOCAL_PLAID_ENV: "sandbox",
     MONEKO_LOCAL_PLAID_ENCRYPTION_KEY: random(32).toString("base64"),
     MONEKO_LOCAL_PLAID_STUB_URL: `http://host.docker.internal:${plaidStubPort(basePort)}`,
+    MONEKO_LOCAL_GOOGLE_CLOUD_SERVICE_ACCOUNT: JSON.stringify({
+      type: "service_account",
+      project_id: "moneko-local-test",
+      client_email: `local-${random(6).toString("hex")}@moneko-local-test.invalid`,
+    }),
+    MONEKO_LOCAL_GEMINI_API_KEY: `local-${random(24).toString("hex")}`,
+    MONEKO_LOCAL_AI_STUB_URL: `http://host.docker.internal:${providerStubPort(basePort)}`,
+    MONEKO_LOCAL_RESEND_API_KEY: `local-${random(24).toString("hex")}`,
+    MONEKO_LOCAL_RESEND_WEBHOOK_SECRET: `whsec_${random(24).toString("base64")}`,
+    MONEKO_LOCAL_RESEND_STUB_URL: `http://host.docker.internal:${providerStubPort(basePort)}`,
   };
 }
 
