@@ -817,6 +817,54 @@ Deno.test(
   },
 );
 
+// The odd cents of an amount edit go to the earlier lines (created_at, then
+// user_id; no created_at last), the order
+// recurring_template_split_future_amount_v1 uses, whatever order the stored
+// lines were read in.
+Deno.test(
+  "an amount edit gives the odd cents in line order, however the lines were read",
+  () => {
+    const [first, second, later, undated] = [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "11111111-1111-4111-8111-111111111111",
+      "00000000-0000-4000-8000-000000000000",
+    ];
+    const lines = [
+      { user_id: later, amount_cents: 300, created_at: "2025-01-01T00:00:00.5+00:00" },
+      { user_id: undated, amount_cents: 300, created_at: null },
+      { user_id: second, amount_cents: 300, created_at: "2025-01-01T00:00:00+00:00" },
+      { user_id: first, amount_cents: 300, created_at: "2025-01-01T00:00:00+00:00" },
+    ];
+    const edit = (stored: typeof lines) => {
+      const result = buildPreservedHistoricalSplitRecords({
+        group: {
+          id: "66666666-6666-4666-8666-666666666666",
+          household_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          expense_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          payer_user_id: first,
+          split_type: "equal",
+          currency: "EUR",
+          total_amount_cents: 1200,
+          description: null,
+          created_at: "2025-01-01T00:00:00.000Z",
+        },
+        lines: stored,
+        targetAmountCents: 1203,
+        targetCurrency: "EUR",
+        targetDescription: null,
+      });
+      if (!result.ok) throw new Error(result.error);
+      return Object.fromEntries(
+        result.lines.map((line) => [line.user_id, line.amount_cents]),
+      );
+    };
+    const expected = { [first]: 301, [second]: 301, [later]: 301, [undated]: 300 };
+    assertEquals(edit(lines), expected);
+    assertEquals(edit([...lines].reverse()), expected);
+  },
+);
+
 Deno.test(
   "explicit re-split rejects historical members and uses every current member",
   () => {

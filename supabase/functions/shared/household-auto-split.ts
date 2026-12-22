@@ -999,6 +999,20 @@ export function buildHouseholdSplitRecords({
   };
 }
 
+function compareStoredSplitLineOrder(
+  a: StoredSplitLineRecord,
+  b: StoredSplitLineRecord,
+): number {
+  const aCreated = a.created_at ?? null;
+  const bCreated = b.created_at ?? null;
+  if (aCreated !== bCreated) {
+    if (aCreated === null) return 1;
+    if (bCreated === null) return -1;
+    return aCreated < bCreated ? -1 : 1;
+  }
+  return a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0;
+}
+
 /**
  * Rebuild an existing same-group split after an ordinary structural expense
  * edit while preserving the exact historical participant set and payer.
@@ -1047,9 +1061,13 @@ export function buildPreservedHistoricalSplitRecords({
     };
   }
 
-  const participantIds = lines.map((line) => line.user_id.trim());
+  // Odd cents go to the earlier lines (created_at, then user_id; no
+  // created_at last), as recurring_template_split_future_amount_v1 does,
+  // whatever order the stored lines were read in.
+  const orderedLines = [...lines].sort(compareStoredSplitLineOrder);
+  const participantIds = orderedLines.map((line) => line.user_id.trim());
   const uniqueParticipantIds = new Set(participantIds);
-  const lineAmounts = lines.map((line) => Number(line.amount_cents));
+  const lineAmounts = orderedLines.map((line) => Number(line.amount_cents));
   const storedTotal = lineAmounts.reduce((sum, amount) => sum + amount, 0);
   if (
     participantIds.some((userId) => userId.length === 0) ||
@@ -1067,7 +1085,7 @@ export function buildPreservedHistoricalSplitRecords({
 
   let targetLineAmounts = lineAmounts;
   if (targetAmountCents !== group.total_amount_cents) {
-    const weights = lines.map((line) => {
+    const weights = orderedLines.map((line) => {
       if (group.split_type === "equal") return 1;
       if (group.split_type === "percentage") {
         const percentage = Number(line.percentage ?? 0);
@@ -1098,7 +1116,7 @@ export function buildPreservedHistoricalSplitRecords({
       total_amount_cents: targetAmountCents,
       description: targetDescription,
     },
-    lines: lines.map((line, index) => ({
+    lines: orderedLines.map((line, index) => ({
       split_group_id: group.id,
       user_id: participantIds[index],
       amount_cents: targetLineAmounts[index] ?? 0,

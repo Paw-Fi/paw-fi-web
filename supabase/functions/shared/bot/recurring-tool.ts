@@ -225,6 +225,10 @@ const RECURRING_RULE_REFUSALS: Record<string, string> = {
   // Answered by the occurrence and lifecycle endpoints.
   OCCURRENCE_SPACE_ROLE_REQUIRED:
     "Nothing was changed: in a shared Space, only the member who added this recurring transaction, the Space owner or a Space admin can stop it, change it (including its future amount) or delete it. Tell the user; any member can still confirm, skip or edit a payment without changing future payments.",
+  // A new future amount the shared split cannot follow (the series editor
+  // would not re-split it either).
+  OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED:
+    "Nothing was changed: the future amount of this shared recurring transaction can't change until its split is reviewed in the app's series editor (for example, the member who pays it has left the Space or part of the split is settled). Tell the user, and offer to record this payment without changing the future amount.",
 };
 
 async function recurringRuleRefusalCode(

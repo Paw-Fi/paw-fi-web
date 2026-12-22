@@ -1948,3 +1948,185 @@ test("contracts: a member records and edits another member's payments, but a new
   await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, due, { amount: 25, updateFutureAmount: true }));
   assert.equal(await amount(gym.id), 2500);
 });
+
+// The split of a Space series template: its lines by member (cents, then the
+// percentage and shares they keep), checked to add up.
+const templateSplit = async (id) => {
+  const [row] = await sqlJson(`select t.amount_cents, t.split_group_id, g.split_type::text as split_type, g.total_amount_cents,
+      g.payer_user_id, exists (select 1 from public.household_settlement_finalized_split_groups finalized
+        where finalized.split_group_id = g.id) as finalized,
+      (select json_object_agg(line.user_id, json_build_array(line.amount_cents, line.percentage, line.shares))
+        from public.expense_split_lines line where line.split_group_id = g.id) as lines
+    from public.expenses t join public.expense_split_groups g on g.id = t.split_group_id where t.id = ${literal(id)}`);
+  assert(row, "the series is split");
+  const lines = Object.fromEntries(Object.entries(row.lines).map(([user, [cents]]) => [user, Number(cents)]));
+  const weights = Object.fromEntries(Object.entries(row.lines).map(([user, [, percentage, shares]]) =>
+    [user, [percentage == null ? null : Number(percentage), shares]]));
+  assert.equal(Object.values(lines).reduce((sum, cents) => sum + cents, 0), Number(row.total_amount_cents), "the lines add up");
+  return { amount: Number(row.amount_cents), group: row.split_group_id, type: row.split_type, total: Number(row.total_amount_cents),
+    payer: row.payer_user_id, finalized: row.finalized, lines, weights };
+};
+const centsOf = (people, lines) => people.map(({ id }) => lines[id]);
+const paymentsOf = async (who, id) => (await ledger(who, id)).map(({ status, amount_cents }) => [status, Number(amount_cents)]);
+const seriesTerms = (id) => sqlJson(`select through_date::text, terms from public.recurring_series_terms
+  where series_id = ${literal(id)} order by through_date`);
+
+test("contracts: a new future amount on a split Space series (\"update-recurring-occurrence\", \"confirm-recurring-occurrence\") re-splits it like the series editor; members are still refused", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const creator = await actor();
+  const leaver = await actor();
+  const householdId = await sharedSpace(owner, [member, creator, leaver]);
+  const due = addDays(today(), -70);
+  const everyone = [owner, member, creator, leaver];
+  const custom = (cents) => ({ splitType: "amount",
+    memberSplits: everyone.map((who, index) => ({ userId: who.id, amount: cents[index] / 100 })) });
+
+  // Equal split: a member may record and edit the payment but not move the
+  // future amount; its creator moves it and the split follows, odd cents
+  // where the series editor ("update-expense") puts them.
+  const rent = await series(creator, { anchor: due, amount: 30, householdId, category: "housing" });
+  const rentTwin = await series(creator, { anchor: due, amount: 30, householdId, category: "housing" });
+  const rentBefore = await templateSplit(rent.id);
+  assert.deepEqual([rentBefore.type, rentBefore.total, centsOf(everyone, rentBefore.lines)],
+    ["equal", 3000, [750, 750, 750, 750]]);
+  await ok(creator, "confirm-recurring-occurrence", confirmation(rent.id, due, { amount: 30 }));
+  const edit = { recurringId: rent.id, scheduledOccurrenceDate: due, amount: 30.03, updateFutureAmount: true };
+  assert.equal((await refused(member, "update-recurring-occurrence", edit, 403)).code, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  assert.deepEqual(await templateSplit(rent.id), rentBefore, "a refused request changes nothing");
+  await ok(creator, "update-recurring-occurrence", edit);
+  await ok(creator, "update-expense", { expenseId: rentTwin.id, updates: { amount_cents: 3003 } });
+  const rentAfter = await templateSplit(rent.id);
+  assert.deepEqual([rentAfter.amount, rentAfter.group, rentAfter.type, rentAfter.total, rentAfter.payer, rentAfter.finalized],
+    [3003, rentBefore.group, "equal", 3003, creator.id, rentBefore.finalized]);
+  assert.deepEqual(Object.values(rentAfter.lines).sort(), [750, 751, 751, 751], "whole cents, largest remainder");
+  assert.deepEqual(centsOf(everyone, rentAfter.lines), centsOf(everyone, (await templateSplit(rentTwin.id)).lines),
+    "the odd cents go to the same members as in the series editor");
+  assert.deepEqual(await paymentsOf(creator, rent.id), [["confirmed", 3003]]);
+
+  // Custom amounts: re-allocated in proportion to the current lines, exactly
+  // as the series editor does for an amount-only edit. Confirming in two
+  // writes (the paid slot, then the split amount) records the same dated
+  // terms as an unsplit series confirmed in one.
+  const cents = [2500, 1000, 500, 0];
+  const gym = await series(creator, { anchor: due, amount: 40, householdId, category: "fitness", customSplits: custom(cents) });
+  const twin = await series(creator, { anchor: due, amount: 40, householdId, category: "fitness", customSplits: custom(cents) });
+  const solo = await series(creator, { anchor: due, amount: 40, category: "fitness" });
+  const latestDue = (await slots(creator, gym.id)).map(({ scheduled_occurrence_date }) => scheduled_occurrence_date).sort().at(-1);
+  const gymBefore = await templateSplit(gym.id);
+  assert.deepEqual([gymBefore.type, centsOf(everyone, gymBefore.lines)], ["amount", cents]);
+  assert.equal((await refused(member, "confirm-recurring-occurrence",
+    confirmation(gym.id, due, { amount: 47.3, updateFutureAmount: true }), 403)).code, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  assert.deepEqual(await ledger(creator, gym.id), []);
+  await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, due, { amount: 47.3, updateFutureAmount: true }));
+  await ok(creator, "update-expense", { expenseId: twin.id, updates: { amount_cents: 4730 } });
+  await ok(creator, "confirm-recurring-occurrence", confirmation(solo.id, due, { amount: 47.3, updateFutureAmount: true }));
+  const gymAfter = await templateSplit(gym.id);
+  assert.deepEqual([gymAfter.amount, gymAfter.group, gymAfter.type, gymAfter.total], [4730, gymBefore.group, "amount", 4730]);
+  assert.deepEqual(centsOf(everyone, gymAfter.lines), [2956, 1183, 591, 0]);
+  assert.deepEqual(centsOf(everyone, gymAfter.lines), centsOf(everyone, (await templateSplit(twin.id)).lines),
+    "the same split as the series editor");
+  assert.deepEqual(await paymentsOf(creator, gym.id), [["confirmed", 4730]]);
+  const [gymTerms, soloTerms] = [await seriesTerms(gym.id), await seriesTerms(solo.id)];
+  assert.deepEqual(gymTerms.map(({ through_date, terms }) => [through_date, Number(terms.amount_cents)]), [[latestDue, 4000]],
+    "slots already due keep the previous amount");
+  assert.equal(gymTerms[0].terms.recurrence_rule.excluded_dates, undefined);
+  assert.deepEqual(gymTerms.map(({ through_date, terms }) => [through_date, terms.recurrence_rule]),
+    soloTerms.map(({ through_date, terms }) => [through_date, terms.recurrence_rule]));
+  const ruleAfter = async (who, id) => {
+    const { has_dated_terms, excluded_dates } = (await template(who, id)).recurrence_rule;
+    return { has_dated_terms, excluded_dates };
+  };
+  assert.deepEqual(await ruleAfter(creator, gym.id), { has_dated_terms: true, excluded_dates: [due] });
+  assert.deepEqual(await ruleAfter(creator, gym.id), await ruleAfter(creator, solo.id));
+
+  // Members who left: the series editor keeps a former member's line, so does
+  // a new future amount. A payer who left cannot be re-split by the editor
+  // either, so that request is refused finally and nothing is recorded.
+  const water = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
+  const waterTwin = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
+  const phone = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities", payerUserId: leaver.id });
+  unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", leaver.id));
+  await ok(creator, "confirm-recurring-occurrence", confirmation(water.id, due, { amount: 20.02, updateFutureAmount: true }));
+  await ok(creator, "update-expense", { expenseId: waterTwin.id, updates: { amount_cents: 2002 } });
+  const waterAfter = await templateSplit(water.id);
+  assert.equal(waterAfter.total, 2002);
+  assert.deepEqual(Object.values(waterAfter.lines).sort(), [500, 500, 501, 501]);
+  assert.equal(typeof waterAfter.lines[leaver.id], "number", "the former member's line is kept");
+  assert.deepEqual(centsOf(everyone, waterAfter.lines), centsOf(everyone, (await templateSplit(waterTwin.id)).lines));
+
+  const phoneBefore = await templateSplit(phone.id);
+  assert.equal(phoneBefore.payer, leaver.id);
+  const stale = { amount: 25, updateFutureAmount: true };
+  assert.equal((await refused(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, stale), 400)).code,
+    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
+  assert.deepEqual(await ledger(creator, phone.id), []);
+  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
+  // The payment itself is still recorded without the future amount.
+  await ok(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, { amount: 25 }));
+  assert.equal((await refused(owner, "update-recurring-occurrence",
+    { recurringId: phone.id, scheduledOccurrenceDate: due, amount: 26, updateFutureAmount: true }, 400)).code,
+    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
+  assert.deepEqual(await paymentsOf(creator, phone.id), [["confirmed", 2500]]);
+  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
+});
+
+test("contracts: a new future amount keeps percentage and shares splits like the series editor and refuses a settled split (\"confirm-recurring-occurrence\", \"update-recurring-occurrence\")", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const creator = await actor();
+  const fourth = await actor();
+  const people = [owner, member, creator, fourth];
+  const householdId = await sharedSpace(owner, [member, creator, fourth]);
+  const due = addDays(today(), -70);
+  const splitBy = (splitType, key, values) => ({ splitType,
+    memberSplits: people.map((who, index) => ({ userId: who.id, [key]: values[index] })) });
+  const bill = (amount, customSplits) => series(creator, { anchor: due, amount, householdId, category: "utilities", customSplits });
+
+  // Percentages are kept and weigh the new total.
+  const percent = splitBy("percentage", "percentage", [50, 25, 15, 10]);
+  const [stream, streamTwin] = [await bill(20, percent), await bill(20, percent)];
+  assert.deepEqual(centsOf(people, (await templateSplit(stream.id)).lines), [1000, 500, 300, 200]);
+  await ok(creator, "confirm-recurring-occurrence", confirmation(stream.id, due, { amount: 20.01, updateFutureAmount: true }));
+  await ok(creator, "update-expense", { expenseId: streamTwin.id, updates: { amount_cents: 2001 } });
+  const streamAfter = await templateSplit(stream.id);
+  assert.deepEqual([streamAfter.type, streamAfter.total, centsOf(people, streamAfter.lines)],
+    ["percentage", 2001, [1001, 500, 300, 200]]);
+  assert.deepEqual(centsOf(people, streamAfter.weights).map(([percentage]) => percentage), [50, 25, 15, 10]);
+  const streamEditor = await templateSplit(streamTwin.id);
+  assert.deepEqual([streamAfter.lines, streamAfter.weights], [streamEditor.lines, streamEditor.weights]);
+
+  // Shares are kept and weigh the new total (here through an edited payment).
+  const shared = splitBy("shares", "shares", [3, 2, 2, 1]);
+  const [car, carTwin] = [await bill(16, shared), await bill(16, shared)];
+  assert.deepEqual(centsOf(people, (await templateSplit(car.id)).lines), [600, 400, 400, 200]);
+  await ok(creator, "confirm-recurring-occurrence", confirmation(car.id, due, { amount: 16 }));
+  await ok(creator, "update-recurring-occurrence",
+    { recurringId: car.id, scheduledOccurrenceDate: due, amount: 16.01, updateFutureAmount: true });
+  await ok(creator, "update-expense", { expenseId: carTwin.id, updates: { amount_cents: 1601 } });
+  const carAfter = await templateSplit(car.id);
+  assert.deepEqual([carAfter.type, carAfter.total, centsOf(people, carAfter.lines)], ["shares", 1601, [601, 400, 400, 200]]);
+  assert.deepEqual(centsOf(people, carAfter.weights).map(([, count]) => count), [3, 2, 2, 1]);
+  const carEditor = await templateSplit(carTwin.id);
+  assert.deepEqual([carAfter.lines, carAfter.weights], [carEditor.lines, carEditor.weights]);
+
+  // A settled line: the series editor refuses to re-split it, so a new future
+  // amount is refused finally with nothing written.
+  const insurance = await bill(40);
+  const settled = await templateSplit(insurance.id);
+  await sql(`begin;
+    select set_config('moneko.settlement_split_write_expense_id', ${literal(insurance.id)}, true);
+    update public.expense_split_lines set is_settled = true, settled_at = now()
+    where split_group_id = ${literal(settled.group)} and user_id = ${literal(member.id)};
+    commit;`);
+  const before = await templateSplit(insurance.id);
+  // (The series editor answers this with 500; reported separately.)
+  assert.match((await refused(creator, "update-expense", { expenseId: insurance.id, updates: { amount_cents: 4400 } }, 500)).error,
+    /settled/);
+  assert.deepEqual(await templateSplit(insurance.id), before);
+  assert.equal((await refused(owner, "confirm-recurring-occurrence",
+    confirmation(insurance.id, due, { amount: 44, updateFutureAmount: true }), 400)).code, "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
+  assert.deepEqual(await ledger(creator, insurance.id), []);
+  assert.deepEqual(await templateSplit(insurance.id), before);
+  assert.equal(Number((await template(creator, insurance.id)).amount_cents), 4000);
+});

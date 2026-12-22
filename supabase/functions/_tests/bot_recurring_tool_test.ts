@@ -487,10 +487,17 @@ Deno.test("another member's series: a refused stop or edit is an expected refusa
   }
 });
 
-Deno.test("a member's new future amount for another member's series is an expected refusal", async () => {
+// A new future amount refused for another member's series, or because its
+// shared split needs a review in the series editor first.
+Deno.test("a refused new future amount is an expected refusal the model can explain", async () => {
   const recurringId = "22222222-2222-4222-8222-222222222222";
   const scheduled = "2026-08-01";
   for (
+    const [status, code, explanation] of [
+      [403, "OCCURRENCE_SPACE_ROLE_REQUIRED", "future amount"],
+      [400, "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED", "series editor"],
+    ] as const
+  ) for (
     const [args, endpoint] of [
       [
         { action: "confirm_occurrence", paid_date: scheduled, amount: 1300 },
@@ -546,7 +553,7 @@ Deno.test("a member's new future amount for another member's series is an expect
               if (name === endpoint) sent.push(options.body);
               return Promise.resolve({
                 data: null,
-                error: refusedInvoke(403, "OCCURRENCE_SPACE_ROLE_REQUIRED"),
+                error: refusedInvoke(status, code),
               });
             },
           },
@@ -567,13 +574,14 @@ Deno.test("a member's new future amount for another member's series is an expect
     assertEquals(sent.length, 1, args.action);
     assertEquals(sent[0].updateFutureAmount, true);
     assertEquals(result.action, args.action);
-    assertEquals(result.code, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+    assertEquals(result.code, code);
     assertEquals(result.error_kind, "refusal");
-    assert(String(result.error).includes("future amount"));
+    assert(String(result.error).includes(explanation));
+    assert(String(result.error).includes("without changing"));
     assertEquals(failures.length, 0);
     assertEquals(classifyBotToolResult(result), {
       severity: "expected",
-      code: "OCCURRENCE_SPACE_ROLE_REQUIRED",
+      code,
     });
   }
 });
