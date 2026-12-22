@@ -114,9 +114,11 @@ test("regression: Space roles: only owners and admins change roles, and nobody m
   // A plain member changes nobody's role, including their own.
   assert.deepEqual(unwrap(await setRole(member, memberRow, "admin")), []);
   assert.deepEqual(unwrap(await setRole(member, await membership(admin.id), "member")), []);
-  // An admin manages members but never the owner's membership.
+  // An admin manages plain members but never the owner's membership; a member
+  // promoted to admin is demoted only by the owner (20261222164000).
   assert.deepEqual(unwrap(await setRole(admin, memberRow, "admin")), [{ role: "admin" }]);
-  assert.deepEqual(unwrap(await setRole(admin, memberRow, "member")), [{ role: "member" }]);
+  assert.equal((await setRole(admin, memberRow, "member")).error?.code, "42501");
+  assert.deepEqual(unwrap(await setRole(owner, memberRow, "member")), [{ role: "member" }]);
   assert.deepEqual(unwrap(await setRole(admin, ownerRow, "member")), []);
   assert.deepEqual(await memberIds(owner, householdId), roster);
 
@@ -159,6 +161,65 @@ test("regression: Space roles: only owners and admins change roles, and nobody m
     .eq("household_id", householdId).eq("user_id", admin.id).select("user_id")), [{ user_id: admin.id }]);
   assert.deepEqual(await memberIds(owner, householdId), [`${owner.id}:owner`]);
   assert.deepEqual(await memberIds(member, householdId), []);
+});
+
+test("regression: Space roles: an admin promotes and demotes plain members only; changing an admin, including oneself, is for the owner, and leaving still works", { timeout: 240_000 }, async () => {
+  // Owner decision 2026-12-22 (20261222164000).
+  const owner = await actor();
+  const adminA = await actor();
+  const adminB = await actor();
+  const member = await actor();
+  const other = await actor();
+  const householdId = await space(owner, [
+    { who: adminA }, { who: adminB, role: "admin" }, { who: member }, { who: other },
+  ]);
+  // Exactly the update both apps send, by membership; the stored role is read separately.
+  const roleOf = async (who) => (await sqlJson(`select role from public.household_members
+    where household_id = ${literal(householdId)} and user_id = ${literal(who.id)}`))[0]?.role;
+  const setRole = async (who, target, role) => {
+    const reply = await who.client.from("household_members").update({ role })
+      .eq("household_id", householdId).eq("user_id", target.id).select("role");
+    return { rows: reply.data?.map((row) => row.role) ?? null, code: reply.error?.code, message: reply.error?.message, stored: await roleOf(target) };
+  };
+  const changed = (role) => ({ rows: [role], code: undefined, message: undefined, stored: role });
+  const unseen = (stored) => ({ rows: [], code: undefined, message: undefined, stored });
+  const denied = (stored, message = "household_admin_role_change_requires_owner") =>
+    ({ rows: null, code: "42501", message, stored });
+
+  // (a) The owner promotes, demotes and promotes again.
+  assert.deepEqual(await setRole(owner, adminA, "admin"), changed("admin"));
+  assert.deepEqual(await setRole(owner, adminB, "member"), changed("member"));
+  assert.deepEqual(await setRole(owner, adminB, "admin"), changed("admin"));
+  // (b) An admin promotes a plain member; from then on only the owner demotes them.
+  assert.deepEqual(await setRole(adminA, other, "admin"), changed("admin"));
+  assert.deepEqual(await setRole(adminA, other, "member"), denied("admin"));
+  assert.deepEqual(await setRole(owner, other, "member"), changed("member"));
+  assert.deepEqual(await setRole(adminA, other, "member"), changed("member"), "a plain member stays manageable");
+  // (c) An admin changes no admin, not themselves, not the owner, and grants no ownership.
+  assert.deepEqual(await setRole(adminA, adminB, "member"), denied("admin"));
+  assert.deepEqual(await setRole(adminA, adminA, "member"), denied("admin"));
+  assert.deepEqual(await setRole(adminA, owner, "member"), unseen("owner"));
+  assert.deepEqual(await setRole(adminA, other, "owner"), denied("member", "household_owner_role_is_reserved"));
+  // One request over several memberships is refused as a whole.
+  const bulk = await adminA.client.from("household_members").update({ role: "member" })
+    .eq("household_id", householdId).neq("user_id", owner.id).select("role");
+  assert.equal(bulk.error?.code, "42501");
+  assert.deepEqual([await roleOf(adminA), await roleOf(adminB)], ["admin", "admin"]);
+  // (d) A plain member changes nobody.
+  for (const [target, role] of [[other, "admin"], [adminB, "member"], [owner, "member"], [member, "admin"]]) {
+    assert.deepEqual(await setRole(member, target, role), unseen(await roleOf(target)));
+  }
+  // (e) The owner may repeat a role.
+  assert.deepEqual(await setRole(owner, adminB, "admin"), changed("admin"));
+
+  // An admin still leaves on their own; the owner still removes an admin.
+  const removed = (who, target) => who.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", target.id).select("user_id");
+  assert.deepEqual(unwrap(await removed(adminA, adminB)), [], "an admin removes nobody else");
+  assert.deepEqual(unwrap(await removed(adminA, adminA)), [{ user_id: adminA.id }]);
+  assert.deepEqual(unwrap(await removed(owner, adminB)), [{ user_id: adminB.id }]);
+  assert.deepEqual(await memberIds(owner, householdId),
+    [`${owner.id}:owner`, `${member.id}:member`, `${other.id}:member`].sort());
 });
 
 test("regression: equal, amount, percentage and shares splits assign every cent and three members agree on every pair balance", { timeout: 240_000 }, async () => {
