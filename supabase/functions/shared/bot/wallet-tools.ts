@@ -61,6 +61,12 @@ function refusal(code: string, message: string): Record<string, unknown> {
   return { ...toolRefusal(code, message) };
 }
 
+function hundredthsToMainUnits(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const hundredths = Number(value);
+  return Number.isFinite(hundredths) ? hundredths / 100 : null;
+}
+
 export async function listBotWallets(params: {
   supabase: SupabaseFunctionInvoker;
   internalFunctionKey: string;
@@ -81,14 +87,17 @@ export async function listBotWallets(params: {
   );
 
   if (!error && data?.success === true && Array.isArray(data.data)) {
+    // The ledger stores hundredths for every currency, including currencies
+    // without decimals (VND, JPY). The model gets main units so it never shows
+    // hundredths as the amount.
     const wallets = data.data.map((row: Record<string, unknown>) => ({
       name: row.name,
       currency: row.currency,
-      current_balance_cents: row.current_balance_cents,
+      current_balance: hundredthsToMainUnits(row.current_balance_cents),
       has_provider_balance: row.has_provider_balance,
       is_default: row.is_default,
       is_archived: row.is_archived,
-      goal_amount_cents: row.goal_amount_cents,
+      goal_amount: hundredthsToMainUnits(row.goal_amount_cents),
     }));
     return { result: { success: true, data: wallets } };
   }

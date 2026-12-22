@@ -28,6 +28,10 @@ Deno.test("golden shared bot prompt keeps common rules in one builder", () => {
   assertIncludes(instruction, WALLET_LIST_PROMPT_RULE);
   assertIncludes(instruction, "{{DATE}}");
   assertIncludes(instruction, "{{WALLETS}}");
+  assertIncludes(
+    instruction,
+    "including currencies without decimals such as VND, JPY and KRW. Divide it by 100",
+  );
   assertNotIncludes(instruction, "household_id + is_portfolio");
   assertNotIncludes(instruction, "portfolio");
 });
