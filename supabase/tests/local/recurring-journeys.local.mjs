@@ -2120,13 +2120,49 @@ test("contracts: a new future amount keeps percentage and shares splits like the
     where split_group_id = ${literal(settled.group)} and user_id = ${literal(member.id)};
     commit;`);
   const before = await templateSplit(insurance.id);
-  // (The series editor answers this with 500; reported separately.)
-  assert.match((await refused(creator, "update-expense", { expenseId: insurance.id, updates: { amount_cents: 4400 } }, 500)).error,
-    /settled/);
+  // The series editor refuses it finally too (400 VALIDATION_ERROR, which
+  // released apps cancel a queued edit on).
+  assert.deepEqual(await refused(creator, "update-expense", { expenseId: insurance.id, updates: { amount_cents: 4400 } }, 400),
+    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR" });
   assert.deepEqual(await templateSplit(insurance.id), before);
   assert.equal((await refused(owner, "confirm-recurring-occurrence",
     confirmation(insurance.id, due, { amount: 44, updateFutureAmount: true }), 400)).code, "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
   assert.deepEqual(await ledger(creator, insurance.id), []);
   assert.deepEqual(await templateSplit(insurance.id), before);
   assert.equal(Number((await template(creator, insurance.id)).amount_cents), 4000);
+});
+
+test("regression: a split series line settled after the series editor read the split stays settled; the split write refuses (\"update-expense\")", { timeout: 180_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const insurance = await series(owner, { anchor: addDays(today(), -70), amount: 40, householdId, category: "insurance" });
+  const split = await templateSplit(insurance.id);
+  assert.deepEqual([split.type, split.lines[owner.id], split.lines[member.id]], ["equal", 2000, 2000]);
+  // The series editor read the split (nothing settled) and re-split it for
+  // 44.00; then a line is settled before its write commits.
+  const lines = [owner, member].map(({ id }) => ({ user_id: id, amount_cents: 2200, percentage: null, shares: null }));
+  await sql(`begin;
+    select set_config('moneko.settlement_split_write_expense_id', ${literal(insurance.id)}, true);
+    update public.expense_split_lines set is_settled = true, settled_at = now()
+    where split_group_id = ${literal(split.group)} and user_id = ${literal(member.id)};
+    commit;`);
+  const settled = await templateSplit(insurance.id);
+  const write = sql(`begin;
+    select set_config('request.jwt.claim.role', 'service_role', true);
+    select public.households_commit_recurring_template_split_v1(
+      ${literal(owner.id)}, ${literal(insurance.id)}, ${literal(split.group)}, ${literal(householdId)},
+      ${literal(split.payer)}, 'equal', 'EUR', 4400, null, ${literal(JSON.stringify(lines))}::jsonb,
+      '{"amount_cents": 4000, "currency": "EUR"}'::jsonb, null, '{}'::jsonb);
+    commit;`);
+  await assert.rejects(write, (error) => String(error.stderr).includes("settlement_split_group_with_settled_lines_is_immutable"));
+  const [line] = await sqlJson(`select is_settled, settled_at is not null as has_settled_at from public.expense_split_lines
+    where split_group_id = ${literal(split.group)} and user_id = ${literal(member.id)}`);
+  assert.deepEqual(line, { is_settled: true, has_settled_at: true }, "the settled line stays settled");
+  assert.deepEqual(await templateSplit(insurance.id), settled);
+  assert.equal(Number((await template(owner, insurance.id)).amount_cents), 4000);
+  // update-expense answers that refusal, and a fresh edit, with the same final 400.
+  assert.equal((await refused(owner, "update-expense", { expenseId: insurance.id, updates: { amount_cents: 4400 } }, 400)).code,
+    "VALIDATION_ERROR");
+  assert.deepEqual(await templateSplit(insurance.id), settled);
 });

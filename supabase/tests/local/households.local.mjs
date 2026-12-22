@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { actor, call, literal, ok, refused, sharedSpace, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, call, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 const today = new Date().toISOString().slice(0, 10);
 
@@ -244,4 +244,32 @@ test("regression: a settled split cannot be restructured or deleted and its sett
   assert.equal((await balance()).net_cents, 0);
   assert.deepEqual(unwrap(await member.client.rpc("households_settle_amount_and_notify_v2", settlement)), { ...applied, replayed: true });
   assert.deepEqual(await history(), settledHistory, "replaying the payment adds nothing");
+});
+
+test("regression: an amount edit of a shared expense whose split has a settled line is refused finally and changes nothing (\"update-expense\")", { timeout: 180_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const { data: expense } = await ok(owner, "save-expense", {
+    amount: 30, category: "groceries", currency: "EUR", date: new Date().toISOString().slice(0, 10), accountId: null,
+    categoryAlreadyResolved: true, idempotencyKey: randomUUID(), householdId,
+    customSplits: { splitType: "amount", memberSplits: [{ userId: owner.id, amount: 15 }, { userId: member.id, amount: 15 }] },
+  });
+  const state = async () => (await sqlJson(`select e.amount_cents, l.user_id, l.amount_cents as line_cents, l.is_settled
+    from public.expenses e join public.expense_split_lines l on l.split_group_id = e.split_group_id
+    where e.id = ${literal(expense.id)} order by l.user_id`)).map((row) => ({ ...row, amount_cents: Number(row.amount_cents), line_cents: Number(row.line_cents) }));
+  assert.equal((await state()).length, 2, "the expense is split");
+  // A settled line (legacy settlement records): the split can no longer change.
+  await sql(`begin;
+    select set_config('moneko.settlement_split_write_expense_id', ${literal(expense.id)}, true);
+    update public.expense_split_lines set is_settled = true, settled_at = now()
+    where split_group_id = (select split_group_id from public.expenses where id = ${literal(expense.id)}) and user_id = ${literal(member.id)};
+    commit;`);
+  const before = await state();
+  assert.deepEqual(before.map(({ is_settled }) => is_settled).sort(), [false, true]);
+  // 400 VALIDATION_ERROR: final in released Mobile (6.0.0+) and Desktop; a
+  // 500 was retried forever.
+  assert.deepEqual(await refused(owner, "update-expense", { expenseId: expense.id, updates: { amount_cents: 3300 } }, 400),
+    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR" });
+  assert.deepEqual(await state(), before);
 });

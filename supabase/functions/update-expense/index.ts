@@ -112,6 +112,11 @@ function isSettledSplitRefusal(error: { message?: string }): boolean {
   return SETTLED_SPLIT_REFUSALS.some((code) => message.includes(code));
 }
 
+// The stored split already has a settled line, so an edit that re-splits it
+// (an amount or currency change) can never apply. Answered like the split
+// RPCs' refusal: a final 400, never a retryable 500.
+class SettledSplitEditRefusal extends Error {}
+
 // guard_recurring_series_v1 refusals are final: the edit can never succeed
 // as sent. Counted as expected so a client regression that sends them in
 // volume still alerts.
@@ -2277,6 +2282,9 @@ Deno.serve(
           now,
         });
         if (!preservedSplit.ok) {
+          if (preservedSplit.code === "SETTLED_SPLIT") {
+            throw new SettledSplitEditRefusal(preservedSplit.error);
+          }
           throw new Error(preservedSplit.error);
         }
         pendingSplitCommit = {
@@ -2319,6 +2327,12 @@ Deno.serve(
             await ensurePendingCommitForExistingGroup();
           }
         } catch (error) {
+          if (error instanceof SettledSplitEditRefusal) {
+            return errorResponse(
+              "Cannot change splits after any lines have been settled",
+              "VALIDATION_ERROR",
+            );
+          }
           console.error(
             "[update-expense] Failed to prepare existing split update:",
             error,
