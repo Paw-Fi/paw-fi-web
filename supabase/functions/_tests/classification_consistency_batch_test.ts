@@ -106,6 +106,17 @@ async function runBatch(params: {
     const table = url.pathname.split("/").pop() ?? "";
     if (url.pathname.includes("/rpc/")) {
       rpcCalls.push(table);
+      if (table === "expense_import_semantic_key_occurrences") {
+        // The database's key of each row; nothing is stored with it yet.
+        const { p_rows } = await req.json();
+        return json(
+          p_rows.map((row: Record<string, unknown>, position: number) => ({
+            ordinal: position + 1,
+            semantic_key: JSON.stringify(row),
+            stored_occurrences: 0,
+          })),
+        );
+      }
       return json(table === "file_import_existing_keys" ? [] : null);
     }
     if (table === "expenses" && req.method === "POST") {

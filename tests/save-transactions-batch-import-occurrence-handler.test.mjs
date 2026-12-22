@@ -20,18 +20,44 @@ const env = {
 const inValues = (request, column) =>
   request.filters.find(([method, name]) => method === "in" && name === column)?.[2] ?? [];
 
-async function resend(body, headers) {
+// The database's key for a row; the handler never computes one itself.
+const databaseKey = (row) =>
+  ["user_id", "household_id", "account_id", "type", "date", "amount_cents", "currency", "category", "raw_text"]
+    .map((column) => String(row[column] ?? ""))
+    .join("|");
+
+// By default the first row was stored by an earlier attempt of this request,
+// and it is the one stored row with its semantic key. `stored(rows, keys)`
+// lists the stored rows instead, with the rows and request keys asked.
+const earlierAttempt = (rows, keys) => [{ user_id: OWNER, import_request_key: keys[0], semantic_key: databaseKey(rows[0]) }];
+
+async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0 } = {}) {
   let next = 500;
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: OWNER } }, error: null };
+    if (request.kind === "rpc") calls.push({ name: request.name, args: structuredClone(request.args) });
     if (request.kind === "rpc" && request.name === "file_import_existing_keys") {
-      // The first row was stored by an earlier attempt; it is also the one
-      // stored row with this semantic key.
+      // The receipt of the row an earlier attempt stored.
       return {
         data: [
-          { request_key: request.args.p_request_keys[0], existing_id: STORED, semantic_key: null, occurrences: 1 },
-          { request_key: null, existing_id: null, semantic_key: request.args.p_semantic_keys[0], occurrences: 1 },
+          { request_key: request.args.p_request_keys[receiptIndex], existing_id: STORED, semantic_key: null, occurrences: 1 },
         ],
+        error: null,
+      };
+    }
+    if (request.kind === "rpc" && request.name === "expense_import_semantic_key_occurrences") {
+      // As the database counts: the caller's rows stored under this
+      // request's keys are its replays, not stored duplicates.
+      const { p_rows: rows, p_user_id: user, p_request_keys: keys = [] } = request.args;
+      const rowsStored = stored(rows, keys).filter(
+        (row) => !(row.user_id === user && keys.includes(row.import_request_key)),
+      );
+      return {
+        data: rows.map((row, position) => ({
+          ordinal: position + 1,
+          semantic_key: databaseKey(row),
+          stored_occurrences: rowsStored.filter((s) => s.semantic_key === databaseKey(row)).length,
+        })),
         error: null,
       };
     }
@@ -40,10 +66,11 @@ async function resend(body, headers) {
     if (request.name === "user_contacts" && request.operation === "select")
       return { data: { id: "contact-1", user_id: OWNER, preferred_currency: "KRW" }, error: null };
     if (request.name === "expenses" && request.operation === "select") {
+      // Each key read asks for an exact count, as PostgREST answers it.
       const requestKeys = inValues(request, "import_request_key");
-      if (requestKeys.length) return { data: [{ id: STORED, import_request_key: requestKeys[0] }], error: null };
-      const semanticKeys = inValues(request, "import_semantic_key");
-      if (semanticKeys.length) return { data: [{ import_semantic_key: semanticKeys[0] }], error: null };
+      if (requestKeys.length)
+        return { data: [{ id: STORED, import_request_key: requestKeys[0] }], error: null, count: 1 };
+      assert.deepEqual(inValues(request, "import_semantic_key"), [], "semantic keys are not read by URL");
     }
     if (request.name === "expenses" && request.operation === "insert") {
       const row = { ...request.value, id: `00000000-0000-4000-8000-${String(++next).padStart(12, "0")}` };
@@ -79,10 +106,43 @@ test("a resent import request saves the identical row its first attempt did not"
   assert.deepEqual(verdicts, [[0, false, "request"], [1, true, "-"]]);
 });
 
+const workerBody = {
+  userId: OWNER, manualImportMode: true, fileImportLease: LEASE, skipSemanticDuplicates: true,
+  transactions: [0, 1].map((index) => ({ ...ride, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
+};
+const workerHeaders = { Authorization: "Bearer service", "X-Moneko-Internal-Key": env.INTERNAL_SERVICE_SECRET };
+
 test("the import worker's resent group saves the identical row its first attempt did not", async () => {
-  const verdicts = await resend({
-    userId: OWNER, manualImportMode: true, fileImportLease: LEASE, skipSemanticDuplicates: true,
-    transactions: [0, 1].map((index) => ({ ...ride, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
-  }, { Authorization: "Bearer service", "X-Moneko-Internal-Key": env.INTERNAL_SERVICE_SECRET });
+  const calls = [];
+  const verdicts = await resend(workerBody, workerHeaders, { calls });
   assert.deepEqual(verdicts, [[0, false, "request"], [1, true, "-"]]);
+  // The job's stored rows come from the worker RPC; semantic keys and their
+  // counts from the database, for the values each row is inserted with.
+  const receipts = calls.find((call) => call.name === "file_import_existing_keys");
+  assert.deepEqual(receipts.args.p_semantic_keys, []);
+  const keys = calls.find((call) => call.name === "expense_import_semantic_key_occurrences");
+  assert.deepEqual(keys.args.p_rows.map((row) => [row.user_id, row.amount_cents, row.currency, row.raw_text]), [
+    [OWNER, 140000, "KRW", "지하철"],
+    [OWNER, 140000, "KRW", "지하철"],
+  ]);
+});
+
+// The first attempt skipped row 0 (a copy of the ride stored before) and
+// stored row 1, which the user then gave another category. The resend answers
+// row 1 as its replay and still skips row 0: the stored ride is not taken off
+// the count because row 1's key has changed.
+test("the import worker's resend still skips the stored copy after the user recategorised the row it saved", async () => {
+  const calls = [];
+  const verdicts = await resend(workerBody, workerHeaders, {
+    calls,
+    receiptIndex: 1,
+    stored: (rows, keys) => [
+      { user_id: OWNER, import_request_key: null, semantic_key: databaseKey(rows[0]) },
+      { user_id: OWNER, import_request_key: keys[1], semantic_key: databaseKey({ ...rows[1], category: "transport" }) },
+    ],
+  });
+  assert.deepEqual(verdicts, [[0, false, "semantic"], [1, false, "request"]]);
+  const keys = calls.find((call) => call.name === "expense_import_semantic_key_occurrences");
+  assert.equal(keys.args.p_user_id, OWNER);
+  assert.deepEqual(keys.args.p_request_keys, [`file-import-v1:${JOB}:0`, `file-import-v1:${JOB}:1`]);
 });

@@ -72,6 +72,32 @@ before(async () => {
     )).rows[0].row_index,
     0,
   );
+  // Stored duplicates of an import are keyed and counted by the database.
+  const baseline = await readFile(
+    new URL(
+      "../supabase/migrations/20261205000000_production_schema_baseline.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const statement = (start) =>
+    baseline.slice(
+      baseline.indexOf(start),
+      baseline.indexOf("$$;", baseline.indexOf(start)) + 3,
+    );
+  await db.exec(
+    statement("CREATE FUNCTION public.normalize_import_dedupe_text(") +
+      statement("CREATE FUNCTION public.build_expense_import_semantic_key("),
+  );
+  await db.exec(
+    await readFile(
+      new URL(
+        "../supabase/migrations/20261222130000_import_semantic_keys_from_database.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   await db.query("delete from file_import_jobs where id=$1", [oldJob]);
   await db.query("delete from expenses where import_request_key=$1", [oldKey]);
   await db.query("delete from notification_events where user_id=$1", [
@@ -404,6 +430,19 @@ test(
               p.p_request_keys,
               p.p_semantic_keys,
             ])
+          );
+          return reply(result.rows);
+        }
+        if (
+          url.pathname.endsWith("/rpc/expense_import_semantic_key_occurrences")
+        ) {
+          const result = await db.query(
+            "select ordinal, semantic_key, stored_occurrences::integer from expense_import_semantic_key_occurrences($1::jsonb, $2::uuid, $3::text[])",
+            [
+              JSON.stringify(body().p_rows),
+              body().p_user_id,
+              body().p_request_keys,
+            ],
           );
           return reply(result.rows);
         }

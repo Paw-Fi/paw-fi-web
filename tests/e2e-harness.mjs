@@ -208,8 +208,28 @@ export async function learningDatabase({ hold = true } = {}) {
     throw new Error("Review the expense revision trigger fixture");
   }
   await db.exec(revisions.slice(expenseRevisionStart, expenseRevisionEnd));
+  // The import semantic key: computed by the production trigger, and read
+  // through the production RPC (standardScript routes it here).
+  await db.exec(await importSemanticKeySql);
   return db;
 }
+
+const importSemanticKeySql = (async () => {
+  const baseline = await migration("20261205000000_production_schema_baseline.sql");
+  const statement = (start, end) => {
+    const from = baseline.indexOf(start);
+    const to = baseline.indexOf(end, from);
+    if (from < 0 || to <= from) throw new Error(`Review the baseline statement ${start}`);
+    return baseline.slice(from, to + end.length);
+  };
+  return [
+    statement("CREATE FUNCTION public.normalize_import_dedupe_text(", "$$;"),
+    statement("CREATE FUNCTION public.build_expense_import_semantic_key(", "$$;"),
+    statement("CREATE FUNCTION public.set_expense_import_semantic_key(", "$$;"),
+    statement("CREATE TRIGGER trg_set_expense_import_semantic_key ", ";"),
+    await migration("20261222130000_import_semantic_keys_from_database.sql"),
+  ].join("\n");
+})();
 
 const quote = (name) => {
   if (typeof name !== "string" || !name.length) throw new Error(`Bad identifier ${name}`);
@@ -546,6 +566,16 @@ export function standardScript(pg, extra = () => undefined) {
           headers: request.headers,
         });
         return saved.error ? saved : { data: { expense: saved.data }, error: null };
+      }
+      // Stored duplicates of an import, keyed and counted by the database.
+      if (name === "expense_import_semantic_key_occurrences") {
+        const { p_rows, p_user_id, p_request_keys } = request.args;
+        const { rows } = await pg.query(
+          `select ordinal, semantic_key, stored_occurrences::integer as stored_occurrences
+           from public.expense_import_semantic_key_occurrences($1::jsonb, $2::uuid, $3::text[])`,
+          [JSON.stringify(p_rows), p_user_id, p_request_keys],
+        );
+        return { data: rows, error: null };
       }
       if (name === "claim_wallet_capture_event_v3")
         return { data: { status: "claimed", claimId: `claim-${request.args?.p_event_key ?? "x"}` }, error: null };

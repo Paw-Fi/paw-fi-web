@@ -17,6 +17,8 @@ const matches = (row, filters) => filters.every(([method, column, value]) => {
   if (method === "eq") return row[column] === value;
   if (method === "is") return value === null ? row[column] == null : row[column] === value;
   if (method === "in") return value.includes(row[column]);
+  // Paging by id, as the import key reads page.
+  if (method === "gt") return typeof row[column] === "string" && row[column] > value;
   return true; // order, limit, range
 });
 
@@ -76,6 +78,24 @@ function database({
         return { data: [{ processing_attempt_count: row.processing_attempt_count }], error: null };
       }
       if (name === "resolve_default_account") return { data: null, error: null };
+      if (name === "expense_import_semantic_key_occurrences") {
+        // The database keys each row as its trigger stores it, and counts the
+        // non-deleted rows stored with that key, except the caller's rows
+        // stored under this request's keys (its replays).
+        const key = (row) =>
+          ["user_id", "household_id", "account_id", "type", "date", "amount_cents", "currency", "category", "raw_text"]
+            .map((column) => String(row[column] ?? ""))
+            .join("|");
+        return {
+          data: request.args.p_rows.map((row, position) => ({
+            ordinal: position + 1,
+            semantic_key: key(row),
+            stored_occurrences: tables.expenses.filter((stored) => !stored.deleted_at && key(stored) === key(row) &&
+              !(stored.user_id === request.args.p_user_id && request.args.p_request_keys.includes(stored.import_request_key))).length,
+          })),
+          error: null,
+        };
+      }
       if (name === "households_create_transaction_with_split_v1") { // a Space transaction and its split, in one write
         const value = request.args.p_expense;
         tables.split_writes.push(request.args);

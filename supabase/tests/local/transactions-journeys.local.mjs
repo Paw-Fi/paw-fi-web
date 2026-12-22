@@ -893,6 +893,81 @@ test("regression: a file import stores exactly its valid rows; replays and dupli
   assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(foreignSpace)}`), []);
 });
 
+// The duplicate check reads stored rows by key, and the keys travel in the
+// read's URL. A full chunk of statement lines in other scripts made that URL
+// far longer than the API gateway accepts (HTTP 400), so the chunk failed the
+// same way on every retry.
+// The stored semantic key is the database's (its trigger computes it); a
+// separate TypeScript copy of that computation read combining marks and long
+// text differently, so re-imported Thai, Devanagari, ... rows were stored again.
+test("regression: a full multilingual import chunk is checked for stored duplicates and replays", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const lines = [
+    "Сільпо, супермаркет (Київ) — оплата карткою", "セブン-イレブン 渋谷道玄坂店 カード払い（交通系）",
+    "ร้านกาแฟอเมซอน สาขาสยามพารากอน, ชำระด้วยบัตร", "बिग बाज़ार (मुंबई) – कार्ड भुगतान, किराना",
+    "كارفور مصر، مدينة نصر (دفع بالبطاقة)", "스타벅스 강남역점 (체크카드), 아메리카노",
+    "আড়ং, ধানমন্ডি — পাঞ্জাবি", "مَطْعَمُ الْفَوَّالِ — فُولٌ وَطَعْمِيَّةٌ", "סוּפֶּר שׁוּפֶּרְסַל, תֵּל אָבִיב",
+    // Vietnamese typed with combining marks (NFD), as some keyboards do.
+    "Cà phê sữa đá, Phở bò tái".normalize("NFD"),
+    // Longer than the 80 characters the key keeps; with characters outside
+    // the Basic Multilingual Plane, which take two UTF-16 units each.
+    "Оплата комунальних послуг за грудень: електроенергія, газопостачання, водопостачання, вивезення сміття — особовий рахунок",
+    "𠮷野家 渋谷店 𩸽定食 𠮷野家 渋谷店 𩸽定食 𠮷野家 渋谷店 𩸽定食 𠮷野家 渋谷店 𩸽定食 𠮷野家 渋谷店 𩸽定食 𠮷野家 渋谷店 𩸽定食 カード払い",
+  ];
+  // 247 different purchases, then one purchase three times.
+  const rows = [
+    ...Array.from({ length: 247 }, (_, index) =>
+      importRow({ amount: 1 + index, description: `Synthetic ${lines[index % lines.length]} ${index}` })),
+    ...Array.from({ length: 3 }, () => importRow({ amount: 90, description: `Synthetic ${lines[0]}` })),
+  ];
+  const trace = importTrace(owner, "0-250");
+  const first = await importChunk(owner, trace, rows);
+  assert.equal(first.status, 200, first.text.slice(0, 500));
+  assert.deepEqual(verdicts(first), rows.map((_, index) => [index, true, "-"]));
+
+  // A resend of the chunk is its replay, row by row.
+  const replay = await importChunk(owner, trace, rows);
+  assert.equal(replay.status, 200, replay.text.slice(0, 500));
+  assert.deepEqual(verdicts(replay), rows.map((_, index) => [index, false, "request"]));
+
+  // The file again skips each stored row once; a fourth identical purchase is new.
+  const again = await importChunk(owner, importTrace(owner, "0-251"), [...rows, rows[249]]);
+  assert.equal(again.status, 200, again.text.slice(0, 500));
+  assert.deepEqual(verdicts(again), [
+    ...rows.map((_, index) => [index, false, "semantic"]),
+    [250, true, "-"],
+  ]);
+  assert.equal((await savedRows(owner)).length, 251);
+});
+
+// PostgREST answers at most max_rows (1000) rows per read. A purchase stored
+// more often than that must not hide another stored purchase checked in the
+// same read.
+test("regression: stored duplicates beyond one PostgREST page are still skipped", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const rent = importRow({ amount: 700, description: "Synthetic Оренда квартири" });
+  // Its key sorts after the rent's ("8000" > "70000" cents), so an unordered
+  // read through the key index returns the rent copies first.
+  const shop = importRow({ amount: 80, description: "Synthetic Сільпо" });
+  const fresh = importRow({ amount: 3, description: "Synthetic Нова Пошта" });
+  const stored = await importChunk(owner, importTrace(owner, "0-1"), [rent]);
+  assert.deepEqual(verdicts(stored), [[0, true, "-"]]);
+  // 1,050 more stored copies of the rent, ahead of the shop row in storage.
+  await sql(`insert into public.expenses
+    select (jsonb_populate_record(null::public.expenses, to_jsonb(e) || jsonb_build_object(
+      'id', gen_random_uuid(), 'import_request_key', null, 'idempotency_key', null,
+      'wallet_capture_idempotency_key', null))).*
+    from public.expenses e cross join generate_series(1, 1050)
+    where e.user_id = ${literal(owner.id)} and e.deleted_at is null`);
+  assert.deepEqual(verdicts(await importChunk(owner, importTrace(owner, "1-2"), [shop])), [[0, true, "-"]]);
+  assert.equal((await savedRows(owner)).length, 1052);
+
+  const again = await importChunk(owner, importTrace(owner, "0-3"), [rent, shop, fresh]);
+  assert.equal(again.status, 200, again.text.slice(0, 500));
+  assert.deepEqual(verdicts(again), [[0, false, "semantic"], [1, false, "semantic"], [2, true, "-"]]);
+  assert.equal((await savedRows(owner)).length, 1053);
+});
+
 test("regression: two concurrent sends of one import request store the row once and the later one answers as the request replay", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const trace = importTrace(owner, "0-1");

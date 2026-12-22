@@ -52,10 +52,11 @@ import {
   assertAccountInScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
+import { buildImportRequestKey } from "../shared/import-dedupe.ts";
 import {
-  buildImportRequestKey,
-  buildImportSemanticKey,
-} from "../shared/import-dedupe.ts";
+  readStoredSemanticKeys,
+  selectRowsByImportKeys,
+} from "./import-key-lookup.ts";
 import {
   buildHouseholdSplitRecords,
   createHouseholdTransactionWithSplit,
@@ -166,7 +167,6 @@ interface PreparedTransactionRecord {
   customSplits?: CustomSplits | null;
   payerUserId?: string | null;
   importRequestKey: string | null;
-  importSemanticKey: string;
 }
 
 export interface SaveTransactionsBatchSuccess {
@@ -827,18 +827,7 @@ export async function saveTransactionsBatchInternal(
       validationErrors.push({ index: i, error: "Invalid import request key" });
       continue;
     }
-    const importSemanticKey = buildImportSemanticKey({
-      userId,
-      householdId: householdIdForRecord,
-      accountId: accountIdForRecord,
-      type: tx.type,
-      amountCents,
-      currency,
-      date: tx.date,
-      category: effectiveCategory,
-      description: tx.description || "",
-    });
-
+    // import_semantic_key is not sent: the expenses trigger computes it.
     const baseRecord = {
       id: crypto.randomUUID(),
       contact_id: contactId,
@@ -871,7 +860,6 @@ export async function saveTransactionsBatchInternal(
         tx.isRecurring === true ? tx.recurrence_rule || null : null,
       idempotency_key: idempotencyKey,
       import_request_key: importRequestKey,
-      import_semantic_key: importSemanticKey,
     };
 
     if (tx.type === "income") {
@@ -889,7 +877,6 @@ export async function saveTransactionsBatchInternal(
         customSplits: tx.customSplits,
         payerUserId: tx.payerUserId,
         importRequestKey,
-        importSemanticKey,
       });
     } else {
       preparedRecords.push({
@@ -902,7 +889,6 @@ export async function saveTransactionsBatchInternal(
         customSplits: tx.customSplits,
         payerUserId: tx.payerUserId,
         importRequestKey,
-        importSemanticKey,
       });
     }
 
@@ -953,19 +939,67 @@ export async function saveTransactionsBatchInternal(
 
   const duplicateRequestKeys = new Map<string, Record<string, unknown>>();
   const duplicateSemanticKeyCounts = new Map<string, number>();
+  // The semantic key of each row, as the database will store it.
+  const semanticKeyOf = new Map<PreparedTransactionRecord, string>();
   const requestKeys = preparedRecords
     .map((record) => record.importRequestKey)
     .filter((key): key is string => !!key);
-  const semanticKeys =
+
+  // Nothing is saved yet; the client retries the whole request.
+  const failDuplicateCheck = async (
+    error: unknown,
+    phase: string,
+  ): Promise<never> => {
+    await reportEdgeFunctionError({
+      functionName: "save-transactions-batch",
+      error,
+      severity: "warning",
+      code: "IMPORT_DUPLICATE_CHECK_FAILED",
+      phase,
+      retryable: true,
+      persistence: "not_persisted",
+      userId: resolvedUserId,
+    });
+    const failure = new SaveTransactionsBatchError(
+      "Could not check import duplicates",
+      503,
+    );
+    failure.reported = true;
+    throw failure;
+  };
+
+  // The database computes the stored key (its trigger overwrites any sent
+  // value), so it is asked for each row's key, from the values the row is
+  // inserted with, and for the rows already stored with it. Rows this
+  // request stored (a resend after a lost reply, or an earlier attempt still
+  // running) are left out of that count in the same statement: they are
+  // answered as replays below, never as stored duplicates. Never rejects.
+  const storedSemanticKeysRead =
     body.skipSemanticDuplicates === true
-      ? preparedRecords.map((record) => record.importSemanticKey)
-      : [];
+      ? readStoredSemanticKeys(
+          supabase,
+          preparedRecords.map(({ record }) => ({
+            user_id: record.user_id,
+            household_id: record.household_id,
+            account_id: record.account_id,
+            type: record.type,
+            date: record.date,
+            amount_cents: record.amount_cents,
+            currency: record.currency,
+            category: record.category,
+            raw_text: record.raw_text,
+          })),
+          { userId: resolvedUserId, requestKeys },
+        )
+      : null;
 
   if (fileImportLease && requestKeys.length > 0) {
+    // Semantic keys are read with the other rows below; this asks only for
+    // the rows of the job stored before.
     const { data, error } = await supabase.rpc("file_import_existing_keys", {
       p_job: requestKeys[0].split(":")[1],
       p_request_keys: requestKeys,
-      p_semantic_keys: semanticKeys,
+      p_semantic_keys: [],
     });
     if (error || !Array.isArray(data)) {
       throw new SaveTransactionsBatchError(
@@ -976,38 +1010,41 @@ export async function saveTransactionsBatchInternal(
     for (const row of data) {
       if (row.request_key)
         duplicateRequestKeys.set(row.request_key, { id: row.existing_id });
-      if (row.semantic_key)
-        duplicateSemanticKeyCounts.set(
-          row.semantic_key,
-          Number(row.occurrences),
-        );
     }
-  } else if (requestKeys.length > 0 || semanticKeys.length > 0) {
-    const [existingRequestRows, existingSemanticRows] = await Promise.all([
-      requestKeys.length > 0
-        ? supabase
-            .from("expenses")
-            .select(
-              "id, import_request_key, import_semantic_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
-            )
-            .eq("user_id", resolvedUserId)
-            .in("import_request_key", requestKeys)
-            .is("deleted_at", null)
-        : Promise.resolve({ data: [], error: null }),
-      semanticKeys.length > 0
-        ? supabase
-            .from("expenses")
-            .select("import_semantic_key")
-            .in("import_semantic_key", semanticKeys)
-            .is("deleted_at", null)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+  } else if (requestKeys.length > 0) {
+    // Keys travel in the read's URL; each read carries as many as fit and
+    // is paged by id until every matching row is read.
+    const existingRequestRows = await selectRowsByImportKeys<any>(
+      requestKeys,
+      (chunk, withCount) =>
+        supabase
+          .from("expenses")
+          .select(
+            "id, import_request_key, import_semantic_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
+            withCount ? { count: "exact" } : undefined,
+          )
+          .eq("user_id", resolvedUserId)
+          .in("import_request_key", chunk)
+          .is("deleted_at", null),
+    );
 
     if (existingRequestRows.error) {
       console.error(
         "[save-transactions-batch] Failed to load import request keys:",
         existingRequestRows.error,
       );
+      // The unique (user_id, import_request_key) index refuses a second copy
+      // of a row this request stored before, and that insert answers as the
+      // replay. With duplicates skipped, those rows are also needed to count
+      // stored duplicates: without them a resend counts its own rows as
+      // stored duplicates of the identical rows sent with them, and skips
+      // rows that were never saved.
+      if (body.skipSemanticDuplicates === true) {
+        await failDuplicateCheck(
+          existingRequestRows.error,
+          "load_import_request_keys",
+        );
+      }
     } else if (Array.isArray(existingRequestRows.data)) {
       for (const existingRow of existingRequestRows.data) {
         const existingId =
@@ -1024,63 +1061,29 @@ export async function saveTransactionsBatchInternal(
         }
       }
     }
-
-    if (existingSemanticRows.error) {
-      console.error(
-        "[save-transactions-batch] Failed to load import semantic keys:",
-        existingSemanticRows.error,
-      );
-      // Without the stored keys the requested duplicate skip cannot work and
-      // every matching row would be imported again (the import-worker path
-      // above answers the same 503). Nothing is saved yet.
-      if (body.skipSemanticDuplicates === true) {
-        await reportEdgeFunctionError({
-          functionName: "save-transactions-batch",
-          error: existingSemanticRows.error,
-          severity: "warning",
-          code: "IMPORT_DUPLICATE_CHECK_FAILED",
-          phase: "load_import_semantic_keys",
-          retryable: true,
-          persistence: "not_persisted",
-          userId: resolvedUserId,
-        });
-        const failure = new SaveTransactionsBatchError(
-          "Could not check import duplicates",
-          503,
-        );
-        failure.reported = true;
-        throw failure;
-      }
-    } else if (Array.isArray(existingSemanticRows.data)) {
-      for (const existingRow of existingSemanticRows.data) {
-        const semanticKey =
-          typeof existingRow.import_semantic_key === "string"
-            ? existingRow.import_semantic_key
-            : null;
-        if (semanticKey) {
-          duplicateSemanticKeyCounts.set(
-            semanticKey,
-            (duplicateSemanticKeyCounts.get(semanticKey) || 0) + 1,
-          );
-        }
-      }
-    }
   }
 
-  // A row this request already stored (a resend after a lost reply) is
-  // answered as its replay below. It is not also a stored duplicate of the
-  // identical rows sent with it: occurrences count rows stored elsewhere.
-  for (const prepared of preparedRecords) {
-    const replayed = prepared.importRequestKey
-      ? duplicateRequestKeys.get(prepared.importRequestKey)
-      : undefined;
-    if (!replayed) continue;
-    const semanticKey =
-      typeof replayed["import_semantic_key"] === "string"
-        ? replayed["import_semantic_key"]
-        : prepared.importSemanticKey;
-    const stored = duplicateSemanticKeyCounts.get(semanticKey) ?? 0;
-    if (stored > 0) duplicateSemanticKeyCounts.set(semanticKey, stored - 1);
+  if (storedSemanticKeysRead) {
+    const storedSemanticKeys = await storedSemanticKeysRead;
+    if (storedSemanticKeys.error) {
+      console.error(
+        "[save-transactions-batch] Failed to load import semantic keys:",
+        storedSemanticKeys.error,
+      );
+      // Without the stored keys the requested duplicate skip cannot work and
+      // every matching row would be imported again.
+      await failDuplicateCheck(
+        storedSemanticKeys.error,
+        "load_import_semantic_keys",
+      );
+    }
+    storedSemanticKeys.data.forEach(({ key, stored }, position) => {
+      semanticKeyOf.set(preparedRecords[position], key);
+      // Rows asked in different calls may share a key: one count is used.
+      if (!duplicateSemanticKeyCounts.has(key)) {
+        duplicateSemanticKeyCounts.set(key, stored);
+      }
+    });
   }
 
   const expenseRecords: any[] = [];
@@ -1114,14 +1117,20 @@ export async function saveTransactionsBatchInternal(
       continue;
     }
 
-    const semanticOccurrence =
-      (seenSemanticKeyCounts.get(prepared.importSemanticKey) || 0) + 1;
-    seenSemanticKeyCounts.set(prepared.importSemanticKey, semanticOccurrence);
-    const existingSemanticCount =
-      duplicateSemanticKeyCounts.get(prepared.importSemanticKey) || 0;
+    // Set for every row when duplicates are skipped (the read above fails
+    // the request otherwise), and never read when they are kept.
+    const semanticKey = semanticKeyOf.get(prepared);
+    const semanticOccurrence = semanticKey
+      ? (seenSemanticKeyCounts.get(semanticKey) || 0) + 1
+      : 0;
+    if (semanticKey) seenSemanticKeyCounts.set(semanticKey, semanticOccurrence);
+    const existingSemanticCount = semanticKey
+      ? duplicateSemanticKeyCounts.get(semanticKey) || 0
+      : 0;
 
     if (
       body.skipSemanticDuplicates === true &&
+      semanticKey &&
       semanticOccurrence <= existingSemanticCount
     ) {
       results.push({
@@ -1309,7 +1318,9 @@ export async function saveTransactionsBatchInternal(
             return;
           }
           if (!recurringSeriesGuardFailure(writeResult.error)) {
-            rowWriteFailureCodes.push(String(writeResult.error.code ?? "unknown"));
+            rowWriteFailureCodes.push(
+              String(writeResult.error.code ?? "unknown"),
+            );
           }
           results.push({
             id: "",
@@ -1721,105 +1732,108 @@ function createSSEStream(
 if (import.meta.main) {
   Deno.serve(
     withEdgeErrorReporting(
-    "save-transactions-batch",
-    withCors(async (req: Request) => {
-      if (req.method === "OPTIONS") {
-        return new Response("ok", { headers: corsHeaders });
-      }
-
-      if (req.method !== "POST") {
-        return errorResponse("Method not allowed. Use POST.", 405);
-      }
-
-      const url = new URL(req.url);
-      const isStreamMode = url.searchParams.get("stream") === "true";
-
-      let body: RequestBody;
-      try {
-        body = await req.json();
-      } catch (_error) {
-        return errorResponse("Invalid JSON body", 400);
-      }
-
-      console.log("[save-transactions-batch] Incoming request:", {
-        debugTraceId: body.debugTraceId,
-        transactionCount: body.transactions?.length || 0,
-        householdId: body.householdId,
-        isPortfolio: body.isPortfolio,
-        progressOffset: body.progressOffset,
-        progressTotal: body.progressTotal,
-        stream: isStreamMode,
-        splitFields: body.fileImportLease
-          ? undefined
-          : body.transactions?.map((transaction, index) => ({
-              index,
-              type: transaction.type,
-              amount: transaction.amount,
-              category: transaction.category,
-              payerUserId: transaction.payerUserId,
-              customSplits: summarizeCustomSplits(transaction.customSplits),
-            })),
-      });
-
-      if (!Array.isArray(body.transactions) || body.transactions.length === 0) {
-        return errorResponse(
-          "transactions array is required and must not be empty",
-          400,
-        );
-      }
-
-      const MAX_BATCH_SIZE = 500;
-      if (body.transactions.length > MAX_BATCH_SIZE) {
-        return errorResponse(
-          `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
-          400,
-        );
-      }
-
-      if (isStreamMode) {
-        const stream = createSSEStream(req, body);
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            ...corsHeaders,
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            Connection: "keep-alive",
-          },
-        });
-      }
-
-      try {
-        const result = await saveTransactionsBatchInternal(req, body);
-        return new Response(JSON.stringify(result), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      } catch (error) {
-        if (error instanceof SaveTransactionsBatchError) {
-          const response = errorResponse(
-            error.message,
-            error.status,
-            error.code,
-          );
-          return error.reported ? markEdgeErrorReported(response) : response;
+      "save-transactions-batch",
+      withCors(async (req: Request) => {
+        if (req.method === "OPTIONS") {
+          return new Response("ok", { headers: corsHeaders });
         }
 
-        console.error("[save-transactions-batch] Error:", error);
-        await reportEdgeFunctionError({
-          functionName: "save-transactions-batch",
-          error,
-          context: {
-            step: "unhandled",
-          },
+        if (req.method !== "POST") {
+          return errorResponse("Method not allowed. Use POST.", 405);
+        }
+
+        const url = new URL(req.url);
+        const isStreamMode = url.searchParams.get("stream") === "true";
+
+        let body: RequestBody;
+        try {
+          body = await req.json();
+        } catch (_error) {
+          return errorResponse("Invalid JSON body", 400);
+        }
+
+        console.log("[save-transactions-batch] Incoming request:", {
+          debugTraceId: body.debugTraceId,
+          transactionCount: body.transactions?.length || 0,
+          householdId: body.householdId,
+          isPortfolio: body.isPortfolio,
+          progressOffset: body.progressOffset,
+          progressTotal: body.progressTotal,
+          stream: isStreamMode,
+          splitFields: body.fileImportLease
+            ? undefined
+            : body.transactions?.map((transaction, index) => ({
+                index,
+                type: transaction.type,
+                amount: transaction.amount,
+                category: transaction.category,
+                payerUserId: transaction.payerUserId,
+                customSplits: summarizeCustomSplits(transaction.customSplits),
+              })),
         });
-        return errorResponse(
-          "Failed to save transactions batch",
-          500,
-          "SERVER_ERROR",
-        );
-      }
-    }),
+
+        if (
+          !Array.isArray(body.transactions) ||
+          body.transactions.length === 0
+        ) {
+          return errorResponse(
+            "transactions array is required and must not be empty",
+            400,
+          );
+        }
+
+        const MAX_BATCH_SIZE = 500;
+        if (body.transactions.length > MAX_BATCH_SIZE) {
+          return errorResponse(
+            `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
+            400,
+          );
+        }
+
+        if (isStreamMode) {
+          const stream = createSSEStream(req, body);
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+              Connection: "keep-alive",
+            },
+          });
+        }
+
+        try {
+          const result = await saveTransactionsBatchInternal(req, body);
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        } catch (error) {
+          if (error instanceof SaveTransactionsBatchError) {
+            const response = errorResponse(
+              error.message,
+              error.status,
+              error.code,
+            );
+            return error.reported ? markEdgeErrorReported(response) : response;
+          }
+
+          console.error("[save-transactions-batch] Error:", error);
+          await reportEdgeFunctionError({
+            functionName: "save-transactions-batch",
+            error,
+            context: {
+              step: "unhandled",
+            },
+          });
+          return errorResponse(
+            "Failed to save transactions batch",
+            500,
+            "SERVER_ERROR",
+          );
+        }
+      }),
     ),
   );
 }
