@@ -1377,6 +1377,59 @@ test("regression: unlinked template splits (July template split migration) are r
   assert.deepEqual(await templateRow(club.id), before.club);
 });
 
+// Production 2026-12-19..22 (update-expense, phase commit_split_write): the
+// Mobile and Desktop recurring income editors send `source: null` for an
+// empty income source. The plain update clears the column, but the split RPCs
+// refused the same patch with P0001 "source must be text", a 500 the outboxes
+// retried.
+test("regression: a split edit with an empty income source (\"update-expense\") clears the source instead of failing with 500", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const f1 = firstOfMonth(1);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const storedSource = async (id) => (await templateRow(id)).source;
+  const splitCents = async (id) => (await groupLines((await templateRow(id)).split_group_id)).map(({ cents }) => cents);
+  // The recurring income editor's update payload.
+  const editorUpdates = (amountCents) => ({
+    amount_cents: amountCents, category: "salary", currency: "EUR", date: f1, is_recurring: true,
+    recurrence_rule: { frequency: "monthly", anchor_date: f1, projection_enabled: true },
+    household_id: householdId, account_id: null, raw_text: null, merchant: null,
+    merchant_id: null, merchant_structured_name: null, source: null,
+  });
+
+  // A Space income template without a split gains one (the editor sends customSplits).
+  const salary = await series(owner, { endpoint: "save-income", anchor: f1, amount: 40, householdId, category: "salary" });
+  await ok(owner, "update-expense", { expenseId: salary.id, householdId, updates: { source: "Employer" } });
+  assert.equal(await storedSource(salary.id), "Employer");
+  const added = await call(owner, "update-expense", {
+    expenseId: salary.id, householdId, updates: editorUpdates(6000), customSplits: split, payerUserId: owner.id,
+  });
+  assert.equal(added.status, 200, `adding a split with an empty source: ${added.text}`);
+  assert.equal(await storedSource(salary.id), null, "an empty source clears it, as without a split");
+  assert.deepEqual(await splitCents(salary.id), [3000, 3000]);
+
+  // A re-split of the now split template (the editor sends splitUpdate).
+  await ok(owner, "update-expense", { expenseId: salary.id, householdId, updates: { source: "Employer" } });
+  const resplit = await call(owner, "update-expense", {
+    expenseId: salary.id, householdId, updates: editorUpdates(6000), reSplitRequested: true, payerUserId: owner.id,
+    splitUpdate: { splitType: "amount", memberSplits: [{ userId: owner.id, amount: 20 }, { userId: member.id, amount: 40 }] },
+  });
+  assert.equal(resplit.status, 200, `re-splitting with an empty source: ${resplit.text}`);
+  assert.equal(await storedSource(salary.id), null);
+  assert.deepEqual(await splitCents(salary.id), [2000, 4000]);
+
+  // A one-off Space income goes through the same patch (households_commit_expense_split_write_with_patch_v3).
+  const bonus = (await ok(owner, "save-income", entry({ date: f1, amount: 30, householdId, category: "salary", customSplits: split }))).data;
+  await ok(owner, "update-expense", { expenseId: bonus.id, householdId, updates: { source: "Employer" } });
+  const oneOff = await call(owner, "update-expense", {
+    expenseId: bonus.id, householdId, updates: { amount_cents: 5000, source: null }, customSplits: split,
+  });
+  assert.equal(oneOff.status, 200, `a one-off split edit with an empty source: ${oneOff.text}`);
+  assert.equal(await storedSource(bonus.id), null);
+  assert.deepEqual(await splitCents(bonus.id), [2500, 2500]);
+});
+
 test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) count their lead from the owner's local day, once", { timeout: 240_000 }, async () => {
   const kolkata = await actor();
   const losAngeles = await actor();
