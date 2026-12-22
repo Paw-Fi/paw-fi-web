@@ -853,6 +853,8 @@ function requireWalletCaptureClaimId(claimId: string | null): string {
  */
 async function categorizeWithAI(params: {
   genAI?: GenerativeAIClient | null;
+  /** Counted (hashed) as the affected user of a degraded categorization. */
+  userId?: string | null;
   merchantName: string;
   transactionType: "expense" | "income";
   amount: number;
@@ -958,6 +960,7 @@ async function categorizeWithAI(params: {
       functionName: "save-wallet-transaction",
       error,
       phase: "ai_categorization",
+      userId: params.userId,
       // The transaction is still saved, with the fallback category: a
       // degraded success that alerts only when it becomes frequent.
       severity: "warning",
@@ -1924,6 +1927,7 @@ Deno.serve(async (req: Request) => {
           classify: (pastChoices) =>
             categorizeWithAI({
               captureId: idempotencyClaimId,
+              userId,
               genAI,
               merchantName: merchantDisplay,
               transactionType,
@@ -2003,6 +2007,7 @@ Deno.serve(async (req: Request) => {
           ? { category: verifiedHint, reviewed: true }
           : await categorizeWithAI({
               captureId: idempotencyClaimId,
+              userId,
               genAI,
               merchantName: merchantDisplay,
               transactionType,

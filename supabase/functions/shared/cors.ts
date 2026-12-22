@@ -1,3 +1,5 @@
+import { runInEdgeErrorScope } from "./edge-error-request-scope.ts";
+
 // Get the allowed origins from environment variable or use default
 // Support multiple origins separated by comma
 const allowedOriginsEnv =
@@ -65,12 +67,21 @@ export const corsHeaders = {
   "Access-Control-Allow-Origin": allowedOrigins[0],
 };
 
-/** Apply CORS at the response boundary so legacy helpers remain request-safe. */
+/**
+ * Apply CORS at the response boundary so legacy helpers remain request-safe.
+ * Also gives the request an edge error scope when no outer wrapper made one,
+ * so reports carry the request's verified user.
+ */
 export function withCors(
   handler: (request: Request) => Response | Promise<Response>,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
-    const response = await handler(request);
+    const response = await runInEdgeErrorScope(
+      request,
+      null,
+      async () => await handler(request),
+      { reuseExisting: true },
+    );
     const headers = new Headers(response.headers);
     headers.delete("Access-Control-Allow-Origin");
     const requestHeaders = getCorsHeaders(

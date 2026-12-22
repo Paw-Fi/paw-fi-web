@@ -42,6 +42,7 @@ import {
 import {
   markServerErrorReported,
   recordServerErrorResponse,
+  recordServerErrorUser,
   withServerErrorReporting,
 } from "./server-error-reporting.ts";
 import { computeBankExpenseUserOverrides } from "../shared/bank-expense-projection.ts";
@@ -353,6 +354,8 @@ Deno.serve(
       return errorResponse("Server configuration error", "SERVER_ERROR", 500);
     }
 
+    // Outside the try so the unhandled-error report counts the user.
+    let userId: string | null = null;
     try {
       // Parse request body
       const retryRequest = retriesRemaining > 0 ? req.clone() : null;
@@ -380,7 +383,6 @@ Deno.serve(
       const detection = detectGptRequest(req);
       const conversationId = detection.conversationId ?? null;
 
-      let userId: string | null = null;
       // True only when the caller proved their own identity with a session.
       let isAuthenticatedUserRequest = false;
 
@@ -492,6 +494,7 @@ Deno.serve(
       if (!userId) {
         return errorResponse("Authentication required", "UNAUTHORIZED", 401);
       }
+      recordServerErrorUser(req, userId);
 
       // Validate required fields
       if (
@@ -2586,6 +2589,7 @@ Deno.serve(
               isRecurringTemplate,
               hasPreviousSplitGroup: splitCommit.previousSplitGroupId != null,
             },
+            userId,
           });
           return markServerErrorReported(
             errorResponse(
@@ -2998,6 +3002,7 @@ Deno.serve(
         context: {
           step: "unhandled",
         },
+        userId,
       });
       return markServerErrorReported(
         errorResponse("An unexpected error occurred", "SERVER_ERROR", 500),

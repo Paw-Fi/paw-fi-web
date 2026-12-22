@@ -1,4 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import {
+  currentEdgeErrorScope,
+  isUuid,
+  runInEdgeErrorScope,
+} from "./edge-error-request-scope.ts";
 
 /**
  * Edge error reporting. Every report is classified so the digest can decide
@@ -78,19 +83,6 @@ export interface EdgeErrorRecord {
 
 type EdgeErrorTransport = (record: EdgeErrorRecord) => Promise<void>;
 
-interface RequestScope {
-  functionName: string;
-  requestId: string | null;
-  client: string | null;
-  /** An error or critical report was made while handling this request. */
-  reportedFailure: boolean;
-}
-
-interface ScopeStorage {
-  run<R>(store: RequestScope, callback: () => R): R;
-  getStore(): RequestScope | undefined;
-}
-
 const REPORT_TIMEOUT_MS = 1200;
 const SEVERITY_RANK: Record<EdgeErrorSeverity, number> = {
   info: 0,
@@ -100,16 +92,9 @@ const SEVERITY_RANK: Record<EdgeErrorSeverity, number> = {
   critical: 4,
 };
 
-// Request metadata follows each request through awaits. Loaded without a
-// top-level await (test loaders compile this module as a script); until it
-// is ready, or where it is unavailable, the reporter still works, only
+// Request metadata (shared/edge-error-request-scope.ts) follows each request
+// through awaits. Where it is unavailable the reporter still works, only
 // without request metadata and with possible duplicate generic reports.
-let requestScopes: ScopeStorage | null = null;
-const requestScopesReady: Promise<void> = import("node:async_hooks")
-  .then((module) => {
-    requestScopes = new module.AsyncLocalStorage<RequestScope>() as ScopeStorage;
-  })
-  .catch(() => {});
 
 let transportOverride: EdgeErrorTransport | null = null;
 const reportedResponses = new WeakSet<Response>();
@@ -128,7 +113,7 @@ export function setEdgeErrorTransportForTests(
 export function markEdgeErrorReported(response: Response): Response {
   reportedResponses.add(response);
   // Request-scoped as well: wrappers such as withCors rebuild the Response.
-  const scope = requestScopes?.getStore();
+  const scope = currentEdgeErrorScope();
   if (scope) scope.reportedFailure = true;
   return response;
 }
@@ -159,7 +144,7 @@ export async function buildEdgeErrorRecord(
 ): Promise<EdgeErrorRecord | null> {
   const severity = resolveEdgeErrorSeverity(input);
   if (severity === "info") return null;
-  const scope = requestScopes?.getStore();
+  const scope = currentEdgeErrorScope();
   const normalized = normalizeError(input.error);
   const message = scrubSensitiveText(
     truncate(normalized.message || "Unknown error", 2000),
@@ -173,7 +158,10 @@ export async function buildEdgeErrorRecord(
     cleanLabel(rawContext.phase) ??
     cleanLabel(rawContext.stage);
   const recovery = input.recovery ?? null;
-  const userId = input.userId ?? null;
+  // An explicit user wins; otherwise the request's verified user, if any.
+  const userId = isUuid(input.userId)
+    ? input.userId
+    : scope?.affectedUserId ?? null;
   const context = await sanitizeContext({
     ...rawContext,
     ...(normalized.details ? { errorDetails: normalized.details } : {}),
@@ -219,7 +207,7 @@ export async function reportEdgeFunctionError(
   const severity = resolveEdgeErrorSeverity(input);
   // Synchronous on purpose: a report started in the background still
   // suppresses the generic report of the same request.
-  const scope = requestScopes?.getStore();
+  const scope = currentEdgeErrorScope();
   if (scope && SEVERITY_RANK[severity] >= SEVERITY_RANK.error) {
     scope.reportedFailure = true;
   }
@@ -277,19 +265,9 @@ export function withEdgeErrorReporting<Info>(
   handler: (request: Request, info: Info) => Response | Promise<Response>,
 ): (request: Request, info: Info) => Promise<Response> {
   return async (request, info) => {
-    // Settled after the first request of an isolate; then immediate.
-    await requestScopesReady;
-    const scope: RequestScope = {
-      functionName,
-      requestId: firstHeader(request, [
-        "x-request-id",
-        "x-correlation-id",
-        "sb-request-id",
-      ]),
-      client: firstHeader(request, ["x-client-info"]),
-      reportedFailure: false,
-    };
     const run = async (): Promise<Response> => {
+      // Without a scope (unavailable runtime) nothing is suppressed.
+      const scope = currentEdgeErrorScope() ?? { reportedFailure: false };
       let response: Response;
       try {
         response = await handler(request, info);
@@ -334,8 +312,7 @@ export function withEdgeErrorReporting<Info>(
       }
       return response;
     };
-    const scopes = requestScopes as ScopeStorage | null;
-    return await (scopes ? scopes.run(scope, run) : run());
+    return await runInEdgeErrorScope(request, functionName, run);
   };
 }
 
@@ -771,14 +748,6 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-function firstHeader(request: Request, names: string[]): string | null {
-  for (const name of names) {
-    const value = request.headers.get(name)?.trim();
-    if (value) return truncate(value, 80);
-  }
-  return null;
-}
-
 function cleanLabel(value: unknown): string | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const label = String(value).trim();
@@ -791,23 +760,6 @@ function readEnv(name: string): string | null {
   } catch {
     return null;
   }
-}
-
-function isUuid(value: unknown): value is string {
-  if (typeof value !== "string" || value.length !== 36) return false;
-  for (let index = 0; index < value.length; index++) {
-    const character = value[index].toLowerCase();
-    const isDash = index === 8 || index === 13 || index === 18 || index === 23;
-    if (isDash ? character !== "-" : !isHex(character)) return false;
-  }
-  return true;
-}
-
-function isHex(character: string) {
-  return (
-    (character >= "0" && character <= "9") ||
-    (character >= "a" && character <= "f")
-  );
 }
 
 function isDigits(value: string) {

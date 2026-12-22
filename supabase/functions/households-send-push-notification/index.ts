@@ -648,6 +648,9 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
   const origin = req.headers.get("origin") || "";
   const corsHeaders = getCorsHeaders(origin);
   let activeNotificationEventId: string | undefined;
+  // The recipient, once the stored event is loaded: the affected user of a
+  // failed delivery (unknown while the event itself cannot be read).
+  let activeRecipientUserId: string | undefined;
 
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
@@ -758,6 +761,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       event_type,
       payload,
     } = body;
+    activeRecipientUserId = user_id;
 
     console.log("[send-push] Incoming request", {
       method: req.method,
@@ -884,6 +888,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         error: new Error("Firebase not configured"),
         code: "FCM_NOT_CONFIGURED",
         phase: "check_configuration",
+        userId: user_id,
         context: { eventId: notification_event_id, eventType: event_type },
       });
 
@@ -1289,6 +1294,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         error: statusUpdateError,
         code: "NOTIFICATION_STATUS_UPDATE_FAILED",
         phase: "mark_event_delivered",
+        userId: user_id,
         context: { eventId: notification_event_id, eventType: event_type },
       });
     }
@@ -1302,6 +1308,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         phase: "send_push",
         retryable: true,
         recovery: "retrying",
+        userId: user_id,
         context: {
           eventId: notification_event_id,
           eventType: event_type,
@@ -1338,6 +1345,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       code: "NOTIFICATION_EVENT_FAILED",
       phase: "handler",
       retryable: true,
+      userId: activeRecipientUserId,
       context: {
         step: "unhandled",
         eventId: activeNotificationEventId,

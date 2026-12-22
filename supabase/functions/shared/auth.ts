@@ -1,5 +1,7 @@
 /// <reference lib="deno.ns" />
 
+import { recordEdgeErrorAffectedUser } from "./edge-error-request-scope.ts";
+
 /**
  * Authentication utilities for Edge Functions
  *
@@ -180,7 +182,8 @@ export async function authenticateUser(
       };
     }
 
-    // Return authenticated user ID
+    // Verified: edge error reports of this request count this user (hashed).
+    recordEdgeErrorAffectedUser(user.id);
     return {
       success: true,
       userId: user.id,
@@ -361,6 +364,8 @@ export async function authenticateUserOrInternal(
       };
     }
 
+    // The stored owner of the connection an authenticated internal caller named.
+    recordEdgeErrorAffectedUser(connection.user_id);
     return {
       success: true,
       userId: connection.user_id,

@@ -37,6 +37,7 @@ const REAL_MODULES = [
   "shared/transaction-privacy.ts",
   "shared/space-expense-permissions.ts",
   "shared/recurrence-anchor.ts",
+  "shared/edge-error-request-scope.ts",
 ].map((path) => new URL(path, functionsDir).href);
 
 /** Never reached by a personal, manually entered, non-recurring edit. */

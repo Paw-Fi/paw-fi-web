@@ -6,6 +6,7 @@ interface ServerErrorReport {
   functionName: string;
   error: unknown;
   context?: Record<string, unknown>;
+  userId?: string | null;
 }
 
 interface ServerErrorDescription {
@@ -18,6 +19,12 @@ type Reporter = (input: ServerErrorReport) => Promise<unknown>;
 const FUNCTION_NAME = "update-expense";
 const reportedResponses = new WeakSet<Response>();
 const describedResponses = new WeakMap<Response, ServerErrorDescription>();
+const requestUsers = new WeakMap<Request, string>();
+
+/** The authenticated user of a request, counted (hashed) as affected. */
+export function recordServerErrorUser(request: Request, userId: string): void {
+  requestUsers.set(request, userId);
+}
 
 export function recordServerErrorResponse(
   response: Response,
@@ -51,6 +58,7 @@ export function withServerErrorReporting(
           status: response.status,
           code: description?.code ?? null,
         },
+        userId: requestUsers.get(request) ?? null,
       });
     } catch (reportError) {
       console.warn("[update-expense] server error report failed", reportError);
