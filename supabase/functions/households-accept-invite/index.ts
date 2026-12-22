@@ -142,7 +142,7 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
         EXPIRED: { status: 410, message: "This invitation has expired" },
         INVALID_STATUS: {
           status: 409,
-          message: "This invitation is not pending",
+          message: "This invitation is no longer valid",
         },
         PRIVATE_SPACE: {
           status: 400,

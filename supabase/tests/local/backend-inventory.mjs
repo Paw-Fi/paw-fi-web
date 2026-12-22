@@ -64,7 +64,7 @@ export const liveSuites = {
   ],
   "spaces-boundaries.local.mjs": [
     "delete-expense", "delete-wallet", "households-accept-invite", "households-create-invite", "households-revoke-invite",
-    "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
+    "households-summary", "households-validate-invite", "list-wallets", "save-expense", "save-wallet", "update-expense",
   ],
   "recurring-journeys.local.mjs": [
     "confirm-recurring-occurrence", "delete-recurring-template", "list-recurring-occurrences", "list-wallets",

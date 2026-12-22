@@ -118,8 +118,10 @@ raw duplicate-key failure (row stored once); `update-expense` `is_recurring:true
 index (converges later); an old app's fee edit racing deletion of the transfer's
 destination wallet can still deadlock (retryable); create-transfer retry after
 the wallet is archived returns 404; `save-wallet` has no idempotency key;
-`twilio-sms-receiver` (unused) logs SMS bodies. Product decisions: pending
-invites outlive the inviter's role; creator/admin/owner may hide a paid split
+`twilio-sms-receiver` (unused) logs SMS bodies. Product decisions:
+pending invites outlive the inviter's role (decided 2026-12-22: an invite is
+refused with `INVALID_STATUS` once its creator is no longer a Space owner or
+admin, `20261222164500`); creator/admin/owner may hide a paid split
 expense; whole-Space deletion with settlement history; plain members may change
 another member's Pocket assignment; Plaid `bank_fee` rows count 0 in Pockets.
 

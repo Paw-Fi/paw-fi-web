@@ -31,11 +31,12 @@ function harness(endpoint, options = {}) {
     auth: {
       getUser: async () => ({
         data: {
-          user: options.unauthorized
-            ? null
-            : { id: userId, email: "user@example.com" },
+          user:
+            options.unauthorized || options.userError
+              ? null
+              : { id: userId, email: "user@example.com" },
         },
-        error: null,
+        error: options.userError ?? null,
       }),
     },
     rpc: async (name, body) => {
@@ -110,23 +111,35 @@ function harness(endpoint, options = {}) {
           };
         if (table === "invites" && endpoint.includes("reminders")) {
           return {
-            data: filters.some(
-              ([key, value]) => key === "is_reusable" && value === false,
-            )
-              ? []
-              : [
-                  {
-                    ...invite,
-                    created_at: new Date(
-                      Date.now() - 4 * 86400000,
-                    ).toISOString(),
-                    reminder_count: 0,
-                    last_reminder_sent_at: null,
-                  },
-                ],
+            data: options.reminderInvites
+              ? options.reminderInvites
+              : filters.some(
+                    ([key, value]) => key === "is_reusable" && value === false,
+                  )
+                ? []
+                : [
+                    {
+                      ...invite,
+                      created_at: new Date(
+                        Date.now() - 4 * 86400000,
+                      ).toISOString(),
+                      reminder_count: 0,
+                      last_reminder_sent_at: null,
+                    },
+                  ],
             error: null,
           };
         }
+        const readsCreator = filters.some(([, value]) => value === inviterId);
+        if (
+          table === "household_members" &&
+          (readsCreator ? options.creatorError : options.membershipError)
+        )
+          return { data: null, error: { message: "private details" } };
+        if (table === "household_members" && endpoint.includes("reminders"))
+          return { data: options.creators ?? [], error: null };
+        if (table === "users" && endpoint.includes("reminders"))
+          return { data: [{ id: inviterId, full_name: "山田" }], error: null };
         const defaults = {
           invites: options.invite ?? invite,
           households: {
@@ -135,11 +148,16 @@ function harness(endpoint, options = {}) {
             owner_id: inviterId,
             is_portfolio: options.private === true,
           },
-          household_members:
-            options.membership ??
-            (endpoint.includes("create") || endpoint.includes("revoke")
-              ? { role: options.actorRole ?? "admin" }
-              : null),
+          household_members: filters.some(
+            ([key, value]) => key === "user_id" && value === inviterId,
+          )
+            ? options.creator === undefined
+              ? { id: "member-creator" }
+              : options.creator
+            : (options.membership ??
+              (endpoint.includes("create") || endpoint.includes("revoke")
+                ? { role: options.actorRole ?? "admin" }
+                : null)),
           users: { id: userId, full_name: "山田", email: "user@example.com" },
           subscriptions: options.activeSubscription
             ? { plan: "plus", status: "active", user_id: inviterId }
@@ -393,6 +411,90 @@ for (const status of ["expired", "revoked", "accepted"]) {
     assert.equal(result.status, status === "accepted" ? 409 : 410);
   });
 }
+
+test("validation refuses an invite whose creator may no longer invite, and never guesses when that read fails", async () => {
+  const gone = harness("households-validate-invite", { creator: null });
+  const refusedInvite = await gone.request();
+  assert.equal(refusedInvite.status, 409);
+  assert.deepEqual(refusedInvite.body, {
+    valid: false,
+    error: "This invitation is no longer valid",
+    error_code: "INVALID_STATUS",
+  });
+  const lookup = gone.calls.find(
+    (call) =>
+      call.table === "household_members" &&
+      call.filters.some(([, value]) => value === inviterId),
+  );
+  // Compared as JSON: the endpoint runs in another realm.
+  assert.equal(
+    JSON.stringify(lookup.filters),
+    JSON.stringify([
+      ["household_id", householdId],
+      ["user_id", inviterId],
+      ["role", ["owner", "admin"]],
+    ]),
+  );
+  const inside = harness("households-validate-invite", {
+    creator: null,
+    membership: { id: "member-1", role: "member" },
+  });
+  assert.equal((await inside.request()).body.error_code, "ALREADY_MEMBER");
+  // With the creator gone, a guess would be a final refusal of someone who may
+  // already be a member.
+  for (const failure of [
+    { creatorError: true },
+    { creator: null, membershipError: true },
+    { creator: null, userError: { name: "AuthRetryableFetchError" } },
+  ]) {
+    const failed = await harness(
+      "households-validate-invite",
+      failure,
+    ).request();
+    assert.equal(failed.status, 500);
+    assert.equal(failed.body.error_code, undefined);
+  }
+  const badToken = await harness("households-validate-invite", {
+    userError: { name: "AuthApiError" },
+  }).request();
+  assert.equal(
+    badToken.body.valid,
+    true,
+    "a token naming nobody still previews",
+  );
+});
+
+test("reminders skip an invite whose creator may no longer invite, and stop when that read fails", async () => {
+  const pending = {
+    ...invite,
+    is_reusable: false,
+    invited_user_id: null,
+    created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
+    reminder_count: 0,
+    last_reminder_sent_at: null,
+  };
+  const elsewhere = { household_id: "another-space", user_id: inviterId };
+  const creator = { household_id: householdId, user_id: inviterId };
+  for (const [creators, reminded] of [
+    [[elsewhere], false],
+    [[creator], true],
+  ]) {
+    const h = harness("households-process-invite-reminders", {
+      reminderInvites: [pending],
+      creators,
+    });
+    const result = await h.request({}, "Bearer test-service");
+    assert.equal(result.status, 200);
+    assert.equal(h.notifications.length > 0, reminded);
+  }
+  const failed = harness("households-process-invite-reminders", {
+    reminderInvites: [pending],
+    creatorError: true,
+    membershipError: true,
+  });
+  assert.equal((await failed.request({}, "Bearer test-service")).status, 500);
+  assert.equal(failed.notifications.length, 0);
+});
 
 test("validation expiry is read-only and never overwrites a concurrent lifecycle change", async () => {
   const h = harness("households-validate-invite", {

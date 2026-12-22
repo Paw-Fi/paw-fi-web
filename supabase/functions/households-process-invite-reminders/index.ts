@@ -149,9 +149,32 @@ async function getEligibleInvites(
     throw new Error(`Failed to fetch eligible invites: ${error.message}`);
   }
 
+  // An invite is refused once its creator is no longer a Space owner or admin
+  // (households_accept_invite_v1), so nobody is reminded to use it.
+  const { data: creators, error: creatorsError } = data?.length
+    ? await supabase
+        .from("household_members")
+        .select("household_id, user_id")
+        .in("household_id", [...new Set(data.map((i: any) => i.household_id))])
+        .in("user_id", [...new Set(data.map((i: any) => i.inviter_id))])
+        .in("role", ["owner", "admin"])
+    : { data: [], error: null };
+
+  if (creatorsError) {
+    console.error("Error fetching invite creators:", creatorsError);
+    throw new Error(`Failed to fetch invite creators: ${creatorsError.message}`);
+  }
+
+  const mayInvite = new Set(
+    (creators || []).map((m: any) => `${m.household_id}:${m.user_id}`),
+  );
+  const usableInvites = (data || []).filter((invite: any) =>
+    mayInvite.has(`${invite.household_id}:${invite.inviter_id}`),
+  );
+
   const userIds = [
     ...new Set(
-      (data || [])
+      usableInvites
         .flatMap((invite: any) => [invite.inviter_id, invite.invited_user_id])
         .filter(Boolean),
     ),
@@ -176,7 +199,7 @@ async function getEligibleInvites(
   );
 
   // Transform the data to a cleaner structure
-  const eligibleInvites: EligibleInvite[] = (data || []).map((invite: any) => ({
+  const eligibleInvites: EligibleInvite[] = usableInvites.map((invite: any) => ({
     id: invite.id,
     token: invite.token,
     household_id: invite.household_id,

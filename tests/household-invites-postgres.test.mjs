@@ -72,6 +72,19 @@ before(async () => {
       "utf8",
     ),
   );
+  // Everyone except the invites' creator, who is a member before anyone joins.
+  await db.exec(
+    `create view joined_members as select * from household_members where user_id <> '${owner}'`,
+  );
+  await db.exec(
+    await readFile(
+      new URL(
+        "../supabase/migrations/20261222164500_invite_creator_authority.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
 });
 after(async () => {
   if (db) await db.close();
@@ -80,7 +93,14 @@ beforeEach(async () => {
   await db.exec(
     "reset role; delete from household_members; delete from invites where token <> 'legacy'; update households set is_portfolio=false;",
   );
+  await seedCreator();
 });
+// Every test invite is created by the Space owner, who must still be one.
+const seedCreator = () =>
+  db.query(
+    "insert into household_members(household_id,user_id,role) values($1,$2,'owner')",
+    [household, owner],
+  );
 const scalar = async (sql, params = []) =>
   (await db.query(sql, params)).rows[0].value;
 const accept = (token, user = first) =>
@@ -126,7 +146,7 @@ test("PG reusable invite admits many users with selected role and remains pendin
     assert.equal(result.household_id, household);
     assert.equal(result.inviter_id, owner);
   }
-  const rows = (await db.query("select role from household_members")).rows;
+  const rows = (await db.query("select role from joined_members")).rows;
   assert.deepEqual(
     rows.map((row) => row.role),
     ["member", "member"],
@@ -155,7 +175,7 @@ test("PG one reusable admin link admits one hundred distinct people", async () =
   }
   assert.equal(
     await scalar(
-      "select count(*)::int as value from household_members where role='admin'",
+      "select count(*)::int as value from joined_members where role='admin'",
     ),
     100,
   );
@@ -171,10 +191,6 @@ test("PG retries and existing owners retain membership role without claiming new
   const retry = await accept("link");
   assert.equal(retry.member_id, joined.member_id);
   assert.equal(retry.member_created, false);
-  await db.query(
-    "insert into household_members(household_id,user_id,role) values($1,$2,'owner')",
-    [household, owner],
-  );
   assert.equal((await accept("link", owner)).member_created, false);
   assert.equal(
     await scalar(
@@ -214,7 +230,7 @@ test("PG existing member success does not consume another single-use link or cha
     "pending",
   );
   assert.equal(
-    await scalar("select role as value from household_members"),
+    await scalar("select role as value from joined_members"),
     "member",
   );
 });
@@ -229,12 +245,37 @@ for (const reusable of [false, true]) {
       await insert({ reusable, status, expires });
       assert.equal((await accept("link")).error_code, code);
       assert.equal(
-        await scalar("select count(*)::int as value from household_members"),
+        await scalar("select count(*)::int as value from joined_members"),
         0,
       );
     });
   }
 }
+
+test("PG an invite whose creator is demoted or gone admits nobody new, and works again for a current admin", async () => {
+  await insert({ role: "admin" });
+  await accept("link", second);
+  const creatorRole = (role) =>
+    db.query("update household_members set role=$2 where user_id=$1", [
+      owner,
+      role,
+    ]);
+  await creatorRole("member");
+  assert.deepEqual(await accept("link"), {
+    success: false,
+    error_code: "INVALID_STATUS",
+  });
+  assert.equal((await accept("link", second)).member_created, false);
+  await creatorRole("admin");
+  assert.equal((await accept("link")).member_created, true);
+  await db.exec("delete from household_members");
+  for (const user of [owner, first])
+    assert.equal((await accept("link", user)).error_code, "INVALID_STATUS");
+  assert.equal(
+    await scalar("select status as value from invites where token='link'"),
+    "pending",
+  );
+});
 
 test("PG missing/private invitations do not create membership", async () => {
   assert.equal((await accept("missing")).error_code, "NOT_FOUND");
@@ -242,7 +283,7 @@ test("PG missing/private invitations do not create membership", async () => {
   await db.exec("update households set is_portfolio=true");
   assert.equal((await accept("link")).error_code, "PRIVATE_SPACE");
   assert.equal(
-    await scalar("select count(*)::int as value from household_members"),
+    await scalar("select count(*)::int as value from joined_members"),
     0,
   );
 });
@@ -268,7 +309,7 @@ test("PG invite consumption failure rolls back newly inserted membership", async
   try {
     await assert.rejects(() => accept("link"), /test acceptance failure/);
     assert.equal(
-      await scalar("select count(*)::int as value from household_members"),
+      await scalar("select count(*)::int as value from joined_members"),
       0,
     );
     assert.equal(
@@ -290,7 +331,7 @@ test("PG expiry uses wall clock even when transaction began before expiry", asyn
   try {
     assert.equal((await accept("link")).error_code, "EXPIRED");
     assert.equal(
-      await scalar("select count(*)::int as value from household_members"),
+      await scalar("select count(*)::int as value from joined_members"),
       0,
     );
   } finally {
@@ -365,10 +406,6 @@ test("PG authenticated users cannot join a known space directly with any role", 
 });
 
 test("PG direct invitation creation is denied even for current owners", async () => {
-  await db.query(
-    "insert into household_members(household_id,user_id,role) values($1,$2,'owner')",
-    [household, owner],
-  );
   await db.exec(
     `select set_config('request.jwt.claim.sub', '${owner}', false); set role authenticated`,
   );
@@ -435,6 +472,7 @@ test("PG owner creation trigger and service-role writes survive policy hardening
   );
   await db.exec("reset role; delete from household_members;");
   await db.query("delete from households where id=$1", [newHousehold]);
+  await seedCreator();
   await db.exec("set role service_role");
   await insert();
   const accepted = await accept("link");
@@ -461,7 +499,7 @@ test("PG queued duplicate/different-user calls return one single-use winner", as
   assert.equal(results[1].success, true);
   assert.equal(results[2].error_code, "ACCEPTED");
   assert.equal(
-    await scalar("select count(*)::int as value from household_members"),
+    await scalar("select count(*)::int as value from joined_members"),
     1,
   );
 });

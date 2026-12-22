@@ -291,6 +291,115 @@ test("regression: a single-use invitation racing two joiners, or a revoke, admit
   }
 });
 
+test("regression: an invitation is valid only while its creator is still a Space owner or admin; demoting, removing or losing the creator refuses it in the preview and on accept", { timeout: 300_000 }, async () => {
+  // Owner decision 2026-12-22 (20261222164500): owners and admins create member
+  // and admin invitations, so a creator who is neither any more admits nobody.
+  const owner = await actor();
+  const [demoted, removed, left, steady] = await Promise.all(Array.from({ length: 4 }, actor));
+  const [joiner, viaAdmin, viaAdminTwo, viaOwner, viaOwnerTwo] = await Promise.all(Array.from({ length: 5 }, actor));
+  const householdId = await space(owner, [demoted, removed, left, steady].map((who) => ({ who, role: "admin" })));
+  const create = (who, invited_role) => ok(who, "households-create-invite", {
+    household_id: householdId, invited_role, is_reusable: true, expires_in_days: 0,
+  }).then(({ token }) => token);
+  const links = async (who) => [await create(who, "member"), await create(who, "admin")];
+  const membership = (target) => (query) => query.eq("household_id", householdId).eq("user_id", target.id).select("user_id");
+  const setRole = async (target, role) => assert.equal(unwrap(await membership(target)(
+    owner.client.from("household_members").update({ role }))).length, 1);
+  const remove = async (who, target) => assert.equal(unwrap(await membership(target)(
+    who.client.from("household_members").delete())).length, 1);
+  const usable = async (who, token) => {
+    assert.equal((await ok(null, "households-validate-invite", { token })).valid, true);
+    assert.equal((await ok(who, "households-validate-invite", { token })).valid, true);
+  };
+  const noLongerValid = async (who, token) => {
+    for (const reply of [
+      await refused(null, "households-validate-invite", { token }, 409),
+      await refused(who, "households-validate-invite", { token }, 409),
+      await refused(who, "households-accept-invite", { token }, 409),
+    ]) {
+      assert.deepEqual([reply.error_code, reply.error], ["INVALID_STATUS", "This invitation is no longer valid"]);
+      assert.equal(reply.household, undefined, "a refused invitation reveals nothing about the Space");
+    }
+    assert(!(await roster(householdId)).some((row) => row.startsWith(`${who.id}:`)), "nobody joined");
+    assert.equal((await inviteState(token)).status, "pending");
+  };
+
+  const [demotedLinks, removedLinks, leftLinks, steadyLinks, ownerLinks] =
+    [await links(demoted), await links(removed), await links(left), await links(steady), await links(owner)];
+  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks]) await usable(joiner, token);
+
+  await setRole(demoted, "member");
+  await remove(owner, removed);
+  await remove(left, left);
+  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks]) await noLongerValid(joiner, token);
+  // Their own link no longer brings a former admin back, as admin or otherwise.
+  for (const token of removedLinks) await noLongerValid(removed, token);
+  for (const token of leftLinks) await noLongerValid(left, token);
+
+  // Someone already inside keeps the ALREADY_MEMBER answer, whoever made the link.
+  for (const who of [demoted, steady, owner]) {
+    const [, adminLink] = demotedLinks;
+    assert.equal((await refused(who, "households-validate-invite", { token: adminLink }, 409)).error_code, "ALREADY_MEMBER");
+    const before = await roster(householdId);
+    assert.equal((await ok(who, "households-accept-invite", { token: adminLink })).success, true);
+    assert.deepEqual(await roster(householdId), before, "accepting again changes no role");
+  }
+
+  // Invitations from a current admin and from the owner still work, with their role.
+  for (const [who, token, role] of [
+    [viaAdmin, steadyLinks[0], "member"], [viaAdminTwo, steadyLinks[1], "admin"],
+    [viaOwner, ownerLinks[0], "member"], [viaOwnerTwo, ownerLinks[1], "admin"],
+  ]) {
+    await usable(who, token);
+    assert.equal((await ok(who, "households-accept-invite", { token })).success, true);
+    assert((await roster(householdId)).includes(`${who.id}:${role}`));
+  }
+
+  // The rule reads the creator's current role: made admin again, their link works again.
+  await setRole(demoted, "admin");
+  await usable(joiner, demotedLinks[0]);
+  assert.equal((await ok(joiner, "households-accept-invite", { token: demotedLinks[0] })).success, true);
+  assert((await roster(householdId)).includes(`${joiner.id}:member`));
+});
+
+test("regression: an accept racing its creator's demotion or removal waits for it and admits nobody", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const [demoted, removed, first, second] = await Promise.all(Array.from({ length: 4 }, actor));
+  const householdId = await space(owner, [{ who: demoted, role: "admin" }, { who: removed, role: "admin" }]);
+  const membershipId = async (who) => (await sqlJson(`select id from public.household_members
+    where household_id = ${literal(householdId)} and user_id = ${literal(who.id)}`))[0].id;
+  // The change is made but not committed while the accept arrives, so the accept
+  // starts from a snapshot in which the creator is still an admin.
+  for (const [creator, joiner, change] of [
+    [demoted, first, "update public.household_members set role = 'member' where id = :'fixture_id' returning id;"],
+    [removed, second, "delete from public.household_members where id = :'fixture_id' returning id;"],
+  ]) {
+    const { token } = await ok(creator, "households-create-invite", { household_id: householdId, invited_role: "admin" });
+    const [reply] = await overlapWrites(change, await membershipId(creator), [
+      () => call(joiner, "households-accept-invite", { token }),
+    ]);
+    assert.deepEqual([reply.status, reply.body.error_code], [409, "INVALID_STATUS"], reply.text);
+    assert.deepEqual(await inviteState(token), { status: "pending", role: "admin" });
+  }
+  assert.deepEqual(await roster(householdId), [`${owner.id}:owner`, `${demoted.id}:member`].sort());
+
+  // The other order: an accept that has not committed yet holds the creator's
+  // role, so the demotion waits and applies after the new member is in.
+  const [creator, third] = await Promise.all([actor(), actor()]);
+  const seat = await ok(owner, "households-create-invite", { household_id: householdId, invited_role: "admin" });
+  await ok(creator, "households-accept-invite", { token: seat.token });
+  const { token } = await ok(creator, "households-create-invite", { household_id: householdId, invited_role: "member" });
+  const creatorRow = await membershipId(creator);
+  const [demotion] = await overlapWrites(`select :'fixture_id'
+    where (public.households_accept_invite_v1(${literal(token)}, ${literal(third.id)}) ->> 'member_created')::boolean;`, creatorRow, [
+    async () => owner.client.from("household_members").update({ role: "member" }).eq("id", creatorRow).select("role"),
+  ]);
+  assert.deepEqual(unwrap(demotion), [{ role: "member" }]);
+  assert.deepEqual(await roster(householdId), [
+    `${owner.id}:owner`, `${demoted.id}:member`, `${creator.id}:member`, `${third.id}:member`,
+  ].sort());
+});
+
 test("regression: same payment key sent twice at once records one payment; a settlement racing a re-split or a delete never leaves a paid expense changed or removed", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const member = await actor();

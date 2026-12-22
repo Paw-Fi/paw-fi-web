@@ -207,7 +207,7 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       return new Response(
         JSON.stringify({
           valid: false,
-          error: "This invitation is not pending",
+          error: "This invitation is no longer valid",
           error_code: "INVALID_STATUS",
         } as ValidateInviteResponse),
         {
@@ -223,21 +223,50 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       invited_role: invite.invited_role,
     };
 
+    // A failed read is retryable, never a verdict about the invite.
+    const lookupFailed = async (error: unknown, code: string) => {
+      await reportEdgeFunctionError({
+        functionName: "households-validate-invite",
+        error,
+        code,
+        phase: "load_membership",
+        retryable: true,
+      });
+      return new Response(
+        JSON.stringify({
+          valid: false,
+          error: "Failed to validate invitation",
+        } as ValidateInviteResponse),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    };
+
     // If user is authenticated, check if they're already a member
     const authHeader = req.headers.get("Authorization");
     if (authHeader) {
       const {
         data: { user },
+        error: userError,
       } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      // Any other error is a token that names nobody: an anonymous preview.
+      if (userError?.name === "AuthRetryableFetchError") {
+        return await lookupFailed(userError, "INVITE_USER_LOOKUP_FAILED");
+      }
 
       if (user) {
         recordEdgeErrorAffectedUser(user.id);
-        const { data: existingMember } = await supabase
+        const { data: existingMember, error: memberError } = await supabase
           .from("household_members")
           .select("id")
           .eq("household_id", invite.household_id)
           .eq("user_id", user.id)
-          .single();
+          .maybeSingle();
+        if (memberError) {
+          return await lookupFailed(memberError, "INVITE_MEMBER_LOOKUP_FAILED");
+        }
 
         if (existingMember) {
           return new Response(
@@ -257,6 +286,39 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
           );
         }
       }
+    }
+
+    // Same rule as households_accept_invite_v1: only a current Space owner or
+    // admin may invite, so an invite whose creator was demoted, was removed or
+    // left is no longer valid.
+    const { data: creatorMembership, error: creatorMembershipError } =
+      await supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", invite.household_id)
+        .eq("user_id", invite.inviter_id)
+        .in("role", ["owner", "admin"])
+        .maybeSingle();
+
+    if (creatorMembershipError) {
+      return await lookupFailed(
+        creatorMembershipError,
+        "INVITE_CREATOR_LOOKUP_FAILED",
+      );
+    }
+
+    if (!creatorMembership) {
+      return new Response(
+        JSON.stringify({
+          valid: false,
+          error: "This invitation is no longer valid",
+          error_code: "INVALID_STATUS",
+        } as ValidateInviteResponse),
+        {
+          status: 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
     // User-visible inviter details come exclusively from the profile record.

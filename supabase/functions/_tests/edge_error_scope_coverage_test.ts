@@ -757,6 +757,13 @@ async function validateInviteRecordedUser(authorization: string | null) {
         households: { id: "00000000-0000-4000-8000-0000000000f2", name: "Home" },
       }]);
     }
+    // The invite's creator is still a Space admin; the reader is no member.
+    if (
+      url.pathname.endsWith("/household_members") &&
+      url.searchParams.has("role")
+    ) {
+      return rest(request, [{ id: "00000000-0000-4000-8000-0000000000f4" }]);
+    }
     if (url.pathname.endsWith("/users")) {
       recorded = currentEdgeErrorScope()?.affectedUserId;
     }
