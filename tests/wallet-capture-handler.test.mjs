@@ -283,6 +283,9 @@ async function fixture(options = {}) {
         scope.currency === (options.walletCurrency ?? "MYR")),
     getAccountOrNull: async () => ({ currency: options.walletCurrency ?? "MYR" }),
     reportEdgeFunctionError: async (report) => reports.push(report),
+    // Pass-through: these tests read the handler's own reports. The real
+    // request wrapper is covered by _tests/edge_error_scope_coverage_test.ts.
+    withEdgeErrorReporting: (_functionName, handler) => handler,
     reportVertexAiFailure: async () => {},
     classifyTransactionCategories: options.model ? classifyWithModel : async (params) => {
       classifierCalls.push(params);

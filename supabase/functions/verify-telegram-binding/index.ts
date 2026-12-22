@@ -8,6 +8,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 interface UserContactRow {
   id: string;
@@ -206,6 +207,7 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
         headers: { ...cors, "Content-Type": "application/json" },
       });
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     const { data: verification, error: verifyError } = await supabase
       .from("whatsapp_verifications")

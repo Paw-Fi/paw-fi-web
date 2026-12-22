@@ -7,6 +7,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 Deno.serve(withEdgeErrorReporting("initiate-whatsapp-binding", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -63,6 +64,7 @@ Deno.serve(withEdgeErrorReporting("initiate-whatsapp-binding", withCors(async (r
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Normalize phone to E.164 format
     const phoneE164 = phone.startsWith("+") ? phone : `+${phone}`;

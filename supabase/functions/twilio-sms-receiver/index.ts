@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -106,5 +107,5 @@ export async function handleTwilioSms(req: Request): Promise<Response> {
 }
 
 if (import.meta.main) {
-  serve(handleTwilioSms);
+  serve(withEdgeErrorReporting("twilio-sms-receiver", handleTwilioSms));
 }

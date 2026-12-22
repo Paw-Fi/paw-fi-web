@@ -9,6 +9,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   hasPlusEntitlement,
   jsonSubscriptionRequired,
@@ -72,6 +73,7 @@ Deno.serve(withEdgeErrorReporting("update-wallet-capture-setting", withCors(asyn
     return errorResponse("Unauthorized", 401);
   }
   const userId = userData.user.id;
+  recordEdgeErrorAffectedUser(userId);
 
   let payload: UpdateWalletCaptureRequest;
   try {

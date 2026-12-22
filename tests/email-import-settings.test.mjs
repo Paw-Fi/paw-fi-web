@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { normalizeEmailAddress } from "../supabase/functions/shared/email-import.ts";
 import * as verification from "../supabase/functions/shared/email-sender-verification.ts";
+import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 import {
   hasPlusEntitlement,
   jsonSubscriptionRequired,
@@ -140,6 +141,8 @@ function harness(options = {}) {
             return { success: options.emailSent !== false };
           },
         };
+      // Real: records the verified user in the request scope (none here).
+      if (specifier === "../shared/edge-error-request-scope.ts") return edgeErrorRequestScope;
       if (specifier === "../shared/edge-error-alert.ts")
         return {
           reportEdgeFunctionError: async () => {

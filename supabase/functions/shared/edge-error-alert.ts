@@ -210,6 +210,10 @@ export async function reportEdgeFunctionError(
   const scope = currentEdgeErrorScope();
   if (scope && SEVERITY_RANK[severity] >= SEVERITY_RANK.error) {
     scope.reportedFailure = true;
+  } else if (
+    scope && severity === "warning" && input.recovery !== "degraded"
+  ) {
+    scope.reportedWarning = true;
   }
   try {
     if (severity === "info") {
@@ -267,7 +271,8 @@ export function withEdgeErrorReporting<Info>(
   return async (request, info) => {
     const run = async (): Promise<Response> => {
       // Without a scope (unavailable runtime) nothing is suppressed.
-      const scope = currentEdgeErrorScope() ?? { reportedFailure: false };
+      const scope = currentEdgeErrorScope() ??
+        { reportedFailure: false, reportedWarning: false };
       let response: Response;
       try {
         response = await handler(request, info);
@@ -296,6 +301,8 @@ export function withEdgeErrorReporting<Info>(
       if (
         response.status >= 500 &&
         !scope.reportedFailure &&
+        // The handler's own warning (a retryable failure) is this 5xx's report.
+        !scope.reportedWarning &&
         !reportedResponses.has(response)
       ) {
         const described = await describeErrorResponse(response);

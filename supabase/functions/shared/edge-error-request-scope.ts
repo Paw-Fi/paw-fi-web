@@ -14,6 +14,12 @@ export interface EdgeErrorRequestScope {
   client: string | null;
   /** An error or critical report was made while handling this request. */
   reportedFailure: boolean;
+  /**
+   * A warning that is not a degraded fallback was made: it is the report of
+   * the failure this request answers with, so a returned 5xx is not reported
+   * again. A thrown exception still is (only reportedFailure covers that).
+   */
+  reportedWarning?: boolean;
   /** The verified user of this request, if any. */
   affectedUserId: string | null;
 }
@@ -62,6 +68,7 @@ export async function runInEdgeErrorScope<R>(
       ]),
       client: firstHeader(request, ["x-client-info"]),
       reportedFailure: false,
+      reportedWarning: false,
       affectedUserId: null,
     },
     run,

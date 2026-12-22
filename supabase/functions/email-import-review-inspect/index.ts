@@ -1,7 +1,11 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   buildEmailImportReviewItem,
   buildEmailImportReviewSource,
@@ -15,7 +19,7 @@ const url = Deno.env.get("SUPABASE_URL") || "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const MAX_REQUEST_BYTES = 4 * 1024;
 
-serve(async (request) => {
+serve(withEdgeErrorReporting("email-import-review-inspect", async (request) => {
   const headers = {
     ...getCorsHeaders(request.headers.get("origin") || ""),
     "Content-Type": "application/json",
@@ -51,6 +55,8 @@ serve(async (request) => {
       .maybeSingle();
     if (reviewError) throw reviewError;
     if (!review) return invalidResponse(headers);
+    // The stored owner of the review whose token the caller presented.
+    recordEdgeErrorAffectedUser(review.user_id);
     if (
       new Date(review.expires_at).getTime() <= Date.now() &&
       review.status === "pending"
@@ -133,7 +139,7 @@ serve(async (request) => {
       headers,
     });
   }
-});
+}));
 
 function invalidResponse(headers: Record<string, string>, status = 404) {
   return new Response(JSON.stringify({ status: "invalid" }), {

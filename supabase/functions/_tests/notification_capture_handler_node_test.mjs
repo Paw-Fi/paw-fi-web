@@ -220,9 +220,23 @@ async function handlerFixture(options = {}) {
         };
       },
     },
-    "edge-error-alert.ts": {
-      reportEdgeFunctionError: async (report) => reports.push(report),
-    },
+    "edge-error-alert.ts": options.realReporter
+      // The real reporter and request wrapper, storing into `records`: shows
+      // which reports one request produces, generic ones included.
+      ? {
+        ...options.realReporter,
+        reportEdgeFunctionError: async (report) => {
+          reports.push(report);
+          return await options.realReporter.reportEdgeFunctionError(report);
+        },
+      }
+      : {
+        reportEdgeFunctionError: async (report) => reports.push(report),
+        // The real wrapper (request scope, generic 5xx report) is covered by
+        // edge_error_scope_coverage_test.ts; here it only passes through.
+        withEdgeErrorReporting: (_functionName, handler) => handler,
+        markEdgeErrorReported: (response) => response,
+      },
     "plus-entitlement.ts": {
       hasCapturePlusEntitlement: () => options.entitled ?? true,
       loadLatestSubscriptionForUser: async () => {
@@ -1964,4 +1978,124 @@ test("concurrent context reads keep every refusal in its original order and ever
   assert.equal(classified, false);
   assert.equal(failedRead.reports[0].phase, "category_context");
   assert.equal(JSON.stringify(failedRead.reports).includes(privateFailure), false);
+});
+
+// The real reporter and request wrapper (shared/edge-error-alert.ts) with the
+// real request scope, the database write replaced by `records`: one failure
+// must produce one stored report per request, never the handler's report plus
+// the wrapper's generic one, and none on a retry the handler leaves silent.
+async function loadRealReporter() {
+  const scope = await import("../shared/edge-error-request-scope.ts");
+  await scope.edgeErrorScopesReady;
+  const context = createContext({
+    Error,
+    Request,
+    Response,
+    Headers,
+    TextEncoder,
+    TextDecoder,
+    crypto: webcrypto,
+    setTimeout,
+    clearTimeout,
+    console: { error() {}, warn() {}, info() {}, log() {} },
+    Deno: { env: { get: () => undefined } },
+  });
+  const module = new SourceTextModule(
+    stripTypeScriptTypes(
+      await readFile(new URL("../shared/edge-error-alert.ts", import.meta.url), "utf8"),
+    ),
+    { context },
+  );
+  await module.link((specifier) => {
+    const exports = specifier.includes("@supabase")
+      ? { createClient: () => assert.fail("no database in this test") }
+      : specifier.endsWith("/edge-error-request-scope.ts")
+      ? scope
+      : null;
+    assert.ok(exports, specifier);
+    return new SyntheticModule(Object.keys(exports), function () {
+      for (const [key, value] of Object.entries(exports)) {
+        this.setExport(key, value);
+      }
+    }, { context });
+  });
+  await module.evaluate();
+  const records = [];
+  module.namespace.setEdgeErrorTransportForTests(async (record) => {
+    records.push(record);
+  });
+  return { reporter: module.namespace, records };
+}
+
+const storedReports = (records) =>
+  records.map(({ phase, severity }) => [phase, severity]);
+
+test("a retryable classification failure is stored once on the first attempt and not at all on a device retry", async () => {
+  const error = await classificationFailure(
+    classifier.ANDROID_NOTIFICATION_MODELS.map(
+      () => new Error("NOTIFICATION_CLASSIFICATION_TIMEOUT"),
+    ),
+  );
+  for (const attemptNumber of [1, 2]) {
+    const { reporter, records } = await loadRealReporter();
+    const result = await handlerFixture({
+      classificationError: error,
+      attemptNumber,
+      realReporter: reporter,
+    });
+    assert.equal(result.status, 503);
+    assert.equal(result.body.code, "CLASSIFICATION_RETRYABLE");
+    assert.deepEqual(
+      storedReports(records),
+      attemptNumber === 1 ? [["classification", "warning"]] : [],
+      `attempt ${attemptNumber}`,
+    );
+  }
+});
+
+test("a save server failure passed through is stored once by classify, on the first attempt only", async () => {
+  // save-wallet-transaction reports this failure in its own request.
+  for (const attemptNumber of [1, 2]) {
+    const { reporter, records } = await loadRealReporter();
+    const result = await handlerFixture({
+      attemptNumber,
+      realReporter: reporter,
+      proposal: { ...proposal, isRecurring: false },
+      status: 500,
+      payload: {
+        success: false,
+        code: "SERVER_ERROR",
+        error: "Failed to save wallet transaction",
+      },
+    });
+    assert.equal(result.status, 500);
+    assert.equal(result.body.code, "SERVER_ERROR");
+    assert.deepEqual(
+      storedReports(records),
+      attemptNumber === 1 ? [["wallet_capture_save", "warning"]] : [],
+      `attempt ${attemptNumber}`,
+    );
+  }
+});
+
+test("a failure that is not a model provider failure is stored on a device retry as well", async () => {
+  // Only a retryable provider failure repeats what attempt 1 reported; any
+  // other failure on a retry is new and must reach the digest.
+  for (const attemptNumber of [1, 2]) {
+    const { reporter, records } = await loadRealReporter();
+    const result = await handlerFixture({
+      // Thrown inside the save call, after the claim set the attempt.
+      saveError: new Error("save transport failed"),
+      attemptNumber,
+      realReporter: reporter,
+      proposal: { ...proposal, isRecurring: false },
+    });
+    assert.ok(result.status >= 500, `attempt ${attemptNumber}: ${result.status}`);
+    assert.deepEqual(
+      records.map(({ phase, severity }) => [phase, severity]),
+      [[records[0]?.phase ?? "missing", "error"]],
+      `attempt ${attemptNumber}`,
+    );
+    assert.notEqual(records[0].phase, "handled_server_error");
+  }
 });

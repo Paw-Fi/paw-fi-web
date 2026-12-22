@@ -8,6 +8,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 // Types
 interface SetBudgetRequest {
@@ -68,6 +69,7 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
       return errorResponse("Unauthorized", 401);
     }
     authedUserId = data.user.id;
+    recordEdgeErrorAffectedUser(authedUserId);
   }
 
   let payload: SetBudgetRequest;

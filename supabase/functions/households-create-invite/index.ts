@@ -5,6 +5,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { createHouseholdInvite } from "../shared/household-invites.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -60,6 +61,7 @@ serve(withEdgeErrorReporting("households-create-invite", async (req) => {
         corsHeaders,
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     const body: CreateInviteRequest = await req.json();
     const { data: actorProfile, error: actorProfileError } = await supabase

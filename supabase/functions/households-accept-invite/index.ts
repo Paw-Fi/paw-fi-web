@@ -10,6 +10,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import { htmlToText } from "../shared/email-html-to-text.ts";
 import {
@@ -95,6 +96,7 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
         },
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request body
     const body: AcceptInviteRequest = await req.json();

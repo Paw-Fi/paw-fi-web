@@ -5,6 +5,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -230,6 +231,7 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
 
       if (user) {
+        recordEdgeErrorAffectedUser(user.id);
         const { data: existingMember } = await supabase
           .from("household_members")
           .select("id")

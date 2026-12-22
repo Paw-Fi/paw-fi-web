@@ -25,6 +25,7 @@ import { normalizePreferredTimezone } from "../shared/merchant-regional-selectio
 import type { MerchantAnalysisContext } from "../shared/merchant-analysis.ts";
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { isRetryableGeminiError } from "../shared/gemini-retry.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import {
@@ -1375,6 +1376,8 @@ Deno.serve(
           return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
         callerId = data.user.id;
       }
+      // A verified session, or the stored owner of the leased import job.
+      recordEdgeErrorAffectedUser(callerId);
       logStage("auth_get_user", requestStartedAt);
       if (body.userId && body.userId !== callerId) {
         return errorResponse("userId mismatch", 401, "UNAUTHORIZED");

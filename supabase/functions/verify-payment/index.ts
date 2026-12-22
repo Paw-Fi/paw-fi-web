@@ -11,6 +11,7 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   allowZeroAmountLifetimeGrants,
   isPositiveStripeAmount,
@@ -215,6 +216,7 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
         const { data, error } = await supabaseAuthed.auth.getUser();
         if (!error) {
           callerUserId = data.user?.id ?? null;
+          recordEdgeErrorAffectedUser(callerUserId);
         }
       } catch {
         // Ignore auth parse failures; treat as logged out.

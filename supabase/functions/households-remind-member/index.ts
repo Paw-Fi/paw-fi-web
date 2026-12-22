@@ -5,6 +5,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -60,6 +61,7 @@ serve(withEdgeErrorReporting("households-remind-member", async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request body
     const body: RemindMemberRequest = await req.json();

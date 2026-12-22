@@ -5,6 +5,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -66,6 +67,7 @@ serve(withEdgeErrorReporting("households-revoke-invite", async (req) => {
         },
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request body
     const body: RevokeInviteRequest = await req.json();

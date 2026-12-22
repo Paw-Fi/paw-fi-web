@@ -7,6 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { visibleToCallerFilter } from "../shared/transaction-privacy.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -121,6 +122,7 @@ Deno.serve(withCors(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    recordEdgeErrorAffectedUser(callerId);
 
     if (callerId !== requestedUserId) {
       return new Response(JSON.stringify({ error: "userId mismatch" }), {

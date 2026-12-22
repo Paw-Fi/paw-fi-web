@@ -8,6 +8,7 @@ import {
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { hasPlusEntitlement, PRICING_URL } from "../shared/plus-entitlement.ts";
 import {
   formatInvokeError,
@@ -817,6 +818,8 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           });
           return;
         }
+        // The bound user of the chat whose webhook secret was verified.
+        recordEdgeErrorAffectedUser(contact.user_id);
 
         let subscription = contextData
           ? {

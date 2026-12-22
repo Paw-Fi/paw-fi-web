@@ -8,7 +8,10 @@ import {
   getVertexAiConfigFromEnv,
 } from "../shared/vertex-ai-chat.ts";
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { isRetryableGeminiError } from "../shared/gemini-retry.ts";
 import {
   resolveGeminiModelFallbacks,
@@ -356,7 +359,7 @@ function parseLocalizedDate(
   return null;
 }
 
-serve(async (req: Request): Promise<Response> => {
+serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promise<Response> => {
   // Handle CORS preflight OPTIONS request
   if (req.method === "OPTIONS") {
     return new Response(null, {
@@ -1022,4 +1025,4 @@ LANGUAGE:
       },
     );
   }
-});
+}));

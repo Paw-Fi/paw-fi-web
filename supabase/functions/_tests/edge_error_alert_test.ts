@@ -429,3 +429,58 @@ Deno.test("a mark survives a wrapper that rebuilds the response", async () => {
   });
   assertEquals(records.map((record) => record.code), ["AI_DOWN"]);
 });
+
+Deno.test(
+  "a warning that explains the failure suppresses the generic 5xx report; degraded, info and expected reports do not",
+  async () => {
+    const reportThen = (
+      severity: "warning" | "info" | "expected",
+      recovery: "retrying" | "degraded" | undefined,
+      answer: () => Response | Promise<Response>,
+    ) =>
+      withEdgeErrorReporting("fn", async () => {
+        await reportEdgeFunctionError({
+          functionName: "fn",
+          error: new Error(`${severity} ${recovery ?? "none"}`),
+          severity,
+          code: `${severity.toUpperCase()}_${recovery ?? "NONE"}`.toUpperCase(),
+          recovery,
+        });
+        return await answer();
+      })(request(), undefined);
+    const records = await captured(async () => {
+      // The handler's warning is the report of this 503: stored once.
+      await reportThen("warning", "retrying", () => json(503, { code: "SERVER_ERROR" }));
+      await reportThen("warning", undefined, () => json(500, { code: "SERVER_ERROR" }));
+      // A degraded fallback happened earlier and the request went on: it does
+      // not explain a later failure.
+      await reportThen("warning", "degraded", () => json(500, { code: "LATER_500" }));
+      await reportThen("info", undefined, () => json(503, { code: "LATER_503" }));
+      await reportThen("expected", undefined, () => json(500, { code: "LATER_AFTER_REFUSAL" }));
+      // A thrown exception is still reported after any warning.
+      await reportThen("warning", "degraded", () => {
+        throw new Error("crashed after a fallback");
+      });
+      await reportThen("warning", "retrying", () => {
+        throw new Error("crashed after a retryable warning");
+      });
+    });
+    assertEquals(
+      records.map((record) => [record.code, record.phase]),
+      [
+        ["WARNING_RETRYING", null],
+        ["WARNING_NONE", null],
+        ["WARNING_DEGRADED", null],
+        ["LATER_500", "handled_server_error"],
+        // An info report is logged only, never stored.
+        ["LATER_503", "handled_server_error"],
+        ["EXPECTED_NONE", null],
+        ["LATER_AFTER_REFUSAL", "handled_server_error"],
+        ["WARNING_DEGRADED", null],
+        ["UNHANDLED_EXCEPTION", "unhandled_exception"],
+        ["WARNING_RETRYING", null],
+        ["UNHANDLED_EXCEPTION", "unhandled_exception"],
+      ],
+    );
+  },
+);

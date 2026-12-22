@@ -5,6 +5,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import {
   householdIncomeEffectCents,
@@ -134,6 +135,7 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
         },
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request parameters
     let params: HouseholdSummaryRequest;

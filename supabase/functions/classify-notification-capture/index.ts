@@ -39,7 +39,11 @@ import {
   scaleNotificationRecurringSplit,
 } from "../shared/android-recurring-capture.ts";
 import { loadCategoryContext } from "../shared/category-resolution.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  markEdgeErrorReported,
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import {
   hasCapturePlusEntitlement,
   jsonSubscriptionRequired,
@@ -525,7 +529,7 @@ async function resolveCaptureScope(
   return { accountId, accountCurrency };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -989,7 +993,10 @@ Deno.serve(async (req: Request) => {
         classification,
         result: saveFailureResult,
       });
-      return respond(saved.payload, saved.response.status);
+      // Reported above on the first attempt; a device retry stays silent.
+      return markEdgeErrorReported(
+        respond(saved.payload, saved.response.status),
+      );
     }
 
     const savedData =
@@ -1062,19 +1069,21 @@ Deno.serve(async (req: Request) => {
       error: failureResult.diagnosticCode,
       ...failureContext,
     });
-    if (attemptNumber <= 1) {
+    // A model timeout, rate limit or invalid answer is retried by the
+    // device; a refused credential or any other exception is an error.
+    const isProviderFailure =
+      error instanceof AndroidNotificationClassificationError &&
+      !failureResult.diagnostics.some((diagnostic) =>
+        [401, 403, 404].includes(Number(diagnostic.httpStatus)),
+      );
+    // A device retry repeats a provider failure reported on attempt 1; any
+    // other failure on a retry is new and is reported.
+    if (attemptNumber <= 1 || !isProviderFailure) {
       const reportError = new Error(failureResult.diagnosticCode);
       const failureLocation = failureResult.diagnostics.at(-1)?.failureLocation;
       if (failureLocation) {
         reportError.stack = `Error: ${failureResult.diagnosticCode}\n    at functions/${failureLocation}`;
       }
-      // A model timeout, rate limit or invalid answer is retried by the
-      // device; a refused credential or any other exception is an error.
-      const isProviderFailure =
-        error instanceof AndroidNotificationClassificationError &&
-        !failureResult.diagnostics.some((diagnostic) =>
-          [401, 403, 404].includes(Number(diagnostic.httpStatus)),
-        );
       await reportEdgeFunctionError({
         functionName: "classify-notification-capture",
         error: reportError,
@@ -1105,16 +1114,19 @@ Deno.serve(async (req: Request) => {
     }
     const failureStatus =
       httpStatusForAndroidNotificationFailure(failureResult);
-    return respond(
-      {
-        success: false,
-        code: failureResult.retryable
-          ? "CLASSIFICATION_RETRYABLE"
-          : "CLASSIFICATION_TERMINAL",
-        error: "Notification classification failed",
-        retryable: failureResult.retryable,
-      },
-      failureStatus,
+    // Reported above, or a repeated provider failure on a device retry.
+    return markEdgeErrorReported(
+      respond(
+        {
+          success: false,
+          code: failureResult.retryable
+            ? "CLASSIFICATION_RETRYABLE"
+            : "CLASSIFICATION_TERMINAL",
+          error: "Notification classification failed",
+          retryable: failureResult.retryable,
+        },
+        failureStatus,
+      ),
     );
   } finally {
     setStage(stage);
@@ -1133,4 +1145,4 @@ Deno.serve(async (req: Request) => {
       modelAttempts,
     });
   }
-});
+}));

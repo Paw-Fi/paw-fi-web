@@ -7,6 +7,7 @@ import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-respo
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
 import { isRetryableGeminiError } from "../supabase/functions/shared/gemini-retry.ts";
 import { loadHouseholdMembersWithNames } from "../supabase/functions/shared/bot/household-utils.ts";
+import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 import {
   parseInteractiveDestinationPolicy,
   parseInteractiveRequest,
@@ -95,6 +96,8 @@ function harness({
     },
     "../shared/report-vertex-ai-failure.ts": { reportVertexAiFailure: async () => {} },
     "../shared/edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
+    // Real: records the verified user in the request scope (none here).
+    "../shared/edge-error-request-scope.ts": edgeErrorRequestScope,
     "../shared/gemini-retry.ts": { isRetryableGeminiError },
     "../shared/user-categories.ts": {
       fetchUserCustomCategories: async () => [],

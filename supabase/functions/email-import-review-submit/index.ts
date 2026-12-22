@@ -1,7 +1,11 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   buildInternalInvokeHeaders,
   resolveInternalFunctionKey,
@@ -33,7 +37,7 @@ const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_REVIEW_ITEMS = EMAIL_IMPORT_REVIEW_MAX_ITEMS;
 
-serve(async (request) => {
+serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
   const headers = {
     ...getCorsHeaders(request.headers.get("origin") || ""),
     "Content-Type": "application/json",
@@ -85,6 +89,8 @@ serve(async (request) => {
     if (!existing || new Date(existing.expires_at).getTime() <= Date.now()) {
       return invalid(headers);
     }
+    // The stored owner of the review whose token the caller presented.
+    recordEdgeErrorAffectedUser(existing.user_id);
     if (["completed", "declined", "failed"].includes(existing.status)) {
       return inspectTerminal(supabase, existing.id, headers);
     }
@@ -473,7 +479,7 @@ serve(async (request) => {
       headers,
     });
   }
-});
+}));
 
 /**
  * Where this submission saves: the import's own destination, or the one the

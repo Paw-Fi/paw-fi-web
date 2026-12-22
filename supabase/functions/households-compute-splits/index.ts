@@ -6,6 +6,7 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   commitHouseholdSplitRecords,
   expectedSplitParentFromTransaction,
@@ -154,6 +155,7 @@ serve(withEdgeErrorReporting("households-compute-splits", async (req) => {
         },
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request body
     const body: ComputeSplitsRequest = await req.json();

@@ -26,7 +26,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
-import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import {
+  reportEdgeFunctionError,
+  withEdgeErrorReporting,
+} from "../shared/edge-error-alert.ts";
 import { reportVertexAiFailure } from "../shared/report-vertex-ai-failure.ts";
 import { normalizeNotificationCounterparty } from "../shared/notification-capture-identity.ts";
 import {
@@ -1004,7 +1007,7 @@ async function categorizeWithAI(params: {
 
 // ─── Handler ────────────────────────────────────────────────────────────────
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request) => {
   // ── CORS preflight ────────────────────────────────────────────────────
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -2702,4 +2705,4 @@ Deno.serve(async (req: Request) => {
       "SERVER_ERROR",
     );
   }
-});
+}));

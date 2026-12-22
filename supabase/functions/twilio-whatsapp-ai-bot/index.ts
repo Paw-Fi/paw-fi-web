@@ -9,6 +9,7 @@ import {
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import {
   buildVerificationPrompt,
   sendWhatsAppMessage,
@@ -627,6 +628,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const userId = userData.user.id;
+    recordEdgeErrorAffectedUser(userId);
 
     // Nothing has been claimed or changed yet, so the client keeps the
     // message and sends it again with the same id.
@@ -1544,6 +1546,8 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     }
     return xmlResponse(buildTwimlMessage(null));
   }
+  // The bound user of the sender, once the Twilio signature was verified.
+  if (!TWILIO_SKIP_SIGNATURE) recordEdgeErrorAffectedUser(contact.user_id);
 
   // Use subscription data from context
   const subscription = contextData

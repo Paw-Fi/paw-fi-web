@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 const supabaseServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -68,6 +69,7 @@ serve(withEdgeErrorReporting('feature-flags-check', async (req) => {
         }
       );
     }
+    recordEdgeErrorAffectedUser(user.id);
 
     // Parse request body. A flag is evaluated for the signed-in user only:
     // a user_id in the body must be theirs.

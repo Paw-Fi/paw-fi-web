@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { createHouseholdInvite } from "../supabase/functions/shared/household-invites.ts";
 import * as emailLocalization from "../supabase/functions/shared/automated-email-localization.ts";
+import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 
 const householdId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
@@ -157,6 +158,8 @@ function harness(endpoint, options = {}) {
       reportEdgeFunctionError: async () => {},
       withEdgeErrorReporting: (_name, handler) => handler,
     },
+    // Real: records the verified user in the request scope (none here).
+    "../shared/edge-error-request-scope.ts": edgeErrorRequestScope,
     "../shared/email-service.ts": {
       sendEmail: async () => ({ success: true }),
     },

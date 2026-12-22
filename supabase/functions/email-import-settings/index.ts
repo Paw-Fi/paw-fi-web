@@ -4,6 +4,7 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { assertAccountInScope } from "../shared/accounts.ts";
 import { normalizeEmailAddress } from "../shared/email-import.ts";
 import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
+import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import {
   buildSenderVerificationEmail,
@@ -199,6 +200,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   const userId = authData.user.id;
+  recordEdgeErrorAffectedUser(userId);
   const authEmail = normalizeEmailAddress(authData.user.email);
   if (!authEmail) {
     return errorResponse(
