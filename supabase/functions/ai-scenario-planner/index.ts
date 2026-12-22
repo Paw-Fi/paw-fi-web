@@ -16,6 +16,11 @@ import { isRetryableGeminiError } from "../shared/gemini-retry.ts";
 import {
   resolveGeminiModelFallbacks,
 } from "../shared/gemini-models.ts";
+import {
+  hasPlusEntitlement,
+  jsonSubscriptionRequired,
+  loadLatestSubscriptionForUser,
+} from "../shared/plus-entitlement.ts";
 
 // Initialize Supabase client with service role key for DB access
 const supabaseClient = createClient(
@@ -453,6 +458,53 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
         }),
         {
           status: 400,
+          headers: {
+            ...getCorsHeaders(req.headers.get("Origin") || undefined),
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+
+    // AI scenario planning is a Moneko Plus feature. The apps gate it too;
+    // this refusal is the authority (403 SUBSCRIPTION_REQUIRED, as every Plus
+    // Edge Function refuses), so a stale or bypassed client check costs no
+    // AI call.
+    let subscription;
+    try {
+      subscription = await loadLatestSubscriptionForUser(
+        supabaseClient,
+        userId,
+      );
+    } catch (error) {
+      await reportEdgeFunctionError({
+        functionName: "ai-scenario-planner",
+        error,
+        code: "SUBSCRIPTION_CHECK_FAILED",
+        phase: "subscription_check",
+        userId,
+        context: { operation: "subscriptions.select_entitlement" },
+      });
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: "We couldn't check your Plus access. Please try again.",
+          code: "SERVER_ERROR",
+        }),
+        {
+          status: 500,
+          headers: {
+            ...getCorsHeaders(req.headers.get("Origin") || undefined),
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+    if (!hasPlusEntitlement(subscription)) {
+      return new Response(
+        JSON.stringify(jsonSubscriptionRequired("AI scenario planning")),
+        {
+          status: 403,
           headers: {
             ...getCorsHeaders(req.headers.get("Origin") || undefined),
             "Content-Type": "application/json",
