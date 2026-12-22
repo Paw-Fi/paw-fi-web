@@ -1,4 +1,4 @@
-import { runWithTimeout } from "./async-timeout.ts";
+import { runHedged, runWithTimeout } from "./async-timeout.ts";
 import { VALID_CURRENCIES } from "./currency-validator.ts";
 import { GEMINI_FAST_MODEL, GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
 import { AI_CATEGORY_POLICY } from "./ai-category-policy.ts";
@@ -426,7 +426,29 @@ export interface ClassifyAndroidNotificationParams {
   checkpoint?: unknown;
   onCheckpoint?: (state: AndroidNotificationCheckpoint) => Promise<void>;
   onModelAttempt?: (metric: AndroidNotificationModelAttempt) => void;
+  /**
+   * Per phase: how long one model call may go unanswered before an identical
+   * call is sent alongside it. The first answer counts and the other call is
+   * cancelled. Omitted: one call per attempt.
+   */
+  hedgeAfterMs?: Partial<
+    Record<AndroidNotificationModelAttempt["phase"], number>
+  >;
 }
+
+/**
+ * The fast model usually answers a classification in 1-3 s and a verification
+ * in about 1 s, but a single call occasionally stalls until the request's
+ * whole budget is gone. A duplicate call after these delays is answered in
+ * normal time, so a stalled call no longer costs the capture a native retry.
+ */
+export const NOTIFICATION_CAPTURE_HEDGE_AFTER_MS = {
+  classification: 4_000,
+  verification: 3_000,
+} as const;
+
+// A duplicate is only worth sending when it can still answer in normal time.
+const MIN_HEDGE_REMAINING_MS = 1_500;
 
 export interface AndroidNotificationModelAttempt {
   phase: "classification" | "verification";
@@ -434,6 +456,8 @@ export interface AndroidNotificationModelAttempt {
   latencyMs: number;
   timeoutMs: number;
   outcome: "response" | "timeout" | "error";
+  /** A duplicate call was sent; `won` when its answer was the one used. */
+  hedge?: "sent" | "won";
   promptTokenCount: number | null;
   candidatesTokenCount: number | null;
   thoughtsTokenCount: number | null;
@@ -1350,9 +1374,25 @@ async function withTimeout<T extends { response: { raw?: unknown } }>(
   let outcome: AndroidNotificationModelAttempt["outcome"] = "response";
   let usage: Record<string, unknown> = {};
   let failure: AndroidNotificationModelDiagnostic | undefined;
+  let hedge: AndroidNotificationModelAttempt["hedge"];
+  const hedgeAfterMs = params.hedgeAfterMs?.[phase];
   try {
     const result = await runWithTimeout({
-      operation,
+      operation:
+        hedgeAfterMs !== undefined && hedgeAfterMs > 0
+          ? (signal) =>
+              runHedged({
+                operation,
+                hedgeAfterMs,
+                signal,
+                // Both calls share this attempt's deadline.
+                shouldHedge: () =>
+                  startedAt + timeoutMs - Date.now() >= MIN_HEDGE_REMAINING_MS,
+                onHedge: (event) => {
+                  hedge = event;
+                },
+              })
+          : operation,
       timeoutMs,
       timeoutMessage: "NOTIFICATION_CLASSIFICATION_TIMEOUT",
     });
@@ -1390,6 +1430,7 @@ async function withTimeout<T extends { response: { raw?: unknown } }>(
         candidatesTokenCount: boundedProviderNumber(usage.candidatesTokenCount),
         thoughtsTokenCount: boundedProviderNumber(usage.thoughtsTokenCount),
         totalTokenCount: boundedProviderNumber(usage.totalTokenCount),
+        ...(hedge ? { hedge } : {}),
         ...(failure
           ? {
               requestFailureCode: failure.requestFailureCode,

@@ -31,6 +31,8 @@ function fixture({
   // One reply for every reading, or `(reading, attempt) => reply`, where
   // reading is "first" or "second".
   reading,
+  // The reply to the request that words a question about a dispute.
+  confirm,
   merchantDelayMs = 0,
   internalMerchant = {
     descriptorKey: "小商店",
@@ -52,6 +54,7 @@ function fixture({
   const loaded = [];
   const logs = [];
   const errors = [];
+  const reports = [];
   const reads = new Set();
   const modules = new Map();
   const context = {
@@ -188,7 +191,11 @@ function fixture({
           if (specifier.endsWith("cors.ts"))
             return { corsHeaders: {}, withCors: (value) => value };
           if (specifier.endsWith("report-vertex-ai-failure.ts"))
-            return { reportVertexAiFailure: async () => {} };
+            return {
+              reportVertexAiFailure: async (report) => {
+                reports.push(report);
+              },
+            };
           if (specifier.endsWith("edge-error-alert.ts"))
             return { reportEdgeFunctionError: async () => {} };
           if (specifier.endsWith("user-categories.ts"))
@@ -289,9 +296,11 @@ function fixture({
                     const body = JSON.parse(init.body);
                     requests.push(body);
                     models.push(model);
+                    const instruction = body.systemInstruction?.parts?.[0]?.text ?? "";
                     // The second reading is told to leave the wording out.
-                    const slot = body.systemInstruction?.parts?.[0]?.text
-                        ?.includes("Omit description and breakdown")
+                    const slot = instruction.includes("payload.dispute")
+                      ? "confirm"
+                      : instruction.includes("Omit description and breakdown")
                       ? "second"
                       : "first";
                     slots.push(slot);
@@ -304,7 +313,9 @@ function fixture({
                         { error: { message: "Resource exhausted" } },
                         { status: 429 },
                       );
-                    const result = typeof reading === "function"
+                    const result = slot === "confirm"
+                      ? confirm ?? {}
+                      : typeof reading === "function"
                       ? reading(slot, slots.filter((entry) => entry === slot).length)
                       : reading ?? defaultReading;
                     return Response.json({
@@ -338,9 +349,11 @@ function fixture({
     handler,
     requests,
     models,
+    slots,
     loaded,
     logs,
     errors,
+    reports,
     events,
     contactUserIds,
     categoryUserIds,
@@ -858,3 +871,70 @@ for (const stream of [false, true]) {
     assert.deepEqual(models, [READER, READER, READER, READER]);
   });
 }
+
+// AI_CLARIFICATION_FAILED is the readings reaching no decision. Its alert
+// says why, so the cause can be measured without request logs.
+const disputedAmount = (slot) => ({
+  ...defaultReading,
+  items: [{ ...defaultReading.items[0], amount: slot === "first" ? 50 : 500 }],
+});
+const disputedRequest = () =>
+  new Request("https://example.invalid/analyze-expense", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      text: "小商店 50円",
+      interactive: { version: 1, answers: [] },
+    }),
+  });
+
+test("readings that still differ on the amount ask the user with both values; nothing is saved", async () => {
+  const question = {
+    question: "小商店でいくら払いましたか？",
+    choices: ["50円", "500円"],
+    field: "amount",
+    asksForDestination: false,
+    reason: "ambiguous_explicit",
+    evidence: { source: "text", quote: "50円" },
+  };
+  const { handler, models, slots, reports } = fixture({
+    reading: disputedAmount,
+    confirm: question,
+  });
+  const response = await handler(disputedRequest());
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.data.requireCorrection, true);
+  assert.deepEqual(result.data.items, []);
+  assert.deepEqual(result.data.correction, {
+    question: question.question,
+    choices: question.choices,
+    allowCustomResponse: true,
+  });
+  assert.equal(result.data.approvalPath, undefined);
+  assert.deepEqual(slots, ["first", "second", "first", "second", "confirm"]);
+  assert.deepEqual(models, [READER, READER, READER, READER, READER]);
+  assert.equal(reports.length, 0);
+});
+
+test("a retryable clarification failure reports which readings and fields kept it undecided", async () => {
+  // The question the dispute needs could not be shown (here: none arrived).
+  const { handler, models, reports } = fixture({ reading: disputedAmount });
+  const response = await handler(disputedRequest());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "AI_CLARIFICATION_FAILED");
+  assert.deepEqual(models, [READER, READER, READER, READER, READER]);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].code, "AI_CLARIFICATION_FAILED");
+  assert.deepEqual([...reports[0].context.quorumReadings], [
+    "first:second_look:reader:ready",
+    "second:second_look:reader:ready",
+  ]);
+  assert.deepEqual([...reports[0].context.quorumDisagreement], ["amount"]);
+  const reported = JSON.stringify(reports[0].context);
+  assert.equal(reported.includes("50"), false);
+  assert.equal(reported.includes("小商店"), false);
+});

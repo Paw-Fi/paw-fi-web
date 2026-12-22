@@ -37,10 +37,10 @@ An explicit valid category wins. For an explicitly requested legacy category, ca
 // The second reader's label and wording are never saved, so it gets the rule
 // that matters for agreement and nothing else.
 const INTERACTIVE_CHECK_RULES = `category: return the exact allowed label for the transaction type (context.expenseCategories or context.incomeCategories) that most specifically fits the actual purchase or income source. A category the user explicitly named is carried exactly, including a legacy key, and marked explicit; if it is ambiguous, ask.
-Omit description and breakdown: the other reader supplies the wording. Every other field, including merchant, is still required exactly as instructed.`;
+Omit description and breakdown: the other reader supplies the wording. What they would carry (item names, line items, notes) counts as represented, so never list it in sourceReview.unrepresented. Every other field, including merchant, is still required exactly as instructed.`;
 
 // Sent only when the input has an image.
-const INTERACTIVE_IMAGE_RULES = `For images, inspect the ORIGINAL image and interpret printed or handwritten details semantically across all languages and regional number/date formats. A receipt's store location, bank or card brand, payment method or masked card number is receipt evidence, NOT an instruction to select an app Space or wallet; only an instruction in the accompanying input, a user annotation or a clarification answer overrides the app's selection. A single receipt produces one transaction for the final amount paid after tax, tips and discounts, not extra transactions for subtotal, tender, change or line items; images showing separate payments keep each payment. If a present paid amount, currency, date, merchant or financial intent cannot be read unambiguously, ask a focused question instead of guessing. Do not ask to reconfirm readable details or valid omitted defaults.`;
+const INTERACTIVE_IMAGE_RULES = `For images, inspect the ORIGINAL image and interpret printed or handwritten details semantically across all languages and regional number/date formats. A receipt's store location, bank or card brand, payment method or masked card number is receipt evidence, NOT an instruction to select an app Space or wallet; only an instruction in the accompanying input, a user annotation or a clarification answer overrides the app's selection. A single receipt produces one transaction for the final amount paid after tax, tips and discounts, not extra transactions for subtotal, tender, change or line items; images showing separate payments keep each payment. That transaction represents the receipt's own parts (line items, subtotal, tax, tip, discount, tender, change, payment method, card): never list them in sourceReview.unrepresented. If a present paid amount, currency, date, merchant or financial intent cannot be read unambiguously, ask a focused question instead of guessing. Do not ask to reconfirm readable details or valid omitted defaults.`;
 
 const INTERACTIVE_BREAKDOWN_RULES = `Preserve readable receipt line items as optional breakdown strings in context.language, retaining proper names.`;
 
@@ -75,6 +75,13 @@ export function interactiveReaderInstructions(
 }
 
 export const INTERACTIVE_CLOCK_INSTRUCTIONS = `${INTERACTIVE_CORE_RULES}\n${INTERACTIVE_QUESTION_RULES}\n${INTERACTIVE_CLOCK_RULES}`;
+
+// Two readings still differ after their second look on a value the user can
+// settle. The server decided that a question is needed and which field it is
+// about; the model only words it, and the answer is read again by both.
+const INTERACTIVE_DISPUTE_RULES = `Two independent readings of this input still record different values after a second look. payload.dispute.fields names the fields in question (itemCount when they found a different number of transactions); payload.dispute.readings lists, per reading, what it recorded for the transaction in question (payload.dispute.itemIndex), or for every transaction when the count differs. Neither reading is known to be right and nothing is saved until the user answers. Ask ONE focused question in context.language that settles exactly those fields. Each choice states one reading's values for that transaction as a self-contained answer, written the way the source writes them where that helps; offer every distinct reading and nothing else. Never pick a value yourself, never add a value no reading recorded, never ask about a wallet or Space. Classify it: field is the first of payload.dispute.fields, or items for itemCount; asksForDestination false; reason ambiguous_explicit, with evidence quoting the disputed detail from the source or an answer.`;
+
+export const INTERACTIVE_DISPUTE_INSTRUCTIONS = `${INTERACTIVE_CORE_RULES}\n${INTERACTIVE_QUESTION_RULES}\n${INTERACTIVE_DISPUTE_RULES}`;
 
 const stringSchema = { type: "STRING" };
 

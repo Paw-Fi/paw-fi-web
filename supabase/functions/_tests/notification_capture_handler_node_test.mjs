@@ -111,12 +111,13 @@ async function handlerFixture(options = {}) {
         },
         async maybeSingle() {
           if (table === "user_contacts") {
+            await options.read?.("contact_context");
             return {
               data: {
                 preferred_currency: "THB",
                 preferred_timezone: "Asia/Bangkok",
                 preferred_language: "ja",
-                wallet_capture_enabled: true,
+                wallet_capture_enabled: options.walletCaptureEnabled ?? true,
               },
               error: null,
             };
@@ -202,15 +203,22 @@ async function handlerFixture(options = {}) {
     "android-recurring-capture.ts": recurring,
     "accounts.ts": {
       assertAccountInScope: async () => options.accountAllowed ?? true,
-      assertScopeAccess: async () => options.scopeAllowed ?? true,
+      assertScopeAccess: async () => {
+        await options.read?.("scope_resolution");
+        return options.scopeAllowed ?? true;
+      },
       getAccountOrNull: async () => ({ currency: "THB" }),
       resolveDefaultAccountIdStrict: async () => wallet,
     },
     "category-resolution.ts": {
-      loadCategoryContext: async () => ({
-        allowedExpenseSet: new Set(["subscriptions", "transfers"]),
-        allowedIncomeSet: new Set(["salary"]),
-      }),
+      loadCategoryContext: async () => {
+        await options.read?.("category_context");
+        if (options.categoryError) throw options.categoryError;
+        return {
+          allowedExpenseSet: new Set(["subscriptions", "transfers"]),
+          allowedIncomeSet: new Set(["salary"]),
+        };
+      },
     },
     "edge-error-alert.ts": {
       reportEdgeFunctionError: async (report) => reports.push(report),
@@ -219,6 +227,7 @@ async function handlerFixture(options = {}) {
       hasCapturePlusEntitlement: () => options.entitled ?? true,
       loadLatestSubscriptionForUser: async () => {
         options.onContext?.();
+        await options.read?.("subscription");
         return {};
       },
       jsonSubscriptionRequired: () => ({}),
@@ -1747,4 +1756,212 @@ test("failure reports are classified: provider retries warn, defects are errors,
   assert.equal(refused.status, 400);
   assert.deepEqual(refused.reports.map(({ severity, persistence }) => [severity, persistence]),
     [["expected", "not_persisted"]]);
+});
+
+// Production failures (Dec 2026): one fast-model call occasionally stalls for
+// 12-19 s while the same call normally answers in 1-3 s (classification) or
+// about 1 s (verification). With one call per attempt, the stalled call used
+// the request's whole budget and the capture waited for a native retry.
+function stallingClient(plan) {
+  const calls = [];
+  return {
+    calls,
+    genAI: {
+      getGenerativeModel: ({ model, systemInstruction }) => ({
+        generateContent: (_request, { signal }) => {
+          const phase = systemInstruction.includes("verifier") ? "verification" : "classification";
+          const index = calls.filter((call) => call.phase === phase).length;
+          const call = { phase, model, at: Date.now(), cancelled: false };
+          calls.push(call);
+          const [delay, value] = plan[phase][Math.min(index, plan[phase].length - 1)];
+          return new Promise((resolve, reject) => {
+            const timer = Number.isFinite(delay)
+              ? setTimeout(() => resolve(modelResponse(value)), delay)
+              : undefined;
+            signal.addEventListener("abort", () => {
+              call.cancelled = true;
+              clearTimeout(timer);
+              reject(signal.reason);
+            }, { once: true });
+          });
+        },
+      }),
+    },
+  };
+}
+
+async function runClassifierFor(t, params, ms) {
+  let settled;
+  const pending = classifier.classifyAndroidNotification(params).then(
+    (result) => { settled = { result, at: Date.now() }; },
+    (error) => { settled = { error, at: Date.now() }; },
+  );
+  for (let elapsed = 0; elapsed < ms && !settled; elapsed += 50) {
+    await flushMicrotasks();
+    t.mock.timers.tick(50);
+  }
+  await flushMicrotasks();
+  await pending;
+  return settled;
+}
+
+test("a slow classification no longer starves its verification: a duplicate call answers within the shared budget", async (t) => {
+  fakeClassifierClock(t);
+  // The digest sample: classification answered after 12,070 ms of a 14,628 ms
+  // budget, verification got the remaining 2,558 ms and stalled.
+  const plan = {
+    classification: [[12_070, ignoredProposal], [1_200, ignoredProposal]],
+    verification: [[Infinity, approval], [900, approval]],
+  };
+  const before = stallingClient(plan);
+  const failed = await runClassifierFor(t, {
+    ...classifierParams,
+    genAI: before.genAI,
+    deadlineAt: Date.now() + 14_628,
+  }, 20_000);
+  assert.equal(failed.error.message, "NOTIFICATION_CLASSIFICATION_TIMEOUT");
+  assert.deepEqual(before.calls.map((call) => call.phase), ["classification", "verification"]);
+
+  const metrics = [];
+  const after = stallingClient(plan);
+  const startedAt = Date.now();
+  const saved = await runClassifierFor(t, {
+    ...classifierParams,
+    genAI: after.genAI,
+    deadlineAt: startedAt + 14_628,
+    hedgeAfterMs: classifier.NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
+    onModelAttempt: (metric) => metrics.push(metric),
+  }, 20_000);
+  assert.equal(saved.error, undefined);
+  assert.equal(saved.result.action, "ignore");
+  // Duplicate of the stalled classification at 4 s answers at 5.2 s; the
+  // stalled verification is duplicated 3 s later and answers at 9.1 s.
+  assert.equal(saved.at - startedAt, 9_100);
+  assert.deepEqual(
+    after.calls.map((call) => [call.phase, call.model, call.at - startedAt, call.cancelled]),
+    [
+      ["classification", fast, 0, true],
+      ["classification", fast, 4_000, false],
+      ["verification", fast, 5_200, true],
+      ["verification", fast, 8_200, false],
+    ],
+  );
+  // Only the fast model is used; the slower fallback is not involved.
+  assert.equal(after.calls.some((call) => call.model === fallback), false);
+  assert.deepEqual(metrics.map((metric) => [metric.phase, metric.outcome, metric.hedge]), [
+    ["classification", "response", "won"],
+    ["verification", "response", "won"],
+  ]);
+});
+
+test("a duplicate call never extends the shared deadline and is not sent when it could not answer", async (t) => {
+  fakeClassifierClock(t);
+  const stalled = stallingClient({
+    classification: [[Infinity, ignoredProposal]],
+    verification: [[Infinity, approval]],
+  });
+  const startedAt = Date.now();
+  const outcome = await runClassifierFor(t, {
+    ...classifierParams,
+    genAI: stalled.genAI,
+    // At the 4 s hedge point only 1 s would be left.
+    deadlineAt: startedAt + 5_000,
+    hedgeAfterMs: classifier.NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
+  }, 20_000);
+  assert.equal(outcome.error.message, "NOTIFICATION_CLASSIFICATION_TIMEOUT");
+  assert.equal(outcome.at - startedAt, 5_000);
+  assert.deepEqual(stalled.calls.map((call) => [call.phase, call.cancelled]), [["classification", true]]);
+});
+
+test("provider errors are not duplicated: they keep their model rotation and telemetry", async () => {
+  const metrics = [];
+  const outputs = [failingProvider(429), ignoredProposal, approval];
+  const models = [];
+  const result = await classifier.classifyAndroidNotification({
+    ...classifierParams,
+    hedgeAfterMs: classifier.NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
+    onModelAttempt: (metric) => metrics.push(metric),
+    genAI: { getGenerativeModel: ({ model }) => ({ generateContent: async () => {
+      models.push(model);
+      const value = outputs.shift();
+      if (value instanceof Error) throw value;
+      return modelResponse(value);
+    } }) },
+  });
+  assert.equal(result.action, "ignore");
+  // The verifier prefers the model that has not failed in this capture.
+  assert.deepEqual(models, [fast, fallback, fallback]);
+  assert.deepEqual(metrics.map((metric) => [metric.outcome, metric.hedge]), [
+    ["error", undefined],
+    ["response", undefined],
+    ["response", undefined],
+  ]);
+});
+
+test("context reads start together and the handler hands the AI its hedge delays", async () => {
+  const events = [];
+  let hedgeAfterMs;
+  const result = await handlerFixture({
+    read: async (name) => {
+      events.push(`start:${name}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      events.push(`end:${name}`);
+    },
+    classify: async (params) => {
+      hedgeAfterMs = params.hedgeAfterMs;
+      return proposal;
+    },
+  });
+  assert.equal(result.status, 200);
+  const firstEnd = events.findIndex((event) => event.startsWith("end:"));
+  assert.deepEqual(events.slice(0, firstEnd).sort(), [
+    "start:category_context",
+    "start:contact_context",
+    "start:scope_resolution",
+    "start:subscription",
+  ]);
+  assert.deepEqual(hedgeAfterMs, classifier.NOTIFICATION_CAPTURE_HEDGE_AFTER_MS);
+  assert.deepEqual(Object.keys(result.metrics[0].contextReadsMs).sort(), [
+    "category_context",
+    "contact_context",
+    "scope_resolution",
+    "subscription",
+  ]);
+});
+
+test("concurrent context reads keep every refusal in its original order and every failure at its stage", async () => {
+  // Not entitled outranks a disabled capture, an unknown Space and a failing read.
+  const notPlus = await handlerFixture({
+    entitled: false,
+    walletCaptureEnabled: false,
+    scopeAllowed: false,
+    categoryError: new Error(privateFailure),
+  });
+  assert.equal(notPlus.status, 403);
+  assert.equal(notPlus.reports.length, 0);
+  const disabled = await handlerFixture({ walletCaptureEnabled: false, scopeAllowed: false });
+  assert.equal(disabled.status, 403);
+  assert.equal(disabled.body.error, "Wallet capture is disabled");
+  const malformed = await handlerFixture({ householdId: "not-a-space", scopeAllowed: false });
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.body.error, "Valid household id required");
+  const outside = await handlerFixture({ scopeAllowed: false, categoryError: new Error(privateFailure) });
+  assert.equal(outside.status, 400);
+  assert.equal(outside.body.error, "Destination scope is not accessible");
+  const wrongWallet = await handlerFixture({ accountAllowed: false });
+  assert.equal(wrongWallet.status, 400);
+  assert.equal(wrongWallet.body.error, "Provided account does not belong to this scope");
+  // A failing read surfaces at its own stage, and no model is called.
+  let classified = false;
+  const failedRead = await handlerFixture({
+    categoryError: new Error(privateFailure),
+    classify: async () => {
+      classified = true;
+      return proposal;
+    },
+  });
+  assert.equal(failedRead.status, 503);
+  assert.equal(classified, false);
+  assert.equal(failedRead.reports[0].phase, "category_context");
+  assert.equal(JSON.stringify(failedRead.reports).includes(privateFailure), false);
 });

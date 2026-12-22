@@ -59,6 +59,7 @@ import {
   createInteractiveCompletion,
   enrichVerifiedInteractiveItems,
   interactiveAnalysisFailure,
+  InteractiveClarificationError,
   INTERACTIVE_ANALYSIS_REVISION,
   runInteractiveTransactionAnalysis,
 } from "../shared/interactive-transaction-analysis.ts";
@@ -252,7 +253,17 @@ async function reportInteractiveAnalysisFailure(params: {
     retryable: true,
     persistence: "not_persisted",
     userId: params.userId,
-    context: { stream: params.stream },
+    context: {
+      stream: params.stream,
+      // Why the readings reached no decision: outcomes and field names only.
+      ...(params.error instanceof InteractiveClarificationError &&
+      params.error.quorum
+        ? {
+            quorumReadings: params.error.quorum.readings,
+            quorumDisagreement: params.error.quorum.disagreement,
+          }
+        : {}),
+    },
   });
 }
 
@@ -448,6 +459,9 @@ async function interactiveAnalysisResponse(
       source,
       timing: { deadlineAt: execution.deadlineAt },
       signal,
+      // Readings that still differ on a value the user can settle become a
+      // question with both values instead of a retry that fails the same way.
+      askWhenReadingsDisagree: true,
       // Read-only work on the unapproved first reading; nothing it produces
       // is used unless the same merchants are approved.
       onProposal: (items) => {

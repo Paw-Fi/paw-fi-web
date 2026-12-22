@@ -23,6 +23,7 @@ import {
   notificationUsesProviderSource,
   NOTIFICATION_CAPTURE_MAX_REQUEST_BYTES,
   NOTIFICATION_CAPTURE_AI_BUDGET_MS,
+  NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
 } from "../shared/android-notification-classifier.ts";
 import {
   assertAccountInScope,
@@ -479,6 +480,51 @@ async function invokeNotificationRecurringConfirmation(params: {
   };
 }
 
+/**
+ * The destination the capture is saved to, or the refusal the caller gets.
+ * The default wallet is resolved only after the Space is proven accessible;
+ * the wallet's own checks are independent reads and run together.
+ */
+async function resolveCaptureScope(
+  supabase: any,
+  params: {
+    userId: string;
+    householdId: string | null;
+    requestedAccountId: string | null;
+  },
+): Promise<
+  | { refusal: string }
+  | { accountId: string | null; accountCurrency: string | null }
+> {
+  const { userId, householdId } = params;
+  if (!(await assertScopeAccess(supabase, userId, householdId))) {
+    return { refusal: "Destination scope is not accessible" };
+  }
+  const accountId =
+    params.requestedAccountId ??
+    (await resolveDefaultAccountIdStrict(supabase, { userId, householdId }));
+  if (!accountId) return { accountId: null, accountCurrency: null };
+  const [inScope, accountRead] = await Promise.allSettled([
+    assertAccountInScope(supabase, accountId, { userId, householdId }),
+    getAccountOrNull(supabase, accountId),
+  ]);
+  // Applied in the order they used to run.
+  if (inScope.status === "rejected") throw inScope.reason;
+  if (!inScope.value) {
+    return { refusal: "Provided account does not belong to this scope" };
+  }
+  if (accountRead.status === "rejected") throw accountRead.reason;
+  const account = accountRead.value;
+  const accountCurrency =
+    typeof account?.currency === "string"
+      ? account.currency.trim().toUpperCase()
+      : null;
+  if (!accountCurrency) {
+    return { refusal: "Selected account has no currency" };
+  }
+  return { accountId, accountCurrency };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -490,6 +536,8 @@ Deno.serve(async (req: Request) => {
   const requestStartedAt = Date.now();
   const requestId = crypto.randomUUID();
   const stageTimingsMs: Record<string, number> = {};
+  // How long each concurrent context read took; stage timings show the wait.
+  const contextReadsMs: Record<string, number> = {};
   const modelAttempts: AndroidNotificationModelAttempt[] = [];
   let stageStartedAt = requestStartedAt;
   let responseStatus = 500;
@@ -589,8 +637,57 @@ Deno.serve(async (req: Request) => {
     }
     reportUserId = userId;
 
+    // These reads depend only on the caller and the request, so they start
+    // together instead of one after another (their sum came out of the AI
+    // budget). Their results are applied below in the original order, so
+    // every refusal and the stage of every failure are unchanged; each stage
+    // timing is the wait at that stage, contextReadsMs each read's duration.
     setStage("subscription");
-    const subscription = await loadLatestSubscriptionForUser(supabase, userId);
+    const householdId = sanitizeUuid(body.householdId);
+    const rawHouseholdId = optionalString(body.householdId, 80);
+    const requestedAccountId = sanitizeUuid(body.accountId);
+    const rawAccountId = optionalString(body.accountId, 80);
+    const client = supabase;
+    const startRead = <T>(name: string, run: () => Promise<T>): Promise<T> => {
+      const startedAt = Date.now();
+      const pending = run().finally(() => {
+        contextReadsMs[name] = Date.now() - startedAt;
+      });
+      // A read that an earlier refusal makes unnecessary is never awaited.
+      pending.catch(() => undefined);
+      return pending;
+    };
+    const subscriptionRead = startRead("subscription", () =>
+      loadLatestSubscriptionForUser(client, userId),
+    );
+    const contactRead = startRead("contact_context", async () => {
+      const { data, error } = await client
+        .from("user_contacts")
+        .select(
+          "preferred_currency, preferred_language, preferred_timezone, wallet_capture_enabled",
+        )
+        .eq("user_id", userId)
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    });
+    const scopeRead =
+      (rawHouseholdId && !householdId) || (rawAccountId && !requestedAccountId)
+        ? null
+        : startRead("scope_resolution", () =>
+            resolveCaptureScope(client, {
+              userId,
+              householdId,
+              requestedAccountId,
+            }),
+          );
+    const categoryRead = startRead("category_context", () =>
+      loadCategoryContext({ supabase: client, userId }),
+    );
+
+    const subscription = await subscriptionRead;
     if (!hasCapturePlusEntitlement(subscription)) {
       try {
         await queueCapturePlusRequiredNotification({
@@ -608,16 +705,7 @@ Deno.serve(async (req: Request) => {
     }
 
     setStage("contact_context");
-    const { data: contact, error: contactError } = await supabase
-      .from("user_contacts")
-      .select(
-        "preferred_currency, preferred_language, preferred_timezone, wallet_capture_enabled",
-      )
-      .eq("user_id", userId)
-      .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (contactError) throw contactError;
+    const contact = await contactRead;
     if (contact?.wallet_capture_enabled === false) {
       return respond(
         { success: false, error: "Wallet capture is disabled" },
@@ -625,16 +713,12 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const householdId = sanitizeUuid(body.householdId);
-    const rawHouseholdId = optionalString(body.householdId, 80);
     if (rawHouseholdId && !householdId) {
       return respond(
         { success: false, error: "Valid household id required" },
         400,
       );
     }
-    const requestedAccountId = sanitizeUuid(body.accountId);
-    const rawAccountId = optionalString(body.accountId, 80);
     if (rawAccountId && !requestedAccountId) {
       return respond(
         { success: false, error: "Valid account id required" },
@@ -643,45 +727,14 @@ Deno.serve(async (req: Request) => {
     }
 
     setStage("scope_resolution");
-    if (!(await assertScopeAccess(supabase, userId, householdId))) {
-      return respond(
-        { success: false, error: "Destination scope is not accessible" },
-        400,
-      );
+    const scope = await scopeRead!;
+    if ("refusal" in scope) {
+      return respond({ success: false, error: scope.refusal }, 400);
     }
-    const accountId =
-      requestedAccountId ??
-      (await resolveDefaultAccountIdStrict(supabase, { userId, householdId }));
-    let accountCurrency: string | null = null;
-    if (accountId) {
-      const isAccountInScope = await assertAccountInScope(supabase, accountId, {
-        userId,
-        householdId,
-      });
-      if (!isAccountInScope) {
-        return respond(
-          {
-            success: false,
-            error: "Provided account does not belong to this scope",
-          },
-          400,
-        );
-      }
-      const account = await getAccountOrNull(supabase, accountId);
-      accountCurrency =
-        typeof account?.currency === "string"
-          ? account.currency.trim().toUpperCase()
-          : null;
-      if (!accountCurrency) {
-        return respond(
-          { success: false, error: "Selected account has no currency" },
-          400,
-        );
-      }
-    }
+    const { accountId, accountCurrency } = scope;
 
     setStage("category_context");
-    const categoryContext = await loadCategoryContext({ supabase, userId });
+    const categoryContext = await categoryRead;
     setStage("classification_context");
     const preferredTimezone =
       typeof contact?.preferred_timezone === "string"
@@ -791,6 +844,7 @@ Deno.serve(async (req: Request) => {
           state,
         }),
       deadlineAt: requestStartedAt + NOTIFICATION_CAPTURE_AI_BUDGET_MS,
+      hedgeAfterMs: NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
       onModelAttempt: (metric) => modelAttempts.push(metric),
       notification,
       fallbackDate,
@@ -997,6 +1051,7 @@ Deno.serve(async (req: Request) => {
           (stageTimingsMs[stage] ?? 0) +
           Math.max(0, Date.now() - stageStartedAt),
       },
+      contextReadsMs,
       // Include successful attempts too: failures alone hide the classifier
       // that produced the proposal and the time left for its verifier.
       modelAttempts,
@@ -1018,7 +1073,7 @@ Deno.serve(async (req: Request) => {
       const isProviderFailure =
         error instanceof AndroidNotificationClassificationError &&
         !failureResult.diagnostics.some((diagnostic) =>
-          [401, 403, 404].includes(Number(diagnostic.httpStatus))
+          [401, 403, 404].includes(Number(diagnostic.httpStatus)),
         );
       await reportEdgeFunctionError({
         functionName: "classify-notification-capture",
@@ -1074,6 +1129,7 @@ Deno.serve(async (req: Request) => {
       status: responseStatus,
       totalMs: Math.max(0, Date.now() - requestStartedAt),
       stageTimingsMs,
+      contextReadsMs,
       modelAttempts,
     });
   }

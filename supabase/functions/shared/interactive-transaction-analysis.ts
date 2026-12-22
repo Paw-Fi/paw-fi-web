@@ -27,6 +27,7 @@ import {
 } from "./interactive-transaction-contract.ts";
 import {
   INTERACTIVE_CLOCK_INSTRUCTIONS,
+  INTERACTIVE_DISPUTE_INSTRUCTIONS,
   INTERACTIVE_QUESTION_SCHEMA,
   interactiveReaderInstructions,
 } from "./interactive-transaction-prompts.ts";
@@ -115,7 +116,7 @@ export const INTERACTIVE_ANALYSIS_REVISION = "quorum-4";
  * model makes every time. The second, slower model is not on this path; it
  * only reads when the usual model fails or does not answer.
  */
-export type InteractivePhase = "read" | "clarify";
+export type InteractivePhase = "read" | "clarify" | "confirm";
 
 /** Reads every entry, twice. */
 export const INTERACTIVE_READER_MODEL: string = GEMINI_FAST_MODEL;
@@ -170,7 +171,18 @@ export interface InteractiveCompletion {
   ): Promise<unknown>;
 }
 
+/**
+ * Why the readings reached no decision, for the failure report: per reading
+ * its slot, look, model role and outcome, with fixed notes and field names;
+ * and the fields that readings disagreed on. Never a value from the input.
+ */
+export interface InteractiveQuorumSummary {
+  readings: string[];
+  disagreement: string[];
+}
+
 export class InteractiveClarificationError extends Error {
+  quorum?: InteractiveQuorumSummary;
   constructor() {
     super("We couldn't check the transaction details. Please try again.");
     this.name = "InteractiveClarificationError";
@@ -264,6 +276,12 @@ interface InteractiveAnalysisParams {
    * involved. Never a value from the input.
    */
   onDiagnostic?: (diagnostic: InteractiveDiagnostic) => void;
+  /**
+   * When both readings are usable but still differ after their second look
+   * on one value the user can settle, ask the user (with each reading's
+   * value) instead of failing. Nothing disputed is saved either way.
+   */
+  askWhenReadingsDisagree?: boolean;
 }
 
 export interface InteractiveDiagnostic {
@@ -286,6 +304,9 @@ export async function runInteractiveTransactionAnalysis(
     return await clarifyClientClock(params, complete, payload);
   }
   const decision = await readToQuorum(params, complete, payload);
+  if (decision.kind === "dispute") {
+    return await askAboutDispute(params, complete, payload, decision);
+  }
   if (decision.kind === "conflict") {
     // Decided by the user from server data, never phrased by a model.
     return destinationConflictCorrection(decision.issue, params.context);
@@ -377,6 +398,54 @@ async function clarifyClientClock(
     : failure;
 }
 
+/**
+ * Both readings were usable and still differ on a value the user can settle.
+ * The reader model words one question from both readings' values; the server
+ * shows it only when it may be shown and is about the disputed field. One
+ * attempt: when it cannot be shown, the request fails as before.
+ */
+async function askAboutDispute(
+  params: InteractiveAnalysisParams,
+  complete: InteractiveCompletion,
+  payload: Record<string, unknown>,
+  decision: Extract<QuorumDecision, { kind: "dispute" }>,
+) {
+  const { dispute } = decision;
+  const fields = dispute.itemIndex == null ? ["items"] : dispute.fields;
+  const report = (outcome: string) => {
+    try {
+      params.onDiagnostic?.({ stage: "quorum", outcome, fields: dispute.fields });
+    } catch {
+      // Diagnostics can never change the analysis.
+    }
+  };
+  let raw: unknown;
+  try {
+    params.signal?.throwIfAborted();
+    raw = await complete("confirm", INTERACTIVE_READER_MODEL, {
+      ...payload,
+      dispute,
+    });
+  } catch (error) {
+    // Cancellation and running out of time are reported as such, as they
+    // are for a reading.
+    if (isAbortError(error) || isTimeout(error)) throw error;
+    report("dispute_unasked");
+    throw decision.error;
+  }
+  const question = eligibleQuestion(raw, params);
+  if (!question || !fields.includes(String(objectValue(raw).field))) {
+    report("dispute_unasked");
+    throw decision.error;
+  }
+  report("dispute_question");
+  return {
+    ...questionResult(question, params.context),
+    // Server diagnostics only; the endpoint strips it from the response.
+    approvalPath: "quorum_dispute_question",
+  };
+}
+
 /** A model's question, only when it is well formed and may be shown. */
 function eligibleQuestion(
   raw: unknown,
@@ -429,7 +498,98 @@ type QuorumDecision =
       path: string;
     }
   | { kind: "ask"; question: InteractiveQuestion }
-  | { kind: "conflict"; issue: InteractiveIssue };
+  | { kind: "conflict"; issue: InteractiveIssue }
+  | {
+      kind: "dispute";
+      dispute: InteractiveDispute;
+      /** The failure if the user cannot be asked. */
+      error: InteractiveClarificationError;
+    };
+
+/**
+ * What two usable readings still differ on: the transaction in question
+ * (null when they found a different number) and each reading's values for
+ * it. Sent to the model that words the question; never logged.
+ */
+interface InteractiveDispute {
+  itemIndex: number | null;
+  fields: string[];
+  readings: Array<Array<Record<string, unknown>>>;
+}
+
+/**
+ * Saved fields a user can settle by choosing between the readings' values.
+ * Wallet and Space are never asked about; splits, payer and schedules are
+ * not one focused choice.
+ */
+const DISPUTE_FIELDS: readonly string[] = [
+  "type",
+  "amount",
+  "currency",
+  "date",
+  "transactionTime",
+];
+
+/** What the user is shown to choose between: saved values only. */
+function disputedValues(item: InteractiveItem): Record<string, unknown> {
+  return {
+    type: item.type,
+    amount: item.amount,
+    currency: item.currency,
+    date: item.date,
+    transactionTime: item.transactionTime ?? null,
+    merchant: item.merchant ?? null,
+  };
+}
+
+/**
+ * A dispute the user can settle in one question: a different number of
+ * transactions, or one transaction whose differing fields are all ones the
+ * user can choose between. Anything else is not asked.
+ */
+function disputeBetween(
+  left: ReadyOutcome,
+  right: ReadyOutcome,
+  context: InteractiveContext,
+): InteractiveDispute | null {
+  if (left.items.length !== right.items.length) {
+    return {
+      itemIndex: null,
+      fields: ["itemCount"],
+      readings: [left.items.map(disputedValues), right.items.map(disputedValues)],
+    };
+  }
+  const differing = left.items.map((item, index) =>
+    differingFields(item, right.items[index], context),
+  );
+  const positions = differing.flatMap((fields, index) =>
+    fields.length ? [index] : [],
+  );
+  if (positions.length !== 1) return null;
+  const [itemIndex] = positions;
+  // Without a wallet either reading names, the selected wallet holds only
+  // the reading in its currency: that wallet difference follows from the
+  // disputed currency and is resolved again after the answer.
+  const namesDestination = (item: InteractiveItem) =>
+    item.explicitFields.includes("walletId") ||
+    item.explicitFields.includes("spaceId");
+  const fields = differing[itemIndex].filter(
+    (field, _, all) =>
+      field !== "wallet" ||
+      !all.includes("currency") ||
+      namesDestination(left.items[itemIndex]) ||
+      namesDestination(right.items[itemIndex]),
+  );
+  if (!fields.every((field) => DISPUTE_FIELDS.includes(field))) return null;
+  return {
+    itemIndex,
+    fields,
+    readings: [
+      [disputedValues(left.items[itemIndex])],
+      [disputedValues(right.items[itemIndex])],
+    ],
+  };
+}
 
 // What a later reader is told about readings that could not be used. Fixed
 // server text only: never a value any model returned.
@@ -638,6 +798,10 @@ const isReady = (reading: Reading): reading is ReadyReading =>
   reading.outcome.kind === "ready";
 const needsInput = (reading: Reading) =>
   reading.outcome.kind === "ask" || reading.outcome.kind === "conflict";
+
+function isTimeout(error: unknown): boolean {
+  return interactiveAnalysisFailure(error).code === "AI_ANALYSIS_TIMEOUT";
+}
 
 function isAbortError(error: unknown): boolean {
   return objectValue(error).name === "AbortError";
@@ -970,18 +1134,69 @@ function readToQuorum(
       if (askers.length === 1 && everyoneAnswered) {
         return finish(() => resolve(question(askers)));
       }
+      // Two usable readings that still differ after their second look on a
+      // value the user can settle: the user is asked, nothing is saved.
+      const [left, right] = responded;
+      // The app echoes only question and answer text, so a dispute question
+      // cannot be recognised in answers: none is asked once answers exist,
+      // which also means the same dispute is never asked twice.
+      const dispute =
+        params.askWhenReadingsDisagree === true &&
+        params.request.answers.length === 0 &&
+        hintedRead &&
+        everyoneAnswered &&
+        withinDeadline() &&
+        isReady(left) &&
+        isReady(right)
+          ? disputeBetween(left.outcome, right.outcome, context)
+          : null;
+      if (dispute) {
+        const error = undecided(responded);
+        return finish(() => resolve({ kind: "dispute", dispute, error }));
+      }
       // A reading that never arrived is a provider failure.
       const failure = [...failures.values()].pop();
       finish(() =>
         reject(
           withinDeadline()
-            ? (failure ??
-                (unrecordable(responded)
-                  ? new InteractiveUnrecordableInputError()
-                  : new InteractiveClarificationError()))
+            ? (failure ?? undecided(responded))
             : new Error("Analysis timed out: request deadline exceeded"),
         ),
       );
+    };
+
+    /** The readings settled without a decision; the error says why. */
+    const undecided = (responded: Reading[]) => {
+      const error = unrecordable(responded)
+        ? new InteractiveUnrecordableInputError()
+        : new InteractiveClarificationError();
+      error.quorum = {
+        readings: responded.map((reading) => {
+          const { outcome } = reading;
+          return [
+            reading.slot,
+            reading.hinted ? "second_look" : "first_look",
+            reading.model === INTERACTIVE_FALLBACK_MODEL
+              ? "fallback"
+              : "reader",
+            outcome.kind,
+            ...(outcome.kind === "unusable"
+              ? [
+                  outcome.notes.join("+"),
+                  [
+                    ...new Set(
+                      outcome.issues.map((issue) => feedbackField(issue.field)),
+                    ),
+                  ].join("+"),
+                ]
+              : []),
+          ]
+            .filter(Boolean)
+            .join(":");
+        }),
+        disagreement: feedback().disagreement ?? [],
+      };
+      return error;
     };
 
     const advance = (apply: () => void) => {
@@ -1106,7 +1321,9 @@ export function createInteractiveCompletion(
             hasImage: source.image != null,
             slim: completionOptions.slim === true,
           })
-        : INTERACTIVE_CLOCK_INSTRUCTIONS
+        : phase === "confirm"
+          ? INTERACTIVE_DISPUTE_INSTRUCTIONS
+          : INTERACTIVE_CLOCK_INSTRUCTIONS
     }\n${languageInstruction}`;
     const generationRequest = {
       contents: [

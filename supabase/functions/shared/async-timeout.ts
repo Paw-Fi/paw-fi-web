@@ -36,6 +36,77 @@ export async function runWithTimeout<T>(params: {
 }
 
 /**
+ * Runs `operation` and, when it has not settled after `hedgeAfterMs`, one
+ * identical call alongside it. The first value is used and the other call is
+ * cancelled. A call that fails while the other is still running leaves the
+ * outcome to that call; when both fail, the later failure is thrown. A call
+ * that fails before the delay is not repeated here.
+ */
+export function runHedged<T>(params: {
+  operation: (signal: AbortSignal) => Promise<T>;
+  hedgeAfterMs: number;
+  signal?: AbortSignal;
+  /** Asked when the delay has passed: whether a duplicate is still useful. */
+  shouldHedge?: () => boolean;
+  onHedge?: (event: "sent" | "won") => void;
+}): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (params.signal?.aborted) {
+      reject(params.signal.reason);
+      return;
+    }
+    const calls: AbortController[] = [];
+    let running = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settle: () => void, winner?: AbortController) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      params.signal?.removeEventListener("abort", onAbort);
+      for (const call of calls) {
+        if (call !== winner)
+          call.abort(new Error("Hedged call no longer needed"));
+      }
+      settle();
+    };
+    const onAbort = () => finish(() => reject(params.signal?.reason));
+    const start = (isHedge: boolean) => {
+      const controller = new AbortController();
+      calls.push(controller);
+      running += 1;
+      let call: Promise<T>;
+      try {
+        call = params.operation(controller.signal);
+      } catch (error) {
+        call = Promise.reject(error);
+      }
+      call.then(
+        (value) =>
+          finish(() => {
+            if (isHedge) params.onHedge?.("won");
+            resolve(value);
+          }, controller),
+        (error) => {
+          running -= 1;
+          if (running === 0) finish(() => reject(error));
+        },
+      );
+    };
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    start(false);
+    timer = setTimeout(
+      () => {
+        if (settled || params.shouldHedge?.() === false) return;
+        params.onHedge?.("sent");
+        start(true);
+      },
+      Math.max(0, params.hedgeAfterMs),
+    );
+  });
+}
+
+/**
  * Waits at most `timeoutMs` for an operation without cancelling it, so the
  * caller can decide whether to keep waiting, continue it in the background,
  * or start other work. The operation must handle its own rejection.

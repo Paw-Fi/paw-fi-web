@@ -886,3 +886,70 @@ Deno.test("overlap: read-only work is offered the first validated reading once, 
   assertEquals(offered, [["كارفور"]]);
   assertEquals(result.requireCorrection, false);
 });
+
+Deno.test("diagnostics: a request that fails retryably reports why, by outcome and field name only", async () => {
+  const quorumOf = async (script: Script) => {
+    const run = analysis(script);
+    const error = await assertRejects(
+      () => run.promise,
+      InteractiveClarificationError,
+    );
+    const { quorum } = error as InteractiveClarificationError;
+    assert(quorum);
+    // Never an amount, merchant, wording or reported fragment.
+    for (const value of ["1234", "كارفور", "مشتريات", "ذكّرني"]) {
+      assertEquals(JSON.stringify(quorum).includes(value), false);
+    }
+    return quorum;
+  };
+  // Two usable readings that still disagree after their second look.
+  assertEquals(
+    await quorumOf({
+      [FIRST]: ready(item()),
+      [SECOND]: ready(item({ amount: 1234.49 })),
+    }),
+    {
+      readings: [
+        "first:second_look:reader:ready",
+        "second:second_look:reader:ready",
+      ],
+      disagreement: ["amount"],
+    },
+  );
+  // One reading the server cannot record, named by note and field.
+  assertEquals(
+    await quorumOf({
+      [FIRST]: ready(
+        item({
+          currency: "KWD",
+          explicitFields: ["amount", "merchant", "currency"],
+        }),
+      ),
+      [SECOND]: ready(item()),
+    }),
+    {
+      readings: [
+        "first:second_look:reader:unusable:validation:currency",
+        "second:first_look:reader:ready",
+      ],
+      disagreement: [],
+    },
+  );
+  // A reading that reports a detail it did not represent.
+  assertEquals(
+    await quorumOf({
+      [FIRST]: {
+        ...ready(item()),
+        sourceReview: { transactionCount: 1, unrepresented: ["وذكّرني غداً"] },
+      },
+      [SECOND]: ready(item()),
+    }),
+    {
+      readings: [
+        "first:second_look:reader:unusable:source_review",
+        "second:first_look:reader:ready",
+      ],
+      disagreement: [],
+    },
+  );
+});
