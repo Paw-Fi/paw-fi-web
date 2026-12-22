@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { client } from "./actors.mjs";
-import { actor, grantPlus, literal, ok, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, contactOf, grantPlus, literal, ok, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // Home dashboard and transaction-detail reads, called exactly as the apps call
 // them: Mobile `dashboard_lazy_providers.dart` / `dashboard_user_context_provider.dart`
@@ -344,6 +344,43 @@ test("home-dashboard: Shared Space reads show members every full row, hide other
   const invite = await ok(owner, "households-create-invite", { household_id: householdId, invited_role: "member" });
   assert.equal((await ok(joiner, "households-accept-invite", { token: invite.token })).success, true);
   assert.deepEqual(await activity(joiner), { has_logged_transactions: true }, "a Space's full rows count for a new member");
+});
+
+test("home-dashboard: Transactions totals and Home's currency counts in a Shared Space count exactly the rows Home lists, never another member's restricted row, even one that names the reader's contact", { timeout: 180_000 }, async () => {
+  // Owner decision 2026-12-22 (20261222161000). Row level security also shows
+  // a row whose contact is the reader's; Home and the page leave another
+  // member's restricted row out, and so must get_user_transactions_summary_v2.
+  const owner = await actor();
+  const member = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [member]);
+  const day = "2026-11-12";
+  const full = await expense(owner, 1200, { date: day, householdId });
+  const memberContact = await contactOf(member.id);
+  const restricted = unwrap(await owner.client.from("expenses").insert([
+    { user_id: owner.id, contact_id: memberContact, household_id: householdId, date: day, amount_cents: 700,
+      currency: "EUR", privacy_scope: "private", category: "gifts", type: "expense" },
+    { user_id: owner.id, contact_id: memberContact, household_id: householdId, date: day, amount_cents: 900,
+      currency: "EUR", privacy_scope: "balances_only", category: "health", type: "expense" },
+  ]).select("id"));
+  const totals = async (who) => rpc(who, "get_user_transactions_summary_v2", {
+    p_user_id: who.id, p_household_id: householdId, p_start_date: day, p_end_date: day,
+  });
+  const range = { householdId, start: day, end: day };
+
+  assert.deepEqual(ids(await calendar(member, range)), [full.id]);
+  const memberTotals = await totals(member);
+  assert.deepEqual([memberTotals.transaction_count, Number(memberTotals.expense_total_cents)], [1, 1200]);
+  assert.deepEqual(memberTotals.currency_type_totals.map(({ currency, transaction_count, expense_total_cents }) =>
+    [currency, transaction_count, Number(expense_total_cents)]), [["EUR", 1, 1200]]);
+  // Home's currency list and counts follow the same rule.
+  assert.deepEqual(await summaries(member, householdId), [{ currency: "EUR", count: 1, income: 0, expense: 1200 }]);
+
+  // The owner counts their own restricted rows, as Home lists them.
+  assert.deepEqual(sorted(ids(await calendar(owner, range))), sorted([full.id, ...restricted.map(({ id }) => id)]));
+  const ownerTotals = await totals(owner);
+  assert.deepEqual([ownerTotals.transaction_count, Number(ownerTotals.expense_total_cents)], [3, 1200 + 700 + 900]);
+  assert.deepEqual(await summaries(owner, householdId), [{ currency: "EUR", count: 3, income: 0, expense: 1200 + 700 + 900 }]);
 });
 
 test("home-dashboard: record_daily_app_activity records one row per user, day and platform and only for the signed-in user", { timeout: 180_000 }, async () => {

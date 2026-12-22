@@ -146,3 +146,41 @@ test("dashboard and by-id reads leaked restricted rows and no longer do", async 
   assert.equal((await byId(db, ids.alice, row.aliceContactPersonal))?.id, row.aliceContactPersonal);
   assert.equal(await byId(db, ids.carol, row.alicePersonal), null);
 });
+
+test("Home's currency summaries count only the Space rows Home lists, never another member's restricted row", async (t) => {
+  // Owner decision 2026-12-22 (20261222161000). Row level security also shows
+  // a row through the reader's contact; Home's calendar leaves another
+  // member's restricted row out, so it must not add a currency or a count.
+  const db = await database(t);
+  await withDashboardReads(db);
+  await db.exec(privacy);
+  await db.exec(productionFunction(dashboardSource, "get_dashboard_currency_summaries_v1"));
+  await db.exec(productionFunction(
+    await migration("20261222161000_transactions_summary_space_privacy.sql"),
+    "get_dashboard_currency_summaries_v1",
+  ));
+  await db.exec("grant execute on all functions in schema public to authenticated;");
+  for (const [n, privacyScope] of [[300, "balances_only"], [301, "private"]]) {
+    await db.query(
+      `insert into public.expenses(id, contact_id, user_id, household_id, privacy_scope, date,
+         amount_cents, currency, category, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, '2026-11-01', 5000, 'JPY', 'food', now(), now())`,
+      [`00000000-0000-4000-8000-000000000${n}`, ids.bobContact, ids.alice, ids.shared, privacyScope],
+    );
+  }
+  const currencies = async (userId) => (await as(
+    db, userId,
+    "select public.get_dashboard_currency_summaries_v1($1, $2) as items",
+    [userId, ids.shared],
+  ))[0].items.map(({ currency, transaction_count }) => [currency, transaction_count]);
+  const listed = async (userId) => {
+    const counts = {};
+    for (const { currency } of await calendar(db, userId)) counts[currency] = (counts[currency] ?? 0) + 1;
+    return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
+  };
+  for (const userId of [ids.alice, ids.bob]) {
+    assert.deepEqual(await currencies(userId), await listed(userId), userId);
+  }
+  assert.ok(!(await currencies(ids.bob)).some(([currency]) => currency === "JPY"));
+  assert.deepEqual((await currencies(ids.alice)).find(([currency]) => currency === "JPY"), ["JPY", 2]);
+});

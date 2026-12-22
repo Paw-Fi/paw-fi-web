@@ -3,7 +3,7 @@
 // five-layer function chain they replace.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { as, database, dropLegacyMobileReads, ids, migration, row } from "./support/mobile-sync-postgres.mjs";
+import { as, database, dropLegacyMobileReads, ids, migration, row, uuid } from "./support/mobile-sync-postgres.mjs";
 import {
   filterCases,
   readPages,
@@ -15,6 +15,7 @@ import {
 const privacy = await migration("20261212120000_mobile_read_privacy_parity.sql");
 const sync = await migration("20261212130000_mobile_sync_revisions.sql");
 const contract = await migration("20261212131000_transaction_read_contract.sql");
+const summaryPrivacy = await migration("20261222161000_transactions_summary_space_privacy.sql");
 const dropLegacy = await dropLegacyMobileReads();
 const summarySource = await migration("20260815120000_fix_sync_job_enqueue_and_summary_analytics.sql");
 const summaryStart = summarySource.indexOf("create or replace function public.get_user_transactions_summary_v2(");
@@ -204,6 +205,48 @@ test("a page never carries another member's restricted row or a row owned by som
     as(db, ids.carol, "select public.get_user_transactions_page_v6($1, $2)", [ids.carol, ids.shared]),
     /Unauthorized household transaction page access/,
   );
+});
+
+test("a Space summary counts exactly the rows the Space page lists", async (t) => {
+  // Owner decision 2026-12-22: another member's private or balances_only
+  // rows never count in my totals. Row level security also shows a row
+  // through the caller's contact; the page leaves such a row out, and so
+  // must the summary.
+  const db = await before(t);
+  await db.exec(contract);
+  await db.exec(summaryPrivacy);
+  await db.query(
+    `insert into public.expenses(id, contact_id, user_id, household_id, privacy_scope,
+       date, amount_cents, currency, category, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, '2026-11-02', 777777, 'EUR', 'food', now(), now()),
+            ($6, $2, $3, $4, $7, '2026-11-02', 555555, 'EUR', 'food', now(), now())`,
+    [uuid(200), ids.aliceContact, ids.bob, ids.shared, "balances_only", uuid(201), "private"],
+  );
+  let restricted = 0;
+  for (const userId of [ids.alice, ids.bob]) {
+    for (const name of ["shared space, all time", "shared space, one month", "shared space, wallet"]) {
+      const q = filterCases[name];
+      const listed = (await readPages(db, userId, q)).map((item) => item.id);
+      const { rows: [expected] } = await db.query(
+        `select count(*)::integer as count,
+           coalesce(sum(amount_cents * analytics_spending_multiplier)
+             filter (where analytics_spending_multiplier <> 0), 0)::bigint as expense,
+           coalesce(sum(abs(amount_cents)) filter (where analytics_counts_toward_income), 0)::bigint as income,
+           count(*) filter (where user_id is distinct from $2 and privacy_scope <> 'full')::integer as restricted
+         from public.expenses where id::text = any($1)`,
+        [listed, userId],
+      );
+      restricted += expected.restricted;
+      const summary = await readSummary(db, userId, q);
+      assert.equal(summary.transaction_count, expected.count, `${name} count`);
+      assert.equal(Number(summary.expense_total_cents), Number(expected.expense), `${name} spending`);
+      assert.equal(Number(summary.income_total_cents), Number(expected.income), `${name} income`);
+    }
+  }
+  assert.equal(restricted, 0);
+  // Bob's own restricted rows are on his page, so in his totals above.
+  const bobListed = (await readPages(db, ids.bob, filterCases["shared space, all time"])).map((item) => item.id);
+  assert.ok(bobListed.includes(uuid(200)) && bobListed.includes(uuid(201)));
 });
 
 test("the first page of a long history reads the feed index and stops", async (t) => {
