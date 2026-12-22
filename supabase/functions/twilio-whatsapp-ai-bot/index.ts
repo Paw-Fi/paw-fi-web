@@ -628,6 +628,18 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     }
     const userId = userData.user.id;
 
+    // Nothing has been claimed or changed yet, so the client keeps the
+    // message and sends it again with the same id.
+    const appUnavailable = () =>
+      jsonResponse(
+        {
+          error: "Temporarily unavailable. Nothing was changed.",
+          code: "TEMPORARILY_UNAVAILABLE",
+          retryable: true,
+        },
+        503,
+      );
+
     // Resolve contact_id for this user (fallback to userId)
     const { data: contactRow, error: contactError } = await supabase
       .from("user_contacts")
@@ -642,6 +654,9 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
         phase: "app_contact_context",
         error: contactError,
       });
+      // Without the contact its preferred Space is unknown; answering
+      // anyway would save into Personal.
+      return appUnavailable();
     }
     const contactId = contactRow?.id || userId;
     const userCurrency = normalizePreferredCurrency(
@@ -721,12 +736,22 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       });
     }
 
-    const preferredSpaceId = await loadBotPreferredSpaceId({
-      supabase,
-      userId,
-      contactId,
-      spaceMap,
-    });
+    let preferredSpaceId: string | null;
+    try {
+      preferredSpaceId = await loadBotPreferredSpaceId({
+        supabase,
+        userId,
+        contactId,
+        spaceMap,
+      });
+    } catch (error) {
+      await reportBotBackendError({
+        functionName: "twilio-whatsapp-ai-bot",
+        phase: "app_preferred_space",
+        error,
+      });
+      return appUnavailable();
+    }
 
     const sessionId = payload.session_id || `app:${userId}`;
     const messageText = payload.message?.toString() || "";
@@ -755,15 +780,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
         supabase,
         appIdempotencyKey,
       );
-      const unavailable = () =>
-        jsonResponse(
-          {
-            error: "Temporarily unavailable. Nothing was changed.",
-            code: "TEMPORARILY_UNAVAILABLE",
-            retryable: true,
-          },
-          503,
-        );
+      const unavailable = appUnavailable;
       // The message could not be claimed, so nothing is run. The client
       // keeps it and sends it again with the same id.
       if (reserve.status === "unavailable") return unavailable();
@@ -1218,6 +1235,9 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       }
     : null;
   let contactError = contextError;
+  // Whether the sender is linked could not be established. Only a successful
+  // read that finds no verified link means "not verified".
+  let contactUnavailable = Boolean(contactError);
 
   if (contactError) {
     await reportBotBackendError({
@@ -1339,6 +1359,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       }
     } catch (e) {
       console.error("[twilio-whatsapp-ai-bot] self-heal failed", e);
+      contactUnavailable = true;
       await reportBotBackendError({
         functionName: "twilio-whatsapp-ai-bot",
         phase: "contact_self_heal",
@@ -1465,6 +1486,21 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       });
     }
     return xmlResponse(buildTwimlMessage(null));
+  }
+
+  if (contactUnavailable) {
+    // A verified sender must not be told to verify again. The message stays
+    // unfinished, so a redelivery of it is processed.
+    if (idempotencyKey) {
+      await updateTwilioIdempotency(supabase, idempotencyKey, {
+        status: "failed",
+        delivery: "twiml",
+        response_text: "context_unavailable",
+      });
+    }
+    return xmlResponse(
+      buildTwimlMessage(buildProcessingFailureMessage("en")),
+    );
   }
 
   if (!contact || !contact.verified || !contact.user_id) {

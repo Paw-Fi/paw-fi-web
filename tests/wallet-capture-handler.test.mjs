@@ -131,7 +131,7 @@ async function fixture(options = {}) {
           return {
             data: {
               id: 1,
-              preferred_currency: "MYR",
+              preferred_currency: options.preferredCurrency ?? "MYR",
               preferred_timezone: "Asia/Kuala_Lumpur",
             },
             error: null,
@@ -276,8 +276,12 @@ async function fixture(options = {}) {
     loadLatestSubscriptionForUser: async () => ({}),
     hasCapturePlusEntitlement: () => true,
     normalizePreferredCurrency: (value) => value,
-    assertAccountInScope: async () => options.accountValid !== false,
-    getAccountOrNull: async () => ({ currency: "MYR" }),
+    // Like the real check: a currency, when given, must be the wallet's.
+    assertAccountInScope: async (_client, _id, scope) =>
+      options.accountValid !== false &&
+      (scope.currency == null ||
+        scope.currency === (options.walletCurrency ?? "MYR")),
+    getAccountOrNull: async () => ({ currency: options.walletCurrency ?? "MYR" }),
     reportEdgeFunctionError: async (report) => reports.push(report),
     reportVertexAiFailure: async () => {},
     classifyTransactionCategories: options.model ? classifyWithModel : async (params) => {
@@ -651,6 +655,36 @@ test("claimed capture preserves transaction fields and finalizes the common clai
   assert.equal(f.inserts[0].user_id, user);
   assert.equal(f.rpcCalls.at(-1).name, "finalize_android_wallet_capture_event");
   assert.equal(f.rpcCalls.at(-1).args.p_claim_id, "capture-owner");
+});
+
+test("an Apple Pay capture without a currency is saved in its wallet's currency", async () => {
+  // Support ticket: CZK 862.40 into a CZK wallet, preferred currency EUR.
+  const f = await fixture({
+    claim: { status: "claimed", claimId: "capture-owner" },
+    preferredCurrency: "EUR",
+    walletCurrency: "CZK",
+  });
+  const result = await f.send("ios_wallet_shortcut", {
+    transaction: { merchantName: "Albert", amount: 862.4 },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(f.inserts.length, 1);
+  assert.equal(f.inserts[0].currency, "CZK");
+  assert.equal(f.inserts[0].amount_cents, 86240);
+  assert.equal(f.inserts[0].account_id, wallet);
+});
+
+test("an Apple Pay capture whose explicit currency contradicts its wallet is refused", async () => {
+  const f = await fixture({
+    claim: { status: "claimed", claimId: "capture-owner" },
+    preferredCurrency: "EUR",
+    walletCurrency: "CZK",
+  });
+  const result = await f.send("ios_wallet_shortcut", {
+    transaction: { merchantName: "Albert", amount: 862.4, currency: "EUR" },
+  });
+  assert.equal(result.status, 400);
+  assert.equal(f.inserts.length, 0);
 });
 
 test("insert failure releases the owned claim for retry", async () => {

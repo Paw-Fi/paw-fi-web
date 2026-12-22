@@ -119,12 +119,15 @@ export async function loadBotPreferredSpaceId(params: {
   contactId: string;
   spaceMap: Map<string, BotSpaceMeta>;
 }): Promise<string | null> {
-  const { data } = await params.supabase
+  // A failed read is not "no preference": answering Personal would save
+  // into the wrong Space. Callers treat the error as a retryable failure.
+  const { data, error: contactError } = await params.supabase
     .from("user_contacts")
     .select("preferred_space_id")
     .eq("id", params.contactId)
     .eq("user_id", params.userId)
     .maybeSingle();
+  if (contactError) throw contactError;
   const preferredSpaceId = readString((data as any)?.preferred_space_id);
   if (!preferredSpaceId) return null;
 
@@ -135,16 +138,20 @@ export async function loadBotPreferredSpaceId(params: {
     .select("id, name, is_portfolio, owner_id")
     .eq("id", preferredSpaceId)
     .maybeSingle();
-  if (error || !space) return null;
+  if (error) throw error;
+  if (!space) return null;
 
   const isOwner = (space as any).owner_id === params.userId;
-  const isMember = isOwner ||
-    (await ensureHouseholdMember(
-      params.supabase,
-      preferredSpaceId,
-      params.userId,
-    ));
-  if (!isMember) return null;
+  if (!isOwner) {
+    const { data: membership, error: membershipError } = await params.supabase
+      .from("household_members")
+      .select("id")
+      .eq("household_id", preferredSpaceId)
+      .eq("user_id", params.userId)
+      .maybeSingle();
+    if (membershipError) throw membershipError;
+    if (!membership) return null;
+  }
 
   const name = readString((space as any).name);
   if (name) {

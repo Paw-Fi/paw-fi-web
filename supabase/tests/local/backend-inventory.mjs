@@ -149,6 +149,11 @@ export const liveSuites = {
   "space-settlements-and-home.local.mjs": [
     "households-create-invite", "households-accept-invite", "save-expense", "delete-expense",
   ],
+  "space-lifecycle-and-reset.local.mjs": [
+    "households-create-invite", "households-accept-invite", "update-preferred-currency", "save-wallet",
+    "create-wallet-transfer", "save-expense", "save-income", "confirm-recurring-occurrence", "manage-user-categories",
+    "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense",
+  ],
   "app-start.local.mjs": [
     "feature-flags-check", "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
     "update-financial-month-start-day", "save-wallet", "list-wallets", "save-expense", "households-create-invite",

@@ -179,7 +179,12 @@ export function resolveWalletCaptureCurrency(params: {
   const captureSource = normalizeWalletCaptureSource(params.captureSource);
 
   if (!isNotificationCaptureSource(captureSource)) {
-    return payloadCurrency || preferredCurrency;
+    // A transaction takes its wallet's currency. Without an explicit one, a
+    // capture bound to a verified wallet uses that wallet's currency; only an
+    // unbound capture uses the preferred currency, as the shortcut documents.
+    // The client's own accountCurrency field is not a verified wallet.
+    const walletCurrency = (params.accountCurrency || "").trim() || null;
+    return payloadCurrency || walletCurrency || preferredCurrency;
   }
   if (
     params.tx.currencyEvidenceType === AI_EXPLICIT_CURRENCY_EVIDENCE ||

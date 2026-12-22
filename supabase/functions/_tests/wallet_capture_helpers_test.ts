@@ -347,6 +347,43 @@ Deno.test(
   },
 );
 
+Deno.test(
+  "an Apple Pay capture without a currency uses its wallet's currency, not the preferred one",
+  () => {
+    // Support ticket: a CZK 862.40 payment into a CZK wallet, preferred EUR.
+    assertEquals(
+      resolveWalletCaptureCurrency({
+        captureSource: "ios_wallet_shortcut",
+        preferredCurrency: "EUR",
+        accountCurrency: "CZK",
+        tx: {},
+      }),
+      "CZK",
+    );
+    // An explicit currency is kept as written; the handler refuses it when
+    // it contradicts the wallet.
+    assertEquals(
+      resolveWalletCaptureCurrency({
+        captureSource: "ios_wallet_shortcut",
+        preferredCurrency: "EUR",
+        accountCurrency: "CZK",
+        tx: { currency: "USD" },
+      }),
+      "USD",
+    );
+    // No wallet: the shortcut's documented preferred-currency default. A
+    // currency the client claims for an unverified wallet is not used.
+    assertEquals(
+      resolveWalletCaptureCurrency({
+        captureSource: "ios_wallet_shortcut",
+        preferredCurrency: "EUR",
+        tx: { accountCurrency: "CZK" },
+      }),
+      "EUR",
+    );
+  },
+);
+
 Deno.test("wallet capture idempotency key tells merchants apart in every script", () => {
   const keyFor = (merchantName: string) =>
     buildWalletCaptureIdempotencyKey({

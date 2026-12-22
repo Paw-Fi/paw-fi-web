@@ -64,12 +64,19 @@ export interface Scenario {
   financeFails?: boolean;
   denySession?: boolean;
   spacePageSize?: number;
+  // The chat's account context read (get_whatsapp_context /
+  // get_telegram_context) fails, or succeeds without a linked account.
+  contextLookup?: "fails" | "missing";
+  // Tables whose REST reads fail.
+  failingReads?: string[];
 }
 
 export interface Outcome {
   telegramMessages: string[];
   telegramPhotos: string[];
   whatsappMessages: string[];
+  // Content SIDs of the WhatsApp templates sent.
+  whatsappTemplates: string[];
   saveCalls: Json[];
   batchCalls: Json[];
   financeCalls: Json[];
@@ -215,6 +222,7 @@ export async function withBotBackend(
     telegramMessages: [],
     telegramPhotos: [],
     whatsappMessages: [],
+    whatsappTemplates: [],
     saveCalls: [],
     batchCalls: [],
     financeCalls: [],
@@ -335,9 +343,10 @@ export async function withBotBackend(
       if (method === "GET") {
         return json({ date_created: "Tue, 08 Dec 2026 00:00:00 +0000" });
       }
-      outcome.whatsappMessages.push(
-        new URLSearchParams(rawBody).get("Body") ?? "",
-      );
+      const posted = new URLSearchParams(rawBody);
+      const contentSid = posted.get("ContentSid");
+      if (contentSid) outcome.whatsappTemplates.push(contentSid);
+      outcome.whatsappMessages.push(posted.get("Body") ?? "");
       return json({ sid: "SMtest" }, 201);
     }
     if (url.hostname === "messaging.twilio.com") return json({});
@@ -553,6 +562,15 @@ export async function withBotBackend(
         }
         return json({ message: "unexpected financial read" }, 400);
       }
+      if (
+        scenario.contextLookup &&
+        (url.pathname === "/rest/v1/rpc/get_whatsapp_context" ||
+          url.pathname === "/rest/v1/rpc/get_telegram_context")
+      ) {
+        return scenario.contextLookup === "fails"
+          ? json({ code: "57014", message: "statement timeout" }, 500)
+          : json(null);
+      }
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         return json({
           ...CONTEXT_ROW,
@@ -600,6 +618,9 @@ export async function withBotBackend(
       }
       if (url.pathname.startsWith("/rest/v1/")) {
         const table = url.pathname.slice("/rest/v1/".length);
+        if (method === "GET" && scenario.failingReads?.includes(table)) {
+          return json({ code: "XX000", message: "read failed" }, 500);
+        }
         if (method === "GET") {
           if (
             table === "household_members" &&

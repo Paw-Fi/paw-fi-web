@@ -666,6 +666,8 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
       // reports a failure for a change that was stored.
       let interruptedLedger: BotTurnLedger | null = null;
       let replyLanguage = "en";
+      // Already reported where it happened.
+      let contextFailure: Error | null = null;
       try {
         // A chat that was never linked has no row: that is the unverified
         // path below, not an error.
@@ -705,6 +707,11 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
             error: contextError,
             traceId,
           });
+          // Whether this chat is linked is unknown: a linked user must not be
+          // told to verify. The turn ends as failed instead.
+          replyLanguage = noticeLanguage;
+          contextFailure = new Error("Telegram context lookup failed");
+          throw contextFailure;
         }
 
         const originalMessageText = normalizeText(
@@ -1265,12 +1272,14 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         });
       } catch (error) {
         console.error("[telegram-ai-bot] Handler error:", error);
-        await reportBotBackendError({
-          functionName: "telegram-ai-bot",
-          phase: "process_message",
-          error,
-          traceId,
-        });
+        if (error !== contextFailure) {
+          await reportBotBackendError({
+            functionName: "telegram-ai-bot",
+            phase: "process_message",
+            error,
+            traceId,
+          });
+        }
         if (!telegramResponseSent) {
           try {
             await sendTelegramMessage(
