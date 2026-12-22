@@ -9,8 +9,11 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { PLAID_PROVIDER } from "../shared/plaid-client.ts";
 import {
+  canManageSpaceWallet,
   SETTLED_EXPENSE_LOCKED_CODE,
   SETTLED_WALLET_LOCKED_MESSAGE,
+  SPACE_ROLE_REQUIRED_CODE,
+  SPACE_WALLET_DELETE_FORBIDDEN_MESSAGE,
 } from "../shared/space-expense-permissions.ts";
 import {
   type PlaidRemovableConnection,
@@ -34,8 +37,6 @@ interface BankCleanupResult {
   bankConnectionStatus: string | null;
 }
 
-const DEFAULT_WALLET_DELETE_MESSAGE =
-  "Add another wallet before deleting the default wallet";
 const SYSTEM_WALLET_DELETE_MESSAGE =
   "This wallet is protected and cannot be deleted";
 
@@ -73,9 +74,9 @@ function statusForCode(code: unknown): number {
     case "NOT_FOUND":
       return 404;
     case "UNAUTHORIZED":
+    case SPACE_ROLE_REQUIRED_CODE:
       return 403;
     case "VALIDATION_ERROR":
-    case "DEFAULT_WALLET_REQUIRED":
     case "SYSTEM_WALLET_PROTECTED":
       return 400;
     default:
@@ -106,45 +107,7 @@ function knownDeleteErrorResponse(error: unknown): Response | null {
     );
   }
 
-  if (message.includes(DEFAULT_WALLET_DELETE_MESSAGE)) {
-    return errorResponse(
-      DEFAULT_WALLET_DELETE_MESSAGE,
-      "DEFAULT_WALLET_REQUIRED",
-      400,
-    );
-  }
-
   return null;
-}
-
-async function hasReplacementDefaultWallet(params: {
-  supabase: FunctionSupabaseClient;
-  accountId: string;
-  userId: string;
-  householdId: string | null;
-  currency: string;
-}): Promise<boolean> {
-  const query = params.supabase
-    .from("accounts")
-    .select("id")
-    .eq("user_id", params.userId)
-    .eq("currency", params.currency)
-    .eq("is_archived", false)
-    .neq("id", params.accountId)
-    .order("is_system", { ascending: false })
-    .order("name", { ascending: true })
-    .order("id", { ascending: true })
-    .limit(1);
-
-  const result = params.householdId
-    ? await query.eq("household_id", params.householdId)
-    : await query.is("household_id", null);
-  const { data, error } = result;
-  if (error) {
-    throw error;
-  }
-
-  return Array.isArray(data) && data.length > 0;
 }
 
 Deno.serve(withEdgeErrorReporting("delete-wallet", withCors(async (req: Request) => {
@@ -239,7 +202,7 @@ Deno.serve(withEdgeErrorReporting("delete-wallet", withCors(async (req: Request)
     if (householdId) {
       const { data: membership, error: membershipError } = await supabase
         .from("household_members")
-        .select("id")
+        .select("id, role")
         .eq("household_id", householdId)
         .eq("user_id", userId)
         .maybeSingle();
@@ -249,6 +212,21 @@ Deno.serve(withEdgeErrorReporting("delete-wallet", withCors(async (req: Request)
       if (!membership) {
         return jsonResponse(
           { success: false, error: "Forbidden", code: "UNAUTHORIZED" },
+          403,
+        );
+      }
+      // Only the wallet's creator, the Space owner or a Space admin deletes a
+      // Shared-Space wallet (delete_wallet_hard applies the same rule).
+      if (
+        !canManageSpaceWallet({
+          actorUserId: userId,
+          walletUserId: account.user_id,
+          actorRole: membership.role,
+        })
+      ) {
+        return errorResponse(
+          SPACE_WALLET_DELETE_FORBIDDEN_MESSAGE,
+          SPACE_ROLE_REQUIRED_CODE,
           403,
         );
       }
@@ -262,22 +240,9 @@ Deno.serve(withEdgeErrorReporting("delete-wallet", withCors(async (req: Request)
       );
     }
 
-    if (account.is_default) {
-      const hasReplacement = await hasReplacementDefaultWallet({
-        supabase,
-        accountId,
-        userId: account.user_id,
-        householdId,
-        currency: account.currency,
-      });
-      if (!hasReplacement) {
-        return errorResponse(
-          DEFAULT_WALLET_DELETE_MESSAGE,
-          "DEFAULT_WALLET_REQUIRED",
-          400,
-        );
-      }
-    }
+    // A default wallet deletes like any other (wallets are optional): the
+    // RPC promotes a replacement when one exists, otherwise that scope and
+    // currency has no default and saves stay unassigned.
 
     // Deleting the wallet deletes its transactions; one with a recorded
     // settlement payment stays until that settlement is reversed. Refused

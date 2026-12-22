@@ -440,6 +440,9 @@ test("regression: a Space wallet holding a settled shared expense cannot be dele
   const member = await actor();
   const householdId = await space(owner, [{ who: member }]);
   const settledWallet = await spaceWallet(owner, householdId);
+  // The Space default: deleting a default wallet is allowed, so only the
+  // settlement lock refuses this one.
+  assert.equal(settledWallet.is_default, true);
   const plainWallet = await spaceWallet(owner, householdId, 5_000);
   const settled = await saveShared(owner, householdId, 1000, { accountId: settledWallet.id });
   assert.equal(unwrap((await settle(member, householdId, owner, "to_member", 200)).result).status, "applied");

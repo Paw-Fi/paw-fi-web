@@ -10,7 +10,7 @@ import { localPsqlArgs } from "./actors.mjs";
 // (`lockSql` must select `:'fixture_id'`), every write request is started, and
 // the lock is released only after pg_blocking_pids shows all of them queued
 // behind it. Same pattern as transactions.local.mjs.
-async function withOpenFixtureTransaction(sql, fixtureId, check) {
+export async function withOpenFixtureTransaction(sql, fixtureId, check) {
   const lock = spawn("psql", [...localPsqlArgs(), "-v", `fixture_id=${fixtureId}`],
     { stdio: ["pipe", "pipe", "inherit"] });
   const closed = once(lock, "close");

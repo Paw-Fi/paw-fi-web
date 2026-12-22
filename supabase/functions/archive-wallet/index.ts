@@ -3,6 +3,11 @@ import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { getAccountOrNull, sanitizeUuid } from "../shared/accounts.ts";
 import {
+  canManageSpaceWallet,
+  SPACE_ROLE_REQUIRED_CODE,
+  SPACE_WALLET_ARCHIVE_FORBIDDEN_MESSAGE,
+} from "../shared/space-expense-permissions.ts";
+import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
@@ -111,7 +116,7 @@ Deno.serve(withEdgeErrorReporting("archive-wallet", withCors(async (req: Request
     if (householdId) {
       const { data: membership, error: membershipError } = await supabase
         .from("household_members")
-        .select("id")
+        .select("id, role")
         .eq("household_id", householdId)
         .eq("user_id", userId)
         .maybeSingle();
@@ -123,19 +128,27 @@ Deno.serve(withEdgeErrorReporting("archive-wallet", withCors(async (req: Request
           403,
         );
       }
+      // Only the wallet's creator, the Space owner or a Space admin archives
+      // a Shared-Space wallet (the accounts trigger applies the same rule).
+      if (
+        !canManageSpaceWallet({
+          actorUserId: userId,
+          walletUserId: account.user_id,
+          actorRole: membership.role,
+        })
+      ) {
+        return jsonResponse(
+          {
+            success: false,
+            error: SPACE_WALLET_ARCHIVE_FORBIDDEN_MESSAGE,
+            code: SPACE_ROLE_REQUIRED_CODE,
+          },
+          403,
+        );
+      }
     }
-    // Only a caller who may manage the wallet learns that it is the default.
-    if (account.is_default && !account.is_system) {
-      return jsonResponse(
-        {
-          success: false,
-          error: "Default account cannot be archived",
-          code: "VALIDATION_ERROR",
-        },
-        400,
-      );
-    }
-
+    // A default wallet archives like any other (wallets are optional): it
+    // stops being the default and no other wallet is promoted.
     const { error: archiveError } = await supabase
       .from("accounts")
       .update({

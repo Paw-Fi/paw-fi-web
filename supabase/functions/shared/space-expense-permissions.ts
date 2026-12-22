@@ -33,3 +33,24 @@ export function canManageSpaceExpense(params: {
     isSpaceManagerRole(params.actorRole)
   );
 }
+
+// The same rule for a Shared-Space wallet (owner decision 2026-12-22): only
+// its creator (accounts.user_id), the Space owner or a Space admin deletes or
+// archives it. delete_wallet_hard, the accounts trigger and the accounts
+// delete policy (migration 20261222101500) apply it to every other path.
+export const SPACE_WALLET_DELETE_FORBIDDEN_MESSAGE =
+  "Only the person who added this wallet, the Space owner or a Space admin can delete it";
+export const SPACE_WALLET_ARCHIVE_FORBIDDEN_MESSAGE =
+  "Only the person who added this wallet, the Space owner or a Space admin can archive it";
+
+export function canManageSpaceWallet(params: {
+  actorUserId: string;
+  walletUserId: string | null | undefined;
+  actorRole: unknown;
+}): boolean {
+  return canManageSpaceExpense({
+    actorUserId: params.actorUserId,
+    expenseUserId: params.walletUserId,
+    actorRole: params.actorRole,
+  });
+}

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   actor, call, contactOf, grantPlus, insertLegacyExpense, legacyRow, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap,
 } from "./edge-http.mjs";
+import { withOpenFixtureTransaction } from "./contention.mjs";
 
 // Wallet journeys: each scenario changes a wallet or transfer through the real
 // Edge Functions as an ordinary signed-in user, then reads every dependent
@@ -122,7 +123,6 @@ test("regression: archive and restore keep a wallet's history, transfers, Pocket
   assert.equal((await refused(outsider, "archive-wallet", { accountId: side.id }, 403)).code, "UNAUTHORIZED");
   assert.equal((await refused(outsider, "archive-wallet", { accountId: main.id }, 403)).code, "UNAUTHORIZED",
     "an outsider must not learn which wallet is the default");
-  assert.equal((await refused(owner, "archive-wallet", { accountId: main.id }, 400)).code, "VALIDATION_ERROR");
   assert.deepEqual(await sqlJson(`select is_archived from public.accounts where id in (${literal(main.id)}, ${literal(side.id)})`),
     [{ is_archived: false }, { is_archived: false }]);
 
@@ -277,14 +277,220 @@ test("regression: confirmed wallet deletion removes its own history and transfer
   assert.deepEqual((await feedIds(owner, { p_include_transfers: true })).map(({ id }) => id), [loose.id]);
   assert.deepEqual(snapshotOf(await overview(owner), thisMonth).wallets, { [primary.id]: 10_000 });
 
-  // The last wallet of a currency stays the default; a replacement takes over.
-  assert.equal((await refused(owner, "delete-wallet", { accountId: primary.id, confirmDestructiveDelete: true }, 400)).code,
-    "DEFAULT_WALLET_REQUIRED");
+  // Deleting a default wallet hands the default to a wallet of the same owner,
+  // scope and currency when one exists...
   const successor = await wallet(owner, { name: "Synthetic successor", openingBalanceCents: 100 });
   const { data: replaced } = await ok(owner, "delete-wallet", { accountId: primary.id, confirmDestructiveDelete: true });
   assert.equal(replaced.replacementDefaultAccountId, successor.id);
   assert.deepEqual(await sqlJson(`select id, is_default from public.accounts where user_id = ${literal(owner.id)} order by currency`),
     [{ id: successor.id, is_default: true }, { id: dollars.id, is_default: true }]);
+  // ...and the last wallet of a currency deletes too, leaving no default
+  // (owner decision 2026-12-22: wallets are optional).
+  const { data: last } = await ok(owner, "delete-wallet", { accountId: successor.id, confirmDestructiveDelete: true });
+  assert.equal(last.replacementDefaultAccountId, null);
+  assert.deepEqual(await sqlJson(`select id, is_default from public.accounts where user_id = ${literal(owner.id)}`),
+    [{ id: dollars.id, is_default: true }]);
+});
+
+// A save body that names no wallet at all (the field is absent, not null).
+const withoutAccountField = (overrides = {}) => {
+  const { accountId: _absent, ...body } = entry(overrides);
+  return body;
+};
+const activeDefaults = (where) => sqlJson(`select id from public.accounts
+  where ${where} and is_default and not is_archived order by id`);
+
+test("regression: any default wallet deletes or archives, later saves without a wallet stay unassigned, explicit bindings still validate, system wallets stay protected", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  await grantPlus(owner.id);
+  const personalDefaults = () => activeDefaults(`user_id = ${literal(owner.id)} and household_id is null and currency = 'EUR'`);
+
+  // The only personal EUR wallet, the default, holding an expense.
+  const only = await wallet(owner, { name: "Synthetic only" });
+  const dollars = await wallet(owner, { name: "Synthetic dollars", currency: "USD" });
+  assert.equal(only.is_default, true);
+  const bound = await expense(owner, { amount: 4, accountId: only.id });
+  const { data: deleted } = await ok(owner, "delete-wallet", { accountId: only.id, confirmDestructiveDelete: true });
+  assert.equal(deleted.replacementDefaultAccountId, null);
+  assert.deepEqual(deleted.transactionIds, [bound.id]);
+  assert.deepEqual(await storedRows([bound.id]), [{ id: bound.id, account_id: null, deleted: true }],
+    "its transactions go exactly as with any other wallet");
+  assert.deepEqual(await personalDefaults(), []);
+  assert.deepEqual(await activeDefaults(`id = ${literal(dollars.id)}`), [{ id: dollars.id }], "other currencies keep theirs");
+
+  // A save that names no wallet stays unassigned (expense and income)...
+  const loose = (await ok(owner, "save-expense", withoutAccountField({ amount: 6 }))).data;
+  const looseIncome = (await ok(owner, "save-income", withoutAccountField({ category: "salary", amount: 9 }))).data;
+  assert.deepEqual(await storedRows([loose.id, looseIncome.id]), [loose.id, looseIncome.id].sort()
+    .map((id) => ({ id, account_id: null, deleted: false })));
+  // ...while an explicit binding still validates: never the deleted wallet,
+  // never a wallet of another currency.
+  assert.equal((await refused(owner, "save-expense", entry({ amount: 2, accountId: only.id }), 400)).code, "VALIDATION_ERROR");
+  assert.equal((await refused(owner, "save-expense", entry({ amount: 2, accountId: dollars.id }), 400)).code, "VALIDATION_ERROR");
+  const fresh = await wallet(owner, { name: "Synthetic fresh" });
+  assert.equal(fresh.is_default, true, "the next EUR wallet becomes the default again");
+  const kept = (await ok(owner, "save-expense", entry({ amount: 3, accountId: fresh.id }))).data;
+  const named = (await ok(owner, "save-expense", withoutAccountField({ amount: 1 }))).data;
+  assert.deepEqual(await storedRows([kept.id, named.id]), [kept.id, named.id].sort()
+    .map((id) => ({ id, account_id: fresh.id, deleted: false })), "a default resolves again once one exists");
+
+  // Archiving a default wallet: it stops being the default and nothing is promoted.
+  const spare = await wallet(owner, { name: "Synthetic spare" });
+  assert.equal(spare.is_default, false);
+  assert.deepEqual((await ok(owner, "archive-wallet", { accountId: fresh.id })).data, { id: fresh.id, archived: true });
+  assert.deepEqual(await sqlJson(`select id, is_default, is_archived from public.accounts
+    where id in (${literal(fresh.id)}, ${literal(spare.id)}) order by name`),
+  [{ id: fresh.id, is_default: false, is_archived: true }, { id: spare.id, is_default: false, is_archived: false }]);
+  assert.deepEqual(await personalDefaults(), []);
+  const afterArchive = (await ok(owner, "save-expense", withoutAccountField({ amount: 2 }))).data;
+  assert.deepEqual(await storedRows([afterArchive.id]), [{ id: afterArchive.id, account_id: null, deleted: false }]);
+
+  // A Space default wallet created by one member deletes for another member.
+  const householdId = await sharedSpace(owner, [member]);
+  const spaceDefault = await wallet(member, { name: "Synthetic Space wallet", householdId });
+  assert.equal(spaceDefault.is_default, true);
+  const { data: spaceDeleted } = await ok(owner, "delete-wallet", { accountId: spaceDefault.id, confirmDestructiveDelete: true });
+  assert.equal(spaceDeleted.replacementDefaultAccountId, null);
+  assert.deepEqual(await activeDefaults(`household_id = ${literal(householdId)}`), []);
+  const shared = (await ok(member, "save-expense", withoutAccountField({ amount: 5, householdId }))).data;
+  assert.deepEqual(await storedRows([shared.id]), [{ id: shared.id, account_id: null, deleted: false }]);
+
+  // A system wallet (legacy rows only; nothing creates them now) stays protected.
+  await sql(`insert into public.accounts (user_id, name, icon, color, currency, is_system)
+    values (${literal(owner.id)}, 'Synthetic system', 'wallet', '#000000', 'GBP', true)`);
+  const [system] = await sqlJson(`select id from public.accounts where user_id = ${literal(owner.id)} and is_system`);
+  assert.equal((await refused(owner, "delete-wallet", { accountId: system.id, confirmDestructiveDelete: true }, 400)).code,
+    "SYSTEM_WALLET_PROTECTED");
+  assert.deepEqual(await sqlJson(`select id from public.accounts where id = ${literal(system.id)}`), [{ id: system.id }]);
+});
+
+test("regression: in a Shared Space only a wallet's creator, the Space owner or a Space admin deletes or archives it, and a deleted Space default hands over to another member's wallet", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const admin = await actor();
+  const creator = await actor();
+  const member = await actor();
+  for (const user of [owner, admin, creator, member]) await grantPlus(user.id);
+  const householdId = await sharedSpace(owner, [admin, creator, member]);
+  await sql(`update public.household_members set role = 'admin'
+    where household_id = ${literal(householdId)} and user_id = ${literal(admin.id)}`);
+  const spaceDefaults = () => activeDefaults(`household_id = ${literal(householdId)} and currency = 'EUR'`);
+  const stored = (id) => sqlJson(`select is_default, is_archived from public.accounts where id = ${literal(id)}`);
+  const remove = (user, id, status) => status
+    ? refused(user, "delete-wallet", { accountId: id, confirmDestructiveDelete: true }, status)
+    : ok(user, "delete-wallet", { accountId: id, confirmDestructiveDelete: true });
+
+  const creatorDefault = await wallet(creator, { name: "Synthetic creator euros", householdId });
+  const memberEuros = await wallet(member, { name: "Synthetic member euros", householdId });
+  assert.deepEqual([creatorDefault.is_default, memberEuros.is_default], [true, false]);
+
+  // An ordinary member cannot delete or archive another member's wallet,
+  // through the Edge Functions or directly.
+  assert.equal((await remove(member, creatorDefault.id, 403)).code, "SPACE_ROLE_REQUIRED");
+  assert.equal((await refused(member, "archive-wallet", { accountId: creatorDefault.id }, 403)).code, "SPACE_ROLE_REQUIRED");
+  const directArchive = await member.client.from("accounts").update({ is_archived: true }).eq("id", creatorDefault.id);
+  assert.deepEqual([directArchive.error?.code, directArchive.error?.message], ["42501", "SPACE_ROLE_REQUIRED"],
+    "the accounts trigger refuses a direct archive");
+  assert.deepEqual(unwrap(await member.client.from("accounts").delete().eq("id", creatorDefault.id).select("id")), [],
+    "the delete policy hides the wallet from a direct delete");
+  // Nor can they first make it theirs, or move it out of the Space, and then
+  // act as its creator: a direct write never changes a wallet's creator or
+  // scope, not even the creator's own.
+  const memberSpace = await sharedSpace(member, [], { name: "Synthetic member Space" });
+  for (const [user, rewrite] of [
+    [member, { user_id: member.id }],
+    [member, { household_id: null, user_id: member.id }],
+    [member, { household_id: memberSpace }],
+    [creator, { household_id: null }],
+  ]) {
+    const { error } = await user.client.from("accounts").update(rewrite).eq("id", creatorDefault.id);
+    assert.deepEqual([error?.code, error?.message], ["42501", "ACCOUNT_SCOPE_IMMUTABLE"], JSON.stringify(rewrite));
+  }
+  assert.deepEqual(await sqlJson(`select user_id, household_id, is_default, is_archived from public.accounts
+    where id = ${literal(creatorDefault.id)}`),
+  [{ user_id: creator.id, household_id: householdId, is_default: true, is_archived: false }], "nothing changed");
+
+  // The creator deletes their own Space default: another member's wallet in
+  // the same currency takes over, and saves naming no wallet land on it.
+  const { data: handedOver } = await remove(creator, creatorDefault.id);
+  assert.equal(handedOver.replacementDefaultAccountId, memberEuros.id);
+  assert.deepEqual(await spaceDefaults(), [{ id: memberEuros.id }]);
+  const resolved = (await ok(creator, "save-expense", withoutAccountField({ amount: 5, householdId }))).data;
+  assert.deepEqual(await storedRows([resolved.id]), [{ id: resolved.id, account_id: memberEuros.id, deleted: false }]);
+
+  // The Space owner and a Space admin manage any member's wallet; archiving
+  // the default promotes nothing.
+  const memberSpare = await wallet(member, { name: "Synthetic member spare", householdId });
+  // Ordinary edits still pass, directly and through update-wallet: a rename
+  // and handing the default over and back.
+  assert.deepEqual(unwrap(await owner.client.from("accounts").update({ name: "Synthetic member euros renamed" })
+    .eq("id", memberEuros.id).select("id, name")), [{ id: memberEuros.id, name: "Synthetic member euros renamed" }]);
+  await ok(member, "update-wallet", { accountId: memberSpare.id, isDefault: true });
+  assert.deepEqual(await spaceDefaults(), [{ id: memberSpare.id }]);
+  unwrap(await member.client.from("accounts").update({ is_default: false }).eq("id", memberSpare.id).select("id"));
+  unwrap(await member.client.from("accounts").update({ is_default: true }).eq("id", memberEuros.id).select("id"));
+  assert.deepEqual(await spaceDefaults(), [{ id: memberEuros.id }]);
+  assert.deepEqual((await ok(owner, "archive-wallet", { accountId: memberEuros.id })).data, { id: memberEuros.id, archived: true });
+  assert.deepEqual(await stored(memberEuros.id), [{ is_default: false, is_archived: true }]);
+  assert.deepEqual(await spaceDefaults(), [], "archiving a default promotes nothing");
+  await remove(admin, memberSpare.id);
+  const creatorSpare = await wallet(creator, { name: "Synthetic creator spare", householdId });
+  const creatorOther = await wallet(creator, { name: "Synthetic creator other", householdId });
+  await ok(admin, "archive-wallet", { accountId: creatorSpare.id });
+  await remove(owner, creatorOther.id);
+  // The creator archives their own wallet.
+  const creatorLast = await wallet(creator, { name: "Synthetic creator last", householdId });
+  await ok(creator, "archive-wallet", { accountId: creatorLast.id });
+  assert.deepEqual(await sqlJson(`select id, is_archived from public.accounts
+    where household_id = ${literal(householdId)} order by name`), [
+    { id: creatorLast.id, is_archived: true },
+    { id: creatorSpare.id, is_archived: true },
+    { id: memberEuros.id, is_archived: true },
+  ]);
+});
+
+test("regression: deleting a default wallet while another transaction holds its first successor promotes the next one without waiting", { timeout: 120_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const first = await wallet(owner, { name: "Synthetic a default" });
+  const held = await wallet(owner, { name: "Synthetic b held" });
+  const next = await wallet(owner, { name: "Synthetic c next" });
+  assert.deepEqual([first.is_default, held.is_default, next.is_default], [true, false, false]);
+
+  // A second session locks the wallet that would be chosen first (as a
+  // concurrent deletion of it would) and keeps the lock during the delete.
+  const { data } = await withOpenFixtureTransaction(
+    "select id from public.accounts where id = :'fixture_id' for update;", held.id, async (finish) => {
+      const reply = await ok(owner, "delete-wallet", { accountId: first.id, confirmDestructiveDelete: true });
+      await finish("rollback");
+      return reply;
+    });
+  assert.equal(data.replacementDefaultAccountId, next.id, "the locked wallet is passed over, not waited for");
+  assert.deepEqual(await activeDefaults(`user_id = ${literal(owner.id)} and household_id is null and currency = 'EUR'`),
+    [{ id: next.id }]);
+});
+
+test("regression: deleting a default wallet while an open expense write references its first successor still promotes that successor", { timeout: 120_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const first = await wallet(owner, { name: "Synthetic a default" });
+  const referenced = await wallet(owner, { name: "Synthetic b referenced" });
+  await wallet(owner, { name: "Synthetic c next" });
+
+  // A second session keeps an expense insert into the successor open (its
+  // foreign-key check holds KEY SHARE on the wallet, as a bank sync or batch
+  // import does) while the default is deleted.
+  const { data } = await withOpenFixtureTransaction(
+    `insert into public.expenses (user_id, account_id, date, amount_cents, currency, category, type)
+      values (${literal(owner.id)}, :'fixture_id', current_date, 100, 'EUR', 'groceries', 'expense')
+      returning account_id;`, referenced.id, async (finish) => {
+      const reply = await ok(owner, "delete-wallet", { accountId: first.id, confirmDestructiveDelete: true });
+      await finish("rollback");
+      return reply;
+    });
+  assert.equal(data.replacementDefaultAccountId, referenced.id, "a referencing write does not pass the successor over");
+  assert.deepEqual(await activeDefaults(`user_id = ${literal(owner.id)} and household_id is null and currency = 'EUR'`),
+    [{ id: referenced.id }]);
 });
 
 test("regression: moving transactions between wallets moves both balances once and keeps Pockets, overview and delta sync aligned", { timeout: 240_000 }, async () => {
