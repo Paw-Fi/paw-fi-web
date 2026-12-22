@@ -20,6 +20,22 @@ const FREQUENCIES = new Set([
   "yearly",
 ]);
 
+// The user a lifecycle command acts for. A signed-in app acts for its own
+// user; a body userId is ignored. The chat bots call with the internal key
+// and name their linked user, and may only stop a series (as the app's Stop
+// schedule); every other command needs the user's own session. The database
+// function then authorizes that user exactly as for the app.
+export function recurringLifecycleActor(
+  auth: { success: boolean; userId?: string; isInternalService?: boolean },
+  input: unknown,
+): string | null {
+  if (!auth.success) return null;
+  if (!auth.isInternalService) return uuid(auth.userId);
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const body = input as Record<string, unknown>;
+  return body.operation === "stop" ? uuid(body.userId) : null;
+}
+
 export function recurringLifecycleRequest(
   input: unknown,
   actor: string,

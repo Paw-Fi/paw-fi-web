@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { recurringOccurrenceDatabaseFailure } from "../shared/recurring-occurrence-errors.ts";
+import { classifyRecurringFailure } from "../shared/recurring-failure-reporting.ts";
 
 Deno.test("recurring confirmation: only authoritative domain rejections cancel mutations", () => {
   for (
@@ -43,4 +44,18 @@ Deno.test("recurring confirmation: infrastructure and unrecognized failures reta
     assertEquals(failure.status, 503);
     assertEquals(failure.body.code, "SERVER_ERROR");
   }
+});
+
+Deno.test("recurring role refusal: final for installed apps and reported as expected", () => {
+  const error = { code: "P0001", message: "SPACE_ROLE_REQUIRED" };
+  const failure = recurringOccurrenceDatabaseFailure(error);
+  assertEquals(failure.status, 403);
+  assertEquals(failure.body.code, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  assertEquals(
+    classifyRecurringFailure(error, {
+      status: failure.status,
+      code: failure.body.code,
+    }).severity,
+    "expected",
+  );
 });

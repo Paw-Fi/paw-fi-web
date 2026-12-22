@@ -6,6 +6,7 @@ import {
   computeOccurrenceAnalytics,
   formatInvokeError,
   type OccurrenceDataPoint,
+  readInvokeErrorResponseDetails,
 } from "../formatting-helpers.ts";
 import {
   buildRecurrenceRule,
@@ -95,6 +96,7 @@ const recurringActions = [
   "add",
   "update",
   "delete",
+  "stop",
   "list_series",
   "list_history",
   "analyze_history",
@@ -208,6 +210,43 @@ function normalizeCalendarDate(value: unknown): string | null {
     : value;
 }
 
+// A recurring function's refusal by a rule the user can act on. The model is
+// given what happened and what to do instead, not a generic failure. Only
+// the code is reported (as an expected refusal of the tool result).
+const RECURRING_RULE_REFUSALS: Record<string, string> = {
+  RECURRING_HAS_HISTORY:
+    "Nothing was deleted: this recurring transaction already has due or recorded occurrences, and that history is kept, so it cannot be deleted. Tell the user, and offer to stop it instead: stopping ends its future occurrences and keeps its history. If the user agrees, call manage_recurring with action stop for the same recurring transaction.",
+  OCCURRENCE_UNAUTHORIZED:
+    "Nothing was changed: the user may not change this recurring transaction. It may be another member's private item, or the user may no longer be in its Space.",
+  OCCURRENCE_STOP_NOT_ELIGIBLE:
+    "Nothing was changed: this recurring transaction is managed by a bank connection or provider and cannot be stopped.",
+  SPACE_ROLE_REQUIRED:
+    "Nothing was changed: in a shared Space, only the member who added this recurring transaction, the Space owner or a Space admin can stop it, change it (including its future amount) or delete it. Tell the user; any member can still confirm, skip or edit a payment without changing future payments.",
+  // Answered by the occurrence and lifecycle endpoints.
+  OCCURRENCE_SPACE_ROLE_REQUIRED:
+    "Nothing was changed: in a shared Space, only the member who added this recurring transaction, the Space owner or a Space admin can stop it, change it (including its future amount) or delete it. Tell the user; any member can still confirm, skip or edit a payment without changing future payments.",
+};
+
+async function recurringRuleRefusalCode(
+  error: unknown,
+  data: unknown,
+): Promise<string | null> {
+  let code = (data as { code?: unknown } | null)?.code;
+  // A non-2xx answer arrives as an error holding the response.
+  if (typeof code !== "string" && error) {
+    const body = (await readInvokeErrorResponseDetails(error))?.body;
+    try {
+      code = body ? JSON.parse(body)?.code : null;
+    } catch {
+      code = null;
+    }
+  }
+  return typeof code === "string" &&
+      Object.hasOwn(RECURRING_RULE_REFUSALS, code)
+    ? code
+    : null;
+}
+
 async function invokeRecurringFunction(
   params: ExecuteManageRecurringParams,
   action: RecurringAction,
@@ -232,6 +271,14 @@ async function invokeRecurringFunction(
     return includeData
       ? { success: true, action, data: data.data ?? data }
       : { success: true, action };
+  }
+
+  const ruleCode = await recurringRuleRefusalCode(error, data);
+  if (ruleCode) {
+    return {
+      ...toolRefusal(ruleCode, RECURRING_RULE_REFUSALS[ruleCode]),
+      action,
+    };
   }
 
   const formatted = formatInvokeError(error ?? data?.error) || fallbackMessage;
@@ -1039,7 +1086,7 @@ export async function executeManageRecurringTool(
     );
   }
 
-  if (action === "delete") {
+  if (action === "delete" || action === "stop") {
     const resolved = await resolveRecurringSelection(params);
     if ("needs_disambiguation" in resolved) return resolved;
     if ("error" in resolved) {
@@ -1056,7 +1103,18 @@ export async function executeManageRecurringTool(
         params.logPrefix,
       );
     }
-    return await invokeRecurringFunction(
+    if (action === "stop") {
+      // The app's Stop schedule: same endpoint, database checks and result.
+      return await invokeRecurringFunction(
+        params,
+        action,
+        "recurring-lifecycle",
+        { userId: params.userId, operation: "stop", recurringId: expenseId },
+        "Failed to stop recurring transaction",
+        false,
+      );
+    }
+    const deleted = await invokeRecurringFunction(
       params,
       action,
       "delete-recurring-template",
@@ -1064,6 +1122,21 @@ export async function executeManageRecurringTool(
       "Failed to delete recurring transaction",
       false,
     );
+    // The model offers to stop it instead; the user's reply then resolves to
+    // this series without listing it again.
+    if (deleted.code === "RECURRING_HAS_HISTORY" && params.setActiveRecurring) {
+      const candidate = resolved.candidate;
+      await params.setActiveRecurring({
+        recurring_id: expenseId,
+        ...(candidate.description
+          ? { description: candidate.description }
+          : {}),
+        ...(candidate.category ? { category: candidate.category } : {}),
+        ...(candidate.amountMajor ? { amount: candidate.amountMajor } : {}),
+        ...(candidate.currency ? { currency: candidate.currency } : {}),
+      });
+    }
+    return deleted;
   }
 
   if (action === "add") {
@@ -1368,6 +1441,14 @@ export async function executeManageRecurringTool(
   );
   const success = !error && data?.success === true;
   if (success) return { success: true };
+
+  const ruleCode = await recurringRuleRefusalCode(error, data);
+  if (ruleCode) {
+    return {
+      ...toolRefusal(ruleCode, RECURRING_RULE_REFUSALS[ruleCode]),
+      action,
+    };
+  }
 
   const formatted =
     formatInvokeError(error ?? data?.error) ||

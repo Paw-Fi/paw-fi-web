@@ -5,6 +5,7 @@ import {
   assertEquals,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
+import { classifyBotToolResult } from "../shared/bot/error-reporting.ts";
 import { executeManageRecurringTool } from "../shared/bot/recurring-tool.ts";
 import { buildManageRecurringTool } from "../shared/bot/tool-definitions.ts";
 
@@ -32,6 +33,7 @@ Deno.test(
       "add",
       "update",
       "delete",
+      "stop",
       "list_series",
       "list_history",
       "analyze_history",
@@ -294,6 +296,301 @@ Deno.test(
     assertEquals(failures[0].targetFunction, "delete-recurring-template");
   },
 );
+
+Deno.test(
+  "deleting a series with history tells the model to stop it instead",
+  async () => {
+    const failures: unknown[] = [];
+    const active: unknown[] = [];
+    const refused = refusedInvoke(403, "RECURRING_HAS_HISTORY");
+    const result = await executeManageRecurringTool({
+      ...recurringParams(
+        {
+          functions: {
+            invoke: () => Promise.resolve({ data: null, error: refused }),
+          },
+        },
+        {
+          action: "delete",
+          recurring_id: "22222222-2222-4222-8222-222222222222",
+        },
+      ),
+      reportFailure: (failure) => {
+        failures.push(failure);
+        return Promise.resolve(true);
+      },
+      setActiveRecurring: (context) => {
+        active.push(context);
+        return Promise.resolve();
+      },
+    });
+
+    assertEquals(result.code, "RECURRING_HAS_HISTORY");
+    assertEquals(result.error_kind, "refusal");
+    assertEquals(result.action, "delete");
+    // The model is told it can offer to stop the series instead.
+    assert(String(result.error).includes("action stop"));
+    assert(!String(result.error).includes("non-2xx"));
+    // The user's answer resolves to the same series.
+    assertEquals(active, [{
+      recurring_id: "22222222-2222-4222-8222-222222222222",
+    }]);
+    // Reported once, from the classified tool result, as expected.
+    assertEquals(failures.length, 0);
+    assertEquals(result._backend_failure_reported, undefined);
+    assertEquals(classifyBotToolResult(result), {
+      severity: "expected",
+      code: "RECURRING_HAS_HISTORY",
+    });
+  },
+);
+
+Deno.test("stop ends a series through the app's Stop schedule command", async () => {
+  const invokes: Array<{ name: string; options: any }> = [];
+  const result = await executeManageRecurringTool(recurringParams(
+    {
+      functions: {
+        invoke: (name: string, options: any) => {
+          invokes.push({ name, options });
+          return Promise.resolve({
+            data: { success: true, data: { stopped: true } },
+            error: null,
+          });
+        },
+      },
+    },
+    { action: "stop", recurring_id: "22222222-2222-4222-8222-222222222222" },
+  ));
+
+  assertEquals(result, { success: true, action: "stop" });
+  assertEquals(invokes.map((entry) => entry.name), ["recurring-lifecycle"]);
+  assertEquals(invokes[0].options.body, {
+    userId: "11111111-1111-4111-8111-111111111111",
+    operation: "stop",
+    recurringId: "22222222-2222-4222-8222-222222222222",
+  });
+  assertEquals(
+    invokes[0].options.headers["X-Moneko-Internal-Key"],
+    "internal-key",
+  );
+});
+
+Deno.test("a refused stop is an expected refusal the model can explain", async () => {
+  const failures: unknown[] = [];
+  const result = await executeManageRecurringTool({
+    ...recurringParams(
+      {
+        functions: {
+          invoke: () =>
+            Promise.resolve({
+              data: null,
+              error: refusedInvoke(403, "OCCURRENCE_UNAUTHORIZED"),
+            }),
+        },
+      },
+      { action: "stop", recurring_id: "22222222-2222-4222-8222-222222222222" },
+    ),
+    reportFailure: (failure) => {
+      failures.push(failure);
+      return Promise.resolve(true);
+    },
+  });
+
+  assertEquals(result.action, "stop");
+  assertEquals(result.code, "OCCURRENCE_UNAUTHORIZED");
+  assertEquals(result.error_kind, "refusal");
+  assert(String(result.error).startsWith("Nothing was changed"));
+  assertEquals(failures.length, 0);
+  assertEquals(classifyBotToolResult(result), {
+    severity: "expected",
+    code: "OCCURRENCE_UNAUTHORIZED",
+  });
+});
+
+Deno.test("another member's series: a refused stop or edit is an expected refusal", async () => {
+  // Owner decision 2026-12-22: only its creator, the Space owner or a Space
+  // admin stops, edits or deletes another member's Shared-Space series.
+  const template = {
+    id: "22222222-2222-4222-8222-222222222222",
+    amount_cents: 50000,
+    currency: "EUR",
+    date: "2026-07-01",
+    category: "food",
+    raw_text: "Food",
+    merchant: null,
+    type: "expense",
+    household_id: null,
+    account_id: null,
+    split_group_id: null,
+    recurrence_rule: { frequency: "monthly", anchor_date: "2026-07-01" },
+  };
+  const query: Record<string, unknown> = {
+    select: () => query,
+    eq: () => query,
+    is: () => query,
+    maybeSingle: () => Promise.resolve({ data: template, error: null }),
+  };
+  for (
+    // The occurrence and lifecycle endpoints answer under the OCCURRENCE_
+    // prefix (final for installed apps); update-expense keeps the shared code.
+    const [args, endpoint, code] of [
+      [
+        { action: "stop" },
+        "recurring-lifecycle",
+        "OCCURRENCE_SPACE_ROLE_REQUIRED",
+      ],
+      [
+        { action: "update", amount: 12 },
+        "update-expense",
+        "SPACE_ROLE_REQUIRED",
+      ],
+    ] as const
+  ) {
+    const failures: unknown[] = [];
+    const invoked: string[] = [];
+    const result = await executeManageRecurringTool({
+      ...recurringParams(
+        {
+          from: () => query,
+          functions: {
+            invoke: (name: string) => {
+              invoked.push(name);
+              return Promise.resolve(
+                name === "recurring-read"
+                  ? { data: { success: true, data: template }, error: null }
+                  : {
+                    data: null,
+                    error: refusedInvoke(403, code),
+                  },
+              );
+            },
+          },
+        },
+        { ...args, recurring_id: template.id, expense_id: template.id },
+      ),
+      reportFailure: (failure) => {
+        failures.push(failure);
+        return Promise.resolve(true);
+      },
+    });
+
+    assert(invoked.includes(endpoint), `${args.action}: ${invoked}`);
+    assertEquals(result.action, args.action);
+    assertEquals(result.code, code);
+    assertEquals(result.error_kind, "refusal");
+    assert(String(result.error).includes("Space admin"));
+    assertEquals(failures.length, 0);
+    assertEquals(classifyBotToolResult(result), {
+      severity: "expected",
+      code,
+    });
+  }
+});
+
+Deno.test("a member's new future amount for another member's series is an expected refusal", async () => {
+  const recurringId = "22222222-2222-4222-8222-222222222222";
+  const scheduled = "2026-08-01";
+  for (
+    const [args, endpoint] of [
+      [
+        { action: "confirm_occurrence", paid_date: scheduled, amount: 1300 },
+        "confirm-recurring-occurrence",
+      ],
+      [
+        { action: "update_occurrence", amount: 1300 },
+        "update-recurring-occurrence",
+      ],
+    ] as const
+  ) {
+    const failures: unknown[] = [];
+    const sent: Record<string, unknown>[] = [];
+    const result = await executeManageRecurringTool({
+      ...recurringParams(
+        {
+          functions: {
+            invoke: (name: string, options: any) => {
+              if (name === "recurring-read") {
+                return Promise.resolve({
+                  data: {
+                    success: true,
+                    data: {
+                      id: recurringId,
+                      household_id: null,
+                      account_id: null,
+                      amount_cents: 120000,
+                      currency: "EUR",
+                      recurrence_rule: { frequency: "monthly" },
+                    },
+                  },
+                  error: null,
+                });
+              }
+              if (name === "list-recurring-occurrences") {
+                return Promise.resolve({
+                  data: {
+                    success: true,
+                    data: {
+                      items: [{
+                        id: `pending:${recurringId}:${scheduled}`,
+                        recurring_id: recurringId,
+                        scheduled_occurrence_date: scheduled,
+                        status: "pending",
+                        amount_cents: 120000,
+                        currency: "EUR",
+                      }],
+                    },
+                  },
+                  error: null,
+                });
+              }
+              if (name === endpoint) sent.push(options.body);
+              return Promise.resolve({
+                data: null,
+                error: refusedInvoke(403, "OCCURRENCE_SPACE_ROLE_REQUIRED"),
+              });
+            },
+          },
+        },
+        {
+          ...args,
+          recurring_id: recurringId,
+          scheduled_occurrence_date: scheduled,
+          update_future_amount: true,
+        },
+      ),
+      reportFailure: (failure) => {
+        failures.push(failure);
+        return Promise.resolve(true);
+      },
+    });
+
+    assertEquals(sent.length, 1, args.action);
+    assertEquals(sent[0].updateFutureAmount, true);
+    assertEquals(result.action, args.action);
+    assertEquals(result.code, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+    assertEquals(result.error_kind, "refusal");
+    assert(String(result.error).includes("future amount"));
+    assertEquals(failures.length, 0);
+    assertEquals(classifyBotToolResult(result), {
+      severity: "expected",
+      code: "OCCURRENCE_SPACE_ROLE_REQUIRED",
+    });
+  }
+});
+
+// supabase-js answers a non-2xx response with an error holding the response.
+function refusedInvoke(status: number, code: string) {
+  return Object.assign(
+    new Error("Edge Function returned a non-2xx status code"),
+    {
+      name: "FunctionsHttpError",
+      context: new Response(
+        JSON.stringify({ success: false, code, error: code }),
+        { status, headers: { "Content-Type": "application/json" } },
+      ),
+    },
+  );
+}
 
 Deno.test(
   "shared recurring executor keeps Telegram and WhatsApp update payloads identical",

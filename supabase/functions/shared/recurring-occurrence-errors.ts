@@ -1,11 +1,37 @@
+import { SPACE_ROLE_REQUIRED_CODE } from "./space-expense-permissions.ts";
+
 interface OccurrenceDatabaseError {
   code?: string;
   message?: string;
 }
 
+// The role refusal of the occurrence and lifecycle endpoints. Installed
+// mobile builds keep these writes queued until a 400/403 answer carries
+// VALIDATION_ERROR or an OCCURRENCE_ code, so the database's
+// SPACE_ROLE_REQUIRED is answered under that prefix to stay final for them.
+// delete-recurring-template and update-expense keep SPACE_ROLE_REQUIRED.
+export const OCCURRENCE_SPACE_ROLE_REQUIRED_CODE =
+  "OCCURRENCE_SPACE_ROLE_REQUIRED" as const;
+
+export const SPACE_RECURRING_CHANGE_FORBIDDEN_MESSAGE =
+  "Only the person who added this recurring payment, the Space owner or a Space admin can change it";
+
 export function recurringOccurrenceDatabaseFailure(
   error: OccurrenceDatabaseError,
 ) {
+  // Another member's Shared-Space series: only its creator, the Space owner
+  // or a Space admin stops or replaces it or sets a new future amount while
+  // recording a payment (recurring_series_manage_authorize_v1).
+  if (error.code === "P0001" && error.message === SPACE_ROLE_REQUIRED_CODE) {
+    return {
+      status: 403,
+      body: {
+        success: false,
+        code: OCCURRENCE_SPACE_ROLE_REQUIRED_CODE,
+        error: SPACE_RECURRING_CHANGE_FORBIDDEN_MESSAGE,
+      },
+    };
+  }
   // Only the RPC's explicit domain exceptions authorize cancelling a local mutation.
   const domainCode = error.code === "P0001"
     ? error.message?.match(/^OCCURRENCE_[A-Z_]+$/)?.[0]

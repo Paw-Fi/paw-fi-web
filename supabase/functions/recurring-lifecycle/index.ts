@@ -1,7 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import { recurringLifecycleRequest } from "../shared/recurring-lifecycle-request.ts";
+import {
+  recurringLifecycleActor,
+  recurringLifecycleRequest,
+} from "../shared/recurring-lifecycle-request.ts";
 import { recurringOccurrenceDatabaseFailure } from "../shared/recurring-occurrence-errors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
@@ -30,11 +33,13 @@ const handleRequest = withEdgeErrorReporting(
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const auth = await authenticateUserOrInternalSecret(req, db);
-    if (!auth.success || auth.isInternalService || !auth.userId) {
+    const input = await req.json().catch(() => null);
+    // The internal key (chat bots) may only stop a series for its user.
+    const actor = recurringLifecycleActor(auth, input);
+    if (!actor) {
       return json({ success: false, code: "UNAUTHORIZED" }, 401);
     }
-    const input = await req.json().catch(() => null);
-    const operation = recurringLifecycleRequest(input, auth.userId);
+    const operation = recurringLifecycleRequest(input, actor);
     if (!operation) {
       return json({ success: false, code: "VALIDATION_ERROR" }, 400);
     }
@@ -47,7 +52,7 @@ const handleRequest = withEdgeErrorReporting(
           functionName: FUNCTION_NAME,
           phase: operation.rpc,
           error,
-          userId: auth.userId,
+          userId: actor,
         },
       );
     }

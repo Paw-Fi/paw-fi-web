@@ -1788,3 +1788,163 @@ test("regression: slots the ledger records but a pre-fix edit dropped from exclu
   assert.deepEqual(await excludedDates(owner, gym.id), [s0, s1]);
   assert.deepEqual(await slotTerms(owner, gym.id, s0, end), [[f1, 2000, "EUR", "health"]]);
 });
+
+test("contracts: the chat bots' internal key may only stop a series (\"recurring-lifecycle\"), with the app's checks", { timeout: 180_000 }, async () => {
+  assert(process.env.MONEKO_LOCAL_INTERNAL_SECRET, "the runner provides a synthetic internal secret");
+  const bot = { headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } };
+  const owner = await actor();
+  const outsider = await actor();
+  // A schedule with due slots has history: the bot's delete is refused.
+  const rent = await series(owner, { anchor: addDays(today(), -70), frequency: "monthly", amount: 12 });
+  assert.equal((await refused(null, "delete-recurring-template", { recurringId: rent.id, userId: owner.id }, 403, bot)).code,
+    "RECURRING_HAS_HISTORY");
+
+  // Only stop, and only for the user the bot names.
+  for (const operation of ["replace", "completeReminder", "editReminder", "undoReminder"]) {
+    assert.equal((await refused(null, "recurring-lifecycle", { operation, recurringId: rent.id, userId: owner.id }, 401, bot)).code,
+      "UNAUTHORIZED");
+  }
+  assert.equal((await refused(null, "recurring-lifecycle", { operation: "stop", recurringId: rent.id }, 401, bot)).code,
+    "UNAUTHORIZED");
+  // The database authorizes the named user as for the app.
+  assert.equal((await refused(null, "recurring-lifecycle", { operation: "stop", recurringId: rent.id, userId: outsider.id }, 403, bot)).code,
+    "OCCURRENCE_UNAUTHORIZED");
+  // A signed-in app still acts only for its own user.
+  assert.equal((await refused(outsider, "recurring-lifecycle", { operation: "stop", recurringId: rent.id, userId: owner.id }, 403)).code,
+    "OCCURRENCE_UNAUTHORIZED");
+  assert.equal((await template(owner, rent.id)).recurrence_rule.stopped_at, undefined);
+
+  const stopped = (await ok(null, "recurring-lifecycle", { operation: "stop", recurringId: rent.id, userId: owner.id }, bot)).data;
+  assert.equal(stopped.stopped, true);
+  const stored = await template(owner, rent.id);
+  assert(stored.recurrence_rule.stopped_at);
+  assert.equal(stored.deleted_at, null);
+  // A replay changes nothing; the app sees the same stopped schedule.
+  const replay = (await ok(null, "recurring-lifecycle", { operation: "stop", recurringId: rent.id, userId: owner.id }, bot)).data;
+  assert.deepEqual(replay.recurrence_rule, stored.recurrence_rule);
+  assert.deepEqual((await ok(owner, "recurring-lifecycle", { operation: "stop", recurringId: rent.id })).data.recurrence_rule,
+    stored.recurrence_rule);
+});
+
+test("contracts: only its creator, the Space owner or a Space admin stops, replaces, edits or deletes another member's series (\"recurring-lifecycle\", \"delete-recurring-template\", \"update-expense\"); members still record its payments", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const admin = await actor();
+  const member = await actor();
+  const creator = await actor();
+  const householdId = await sharedSpace(owner, [member, creator]);
+  const invite = await ok(owner, "households-create-invite", { household_id: householdId, invited_role: "admin" });
+  assert.equal((await ok(admin, "households-accept-invite", { token: invite.token })).success, true);
+
+  const due = addDays(today(), -70);
+  const bill = await series(creator, { anchor: due, amount: 40, householdId, category: "utilities" });
+  const gym = await series(creator, { anchor: due, amount: 20, householdId, category: "fitness" });
+  const phone = await series(creator, { anchor: due, amount: 15, householdId, category: "utilities" });
+  const later = (days) => series(creator, { anchor: addDays(today(), days), amount: 9, householdId });
+  const [fresh, own] = [await later(20), await later(21)];
+  const before = await template(owner, bill.id);
+  const bot = { headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } };
+
+  // A plain member: every series-level change is refused, through every path.
+  // The lifecycle endpoint answers under the OCCURRENCE_ prefix, which
+  // installed apps treat as final for its durable writes.
+  const roleRefused = async (fn, body, code = "SPACE_ROLE_REQUIRED") =>
+    assert.equal((await refused(member, fn, body, 403)).code, code, `${fn} ${JSON.stringify(body)}`);
+  await roleRefused("recurring-lifecycle", { operation: "stop", recurringId: bill.id }, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  await roleRefused("recurring-lifecycle", { operation: "replace", recurringId: bill.id, replacementId: randomUUID(),
+    startDate: addDays(today(), 1), frequency: "weekly", interval: 1 }, "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  await roleRefused("delete-recurring-template", { recurringId: bill.id });
+  await roleRefused("delete-recurring-template", { recurringId: fresh.id });
+  await roleRefused("update-expense", { expenseId: bill.id, updates: { amount_cents: 1 } });
+  assert.equal((await refused(null, "recurring-lifecycle", { operation: "stop", recurringId: bill.id, userId: member.id }, 403, bot)).code,
+    "OCCURRENCE_SPACE_ROLE_REQUIRED", "the chat bots act with the member's rights");
+  assert.deepEqual(await template(owner, bill.id), before, "a refused change changes nothing");
+  assert.equal((await template(owner, fresh.id)).deleted_at, null);
+
+  // ... but still records the series' due payments.
+  const [first, second] = (await slots(member, bill.id)).map(({ scheduled_occurrence_date }) => scheduled_occurrence_date).sort();
+  assert.equal(first, due);
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(bill.id, first, { amount: 40 }))).data;
+  assert.equal(paid.occurrence.confirmed_by_user_id, member.id);
+  await ok(member, "skip-recurring-occurrence", { recurringId: bill.id, scheduledOccurrenceDate: second });
+  await ok(member, "unconfirm-recurring-occurrence", { recurringId: bill.id, scheduledOccurrenceDate: first });
+
+  // Its creator, an admin and the owner may.
+  await ok(creator, "update-expense", { expenseId: bill.id, updates: { amount_cents: 4100 } });
+  await ok(admin, "update-expense", { expenseId: bill.id, updates: { category: "housing" } });
+  assert.deepEqual([Number((await template(owner, bill.id)).amount_cents), (await template(owner, bill.id)).category], [4100, "housing"]);
+  for (const [who, id] of [[admin, bill.id], [owner, gym.id], [creator, phone.id]]) {
+    assert.equal((await ok(who, "recurring-lifecycle", { operation: "stop", recurringId: id })).data.stopped, true);
+    assert((await template(owner, id)).recurrence_rule.stopped_at);
+  }
+  // A retry of a stop that already happened (a lost reply) writes nothing and
+  // succeeds before the role is checked.
+  const stoppedBill = await template(owner, bill.id);
+  const stamp = async () => (await sqlJson(`select updated_at from public.expenses where id = ${literal(bill.id)}`))[0].updated_at;
+  const stoppedAt = await stamp();
+  for (const who of [admin, member]) {
+    const replay = (await ok(who, "recurring-lifecycle", { operation: "stop", recurringId: bill.id })).data;
+    assert.deepEqual([replay.stopped, replay.recurrence_rule], [true, stoppedBill.recurrence_rule]);
+  }
+  assert.deepEqual(await template(owner, bill.id), stoppedBill);
+  assert.equal(await stamp(), stoppedAt, "nothing was written");
+  for (const [who, id] of [[owner, fresh.id], [creator, own.id]]) {
+    assert.equal((await ok(who, "delete-recurring-template", { recurringId: id })).deleted, true);
+    // A deleted row is hidden from every client ("Deleted transactions are
+    // hidden"), so the deletion is read from the database.
+    assert.deepEqual(await sqlJson(`select deleted_at is not null as deleted, deleted_reason from public.expenses
+      where id = ${literal(id)}`), [{ deleted: true, deleted_reason: "user_deleted" }]);
+  }
+
+  // A demoted admin loses the right.
+  const adminMembership = unwrap(await owner.client.from("household_members").select("id")
+    .eq("household_id", householdId).eq("user_id", admin.id).single()).id;
+  unwrap(await owner.client.from("household_members").update({ role: "member" }).eq("id", adminMembership).select("id"));
+  const left = await later(22);
+  assert.equal((await refused(admin, "delete-recurring-template", { recurringId: left.id }, 403)).code, "SPACE_ROLE_REQUIRED");
+});
+
+test("contracts: a member records and edits another member's payments, but a new future amount (\"confirm-recurring-occurrence\", \"save-recurring-occurrence-override\", \"update-recurring-occurrence\") needs its creator, the Space owner or a Space admin", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const creator = await actor();
+  const householdId = await sharedSpace(owner, [member, creator]);
+  // Unsplit series: a new future amount on a split Space template fails for
+  // every caller (the template split owns its amount), a separate defect.
+  await sql(`update public.households set ai_use_default_split = false where id = ${literal(householdId)}`);
+  const due = addDays(today(), -70);
+  const bill = await series(creator, { anchor: due, amount: 40, householdId, category: "utilities" });
+  const gym = await series(creator, { anchor: due, amount: 20, householdId, category: "fitness" });
+  assert.deepEqual(await sqlJson(`select split_group_id from public.expenses where id in (${literal(bill.id)}, ${literal(gym.id)})`),
+    [{ split_group_id: null }, { split_group_id: null }]);
+  const [first] = (await slots(member, bill.id)).map(({ scheduled_occurrence_date }) => scheduled_occurrence_date).sort();
+  assert.equal(first, due);
+  const recorded = async (id) => (await ledger(creator, id)).map(({ scheduled_occurrence_date, status, amount_cents }) =>
+    [scheduled_occurrence_date, status, Number(amount_cents)]);
+  const amount = async (id) => Number((await template(creator, id)).amount_cents);
+
+  // The whole request is refused: no payment is recorded, the series keeps its amount.
+  for (const fn of ["confirm-recurring-occurrence", "save-recurring-occurrence-override"]) {
+    assert.equal((await refused(member, fn, confirmation(bill.id, first, { amount: 45, updateFutureAmount: true }), 403)).code,
+      "OCCURRENCE_SPACE_ROLE_REQUIRED", fn);
+  }
+  assert.deepEqual(await recorded(bill.id), []);
+  assert.deepEqual(await actuals(creator, bill.id), []);
+  assert.equal(await amount(bill.id), 4000);
+
+  // The payment alone, with its own amount, is the member's to record and edit.
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(bill.id, first, { amount: 45 }))).data;
+  assert.equal(paid.occurrence.confirmed_by_user_id, member.id);
+  const edit = { recurringId: bill.id, scheduledOccurrenceDate: first, amount: 46 };
+  assert.equal((await refused(member, "update-recurring-occurrence", { ...edit, updateFutureAmount: true }, 403)).code,
+    "OCCURRENCE_SPACE_ROLE_REQUIRED");
+  assert.deepEqual(await recorded(bill.id), [[first, "confirmed", 4500]], "a refused edit changes nothing");
+  await ok(member, "update-recurring-occurrence", edit);
+  assert.deepEqual(await recorded(bill.id), [[first, "confirmed", 4600]]);
+  assert.equal(await amount(bill.id), 4000, "the series keeps its amount");
+
+  // Its creator and the Space owner may move the future amount.
+  await ok(creator, "update-recurring-occurrence", { ...edit, amount: 47, updateFutureAmount: true });
+  assert.equal(await amount(bill.id), 4700);
+  await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, due, { amount: 25, updateFutureAmount: true }));
+  assert.equal(await amount(gym.id), 2500);
+});

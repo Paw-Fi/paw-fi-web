@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recurringLifecycleRequest } from "../shared/recurring-lifecycle-request.ts";
+import { recurringLifecycleActor, recurringLifecycleRequest } from "../shared/recurring-lifecycle-request.ts";
 
 const recurringId = "11111111-1111-4111-8111-111111111111";
 const replacementId = "33333333-3333-4333-8333-333333333333";
@@ -13,6 +13,21 @@ test("lifecycle routing derives the actor from the verified session", () => {
   );
   assert.equal(recurringLifecycleRequest({ operation: "stop", recurringId: "not-a-uuid" }, actor), null);
   assert.equal(recurringLifecycleRequest({ operation: "setCount", recurringId }, actor), null);
+});
+
+test("the internal key may only stop a series, for the user it names", () => {
+  const session = { success: true, userId: actor };
+  const internal = { success: true, isInternalService: true };
+  assert.equal(recurringLifecycleActor(session, { operation: "stop", recurringId, userId: recurringId }), actor);
+  assert.equal(recurringLifecycleActor(session, { operation: "replace", recurringId }), actor);
+  assert.equal(recurringLifecycleActor(internal, { operation: "stop", recurringId, userId: actor }), actor);
+  for (const operation of ["replace", "completeReminder", "editReminder", "undoReminder"]) {
+    assert.equal(recurringLifecycleActor(internal, { operation, recurringId, userId: actor }), null);
+  }
+  assert.equal(recurringLifecycleActor(internal, { operation: "stop", recurringId }), null);
+  assert.equal(recurringLifecycleActor(internal, { operation: "stop", recurringId, userId: "not-a-uuid" }), null);
+  assert.equal(recurringLifecycleActor(internal, null), null);
+  assert.equal(recurringLifecycleActor({ success: false, isInternalService: true }, { operation: "stop", recurringId, userId: actor }), null);
 });
 
 test("replacement carries a client identity and at most one count choice", () => {

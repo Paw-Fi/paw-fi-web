@@ -71,3 +71,57 @@ test("the RPC's own domain rejections are unchanged", async () => {
     assert.equal(result.body.code, "OCCURRENCE_CONFLICT");
   }
 });
+
+// Owner decision 2026-12-22: only the creator, the Space owner or a Space
+// admin stops, replaces or deletes another member's Shared-Space series or
+// sets its future amount. The refusal is final, never a retryable 503.
+//
+// Installed mobile builds queue the lifecycle and occurrence writes as
+// durable mutations and drop one only when its 400/403 answer is final by
+// this predicate (moneko-mobile HEAD, mobile_outbox_sync_provider.dart
+// `_isTerminalRecurringOccurrenceCode`); anything else is retried forever.
+const installedBuildTreatsAsFinal = (status, code) =>
+  (status === 400 || status === 403) &&
+  (code === "VALIDATION_ERROR" || (code.startsWith("OCCURRENCE_") && code !== "OCCURRENCE_FAILED"));
+
+test("a member who may not change another member's series is refused, finally for installed apps", async () => {
+  const roleRefusal = { code: "P0001", message: "SPACE_ROLE_REQUIRED" };
+  const db = scriptedSupabase((request) => {
+    if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
+    if (request.kind === "rpc" && request.name === "delete_recurring_series_v1") {
+      return { data: { success: false, code: "SPACE_ROLE_REQUIRED", error: "Only the person who added this recurring payment, the Space owner or a Space admin can change it" }, error: null };
+    }
+    if (request.kind === "rpc") return { data: null, error: roleRefusal };
+    throw new Error(`Unexpected request ${request.kind} ${request.name}`);
+  });
+  const stubs = { "https://esm.sh/@supabase/supabase-js@2.39.7": { createClient: db.createClient } };
+  const headers = { Authorization: "Bearer user-token" };
+  const durable = [
+    ["recurring-lifecycle/index.ts", { operation: "stop", recurringId: SERIES }],
+    ["recurring-lifecycle/index.ts", { operation: "replace", recurringId: SERIES, replacementId: "77777777-7777-4777-8777-777777777777",
+      startDate: "2026-02-01", frequency: "monthly", interval: 1 }],
+    ["confirm-recurring-occurrence/index.ts", { recurringId: SERIES, scheduledOccurrenceDate: "2026-01-15", paidDate: "2026-01-15",
+      amount: 100, updateFutureAmount: true }],
+    ["save-recurring-occurrence-override/index.ts", { recurringId: SERIES, scheduledOccurrenceDate: "2026-01-15", paidDate: "2026-01-15",
+      amount: 100, updateFutureAmount: true, idempotencyKey: "override-1" }],
+    ["update-recurring-occurrence/index.ts", { recurringId: SERIES, scheduledOccurrenceDate: "2026-01-15", amount: 100, updateFutureAmount: true }],
+  ];
+  for (const [entry, body] of durable) {
+    const fn = await loadModule(entry, { env, stubs });
+    const result = await fn.send(body, headers);
+    const label = `${entry} ${body.operation ?? ""}: ${JSON.stringify(result.body)}`;
+    assert.equal(result.status, 403, label);
+    assert.equal(result.body.code, "OCCURRENCE_SPACE_ROLE_REQUIRED", label);
+    assert.match(result.body.error, /Space admin/, label);
+    assert(installedBuildTreatsAsFinal(result.status, result.body.code), label);
+  }
+  // The database's own code would have been retried forever.
+  assert(!installedBuildTreatsAsFinal(403, "SPACE_ROLE_REQUIRED"));
+
+  // Not durable for installed apps (bounded by the attempt budget): the code
+  // shared with expenses stays.
+  const template = await loadModule("delete-recurring-template/index.ts", { env, stubs });
+  const deleted = await template.send({ recurringId: SERIES }, headers);
+  assert.equal(deleted.status, 403, JSON.stringify(deleted.body));
+  assert.equal(deleted.body.code, "SPACE_ROLE_REQUIRED");
+});

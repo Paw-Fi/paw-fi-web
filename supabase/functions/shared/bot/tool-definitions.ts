@@ -1274,7 +1274,7 @@ export function buildManageRecurringTool(
   return {
     name: "manage_recurring",
     description: mode === "rich"
-      ? "Create, list, update, or delete recurring transactions and manage their payment occurrences and history."
+      ? "Create, list, update, stop, or delete recurring transactions and manage their payment occurrences and history."
       : "Manage recurring transactions, occurrences, and payment history.",
     parameters: {
       type: "OBJECT",
@@ -1285,6 +1285,7 @@ export function buildManageRecurringTool(
             "add",
             "update",
             "delete",
+            "stop",
             "list_series",
             "list_history",
             "analyze_history",
@@ -1296,7 +1297,7 @@ export function buildManageRecurringTool(
           ...(mode === "rich"
             ? {
               description:
-                "Use update for the recurring series and update_occurrence for one confirmed payment. Use analyze_history to find highest/lowest bills or trends for a recurring transaction.",
+                "Use update for the recurring series and update_occurrence for one confirmed payment. Use stop to end a series' future occurrences and keep its history; a series with due or recorded occurrences can be stopped but not deleted. Use analyze_history to find highest/lowest bills or trends for a recurring transaction.",
             }
             : {}),
         },
