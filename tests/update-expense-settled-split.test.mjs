@@ -44,7 +44,7 @@ const splitGroup = (settled) => ({
   ],
 });
 
-async function editAmount({ isRecurring, settledLine, rpcError = null }) {
+async function editAmount({ isRecurring, settledLine, rpcError = null, request = null }) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
     if (request.kind === "table" && request.name === "expenses") {
@@ -63,7 +63,8 @@ async function editAmount({ isRecurring, settledLine, rpcError = null }) {
     if (request.kind === "table" && request.name === "households") {
       return { data: { id: SPACE, type: "shared", owner_id: USER }, error: null };
     }
-    if (request.kind === "rpc" && request.name.startsWith("households_commit_")) {
+    if (request.kind === "rpc" && (request.name.startsWith("households_commit_")
+      || request.name === "households_remove_expense_split_with_patch_v3")) {
       return rpcError
         ? { data: null, error: { code: "P0001", message: rpcError } }
         : { data: { split_group_id: GROUP }, error: null };
@@ -77,10 +78,12 @@ async function editAmount({ isRecurring, settledLine, rpcError = null }) {
       "shared/edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
     },
   });
-  const result = await fn.send({ expenseId: EXPENSE, userId: USER, updates: { amount_cents: 4400 } }, {
+  const body = request ?? { expenseId: EXPENSE, userId: USER, updates: { amount_cents: 4400 } };
+  const result = await fn.send(body, {
     Authorization: "Bearer user-token",
   });
-  const commits = db.requests.filter((request) => request.kind === "rpc" && request.name.startsWith("households_commit_"));
+  const commits = db.requests.filter((request) => request.kind === "rpc"
+    && (request.name.startsWith("households_commit_") || request.name.startsWith("households_remove_")));
   const expenseWrites = db.requests.filter((request) => request.name === "expenses" && request.operation !== "select");
   return { ...result, commits, expenseWrites, trips: db.trips() };
 }
@@ -93,6 +96,8 @@ for (const [label, isRecurring] of [["a series template", true], ["an ordinary S
       success: false,
       error: "Cannot change splits after any lines have been settled",
       code: "VALIDATION_ERROR",
+      // The machine reason clients read.
+      reason: "SPLIT_LINES_SETTLED",
     });
     assert.deepEqual(result.commits, []);
     assert.deepEqual(result.expenseWrites, []);
@@ -107,8 +112,68 @@ for (const [label, isRecurring] of [["a series template", true], ["an ordinary S
     assert.equal(result.status, 400, JSON.stringify({ body: result.body, trips: result.trips }));
     assert.equal(result.body.code, "VALIDATION_ERROR");
     assert.equal(result.body.error, "Cannot change splits after any lines have been settled");
+    assert.equal(result.body.reason, "SPLIT_LINES_SETTLED");
     assert.deepEqual(result.commits.map(({ name }) => name), [
       isRecurring ? "households_commit_recurring_template_split_v1" : "households_commit_expense_split_write_with_patch_v3",
     ]);
   });
 }
+
+const SETTLED_SPLIT_MOVE = "Cannot move split expenses after any lines have been settled";
+
+test("an explicit re-split of a split with a settled line is the same final 400 with its reason", async () => {
+  const result = await editAmount({
+    isRecurring: false,
+    settledLine: true,
+    request: {
+      expenseId: EXPENSE,
+      userId: USER,
+      updates: { raw_text: "Insurance" },
+      reSplitRequested: true,
+      splitUpdate: { memberSplits: [{ userId: USER, amount: 30 }, { userId: OTHER, amount: 10 }] },
+    },
+  });
+  assert.equal(result.status, 400, JSON.stringify({ body: result.body, trips: result.trips }));
+  assert.deepEqual(result.body, {
+    success: false,
+    error: "Cannot change splits after any lines have been settled",
+    code: "VALIDATION_ERROR",
+    reason: "SPLIT_LINES_SETTLED",
+  });
+  assert.deepEqual(result.commits, []);
+  assert.deepEqual(result.expenseWrites, []);
+});
+
+test("moving a split with a settled line to Personal is a final 400 with its reason", async () => {
+  const result = await editAmount({
+    isRecurring: false,
+    settledLine: true,
+    request: { expenseId: EXPENSE, userId: USER, updates: { household_id: null } },
+  });
+  assert.equal(result.status, 400, JSON.stringify({ body: result.body, trips: result.trips }));
+  assert.deepEqual(result.body, {
+    success: false,
+    error: SETTLED_SPLIT_MOVE,
+    code: "VALIDATION_ERROR",
+    reason: "SPLIT_LINES_SETTLED",
+  });
+  assert.deepEqual(result.commits, []);
+  assert.deepEqual(result.expenseWrites, []);
+});
+
+test("a payment recorded after the move was read: the split removal's refusal has the same reason", async () => {
+  const result = await editAmount({
+    isRecurring: false,
+    settledLine: false,
+    rpcError: "settlement_split_group_with_payments_cannot_be_removed",
+    request: { expenseId: EXPENSE, userId: USER, updates: { household_id: null } },
+  });
+  assert.equal(result.status, 400, JSON.stringify({ body: result.body, trips: result.trips }));
+  assert.deepEqual(result.body, {
+    success: false,
+    error: SETTLED_SPLIT_MOVE,
+    code: "VALIDATION_ERROR",
+    reason: "SPLIT_LINES_SETTLED",
+  });
+  assert.deepEqual(result.commits.map(({ name }) => name), ["households_remove_expense_split_with_patch_v3"]);
+});

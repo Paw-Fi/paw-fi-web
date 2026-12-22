@@ -270,6 +270,7 @@ test("regression: an amount edit of a shared expense whose split has a settled l
   // 400 VALIDATION_ERROR: final in released Mobile (6.0.0+) and Desktop; a
   // 500 was retried forever.
   assert.deepEqual(await refused(owner, "update-expense", { expenseId: expense.id, updates: { amount_cents: 3300 } }, 400),
-    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR" });
+    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR",
+      reason: "SPLIT_LINES_SETTLED" });
   assert.deepEqual(await state(), before);
 });

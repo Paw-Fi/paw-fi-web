@@ -112,6 +112,22 @@ function isSettledSplitRefusal(error: { message?: string }): boolean {
   return SETTLED_SPLIT_REFUSALS.some((code) => message.includes(code));
 }
 
+// Machine reason of every settled-split refusal below, so clients never read
+// the message. The refusal stays a final 400 VALIDATION_ERROR.
+const SPLIT_LINES_SETTLED_REASON = "SPLIT_LINES_SETTLED";
+
+function settledSplitRefusal(message: string): Response {
+  return jsonResponse(
+    {
+      success: false,
+      error: message,
+      code: "VALIDATION_ERROR",
+      reason: SPLIT_LINES_SETTLED_REASON,
+    },
+    400,
+  );
+}
+
 // The stored split already has a settled line, so an edit that re-splits it
 // (an amount or currency change) can never apply. Answered like the split
 // RPCs' refusal: a final 400, never a retryable 500.
@@ -1780,9 +1796,8 @@ Deno.serve(
         );
 
         if (previousHasSettledLines) {
-          return errorResponse(
+          return settledSplitRefusal(
             "Cannot move split expenses after any lines have been settled",
-            "VALIDATION_ERROR",
           );
         }
       }
@@ -1972,9 +1987,8 @@ Deno.serve(
         if (hasSettledLines) {
           // Once any line has been settled, we must not change the split structure,
           // otherwise settlement history would no longer match actual payments.
-          return errorResponse(
+          return settledSplitRefusal(
             "Cannot change splits after any lines have been settled",
-            "VALIDATION_ERROR",
           );
         }
 
@@ -2328,9 +2342,8 @@ Deno.serve(
           }
         } catch (error) {
           if (error instanceof SettledSplitEditRefusal) {
-            return errorResponse(
+            return settledSplitRefusal(
               "Cannot change splits after any lines have been settled",
-              "VALIDATION_ERROR",
             );
           }
           console.error(
@@ -2576,9 +2589,8 @@ Deno.serve(
         if (commitSplitError && isSettledSplitRefusal(commitSplitError)) {
           // Settlement payments are recorded against this split (the v2
           // ledger writes allocations, not is_settled). Terminal for clients.
-          return errorResponse(
+          return settledSplitRefusal(
             "Cannot change splits after any lines have been settled",
-            "VALIDATION_ERROR",
           );
         }
         // The split RPC writes the template through guard_recurring_series_v1
@@ -2635,9 +2647,8 @@ Deno.serve(
           removePreviousSplitError &&
           isSettledSplitRefusal(removePreviousSplitError)
         ) {
-          return errorResponse(
+          return settledSplitRefusal(
             "Cannot move split expenses after any lines have been settled",
-            "VALIDATION_ERROR",
           );
         }
         const removeGuardRefusal = recurringSeriesGuardResponse(

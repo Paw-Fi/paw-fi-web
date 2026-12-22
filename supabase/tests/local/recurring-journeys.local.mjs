@@ -2123,7 +2123,8 @@ test("contracts: a new future amount keeps percentage and shares splits like the
   // The series editor refuses it finally too (400 VALIDATION_ERROR, which
   // released apps cancel a queued edit on).
   assert.deepEqual(await refused(creator, "update-expense", { expenseId: insurance.id, updates: { amount_cents: 4400 } }, 400),
-    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR" });
+    { success: false, error: "Cannot change splits after any lines have been settled", code: "VALIDATION_ERROR",
+      reason: "SPLIT_LINES_SETTLED" });
   assert.deepEqual(await templateSplit(insurance.id), before);
   assert.equal((await refused(owner, "confirm-recurring-occurrence",
     confirmation(insurance.id, due, { amount: 44, updateFutureAmount: true }), 400)).code, "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
