@@ -59,6 +59,118 @@ async function listWalletRowsForScope(
   }>;
 }
 
+// A scope in which the user has an active wallet: their personal wallets
+// (householdId null) or a Space they belong to.
+export interface WalletScopeRef {
+  householdId: string | null;
+  spaceName: string | null;
+}
+
+/**
+ * Every scope the user can use in which an active wallet has this name
+ * (compared as wallet names are resolved): their personal wallets and the
+ * wallets of every Space they are a member of, the boundary the bot lists
+ * Spaces with. Null when the wallets could not be read.
+ */
+export async function findWalletScopesNamed(
+  supabase: SupabaseLike,
+  userId: string,
+  walletName: unknown,
+  logPrefix = "ai-bot",
+): Promise<WalletScopeRef[] | null> {
+  const normalizedName = normalizeWalletName(walletName);
+  if (!normalizedName) return [];
+  try {
+    return await readWalletScopesNamed(
+      supabase,
+      userId,
+      normalizedName,
+      logPrefix,
+    );
+  } catch (error) {
+    console.error(`[${logPrefix}] Failed to look up wallets by name`, {
+      error: String(error),
+    });
+    return null;
+  }
+}
+
+async function readWalletScopesNamed(
+  supabase: SupabaseLike,
+  userId: string,
+  normalizedName: string,
+  logPrefix: string,
+): Promise<WalletScopeRef[] | null> {
+  const memberships = await supabase
+    .from("household_members")
+    .select("household_id, space:households!inner(name)")
+    .eq("user_id", userId);
+  if (memberships.error || !Array.isArray(memberships.data)) {
+    console.error(`[${logPrefix}] Failed to load Spaces for wallet names`, {
+      error: memberships.error,
+    });
+    return null;
+  }
+  const spaceNames = new Map<string, string | null>();
+  for (const row of memberships.data) {
+    if (typeof row?.household_id !== "string") continue;
+    const name = typeof row.space?.name === "string" ? row.space.name : null;
+    spaceNames.set(row.household_id, name);
+  }
+  const [personal, shared] = await Promise.all([
+    supabase
+      .from("accounts")
+      .select("name, household_id")
+      .eq("user_id", userId)
+      .is("household_id", null)
+      .eq("is_archived", false),
+    spaceNames.size > 0
+      ? supabase
+        .from("accounts")
+        .select("name, household_id")
+        .in("household_id", [...spaceNames.keys()])
+        .eq("is_archived", false)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (
+    personal.error || shared.error || !Array.isArray(personal.data) ||
+    !Array.isArray(shared.data)
+  ) {
+    console.error(`[${logPrefix}] Failed to load wallets by name`, {
+      error: personal.error ?? shared.error,
+    });
+    return null;
+  }
+  const scopes = new Map<string | null, WalletScopeRef>();
+  for (const row of [...personal.data, ...shared.data]) {
+    if (normalizeWalletName(row?.name) !== normalizedName) continue;
+    const householdId = typeof row.household_id === "string"
+      ? row.household_id
+      : null;
+    if (householdId !== null && !spaceNames.has(householdId)) continue;
+    scopes.set(householdId, {
+      householdId,
+      spaceName: householdId === null
+        ? null
+        : spaceNames.get(householdId) ?? null,
+    });
+  }
+  return [...scopes.values()];
+}
+
+/** Where the wallets are, for a tool result the model reads. */
+export function describeWalletScopes(scopes: WalletScopeRef[]): string {
+  return scopes
+    .map((scope) =>
+      scope.householdId === null
+        ? "the personal account"
+        : scope.spaceName
+        ? `the Space '${scope.spaceName}'`
+        : "another Space"
+    )
+    .join(" and ");
+}
+
 export type ResolvedWalletInScope = {
   accountId?: string;
   currency?: string;
@@ -95,7 +207,21 @@ export async function resolveWalletIdInScope(
   );
 
   if (matches.length === 0) {
-    return toolRefusal("NOT_FOUND", notFound);
+    // The user may mean a wallet of theirs in another scope. The model is
+    // told where, so it asks the user instead of guessing or creating a
+    // second wallet with the same name. Scope routing itself is unchanged.
+    const elsewhere = (await findWalletScopesNamed(
+      supabase,
+      userId,
+      walletName,
+      logPrefix,
+    ))?.filter((scope) => scope.householdId !== householdId) ?? [];
+    return toolRefusal(
+      "NOT_FOUND",
+      elsewhere.length === 0 ? notFound : `${notFound} The user has a wallet with this name in ${
+        describeWalletScopes(elsewhere)
+      }. Nothing was changed. Ask the user whether they mean that wallet there or another one. Do not create a wallet with this name unless the user explicitly asks for a new one.`,
+    );
   }
 
   if (matches.length > 1) {

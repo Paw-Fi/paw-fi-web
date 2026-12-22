@@ -433,6 +433,55 @@ Deno.test(
   },
 );
 
+// Production 2026-12-18..22: "đ" written by a Vietnamese user and passed as
+// the currency was refused as unsupported. It names only the dong.
+Deno.test(
+  "a currency sign only one currency uses is saved in that currency",
+  () => {
+    for (const [currency, callerCurrency] of [
+      ["đ", "USD"],
+      ["₫", "VND"],
+      ["VNĐ", "EUR"],
+      ["₹", "USD"],
+    ]) {
+      const result = normalizeTransactionToolArgs(
+        {
+          type: "expense",
+          amount: 23000,
+          category: "entertainment",
+          currency,
+          currency_source: "stated",
+          currency_evidence: currency,
+        },
+        {
+          date: "2026-12-19",
+          currency: callerCurrency,
+          currencyEvidenceText: `phim 23 ${currency}`,
+        },
+      );
+      assertEquals(result.ok, true, currency);
+      assertEquals(
+        result.ok ? result.transaction.currency : null,
+        currency === "₹" ? "INR" : "VND",
+        currency,
+      );
+    }
+    // A shared sign is still not a currency on its own.
+    const shared = normalizeTransactionToolArgs(
+      {
+        type: "expense",
+        amount: 500,
+        category: "food",
+        currency: "¥",
+        currency_source: "stated",
+        currency_evidence: "¥",
+      },
+      { date: "2026-12-19", currency: "EUR", currencyEvidenceText: "¥500" },
+    );
+    assertEquals(shared.ok, false);
+  },
+);
+
 Deno.test("a save refused before sending is a counted refusal, never sent", async () => {
   let invoked = false;
   const saved = await executeTransactionSave(

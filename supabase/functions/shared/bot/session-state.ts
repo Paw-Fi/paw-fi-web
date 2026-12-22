@@ -33,6 +33,9 @@ export type LastListedTransaction = {
   description: string;
   type?: "expense" | "income";
   household_id?: string | null;
+  // A recurring transaction the bot saved; it is changed only through
+  // manage_recurring.
+  recurring?: boolean;
 };
 
 export type LastListedTransactionsMemory = {
@@ -73,6 +76,10 @@ export type SessionState = {
   moneko_state?: {
     pending_budget?: PendingBudgetDraft;
     last_listed_transactions?: LastListedTransactionsMemory;
+    // The transactions the bot stored in its most recent turn that stored
+    // any, in the order of that turn's receipt, from the stored rows the
+    // backend returned. They can be corrected or undone without a listing.
+    last_saved_transactions?: LastListedTransactionsMemory;
     active_recurring?: ActiveRecurringContext;
     active_transaction?: ActiveTransactionContext;
   };
@@ -252,7 +259,42 @@ export function readLastListedTransactions(state: SessionState | null): {
   items: LastListedTransaction[] | null;
   expired: boolean;
 } {
-  const memory = state?.moneko_state?.last_listed_transactions;
+  return readTransactionMemory(state?.moneko_state?.last_listed_transactions);
+}
+
+/**
+ * The transactions the bot stored in its most recent turn that stored any,
+ * in receipt order. Null when there are none or they are older than the
+ * listing lifetime.
+ */
+export function readLastSavedTransactions(
+  state: SessionState | null,
+): LastListedTransaction[] | null {
+  return readTransactionMemory(state?.moneko_state?.last_saved_transactions)
+    .items;
+}
+
+export function setLastSavedTransactions(
+  state: SessionState | null,
+  items: LastListedTransaction[],
+): SessionState {
+  const base = normalizeSessionState(state);
+  return {
+    ...base,
+    moneko_state: {
+      ...(base.moneko_state || {}),
+      last_saved_transactions: {
+        items: (items || []).slice(0, 25),
+        saved_at: new Date().toISOString(),
+      },
+    },
+  };
+}
+
+function readTransactionMemory(memory: unknown): {
+  items: LastListedTransaction[] | null;
+  expired: boolean;
+} {
   if (!memory || typeof memory !== "object") {
     return { items: null, expired: false };
   }

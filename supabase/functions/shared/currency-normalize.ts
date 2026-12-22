@@ -1,4 +1,36 @@
 /**
+ * Currency signs that exactly one current ISO 4217 currency uses, keyed by
+ * their upper-case form. A sign several currencies share ("$", "¥", "£",
+ * "kr", "₩", "₨", "Rs", "Fr", "₱") is never listed: it alone does not say
+ * which currency is meant. The OCR currency resolver searches documents for
+ * these same signs.
+ */
+export const UNIQUE_CURRENCY_SYMBOLS: Readonly<Record<string, string>> = {
+  "€": "EUR",
+  "₹": "INR",
+  "₪": "ILS",
+  "₽": "RUB",
+  "₺": "TRY",
+  "₴": "UAH",
+  "₫": "VND",
+  "₦": "NGN",
+  "₵": "GHS",
+  "₡": "CRC",
+  "₲": "PYG",
+  "฿": "THB",
+  "৳": "BDT",
+  "KČ": "CZK",
+  "ZŁ": "PLN",
+  "S/": "PEN",
+  "د.إ": "AED",
+  "ر.س": "SAR",
+  "د.ج": "DZD",
+  "د.أ": "JOD",
+  "د.م.": "MAD",
+  "֏": "AMD",
+};
+
+/**
  * Normalize free-form currency inputs (codes/symbols/aliases) to ISO 4217 codes.
  * Returns a 3‑letter uppercase code if recognized, otherwise null.
  */
@@ -56,6 +88,11 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
     // Honduran lempira
     "HONDURAN LEMPIRA": "HNL",
 
+    // Vietnamese dong: the đồng abbreviation "đ" (upper case "Đ") and "VNĐ"
+    // are written only for it. Matched as a whole value, never inside text.
+    "Đ": "VND",
+    "VNĐ": "VND",
+
     // Pound, Euro, Yen signs
     "£": "GBP",
     "€": "EUR",
@@ -112,6 +149,9 @@ export function normalizeCurrencyCode(input?: string | null): string | null {
   if (Object.prototype.hasOwnProperty.call(map, upper)) {
     const code = map[upper];
     return code && code.length === 3 ? code : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(UNIQUE_CURRENCY_SYMBOLS, upper)) {
+    return UNIQUE_CURRENCY_SYMBOLS[upper];
   }
 
   // Already a plausible 3-letter code

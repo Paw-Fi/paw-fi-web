@@ -4,7 +4,12 @@ import {
   type SessionState,
   readActiveTransactionContext,
 } from "./session-state.ts";
-import { type BotToolError, toolFailure, toolRefusal } from "./tool-errors.ts";
+import {
+  type BotToolError,
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -13,9 +18,38 @@ type SupabaseLike = {
 type SelectionArgs = {
   selection_index?: unknown;
   match?: unknown;
+  // The user means transactions the bot saved for them in this chat.
+  from_last_saved?: unknown;
   transaction_id?: unknown;
   expense_id?: unknown;
 };
+
+// A saved recurring transaction was selected for an edit or deletion. It is
+// changed only through manage_recurring, with this series id.
+export interface RecurringSelectionRefusal extends BotToolError {
+  recurring_id: string;
+}
+
+// The tool result for a selection that did not resolve to a transaction.
+export function selectionRefusalResult(
+  refusal: BotToolError | RecurringSelectionRefusal,
+): Record<string, unknown> {
+  return {
+    ...toolErrorOf(refusal),
+    ...("recurring_id" in refusal ? { recurring_id: refusal.recurring_id } : {}),
+  };
+}
+
+// A change to a selected transaction that did not succeed names that
+// transaction, so a retry of the same change on it can be recognised.
+export function withSelectedTransaction(
+  result: Record<string, unknown>,
+  transactionId: string,
+): Record<string, unknown> {
+  return result.success === true
+    ? result
+    : { ...result, transaction_id: transactionId };
+}
 
 function normalizeMatchString(value: unknown): string {
   return String(value || "")
@@ -83,6 +117,8 @@ export async function resolveBotTransactionSelection(params: {
   spaceNameByHouseholdId?: (
     householdId: string | null | undefined,
   ) => string | null;
+  /** The transactions the bot stored in its latest saving turn, in receipt order. */
+  lastSaved?: LastListedTransaction[] | null;
 }): Promise<
   | { candidate: LastListedTransaction }
   | {
@@ -90,6 +126,7 @@ export async function resolveBotTransactionSelection(params: {
       choices: Array<{ index: number; summary: string }>;
     }
   | BotToolError
+  | RecurringSelectionRefusal
 > {
   // Check for direct transaction ID first
   const directId = [params.args.transaction_id, params.args.expense_id]
@@ -99,6 +136,40 @@ export async function resolveBotTransactionSelection(params: {
   
   if (directId) {
     return await validateActiveBotTransactionId(params.supabase, directId);
+  }
+
+  // A transaction the bot itself just saved is selected among those saved
+  // rows only, by its position in the receipt or by what it stored. It is
+  // never redirected to a listed, remembered or searched transaction.
+  if (params.args.from_last_saved === true) {
+    const saved = params.lastSaved ?? [];
+    if (saved.length === 0) {
+      return toolRefusal(
+        "NOT_FOUND",
+        "No transactions saved in this chat recently can be selected. List the user's transactions and select from that list instead.",
+      );
+    }
+    const selection = resolveLastListedSelection(
+      saved,
+      params.args,
+      params.spaceNameByHouseholdId,
+    );
+    if (!("candidate" in selection)) return selection;
+    // Its receipt position stays numbered, so the user is pointed to the
+    // tool that changes it instead of a different row being selected.
+    if (selection.candidate.recurring === true) {
+      return {
+        ...toolRefusal(
+          "RECURRING_TRANSACTION",
+          "That saved transaction is recurring. delete_transaction and update_transaction do not change recurring transactions, so nothing was changed. Use manage_recurring with this recurring_id: stop ends its future occurrences and keeps its history; delete removes the series.",
+        ),
+        recurring_id: selection.candidate.id,
+      };
+    }
+    return await validateActiveBotTransactionId(
+      params.supabase,
+      selection.candidate.id,
+    );
   }
 
   const listedSelection = resolveLastListedSelection(

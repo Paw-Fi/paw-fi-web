@@ -1,3 +1,8 @@
+import { supportedCurrencyCode } from "../extracted-currency.ts";
+import {
+  normalizeAiToolMoneyCents,
+  normalizeAiToolTransactionType,
+} from "./ai-tool-validation.ts";
 import {
   isRecordLookupToolName,
   isWriteMutationToolName,
@@ -45,6 +50,35 @@ export interface BotToolExecution {
   action?: string;
   evidence: string;
   evidenceTruncated: boolean;
+  // The numbered requested changes this call was for (see operation-key.ts),
+  // for changes other than transaction saves.
+  operations?: string[];
+  // The transaction such a change was for, when the call or the backend
+  // named it. A failed change is settled only by a confirmed change of the
+  // same number and the same transaction.
+  target?: string;
+  // The transactions a save call asked to store, in request order; null for
+  // an unnumbered one. A failed save is settled only when each of them is
+  // stored (see sameTransaction).
+  saveAttempts?: Array<SaveAttempt | null>;
+}
+
+// Values compared to tell a retry of a requested transaction from a
+// different transaction given the same number.
+export type ComparedSaveField = "type" | "amount" | "currency" | "date";
+
+// What one numbered save attempt asked to store, read from its arguments.
+// A value it did not give (currency, date) is null; a value it gave that
+// cannot be read is UNREADABLE and never matches a stored one.
+export interface SaveAttempt {
+  item: number;
+  type: string;
+  cents: number | string;
+  currency: string | null;
+  date: string | null;
+  // The values its refusal named as the reason, which a corrected retry
+  // changes. Every other value must stay the same.
+  mayChange: ComparedSaveField[];
 }
 
 export interface SavedTransactionFact {
@@ -81,6 +115,12 @@ export interface BotTurnLedger {
   // wallets, transfers, budgets, pockets, recurring items, spaces, settings.
   changes: ConfirmedChangeFact[];
   batchRowsNotSaved: number;
+  // Numbered transactions (request_item) asked for and not stored so far,
+  // and the rows stored for numbered transactions. A stored row settles a
+  // failed attempt only when it has the attempt's number and is the same
+  // transaction; repeated failures of one transaction count once.
+  unsavedAttempts?: SaveAttempt[];
+  storedItems?: Array<{ item: number; fact: SavedTransactionFact }>;
   // Set when the user changed their language in this turn: the reply that
   // confirms it is already written in the new language.
   replyLanguage?: string;
@@ -131,6 +171,8 @@ export function createBotTurnLedger(): BotTurnLedger {
     savedTransactions: [],
     changes: [],
     batchRowsNotSaved: 0,
+    unsavedAttempts: [],
+    storedItems: [],
   };
 }
 
@@ -307,13 +349,266 @@ function rememberSaved(ledger: BotTurnLedger, fact: SavedTransactionFact) {
   }
 }
 
-function requestedTransactionCount(
+// The number the model gave a requested change (request_item), read as
+// operation-key.ts reads it. Null when the change is not numbered.
+function requestItem(value: unknown): number | null {
+  const item = Number(value);
+  return Number.isInteger(item) && item > 0 ? item : null;
+}
+
+// The request item of each transaction a save call asked for, in order. A
+// number repeated within one call cannot identify both rows, so a repeat
+// counts as unnumbered.
+function requestedSaveItems(
   tool: string,
   args: Record<string, unknown> | null | undefined,
-): number {
-  if (tool !== "add_transactions_batch") return 1;
-  const rows = args?.transactions;
-  return Array.isArray(rows) && rows.length > 0 ? rows.length : 1;
+): Array<number | null> {
+  if (tool !== "add_transactions_batch") {
+    return [requestItem(args?.request_item)];
+  }
+  const rows = Array.isArray(args?.transactions) ? args.transactions : [];
+  if (rows.length === 0) return [null];
+  const seen = new Set<number>();
+  return rows.map((row) => {
+    const item = requestItem(asRecord(row)?.request_item);
+    if (item === null || seen.has(item)) return null;
+    seen.add(item);
+    return item;
+  });
+}
+
+const UNREADABLE = "?";
+
+// The values a refusal names as the reason a save was refused. Any other
+// refusal, or a call that never ran, leaves every value to stay the same.
+const REFUSAL_CHANGES: Readonly<Record<string, readonly ComparedSaveField[]>> =
+  {
+    CURRENCY_UNSUPPORTED: ["currency"],
+    CURRENCY_UNRESOLVED: ["currency"],
+    CURRENCY_CONTESTED: ["currency"],
+    CURRENCY_MISMATCH: ["currency"],
+    WALLET_CURRENCY_UNKNOWN: ["currency"],
+  };
+
+function refusalChanges(result: unknown): ComparedSaveField[] {
+  const code = asRecord(result)?.code;
+  return typeof code === "string" && Object.hasOwn(REFUSAL_CHANGES, code)
+    ? [...REFUSAL_CHANGES[code]]
+    : [];
+}
+
+// Reads a save attempt from the arguments the model gave for one
+// transaction, as the save tool reads them.
+function saveAttempt(
+  item: number | null,
+  args: Record<string, unknown> | null | undefined,
+  mayChange: ComparedSaveField[],
+): SaveAttempt | null {
+  if (item === null) return null;
+  const amount = normalizeAiToolMoneyCents(args?.amount, "amount", {
+    required: true,
+    allowNegative: true,
+  });
+  const cents = amount.ok && typeof amount.cents === "number"
+    ? amount.cents
+    : null;
+  const type = normalizeAiToolTransactionType(args?.type);
+  const currency = text(args?.currency, 12);
+  const date = text(args?.date, 40);
+  return {
+    item,
+    // A negative amount is saved as an expense whatever its type says.
+    type: cents !== null && cents < 0
+      ? "expense"
+      : type.ok
+      ? type.type
+      : UNREADABLE,
+    cents: cents === null ? UNREADABLE : Math.abs(cents),
+    currency: currency ? supportedCurrencyCode(currency) ?? UNREADABLE : null,
+    date: date
+      ? CALENDAR_DATE.test(date.slice(0, 10)) ? date.slice(0, 10) : UNREADABLE
+      : null,
+    mayChange,
+  };
+}
+
+// The attempt for each transaction a save call asked for, in request order.
+function saveAttempts(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+  mayChangeAt: (position: number) => ComparedSaveField[],
+): Array<SaveAttempt | null> {
+  const rows = tool === "add_transactions_batch" &&
+      Array.isArray(args?.transactions)
+    ? args.transactions
+    : [args];
+  return requestedSaveItems(tool, args).map((item, position) =>
+    saveAttempt(item, asRecord(rows[position]), mayChangeAt(position))
+  );
+}
+
+function storedValues(fact: SavedTransactionFact) {
+  return {
+    type: fact.type,
+    cents: fact.amount === null ? null : Math.round(fact.amount * 100),
+    currency: fact.currency,
+    date: fact.date,
+  };
+}
+
+// Whether a stored row, or another failed attempt, is the transaction an
+// attempt asked for: the same type, amount, currency and date, except the
+// values in mayChange. A currency or date the attempt did not give is not
+// compared. When this cannot be established the answer is no: a failure
+// stays reported rather than a different transaction hiding it.
+function sameTransaction(
+  attempt: SaveAttempt,
+  other: {
+    type: string | null;
+    cents: number | string | null;
+    currency: string | null;
+    date: string | null;
+  },
+  mayChange: readonly ComparedSaveField[],
+): boolean {
+  const differs = (field: ComparedSaveField, mine: unknown, theirs: unknown) =>
+    !mayChange.includes(field) && mine !== theirs;
+  return !differs("type", attempt.type, other.type) &&
+    !differs("amount", attempt.cents, other.cents) &&
+    (attempt.currency === null ||
+      !differs("currency", attempt.currency, other.currency)) &&
+    (attempt.date === null || !differs("date", attempt.date, other.date));
+}
+
+function isStored(ledger: BotTurnLedger, attempt: SaveAttempt): boolean {
+  return (ledger.storedItems ?? []).some((stored) =>
+    stored.item === attempt.item &&
+    sameTransaction(attempt, storedValues(stored.fact), attempt.mayChange)
+  );
+}
+
+// Counts a requested transaction that was not stored. A numbered one is
+// not counted when a row of the turn stored it, or when it repeats a failed
+// attempt already counted.
+function noteSaveFailed(ledger: BotTurnLedger, attempt: SaveAttempt | null) {
+  if (attempt === null) {
+    ledger.batchRowsNotSaved += 1;
+    return;
+  }
+  const unsaved = ledger.unsavedAttempts ??= [];
+  if (
+    isStored(ledger, attempt) ||
+    unsaved.some((open) =>
+      open.item === attempt.item &&
+      sameTransaction(attempt, open, [...attempt.mayChange, ...open.mayChange])
+    )
+  ) {
+    return;
+  }
+  unsaved.push(attempt);
+  ledger.batchRowsNotSaved += 1;
+}
+
+// A stored row settles the failed attempts of its number that asked for it.
+function noteSaveStored(
+  ledger: BotTurnLedger,
+  item: number | null,
+  fact: SavedTransactionFact,
+) {
+  if (item === null) return;
+  (ledger.storedItems ??= []).push({ item, fact });
+  const values = storedValues(fact);
+  const open = ledger.unsavedAttempts ?? [];
+  const remaining = open.filter((attempt) =>
+    attempt.item !== item ||
+    !sameTransaction(attempt, values, attempt.mayChange)
+  );
+  ledger.batchRowsNotSaved -= open.length - remaining.length;
+  ledger.unsavedAttempts = remaining;
+}
+
+// The identities of the numbered changes a write call other than a save was
+// for, as its operation keys identify them.
+function writeOperations(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+): string[] {
+  const item = requestItem(args?.request_item);
+  return item === null ? [] : [`change:${tool}:${item}`];
+}
+
+// The transaction an edit or deletion was for, when known: the row the
+// backend returned for it, the transaction a failed call had selected, or
+// the id the call named. A call whose selection found no transaction names
+// none.
+function changeTarget(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+  result: Record<string, unknown> | null,
+): string | undefined {
+  if (tool !== "update_transaction" && tool !== "delete_transaction") {
+    return undefined;
+  }
+  const row = asRecord(result?.updated) ?? asRecord(result?.deleted);
+  return [
+    row?.id,
+    result?.transaction_id,
+    args?.transaction_id,
+    args?.expense_id,
+  ]
+    .map((value) => text(value, 80))
+    .find(Boolean);
+}
+
+// What a write call was for, recorded on its execution.
+function writeIdentity(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+  result: Record<string, unknown> | null,
+  mayChangeAt: (position: number) => ComparedSaveField[],
+): Pick<BotToolExecution, "operations" | "target" | "saveAttempts"> {
+  if (TRANSACTION_SAVE_TOOLS.has(tool)) {
+    return { saveAttempts: saveAttempts(tool, args, mayChangeAt) };
+  }
+  const target = changeTarget(tool, args, result);
+  return {
+    operations: writeOperations(tool, args),
+    ...(target ? { target } : {}),
+  };
+}
+
+// A write that failed or never ran, when what it asked for was done by
+// another call of the same turn: every transaction it asked to store is
+// stored, or the same numbered change to the same transaction is confirmed.
+// It no longer stands for an unconfirmed change. An outcome that is unknown
+// is never settled here, nor is a change whose transaction is not known.
+function isSettledFailure(
+  ledger: BotTurnLedger,
+  item: BotToolExecution,
+): boolean {
+  if (
+    item.kind !== BOT_TOOL_KINDS.write ||
+    item.succeeded ||
+    (item.state !== BOT_ACTION_STATES.failed &&
+      item.state !== BOT_ACTION_STATES.notExecuted)
+  ) {
+    return false;
+  }
+  if (TRANSACTION_SAVE_TOOLS.has(item.tool)) {
+    const attempts = item.saveAttempts ?? [];
+    return attempts.length > 0 &&
+      attempts.every((attempt) =>
+        attempt !== null && isStored(ledger, attempt)
+      );
+  }
+  const operations = item.operations ?? [];
+  if (!item.target || operations.length === 0) return false;
+  return ledger.executions.some((other) =>
+    other.kind === BOT_TOOL_KINDS.write &&
+    other.state === BOT_ACTION_STATES.persisted &&
+    other.target === item.target &&
+    operations.every((operation) => other.operations?.includes(operation))
+  );
 }
 
 // Returns whether the tool call is confirmed to have done what it is for.
@@ -333,18 +628,33 @@ export function recordBotToolExecution(
   const kind = toolKind(tool, toolResult, stoppedBeforeActing);
 
   let succeeded: boolean;
+  // For a save: the refusal reason of each requested row that failed alone.
+  const rowChanges = new Map<number, ComparedSaveField[]>();
   if (tool === "add_transaction") {
     const fact = result?.success === true
       ? toSavedTransactionFact(unwrapSavedRow(result.data), args?.type)
       : null;
-    if (fact) rememberSaved(ledger, fact);
-    else ledger.batchRowsNotSaved += 1;
+    const item = requestedSaveItems(tool, args)[0];
+    if (fact) {
+      rememberSaved(ledger, fact);
+      noteSaveStored(ledger, item, fact);
+    } else {
+      noteSaveFailed(ledger, saveAttempt(item, args, refusalChanges(result)));
+    }
     succeeded = fact !== null;
   } else if (tool === "add_transactions_batch") {
     const rows = Array.isArray(result?.results) ? result.results : [];
+    const items = requestedSaveItems(tool, args);
+    const requested = Array.isArray(args?.transactions)
+      ? args.transactions
+      : [];
     let saved = 0;
-    for (const row of rows) {
+    for (const [position, row] of rows.entries()) {
       const entry = asRecord(row);
+      // A result row names the request row it answers by its index.
+      const index = Number(entry?.index);
+      const at = Number.isInteger(index) && index >= 0 ? index : position;
+      const item = items[at] ?? null;
       // A row replayed under its own operation key is already stored: the
       // persistence function returns the id of the existing transaction.
       const alreadyStored = entry?.duplicate === true &&
@@ -357,12 +667,23 @@ export function recordBotToolExecution(
         : null;
       if (fact) {
         rememberSaved(ledger, fact);
+        noteSaveStored(ledger, item, fact);
         saved += 1;
-      } else ledger.batchRowsNotSaved += 1;
+      } else {
+        rowChanges.set(at, refusalChanges(entry));
+        noteSaveFailed(
+          ledger,
+          saveAttempt(item, asRecord(requested[at]), refusalChanges(entry)),
+        );
+      }
     }
     // A batch refused as a whole reports no rows; none of them were saved.
     if (rows.length === 0) {
-      ledger.batchRowsNotSaved += requestedTransactionCount(tool, args);
+      for (
+        const attempt of saveAttempts(tool, args, () => refusalChanges(result))
+      ) {
+        noteSaveFailed(ledger, attempt);
+      }
     }
     succeeded = saved > 0;
   } else if (
@@ -408,6 +729,14 @@ export function recordBotToolExecution(
     ...(typeof result?.action === "string" ? { action: result.action } : {}),
     evidence: evidence.text,
     evidenceTruncated: evidence.truncated,
+    ...(kind === BOT_TOOL_KINDS.write
+      ? writeIdentity(
+        tool,
+        args,
+        result,
+        (position) => rowChanges.get(position) ?? refusalChanges(result),
+      )
+      : {}),
   });
   return succeeded;
 }
@@ -425,42 +754,49 @@ export function recordUnexecutedToolCalls(
   for (const call of calls ?? []) {
     const tool = typeof call?.name === "string" ? call.name : "";
     if (!tool) continue;
+    const args = asRecord(call?.args);
     if (TRANSACTION_SAVE_TOOLS.has(tool)) {
-      ledger.batchRowsNotSaved += requestedTransactionCount(
-        tool,
-        asRecord(call?.args),
-      );
+      for (const attempt of saveAttempts(tool, args, () => [])) {
+        noteSaveFailed(ledger, attempt);
+      }
     }
+    const kind = toolKind(tool, null, false);
     ledger.executions.push({
       tool,
-      kind: toolKind(tool, null, false),
+      kind,
       succeeded: false,
       state: BOT_ACTION_STATES.notExecuted,
       evidence: JSON.stringify({ status: BOT_ACTION_STATES.notExecuted }),
       evidenceTruncated: false,
+      ...(kind === BOT_TOOL_KINDS.write
+        ? writeIdentity(tool, args, null, () => [])
+        : {}),
     });
   }
 }
 
 export function summarizeBotTurn(ledger: BotTurnLedger): BotTurnFacts {
+  // A failed attempt at a change that a later call of the turn stored, such
+  // as a refused save the model corrected, is not an unconfirmed change.
+  const open = ledger.executions.filter((item) =>
+    !isSettledFailure(ledger, item)
+  );
   const of = (kind: BotToolKind, succeeded: boolean) =>
-    ledger.executions.some((item) =>
-      item.kind === kind && item.succeeded === succeeded
-    );
+    open.some((item) => item.kind === kind && item.succeeded === succeeded);
   const writeSucceeded = of(BOT_TOOL_KINDS.write, true);
   return {
     writeSucceeded,
     writeFailed: of(BOT_TOOL_KINDS.write, false),
     lookupSucceeded: of(BOT_TOOL_KINDS.lookup, true),
     hasUnsavedDraft: of(BOT_TOOL_KINDS.analysis, true) && !writeSucceeded,
-    toolFailed: ledger.executions.some((item) => !item.succeeded),
+    toolFailed: open.some((item) => !item.succeeded),
     saveAttempted: ledger.executions.some((item) =>
       TRANSACTION_SAVE_TOOLS.has(item.tool)
     ),
     writeOutcomeUnknown: ledger.executions.some((item) =>
       item.state === BOT_ACTION_STATES.unknown
     ),
-    otherChangeNotConfirmed: ledger.executions.some((item) =>
+    otherChangeNotConfirmed: open.some((item) =>
       item.kind === BOT_TOOL_KINDS.write && !item.succeeded &&
       !TRANSACTION_SAVE_TOOLS.has(item.tool)
     ),

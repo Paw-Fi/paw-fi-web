@@ -11,8 +11,10 @@ import {
   isExplicitPersonalScope,
   resolveBotSpaceScope,
 } from "./household-utils.ts";
-import { toolErrorOf, toolRefusal } from "./tool-errors.ts";
+import { toolErrorOf, toolFailure, toolRefusal } from "./tool-errors.ts";
 import {
+  describeWalletScopes,
+  findWalletScopesNamed,
   type ResolvedWalletInScope,
   resolveWalletIdInScope,
   resolveWalletTransferCurrency,
@@ -173,11 +175,12 @@ export async function createBotWallet(params: {
 }
 
 export async function createBotWalletFromToolCall(params: {
-  supabase: SupabaseFunctionInvoker;
+  supabase: SupabaseWalletClient;
   internalFunctionKey: string;
   userId: string;
   householdId: string | null;
   args?: Record<string, unknown> | null;
+  logPrefix?: string;
 }): Promise<BotWalletToolResult> {
   const args = params.args ?? {};
   const walletNameResult = normalizeRequiredAiToolString(
@@ -202,6 +205,45 @@ export async function createBotWalletFromToolCall(params: {
   }
   if (!goalAmountResult.ok) {
     return { result: toolErrorOf(goalAmountResult) };
+  }
+
+  // The bot never creates a second wallet with a name the user already
+  // uses. In the selected scope it would be the same wallet. In another
+  // scope the user may mean that wallet: they are asked first, and only
+  // their explicit request for a separate wallet creates one.
+  const sameName = await findWalletScopesNamed(
+    params.supabase,
+    params.userId,
+    walletNameResult.value,
+    params.logPrefix,
+  );
+  if (sameName === null) {
+    return {
+      result: {
+        ...toolFailure(
+          "WALLET_LOOKUP_FAILED",
+          "Unable to check the user's existing wallets right now. Nothing was created.",
+        ),
+      },
+    };
+  }
+  if (sameName.some((scope) => scope.householdId === params.householdId)) {
+    return {
+      result: refusal(
+        "WALLET_NAME_EXISTS",
+        "A wallet with this name already exists in the selected scope. Nothing was created. Use that wallet, or ask the user for a different name.",
+      ),
+    };
+  }
+  if (sameName.length > 0 && args.same_name_confirmed !== true) {
+    return {
+      result: refusal(
+        "WALLET_NAME_EXISTS",
+        `The user already has a wallet with this name in ${
+          describeWalletScopes(sameName)
+        }. Nothing was created. Ask the user whether they mean that wallet. Create a separate wallet with this name only if the user explicitly asks for one, and then set same_name_confirmed.`,
+      ),
+    };
   }
 
   return createBotWallet({

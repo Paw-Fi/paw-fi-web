@@ -61,7 +61,11 @@ import {
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
 } from "./transaction-tool.ts";
-import { resolveBotTransactionSelection } from "./transaction-selection.ts";
+import {
+  resolveBotTransactionSelection,
+  selectionRefusalResult,
+  withSelectedTransaction,
+} from "./transaction-selection.ts";
 import {
   type BotToolDeclaration,
   buildAddTransactionsBatchTool,
@@ -127,6 +131,7 @@ import {
   appendTurnStatus,
   buildBackendTurnReply,
   coversWholeRequest,
+  receiptTransactions,
 } from "./save-receipt.ts";
 import { createBotOperationKeys } from "./operation-key.ts";
 import { type BotOperationClaim, claimBotToolCall } from "./operation-guard.ts";
@@ -178,11 +183,13 @@ import {
   normalizeLastListedTransactionFromRow,
   type PendingBudgetDraft,
   readLastListedTransactions,
+  readLastSavedTransactions,
   saveSessionState,
   type SessionState,
   setActiveRecurringContext,
   setActiveTransactionContext,
   setLastListedTransactions,
+  setLastSavedTransactions,
 } from "./session-state.ts";
 
 // One chat bot turn, the same on every channel (Telegram, WhatsApp and the
@@ -1235,6 +1242,7 @@ export async function runBotTurn(
             userId,
             householdId,
             args: call.args,
+            logPrefix,
           });
           toolResult = walletResult.result;
           if (walletResult.failure) {
@@ -1350,12 +1358,13 @@ export async function runBotTurn(
               sessionState,
               logPrefix,
               spaceNameByHouseholdId,
+              lastSaved: readLastSavedTransactions(sessionState),
             });
 
             if ("needs_disambiguation" in resolved) {
               toolResult = withChoicesText(resolved, userLang);
             } else if ("error" in resolved) {
-              toolResult = toolErrorOf(resolved);
+              toolResult = selectionRefusalResult(resolved);
             } else {
               const expenseId = resolved.candidate.id;
               const { data: expenseRow, error: expenseFetchError } =
@@ -1690,6 +1699,7 @@ export async function runBotTurn(
                   }
                 }
               }
+              toolResult = withSelectedTransaction(toolResult, expenseId);
             }
           }
         } else if (call.name === "delete_transaction") {
@@ -1717,11 +1727,12 @@ export async function runBotTurn(
             sessionState,
             logPrefix,
             spaceNameByHouseholdId,
+            lastSaved: readLastSavedTransactions(sessionState),
           });
           if ("needs_disambiguation" in resolved) {
             toolResult = withChoicesText(resolved, userLang);
           } else if ("error" in resolved) {
-            toolResult = toolErrorOf(resolved);
+            toolResult = selectionRefusalResult(resolved);
           } else {
             const expenseId = resolved.candidate.id;
             const deleteResult = await invokeTransactionDelete(
@@ -1732,7 +1743,13 @@ export async function runBotTurn(
             );
             toolResult = deleteResult.success
               ? { success: true, deleted: resolved.candidate }
-              : deleteResult.toolError ?? { error: deleteResult.formatted };
+              : withSelectedTransaction(
+                {
+                  ...(deleteResult.toolError ??
+                    { error: deleteResult.formatted }),
+                },
+                expenseId,
+              );
             // A delete refused before sending is reported from its result.
             if (!deleteResult.success && !deleteResult.toolError) {
               await reportToolInvokeFailure({
@@ -2357,6 +2374,34 @@ export async function runBotTurn(
     }
 
     toolIterations++;
+  }
+
+  // The transactions this turn's receipt itemizes, in its order, so a later
+  // turn can undo or correct them by receipt position without listing first.
+  // A turn that itemizes none (for example a redelivered message whose rows
+  // were all stored before) keeps the list of the turn that itemized them.
+  const receipted = receiptTransactions(turnLedger.savedTransactions);
+  if (receipted.length > 0) {
+    sessionState = setLastSavedTransactions(
+      sessionState,
+      receipted.map((fact) => ({
+        id: fact.id,
+        amountMajor: fact.amount as number,
+        currency: fact.currency as string,
+        date: fact.date as string,
+        category: fact.category,
+        description: fact.label,
+        type: fact.type,
+        ...(fact.recurring ? { recurring: true } : {}),
+      })),
+    );
+    await saveSessionState(
+      supabase,
+      sessionId,
+      sessionState,
+      debugNotes,
+      debugEnabled,
+    );
   }
 
   // 7. Finalize Response

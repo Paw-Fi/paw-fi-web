@@ -109,3 +109,36 @@ Deno.test("currency support: normalizes explicit currency symbols", () => {
     assertEquals(normalizeCurrencyCode(symbol), code);
   }
 });
+
+// Production 2026-12-18..22: the bot passed the đồng sign as the currency of
+// a Vietnamese expense and the save was refused as unsupported, costing a
+// tool round. A sign that only one currency uses identifies it.
+Deno.test("currency support: a sign only one currency uses resolves to it", () => {
+  const unique: Record<string, string> = {
+    "₫": "VND",
+    "đ": "VND",
+    "Đ": "VND",
+    "VNĐ": "VND",
+    "vnđ": "VND",
+    " ₫ ": "VND",
+    "₹": "INR",
+    "₺": "TRY",
+    "₴": "UAH",
+    "₦": "NGN",
+    "฿": "THB",
+    "₲": "PYG",
+    "৳": "BDT",
+    "Kč": "CZK",
+    "zł": "PLN",
+    "S/": "PEN",
+  };
+  for (const [symbol, code] of Object.entries(unique)) {
+    assertEquals(normalizeCurrencyCode(symbol), code, symbol);
+  }
+});
+
+Deno.test("currency support: a sign several currencies use never resolves", () => {
+  for (const symbol of ["¥", "￥", "kr", "Kr.", "₩", "₨", "Rs", "Fr", "₱", "£S£", "đđ", "đồng xu"]) {
+    assertEquals(normalizeCurrencyCode(symbol), null, symbol);
+  }
+});

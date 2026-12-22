@@ -54,14 +54,25 @@ function formatDate(date: string, locale: string): string {
   }
 }
 
+// The stored transactions a receipt itemizes, in its order: those whose
+// amount, currency and date the backend returned. A row the backend reported
+// only as already stored (a replayed request) has no values to show and is
+// not itemized. Anything numbered by receipt position, such as an undo of
+// "the first one", must use this same list.
+export function receiptTransactions(
+  saved: readonly SavedTransactionFact[],
+): SavedTransactionFact[] {
+  return saved.filter((fact) =>
+    fact.amount !== null && fact.currency !== null && fact.date !== null
+  );
+}
+
 export function buildSavedTransactionReceipt(
   saved: readonly SavedTransactionFact[],
   language: unknown,
 ): string {
   const locale = resolveBotIntlLocale(language);
-  const complete = saved.filter((fact) =>
-    fact.amount !== null && fact.currency !== null && fact.date !== null
-  );
+  const complete = receiptTransactions(saved);
   const lines = complete.slice(0, MAX_RECEIPT_LINES).map((fact) =>
     [
       `${SAVE_RECEIPT_MARKER} ${formatAmount(fact, locale)}`,
@@ -207,9 +218,8 @@ export function buildBackendTurnReply(
   if (
     writes.every((item) => item.state === BOT_ACTION_STATES.persisted) &&
     ledger.batchRowsNotSaved === 0 &&
-    ledger.savedTransactions.every((fact) =>
-      fact.amount !== null && fact.currency !== null && fact.date !== null
-    )
+    receiptTransactions(ledger.savedTransactions).length ===
+      ledger.savedTransactions.length
   ) {
     return {
       text: botMessage("actionCompleted", language),

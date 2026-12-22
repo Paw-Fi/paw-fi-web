@@ -460,6 +460,16 @@ export function buildAddTransactionsBatchTool(
   };
 }
 
+function buildFromLastSavedSchema(mode: DescriptionMode): BotToolDeclaration {
+  return mode === "rich"
+    ? {
+      type: "BOOLEAN",
+      description:
+        "True when the user means transactions you saved for them in this chat, for example to undo or correct them. selection_index then counts the transactions of your most recent save receipt in its order, and match filters them. No listing is needed.",
+    }
+    : { type: "BOOLEAN" };
+}
+
 function buildSelectionIndexSchema(mode: DescriptionMode): BotToolDeclaration {
   return mode === "rich"
     ? {
@@ -521,6 +531,11 @@ export function buildCreateWalletTool(): BotToolDeclaration {
         opening_balance: numberSchema,
         goal_amount: numberSchema,
         is_default: booleanSchema,
+        same_name_confirmed: {
+          type: "BOOLEAN",
+          description:
+            "True only when the user, told that a wallet with this name already exists in another Space or in the personal account, explicitly asked for a separate new wallet here.",
+        },
       },
       required: ["name"],
     },
@@ -693,6 +708,7 @@ export function buildUpdateTransactionTool(
     parameters: {
       type: "OBJECT",
       properties: {
+        from_last_saved: buildFromLastSavedSchema(mode),
         selection_index: buildSelectionIndexSchema(mode),
         match: buildTransactionMatchSchema(mode),
         updates: {
@@ -781,6 +797,7 @@ export function buildDeleteTransactionTool(
     parameters: {
       type: "OBJECT",
       properties: {
+        from_last_saved: buildFromLastSavedSchema(mode),
         selection_index: buildSelectionIndexSchema(mode),
         match: buildTransactionMatchSchema(mode),
       },

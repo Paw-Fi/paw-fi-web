@@ -69,6 +69,11 @@ export interface Scenario {
   contextLookup?: "fails" | "missing";
   // Tables whose REST reads fail.
   failingReads?: string[];
+  // The chat session's stored state (chat_sessions.system_prompt).
+  sessionState?: Json;
+  // Transactions the bot may read one at a time by id, to check that a
+  // selected transaction still exists. Any other transaction read fails.
+  transactionsById?: Json[];
 }
 
 export interface Outcome {
@@ -92,6 +97,8 @@ export interface Outcome {
   // Transaction analysis requests to the model: their text parts and the
   // MIME types of their inline attachments.
   analysisRequests: Array<{ texts: string[]; inlineMimeTypes: string[] }>;
+  // Each state the turn wrote to its chat session, in order.
+  sessionWrites: Json[];
   unusedModelTurns: number;
 }
 
@@ -234,6 +241,7 @@ export async function withBotBackend(
     toolModes: [],
     functionCalls: [],
     analysisRequests: [],
+    sessionWrites: [],
     unusedModelTurns: 0,
   };
   const modelQueue = [...scenario.model];
@@ -288,7 +296,11 @@ export async function withBotBackend(
     chat_sessions: () =>
       scenario.denySession
         ? []
-        : [{ id: SESSION_ID, user_id: USER_ID, system_prompt: null }],
+        : [{
+          id: SESSION_ID,
+          user_id: USER_ID,
+          system_prompt: scenario.sessionState ?? null,
+        }],
     expenses: () => scenario.expenses ?? [],
   };
 
@@ -646,6 +658,22 @@ export async function withBotBackend(
             response.headers.set("Content-Range", `*/${remaining.length}`);
             return response;
           }
+          const byId = url.searchParams.get("id");
+          if (
+            table === "expenses" && scenario.transactionsById &&
+            byId?.startsWith("eq.")
+          ) {
+            const row = scenario.transactionsById.find((item) =>
+              item.id === byId.slice(3)
+            );
+            const wantsObject = (headers.get("Accept") ?? "").includes(
+              "vnd.pgrst.object",
+            );
+            if (!wantsObject) return json(row ? [row] : []);
+            return row
+              ? json(row)
+              : json({ code: "PGRST116", message: "0 rows" }, 406);
+          }
           if (table === "expenses") {
             throw new Error("Financial lookup bypassed the scoped reader");
           }
@@ -657,6 +685,9 @@ export async function withBotBackend(
           return rows.length
             ? json(rows[0])
             : json({ code: "PGRST116", message: "0 rows" }, 406);
+        }
+        if (method === "PATCH" && table === "chat_sessions") {
+          outcome.sessionWrites.push(body);
         }
         if (
           method === "POST" &&

@@ -845,3 +845,409 @@ Deno.test(
     assertEquals(buildTurnResult(ledger).status, "failed");
   },
 );
+
+// ------------------------------------------- retries within one turn
+
+// Production 2026-12-17..22: a save refused for its currency (unsupported or
+// unresolved) and stored by the model's corrected retry was still reported as
+// "Not saved: N" under the receipt of the stored transaction. A numbered
+// transaction (request_item) is one operation however many calls attempt it.
+const refusedSave = {
+  error: "The currency for this transaction could not be determined.",
+  error_kind: "refusal",
+  code: "CURRENCY_UNRESOLVED",
+};
+
+Deno.test(
+  "a refused save the model corrected in the same turn is not reported as not saved",
+  () => {
+    for (const language of LANGUAGES) {
+      const ledger = createBotTurnLedger();
+      recordBotToolExecution(ledger, "add_transaction", refusedSave, {
+        ...SAVE_ARGS,
+        request_item: 1,
+      });
+      recordBotToolExecution(
+        ledger,
+        "add_transaction",
+        { success: true, data: ROW },
+        { ...SAVE_ARGS, request_item: 1 },
+      );
+      assertEquals(ledger.batchRowsNotSaved, 0);
+      const facts = summarizeBotTurn(ledger);
+      assertEquals(facts.writeSucceeded, true);
+      assertEquals(facts.writeFailed, false);
+      assertEquals(buildTurnResult(ledger).status, "persisted");
+      assertEquals(buildSaveStatusLine(ledger, language), "");
+      // The refused attempt stays visible in the audit.
+      assertEquals(states(ledger), [
+        "add_transaction:failed",
+        "add_transaction:persisted",
+      ]);
+    }
+  },
+);
+
+Deno.test(
+  "a batch refused whole and stored by a retry counts only what is still unsaved",
+  () => {
+    const rows = [1, 2, 3].map((item) => ({ ...SAVE_ARGS, request_item: item }));
+    const ledger = createBotTurnLedger();
+    recordBotToolExecution(ledger, "add_transactions_batch", {
+      ...refusedSave,
+      error: "Transaction 1: currency could not be determined",
+    }, { transactions: rows });
+    // The same refusal again does not count the same items twice.
+    recordBotToolExecution(ledger, "add_transactions_batch", refusedSave, {
+      transactions: rows,
+    });
+    recordBotToolExecution(
+      ledger,
+      "add_transaction",
+      { success: true, data: ROW },
+      rows[0],
+    );
+    recordUnexecutedToolCalls(ledger, [
+      { name: "add_transaction", args: rows[1] },
+    ]);
+    assertEquals(ledger.batchRowsNotSaved, 2);
+    assertEquals(buildTurnResult(ledger).status, "partially_persisted");
+    assertEquals(
+      buildSaveStatusLine(ledger, "vi"),
+      botMessage("someNotSaved", "vi", 2),
+    );
+
+    // A later batch stores the rest; its result rows name their request row.
+    recordBotToolExecution(ledger, "add_transactions_batch", {
+      success: true,
+      results: [
+        {
+          id: "11111111-0000-4000-8000-000000000003",
+          index: 1,
+          success: true,
+          type: "expense",
+          data: ROW,
+        },
+        {
+          id: "11111111-0000-4000-8000-000000000002",
+          index: 0,
+          success: true,
+          type: "expense",
+          data: ROW,
+        },
+      ],
+    }, { transactions: [rows[1], rows[2]] });
+    assertEquals(ledger.batchRowsNotSaved, 0);
+    assertEquals(summarizeBotTurn(ledger).writeFailed, false);
+    assertEquals(buildTurnResult(ledger).status, "persisted");
+    assertEquals(buildSaveStatusLine(ledger, "vi"), "");
+  },
+);
+
+Deno.test(
+  "a stored item never settles a different or unnumbered transaction",
+  () => {
+    const ledger = createBotTurnLedger();
+    // Item 2 failed; item 1 was stored.
+    recordBotToolExecution(ledger, "add_transaction", refusedSave, {
+      ...SAVE_ARGS,
+      request_item: 2,
+    });
+    recordBotToolExecution(
+      ledger,
+      "add_transaction",
+      { success: true, data: ROW },
+      { ...SAVE_ARGS, request_item: 1 },
+    );
+    // Unnumbered failures, and one number given to two rows of a call,
+    // cannot be matched to a later save and are each counted.
+    recordBotToolExecution(ledger, "add_transaction", refusedSave, SAVE_ARGS);
+    recordBotToolExecution(ledger, "add_transactions_batch", refusedSave, {
+      transactions: [
+        { ...SAVE_ARGS, request_item: 3 },
+        { ...SAVE_ARGS, request_item: 3 },
+      ],
+    });
+    assertEquals(ledger.batchRowsNotSaved, 4);
+    assertEquals(summarizeBotTurn(ledger).writeFailed, true);
+    assertEquals(
+      buildSaveStatusLine(ledger, "en"),
+      botMessage("someNotSaved", "en", 4),
+    );
+  },
+);
+
+Deno.test(
+  "a save whose outcome is unknown is never settled by its retry",
+  () => {
+    const ledger = createBotTurnLedger();
+    recordBotToolExecution(
+      ledger,
+      "add_transaction",
+      { error: "The save could not be confirmed.", outcome_unknown: true },
+      { ...SAVE_ARGS, request_item: 1 },
+    );
+    recordBotToolExecution(
+      ledger,
+      "add_transaction",
+      { success: true, data: ROW },
+      { ...SAVE_ARGS, request_item: 1 },
+    );
+    assertEquals(ledger.batchRowsNotSaved, 0);
+    assertEquals(summarizeBotTurn(ledger).writeOutcomeUnknown, true);
+    assertEquals(buildTurnResult(ledger).status, "unknown");
+  },
+);
+
+Deno.test(
+  "a refused edit is settled only by an edit of the same transaction",
+  () => {
+    const notFound = {
+      error: "No matching transaction found.",
+      error_kind: "refusal",
+      code: "NOT_FOUND",
+    };
+    const updated = {
+      success: true,
+      updated: { ...ROW, raw_text: "Scooter service" },
+    };
+    // The refused call named the transaction its retry changed.
+    const retried = createBotTurnLedger();
+    recordBotToolExecution(retried, "update_transaction", notFound, {
+      request_item: 1,
+      transaction_id: ROW.id,
+    });
+    recordBotToolExecution(retried, "list_expenses", {
+      expenses: [],
+      returned_count: 0,
+    });
+    recordBotToolExecution(retried, "update_transaction", updated, {
+      request_item: 1,
+      selection_index: 1,
+    });
+    assertEquals(summarizeBotTurn(retried).otherChangeNotConfirmed, false);
+    assertEquals(buildTurnResult(retried).status, "persisted");
+    assertEquals(buildSaveStatusLine(retried, "it"), "");
+
+    // A refused call that never resolved a transaction, or that named a
+    // different one, may have been about another transaction: it stays
+    // reported.
+    for (const refusedArgs of [
+      { request_item: 1, selection_index: 3 },
+      { request_item: 1, transaction_id: "11111111-0000-4000-8000-000000000009" },
+    ]) {
+      const unsure = createBotTurnLedger();
+      recordBotToolExecution(
+        unsure,
+        "update_transaction",
+        notFound,
+        refusedArgs,
+      );
+      recordBotToolExecution(unsure, "update_transaction", updated, {
+        request_item: 1,
+        selection_index: 1,
+      });
+      assertEquals(summarizeBotTurn(unsure).otherChangeNotConfirmed, true);
+      assertEquals(
+        buildSaveStatusLine(unsure, "it"),
+        botMessage("changeNotConfirmed", "it"),
+      );
+    }
+
+    const other = createBotTurnLedger();
+    recordBotToolExecution(other, "update_transaction", notFound, {
+      request_item: 1,
+    });
+    recordBotToolExecution(other, "update_transaction", updated, {
+      request_item: 2,
+    });
+    recordBotToolExecution(other, "update_wallet", notFound, {
+      request_item: 1,
+    });
+    recordBotToolExecution(other, "update_transaction", notFound, {});
+    recordBotToolExecution(other, "update_transaction", updated, {});
+    const facts = summarizeBotTurn(other);
+    assertEquals(facts.otherChangeNotConfirmed, true);
+    assertEquals(buildTurnResult(other).status, "partially_persisted");
+    assertEquals(
+      buildSaveStatusLine(other, "it"),
+      botMessage("changeNotConfirmed", "it"),
+    );
+  },
+);
+
+// Review 2026-12-22: a stored row settled any earlier failure with the same
+// request_item, so a different transaction the model gave the same number
+// hid a real failure. A failure is settled only by the same transaction:
+// same type, amount, currency and date, except what its refusal named.
+Deno.test(
+  "a different transaction given the same number keeps the failure reported",
+  () => {
+    const cases: Array<[string, Record<string, unknown>, unknown]> = [
+      // Another amount, refused for its currency.
+      ["amount", { ...SAVE_ARGS, amount: 12, request_item: 1 }, refusedSave],
+      // Another date.
+      [
+        "date",
+        { ...SAVE_ARGS, date: "2026-12-09", request_item: 1 },
+        refusedSave,
+      ],
+      // Another type.
+      ["type", { ...SAVE_ARGS, type: "income", request_item: 1 }, refusedSave],
+      // Another currency, refused for a reason that is not the currency.
+      [
+        "currency",
+        { ...SAVE_ARGS, currency: "USD", request_item: 1 },
+        { error: "Wallet not found.", error_kind: "refusal", code: "NOT_FOUND" },
+      ],
+      // A failure whose amount cannot be read is never assumed to match.
+      ["unreadable", { request_item: 1, description: "lunch" }, {
+        error: "invalid",
+        success: false,
+      }],
+    ];
+    for (const [label, failedArgs, failure] of cases) {
+      const ledger = createBotTurnLedger();
+      recordBotToolExecution(ledger, "add_transaction", failure, failedArgs);
+      recordBotToolExecution(
+        ledger,
+        "add_transaction",
+        { success: true, data: ROW },
+        { ...SAVE_ARGS, request_item: 1 },
+      );
+      assertEquals(ledger.batchRowsNotSaved, 1, label);
+      assertEquals(buildTurnResult(ledger).status, "partially_persisted", label);
+      assertEquals(
+        buildSaveStatusLine(ledger, "en"),
+        botMessage("someNotSaved", "en", 1),
+        label,
+      );
+    }
+
+    // The same holds when the different transaction was stored first, and
+    // for one row of a batch.
+    const storedFirst = createBotTurnLedger();
+    recordBotToolExecution(
+      storedFirst,
+      "add_transaction",
+      { success: true, data: ROW },
+      { ...SAVE_ARGS, request_item: 1 },
+    );
+    recordBotToolExecution(storedFirst, "add_transactions_batch", {
+      success: true,
+      results: [{
+        index: 0,
+        success: false,
+        type: "expense",
+        error: "Wallet not found.",
+        code: "NOT_FOUND",
+      }],
+    }, { transactions: [{ ...SAVE_ARGS, amount: 12, request_item: 1 }] });
+    assertEquals(storedFirst.batchRowsNotSaved, 1);
+    assertEquals(summarizeBotTurn(storedFirst).writeFailed, true);
+  },
+);
+
+Deno.test(
+  "a retry that stores the same transaction settles its failure",
+  () => {
+    const cases: Array<[string, Record<string, unknown>, unknown]> = [
+      // The refusal named the currency, which the retry corrected.
+      [
+        "currency",
+        { ...SAVE_ARGS, currency: "đ", date: "2026-12-10", request_item: 1 },
+        { ...refusedSave, code: "CURRENCY_UNSUPPORTED" },
+      ],
+      // The wallet was not found; the stored transaction is the same.
+      [
+        "wallet",
+        {
+          ...SAVE_ARGS,
+          currency: "eur",
+          date: "2026-12-10",
+          wallet_name: "Card",
+          request_item: 1,
+        },
+        { error: "Wallet not found.", error_kind: "refusal", code: "NOT_FOUND" },
+      ],
+      // A negative amount is stored as an expense of that amount.
+      ["sign", { amount: -5, category: "coffee & tea", request_item: 1 }, {
+        error: "Temporary failure.",
+        error_kind: "transient",
+        code: "SAVE_FAILED",
+      }],
+    ];
+    for (const [label, failedArgs, failure] of cases) {
+      const ledger = createBotTurnLedger();
+      recordBotToolExecution(ledger, "add_transaction", failure, failedArgs);
+      recordBotToolExecution(
+        ledger,
+        "add_transaction",
+        { success: true, data: ROW },
+        { ...SAVE_ARGS, request_item: 1 },
+      );
+      assertEquals(ledger.batchRowsNotSaved, 0, label);
+      assertEquals(buildTurnResult(ledger).status, "persisted", label);
+      assertEquals(buildSaveStatusLine(ledger, "en"), "", label);
+    }
+  },
+);
+
+// Review 2026-12-22 (round 2): an edit chosen by position names no id, so a
+// failed one could never be settled by a successful retry of the same
+// change. A failed change now names the transaction its selection resolved.
+Deno.test(
+  "a failed change to a selected transaction is settled by a retry on that transaction",
+  () => {
+    const OTHER_ID = "11111111-0000-4000-8000-000000000009";
+    const cases: Array<[string, string, unknown, unknown, boolean]> = [
+      [
+        "update, same transaction",
+        "update_transaction",
+        { error: "Failed to update transaction", transaction_id: ROW.id },
+        { success: true, updated: ROW },
+        true,
+      ],
+      [
+        "delete, same transaction",
+        "delete_transaction",
+        {
+          error: "Not allowed.",
+          error_kind: "refusal",
+          code: "PERMISSION_DENIED",
+          transaction_id: ROW.id,
+        },
+        { success: true, deleted: { id: ROW.id } },
+        true,
+      ],
+      [
+        "update, different transaction",
+        "update_transaction",
+        { error: "Failed to update transaction", transaction_id: ROW.id },
+        { success: true, updated: { ...ROW, id: OTHER_ID } },
+        false,
+      ],
+    ];
+    for (const [label, tool, failure, success, settled] of cases) {
+      const ledger = createBotTurnLedger();
+      recordBotToolExecution(ledger, tool, failure, {
+        request_item: 1,
+        selection_index: 2,
+      });
+      recordBotToolExecution(ledger, tool, success, {
+        request_item: 1,
+        transaction_id: settled ? ROW.id : OTHER_ID,
+      });
+      assertEquals(
+        summarizeBotTurn(ledger).otherChangeNotConfirmed,
+        !settled,
+        label,
+      );
+      assertEquals(
+        buildSaveStatusLine(ledger, "en"),
+        settled ? "" : botMessage("changeNotConfirmed", "en"),
+        label,
+      );
+    }
+  },
+);

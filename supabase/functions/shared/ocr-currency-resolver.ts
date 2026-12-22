@@ -1,4 +1,7 @@
-import { normalizeCurrencyCode } from "./currency-normalize.ts";
+import {
+  normalizeCurrencyCode,
+  UNIQUE_CURRENCY_SYMBOLS,
+} from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
 import { sourceHasNumber } from "./source-number-provenance.ts";
 
@@ -110,30 +113,7 @@ const AMBIGUOUS_SYMBOLS = new Set([
 const AMBIGUOUS_TEXT_TOKEN_REGEX =
   /[$＄£￡¥￥₩￦₨₣₤₱]|(^|[^A-Za-z])(?:kr|fr|rs)\.?(?=[^A-Za-z]|$)/i;
 
-const UNIQUE_SYMBOL_TO_CURRENCY: Record<string, string> = {
-  "€": "EUR",
-  "₹": "INR",
-  "₪": "ILS",
-  "₽": "RUB",
-  "₺": "TRY",
-  "₴": "UAH",
-  "₫": "VND",
-  "₦": "NGN",
-  "₵": "GHS",
-  "₡": "CRC",
-  "₲": "PYG",
-  "฿": "THB",
-  "৳": "BDT",
-  "KČ": "CZK",
-  "ZŁ": "PLN",
-  "S/": "PEN",
-  "د.إ": "AED",
-  "ر.س": "SAR",
-  "د.ج": "DZD",
-  "د.أ": "JOD",
-  "د.م.": "MAD",
-  "֏": "AMD",
-};
+const UNIQUE_SYMBOL_TO_CURRENCY = UNIQUE_CURRENCY_SYMBOLS;
 
 const EXPLICIT_CURRENCY_NAME_TO_CODE: Record<string, string> = {
   "UAE DIRHAM": "AED",
