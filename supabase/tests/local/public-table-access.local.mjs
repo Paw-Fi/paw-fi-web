@@ -211,3 +211,43 @@ test("public-tables: legacy learning tables are owner-only and the retired table
     email: "x@example.test", marketing_consent: true, subscribed_at: now(), updated_at: now(),
   })), "42501");
 });
+
+test("public-tables: saved scenarios stay in their author's scope; no insert into or move to a Space the author is not in", { timeout: 120_000 }, async () => {
+  // 20261222163000: the update policy checks the new row like the insert policy.
+  const [owner, member, stranger] = await Promise.all([actor(), actor(), actor()]);
+  const householdId = await space(owner, [member]);
+  const strangerSpace = await space(stranger, []);
+  const scenario = (overrides) => ({
+    user_id: member.id, household_id: null, question: "Synthetic question?", answer: "Synthetic answer.",
+    target_date: today, currency: "EUR", mode: "personal", ...overrides,
+  });
+  const [personal, shared] = unwrap(await member.client.from("ai_scenario_history").insert([
+    scenario(), scenario({ household_id: householdId, mode: "household" }),
+  ]).select("id"));
+  const stored = async (id) => (await sqlJson(`select household_id, question from public.ai_scenario_history
+    where id = ${literal(id)}`))[0];
+
+  // Into a stranger's Space: refused on insert and, now, on update.
+  assert.equal(deniedCode(await member.client.from("ai_scenario_history")
+    .insert(scenario({ household_id: strangerSpace, mode: "household" }))), "42501");
+  assert.equal(deniedCode(await member.client.from("ai_scenario_history")
+    .update({ household_id: strangerSpace, mode: "household" }).eq("id", personal.id).select("id")), "42501");
+  assert.deepEqual(await stored(personal.id), { household_id: null, question: "Synthetic question?" });
+  assert.deepEqual(unwrap(await stranger.client.from("ai_scenario_history").select("id").eq("id", personal.id)), []);
+
+  // The author's own changes within their scope still work.
+  assert.equal(unwrap(await member.client.from("ai_scenario_history")
+    .update({ question: "Edited?" }).eq("id", personal.id).select("id")).length, 1);
+  assert.equal((await stored(personal.id)).question, "Edited?");
+
+  // A Space member reads a Space scenario but changes or deletes only their own.
+  assert.equal(unwrap(await owner.client.from("ai_scenario_history").select("id").eq("id", shared.id)).length, 1);
+  assert.deepEqual(unwrap(await owner.client.from("ai_scenario_history")
+    .update({ question: "Hijacked?" }).eq("id", shared.id).select("id")), []);
+  assert.deepEqual(unwrap(await owner.client.from("ai_scenario_history").delete().eq("id", shared.id).select("id")), []);
+  assert.deepEqual(await stored(shared.id), { household_id: householdId, question: "Synthetic question?" });
+  assert.deepEqual(unwrap(await stranger.client.from("ai_scenario_history").select("id").eq("id", shared.id)), []);
+  const signedOut = await client().from("ai_scenario_history").select("id").eq("id", shared.id);
+  assert.ok(deniedCode(signedOut) === "42501" || (signedOut.data ?? []).length === 0, JSON.stringify(signedOut));
+  assert.equal(unwrap(await member.client.from("ai_scenario_history").delete().eq("id", shared.id).select("id")).length, 1);
+});
