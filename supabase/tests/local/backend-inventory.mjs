@@ -186,6 +186,7 @@ export const isolatedSuites = {
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses", "expenses-summary"],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
   "tests/wallet-capture-handler.test.mjs": ["save-wallet-transaction"],
+  "tests/save-wallet-client-mutation-id.test.mjs": ["save-wallet"],
   "tests/ai-scenario-planner-plus.test.mjs": ["ai-scenario-planner"],
   "tests/manage-user-categories-learning.test.mjs": ["manage-user-categories"],
   "tests/email-import-settings.test.mjs": ["email-import-settings", "email-import-sender-verify"],

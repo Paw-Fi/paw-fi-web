@@ -656,6 +656,35 @@ test("regression: duplicate transfer submissions apply once and concurrent walle
   assert.deepEqual(await balances(owner), { [from.id]: 5900, [to.id]: 2200 }, "later spending applies on top of a correction");
 });
 
+test("regression: repeated and overlapping save-wallet requests with one clientMutationId create one wallet, also at the free limit; without it each request creates one", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const other = await actor();
+  const mutationId = `mobile:wallet_${randomUUID()}`;
+  const create = { name: "Synthetic once", currency: "EUR", openingBalanceCents: 500, clientMutationId: mutationId };
+  const replies = await Promise.all([1, 2, 3].map(() => ok(owner, "save-wallet", create)));
+  const created = replies[0].data;
+  assert.deepEqual(new Set(replies.map(({ data }) => data.id)), new Set([created.id]), "every repeat returns the one stored wallet");
+  const stored = () => sqlJson(`select id, client_mutation_id from public.accounts
+    where user_id = ${literal(owner.id)} order by created_at, id`);
+  assert.deepEqual(await stored(), [{ id: created.id, client_mutation_id: mutationId }]);
+
+  // A create without the id behaves as before; the free limit is now reached,
+  // yet a repeat of the first create still returns its wallet.
+  const second = await wallet(owner, { name: "Synthetic second" });
+  assert.equal((await ok(owner, "save-wallet", create)).data.id, created.id);
+  assert.equal((await refused(owner, "save-wallet", { name: "Synthetic third", currency: "EUR" }, 403)).code,
+    "WALLET_LIMIT_REACHED");
+  // The id names one wallet: a different currency or Space is not a repeat.
+  assert.equal((await refused(owner, "save-wallet", { ...create, currency: "USD" }, 409)).code, "VALIDATION_ERROR");
+  assert.deepEqual((await stored()).map(({ id }) => id), [created.id, second.id]);
+  assert.deepEqual(await balances(owner), { [created.id]: 500, [second.id]: 0 });
+
+  // Ids are per user: the same id from another account is that account's own create.
+  const theirs = (await ok(other, "save-wallet", create)).data;
+  assert.notEqual(theirs.id, created.id);
+  assert.equal(theirs.user_id, other.id);
+});
+
 test("contracts: Shared Space wallet operations follow current membership and private rows stay out of others' balances", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const member = await actor();

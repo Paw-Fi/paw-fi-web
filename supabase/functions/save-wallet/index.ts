@@ -31,7 +31,12 @@ interface RequestBody {
   isDefault?: boolean;
   excludeFromAnalytics?: boolean;
   linkedBankAccountId?: string | null;
+  // The client's id for this create. A repeat of it returns the wallet it
+  // already created instead of a second one.
+  clientMutationId?: string;
 }
+
+const CLIENT_MUTATION_ID_MAX_LENGTH = 255;
 
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -93,6 +98,44 @@ function parseOptionalLogoUrl(
   } catch (_) {
     return { ok: false, value: null, error: "Invalid logo URL" };
   }
+}
+
+// The wallet this user already created with this mutation id, if any.
+async function findWalletCreatedByMutation(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  userId: string,
+  clientMutationId: string,
+) {
+  return await supabase
+    .from("accounts")
+    .select()
+    .eq("user_id", userId)
+    .eq("client_mutation_id", clientMutationId)
+    .maybeSingle();
+}
+
+// A repeated create answers with the wallet it created. The same id naming
+// another scope or currency is not a repeat but a misuse of the id.
+function walletReplayResponse(
+  wallet: Record<string, unknown>,
+  householdId: string | null,
+  requestedCurrency: string | null,
+) {
+  if (
+    (wallet.household_id ?? null) !== householdId ||
+    (requestedCurrency != null && wallet.currency !== requestedCurrency)
+  ) {
+    return jsonResponse(
+      {
+        success: false,
+        error: "clientMutationId was already used for another wallet",
+        code: "VALIDATION_ERROR",
+      },
+      409,
+    );
+  }
+  return jsonResponse({ success: true, data: wallet });
 }
 
 Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) => {
@@ -169,6 +212,24 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
         400,
       );
     }
+    const clientMutationId =
+      typeof body.clientMutationId === "string"
+        ? body.clientMutationId.trim()
+        : "";
+    if (
+      (body.clientMutationId != null &&
+        typeof body.clientMutationId !== "string") ||
+      clientMutationId.length > CLIENT_MUTATION_ID_MAX_LENGTH
+    ) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "Invalid clientMutationId",
+          code: "VALIDATION_ERROR",
+        },
+        400,
+      );
+    }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: {
@@ -215,6 +276,31 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
         { success: false, error: "Forbidden scope", code: "UNAUTHORIZED" },
         403,
       );
+    }
+
+    // A repeat of a create that already succeeded (a lost reply, a queued
+    // replay) returns that wallet, before the free-plan limit counts it.
+    if (clientMutationId) {
+      const { data: created, error: createdError } =
+        await findWalletCreatedByMutation(supabase, userId, clientMutationId);
+      if (createdError) {
+        await reportSaveWalletServerError(createdError, {
+          stage: "load_wallet_by_client_mutation_id",
+          household_id: householdId,
+          linked_bank_account_id: body.linkedBankAccountId ?? null,
+        });
+        return jsonResponse(
+          {
+            success: false,
+            error: "Failed to create account",
+            code: "SERVER_ERROR",
+          },
+          500,
+        );
+      }
+      if (created) {
+        return walletReplayResponse(created, householdId, requestedCurrency);
+      }
     }
 
     try {
@@ -602,12 +688,22 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
         is_default: shouldSetDefault,
         exclude_from_analytics: body.excludeFromAnalytics === true,
         linked_bank_account_id: linkedBankAccountId,
+        client_mutation_id: clientMutationId || null,
       })
       .select()
       .single();
 
     if (error || !data) {
       console.error("[save-account]", error);
+      // An overlapping repeat of this create stored the wallet first.
+      const replayed =
+        clientMutationId && error?.code === "23505"
+          ? (await findWalletCreatedByMutation(
+            supabase,
+            userId,
+            clientMutationId,
+          )).data
+          : null;
       // The handover was the first of two writes: a refused wallet must not
       // leave the currency without its default.
       if (demotedDefaultIds.length > 0) {
@@ -616,7 +712,9 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
           .update({ is_default: true })
           .in("id", demotedDefaultIds)
           .eq("is_archived", false);
-        if (restoreError) {
+        // The repeat that stored the wallet made the same handover; a
+        // restore that collides with its default (23505) leaves it in place.
+        if (restoreError && !(replayed && restoreError.code === "23505")) {
           console.error("[save-account] default restore", restoreError);
           // The currency's previous default stays demoted: no default.
           await reportEdgeFunctionError({
@@ -630,6 +728,9 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
             context: { demoted_wallet_ids: demotedDefaultIds, currency },
           });
         }
+      }
+      if (replayed) {
+        return walletReplayResponse(replayed, householdId, requestedCurrency);
       }
       await reportSaveWalletServerError(
         error ?? "Account insert returned no data",
