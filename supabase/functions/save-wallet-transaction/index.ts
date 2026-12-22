@@ -65,7 +65,10 @@ import {
   buildLegacyWalletCaptureIdempotencyKey,
   buildWalletCaptureIdempotencyKey,
   getLocalYyyyMmDdInTimeZone,
+  aiCurrencyEvidenceMarker,
   hasAmbiguousWalletCaptureCurrencyEvidence,
+  isAiCurrencyMarkerContextValid,
+  trustedCurrencyEvidenceType,
   isAiUserPreferredCurrencyContextValid,
   isNotificationCaptureSource,
   isWalletCaptureIdempotencyClaimStale,
@@ -1215,6 +1218,25 @@ Deno.serve(async (req: Request) => {
     }
     reportUserId = userId;
 
+    // Only the internal classifier vouches for AI currency evidence; a
+    // client's claim of it is resolved like a legacy capture.
+    const claimedEvidenceType = typeof tx.currencyEvidenceType === "string"
+      ? tx.currencyEvidenceType.trim() || null
+      : null;
+    if (
+      claimedEvidenceType !==
+        trustedCurrencyEvidenceType(
+          claimedEvidenceType,
+          authResult.isInternalService === true,
+        )
+    ) {
+      console.warn(
+        "[save-wallet-transaction] Ignored a client's AI currency evidence type",
+        { captureSource },
+      );
+      tx.currencyEvidenceType = null;
+    }
+
     try {
       const subscription = await loadLatestSubscriptionForUser(
         supabase,
@@ -1511,6 +1533,35 @@ Deno.serve(async (req: Request) => {
       );
       return errorResponse(
         "Transaction currency does not match the user's preferred currency",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    // Evidence that is only a marker several currencies share ("$") stands
+    // for the chosen currency, never one of its own.
+    const currencyEvidenceMarker = isNotificationCapture
+      ? aiCurrencyEvidenceMarker(tx)
+      : null;
+    if (
+      currencyEvidenceMarker &&
+      !isAiCurrencyMarkerContextValid({
+        marker: currencyEvidenceMarker,
+        payloadCurrency: payloadCurrencyCode,
+        accountCurrency: selectedAccountCurrency,
+        preferredCurrency,
+      })
+    ) {
+      logWalletCaptureValidationFailure(
+        "ai_ambiguous_currency_marker",
+        requestDebugContext,
+        {
+          accountCurrency: selectedAccountCurrency,
+          preferredCurrency,
+          payloadCurrency: payloadCurrencyCode,
+        },
+      );
+      return errorResponse(
+        "The notification shows only a currency symbol several currencies use, and it does not match the chosen currency",
         400,
         "VALIDATION_ERROR",
       );

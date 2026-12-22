@@ -54,12 +54,14 @@ import {
 } from "./preference-tools.ts";
 import { setBotPocketFromToolCall } from "./pocket-tools.ts";
 import { executeManageRecurringTool } from "./recurring-tool.ts";
+import { currencyMarkerOf } from "../currency-normalize.ts";
 import {
   executeTransactionSave,
   invokeTransactionDelete,
   merchantIdentitySaveFields,
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
+  resolveTransactionUpdateCurrency,
 } from "./transaction-tool.ts";
 import {
   resolveBotTransactionSelection,
@@ -94,6 +96,7 @@ import {
 } from "./tool-definitions.ts";
 import { buildLanguageOverride } from "../detect-language.ts";
 import {
+  chosenCurrency,
   hasExplicitTransactionCurrency,
   resolveWalletForTransactionToolCall,
   resolveWalletTransactionCurrency,
@@ -867,7 +870,9 @@ export async function runBotTurn(
             call.args,
             {
               date: dateStr,
-              currency: userCurrency,
+              // A marker several currencies share is read against the chosen
+              // wallet's currency, otherwise the user's default one.
+              currency: chosenCurrency(requestedAccount, userCurrency),
               currencyEvidenceText: userMessageContent,
             },
           );
@@ -1043,19 +1048,6 @@ export async function runBotTurn(
           const defaultDate = formatDateInTimeZone(userTimezone);
 
           for (const [index, tx] of rawTransactions.entries()) {
-            const transactionResult = normalizeTransactionToolArgs(tx, {
-              date: tx.date || defaultDate,
-              currency: userCurrency,
-              currencyEvidenceText: userMessageContent,
-            });
-            if (!transactionResult.ok) {
-              toolResult = toolErrorOf(
-                transactionResult,
-                `Transaction ${index + 1}`,
-              );
-              break;
-            }
-            const transaction = transactionResult.transaction;
             const requestedWallet = await resolveWalletForTransactionToolCall(
               supabase,
               userId,
@@ -1067,6 +1059,19 @@ export async function runBotTurn(
               toolResult = toolErrorOf(requestedWallet);
               break;
             }
+            const transactionResult = normalizeTransactionToolArgs(tx, {
+              date: tx.date || defaultDate,
+              currency: chosenCurrency(requestedWallet, userCurrency),
+              currencyEvidenceText: userMessageContent,
+            });
+            if (!transactionResult.ok) {
+              toolResult = toolErrorOf(
+                transactionResult,
+                `Transaction ${index + 1}`,
+              );
+              break;
+            }
+            const transaction = transactionResult.transaction;
             const currencyResult = resolveWalletTransactionCurrency({
               wallet: requestedWallet,
               walletName: tx.wallet_name,
@@ -1370,7 +1375,7 @@ export async function runBotTurn(
               const { data: expenseRow, error: expenseFetchError } =
                 await supabase
                   .from("expenses")
-                  .select("id, user_id, household_id")
+                  .select("id, user_id, household_id, account_id")
                   .eq("id", expenseId)
                   .is("deleted_at", null)
                   .maybeSingle();
@@ -1430,6 +1435,24 @@ export async function runBotTurn(
                   if ((updatesArgs as any).description != null) {
                     updates.raw_text = (updatesArgs as any).description;
                   }
+                  // A currency that names one is its code now; a marker
+                  // several currencies share ("$") is read below against the
+                  // chosen wallet's currency.
+                  const updateCurrencyArg = (updatesArgs as any).currency;
+                  const updateCurrencyMarker = updateCurrencyArg != null
+                    ? currencyMarkerOf(String(updateCurrencyArg))
+                    : null;
+                  if (updateCurrencyArg != null && !updateCurrencyMarker) {
+                    const named = resolveTransactionUpdateCurrency({
+                      currency: updateCurrencyArg,
+                      contextCurrency: null,
+                    });
+                    if ("currency" in named) {
+                      updates.currency = named.currency;
+                    } else if (!(toolResult as any).error) {
+                      toolResult = named;
+                    }
+                  }
                   if ((updatesArgs as any).merchant !== undefined) {
                     const normalizedMerchant =
                       typeof (updatesArgs as any).merchant === "string"
@@ -1441,7 +1464,7 @@ export async function runBotTurn(
                         transaction: {
                           merchant: normalizedMerchant,
                           currency: String(
-                            (updatesArgs as any).currency ??
+                            updates.currency ??
                               resolved.candidate.currency ??
                               userCurrency,
                           ),
@@ -1454,9 +1477,6 @@ export async function runBotTurn(
                     updates.merchant_structured_name =
                       merchantIdentity.merchantStructuredName ??
                         (normalizedMerchant || null);
-                  }
-                  if ((updatesArgs as any).currency != null) {
-                    updates.currency = (updatesArgs as any).currency;
                   }
                   if ((updatesArgs as any).date != null) {
                     updates.date = normalizeDateInput(
@@ -1502,6 +1522,18 @@ export async function runBotTurn(
                       toolResult = toolErrorOf(walletResolution);
                     } else {
                       updates.account_id = walletResolution.accountId || null;
+                      const markerReading = updateCurrencyMarker
+                        ? resolveTransactionUpdateCurrency({
+                          currency: updateCurrencyArg,
+                          contextCurrency: chosenCurrency(
+                            walletResolution,
+                            userCurrency,
+                          ),
+                        })
+                        : null;
+                      if (markerReading && "currency" in markerReading) {
+                        updates.currency = markerReading.currency;
+                      }
                       const currencyResult = resolveWalletTransactionCurrency(
                         {
                           wallet: walletResolution,
@@ -1516,10 +1548,55 @@ export async function runBotTurn(
                           ),
                         },
                       );
-                      if (currencyResult.error || !currencyResult.currency) {
+                      if (markerReading && !("currency" in markerReading)) {
+                        toolResult = markerReading;
+                      } else if (
+                        currencyResult.error || !currencyResult.currency
+                      ) {
                         toolResult = toolErrorOf(currencyResult);
                       } else if (walletResolution.accountId) {
                         updates.currency = currencyResult.currency;
+                      }
+                    }
+                  }
+
+                  // Without a wallet chosen in this change, a marker is read
+                  // against the transaction's wallet, otherwise the user's
+                  // default currency.
+                  if (
+                    updateCurrencyMarker &&
+                    updates.currency === undefined &&
+                    !(toolResult as any).error
+                  ) {
+                    const transactionAccountId = (expenseRow as any)
+                      .account_id as string | null;
+                    let transactionWalletCurrency: string | null = null;
+                    if (transactionAccountId) {
+                      const { data: account, error: accountError } =
+                        await supabase
+                          .from("accounts")
+                          .select("currency")
+                          .eq("id", transactionAccountId)
+                          .maybeSingle();
+                      if (accountError) {
+                        toolResult = toolFailure(
+                          "WALLET_LOOKUP_FAILED",
+                          "Unable to load this transaction's wallet right now. Nothing was changed.",
+                        );
+                      } else if (typeof account?.currency === "string") {
+                        transactionWalletCurrency = account.currency;
+                      }
+                    }
+                    if (!(toolResult as any).error) {
+                      const reading = resolveTransactionUpdateCurrency({
+                        currency: updateCurrencyArg,
+                        contextCurrency: transactionWalletCurrency ??
+                          userCurrency,
+                      });
+                      if ("currency" in reading) {
+                        updates.currency = reading.currency;
+                      } else {
+                        toolResult = reading;
                       }
                     }
                   }

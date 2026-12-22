@@ -6,7 +6,13 @@
  * actionable messages instead of generic failures.
  */
 
-import { normalizeCurrencyCode } from "../currency-normalize.ts";
+import {
+  AMBIGUOUS_CURRENCY_MARKERS,
+  findCurrencyMarkers,
+  normalizeCurrencyCode,
+  resolveCurrencyMarker,
+  withoutAmounts,
+} from "../currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "../currency-symbols.ts";
 
 // ---------------------------------------------------------------------------
@@ -311,10 +317,25 @@ export function detectCurrencyFromText(
   let remainingLine = line;
   for (const symbol of SORTED_CURRENCY_SYMBOLS) {
     const mappedCodes = CURRENCY_SYMBOL_TO_CODES.get(symbol);
-    if (!mappedCodes || mappedCodes.size !== 1) continue;
+    // "$" is the symbol of one supported currency in the table, but many
+    // currencies are written with it.
+    if (
+      !mappedCodes || mappedCodes.size !== 1 ||
+      AMBIGUOUS_CURRENCY_MARKERS.has(symbol.toUpperCase())
+    ) continue;
     const symbolRegex = new RegExp(escapeRegex(symbol), "gu");
     let matched = false;
-    remainingLine = remainingLine.replace(symbolRegex, () => {
+    const current = remainingLine;
+    remainingLine = current.replace(symbolRegex, (match: string, at: number) => {
+      // A dollar symbol right after a letter is part of a longer notation,
+      // such as "S$" (SGD) inside "US$"; "€" in "Total€12" is still EUR.
+      const before = current[at - 1];
+      if (
+        symbol.includes("$") && before &&
+        before.toLowerCase() !== before.toUpperCase()
+      ) {
+        return match;
+      }
       matched = true;
       return " ";
     });
@@ -332,7 +353,30 @@ export function detectCurrencyFromText(
   }
 
   if (detected.length > 0) return detected[0];
+  // A marker several currencies share ("$", "kr", "Rs") is the import's
+  // currency only if that currency is written with it. Otherwise the rows
+  // need a semantic reading: a currency is never assumed.
+  const markers = findCurrencyMarkers(line);
+  for (const marker of markers) {
+    if (!resolveCurrencyMarker({ marker, contextCurrency: callerCurrency })) {
+      throw new Error("SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED");
+    }
+  }
+  // A money cell holds the amount, its sign and currency notation. Anything
+  // else in it ("лв", "៛", "CR") is notation not recognized here: it is
+  // read semantically, never taken as the import's currency.
+  if (markers.length === 0 && hasUnrecognizedNotation(remainingLine)) {
+    throw new Error("SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED");
+  }
   return callerCurrency;
+}
+
+// Whether text holds more than amounts: digits of any numbering system,
+// spacing, separators, a sign or parentheses around a negative amount.
+function hasUnrecognizedNotation(text: string): boolean {
+  return [...withoutAmounts(text)].some((char) =>
+    char !== "(" && char !== ")" && char !== "−"
+  );
 }
 
 /**

@@ -1,5 +1,9 @@
 import { buildInternalInvokeHeaders } from "../auth.ts";
-import { normalizeCurrencyCode } from "../currency-normalize.ts";
+import {
+  currencyMarkerOf,
+  normalizeCurrencyCode,
+  resolveCurrencyMarker,
+} from "../currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "../currency-symbols.ts";
 import {
   canonicalCalendarDate,
@@ -11,6 +15,7 @@ import {
   resolveAnalyzedMerchantIdentity,
 } from "../merchant-analysis.ts";
 import { readExtractedCurrency } from "../extracted-currency.ts";
+import { unresolvedCurrencyMarkerInText } from "../ocr-currency-resolver.ts";
 import { enrichSourceVerifiedMerchantItems } from "../merchant-source-verification.ts";
 import { analyzedMerchantSaveFields } from "../merchant-auto-resolution-policy.ts";
 import { recallAnalyzedMerchant } from "./analyzed-merchant-memo.ts";
@@ -192,6 +197,39 @@ export async function resolveBotMerchantIdentityFields(params: {
   }
 }
 
+/**
+ * The currency an update_transaction call changes a transaction to. A value
+ * naming one supported currency ("usd", "US$", "€") is its code. A marker
+ * several currencies share ("$", "kr", "Fr.") stands for the chosen currency
+ * (the transaction's wallet's, otherwise the user's default) only if that
+ * currency is written with it; otherwise nothing is changed and the user is
+ * asked.
+ */
+export function resolveTransactionUpdateCurrency(params: {
+  currency: unknown;
+  contextCurrency: string | null | undefined;
+}): { currency: string } | BotToolError {
+  const raw = typeof params.currency === "string" ? params.currency.trim() : "";
+  const marker = currencyMarkerOf(raw);
+  if (marker) {
+    const resolved = resolveCurrencyMarker({
+      marker,
+      contextCurrency: params.contextCurrency,
+    });
+    return resolved ? { currency: resolved } : toolRefusal(
+      "CURRENCY_UNRESOLVED",
+      "The currency could not be determined, so nothing was changed. Ask the user which currency they mean; do not assume their default currency.",
+    );
+  }
+  const named = normalizeCurrencyCode(raw);
+  return named && Object.prototype.hasOwnProperty.call(CURRENCY_SYMBOLS, named)
+    ? { currency: named }
+    : toolRefusal(
+      "CURRENCY_UNSUPPORTED",
+      "Unsupported currency, so nothing was changed. Ask the user to confirm the currency.",
+    );
+}
+
 function resolveTransactionToolCurrency(
   input: Record<string, any>,
   fallback: TransactionToolFallback,
@@ -199,7 +237,28 @@ function resolveTransactionToolCurrency(
   const fallbackCurrency = normalizeOptionalString(fallback.currency);
   const rawCurrency = normalizeOptionalString(input.currency);
 
-  if (!fallbackCurrency) return { currency: rawCurrency || undefined };
+  if (!fallbackCurrency) {
+    // Without a currency of the user's, only a currency the message names
+    // can be saved; a marker several currencies share names none, whether
+    // the model returned it or only the message shows it.
+    const named = rawCurrency && !currencyMarkerOf(rawCurrency)
+      ? normalizeCurrencyCode(rawCurrency)
+      : null;
+    const marker = unresolvedCurrencyMarkerInText({
+      text: fallback.currencyEvidenceText,
+      currency: named,
+      contextCurrency: null,
+      quotedEvidence: [input.currency_evidence],
+      transactionAmount: { amount: input.amount },
+    });
+    if (!rawCurrency && !marker) return {};
+    return named && !marker
+      ? { currency: named }
+      : toolRefusal(
+        "CURRENCY_UNRESOLVED",
+        "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean.",
+      );
+  }
 
   // The model read the user's message and decided the currency. Code only
   // validates that structured answer; it never re-reads the user's words.
@@ -214,6 +273,7 @@ function resolveTransactionToolCurrency(
       normalizeOptionalString(input.currencyEvidence),
     callerCurrency: fallbackCurrency,
     sourceText: fallback.currencyEvidenceText ?? "",
+    amount: input.amount,
   });
   // A currency the user named is never replaced by their default one.
   if (!reading.resolved) {
@@ -392,8 +452,11 @@ export function normalizeTransactionToolArgs(
 
   const rawCurrency = normalizeOptionalString(input.currency);
   const normalizedRawCurrency = normalizeCurrencyCode(rawCurrency);
+  // A marker several currencies share ("$", "kr") is resolved against the
+  // user's currency by resolveTransactionToolCurrency, not refused here.
   if (
     rawCurrency &&
+    !currencyMarkerOf(rawCurrency) &&
     (!normalizedRawCurrency ||
       !Object.prototype.hasOwnProperty.call(
         CURRENCY_SYMBOLS,

@@ -2,6 +2,11 @@ import { runHedged, runWithTimeout } from "./async-timeout.ts";
 import { VALID_CURRENCIES } from "./currency-validator.ts";
 import { GEMINI_FAST_MODEL, GEMINI_MODEL_FALLBACKS } from "./gemini-models.ts";
 import { AI_CATEGORY_POLICY } from "./ai-category-policy.ts";
+import {
+  currencyMarkerOf,
+  resolveCurrencyMarker,
+} from "./currency-normalize.ts";
+import { unresolvedCurrencyMarkerInText } from "./ocr-currency-resolver.ts";
 
 const MIN_AUTOSAVE_CONFIDENCE = 0.9;
 // Fits the bounded native envelope even with multibyte text and JSON escaping.
@@ -13,7 +18,7 @@ export const ANDROID_NOTIFICATION_MODELS = GEMINI_MODEL_FALLBACKS;
 // Bump when model, prompt, or validation behavior changes so old terminal
 // failures can be evaluated by the new pipeline.
 export const ANDROID_NOTIFICATION_CLASSIFIER_PIPELINE_VERSION =
-  "android_notification_classifier_v21";
+  "android_notification_classifier_v22";
 const TERMINAL_CLASSIFICATION_ERRORS = new Set([
   "NOTIFICATION_VERIFICATION_BLOCKED",
   "CLASSIFICATION_RETRY_EXHAUSTED",
@@ -886,12 +891,35 @@ export function classificationHasNotificationEvidence(
   accountCurrency?: string | null,
   preferredCurrency?: string | null,
 ): boolean {
+  return notificationEvidenceRejection(
+    notification,
+    classification,
+    accountCurrency,
+    preferredCurrency,
+  ) === null;
+}
+
+/**
+ * Why a classification's evidence does not support saving it, or null when
+ * it does. "ambiguous_notification_currency": everything else is supported,
+ * but the currency evidence is only a marker several currencies share ("$",
+ * "kr", "Dhs") and the chosen currency (the account's, otherwise the
+ * preferred one) is not the proposed currency or is not written with it.
+ * Such a notification is not captured.
+ */
+export function notificationEvidenceRejection(
+  notification: AndroidNotificationInput,
+  classification: AndroidNotificationClassification,
+  accountCurrency?: string | null,
+  preferredCurrency?: string | null,
+): "unsupported_notification_evidence" | "ambiguous_notification_currency" | null {
+  const unsupported = "unsupported_notification_evidence";
   if (
     classification.action !== "save_transaction" ||
     classification.amount == null ||
     !classification.currency
   ) {
-    return false;
+    return unsupported;
   }
 
   const normalizedContent = normalizeEvidenceText(
@@ -919,37 +947,67 @@ export function classificationHasNotificationEvidence(
       classification.directionEvidenceRaw,
     )
   ) {
-    return false;
+    return unsupported;
   }
 
-  if (classification.currencySource === "notification_explicit") {
-    return notificationContainsEvidence(
+  if (
+    classification.currencyEvidenceRaw &&
+    !notificationContainsEvidence(
       normalizedContent,
       classification.currencyEvidenceRaw,
-    );
+    )
+  ) {
+    return unsupported;
   }
   const normalizedAccountCurrency =
     normalizeSupportedCurrencyContext(accountCurrency);
-  const normalizedContextCurrency =
-    classification.currencySource === "account_context"
-      ? normalizedAccountCurrency
-      : classification.currencySource === "user_preference"
+  if (classification.currencySource === "notification_explicit") {
+    if (!classification.currencyEvidenceRaw) return unsupported;
+  } else {
+    const normalizedContextCurrency =
+      classification.currencySource === "account_context"
         ? normalizedAccountCurrency
-          ? null
-          : normalizeSupportedCurrencyContext(preferredCurrency)
-        : null;
-  if (
-    !normalizedContextCurrency ||
-    classification.currency !== normalizedContextCurrency
-  ) {
-    return false;
+        : classification.currencySource === "user_preference"
+          ? normalizedAccountCurrency
+            ? null
+            : normalizeSupportedCurrencyContext(preferredCurrency)
+          : null;
+    if (
+      !normalizedContextCurrency ||
+      classification.currency !== normalizedContextCurrency
+    ) {
+      return unsupported;
+    }
   }
-  return classification.currencyEvidenceRaw
-    ? notificationContainsEvidence(
-        normalizedContent,
-        classification.currencyEvidenceRaw,
-      )
-    : true;
+
+  // Evidence that is only a marker several currencies share stands for the
+  // chosen currency, and only if that currency is written with it.
+  const chosenCurrency = normalizedAccountCurrency ??
+    normalizeSupportedCurrencyContext(preferredCurrency);
+  const marker = currencyMarkerOf(classification.currencyEvidenceRaw);
+  if (
+    marker &&
+    (!chosenCurrency ||
+      classification.currency !== chosenCurrency ||
+      resolveCurrencyMarker({ marker, contextCurrency: chosenCurrency }) !==
+        chosenCurrency)
+  ) {
+    return "ambiguous_notification_currency";
+  }
+  // The same holds for a marker in the notification itself that the model
+  // did not quote, whenever nothing names the proposed currency.
+  return unresolvedCurrencyMarkerInText({
+      text: notificationContent(notification),
+      currency: classification.currency,
+      contextCurrency: chosenCurrency,
+      quotedEvidence: [classification.currencyEvidenceRaw],
+      transactionAmount: {
+        amount: classification.amount,
+        evidence: classification.amountEvidenceRaw,
+      },
+    })
+    ? "ambiguous_notification_currency"
+    : null;
 }
 
 export function normalizeAndroidNotificationClassification(
@@ -1282,9 +1340,10 @@ Set isRecurring only when the notification explicitly proves a cadence such as m
 For every save_transaction, copy exact verbatim fragments from the notification into transactionEvidenceRaw, completionEvidenceRaw, amountEvidenceRaw, and merchantEvidenceRaw. Never translate, reformat, normalize, or invent these evidence fragments.
 For every save_transaction, classify merchantEntityType semantically as organization, person, or unknown. Use organization only when the notification context identifies a business, brand, merchant, employer, financial institution, government body, or other organization. Use person when it identifies a natural person. Use unknown whenever the context does not establish which it is. Never infer entity type from spelling, script, language, name length, capitalization, or a culture-specific list of personal or company names. merchantEntityType is optional enrichment metadata and must not change action, eventStatus, or whether an otherwise valid transaction is saved.
 Return currency as a supported three-letter ISO 4217 code.
-Set currencySource to notification_explicit when the notification explicitly identifies the currency in any language or notation, and copy that exact fragment to currencyEvidenceRaw.
-When the notification omits the currency or uses a genuinely ambiguous notation, use the selected/default account currency and set currencySource to account_context.
-Only when account currency is unavailable, fall back to the user's preferred currency and set currencySource to user_preference.
+Set currencySource to notification_explicit when the notification names exactly one currency in any language or notation (a code, a currency name, or a sign or prefixed form only one currency uses), and copy that exact fragment to currencyEvidenceRaw. A sign or abbreviation several currencies are written with (for example $, ¥, kr, Rs, Fr, Dhs or 元) names none of them.
+When the notification omits the currency, use the selected/default account currency and set currencySource to account_context.
+When the notification shows only a notation several currencies are written with, use the account currency only if that currency is written with that notation: set currencySource to account_context and copy the notation verbatim to currencyEvidenceRaw. If the account currency is not written with it, ignore the notification.
+Only when account currency is unavailable, apply the same rules with the user's preferred currency and set currencySource to user_preference.
 When neither context is available, ignore instead. Never silently default to USD.
 Different currencies may appear in unrelated balance, statement, or account context. Choose the currency of the completed transaction itself; do not treat unrelated context as the transaction currency.
 Account currency context: ${accountCurrency || "unknown"}.
@@ -1310,8 +1369,8 @@ function buildVerifierPrompt(
 Reject proposals based only on promotions, discounts, reward offers, newsletters, shipping updates, statements, OTP/security messages, bills due or renewal reminders without a completed monetary movement. A reward or promotional clause beside an independently supported completed payment or refund is not a rejection reason. Reject pending or declined financial events, authorizations, explicitly identified movements between the user's own accounts or wallets, credit-card bill payments, and uncertain cases.
 Check that every proposed evidence fragment is verbatim and supports the field it claims to prove.
 When isRecurring is true, independently verify that the original notification explicitly establishes the proposed cadence and interval in its own language. A business name, repeatable service, matching amount, or nearby scheduled date alone does not prove recurrence. Reject a proposed recurring association when that evidence is absent.
-If currencySource is account_context, approve only when the notification currency is absent or genuinely ambiguous and the proposed currency equals the supplied account currency.
-If currencySource is user_preference, approve only when account currency is unavailable, the notification currency is absent or genuinely ambiguous, and the proposed currency equals the supplied user preferred currency.
+If currencySource is account_context, approve only when the proposed currency equals the supplied account currency and the notification either gives no currency or shows only a notation several currencies are written with (quoted in currencyEvidenceRaw) that the account currency is written with. Reject when the account currency is not written with that notation.
+If currencySource is user_preference, approve only when account currency is unavailable, the proposed currency equals the supplied user preferred currency, and the same rule holds for the user preferred currency.
 False financial approval is worse than rejection. Do not correct unsupported financial facts; reject the financial proposal. Category correction belongs only in the separate category assessment.`
       : `Approve only when ignoring the notification is correct and the proposed status, subtype, and reason are consistent with the original notification.
 Reject the ignore decision when the notification clearly proves a completed or posted financial movement that could be saved with an amount, supported ISO currency (explicitly or from the supplied account context), merchant/source, and direction.
@@ -1830,7 +1889,12 @@ export async function classifyAndroidNotification(
           eventStatus: classification.eventStatus,
           subtype: classification.subtype,
           confidence: classification.confidence,
-          reasonCode: "unsupported_notification_evidence",
+          reasonCode: notificationEvidenceRejection(
+            params.notification,
+            classification,
+            params.accountCurrency,
+            params.preferredCurrency,
+          ) ?? "unsupported_notification_evidence",
           date: classification.date,
           model: classification.model,
         });

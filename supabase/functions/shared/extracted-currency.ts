@@ -1,5 +1,12 @@
-import { normalizeCurrencyCode } from "./currency-normalize.ts";
+import {
+  currencyMarkerOf,
+  findCurrencyMarkers,
+  isCurrencyWrittenWith,
+  normalizeCurrencyCode,
+  resolveCurrencyMarker,
+} from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
+import { unresolvedCurrencyMarkerInText } from "./ocr-currency-resolver.ts";
 
 /**
  * Currency of a transaction a model extracted.
@@ -160,13 +167,58 @@ export interface ExtractedCurrencyInput {
    * for images and documents, where there is no text to check against.
    */
   sourceText?: string | null;
+  /**
+   * The transaction's amount and the fragment the model quotes for it. A
+   * marker written with letters ("kr", "R") counts only beside it.
+   */
+  amount?: unknown;
+  amountEvidence?: unknown;
 }
 
 export function readExtractedCurrency(
   params: ExtractedCurrencyInput,
 ): ExtractedCurrency {
-  const caller =
-    supportedCurrencyCode(params.callerCurrency) ?? DEFAULT_CURRENCY;
+  const reading = readExtractedClaim(params);
+  const callerCurrency = supportedCurrencyCode(params.callerCurrency);
+  if (
+    !reading.resolved ||
+    reading.currency !== (callerCurrency ?? DEFAULT_CURRENCY)
+  ) {
+    return reading;
+  }
+  // The result rests on the caller's currency. A marker several currencies
+  // share in the source text, quoted by the model or not, must be one that
+  // currency is written with, unless something names the currency.
+  const marker = unresolvedCurrencyMarkerInText({
+    text: params.sourceText,
+    currency: reading.currency,
+    contextCurrency: callerCurrency,
+    quotedEvidence: [
+      params.symbol,
+      params.evidence,
+      supportedCurrencyCode(params.currency) ? null : params.currency,
+    ],
+    transactionAmount: {
+      amount: params.amount,
+      evidence: params.amountEvidence,
+    },
+  });
+  return marker
+    ? {
+      resolved: false,
+      reason: "ambiguous",
+      reported: typeof params.currency === "string"
+        ? params.currency.trim()
+        : "",
+    }
+    : reading;
+}
+
+function readExtractedClaim(
+  params: ExtractedCurrencyInput,
+): ExtractedCurrency {
+  const callerCurrency = supportedCurrencyCode(params.callerCurrency);
+  const caller = callerCurrency ?? DEFAULT_CURRENCY;
   const reported =
     typeof params.currency === "string" ? params.currency.trim() : "";
   const claim = currencySource(params.source);
@@ -191,6 +243,18 @@ export function readExtractedCurrency(
   if (!isoCode && shared && withoutNumbers(reported) === shared) {
     return byDefault();
   }
+  // The model put a marker several currencies share where a code belongs.
+  // It stands for the caller's currency only if that currency is written
+  // with it; it never names a currency of its own.
+  const reportedMarker = isoCode ? null : currencyMarkerOf(reported);
+  if (reportedMarker) {
+    return resolveCurrencyMarker({
+        marker: reportedMarker,
+        contextCurrency: callerCurrency,
+      })
+      ? byDefault()
+      : { resolved: false, reason: "ambiguous", reported };
+  }
   const extracted =
     isoCode ?? supportedCurrencyCode(normalizeCurrencyCode(reported));
   // A currency was named but is not one Moneko can record. It is never
@@ -210,9 +274,6 @@ export function readExtractedCurrency(
     currency: extracted,
     basis,
   });
-  if (!shared || shared !== narrowSymbol(extracted)) return asExtracted();
-
-  // Both currencies are written with the same symbol.
   const sourceText =
     typeof params.sourceText === "string"
       ? params.sourceText.normalize("NFKC").toLowerCase()
@@ -228,6 +289,31 @@ export function readExtractedCurrency(
       (value) =>
         value.length > 0 && (source === null || source.includes(value)),
     );
+  if (!shared || shared !== narrowSymbol(extracted)) {
+    // A currency the caller's is not written like. If nothing but a marker
+    // several currencies share supports it, the marker decides.
+    const marker = quoted.length > 0
+      ? quoted.every((value) => currencyMarkerOf(value) !== null)
+        ? currencyMarkerOf(quoted[0])
+        : null
+      : sourceText === null || source === null ||
+          source.includes(extracted.toLowerCase())
+      ? null
+      : findCurrencyMarkers(sourceText, {
+        besideAmount: { amount: params.amount, evidence: params.amountEvidence },
+      }).find((found) =>
+        isCurrencyWrittenWith(extracted, found)
+      ) ?? null;
+    if (!marker) return asExtracted();
+    if (!resolveCurrencyMarker({ marker, contextCurrency: callerCurrency })) {
+      return { resolved: false, reason: "ambiguous", reported };
+    }
+    return quoted.length === 0 && claim === "stated"
+      ? { resolved: true, currency: caller, basis: "default", contested: true }
+      : byDefault();
+  }
+
+  // Both currencies are written with the same symbol.
   if (quoted.some((value) => value !== shared)) return asExtracted();
   // The model itself saw nothing but the shared symbol.
   if (quoted.length > 0) return byDefault();

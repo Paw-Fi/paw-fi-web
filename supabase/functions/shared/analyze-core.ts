@@ -1815,6 +1815,8 @@ export function parseTransactionsJsonToItems(
       evidence: item?.currencyEvidence,
       callerCurrency,
       sourceText: rawOcrText,
+      amount,
+      amountEvidence: item?.amountEvidence,
     });
     if (!currencyReading.resolved) {
       throw new UnresolvedCurrencyError(currencyReading.reported);
@@ -2394,6 +2396,8 @@ function processRawItems(
         evidence: it?.currencyEvidence,
         callerCurrency,
         sourceText,
+        amount,
+        amountEvidence: it?.amountEvidence,
       });
       // A currency the source named but that cannot be resolved is never
       // replaced by the caller's currency: the analysis stops and says so.
@@ -2529,6 +2533,7 @@ function convertPdfPipelineItems(
           currency: item.currency,
           callerCurrency: fallbackCurrency,
           sourceText: "",
+          amount,
         });
         if (!currencyReading.resolved) {
           throw new UnresolvedCurrencyError(currencyReading.reported);

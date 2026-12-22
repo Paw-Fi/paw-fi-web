@@ -1,4 +1,8 @@
 import {
+  currencyMarkerOf,
+  resolveCurrencyMarker,
+} from "./currency-normalize.ts";
+import {
   hasAmbiguousCurrencyEvidenceInOCRText,
   resolveCurrencyFromOCR,
   resolveSingleStrongCurrencyEvidenceFromOCRText,
@@ -202,8 +206,10 @@ export function resolveWalletCaptureCurrency(params: {
   const detectedCurrencySymbol = detectedCurrencyCode
     ? params.tx.currencyEvidenceRaw || null
     : params.tx.currencyEvidenceRaw || normalizedPayloadCurrency || null;
+  // With no context currency at all, a marker resolves to nothing; the
+  // resolver keeps its documented USD fallback only where no marker shows.
   const fallbackCurrency = accountCurrency || preferredCurrency ||
-    payloadCurrency || "USD";
+    payloadCurrency || null;
 
   return resolveCurrencyFromOCR({
     detectedCurrencyCode,
@@ -213,6 +219,61 @@ export function resolveWalletCaptureCurrency(params: {
   }).finalCurrencyCode;
 }
 
+/**
+ * The currency evidence type a capture may carry. AI evidence types are
+ * vouched for only by the internal classifier (classify-notification-
+ * capture); a signed-in client's claim of one is dropped, so its capture is
+ * resolved like a legacy one. No app build sends AI evidence types itself.
+ */
+export function trustedCurrencyEvidenceType(
+  type: string | null | undefined,
+  isInternalService: boolean,
+): string | null {
+  const value = typeof type === "string" ? type.trim() : "";
+  if (!value) return null;
+  const isAiEvidence = value === AI_EXPLICIT_CURRENCY_EVIDENCE ||
+    value === AI_ACCOUNT_CURRENCY_EVIDENCE ||
+    value === AI_USER_PREFERENCE_CURRENCY_EVIDENCE;
+  return isAiEvidence && !isInternalService ? null : value;
+}
+
+/**
+ * The marker several currencies share ("$", "kr", "Dhs") that is all the
+ * currency evidence of an AI classification shows. Null when the evidence
+ * names a currency, is absent, or the capture has no AI evidence.
+ */
+export function aiCurrencyEvidenceMarker(
+  tx: WalletTransactionLike,
+): string | null {
+  return tx.currencyEvidenceType === AI_EXPLICIT_CURRENCY_EVIDENCE ||
+      tx.currencyEvidenceType === AI_ACCOUNT_CURRENCY_EVIDENCE ||
+      tx.currencyEvidenceType === AI_USER_PREFERENCE_CURRENCY_EVIDENCE
+    ? currencyMarkerOf(tx.currencyEvidenceRaw)
+    : null;
+}
+
+/**
+ * Whether an AI classification whose currency evidence is only a shared
+ * marker carries the chosen currency: the selected wallet's, otherwise the
+ * user's preferred one, and only if that currency is written with the
+ * marker. A bare "$" never makes a EUR user's capture USD.
+ */
+export function isAiCurrencyMarkerContextValid(params: {
+  marker: string;
+  payloadCurrency: string | null;
+  accountCurrency: string | null;
+  preferredCurrency: string | null;
+}): boolean {
+  const context = params.accountCurrency?.trim() ||
+    params.preferredCurrency?.trim() || null;
+  const resolved = resolveCurrencyMarker({
+    marker: params.marker,
+    contextCurrency: context,
+  });
+  return resolved !== null &&
+    resolved === params.payloadCurrency?.trim().toUpperCase();
+}
+
 export function resolveStrongWalletCaptureCurrencyEvidence(
   tx: WalletTransactionLike,
 ): string | null {
@@ -220,6 +281,8 @@ export function resolveStrongWalletCaptureCurrencyEvidence(
     return null;
   }
   if (tx.currencyEvidenceType === AI_EXPLICIT_CURRENCY_EVIDENCE) {
+    // A shared marker is not evidence of one currency.
+    if (aiCurrencyEvidenceMarker(tx)) return null;
     const currency = resolveWalletTransactionCurrency(tx)?.toUpperCase();
     return currency && /^[A-Z]{3}$/.test(currency) ? currency : null;
   }
@@ -233,7 +296,9 @@ export function hasAmbiguousWalletCaptureCurrencyEvidence(
   if (usesAiAccountCurrencyContext(tx) || usesAiUserPreferredCurrency(tx)) {
     return true;
   }
-  if (tx.currencyEvidenceType === AI_EXPLICIT_CURRENCY_EVIDENCE) return false;
+  if (tx.currencyEvidenceType === AI_EXPLICIT_CURRENCY_EVIDENCE) {
+    return aiCurrencyEvidenceMarker(tx) !== null;
+  }
   const rawOcrText = walletCaptureCurrencyEvidenceText(tx);
   if (resolveSingleStrongCurrencyEvidenceFromOCRText(rawOcrText)) {
     return false;

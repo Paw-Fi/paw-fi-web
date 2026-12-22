@@ -383,6 +383,18 @@ export function hasExplicitTransactionCurrency(value: Record<string, unknown>) {
   ].some((entry) => typeof entry === "string" && entry.trim().length > 0);
 }
 
+/**
+ * The currency the user chose for a transaction: the wallet's, when a
+ * wallet with a known currency was chosen, otherwise the user's default
+ * currency. A marker several currencies share is read against it.
+ */
+export function chosenCurrency<T extends string | null | undefined>(
+  wallet: ResolvedWalletInScope,
+  userCurrency: T,
+): string | T {
+  return wallet.accountId && wallet.currency ? wallet.currency : userCurrency;
+}
+
 export function resolveWalletTransactionCurrency(params: {
   wallet: ResolvedWalletInScope;
   walletName: unknown;

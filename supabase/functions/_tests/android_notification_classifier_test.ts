@@ -645,6 +645,9 @@ const externalMovementFixtures = [
     currency: "JPY",
     currencyEvidence: "￥",
     directionEvidence: "入金が完了しました",
+    // "￥" is written for the yen and the yuan: it stands for the chosen
+    // currency only, so this user's account is in yen.
+    accountCurrency: "JPY",
   },
   {
     language: "German outgoing",
@@ -724,7 +727,9 @@ for (const fixture of externalMovementFixtures) {
         ),
         notification,
         fallbackDate,
-        accountCurrency: "USD",
+        accountCurrency: "accountCurrency" in fixture
+          ? fixture.accountCurrency
+          : "USD",
         preferredCurrency: "USD",
         expenseCategories: ["transfers", "other"],
         incomeCategories: ["transfers", "other"],
@@ -773,6 +778,86 @@ for (const fixture of externalMovementFixtures) {
     }
   });
 }
+
+// Owner rule (2026-12-22): a marker several currencies share stands for the
+// chosen currency only if that currency is written with it.
+Deno.test("a yen-or-yuan sign is not captured as yen for a USD account", async () => {
+  const fixture = externalMovementFixtures.find((item) =>
+    item.language === "Japanese incoming"
+  )!;
+  const args = saveArgs({
+    transactionType: "income",
+    subtype: "transfer",
+    moneyDirection: "in",
+    movementScope: "external",
+    directionEvidenceRaw: fixture.directionEvidence,
+    amount: fixture.amount,
+    amountEvidenceRaw: fixture.amountEvidence,
+    currency: "JPY",
+    currencyEvidenceRaw: fixture.currencyEvidence,
+    merchant: fixture.merchant,
+    merchantEntityType: "person",
+    merchantEvidenceRaw: fixture.merchant,
+    transactionEvidenceRaw: fixture.title,
+    completionEvidenceRaw: fixture.directionEvidence,
+  });
+  const result = await classifyAndroidNotification({
+    genAI: fakeGenAIResponses(
+      Array.from({ length: 6 }, () => ({ text: () => JSON.stringify(args) })),
+    ),
+    notification: {
+      packageName: "com.payment.app",
+      title: fixture.title,
+      text: fixture.text,
+      notificationKey: "stable-event-key",
+    },
+    fallbackDate,
+    accountCurrency: "USD",
+    preferredCurrency: "USD",
+    expenseCategories: ["transfers", "other"],
+    incomeCategories: ["transfers", "other"],
+  });
+  assertEquals(result.action, "ignore");
+  assertEquals(result.reasonCode, "ambiguous_notification_currency");
+});
+
+// A context answer that does not quote the notification's "$" is checked
+// against the notification itself, for every model of the fallback chain.
+Deno.test("an unquoted dollar sign is not captured in a EUR account's currency", async () => {
+  const text = "You paid $4.86 at Starbucks";
+  const args = saveArgs({
+    amount: 4.86,
+    amountEvidenceRaw: "4.86",
+    currency: "EUR",
+    currencyEvidenceRaw: undefined,
+    currencySource: "account_context",
+    merchant: "Starbucks",
+    merchantEvidenceRaw: "Starbucks",
+    completionEvidenceRaw: "You paid",
+    transactionEvidenceRaw: text,
+    directionEvidenceRaw: "You paid",
+  });
+  const requests: Array<{ model: string; request: Record<string, unknown> }> =
+    [];
+  const result = await classifyAndroidNotification({
+    genAI: fakeGenAIResponses(
+      Array.from({ length: 6 }, () => ({ text: () => JSON.stringify(args) })),
+      [],
+      requests,
+    ),
+    notification: { packageName: "com.bank.app", text },
+    fallbackDate,
+    accountCurrency: "EUR",
+    preferredCurrency: "EUR",
+    expenseCategories: ["coffee & tea", "other"],
+    incomeCategories: ["other"],
+  });
+  assertEquals(result.action, "ignore");
+  assertEquals(result.reasonCode, "ambiguous_notification_currency");
+  // The prompt states the rule the server enforces.
+  const prompt = JSON.stringify(requests[0].request);
+  assertEquals(prompt.includes("written with"), true);
+});
 
 Deno.test("unclear ownership and conflicting directions cannot bypass the transfer contract", () => {
   for (const subtype of ["transfer", "purchase", "deposit"]) {

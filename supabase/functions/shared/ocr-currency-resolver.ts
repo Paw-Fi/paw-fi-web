@@ -1,5 +1,10 @@
 import {
+  canonicalCurrencyMarker,
+  type TransactionAmountContext,
+  findCurrencyMarkers,
+  isCurrencyWrittenWith,
   normalizeCurrencyCode,
+  resolveCurrencyMarker,
   UNIQUE_CURRENCY_SYMBOLS,
 } from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
@@ -21,12 +26,15 @@ export interface OcrCurrencyResolutionInput {
 }
 
 export interface OcrCurrencyResolutionResult {
-  finalCurrencyCode: string;
+  // Null when the capture shows only a marker several currencies share and
+  // the context currency is not written with it: no currency is assumed.
+  finalCurrencyCode: string | null;
   confidence: "high" | "medium" | "low";
   reason:
     | "explicit_currency_code_found"
     | "explicit_localized_symbol_found"
     | "ambiguous_symbol_used_user_preference"
+    | "ambiguous_symbol_unresolved"
     | "merchant_country_override"
     | "fallback_user_preference";
 }
@@ -83,7 +91,7 @@ const LOCALIZED_SYMBOL_TO_CURRENCY: Record<string, string> = {
   J$: "JMD",
   RD$: "DOP",
   DH: "MAD",
-  DHS: "MAD",
+  // "Dhs" is written for the UAE and Moroccan dirhams: an ambiguous marker.
   "E£": "EGP",
   "£S": "SYP",
   "S£": "SYP",
@@ -453,13 +461,92 @@ export function resolveStrongCurrencyEvidenceCodesFromOCRText(
   return Array.from(codes).sort();
 }
 
+/**
+ * The marker several currencies share ("$", "¥", "kr") that a source text
+ * shows and the context currency is not written with, unless something
+ * names the currency the result rests on: the text itself (an ISO code
+ * beside an amount, a currency name, a sign or prefixed form only one
+ * currency uses), or a fragment of the text the model quotes that names it
+ * the same way. Letter markers count only beside the transaction's amount,
+ * so units, sizes and references ("40 L", "Größe L 15") do not. Null when
+ * the result may stand. Without a context currency every marker counts: a
+ * marker is never read as USD.
+ */
+export function unresolvedCurrencyMarkerInText(params: {
+  text: string | null | undefined;
+  currency: string | null | undefined;
+  contextCurrency: string | null | undefined;
+  quotedEvidence?: readonly unknown[];
+  /** The transaction's amount, beside which letter markers count. */
+  transactionAmount?: TransactionAmountContext;
+}): string | null {
+  const text = normalizeEvidenceText(params.text);
+  if (!text) return null;
+  const marker = findCurrencyMarkers(text, {
+    besideAmount: params.transactionAmount ?? {},
+  }).find((found) =>
+    !resolveCurrencyMarker({
+      marker: found,
+      contextCurrency: params.contextCurrency,
+    })
+  );
+  if (!marker) return null;
+  const currency = normalizeCurrencyCode(params.currency);
+  if (
+    currency &&
+    resolveStrongCurrencyEvidenceCodesFromOCRText(text).includes(currency)
+  ) {
+    return null;
+  }
+  // A quote counts only if it is in the text and itself names the currency
+  // (its code, its name, or a sign or prefixed form only it uses); quoting
+  // the merchant or the payment wording does not.
+  const haystack = text.normalize("NFKC").toLowerCase();
+  const quotesCurrency = currency !== null &&
+    (params.quotedEvidence ?? []).some((value) =>
+      typeof value === "string" &&
+      value.trim() !== "" &&
+      haystack.includes(value.normalize("NFKC").toLowerCase().trim()) &&
+      resolveStrongCurrencyEvidenceCodesFromOCRText(value).includes(currency)
+    );
+  return quotesCurrency ? null : marker;
+}
+
 function hasAmbiguousCurrencySymbol(
   text: string,
   symbol?: string | null,
 ): boolean {
+  return ambiguousMarkersShown(text, symbol).length > 0;
+}
+
+// The markers several currencies share that the capture shows, in their
+// canonical form ("$", "£", "KR", "FR", "DHS").
+function ambiguousMarkersShown(
+  text: string,
+  symbol?: string | null,
+): string[] {
+  const markers = new Set<string>();
+  const add = (value: string) => {
+    // A text match may include the character before it.
+    const letters = [...value].filter(isCasedLetter).join("");
+    const marker = canonicalCurrencyMarker(letters || value);
+    if (marker) markers.add(marker);
+  };
   const normalizedSymbol = normalizeSymbol(symbol);
-  if (normalizedSymbol && AMBIGUOUS_SYMBOLS.has(normalizedSymbol)) return true;
-  return AMBIGUOUS_TEXT_TOKEN_REGEX.test(text);
+  if (normalizedSymbol && AMBIGUOUS_SYMBOLS.has(normalizedSymbol)) {
+    add(normalizedSymbol);
+  }
+  for (
+    const match of text.matchAll(
+      new RegExp(AMBIGUOUS_TEXT_TOKEN_REGEX.source, "gi"),
+    )
+  ) {
+    add(match[0]);
+  }
+  if (findCurrencyMarkers(text).includes("DHS")) {
+    markers.add("DHS");
+  }
+  return [...markers];
 }
 
 export function hasAmbiguousCurrencyEvidenceInOCRText(
@@ -494,12 +581,25 @@ export function resolveCurrencyFromOCR(
     }
   }
 
-  if (hasAmbiguousCurrencySymbol(rawText, input.detectedCurrencySymbol)) {
-    return {
-      finalCurrencyCode: preferredCurrency,
-      confidence: "medium",
-      reason: "ambiguous_symbol_used_user_preference",
-    };
+  const markers = ambiguousMarkersShown(rawText, input.detectedCurrencySymbol);
+  if (markers.length > 0) {
+    // The context currency stands for the markers only if it is written
+    // with every one of them. Without one, a marker is never read as USD.
+    const contextCurrency = normalizeCurrencyCode(input.userPreferredCurrency);
+    return contextCurrency && SUPPORTED_CURRENCY_CODES.has(contextCurrency) &&
+        markers.every((marker) =>
+          isCurrencyWrittenWith(contextCurrency, marker)
+        )
+      ? {
+        finalCurrencyCode: contextCurrency,
+        confidence: "medium",
+        reason: "ambiguous_symbol_used_user_preference",
+      }
+      : {
+        finalCurrencyCode: null,
+        confidence: "low",
+        reason: "ambiguous_symbol_unresolved",
+      };
   }
 
   if (detectedCode && detectedCode === preferredCurrency) {
