@@ -1266,6 +1266,117 @@ test("regression: editing the amount of a Shared Space template with a template 
   assert.equal(Number(next.transaction.amount_cents), 3000);
 });
 
+// The state migrations-archive/20260724160000 left on 194 Production
+// templates: a template group found by expense_id that the template does not
+// link. Triggers are off for this fixture only, so the template's own
+// auto-split group is swapped for an unlinked one exactly as the migration
+// left it.
+async function unlinkedTemplateSplit(templateId, householdId, payerId, lines, totalCents, { settled = false } = {}) {
+  const groupId = randomUUID();
+  await sql(`begin; set local session_replication_role = replica;
+    update public.expenses set split_group_id = null where id = ${literal(templateId)};
+    delete from public.expense_split_lines where split_group_id in
+      (select id from public.expense_split_groups where expense_id = ${literal(templateId)});
+    delete from public.expense_split_groups where expense_id = ${literal(templateId)};
+    insert into public.expense_split_groups (id, household_id, expense_id, payer_user_id, split_type, currency,
+      total_amount_cents, description, is_recurring_template)
+    values (${literal(groupId)}, ${literal(householdId)}, ${literal(templateId)}, ${literal(payerId)}, 'amount', 'EUR',
+      ${totalCents}, 'template', true);
+    insert into public.expense_split_lines (split_group_id, user_id, amount_cents, is_settled)
+    values ${lines.map(([userId, cents], index) =>
+      `(${literal(groupId)}, ${literal(userId)}, ${cents}, ${settled && index === 0})`).join(", ")};
+    commit;`);
+  return groupId;
+}
+
+const templateRow = async (id) => (await sqlJson(`select to_jsonb(e) as row from public.expenses e where id = ${literal(id)}`))[0].row;
+const withoutLink = ({ split_group_id, updated_at, sync_revision, ...row }) => row;
+const groupLines = async (groupId) => (await sqlJson(`select user_id, amount_cents::int as cents, is_settled
+  from public.expense_split_lines where split_group_id = ${literal(groupId)} order by amount_cents, user_id`));
+const groupsOf = async (expenseId) => (await sqlJson(`select id from public.expense_split_groups
+  where expense_id = ${literal(expenseId)} order by id`)).map(({ id }) => id);
+const relink = async () => (await sqlJson(`select public.relink_recurring_template_splits_v1() as result`))[0].result;
+
+test("regression: unlinked template splits (July template split migration) are relinked without touching payments, then edit, confirm and re-split normally (\"update-expense\", \"confirm-recurring-occurrence\")", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const [s0, s1] = [-1, 0].map(firstOfMonth);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const rent = await series(owner, { anchor: s0, amount: 30, householdId, category: "housing", customSplits: split });
+  const gym = await series(owner, { anchor: s0, amount: 30, householdId, category: "fitness", customSplits: split });
+  const club = await series(owner, { anchor: s0, amount: 30, householdId, category: "fitness", customSplits: split });
+
+  // A recorded, split payment from before the repair.
+  const paid = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s0, { amount: 30, customSplits: split }))).data;
+  const scope = { p_household_id: householdId, p_member_user_id: member.id, p_currency: "EUR" };
+  const settlementNet = async () => unwrap(await owner.client.rpc("households_get_settlement_calculation_v3", scope)).net_cents;
+  const history = async () => ({
+    payment: await templateRow(paid.transaction.id),
+    lines: await groupLines(paid.split_group_id),
+    occurrences: await ledger(owner, rent.id),
+    net: await settlementNet(),
+  });
+
+  const rentGroup = await unlinkedTemplateSplit(rent.id, householdId, owner.id, [[owner.id, 1000], [member.id, 2000]], 3000);
+  // Its total no longer matches the template: left untouched by the repair.
+  const gymGroup = await unlinkedTemplateSplit(gym.id, householdId, owner.id, [[owner.id, 1000], [member.id, 1500]], 2500);
+  // A settled line: never linked, and never removed by a later re-split.
+  const clubGroup = await unlinkedTemplateSplit(club.id, householdId, owner.id, [[owner.id, 1500], [member.id, 1500]], 3000, { settled: true });
+  const before = { history: await history(), rent: await templateRow(rent.id), gym: await templateRow(gym.id), club: await templateRow(club.id) };
+  assert.equal(before.rent.split_group_id, null);
+
+  const repaired = await relink();
+  const rentAfter = await templateRow(rent.id);
+  assert.equal(rentAfter.split_group_id, rentGroup, `the valid template split is linked: ${JSON.stringify(repaired)}`);
+  assert.deepEqual(withoutLink(rentAfter), withoutLink(before.rent), "the template changes only its link");
+  assert(Date.parse(rentAfter.updated_at) > Date.parse(before.rent.updated_at), "updated_at publishes the link to the Mobile delta");
+  assert.deepEqual((await groupLines(rentGroup)).map(({ cents }) => cents), [1000, 2000], "the user's ratios are kept");
+  assert.deepEqual(await templateRow(gym.id), before.gym, "a mismatched split stays exactly as it was");
+  assert.deepEqual(await templateRow(club.id), before.club);
+  assert.deepEqual((await groupLines(gymGroup)).map(({ cents }) => cents), [1000, 1500]);
+  assert.deepEqual(await history(), before.history, "payments, their splits, the occurrence ledger and the settlement are unchanged");
+
+  await relink();
+  assert.deepEqual(await templateRow(rent.id), rentAfter, "the repair is idempotent");
+
+  // A later edit without a split change keeps the relinked ratios.
+  await ok(owner, "update-expense", { expenseId: rent.id, householdId, updates: { category: "utilities" } });
+  assert.equal((await templateRow(rent.id)).split_group_id, rentGroup);
+  assert.deepEqual((await groupLines(rentGroup)).map(({ cents }) => cents), [1000, 2000]);
+  // A re-split (as the recurring editor sends it) rewrites the same group.
+  await ok(owner, "update-expense", {
+    expenseId: rent.id, householdId, updates: {}, reSplitRequested: true,
+    splitUpdate: { splitType: "amount", memberSplits: [{ userId: owner.id, amount: 15 }, { userId: member.id, amount: 15 }] },
+  });
+  assert.deepEqual(await groupsOf(rent.id), [rentGroup]);
+  assert.deepEqual((await groupLines(rentGroup)).map(({ cents }) => cents), [1500, 1500]);
+
+  // A future confirmation records its own split; the template split is untouched.
+  const next = (await ok(member, "confirm-recurring-occurrence", confirmation(rent.id, s1, {
+    amount: 30, customSplits: split, expectedTerms: { amount_cents: 3000, currency: "EUR", account_id: null },
+  }))).data;
+  assert.notEqual(next.split_group_id, rentGroup);
+  assert.deepEqual((await groupLines(next.split_group_id)).map(({ cents }) => cents), [1500, 1500]);
+  assert.deepEqual((await groupLines(rentGroup)).map(({ cents }) => cents), [1500, 1500]);
+  assert.deepEqual(await groupsOf(rent.id), [rentGroup]);
+  assert.deepEqual((await history()).payment, before.history.payment, "the earlier payment is still unchanged");
+
+  // Re-splitting the mismatched template replaces its unlinked group instead of failing with 23505.
+  const edited = await call(owner, "update-expense", { expenseId: gym.id, householdId, updates: { amount_cents: 4000 }, customSplits: split });
+  assert.equal(edited.status, 200, `re-splitting a template with an unlinked template group: ${edited.text}`);
+  const [gymLinked] = await groupsOf(gym.id);
+  assert.notEqual(gymLinked, gymGroup);
+  assert.equal((await templateRow(gym.id)).split_group_id, gymLinked);
+  assert.deepEqual((await groupLines(gymLinked)).map(({ cents }) => cents), [2000, 2000]);
+
+  // An unlinked group with a settled line is never removed: a final 400, not a retried 500.
+  const refusedEdit = await call(owner, "update-expense", { expenseId: club.id, householdId, updates: { amount_cents: 4000 }, customSplits: split });
+  assert.equal(refusedEdit.status, 400, refusedEdit.text);
+  assert.deepEqual(await groupsOf(club.id), [clubGroup]);
+  assert.deepEqual(await templateRow(club.id), before.club);
+});
+
 test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) count their lead from the owner's local day, once", { timeout: 240_000 }, async () => {
   const kolkata = await actor();
   const losAngeles = await actor();
