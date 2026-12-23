@@ -41,6 +41,42 @@ test("a replay of an edit that already applied is not a conflict", () => {
   );
 });
 
+test("a category change resent with its icon is not a conflict (B-22)", () => {
+  // Mobile sends the category's icon with every category change.
+  const baseline = { category: "other", category_icon_key: null };
+  const row = { ...stored, category_icon_key: "gas" };
+  assert.deepEqual(
+    staleEditFields({ updates: { category: "snacks", category_icon_key: "gas" }, baseline, stored: row }),
+    [],
+  );
+  assert.deepEqual(
+    staleEditFields({
+      updates: { category: "snacks", category_icon_key: null },
+      baseline,
+      stored: { ...stored, category_icon_key: null },
+    }),
+    [],
+  );
+  // A category or icon changed elsewhere since stays, with its icon.
+  assert.deepEqual(
+    staleEditFields({ updates: { category: "groceries", category_icon_key: null }, baseline, stored: row }),
+    ["category", "category_icon_key"],
+  );
+  assert.deepEqual(
+    staleEditFields({ updates: { category: "snacks", category_icon_key: "home" }, baseline, stored: row }),
+    ["category", "category_icon_key"],
+  );
+  // A client copy without the icon is not a change made elsewhere.
+  assert.deepEqual(
+    staleEditFields({
+      updates: { category: "groceries", category_icon_key: null },
+      baseline: { category: "snacks", category_icon_key: null },
+      stored: row,
+    }),
+    [],
+  );
+});
+
 test("an edit made before someone else's newer change leaves that change", () => {
   assert.deepEqual(
     staleEditFields({ updates: { category: "groceries" }, baseline: { category: "other" }, stored }),

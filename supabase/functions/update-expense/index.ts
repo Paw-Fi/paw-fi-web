@@ -994,7 +994,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, category_icon_key, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)

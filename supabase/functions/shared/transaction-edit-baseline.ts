@@ -43,6 +43,7 @@ export const BASELINE_COMPARED_FIELDS: ReadonlySet<string> = new Set([
   "merchant_id",
   "merchant_structured_name",
   "category",
+  "category_icon_key",
   "raw_text",
   "account_id",
   "household_id",
@@ -141,9 +142,13 @@ export function staleEditFields(params: {
       group.includes(canonical(key)),
     );
     if (requested.length === 0) continue;
+    // The icon only tells whether the edit already applied: a client's copy
+    // of a row may lack it, so on its own it is not someone else's change.
     const checked = group.filter(
       (field) =>
-        BASELINE_COMPARED_FIELDS.has(field) && Object.hasOwn(baseline, field),
+        field !== "category_icon_key" &&
+        BASELINE_COMPARED_FIELDS.has(field) &&
+        Object.hasOwn(baseline, field),
     );
     if (checked.length === 0) continue;
     const alreadyApplied = requested.every((key) => {
