@@ -16,6 +16,13 @@ interface CleanupTarget {
   prefix: string;
 }
 
+interface KeptObjects {
+  /** "bucket/path" of everything still shown somewhere. */
+  inUse: Set<string>;
+  /** Uploads after this time (ms) may belong to an entry not saved yet. */
+  until: number;
+}
+
 Deno.serve(withEdgeErrorReporting("reset-financial-storage-cleanup", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -46,10 +53,17 @@ Deno.serve(withEdgeErrorReporting("reset-financial-storage-cleanup", async (req)
     },
   });
 
-  const { data: claimed, error: claimError } = await supabase.rpc(
-    "claim_financial_storage_cleanup_job",
-    { p_user_id: userId },
-  );
+  // When the reset or deletion asked for the cleanup; claiming changes it.
+  const { data: job, error: jobError } = await supabase
+    .from("financial_storage_cleanup_jobs")
+    .select("updated_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+  const { data: claimed, error: claimError } = jobError
+    ? { data: null, error: jobError }
+    : await supabase.rpc("claim_financial_storage_cleanup_job", {
+        p_user_id: userId,
+      });
   if (claimError) {
     await reportEdgeFunctionError({
       functionName: "reset-financial-storage-cleanup",
@@ -79,8 +93,25 @@ Deno.serve(withEdgeErrorReporting("reset-financial-storage-cleanup", async (req)
   let removed = 0;
   let cleanupPhase = "remove_objects";
   try {
+    // Entries, wallets and Pockets of shared Spaces outlive a reset, and a
+    // deleted member's Pockets and wallets pass to the Space's owner.
+    const { data: inUse, error: inUseError } = await supabase.rpc(
+      "storage_objects_in_use_v1",
+      { p_user_id: userId },
+    );
+    if (inUseError) throw inUseError;
+    if (!Array.isArray(inUse)) throw new Error("No list of objects in use");
+    const kept: KeptObjects = {
+      inUse: new Set<string>(inUse),
+      until: Date.parse(job?.updated_at),
+    };
     for (const target of targets) {
-      removed += await removePrefix(supabase, target.bucket, target.prefix);
+      removed += await removePrefix(
+        supabase,
+        target.bucket,
+        target.prefix,
+        kept,
+      );
     }
 
     cleanupPhase = "mark_completed";
@@ -130,34 +161,42 @@ async function removePrefix(
   supabase: any,
   bucket: string,
   prefix: string,
+  kept: KeptObjects,
 ): Promise<number> {
-  let removed = 0;
+  // Listed completely before anything is removed: kept objects would
+  // otherwise shift the pages.
+  const objects: { name: string; metadata: unknown; created_at?: string }[] = [];
   while (true) {
     const { data, error } = await supabase.storage.from(bucket).list(prefix, {
       limit: 1000,
-      offset: 0,
+      offset: objects.length,
       sortBy: { column: "name", order: "asc" },
     });
     if (error) throw error;
     if (!data?.length) break;
+    objects.push(...data);
+  }
 
-    const paths: string[] = [];
-    for (const object of data) {
-      const path = `${prefix}/${object.name}`;
-      if (object.metadata) {
-        paths.push(path);
-      } else {
-        removed += await removePrefix(supabase, bucket, path);
-      }
+  let removed = 0;
+  const removable: string[] = [];
+  for (const object of objects) {
+    const path = `${prefix}/${object.name}`;
+    if (!object.metadata) {
+      removed += await removePrefix(supabase, bucket, path, kept);
+    } else if (
+      !kept.inUse.has(`${bucket}/${path}`) &&
+      !(Date.parse(object.created_at ?? "") > kept.until)
+    ) {
+      removable.push(path);
     }
-
-    if (paths.length > 0) {
-      const { error: removeError } = await supabase.storage
-        .from(bucket)
-        .remove(paths);
-      if (removeError) throw removeError;
-      removed += paths.length;
-    }
+  }
+  for (let start = 0; start < removable.length; start += 1000) {
+    const paths = removable.slice(start, start + 1000);
+    const { error: removeError } = await supabase.storage
+      .from(bucket)
+      .remove(paths);
+    if (removeError) throw removeError;
+    removed += paths.length;
   }
   return removed;
 }

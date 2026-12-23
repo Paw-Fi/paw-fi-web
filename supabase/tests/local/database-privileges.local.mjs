@@ -65,7 +65,7 @@ test("regression: sensitive service-only functions refuse ordinary callers", { t
   const attacker = await actor();
   const victim = await actor();
   const calls = {
-    reset_user_financial_data_for_actor: { p_actor: victim.id },
+    reset_user_financial_data_for_actor: { p_actor: victim.id, p_account_deletion: true },
     create_member_reminder_event: {
       p_household_id: victim.id, p_sender_id: victim.id, p_target_user_id: attacker.id, p_payload: {},
     },

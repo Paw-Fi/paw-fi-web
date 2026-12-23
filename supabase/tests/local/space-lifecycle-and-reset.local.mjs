@@ -14,7 +14,8 @@ import { actor, grantPlus, literal, ok, sql, sqlJson, unwrap } from "./edge-http
 //   (financial_reset.dart), processed by process_financial_data_reset_job run
 //   the way the 'process-financial-data-reset' cron job runs it (the database
 //   owner, statement_timeout 0). Desktop's synchronous reset_user_financial_data
-//   (account-settings.ts) runs against the same data.
+//   (account-settings.ts) runs against the same data. A reset clears Personal
+//   and private Spaces; everything in a shared Space stays.
 // - Every split-creating write leaves its split group finalized, so the
 //   settlement reads never raise settlement_data_incomplete_split_group.
 
@@ -300,9 +301,10 @@ test("space-lifecycle: deleting a Space whose transactions sit on wallets of ano
 // ---------------------------------------------------------------------------
 // B. Financial-data reset
 
-// U (resets) and M (Space owner). U has Personal data of every kind and is a
-// member of M's Space with split, settled and open expenses, plus a Space
-// transfer. M's own rows are the bystanders.
+// U (resets) and M (Space owner). U has Personal data of every kind, a private
+// Space, and is a member of M's Space with split, settled and open expenses,
+// plus a Space transfer. M's own rows and all of the shared Space are the
+// bystanders.
 async function seedResetWorld(label) {
   const [U, M] = await Promise.all([actor(), actor()]);
   await Promise.all([grantPlus(U.id), grantPlus(M.id)]);
@@ -327,6 +329,10 @@ async function seedResetWorld(label) {
     action: "save_rule", transactionType: "expense", fromCategory: "groceries", toCategory: "dining",
   })).success, true);
 
+  const privateSpace = await space(U, [], `Synthetic ${label} private Space`);
+  const alone = (await ok(U, "save-expense", entry({ amount: 9, householdId: privateSpace }))).data.id;
+  await planPockets(U, privateSpace, `Synthetic ${label} private`);
+
   // M's Space. Hand-derived EUR shares:
   //   M1 M paid 60.00 on the Space wallet (M 30, U 30)
   //   U1 U paid 100.00 on the Space wallet (M 50, U 50)
@@ -350,35 +356,37 @@ async function seedResetWorld(label) {
   await settleAmount(M, householdId, U, "to_member", 1000);
   assert.deepEqual(await settlementReads(M, householdId, [U]), { [U.id]: 1500 });
   assert.deepEqual(await unfinalized(householdId), []);
-  return { U, M, householdId, main, side, personalTransfer, groceries, salary, rent, spaceWallet, spaceSavings, spaceTransfer, M1, U1, U2 };
+  return { U, M, householdId, privateSpace, alone, main, side, personalTransfer, groceries, salary, rent, spaceWallet, spaceSavings, spaceTransfer, M1, U1, U2 };
 }
 
-// Everything of M (the bystander) and of M's Space that does not belong to U.
-const bystanderState = async ({ M, householdId, M1, spaceWallet, spaceSavings }) => ({
+// Everything of M (the bystander) and all of M's Space, also what U recorded.
+const bystanderState = async ({ M, householdId, spaceWallet, spaceSavings }) => ({
   expenses: await sqlJson(`select id, household_id, account_id, amount_cents::int as cents, deleted_at is not null as deleted
-    from public.expenses where user_id = ${literal(M.id)} order by id`),
-  m1Lines: await sqlJson(`select l.user_id, l.amount_cents::int as cents from public.expense_split_lines l
-    join public.expense_split_groups g on g.id = l.split_group_id where g.expense_id = ${literal(M1)} order by l.user_id`),
+    from public.expenses where user_id = ${literal(M.id)} or household_id = ${literal(householdId)} order by id`),
+  lines: await sqlJson(`select l.id, l.user_id, l.amount_cents::int as cents from public.expense_split_lines l
+    join public.expense_split_groups g on g.id = l.split_group_id where g.household_id = ${literal(householdId)} order by l.id`),
+  transfers: await sqlJson(`select id from public.account_transfers where household_id = ${literal(householdId)} order by id`),
   wallets: await sqlJson(`select id, name from public.accounts where id in (${literal(spaceWallet.id)}, ${literal(spaceSavings.id)}) order by id`),
-  budgets: await sqlJson(`select id, household_id from public.budgets where user_id = ${literal(M.id)} order by id`),
+  budgets: await sqlJson(`select id, household_id from public.budgets
+    where user_id = ${literal(M.id)} or household_id = ${literal(householdId)} order by id`),
   settlements: await sqlJson(`select id, amount_cents::int as cents from public.household_settlement_events
     where household_id = ${literal(householdId)} order by id`),
   members: await sqlJson(`select user_id, role from public.household_members where household_id = ${literal(householdId)} order by user_id`),
 });
 
-// What the reset removes: everything U recorded and U's Personal wallets.
+// What the reset removes: what U recorded in Personal and in Spaces nobody
+// else is in, and U's Personal wallets.
 async function assertReset(world, label) {
-  const { U, householdId, main, side, personalTransfer, rent, spaceTransfer } = world;
-  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(U.id)}`), [], `${label}: U's transactions`);
+  const { U, householdId, main, side, personalTransfer, rent } = world;
+  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(U.id)}
+    and household_id is distinct from ${literal(householdId)}`), [], `${label}: U's own transactions`);
   assert.deepEqual(await personalWalletIds(U), [], `${label}: U's Personal wallets`);
   assert.deepEqual(await sqlJson(`select id from public.accounts where id in (${literal(main.id)}, ${literal(side.id)})`), []);
   assert.deepEqual(await sqlJson(`select id from public.account_transfers
-    where id in (${literal(personalTransfer.id)}, ${literal(spaceTransfer.id)}) or created_by_user_id = ${literal(U.id)}`), []);
+    where id = ${literal(personalTransfer.id)}`), []);
   assert.deepEqual(await sqlJson(`select id from public.recurring_occurrences where recurring_id = ${literal(rent)}`), []);
-  assert.deepEqual(await sqlJson(`select id from public.budgets where user_id = ${literal(U.id)} and household_id is null`), [],
-    `${label}: U's Personal Pockets`);
-  console.log(`space-lifecycle: ${label}: Space Pocket months left (U saved the plan):`,
-    (await sqlJson(`select id from public.budgets where household_id = ${literal(householdId)}`)).length);
+  assert.deepEqual(await sqlJson(`select id from public.budgets where user_id = ${literal(U.id)}
+    and household_id is distinct from ${literal(householdId)}`), [], `${label}: U's own Pockets`);
   // U stays a member of M's Space; the Space's reads keep working for both.
   assert.deepEqual(await sqlJson(`select role from public.household_members where household_id = ${literal(householdId)}
     and user_id = ${literal(U.id)}`), [{ role: "member" }]);
@@ -407,7 +415,7 @@ async function runResetWorker(jobId) {
   assert.fail("the reset job stayed pending");
 }
 
-test("space-lifecycle: Mobile's queued financial reset completes through the worker, removes only the caller's data and is idempotent", { timeout: 360_000 }, async () => {
+test("space-lifecycle: Mobile's queued financial reset completes through the worker, keeps shared Spaces and is idempotent", { timeout: 360_000 }, async () => {
   const world = await seedResetWorld("queued");
   const { U, M, householdId } = world;
   const bystander = await bystanderState(world);
@@ -434,15 +442,11 @@ test("space-lifecycle: Mobile's queued financial reset completes through the wor
 
   const job = await runResetWorker(requestId);
   assert.deepEqual(job, { status: "completed", failure_detail: null }, `the worker completed the job: ${JSON.stringify(job)}`);
-  assert.deepEqual(await resetJob(U, requestId), { id: requestId, status: "completed" });
-  assert.deepEqual(await resetJob(U, second), { id: second, status: "completed" });
-  const net = await assertReset(world, "queued reset");
-  console.log("space-lifecycle: pair balance after U's reset (M's view, + means M owes U):", net,
-    JSON.stringify({ before: 1500, settlements: await sqlJson(`select e.amount_cents::int as cents,
-      (select json_agg(json_build_object('expense', a.expense_id is not null, 'cents', a.allocated_amount_cents::int))
-        from public.household_settlement_event_allocations_v2 a where a.settlement_event_id = e.id) as allocations
-      from public.household_settlement_events e where e.household_id = ${literal(householdId)}`) }));
-  assert.deepEqual(await bystanderState(world), bystander, "M's rows, the Space wallets, M's Pockets and the payment are untouched");
+  const cleared = { status: "completed", clearedSpaceIds: [world.privateSpace] };
+  assert.deepEqual(await resetJob(U, requestId), { id: requestId, ...cleared });
+  assert.deepEqual(await resetJob(U, second), { id: second, ...cleared });
+  assert.equal(await assertReset(world, "queued reset"), 1500, "M still owes U 15.00");
+  assert.deepEqual(await bystanderState(world), bystander, "M's rows and everything in the shared Space are untouched");
   assert.deepEqual(await rule(M), [{ from: "groceries", to: "shopping" }]);
   console.log("space-lifecycle: U's category rules after the reset:", JSON.stringify(await rule(U)));
   assert.deepEqual(await sqlJson(`select status from public.financial_storage_cleanup_jobs where user_id = ${literal(U.id)}`),
@@ -453,9 +457,9 @@ test("space-lifecycle: Mobile's queued financial reset completes through the wor
   const again = randomUUID();
   assert.deepEqual(unwrap(await request(U, again)), { id: again, status: "pending" }, "a later reset is a new job");
   assert.deepEqual(await runResetWorker(again), { status: "completed", failure_detail: null });
-  assert.equal(await assertReset(world, "second reset"), net);
+  assert.equal(await assertReset(world, "second reset"), 1500);
   assert.deepEqual(await bystanderState(world), bystander);
-  assert.deepEqual(await resetJob(U, requestId), { id: requestId, status: "completed" }, "the first job keeps its status");
+  assert.deepEqual(await resetJob(U, requestId), { id: requestId, ...cleared }, "the first job keeps its status");
 
   // The account keeps working after a reset.
   const fresh = (await ok(U, "save-expense", entry({ amount: 3, householdId, customSplits: equal([M, U]) }))).data.id;
@@ -473,7 +477,7 @@ test("space-lifecycle: Desktop's synchronous financial reset completes with the 
   const elapsed = Date.now() - started;
   assert.equal(reset?.success, true, JSON.stringify(reset));
   assert(elapsed < 30_000, `the reset finished within its 30 s statement_timeout (${elapsed} ms)`);
-  await assertReset(world, "synchronous reset");
+  assert.equal(await assertReset(world, "synchronous reset"), 1500);
   assert.deepEqual(await bystanderState(world), bystander);
   const again = unwrap(await U.client.rpc("reset_user_financial_data"));
   assert.equal(again?.success, true, JSON.stringify(again));
@@ -647,6 +651,22 @@ test("space-lifecycle: an unused automatic Space wallet never blocks its owner's
   await automatic(O, householdId);
   assert.equal(unwrap(await O.client.rpc("delete_user_account")).success, true);
   assert.deepEqual(await sqlJson(`select id from public.households where id = ${literal(householdId)}`), []);
+});
+
+test("space-lifecycle: a member's Pocket plan of a Space stays when they delete their account, also after leaving", { timeout: 240_000 }, async () => {
+  const [O, A, B] = await Promise.all([actor(), actor(), actor()]);
+  await grantPlus(O.id);
+  for (const [who, leaves] of [[A, false], [B, true]]) {
+    const householdId = await space(O, [{ who }], "Synthetic planned Space");
+    await planPockets(who, householdId, "Synthetic Space groceries");
+    if (leaves) assert.ifError((await who.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", who.id)).error);
+    const plan = () => sqlJson(`select b.id, b.user_id, p.id as pocket, p.user_id as pocket_user from public.budgets b
+      join public.budget_envelopes p on p.budget_id = b.id where b.household_id = ${literal(householdId)}`);
+    const [saved] = await plan();
+    assert.equal(saved.user_id, who.id);
+    assert.equal(unwrap(await who.client.rpc("delete_user_account")).success, true);
+    assert.deepEqual(await plan(), [{ ...saved, user_id: O.id, pocket_user: O.id }]);
+  }
 });
 
 test("space-lifecycle: an account deletion that cannot finish leaves the owner and the Space as they were", { timeout: 240_000 }, async () => {
