@@ -1140,6 +1140,7 @@ function splitCommitRpcParams({
   expectedParent,
   previousSplitGroupId,
   targetAccountId,
+  clearAccount = false,
 }: {
   actorUserId: string;
   group: SplitGroupRecord;
@@ -1147,6 +1148,7 @@ function splitCommitRpcParams({
   expectedParent: ExpectedSplitParent;
   previousSplitGroupId: string | null;
   targetAccountId: string | null;
+  clearAccount?: boolean;
 }): Record<string, unknown> {
   return {
     p_actor_user_id: actorUserId,
@@ -1161,7 +1163,9 @@ function splitCommitRpcParams({
     p_lines: lines,
     p_expected_parent: expectedParent,
     p_previous_split_group_id: previousSplitGroupId,
-    p_target_account_id: targetAccountId,
+    // A null wallet alone keeps the current one; "No wallet" is explicit.
+    p_target_account_id: clearAccount ? null : targetAccountId,
+    ...(clearAccount ? { p_clear_account: true } : {}),
   };
 }
 
@@ -1174,12 +1178,14 @@ function recurringTemplateSplitRpcParams({
   lines,
   expectedParent,
   targetAccountId,
+  clearAccount,
 }: {
   actorUserId: string;
   group: SplitGroupRecord;
   lines: SplitLineRecord[];
   expectedParent: ExpectedSplitParent;
   targetAccountId: string | null;
+  clearAccount?: boolean;
 }): Record<string, unknown> {
   const { p_previous_split_group_id: _unsupported, ...params } =
     splitCommitRpcParams({
@@ -1189,6 +1195,7 @@ function recurringTemplateSplitRpcParams({
       expectedParent,
       previousSplitGroupId: null,
       targetAccountId,
+      clearAccount,
     });
   return params;
 }
@@ -1493,6 +1500,7 @@ export async function commitRecurringTemplateSplitRecordsWithPatch({
   expectedParent,
   previousSplitGroupId: _previousSplitGroupId = null,
   targetAccountId = null,
+  clearAccount = false,
   expensePatch,
 }: {
   // deno-lint-ignore no-explicit-any
@@ -1503,6 +1511,7 @@ export async function commitRecurringTemplateSplitRecordsWithPatch({
   expectedParent: ExpectedSplitParent;
   previousSplitGroupId?: string | null;
   targetAccountId?: string | null;
+  clearAccount?: boolean;
   expensePatch: Record<string, unknown>;
 }) {
   assertSafeAtomicExpensePatch(expensePatch);
@@ -1513,6 +1522,7 @@ export async function commitRecurringTemplateSplitRecordsWithPatch({
       lines,
       expectedParent,
       targetAccountId,
+      clearAccount,
     }),
     p_expense_patch: expensePatch,
   });
@@ -1526,6 +1536,7 @@ export async function commitHouseholdSplitRecordsWithPatch({
   expectedParent,
   previousSplitGroupId = null,
   targetAccountId = null,
+  clearAccount = false,
   expensePatch,
 }: {
   // deno-lint-ignore no-explicit-any
@@ -1536,6 +1547,7 @@ export async function commitHouseholdSplitRecordsWithPatch({
   expectedParent: ExpectedSplitParent;
   previousSplitGroupId?: string | null;
   targetAccountId?: string | null;
+  clearAccount?: boolean;
   expensePatch: Record<string, unknown>;
 }) {
   assertSafeAtomicExpensePatch(expensePatch);
@@ -1546,6 +1558,7 @@ export async function commitHouseholdSplitRecordsWithPatch({
     expectedParent,
     previousSplitGroupId,
     targetAccountId,
+    clearAccount,
   });
   const result = await supabase.rpc(ATOMIC_SPLIT_PATCH_RPC, {
     ...params,

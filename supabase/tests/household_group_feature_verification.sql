@@ -23,7 +23,7 @@ select has_function(
   'households_commit_expense_split_write_v3',
   array[
     'uuid', 'uuid', 'uuid', 'uuid', 'uuid', 'text', 'text', 'bigint',
-    'text', 'jsonb', 'jsonb', 'uuid', 'uuid'
+    'text', 'jsonb', 'jsonb', 'uuid', 'uuid', 'boolean'
   ],
   'the atomic split writer used by household expense saves is available'
 );

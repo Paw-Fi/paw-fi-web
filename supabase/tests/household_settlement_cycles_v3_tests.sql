@@ -129,12 +129,12 @@ select ok(
 select ok(
   not has_function_privilege(
     'authenticated',
-    'public.households_commit_expense_split_write_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid)',
+    'public.households_commit_expense_split_write_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,boolean)',
     'EXECUTE'
   )
   and has_function_privilege(
     'service_role',
-    'public.households_commit_expense_split_write_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid)',
+    'public.households_commit_expense_split_write_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,boolean)',
     'EXECUTE'
   ),
   'the atomic split commit RPC is service-only'
@@ -143,12 +143,12 @@ select ok(
 select ok(
   not has_function_privilege(
     'authenticated',
-    'public.households_commit_expense_split_write_with_patch_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,jsonb)',
+    'public.households_commit_expense_split_write_with_patch_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,jsonb,boolean)',
     'EXECUTE'
   )
   and has_function_privilege(
     'service_role',
-    'public.households_commit_expense_split_write_with_patch_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,jsonb)',
+    'public.households_commit_expense_split_write_with_patch_v3(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,jsonb,jsonb,uuid,uuid,jsonb,boolean)',
     'EXECUTE'
   )
   and not has_function_privilege(

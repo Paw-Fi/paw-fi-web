@@ -514,6 +514,59 @@ test("regression: a bank-linked wallet follows the provider balance, Pockets cou
   assert.equal((await connectionRow(connectionId)).status, "active");
 });
 
+test("regression: \"No wallet\" on bank rows and generated series survives the next sync, whether or not the import knew the wallet", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk } = bankItem();
+  item.page({ added: ["w1", "w2", "w3", "w6"].map((id, index) => spend(id, chk, 10 + index, day(3), groceries)) });
+  const { connectionId } = await connect(owner, item);
+  const [{ id: chkAccount }] = await bankAccounts(connectionId);
+  const linked = (await ok(owner, "save-wallet", {
+    name: "Synthetic checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: chkAccount,
+  })).data.id;
+  const wallets = async (...ids) => {
+    const rows = byTxn(await plaidRows(owner.id));
+    return ids.map((id) => rows[id].account_id);
+  };
+  // w1 to w3 and w6 were imported before the wallet was linked, w4 and w5 after.
+  item.page({ added: ["w4", "w5"].map((id) => spend(id, chk, 20, day(4), groceries)) });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual(await wallets("w1", "w2", "w3", "w4", "w5"), Array(5).fill(linked));
+  const seriesId = randomUUID();
+  await sql(`insert into public.expenses (id, user_id, account_id, date, amount_cents, currency, type, category, merchant,
+    is_recurring, recurrence_rule, provider_fields, idempotency_key) values (${literal(seriesId)}, ${literal(owner.id)},
+    ${literal(linked)}, '2027-02-01', 1500, 'USD', 'expense', 'utilities', 'Synthetic Telecom', true,
+    '{"frequency":"monthly","interval":1,"anchor_date":"2027-02-01"}'::jsonb,
+    ${literal(JSON.stringify({ source: "plaid_recurring_template", provider: "plaid", bank_account_id: chkAccount }))}::jsonb,
+    ${literal(`bank-recurring:v1:plaid:${chkAccount}:synthetic`)})`);
+
+  const ids = byTxn(await plaidRows(owner.id));
+  await ok(owner, "update-expense", { expenseId: ids.w1.id, updates: { account_id: null } });
+  await ok(owner, "update-expense", { expenseId: ids.w4.id, updates: { account_id: null } });
+  await ok(owner, "update-transactions-batch", { transactionIds: [ids.w2.id, ids.w5.id], currencies: ["USD"], updates: { account_id: null } });
+  await ok(owner, "update-expense", { expenseId: seriesId, updates: { account_id: null } });
+  // The dollar wallet cannot hold euros and there is no euro wallet: the row
+  // is left without one, and the sync must neither fail nor put it back.
+  await ok(owner, "update-expense", { expenseId: ids.w6.id, updates: { currency: "EUR" } });
+  assert.deepEqual(await wallets("w6"), [null]);
+  // A later edit of something else keeps the choice.
+  await ok(owner, "update-expense", { expenseId: ids.w1.id, updates: { raw_text: "Synthetic note" } });
+  assert.deepEqual(await wallets("w1", "w2", "w3", "w4", "w5"), [null, null, linked, null, null]);
+
+  item.page({ modified: ["w1", "w2", "w3", "w4", "w5", "w6"].map((id) => spend(id, chk, 30, day(5), groceries)) });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.equal(byTxn(await plaidRows(owner.id)).w1.cents, 3000, "the sync did update the rows");
+  assert.deepEqual(await wallets("w6"), [null]);
+  assert.deepEqual(await wallets("w1", "w2", "w3", "w4", "w5"), [null, null, linked, null, null]);
+  assert.deepEqual(await sqlJson(`select account_id, deleted_at from public.expenses where id = ${literal(seriesId)}`),
+    [{ account_id: null, deleted_at: null }]);
+
+  // Choosing the wallet again also holds.
+  await ok(owner, "update-expense", { expenseId: ids.w1.id, updates: { account_id: linked } });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual(await wallets("w1"), [linked]);
+});
+
 test("regression: deleting a bank-linked wallet while a sync is in flight leaves its account disabled and its new rows hidden", { timeout: 300_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);

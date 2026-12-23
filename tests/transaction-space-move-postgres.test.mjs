@@ -240,3 +240,65 @@ test("split currency changes do not retain an incompatible old wallet", async (t
   assert.equal((await parent(db)).account_id, null);
   assert.equal((await parent(db)).currency, "EUR");
 });
+
+// 20261222171000: "No wallet" (p_clear_account) in the split writers, and in
+// the overrides a batch edit records for a bank row.
+const migration = (name) => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8");
+async function withClearAccount(t) {
+  const db = await fixture(t);
+  const baseline = await migration("20261205000000_production_schema_baseline.sql");
+  const wrapper = baseline.indexOf("CREATE FUNCTION public.households_commit_expense_split_write_with_patch_v3(");
+  await db.exec(baseline.slice(wrapper, baseline.indexOf("\n$$;", wrapper) + 4));
+  await db.exec(await migration("20261222150000_recurring_template_split_refuses_settled_lines.sql"));
+  await db.exec(`alter table expenses add column provider text, add column provider_transaction_id text,
+    add column provider_fields jsonb`);
+  await db.exec(await migration("20261222171000_split_edits_can_unassign_wallet.sql"));
+  return db;
+}
+const clearedWrite = (db, before, account, clear) => db.query(
+  `select households_commit_expense_split_write_with_patch_v3(p_actor_user_id => $1, p_expense_id => $2,
+    p_split_group_id => $3, p_household_id => $4, p_payer_user_id => $1, p_split_type => 'equal', p_currency => 'MYR',
+    p_total_amount_cents => 500, p_description => null, p_lines => $5, p_expected_parent => $6,
+    p_previous_split_group_id => $3, p_target_account_id => $7, p_expense_patch => '{}'
+    ${clear ? ", p_clear_account => true" : ""})`,
+  [ids.actor, ids.expense, ids.group, ids.source, [{ user_id: ids.actor, amount_cents: 500 }], before, account]);
+
+test("the split writer keeps the wallet for the released call and clears it only when told to", async (t) => {
+  const db = await withClearAccount(t);
+  await clearedWrite(db, await parent(db), null, false);
+  assert.deepEqual([(await parent(db)).account_id, (await parent(db)).amount_cents], [ids.wallet, 500]);
+  // Positional callers (the recurring RPCs) resolve too.
+  await commitSplit(db, { target: ids.source, group: ids.group });
+  assert.equal((await parent(db)).account_id, ids.wallet);
+  await assert.rejects(clearedWrite(db, await parent(db), ids.wallet, true), /set and cleared at once/);
+  // A wallet archived since does not stop the user from taking it off.
+  await db.exec("update accounts set is_archived = true");
+  await assert.rejects(clearedWrite(db, await parent(db), null, false), /target account is not available/);
+  await clearedWrite(db, await parent(db), null, true);
+  assert.deepEqual([(await parent(db)).account_id, (await parent(db)).amount_cents], [null, 500]);
+});
+
+test("only the service role may call the replaced writers", async (t) => {
+  const db = await withClearAccount(t);
+  const { rows } = await db.query(`select p.proname, count(*) over (partition by p.proname)::int as signatures,
+      has_function_privilege('service_role', p.oid, 'execute') as service,
+      has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute') as client
+    from pg_proc p where p.proname in ('households_commit_expense_split_write_v3',
+      'households_commit_expense_split_write_with_patch_v3', 'households_commit_recurring_template_split_v1')`);
+  assert.equal(rows.length, 3);
+  for (const row of rows) assert.deepEqual([row.signatures, row.service, row.client], [1, true, false], row.proname);
+});
+
+test("a batch edit records \"No wallet\" on a bank row that had a wallet, also when the import knew none", async (t) => {
+  const db = await withClearAccount(t);
+  const overrides = async (accountId, stored, providerWallet, value) => (await db.query(
+    `select bank_row_overrides_after_edit_v1(jsonb_populate_record(null::expenses, $1), $2, array['account_id']) as value`,
+    [{ provider: "plaid", provider_transaction_id: "txn", account_id: accountId, user_overrides: stored,
+      provider_fields: { account_id: providerWallet } }, { account_id: value }])).rows[0].value;
+  for (const providerWallet of [ids.wallet, null]) {
+    assert.deepEqual(await overrides(ids.wallet, { category: "food" }, providerWallet, null), { category: "food", account_id: null });
+    assert.deepEqual(await overrides(null, { account_id: null }, providerWallet, null), { account_id: null });
+  }
+  assert.deepEqual(await overrides(null, {}, null, null), {}, "never in a wallet: linking one later still binds the row");
+  assert.deepEqual(await overrides(null, { account_id: null }, ids.wallet, ids.wallet), {}, "the bank's wallet again");
+});

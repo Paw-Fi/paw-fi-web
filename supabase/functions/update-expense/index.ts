@@ -1751,10 +1751,17 @@ Deno.serve(
         delete (updates as any).accountId;
       }
 
+      // An edit that does not name a wallet keeps the current one, or none.
+      // Only a move to another Space or currency, which that wallet cannot
+      // follow, takes the default there; resending the unchanged Space or
+      // currency does not.
       if (
         !isReminderTemplate &&
         requestedAccountIdRaw === undefined &&
-        (updatesHasHouseholdId || typeof (updates as any).currency === "string")
+        (expense as any)?.account_id != null &&
+        (!sameHouseholdScope ||
+          targetCurrency !==
+            validateCurrency((expense as any)?.currency ?? "USD"))
       ) {
         (updates as any).account_id = await resolveDefaultAccountId(supabase, {
           userId,
@@ -2477,6 +2484,8 @@ Deno.serve(
         }
       }
 
+      const storedOverrides = (expenseRecord["user_overrides"] ??
+        {}) as Record<string, unknown>;
       const isProviderManagedExpense =
         typeof expenseRecord["provider"] === "string" &&
         typeof expenseRecord["provider_transaction_id"] === "string" &&
@@ -2506,8 +2515,7 @@ Deno.serve(
             updates.is_recurring ?? expenseRecord["is_recurring"] ?? false,
           recurrence_rule:
             updates.recurrence_rule ?? expenseRecord["recurrence_rule"] ?? null,
-          account_id:
-            (updates as any).account_id ?? expenseRecord["account_id"] ?? null,
+          account_id: targetAccountIdForAtomicWrite ?? null,
           household_id:
             targetHouseholdId ?? expenseRecord["household_id"] ?? null,
         };
@@ -2516,6 +2524,19 @@ Deno.serve(
           providerFields: providerFields as Record<string, unknown>,
           visibleExpense,
         });
+        // An edit that leaves the row without its wallet is recorded even when
+        // the bank import knew no wallet (one linked later): without it the
+        // next sync puts the row back in the linked wallet, or fails when the
+        // edit also changed the currency that wallet must match.
+        if (
+          targetAccountIdForAtomicWrite == null &&
+          (storedOverrides.account_id === null ||
+            expenseRecord["account_id"] != null)
+        ) {
+          (
+            updatePayload["user_overrides"] as Record<string, unknown>
+          ).account_id = null;
+        }
 
         if (Object.prototype.hasOwnProperty.call(updates, "category")) {
           explicitAnalyticsOverride = {
@@ -2529,6 +2550,18 @@ Deno.serve(
             Object.assign(updatePayload, explicitAnalyticsOverride);
           }
         }
+      } else if (
+        (targetAccountIdForAtomicWrite ?? null) !==
+          (expenseRecord["account_id"] ?? null) &&
+        (expenseRecord["provider_fields"] as Record<string, unknown> | null)
+          ?.source === "plaid_recurring_template"
+      ) {
+        // A series the bank sync generated: the sync rebinds it to the linked
+        // wallet unless the user's own choice is recorded.
+        updatePayload["user_overrides"] = {
+          ...storedOverrides,
+          account_id: targetAccountIdForAtomicWrite ?? null,
+        };
       }
 
       let categoryIconKey = updates.category_icon_key;
@@ -2560,7 +2593,7 @@ Deno.serve(
           ...(updatePayload.user_overrides as
             | Record<string, unknown>
             | undefined),
-          ...(!isProviderManagedExpense && {
+          ...(updatePayload.user_overrides === undefined && {
             preserve_transaction_overrides: true,
           }),
           transaction_category_icon_key: categoryIconKey,
@@ -2584,6 +2617,8 @@ Deno.serve(
           expectedParent: expectedSplitParentFromTransaction(expenseRecord),
           previousSplitGroupId: splitCommit.previousSplitGroupId,
           targetAccountId: targetAccountIdForAtomicWrite ?? null,
+          clearAccount:
+            hasTargetAccountUpdate && targetAccountIdForAtomicWrite == null,
           expensePatch: updatePayload,
         });
         if (commitSplitError && isSettledSplitRefusal(commitSplitError)) {

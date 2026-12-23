@@ -15,6 +15,8 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // "list-income", "income-summary", "expenses-summary", "acknowledge-income",
 // "save-wallet", "list-wallets", "households-summary". The file-import tests
 // call "save-transactions-batch" with the payload Mobile's import wizard sends.
+// The "No wallet" contract also uses "confirm-recurring-occurrence" and
+// "create-wallet-transfer".
 //
 // "expenses-summary" renders its chart through a third-party service whenever
 // the breakdown is non-empty, so it is only called for windows whose spending
@@ -759,6 +761,161 @@ test("regression: replaying a stored save after leaving its Space says it was sa
   await ok(member, "households-accept-invite", { token: invite.token });
   for (const [name, body] of saves) assert.equal((await ok(member, name, body)).duplicate, true, name);
   assert.deepEqual(await stored(), before);
+});
+
+test("regression: \"update-expense\" with \"No wallet\" and a split change in one edit takes the expense out of its wallet exactly once; an omitted wallet is kept, a named one is set", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id); // more than two wallets is a Plus entitlement
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const spaceWallet = async (name, currency = "EUR") => (await ok(owner, "save-wallet",
+    { name, currency, openingBalanceCents: 100_000, householdId })).data.id;
+  const [cash, card, dollars] = [await spaceWallet("Synthetic cash"), await spaceWallet("Synthetic card"),
+    await spaceWallet("Synthetic dollars", "USD")];
+  const personal = await wallet(owner, "EUR", 0);
+  const shares = async () => {
+    const reply = async (currency) => (await ok(owner, "list-wallets", { currency, householdId })).data;
+    const rows = [...await reply("EUR"), ...await reply("USD")];
+    return [cash, card, dollars].map((id) => rows.find((entry) => entry.id === id)?.current_balance_cents);
+  };
+  const split = (mine, theirs) => ({ splitType: "amount",
+    memberSplits: [{ userId: owner.id, amount: mine }, { userId: member.id, amount: theirs }] });
+  const resplit = (mine, theirs) => ({ reSplitRequested: true, splitUpdate: split(mine, theirs) });
+  const update = (expenseId, updates, extra = {}) => ok(owner, "update-expense", { expenseId, updates, ...extra });
+  const state = async (id) => (await sqlJson(`select e.account_id as wallet, e.currency, e.amount_cents::int as cents,
+    g.payer_user_id as payer, (select array_agg(l.amount_cents::int order by l.amount_cents) from public.expense_split_lines l
+      where l.split_group_id = g.id) as lines
+    from public.expenses e join public.expense_split_groups g on g.id = e.split_group_id where e.id = ${literal(id)}`))[0];
+
+  const { id } = await saveExpense(owner, { householdId, accountId: cash, amount: 30, customSplits: split(15, 15) });
+  assert.deepEqual(await shares(), [97_000, 100_000, 100_000]);
+
+  // Amount, payer and shares, each together with "No wallet".
+  await update(id, { amount_cents: 4000, account_id: null });
+  assert.deepEqual(await state(id), { wallet: null, currency: "EUR", cents: 4000, payer: owner.id, lines: [2000, 2000] });
+  assert.deepEqual(await shares(), [100_000, 100_000, 100_000], "the old 30.00 left the wallet once, the new 40.00 never entered it");
+  await update(id, { amount_cents: 5000, account_id: cash });
+  assert.deepEqual(await shares(), [95_000, 100_000, 100_000], "a named wallet is set");
+  await update(id, { payer_user_id: member.id, account_id: null });
+  assert.deepEqual([(await state(id)).wallet, (await state(id)).payer], [null, member.id]);
+  assert.deepEqual(await shares(), [100_000, 100_000, 100_000]);
+  await update(id, { account_id: card }, resplit(20, 30));
+  assert.deepEqual(await shares(), [100_000, 95_000, 100_000]);
+  await update(id, { account_id: null }, resplit(10, 40));
+  assert.deepEqual([(await state(id)).wallet, (await state(id)).lines], [null, [1000, 4000]]);
+  assert.deepEqual(await shares(), [100_000, 100_000, 100_000]);
+  // Unassigned stays unassigned when the wallet is not sent, also when the unchanged currency is.
+  await update(id, { amount_cents: 6000, currency: "EUR" });
+  assert.equal((await state(id)).wallet, null);
+
+  // Not sent keeps the wallet.
+  await update(id, { amount_cents: 7000, account_id: cash });
+  await update(id, { amount_cents: 8000 });
+  await update(id, { amount_cents: 9000, currency: "EUR", household_id: householdId });
+  assert.equal((await state(id)).wallet, cash);
+  assert.deepEqual(await shares(), [91_000, 100_000, 100_000]);
+
+  // A wallet of another scope or currency is refused, and nothing moves.
+  for (const wrong of [personal, dollars]) {
+    assert.equal((await refused(owner, "update-expense", { expenseId: id,
+      updates: { amount_cents: 1000, account_id: wrong } }, 400)).code, "VALIDATION_ERROR");
+  }
+  assert.deepEqual(await shares(), [91_000, 100_000, 100_000]);
+
+  // With a new currency: "No wallet", then a wallet of that currency.
+  await update(id, { currency: "USD", account_id: null });
+  assert.deepEqual([(await state(id)).wallet, (await state(id)).currency], [null, "USD"]);
+  assert.deepEqual(await shares(), [100_000, 100_000, 100_000]);
+  await update(id, { amount_cents: 1000, account_id: dollars });
+  assert.deepEqual(await shares(), [100_000, 100_000, 99_000]);
+
+  // Shared income and a shared series go through the same writers.
+  const income = await saveIncome(owner, { householdId, accountId: cash, amount: 30, customSplits: split(15, 15) });
+  assert.deepEqual(await shares(), [103_000, 100_000, 99_000]);
+  await update(income.id, { amount_cents: 4000, account_id: null });
+  assert.equal((await state(income.id)).wallet, null);
+  assert.deepEqual(await shares(), [100_000, 100_000, 99_000]);
+  const start = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  const series = await saveExpense(owner, { householdId, accountId: cash, amount: 30, date: start, isRecurring: true,
+    recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: start }, customSplits: split(15, 15) });
+  await update(series.id, { amount_cents: 4000 });
+  assert.equal((await state(series.id)).wallet, cash);
+  await update(series.id, { amount_cents: 5000, account_id: null });
+  assert.deepEqual([(await state(series.id)).wallet, (await state(series.id)).lines], [null, [2500, 2500]]);
+  await update(series.id, { amount_cents: 6000, account_id: card });
+  assert.equal((await state(series.id)).wallet, card);
+
+  // The calls of the update-expense deployed before this change (named
+  // arguments, no p_clear_account) still resolve, and still keep the wallet.
+  const released = async (name, expenseId, cents, previous) => sql(`begin;
+    select set_config('request.jwt.claims', '{"role":"service_role"}', true), set_config('request.jwt.claim.role', 'service_role', true);
+    select public.${name}(p_actor_user_id => ${literal(owner.id)}, p_expense_id => e.id, p_split_group_id => g.id,
+      p_household_id => e.household_id, p_payer_user_id => g.payer_user_id, p_split_type => 'amount', p_currency => e.currency,
+      p_total_amount_cents => ${cents}, p_description => 'Released call',
+      p_lines => jsonb_build_array(jsonb_build_object('user_id', ${literal(owner.id)}, 'amount_cents', ${cents / 2}),
+        jsonb_build_object('user_id', ${literal(member.id)}, 'amount_cents', ${cents / 2})),
+      p_expected_parent => jsonb_build_object('household_id', e.household_id, 'currency', e.currency,
+        'amount_cents', e.amount_cents, 'split_group_id', e.split_group_id, 'account_id', e.account_id),
+      ${previous ? "p_previous_split_group_id => g.id," : ""} p_target_account_id => null, p_expense_patch => '{}'::jsonb)
+    from public.expenses e join public.expense_split_groups g on g.id = e.split_group_id where e.id = ${literal(expenseId)};
+    commit;`);
+  await released("households_commit_expense_split_write_with_patch_v3", id, 2000, true);
+  await released("households_commit_recurring_template_split_v1", series.id, 7000, false);
+  assert.deepEqual([(await state(id)).wallet, (await state(id)).cents], [dollars, 2000]);
+  assert.deepEqual([(await state(series.id)).wallet, (await state(series.id)).cents], [card, 7000]);
+});
+
+test("contracts: \"No wallet\" is accepted on every kind of saved transaction \"update-expense\" edits, and a transfer is not one", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const [cash, savings] = [await wallet(owner, "EUR", 100_000, "Synthetic cash"), await wallet(owner, "EUR", 0, "Synthetic savings")];
+  const clear = async (id) => {
+    await edit(owner, id, { account_id: null });
+    assert.equal((await row(owner, id)).account_id, null);
+  };
+  await clear((await saveExpense(owner, { accountId: cash, amount: 10 })).id);
+  await clear((await saveIncome(owner, { accountId: cash, amount: 20 })).id);
+  assert.deepEqual(await balances(owner, "EUR", [cash]), [100_000]);
+
+  const series = await saveExpense(owner, { accountId: cash, amount: 30, isRecurring: true,
+    recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day } });
+  const paid = (await ok(owner, "confirm-recurring-occurrence", { recurringId: series.id, scheduledOccurrenceDate: day,
+    paidDate: day, amount: 30, accountId: cash, clientRecordId: randomUUID(), idempotencyKey: randomUUID() })).data;
+  const paidId = (await sqlJson(`select actual_transaction_id as id from public.recurring_occurrences
+    where recurring_id = ${literal(series.id)} and status = 'confirmed'`))[0].id;
+  assert.ok(paid);
+  assert.deepEqual(await balances(owner, "EUR", [cash]), [97_000]);
+  await clear(paidId);
+  await clear(series.id);
+  assert.deepEqual(await balances(owner, "EUR", [cash]), [100_000]);
+
+  // A transfer keeps both wallets: it is not a transaction this endpoint
+  // edits. Its fee is one: without the source wallet it stops being the fee.
+  const { data: transfer } = await ok(owner, "create-wallet-transfer", { fromAccountId: cash, toAccountId: savings,
+    amountCents: 5000, currency: "EUR", toAmountCents: 5000, toCurrency: "EUR", exchangeRate: "1", feeAmountCents: 100,
+    date: day, transferContractVersion: 2, clientRecordId: randomUUID() });
+  await refused(owner, "update-expense", { expenseId: transfer.id, updates: { account_id: null } }, 404);
+  assert.deepEqual(await balances(owner, "EUR", [cash, savings]), [94_900, 5000]);
+  await clear(transfer.fee_expense_id);
+  assert.deepEqual(await balances(owner, "EUR", [cash, savings]), [95_000, 5000]);
+  assert.deepEqual(await sqlJson(`select fee_amount_cents::int as fee, fee_expense_id from public.account_transfers
+    where id = ${literal(transfer.id)}`), [{ fee: 0, fee_expense_id: null }]);
+
+  // A settled split: the wallet alone may go, the amount may not.
+  const householdId = await sharedSpace(owner, [member]);
+  const shared = (await ok(owner, "save-wallet", { name: "Synthetic shared", currency: "EUR", openingBalanceCents: 10_000, householdId })).data.id;
+  const settled = await saveExpense(owner, { householdId, accountId: shared, amount: 30, customSplits: { splitType: "amount",
+    memberSplits: [{ userId: owner.id, amount: 15 }, { userId: member.id, amount: 15 }] } });
+  const scope = { p_household_id: householdId, p_member_user_id: owner.id, p_currency: "EUR" };
+  const due = unwrap(await member.client.rpc("households_get_settlement_calculation_v3", scope));
+  assert.equal(unwrap(await member.client.rpc("households_settle_amount_and_notify_v2", { ...scope, p_mode: "to_member",
+    p_amount_cents: 1500, p_expected_snapshot_token: due.snapshot_token, p_client_mutation_id: randomUUID() })).status, "applied");
+  assert.equal((await refused(owner, "update-expense", { expenseId: settled.id,
+    updates: { amount_cents: 4000, account_id: null } }, 400)).reason, "SPLIT_LINES_SETTLED");
+  assert.equal((await row(owner, settled.id)).account_id, shared);
+  await clear(settled.id);
+  assert.equal((await ok(owner, "list-wallets", { currency: "EUR", householdId })).data
+    .find(({ id }) => id === shared).current_balance_cents, 10_000);
 });
 
 test("contracts: only the creator, the Space owner or a Space admin edits or deletes another member's shared expense", { timeout: 300_000 }, async () => {

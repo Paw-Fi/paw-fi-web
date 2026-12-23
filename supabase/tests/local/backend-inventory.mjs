@@ -29,7 +29,8 @@ export const liveSuites = {
   ],
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
-    "acknowledge-income", "delete-expense", "expenses-summary", "households-accept-invite", "households-create-invite",
+    "acknowledge-income", "confirm-recurring-occurrence", "create-wallet-transfer",
+    "delete-expense", "expenses-summary", "households-accept-invite", "households-create-invite",
     "households-summary", "income-summary", "list-expenses",
     "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
     "save-wallet", "update-expense", "update-transactions-batch",
@@ -95,7 +96,7 @@ export const liveSuites = {
   "bank-sync-journeys.local.mjs": [
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
     "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
-    "update-expense", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
+    "update-expense", "update-transactions-batch", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
   ],
   "category-catalog-compat.local.mjs": [
     "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",
@@ -192,6 +193,7 @@ export const isolatedSuites = {
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses", "expenses-summary"],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
   "tests/save-replay-after-leaving-handlers.test.mjs": ["save-expense", "save-income"],
+  "tests/update-expense-no-wallet-handler.test.mjs": ["update-expense"],
   "tests/save-transactions-batch-saved-not-accessible-handler.test.mjs": ["save-transactions-batch"],
   "tests/wallet-capture-handler.test.mjs": ["save-wallet-transaction"],
   "tests/save-wallet-client-mutation-id.test.mjs": ["save-wallet"],
