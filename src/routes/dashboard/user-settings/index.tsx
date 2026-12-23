@@ -342,7 +342,9 @@ function UserSettings() {
                     </h4>
                     <p className="text-mobile-sm text-danger dark:text-dark-danger mb-3 sm:mb-4 sm:text-sm">
                       This action cannot be undone. All your data will be
-                      permanently deleted.
+                      permanently deleted, including the entries you
+                      recorded in Spaces. If you own a shared Space, its
+                      longest-standing member becomes the owner.
                     </p>
                     <div className="flex gap-2">
                       <Button
