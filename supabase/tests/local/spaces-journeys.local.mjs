@@ -652,6 +652,11 @@ test("regression: a removed member loses Space access while their expenses, spli
   // The removed member reads nothing of the Space, not even their own row
   // (owner decision 2026-12-23).
   assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("household_id", householdId)), []);
+  // Neither through sync, which reports it as removed (20261226031000).
+  const synced = unwrap(await leaver.client.rpc("mobile_sync_pull_v1", { p_user_id: leaver.id, p_cursor: 0, p_verify: true }));
+  assert.deepEqual(synced.transactions.filter(({ household_id }) => household_id === householdId), []);
+  assert(synced.removedTransactionIds.includes(leaverExpense.id));
+  assert.deepEqual(synced.manifest.transactions.filter((scope) => scope.householdId === householdId), []);
   assert.deepEqual(await pairEvents(leaver, householdId), []);
   assert.deepEqual(await leaverNotices(), []);
   await refused(leaver, "households-summary", { household_id: householdId, currency }, 403);
