@@ -11,7 +11,8 @@ import { notifyHouseholdTransactionMembers } from "../shared/household-expense-n
  * Responsibilities:
  *   1. Authenticate caller (JWT or internal secret)
  *   2. Validate + normalize payload
- *   3. Deduplicate (fingerprint-based, recent window)
+ *   3. Deduplicate: one payment reported by several channels, in two
+ *      currencies, or by two kinds of notice from one app is saved once
  *   4. Categorize via Gemini AI (same approach as analyze-expense)
  *   5. Resolve category using the SAME pipeline as analyze-expense
  *   6. Resolve merchant identity using the SAME pipeline as analyze-expense
@@ -78,11 +79,13 @@ import {
   isNotificationCaptureSource,
   isWalletCaptureIdempotencyClaimStale,
   normalizeWalletCaptureRecurrenceRule,
+  normalizeWalletCaptureReportKind,
   normalizeWalletCaptureSource,
   resolveStrongWalletCaptureCurrencyEvidence,
   resolveWalletCaptureCurrency,
   findCaptureSavedUnderLegacyKey,
   resolveWalletCaptureDefaultAccount,
+  resolveWalletCaptureOriginalAmount,
   resolveWalletCaptureScope,
   resolveWalletTransactionCurrency,
   resolveWalletTransactionDate,
@@ -162,6 +165,14 @@ interface TransactionPayload {
   currencyEvidenceRaw?: string | null;
   currencyEvidenceType?: string | null;
   currencyAmbiguous?: boolean | null;
+  /**
+   * The same payment in the merchant's currency, when the notice states it
+   * beside the amount charged to the account (`amount`).
+   */
+  originalAmount?: number | null;
+  originalCurrency?: string | null;
+  /** What the notice is about; see WALLET_CAPTURE_REPORT_KINDS. */
+  reportKind?: string | null;
   categoryHint?: string | null;
   categoryHintModel?: string | null;
   categoryHintVerified?: boolean;
@@ -202,6 +213,11 @@ interface WalletCaptureEventClaimResult {
   status: "claimed" | "duplicate" | "processing";
   claimId?: string;
   duplicateResponse?: Record<string, unknown>;
+  /**
+   * The exchange rate contradicts the stated original amount: it is not
+   * stored on the transaction unless another report confirms it.
+   */
+  originalAmountUnconfirmed?: boolean;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -696,6 +712,9 @@ async function claimWalletCaptureEvent(params: {
   currencyEvidenceRaw: string | null;
   currencyEvidenceType: string | null;
   currencyAmbiguous: boolean;
+  originalAmountCents: number | null;
+  originalCurrency: string | null;
+  reportKind: string | null;
 }): Promise<WalletCaptureEventClaimResult> {
   const scopeKey = buildWalletCaptureScopeKey(
     params.householdId,
@@ -743,6 +762,9 @@ async function claimWalletCaptureEvent(params: {
       p_currency_evidence_type: params.currencyEvidenceType,
       p_currency_is_ambiguous: params.currencyAmbiguous,
       p_cross_source_match_eligible: params.crossSourceMatchEligible,
+      p_original_amount_cents: params.originalAmountCents,
+      p_original_currency: params.originalCurrency,
+      p_report_kind: params.reportKind,
     },
   );
 
@@ -750,13 +772,35 @@ async function claimWalletCaptureEvent(params: {
     throw new Error(`WALLET_CAPTURE_DEDUP_FAILED:${error.message}`);
   }
 
-  const result =
+  const claim =
     data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  const status = typeof result.status === "string" ? result.status : null;
+  const status = typeof claim.status === "string" ? claim.status : null;
   const claimId =
-    typeof result.claimId === "string" ? result.claimId : undefined;
+    typeof claim.claimId === "string" ? claim.claimId : undefined;
 
   if (status === "duplicate") {
+    // A transaction split between Space members takes the charged amount in a
+    // step of its own, which rewrites it together with the members' shares.
+    // The transaction then carries this report's amount.
+    const appliedToSplit =
+      claim.chargedAmountDeferred === true &&
+      (await applyChargedAmountToSplitCapture(params.supabase, claimId));
+    const result = appliedToSplit
+      ? {
+          ...claim,
+          amountCents: params.amountCents,
+          currency: params.currency,
+        }
+      : claim;
+    // Bounded codes only: which evidence joined this report to a saved payment.
+    console.info("[save-wallet-transaction] capture outcome", {
+      captureSource: params.captureSource,
+      outcome: "merged",
+      reason: typeof result.reason === "string" ? result.reason : null,
+      evidence: typeof result.evidence === "string" ? result.evidence : null,
+      chargedAmountApplied:
+        result.chargedAmountApplied === true || appliedToSplit,
+    });
     return {
       status: "duplicate",
       claimId,
@@ -771,10 +815,37 @@ async function claimWalletCaptureEvent(params: {
   }
 
   if (status === "claimed" && claimId) {
-    return { status: "claimed", claimId };
+    return {
+      status: "claimed",
+      claimId,
+      originalAmountUnconfirmed: claim.originalAmountUnconfirmed === true,
+    };
   }
 
   throw new Error("WALLET_CAPTURE_DEDUP_INVALID_RESPONSE");
+}
+
+/**
+ * True when the database corrected the transaction; false when it declined
+ * for good (the transaction changed since capture, or its split has
+ * settlement activity) and the transaction stays as the first report saved
+ * it. A call that fails is not an answer: it throws, so the capture is
+ * answered as a retryable failure with nothing cached, and the claim offers
+ * the correction again to the retry.
+ */
+async function applyChargedAmountToSplitCapture(
+  supabase: any,
+  claimId: string | undefined,
+): Promise<boolean> {
+  if (!claimId) return false;
+  const { data, error } = await supabase.rpc(
+    "apply_wallet_capture_charged_amount_to_split_v1",
+    { p_claim_id: claimId },
+  );
+  if (error) {
+    throw new Error(`WALLET_CAPTURE_SPLIT_CORRECTION_FAILED:${error.message}`);
+  }
+  return data === true;
 }
 
 async function finalizeWalletCaptureEvent(
@@ -1772,6 +1843,24 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       normalizedDate,
     );
     const isRecurring = recurrenceRule != null;
+    // What a notice says beyond one amount is read by the internal classifier
+    // only; a client's claim of it is ignored. A recurring template is not a
+    // completed payment and carries neither.
+    const trustsReportEvidence =
+      authResult.isInternalService === true && !isRecurring;
+    const originalAmount = trustsReportEvidence
+      ? resolveWalletCaptureOriginalAmount({
+          originalAmount: tx.originalAmount,
+          originalCurrency: tx.originalCurrency,
+          currency,
+        })
+      : null;
+    const reportKind = trustsReportEvidence
+      ? normalizeWalletCaptureReportKind(tx.reportKind)
+      : null;
+    // The claim has the last word: an original amount the exchange rate
+    // contradicts is not stored on the transaction.
+    let storedOriginalAmount = originalAmount;
 
     console.log(
       "[save-wallet-transaction] Processing:",
@@ -1894,6 +1983,9 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
               ? "ambiguous_symbol"
               : null,
         currencyAmbiguous: notificationCurrencyAmbiguous,
+        originalAmountCents: originalAmount?.amountCents ?? null,
+        originalCurrency: originalAmount?.currency ?? null,
+        reportKind,
         // Reporting apps name one payee differently or omit it, so merchant
         // text is not match evidence. A recurring template is not a completed
         // purchase.
@@ -1929,6 +2021,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       }
 
       captureEventClaimId = captureClaim.claimId ?? null;
+      if (captureClaim.originalAmountUnconfirmed) storedOriginalAmount = null;
     } catch (dedupError) {
       console.error(
         "[save-wallet-transaction] Wallet logical deduplication failed:",
@@ -2305,6 +2398,14 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       ? null
       : (resolvedMerchantIdentity?.merchantStructuredName ??
         structuredMerchantForStorage);
+    // The charged amount is the transaction; the merchant's amount is kept
+    // beside it. Nothing here is converted.
+    const originalAmountPatch = storedOriginalAmount
+      ? {
+          original_amount_cents: storedOriginalAmount.amountCents,
+          original_currency: storedOriginalAmount.currency,
+        }
+      : {};
     const transactionRecord = {
       id: transactionId,
       contact_id: contactId,
@@ -2329,6 +2430,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       household_id: householdId,
       account_id: accountId,
       wallet_capture_idempotency_key: requestIdempotencyKey,
+      ...originalAmountPatch,
     };
     let preparedHouseholdSplit: ReturnType<
       typeof buildHouseholdSplitRecords
@@ -2531,6 +2633,23 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         );
       } else if (enrichedExpense) {
         expense = enrichedExpense;
+      }
+    }
+
+    // The household RPC inserts a fixed list of columns, so the original
+    // amount of a split capture is written afterwards. It is not part of the
+    // split, and a failure leaves a correct transaction without it.
+    if (atomicResult != null && storedOriginalAmount) {
+      const { error: originalAmountError } = await supabase
+        .from("expenses")
+        .update(originalAmountPatch)
+        .eq("id", transactionId)
+        .eq("user_id", userId);
+      if (originalAmountError) {
+        console.warn(
+          "[save-wallet-transaction] Original amount not stored on a split capture; capture remains saved",
+          { captureSource, code: originalAmountError.code ?? null },
+        );
       }
     }
 

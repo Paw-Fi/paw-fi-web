@@ -2,6 +2,8 @@ import {
   currencyMarkerOf,
   resolveCurrencyMarker,
 } from "./currency-normalize.ts";
+import { amountPrecisionIssue } from "./currency-precision.ts";
+import { VALID_CURRENCIES } from "./currency-validator.ts";
 import {
   hasAmbiguousCurrencyEvidenceInOCRText,
   resolveCurrencyFromOCR,
@@ -46,6 +48,72 @@ const AI_ACCOUNT_CURRENCY_EVIDENCE = "ai_account_context";
 const AI_USER_PREFERENCE_CURRENCY_EVIDENCE = "ai_user_preference";
 
 export const WALLET_CAPTURE_CLAIM_STALE_MS = 10 * 60 * 1000;
+
+/**
+ * What a notice is about, as the classifier reads it in any language. One app
+ * can send several kinds about one payment; two notices of the same kind
+ * through one app are two payments. Also the values the claim accepts.
+ */
+export const WALLET_CAPTURE_REPORT_KINDS = [
+  // The payment itself is the subject: a payment, receipt or transfer notice.
+  "payment_confirmation",
+  // An account, card or allowance is the subject: a debit or credit posted to
+  // it, or what remains on it.
+  "account_movement",
+  // Only that a transaction exists, with no counterparty or account detail.
+  "activity_alert",
+] as const;
+
+export type WalletCaptureReportKind =
+  (typeof WALLET_CAPTURE_REPORT_KINDS)[number];
+
+/** A known kind of notice, or null: an unknown kind is no evidence. */
+export function normalizeWalletCaptureReportKind(
+  value: unknown,
+): WalletCaptureReportKind | null {
+  const kind = typeof value === "string" ? value.trim() : "";
+  return (
+    WALLET_CAPTURE_REPORT_KINDS.find((candidate) => candidate === kind) ?? null
+  );
+}
+
+export interface WalletCaptureOriginalAmount {
+  amountCents: number;
+  currency: string;
+}
+
+/**
+ * The amount in the merchant's currency that a report states beside the
+ * amount charged to the account. Null unless it is a positive amount the
+ * ledger can record, in a supported currency other than the charged one:
+ * unusable evidence is dropped, it never refuses the capture.
+ */
+export function resolveWalletCaptureOriginalAmount(params: {
+  originalAmount: unknown;
+  originalCurrency: unknown;
+  currency: string;
+}): WalletCaptureOriginalAmount | null {
+  const amount = params.originalAmount;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+  const code = typeof params.originalCurrency === "string"
+    ? params.originalCurrency.trim().toUpperCase()
+    : "";
+  if (
+    !code ||
+    !(VALID_CURRENCIES as readonly string[]).includes(code) ||
+    code === params.currency.trim().toUpperCase() ||
+    amountPrecisionIssue(amount, code) !== null
+  ) {
+    return null;
+  }
+  const amountCents = Math.round(amount * 100);
+  // wallet_capture_events stores an integer.
+  return amountCents > 0 && amountCents <= 2_147_483_647
+    ? { amountCents, currency: code }
+    : null;
+}
 
 // The merchant part of keys written before 2026-12: only ASCII letters and
 // digits survived, so every merchant written in another script produced the

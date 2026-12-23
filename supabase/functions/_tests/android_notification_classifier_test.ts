@@ -21,6 +21,7 @@ import {
   httpStatusForAndroidNotificationFailure,
   normalizeAndroidNotificationClassification,
   NOTIFICATION_CAPTURE_MAX_REQUEST_BYTES,
+  withSupportedReportEvidence,
 } from "../shared/android-notification-classifier.ts";
 
 const fallbackDate = "2026-07-15";
@@ -2363,5 +2364,313 @@ Deno.test(
       ),
       true,
     );
+  },
+);
+
+// ── Report evidence: one payment, however it is reported ────────────────────
+// A purchase abroad is reported in the merchant's currency by a wallet and in
+// the account's by the bank; one app can send two kinds of notice about one
+// payment. The classifier reads both facts so the server can save it once.
+
+// Polish: PLN 71.00 at the till, charged as EUR 16.09.
+const abroadNotice = "Zapłacono 16,09 € (PLN71) w Żabka";
+function abroadArgs(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return saveArgs({
+    amount: 16.09,
+    amountEvidenceRaw: "16,09 €",
+    currency: "EUR",
+    currencyEvidenceRaw: "€",
+    merchant: "Żabka",
+    merchantEvidenceRaw: "Żabka",
+    directionEvidenceRaw: "Zapłacono",
+    completionEvidenceRaw: "Zapłacono",
+    transactionEvidenceRaw: abroadNotice,
+    category: "groceries",
+    originalAmount: 71,
+    originalCurrency: "PLN",
+    originalAmountEvidenceRaw: "(PLN71)",
+    reportKind: "payment_confirmation",
+    ...overrides,
+  });
+}
+function promptOf(request: Record<string, unknown>): string {
+  return String(
+    (
+      (request.contents as Array<Record<string, unknown>>)[0]
+        .parts as Array<Record<string, unknown>>
+    )[0].text,
+  );
+}
+
+Deno.test(
+  "a purchase abroad keeps the charged amount and carries the merchant's amount as evidence",
+  async () => {
+    const capturedRequests: Array<{
+      model: string;
+      request: Record<string, unknown>;
+    }> = [];
+    const notification = {
+      packageName: "com.bank.app",
+      sourceAppLabel: "Bank",
+      text: abroadNotice,
+    };
+    const result = await classifyAndroidNotification({
+      genAI: fakeGenAIResponses(
+        [
+          { text: () => JSON.stringify(abroadArgs()) },
+          { text: () => "APPROVE" },
+        ],
+        [],
+        capturedRequests,
+      ),
+      notification,
+      fallbackDate,
+      accountCurrency: "EUR",
+      expenseCategories: ["groceries"],
+      incomeCategories: ["other income"],
+    });
+
+    assertEquals(result.action, "save_transaction");
+    assertEquals(result.amount, 16.09);
+    assertEquals(result.currency, "EUR");
+    assertEquals(result.originalAmount, 71);
+    assertEquals(result.originalCurrency, "PLN");
+    assertEquals(result.reportKind, "payment_confirmation");
+
+    const transaction = buildNotificationCaptureTransaction(
+      notification,
+      result,
+      "EUR",
+    );
+    assertEquals(transaction.amount, 16.09);
+    assertEquals(transaction.currency, "EUR");
+    assertEquals(transaction.originalAmount, 71);
+    assertEquals(transaction.originalCurrency, "PLN");
+    assertEquals(transaction.reportKind, "payment_confirmation");
+
+    // Asked for by meaning, as optional fields of the structured answer.
+    const classifierPrompt = promptOf(capturedRequests[0].request);
+    assertStringIncludes(
+      classifierPrompt,
+      "Decide them by meaning in every language, script, number format and currency notation",
+    );
+    assertStringIncludes(
+      classifierPrompt,
+      "amount and currency stay the amount charged to the account",
+    );
+    const schema = (
+      capturedRequests[0].request.generationConfig as {
+        responseSchema: {
+          properties: Record<string, { enum?: string[] }>;
+          required: string[];
+        };
+      }
+    ).responseSchema;
+    assertEquals(schema.properties.reportKind.enum, [
+      "payment_confirmation",
+      "account_movement",
+      "activity_alert",
+    ]);
+    for (
+      const field of [
+        "originalAmount",
+        "originalCurrency",
+        "originalAmountEvidenceRaw",
+        "reportKind",
+      ]
+    ) {
+      assertEquals(field in schema.properties, true);
+      assertEquals(schema.required.includes(field), false);
+    }
+    // The verifier judges the movement only: it never sees report evidence,
+    // so a doubt about it cannot cost the capture its approval.
+    const verifierPrompt = promptOf(capturedRequests[1].request);
+    for (const field of ["originalAmount", "reportKind", "payment_confirmation"]) {
+      assertEquals(verifierPrompt.includes(field), false);
+    }
+  },
+);
+
+Deno.test(
+  "an original amount the notification does not state is dropped and the capture is still saved",
+  async () => {
+    const result = await classifyAndroidNotification({
+      genAI: fakeGenAIResponses([
+        {
+          text: () =>
+            JSON.stringify(
+              abroadArgs({ originalAmountEvidenceRaw: "PLN 71,00" }),
+            ),
+        },
+        { text: () => "APPROVE" },
+      ]),
+      notification: { packageName: "com.bank.app", text: abroadNotice },
+      fallbackDate,
+      accountCurrency: "EUR",
+      expenseCategories: ["groceries"],
+      incomeCategories: ["other income"],
+    });
+    assertEquals(result.action, "save_transaction");
+    assertEquals(result.amount, 16.09);
+    assertEquals(result.currency, "EUR");
+    assertEquals(result.originalAmount, undefined);
+    assertEquals(result.originalCurrency, undefined);
+    assertEquals(result.reportKind, "payment_confirmation");
+  },
+);
+
+Deno.test(
+  "an original amount needs a verbatim fragment that states that amount in that currency alone, in any script",
+  () => {
+    for (
+      const [name, text, originalAmount, originalCurrency, fragment, kept] of [
+        ["a code beside the amount", "Paid €16.09 (PLN71) at Żabka", 71, "PLN", "(PLN71)", true],
+        ["a sign only one currency uses", "Zapłacono 16,09 € (71,00 zł) w Żabka", 71, "PLN", "71,00 zł", true],
+        ["Arabic script and digits", "دفعت 16.09 € (٧١٫٠٠ د.إ)", 71, "AED", "٧١٫٠٠ د.إ", true],
+        ["a Japanese notice with a code", "お支払い €16.09（JPY 2,500）", 2500, "JPY", "JPY 2,500", true],
+        ["a prefixed dollar", "Paid €16.09 (US$18.40) at Shop", 18.4, "USD", "US$18.40", true],
+        ["a currency name", "Paid €16.09 (71 złotych)", 71, "PLN", "71 złotych", true],
+        ["a bare dollar sign", "Paid €16.09 ($18.40) at Shop", 18.4, "USD", "$18.40", false],
+        ["a yen-or-yuan sign", "お支払い €16.09（¥2,500）", 2500, "JPY", "¥2,500", false],
+        ["a character several currencies share", "支付 €16.09（120.00元）", 120, "CNY", "120.00元", false],
+        ["an abbreviation several currencies share", "Betalt 16,09 € (120 kr)", 120, "SEK", "120 kr", false],
+        ["a fragment that is not in the notification", "Paid €16.09 (PLN71) at Żabka", 71, "PLN", "PLN 71.00", false],
+        ["no fragment", "Paid €16.09 (PLN71) at Żabka", 71, "PLN", undefined, false],
+        ["a currency name in Devanagari digits", "भुगतान €13.20 (१२५० रुपये)", 1250, "INR", "१२५० रुपये", true],
+        ["a currency name in Thai", "ชำระ €12.50 (500 บาท)", 500, "THB", "500 บาท", true],
+        // Nothing else reviews these fields: a figure the fragment does not
+        // write, or a currency it does not name, must not pass.
+        ["a converted amount quoted from the whole notice", "Paid €16.09 at Shop", 18.4, "USD", "Paid €16.09 at Shop", false],
+        ["the charged amount's own fragment", "Paid €16.09 at Shop", 71, "PLN", "€16.09", false],
+        ["a misread digit", "Paid €16.09 (PLN71) at Żabka", 75, "PLN", "(PLN71)", false],
+        ["a misread digit in Arabic digits", "دفعت 16.09 € (٧١٫٠٠ د.إ)", 77, "AED", "٧١٫٠٠ د.إ", false],
+        ["a fragment that names another currency", "Paid €16.09 (PLN71) at Żabka", 71, "CZK", "(PLN71)", false],
+        ["a fragment that also holds the charged amount", "Paid €16.09 (PLN71) at Żabka", 71, "PLN", "€16.09 (PLN71)", false],
+      ] as const
+    ) {
+      const proposed = classification({
+        amount: 16.09,
+        currency: "EUR",
+        originalAmount,
+        originalCurrency,
+        originalAmountEvidenceRaw: fragment,
+        reportKind: "payment_confirmation",
+      });
+      const result = withSupportedReportEvidence(
+        { packageName: "com.bank.app", text },
+        proposed,
+      );
+      assertEquals(result.originalAmount, kept ? originalAmount : undefined, name);
+      assertEquals(
+        result.originalCurrency,
+        kept ? originalCurrency : undefined,
+        name,
+      );
+      // Nothing else about the transaction changes either way.
+      assertEquals(
+        { ...result, originalAmount, originalCurrency, originalAmountEvidenceRaw: fragment },
+        proposed,
+        name,
+      );
+    }
+  },
+);
+
+Deno.test("unusable report evidence is dropped without rejecting the transaction", () => {
+  for (
+    const overrides of [
+      { originalCurrency: "EUR" },
+      { originalCurrency: "ZZZ" },
+      { originalCurrency: "zł" },
+      { originalCurrency: undefined },
+      { originalAmount: 0 },
+      { originalAmount: -71 },
+      { originalAmount: "71" },
+      { originalAmount: 1250.5, originalCurrency: "JPY" },
+      { originalAmount: 5.125, originalCurrency: "KWD" },
+      { originalAmountEvidenceRaw: "" },
+    ]
+  ) {
+    const result = normalizeAndroidNotificationClassification(
+      abroadArgs(overrides),
+      fallbackDate,
+      "test-model",
+    );
+    const label = JSON.stringify(overrides);
+    assertEquals(result.action, "save_transaction", label);
+    assertEquals(result.amount, 16.09, label);
+    assertEquals(result.currency, "EUR", label);
+    assertEquals(result.originalAmount, undefined, label);
+    assertEquals(result.originalCurrency, undefined, label);
+    assertEquals(result.originalAmountEvidenceRaw, undefined, label);
+    assertEquals(result.reportKind, "payment_confirmation", label);
+  }
+  const unknownKind = normalizeAndroidNotificationClassification(
+    abroadArgs({ reportKind: "balance_notice" }),
+    fallbackDate,
+    "test-model",
+  );
+  assertEquals(unknownKind.action, "save_transaction");
+  assertEquals(unknownKind.reportKind, undefined);
+  assertEquals(unknownKind.originalAmount, 71);
+});
+
+Deno.test(
+  "two kinds of notice from one app about one payment each carry their kind to the capture",
+  async () => {
+    // Chinese: a payment notice naming the payee, then a notice about the
+    // family card the payment was charged to, which names no payee.
+    for (
+      const [text, reportKind, merchant] of [
+        ["你已成功付款35.00元给便利蜂", "payment_confirmation", "便利蜂"],
+        ["你的亲情卡已支出35.00元，本月剩余额度465.00元", "account_movement", undefined],
+      ] as const
+    ) {
+      const notification = {
+        packageName: "pay.example",
+        sourceAppLabel: "支付宝",
+        text,
+      };
+      const result = await classifyAndroidNotification({
+        genAI: fakeGenAIResponses([
+          {
+            text: () =>
+              JSON.stringify(
+                saveArgs({
+                  amount: 35,
+                  amountEvidenceRaw: "35.00元",
+                  currency: "CNY",
+                  currencyEvidenceRaw: "元",
+                  currencySource: "account_context",
+                  merchant,
+                  merchantEvidenceRaw: merchant,
+                  directionEvidenceRaw: text,
+                  completionEvidenceRaw: text,
+                  transactionEvidenceRaw: text,
+                  category: "groceries",
+                  reportKind,
+                }),
+              ),
+          },
+          { text: () => "APPROVE" },
+        ]),
+        notification,
+        fallbackDate,
+        accountCurrency: "CNY",
+        expenseCategories: ["groceries"],
+        incomeCategories: ["other income"],
+      });
+      assertEquals(result.action, "save_transaction", text);
+      assertEquals(result.amount, 35, text);
+      assertEquals(result.reportKind, reportKind, text);
+      assertEquals(
+        buildNotificationCaptureTransaction(notification, result, "CNY")
+          .reportKind,
+        reportKind,
+        text,
+      );
+    }
   },
 );

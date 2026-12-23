@@ -256,6 +256,8 @@ async function fixture(options = {}) {
           },
           error: options.claimError ?? null,
         };
+      if (name === "apply_wallet_capture_charged_amount_to_split_v1")
+        return { data: options.appliedToSplit ?? false, error: null };
       if (
         name === "finalize_android_wallet_capture_event" ||
         name === "release_android_wallet_capture_event"
@@ -1801,4 +1803,293 @@ test("a failed insert is reported once as an unsaved capture, without the transa
   const text = JSON.stringify(f.reports.map(({ context }) => context));
   for (const content of ["佐藤商店", "牛乳と卵", "Visa 4242", "12.99"])
     assert.equal(text.includes(content), false, content);
+});
+
+// ── Report evidence: one payment, however it is reported ────────────────────
+// What a notice says beyond one amount (the same payment in the merchant's
+// currency, what kind of notice it is) is read by the internal classifier and
+// lets the claim recognise one payment reported twice.
+
+const abroad = {
+  merchantName: "Żabka",
+  amount: 16.09,
+  currency: "EUR",
+  date: "2026-10-21",
+  originalAmount: 71,
+  originalCurrency: "PLN",
+  reportKind: "payment_confirmation",
+};
+const abroadFixture = (options = {}) =>
+  fixture({
+    claim: claimed,
+    internalService: true,
+    walletCurrency: "EUR",
+    preferredCurrency: "EUR",
+    ...options,
+  });
+const claimArgs = (f) =>
+  f.rpcCalls.find((call) => call.name === "claim_wallet_capture_event_v3").args;
+const storesOriginalAmount = (row) =>
+  Object.hasOwn(row, "original_amount_cents") ||
+  Object.hasOwn(row, "original_currency");
+
+test("the classifier's report evidence reaches the claim and the transaction", async () => {
+  const f = await abroadFixture();
+  const result = await f.send("android_notification_listener", {
+    transaction: abroad,
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const args = claimArgs(f);
+  assert.equal(args.p_amount_cents, 1609);
+  assert.equal(args.p_currency, "EUR");
+  assert.equal(args.p_original_amount_cents, 7100);
+  assert.equal(args.p_original_currency, "PLN");
+  assert.equal(args.p_report_kind, "payment_confirmation");
+  // The charged amount is the transaction; nothing is converted.
+  assert.equal(f.inserts.length, 1);
+  assert.equal(f.inserts[0].amount_cents, 1609);
+  assert.equal(f.inserts[0].currency, "EUR");
+  assert.equal(f.inserts[0].original_amount_cents, 7100);
+  assert.equal(f.inserts[0].original_currency, "PLN");
+});
+
+for (const source of SOURCES) {
+  test(`${source}: report evidence sent by a client is ignored`, async () => {
+    const f = await abroadFixture({ internalService: false });
+    const result = await f.send(source, { transaction: abroad });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const args = claimArgs(f);
+    assert.equal(args.p_original_amount_cents, null);
+    assert.equal(args.p_original_currency, null);
+    assert.equal(args.p_report_kind, null);
+    assert.equal(f.inserts[0].amount_cents, 1609);
+    assert.equal(storesOriginalAmount(f.inserts[0]), false);
+  });
+}
+
+test("an original amount the exchange rate contradicts is offered to the claim but not stored", async () => {
+  const f = await abroadFixture({
+    claim: { ...claimed, originalAmountUnconfirmed: true },
+  });
+  const result = await f.send("android_notification_listener", {
+    transaction: abroad,
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(claimArgs(f).p_original_amount_cents, 7100);
+  assert.equal(f.inserts[0].amount_cents, 1609);
+  assert.equal(storesOriginalAmount(f.inserts[0]), false);
+});
+
+for (const [name, evidence] of Object.entries({
+  "the charged currency": { originalAmount: 71, originalCurrency: "eur" },
+  "a currency Moneko does not support": { originalAmount: 71, originalCurrency: "ZZZ" },
+  "no currency": { originalAmount: 71, originalCurrency: null },
+  "an amount that is not positive": { originalAmount: 0, originalCurrency: "PLN" },
+  "an amount that is not a number": { originalAmount: "71", originalCurrency: "PLN" },
+  "decimals its currency does not have": { originalAmount: 1250.5, originalCurrency: "JPY" },
+  "decimals the ledger cannot record": { originalAmount: 5.125, originalCurrency: "KWD" },
+  "an amount the ledger cannot hold": { originalAmount: 3e7, originalCurrency: "PLN" },
+})) {
+  test(`an original amount with ${name} is dropped and the capture is still saved`, async () => {
+    const f = await abroadFixture();
+    const result = await f.send("android_notification_listener", {
+      transaction: { ...abroad, ...evidence },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const args = claimArgs(f);
+    assert.equal(args.p_original_amount_cents, null);
+    assert.equal(args.p_original_currency, null);
+    assert.equal(args.p_report_kind, "payment_confirmation");
+    assert.equal(f.inserts[0].amount_cents, 1609);
+    assert.equal(storesOriginalAmount(f.inserts[0]), false);
+  });
+}
+
+test("an original amount in a currency without decimals is kept in hundredths", async () => {
+  const f = await abroadFixture();
+  await f.send("android_notification_listener", {
+    transaction: { ...abroad, originalAmount: 2500, originalCurrency: "jpy" },
+  });
+  assert.equal(claimArgs(f).p_original_amount_cents, 250000);
+  assert.equal(claimArgs(f).p_original_currency, "JPY");
+  assert.equal(f.inserts[0].original_amount_cents, 250000);
+});
+
+test("a kind of notice the server does not know is no evidence", async () => {
+  const f = await abroadFixture();
+  const result = await f.send("android_notification_listener", {
+    transaction: { ...abroad, reportKind: "balance_notice" },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(claimArgs(f).p_report_kind, null);
+  assert.equal(claimArgs(f).p_original_amount_cents, 7100);
+});
+
+test("a recurring template carries no report evidence", async () => {
+  const f = await abroadFixture();
+  await f.send("android_notification_listener", {
+    transaction: {
+      ...abroad,
+      isRecurring: true,
+      recurrenceRule: { frequency: "monthly", anchor_date: "2026-10-21" },
+    },
+  });
+  const args = claimArgs(f);
+  assert.equal(args.p_cross_source_match_eligible, false);
+  assert.equal(args.p_original_amount_cents, null);
+  assert.equal(args.p_original_currency, null);
+  assert.equal(args.p_report_kind, null);
+});
+
+test("a report joined to a saved payment answers with the transaction as it is stored now", async () => {
+  const f = await abroadFixture({
+    claim: {
+      status: "duplicate",
+      claimId: "second-report",
+      expenseId: "saved-expense",
+      // Saved at the till as PLN 71.00, corrected by this report.
+      amountCents: 1609,
+      currency: "EUR",
+      category: "groceries",
+      reason: "cross_source_wallet_capture",
+      evidence: "stated_original_amount",
+      chargedAmountApplied: true,
+    },
+  });
+  const result = await f.send("android_notification_listener", {
+    transaction: abroad,
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.duplicate, true);
+  assert.equal(result.body.data.id, "saved-expense");
+  assert.equal(result.body.data.amount_cents, 1609);
+  assert.equal(result.body.data.currency, "EUR");
+  assert.equal(
+    result.body.meta.deduplicationReason,
+    "cross_source_wallet_capture",
+  );
+  assert.equal(f.inserts.length, 0);
+  // Which evidence joined them is logged as bounded codes, never content.
+  const merged = f.logs
+    .map((entry) => plain(entry.args[1] ?? null))
+    .filter((detail) => detail?.outcome === "merged");
+  assert.deepEqual(merged, [
+    {
+      captureSource: "android_notification_listener",
+      outcome: "merged",
+      reason: "cross_source_wallet_capture",
+      evidence: "stated_original_amount",
+      chargedAmountApplied: true,
+    },
+  ]);
+});
+
+// A transaction split between Space members is not rewritten by the claim:
+// the database corrects it together with the members' shares, in one step
+// the handler asks for.
+const splitAtTill = {
+  status: "duplicate",
+  claimId: "second-report",
+  expenseId: "saved-expense",
+  amountCents: 7100,
+  currency: "PLN",
+  category: "groceries",
+  reason: "cross_source_wallet_capture",
+  evidence: "stated_original_amount",
+  chargedAmountApplied: false,
+  chargedAmountDeferred: true,
+};
+const splitCorrection = "apply_wallet_capture_charged_amount_to_split_v1";
+const mergedLog = (f) =>
+  f.logs
+    .map((entry) => plain(entry.args[1] ?? null))
+    .filter((detail) => detail?.outcome === "merged");
+
+test("a split transaction saved at the till is corrected through the database step and answered in the charged amount", async () => {
+  const f = await abroadFixture({ claim: splitAtTill, appliedToSplit: true });
+  const result = await f.send("android_notification_listener", {
+    transaction: abroad,
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(
+    f.rpcCalls
+      .filter((call) => call.name === splitCorrection)
+      .map((call) => plain(call.args)),
+    [{ p_claim_id: "second-report" }],
+  );
+  assert.equal(result.body.duplicate, true);
+  assert.equal(result.body.data.id, "saved-expense");
+  assert.equal(result.body.data.amount_cents, 1609);
+  assert.equal(result.body.data.currency, "EUR");
+  assert.equal(f.inserts.length, 0);
+  assert.equal(mergedLog(f)[0].chargedAmountApplied, true);
+});
+
+test("a split transaction stays as the first report saved it when the database declines the correction", async () => {
+  const f = await abroadFixture({ claim: splitAtTill, appliedToSplit: false });
+  const result = await f.send("android_notification_listener", {
+    transaction: abroad,
+  });
+  // The report is still one payment: a success, never a second transaction.
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.duplicate, true);
+  assert.equal(result.body.data.id, "saved-expense");
+  assert.equal(result.body.data.amount_cents, 7100);
+  assert.equal(result.body.data.currency, "PLN");
+  assert.equal(f.inserts.length, 0);
+  assert.deepEqual(f.releases, []);
+  assert.equal(mergedLog(f)[0].chargedAmountApplied, false);
+});
+
+test("a split correction that fails is retried: nothing is cached, and the same report sent again corrects the transaction", async () => {
+  const fail = {
+    [splitCorrection]: { code: "57014", message: "canceling statement" },
+  };
+  // The claim answers a repeat of the report by offering the correction again.
+  const f = await abroadFixture({
+    claim: { ...splitAtTill, reason: "exact_event_key" },
+    appliedToSplit: true,
+    fail,
+  });
+  const send = () =>
+    f.send("android_notification_listener", { transaction: abroad });
+
+  const failed = await send();
+  assert.equal(failed.status, 500, JSON.stringify(failed.body));
+  assert.equal(failed.body.code, "SERVER_ERROR");
+  // The request's claim is released, so the answer is not replayed from cache.
+  assert.deepEqual(f.releases, ["idempotency_keys"]);
+  assert.equal(f.inserts.length, 0);
+  assert.deepEqual(mergedLog(f), []);
+
+  delete fail[splitCorrection];
+  const retried = await send();
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.equal(retried.body.duplicate, true);
+  assert.equal(retried.body.data.id, "saved-expense");
+  assert.equal(retried.body.data.amount_cents, 1609);
+  assert.equal(retried.body.data.currency, "EUR");
+  assert.equal(f.inserts.length, 0);
+  assert.equal(mergedLog(f)[0].chargedAmountApplied, true);
+});
+
+test("the split correction is asked for only when the claim defers it", async () => {
+  for (const claim of [
+    { ...splitAtTill, chargedAmountDeferred: false },
+    { ...splitAtTill, chargedAmountDeferred: undefined, chargedAmountApplied: true },
+    { ...splitAtTill, chargedAmountDeferred: "true" },
+    { ...splitAtTill, claimId: undefined },
+  ]) {
+    const f = await abroadFixture({ claim, appliedToSplit: true });
+    const result = await f.send("android_notification_listener", {
+      transaction: abroad,
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(
+      f.rpcCalls.some((call) => call.name === splitCorrection),
+      false,
+      JSON.stringify(claim),
+    );
+    assert.equal(result.body.data.amount_cents, 7100);
+  }
 });

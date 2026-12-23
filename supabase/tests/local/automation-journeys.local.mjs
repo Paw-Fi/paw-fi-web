@@ -859,6 +859,114 @@ for (const isPortfolio of [false, true]) {
   });
 }
 
+// One payment, however it is reported. Local has no model, so a notification
+// arrives the way classify-notification-capture sends it after reading it:
+// from the internal service, with what the notice says beyond one amount.
+const classifiedNotice = (userId, overrides, transaction) => ({
+  ...walletCapture(overrides, { sourceAppLabel: "Bank", ...transaction }),
+  captureSource: "ios_notification_shortcut",
+  userId,
+});
+const saveClassified = (body) => ok(null, "save-wallet-transaction", body, { headers: internal() });
+
+test("regression: \"save-wallet-transaction\" saves a purchase abroad once: Apple Pay's amount at the till and the bank's charged amount are one transaction in the charged amount", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const pln = await wallet(user, "PLN");
+  const eur = await wallet(user);
+
+  const atTill = walletCapture({ accountId: pln.id }, { amount: 71, currency: "PLN", merchantName: "Żabka" });
+  const till = await ok(user, "save-wallet-transaction", atTill);
+  assert.deepEqual([till.duplicate, till.data.amount_cents, till.data.currency], [false, 7100, "PLN"]);
+  assert.equal(await walletBalance(user, pln.id, "PLN"), 10_000 - 7100);
+
+  const charged = classifiedNotice(user.id, { accountId: eur.id }, {
+    amount: 16.09, currency: "EUR", merchantName: "Zabka Polska",
+    originalAmount: 71, originalCurrency: "PLN", reportKind: "payment_confirmation",
+  });
+  const bank = await saveClassified(charged);
+  assert.deepEqual([bank.duplicate, bank.data.id, bank.data.amount_cents, bank.data.currency],
+    [true, till.data.id, 1609, "EUR"], "the bank's report joins the saved payment and corrects its amount");
+  assert.deepEqual(await sqlJson(`select amount_cents, currency, account_id, original_amount_cents, original_currency
+    from public.expenses where user_id = ${literal(user.id)}`), [{
+    amount_cents: 1609, currency: "EUR", account_id: eur.id, original_amount_cents: 7100, original_currency: "PLN",
+  }], "one transaction: the charged amount, with the merchant's amount beside it");
+  assert.equal(await walletBalance(user, pln.id, "PLN"), 10_000, "the PLN wallet is no longer charged");
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 1609, "the EUR wallet carries the charge");
+  assert.deepEqual((await captureEvents(user.id)).map(({ status }) => status), ["saved", "duplicate"]);
+
+  // Either report sent again finds the one transaction.
+  assert.equal((await ok(user, "save-wallet-transaction", atTill)).data.id, till.data.id);
+  assert.equal((await saveClassified(charged)).data.id, till.data.id);
+  assert.equal((await rowsOf(user.id)).length, 1);
+});
+
+test("regression: \"save-wallet-transaction\" corrects a purchase abroad that is split in a Space to the charged amount, together with each member's share", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const user = await actor();
+  const householdId = await sharedSpace(owner, [user]);
+  await grantPlus(user.id);
+  const eur = (await ok(owner, "save-wallet", { name: "Shared EUR", currency: "EUR", openingBalanceCents: 10_000, householdId })).data;
+  const expense = () => sqlJson(`select amount_cents, currency, account_id, household_id, original_amount_cents, original_currency,
+    split_group_id is not null as split from public.expenses where user_id = ${literal(user.id)} and deleted_at is null`);
+  const shares = (id) => sqlJson(`select g.currency, g.total_amount_cents, l.amount_cents, l.is_settled
+    from public.expense_split_lines l join public.expense_split_groups g on g.id = l.split_group_id
+    where g.expense_id = ${literal(id)} order by l.amount_cents desc`);
+
+  const till = await ok(user, "save-wallet-transaction",
+    walletCapture({ householdId }, { amount: 71, currency: "PLN", merchantName: "Żabka" }));
+  assert.deepEqual([till.duplicate, till.data.amount_cents, till.data.currency], [false, 7100, "PLN"]);
+  assert.deepEqual(await expense(), [{ amount_cents: 7100, currency: "PLN", account_id: null, household_id: householdId,
+    original_amount_cents: null, original_currency: null, split: true }], "a Space capture is split between its members");
+  assert.deepEqual(await shares(till.data.id), [
+    { currency: "PLN", total_amount_cents: 7100, amount_cents: 3550, is_settled: false },
+    { currency: "PLN", total_amount_cents: 7100, amount_cents: 3550, is_settled: false },
+  ]);
+
+  const charged = classifiedNotice(user.id, { householdId, accountId: eur.id }, {
+    amount: 16.09, currency: "EUR", merchantName: "Zabka Polska",
+    originalAmount: 71, originalCurrency: "PLN", reportKind: "payment_confirmation",
+  });
+  const bank = await saveClassified(charged);
+  assert.deepEqual([bank.duplicate, bank.data.id, bank.data.amount_cents, bank.data.currency],
+    [true, till.data.id, 1609, "EUR"], "the bank's report joins the saved payment and corrects it");
+  assert.deepEqual(await expense(), [{ amount_cents: 1609, currency: "EUR", account_id: eur.id, household_id: householdId,
+    original_amount_cents: 7100, original_currency: "PLN", split: true }]);
+  assert.deepEqual(await shares(till.data.id), [
+    { currency: "EUR", total_amount_cents: 1609, amount_cents: 805, is_settled: false },
+    { currency: "EUR", total_amount_cents: 1609, amount_cents: 804, is_settled: false },
+  ], "each member's share follows the charged amount");
+  assert.deepEqual((await captureEvents(user.id)).map(({ status }) => status), ["saved", "duplicate"]);
+
+  // Either report sent again finds the one transaction and changes nothing.
+  assert.equal((await saveClassified(charged)).data.id, till.data.id);
+  assert.equal((await expense()).length, 1);
+  assert.equal((await shares(till.data.id)).length, 2);
+});
+
+test("regression: \"save-wallet-transaction\" saves one payment once when one app sends two kinds of notice about it, and a repeated notice as another purchase", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const cny = await wallet(user, "CNY");
+  const notice = (reportKind, at) => classifiedNotice(user.id,
+    { accountId: cny.id, clientCreatedAt: `${date}T09:30:${at}Z` },
+    { amount: 35, currency: "CNY", merchantName: "便利蜂", sourceAppLabel: "支付宝", reportKind });
+
+  const payment = await saveClassified(notice("payment_confirmation", "00"));
+  assert.equal(payment.duplicate, false);
+  const card = await saveClassified(notice("account_movement", "05"));
+  assert.deepEqual([card.duplicate, card.data.id], [true, payment.data.id], "a card notice about the same payment");
+  const again = await saveClassified(notice("payment_confirmation", "40"));
+  assert.equal(again.duplicate, false, "the same kind of notice again is another purchase");
+  assert.notEqual(again.data.id, payment.data.id);
+  const cardAgain = await saveClassified(notice("account_movement", "45"));
+  assert.deepEqual([cardAgain.duplicate, cardAgain.data.id], [true, again.data.id]);
+
+  assert.deepEqual((await rowsOf(user.id)).map(({ amount_cents, currency }) => [amount_cents, currency]),
+    [[3500, "CNY"], [3500, "CNY"]]);
+  assert.equal(await walletBalance(user, cny.id, "CNY"), 10_000 - 2 * 3500);
+});
+
 // ── provider-fed entry points: they boot and fail closed with no provider, signature or key ──
 
 test("contracts: the provider-fed entry points boot and persist nothing without a verified provider message", { timeout: 240_000 }, async (t) => {
