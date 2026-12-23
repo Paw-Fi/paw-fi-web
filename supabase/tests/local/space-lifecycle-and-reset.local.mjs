@@ -557,6 +557,12 @@ test("space-lifecycle: every split-creating write finalizes its split group and 
 // ---------------------------------------------------------------------------
 // Account deletion of a Space owner
 
+// Each person's plan and whose Plus they have it through.
+const plusOf = (people) => Promise.all(people.map(async ({ id }) => {
+  const [row] = await sqlJson(`select plan, bound_to_user_id as via from public.subscriptions where user_id = ${literal(id)}`);
+  return [row.plan, row.via];
+}));
+
 test("space-lifecycle: when the owner deletes their account the longest-standing member owns the Space and keeps its wallets, Pockets and debts", { timeout: 360_000 }, async () => {
   const [O, A, B] = await Promise.all([actor(), actor(), actor()]);
   await grantPlus(O.id);
@@ -574,6 +580,7 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
   await saveShared(B, householdId, 3000, amounts([[O, 0], [A, 1000], [B, 2000]]));
   await planPockets(O, householdId, "Synthetic Space groceries");
   await planPockets(O, null, "Synthetic own groceries");
+  assert.deepEqual(await plusOf([A, B]), [["plus", O.id], ["plus", O.id]]);
   const pockets = () => sqlJson(`select p.name, p.budget_amount_cents::int as cents, p.user_id, b.user_id as budget_user,
       (select jsonb_agg(l.category order by l.category) from public.envelope_category_links l where l.envelope_id = p.id) as categories
     from public.budget_envelopes p join public.budgets b on b.id = p.budget_id where p.household_id = ${literal(householdId)}`);
@@ -584,6 +591,7 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
 
   assert.deepEqual(await sqlJson(`select id, owner_id from public.households where id in (${literal(householdId)}, ${literal(alone)})`),
     [{ id: householdId, owner_id: B.id }], "the private Space goes with the account");
+  assert.deepEqual(await plusOf([A, B]), [["free", null], ["free", null]], "the deleted owner's Plus ends for the members");
   assert.deepEqual(await sqlJson(`select user_id, role::text as role from public.household_members where household_id = ${literal(householdId)}
     order by role::text`), [{ user_id: A.id, role: "admin" }, { user_id: B.id, role: "owner" }]);
   assert.deepEqual(await pockets(), [{ ...planned, user_id: B.id, budget_user: B.id }]);
@@ -602,6 +610,8 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
   assert.equal((await deleteSpace(A, householdId)).error?.code, "42501");
   // An ordinary member's account deletion keeps the settle screens of the others working too,
   // and a wallet of theirs that others used; an unused one still goes with the account.
+  // Wallets beyond the free ones need Plus.
+  await sql(`update public.subscriptions set plan = 'plus', current_period_end = now() + interval '30 days' where user_id = ${literal(A.id)}`);
   const used = await wallet(A, { name: "Synthetic member wallet", householdId });
   await wallet(A, { name: "Synthetic unused wallet", householdId });
   const paidFrom = await saveShared(B, householdId, 700, amounts([[B, 700]]), { accountId: used.id });
@@ -612,6 +622,31 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
     [{ id: used.id, user_id: B.id, expense: paidFrom }]);
   assert.deepEqual(await sqlJson(`select owner_id from public.households where id = ${literal(householdId)}`), [{ owner_id: B.id }]);
   assert.ifError((await deleteSpace(B, householdId)).error);
+});
+
+test("space-lifecycle: members keep Plus when the Space's new owner pays for it", { timeout: 240_000 }, async () => {
+  const [O, A, B] = await Promise.all([actor(), actor(), actor()]);
+  await grantPlus(O.id);
+  await grantPlus(B.id);
+  await space(O, [{ who: B }, { who: A }], "Synthetic Plus Space");
+  assert.deepEqual(await plusOf([A, B]), [["plus", O.id], ["plus", null]]);
+  assert.equal(unwrap(await O.client.rpc("delete_user_account")).success, true);
+  assert.deepEqual(await plusOf([A, B]), [["plus", B.id], ["plus", null]]);
+});
+
+// The member joined through an invite and has Plus through the owner: each alone also refused the deletion.
+test("space-lifecycle: an unused automatic Space wallet never blocks its owner's account deletion", { timeout: 240_000 }, async () => {
+  const [O, B] = await Promise.all([actor(), actor()]);
+  await grantPlus(O.id);
+  const householdId = await space(O, [{ who: B }], "Synthetic Space");
+  const automatic = (who, id) => sql(`insert into public.accounts (user_id, household_id, name, icon, color, currency, is_system)
+    values (${literal(who.id)}, ${literal(id)}, 'Spending', 'wallet', '#7458FF', 'EUR', true)`);
+  await automatic(B, householdId);
+  assert.equal(unwrap(await B.client.rpc("delete_user_account")).success, true);
+  // The owner is now alone: the Space and its wallet go with the account.
+  await automatic(O, householdId);
+  assert.equal(unwrap(await O.client.rpc("delete_user_account")).success, true);
+  assert.deepEqual(await sqlJson(`select id from public.households where id = ${literal(householdId)}`), []);
 });
 
 test("space-lifecycle: an account deletion that cannot finish leaves the owner and the Space as they were", { timeout: 240_000 }, async () => {

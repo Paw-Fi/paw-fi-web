@@ -15,6 +15,10 @@
 -- "finalized" mark of those splits, so every settlement read of the Space
 -- failed (settlement_data_incomplete_split_group). The other members' shares
 -- are unchanged, so the mark is kept.
+--
+-- A member who joined through an invite, or had Plus through a Space's owner,
+-- could not delete their account either (accepted_requires_user,
+-- subscription_events_user_id_fkey); that works now.
 -- Rollback: re-create delete_user_account() from
 -- 20261205000000_production_schema_baseline.sql and
 -- prevent_system_account_mutation() from
@@ -91,6 +95,8 @@ declare
   v_kept_space_ids uuid[] := '{}'::uuid[];
   v_wallet_ids uuid[];
   v_finalized_splits jsonb;
+  v_borrowers jsonb;
+  v_borrower jsonb;
 begin
   current_user_id := auth.uid();
   if current_user_id is null then
@@ -135,6 +141,8 @@ begin
     raise exception 'account_reset_failed';
   end if;
 
+  -- The reset cleared this; without it no automatic wallet may move or go.
+  perform set_config('moneko.deleting_user_ids', current_user_id::text, true);
   select coalesce(array_agg(wallet.id), '{}'::uuid[])
   into v_wallet_ids
   from public.accounts wallet
@@ -155,7 +163,6 @@ begin
     where wallet.linked_bank_account_id = bank_account.id
       and wallet.id = any(v_wallet_ids)
       and bank_account.user_id = current_user_id;
-    perform set_config('moneko.deleting_user_ids', current_user_id::text, true);
     update public.accounts wallet
     set user_id = household.owner_id, previous_bank_account = null
     from public.households household
@@ -174,6 +181,47 @@ begin
     where line.split_group_id = finalized.split_group_id
       and line.user_id = current_user_id
   );
+
+  -- Whoever had Plus through this user loses it, as when the Space was
+  -- deleted, unless the Space's new owner has Plus. The user's own row goes
+  -- first: ending a borrowed Plus logs an event, which is refused once the
+  -- account is gone.
+  delete from public.subscriptions
+  where user_id = current_user_id;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'user_id', subscription.user_id,
+    'household_id', subscription.bound_to_household_id
+  ) order by subscription.user_id), '[]'::jsonb)
+  into v_borrowers
+  from public.subscriptions subscription
+  where subscription.bound_to_user_id = current_user_id
+    or subscription.bound_to_household_id = any(v_kept_space_ids);
+  for v_borrower in select value from jsonb_array_elements(v_borrowers) loop
+    perform public.remove_household_subscription_binding(
+      (v_borrower ->> 'user_id')::uuid,
+      (v_borrower ->> 'household_id')::uuid
+    );
+  end loop;
+  for v_borrower in
+    select borrower.value
+    from jsonb_array_elements(v_borrowers) borrower
+    join public.household_members member
+      on member.user_id = (borrower.value ->> 'user_id')::uuid
+      and member.household_id = (borrower.value ->> 'household_id')::uuid
+    join public.subscriptions subscription
+      on subscription.user_id = member.user_id
+      and subscription.bound_to_user_id is null
+    where member.household_id = any(v_kept_space_ids)
+  loop
+    perform public.bind_user_to_household_subscription(
+      (v_borrower ->> 'user_id')::uuid,
+      (v_borrower ->> 'household_id')::uuid
+    );
+  end loop;
+
+  -- An accepted invite must name its user (accepted_requires_user).
+  delete from public.invites
+  where invited_user_id = current_user_id and status = 'accepted';
 
   delete from auth.users
   where id = current_user_id;
