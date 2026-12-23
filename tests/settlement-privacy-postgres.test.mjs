@@ -489,3 +489,76 @@ test("members can no longer insert split groups directly", async (t) => {
   }
   assert.equal((await splits(db, A)).split_count, 4);
 });
+
+// A payment whose reply was lost waits on the device, sometimes for days, and
+// is then sent again under its key (Mobile and Desktop outbox, B-28).
+test("a payment sent again later is recorded once, whatever changed since", async (t) => {
+  const { db } = await preparedSpace(t);
+  await db.exec(await migration("20261217102000_former_member_settlement_pair.sql"));
+  const recorded = () => scalar(db, "select count(*)::int as value from household_settlement_events");
+  const leave = (user) => db.query("delete from household_members where user_id = $1", [user]);
+  const { snapshot_token: token } = await calculation(db, B, A);
+  const count = await recorded();
+
+  // Another account on the same device can't record it, nor use up its key.
+  const asOther = await settle(db, C, A, 1000, "lost-reply", token);
+  assert.equal(asOther.status, "snapshot_conflict");
+  assert.equal(await recorded(), count);
+
+  const first = await settle(db, B, A, 1000, "lost-reply", token);
+  assert.equal(first.status, "applied");
+  const again = async (label) => {
+    const answer = await settle(db, B, A, 1000, "lost-reply", token);
+    assert.equal(answer.replayed, true, label);
+    assert.equal(answer.status, "applied", label);
+    assert.equal(answer.settlement_event_id, first.settlement_event_id, label);
+  };
+  await again("at once");
+
+  // A new expense, then everything paid: nothing is owed any more.
+  await db.exec(`
+    insert into expense_split_groups(id, household_id, expense_id, payer_user_id,
+      split_type, currency, total_amount_cents) values
+      ('${id(304)}', '${H}', '${E.other}', '${A}', 'amount', 'EUR', 1200);
+    insert into expense_split_lines(split_group_id, user_id, amount_cents)
+      values ('${id(304)}', '${B}', 1200);
+    insert into household_settlement_finalized_split_groups values ('${id(304)}');
+  `);
+  await again("after a new expense");
+  const open = await calculation(db, B, A);
+  assert.equal(open.net_cents, 7700);
+  assert.equal((await settle(db, B, A, 7700, "rest", open.snapshot_token)).status, "applied");
+  await again("with nothing owed");
+  // A payment that never arrived is not recorded on the changed balance.
+  assert.equal((await settle(db, B, A, 500, "never-arrived", open.snapshot_token)).status, "snapshot_conflict");
+
+  await leave(B);
+  await again("after the payer left");
+  await leave(A);
+  await again("after both left");
+  assert.equal(await recorded(), count + 2);
+
+  // The other person's account is gone, and with it everything between the
+  // two; then the Space. The clients recognize these two messages.
+  await db.exec(`
+    insert into household_members(household_id, user_id) values ('${H}', '${B}');
+    delete from household_settlement_requests_v2;
+    delete from household_settlement_events;
+    delete from expense_split_groups;
+  `);
+  await assert.rejects(() => settle(db, B, A, 1000, "lost-reply", token),
+    { code: "P0001", message: /: member not member of household$/ });
+  await db.exec("delete from household_members");
+  await assert.rejects(() => settle(db, B, A, 1000, "lost-reply", token),
+    { code: "P0001", message: /: actor not member of household$/ });
+});
+
+test("a payment that first arrives after its sender left is still recorded", async (t) => {
+  const { db } = await preparedSpace(t);
+  await db.exec(await migration("20261217102000_former_member_settlement_pair.sql"));
+  const { snapshot_token: token, net_cents: owed } = await calculation(db, B, A);
+  await db.query("delete from household_members where user_id = $1", [B]);
+  const paid = await settle(db, B, A, 1000, "sent-after-leaving", token);
+  assert.equal(paid.status, "applied");
+  assert.equal(paid.pair_balance_after_cents, owed - 1000);
+});
