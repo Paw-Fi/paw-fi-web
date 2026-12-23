@@ -169,7 +169,9 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
     await settle();
   }
   const buttons = [];
+  let text = "";
   const collect = (node) => {
+    if (typeof node === "string") text += node;
     if (Array.isArray(node)) return node.forEach(collect);
     if (!node?.props) return;
     if (node.props.onClick) buttons.push(node);
@@ -177,7 +179,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   };
   collect(tree);
   for (const button of buttons) button.props.onClick();
-  return { visited, requests, navigations };
+  return { visited, requests, navigations, text };
 }
 
 const statuses = ["success", "failed", "canceled", undefined];
@@ -254,4 +256,21 @@ test("a checkout on the Web keeps its own return pages", async () => {
   assert.match(requests[0].successUrl, /^https:\/\/moneko\.io\/checkout\?/);
   const done = await open({ status: "success", session_id: "cs_1" });
   assert.equal(done.navigations[0].to, "/payment-status");
+});
+
+test("a Web address alone never makes the page say a payment worked", async () => {
+  for (const session_id of [undefined, "cs_1"])
+    for (const source of [undefined, "mobile"]) {
+      const { navigations, visited, text } = await open({
+        status: "success",
+        session_id,
+        source,
+      });
+      assert.ok(!text.includes("Payment Successful"), text);
+      assert.deepEqual(visited, []);
+      assert.equal(navigations.length, 1);
+      assert.equal(navigations[0].to, "/payment-status");
+      // Without a session there is nothing to check, so it stays "pending".
+      assert.equal(navigations[0].search.session_id, session_id);
+    }
 });

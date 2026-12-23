@@ -287,7 +287,7 @@ function CheckoutPage() {
       }
 
       // For web checkout, redirect to payment status page
-      if (status === "success" && session_id) {
+      if (status === "success") {
         navigate({
           to: "/payment-status",
           search: {
@@ -613,7 +613,8 @@ function CheckoutPage() {
     checkoutCurrency,
   ]);
 
-  // Render success state
+  // Shown while the app opens; on the Web only /payment-status, which checks
+  // the payment, says that it worked.
   const renderSuccess = () => (
     <motion.div
       variants={itemVariants}
@@ -636,27 +637,17 @@ function CheckoutPage() {
       </div>
 
       <div className="flex gap-4">
-        {isMobileCheckout && redirectUrl ? (
-          <Button
-            onClick={() => {
-              if (typeof window !== "undefined") {
-                window.location.href = `${redirectUrl}?status=success${v ? `&v=${encodeURIComponent(v)}` : ""}&plan=${selectedPlan}`;
-              }
-            }}
-            size="lg"
-            className="rounded-full"
-          >
-            Return to App <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        ) : (
-          <Button
-            onClick={() => navigate({ to: "/dashboard" })}
-            size="lg"
-            className="rounded-full"
-          >
-            Go to Dashboard <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        )}
+        <Button
+          onClick={() => {
+            if (typeof window !== "undefined") {
+              window.location.href = `${redirectUrl}?status=success${v ? `&v=${encodeURIComponent(v)}` : ""}&plan=${selectedPlan}`;
+            }
+          }}
+          size="lg"
+          className="rounded-full"
+        >
+          Return to App <ArrowRight className="ml-2 h-4 w-4" />
+        </Button>
       </div>
     </motion.div>
   );
@@ -867,7 +858,7 @@ function CheckoutPage() {
               )}
 
               {/* Payment Status */}
-              {paymentStatus === "success" && renderSuccess()}
+              {paymentStatus === "success" && redirectUrl && renderSuccess()}
               {paymentStatus === "failed" && renderError()}
               {paymentStatus === "canceled" && renderCanceled()}
 
