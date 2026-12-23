@@ -1806,11 +1806,12 @@ Deno.serve(
         !isPortfolioHousehold &&
         !!existingSplitGroupId;
 
+      let previousPayerUserId: string | null = null;
       if (shouldCleanupPreviousSplitGroup && existingSplitGroupId) {
         const { data: previousSplitGroup, error: previousSplitGroupError } =
           await supabase
             .from("expense_split_groups")
-            .select("id, expense_split_lines(is_settled)")
+            .select("id, payer_user_id, expense_split_lines(is_settled)")
             .eq("id", existingSplitGroupId)
             .maybeSingle();
 
@@ -1826,6 +1827,8 @@ Deno.serve(
           );
         }
 
+        previousPayerUserId =
+          (previousSplitGroup as any)?.payer_user_id ?? null;
         const previousLines = ((previousSplitGroup as any)
           ?.expense_split_lines || []) as { is_settled?: boolean }[];
         const previousHasSettledLines = previousLines.some(
@@ -1883,7 +1886,19 @@ Deno.serve(
         );
 
         if (effectiveSplit.kind !== "skip") {
-          const payerUserId = sanitizeUuid(payerUserIdRaw ?? null) || userId;
+          // Nobody was named, so the editor is not the payer: whoever paid the
+          // previous split stays, else the transaction's creator, as the apps'
+          // split editor shows.
+          const memberIds = members.map(
+            (member: { user_id: string }) => member.user_id,
+          );
+          const payerUserId =
+            sanitizeUuid(payerUserIdRaw ?? null) ||
+            normalizedPayerUserId ||
+            [previousPayerUserId, (expense as any).user_id].find((id) =>
+              memberIds.includes(id),
+            ) ||
+            userId;
           const buildResult = buildHouseholdSplitRecords({
             householdId: targetHouseholdId,
             transactionId: normalizedExpenseId,

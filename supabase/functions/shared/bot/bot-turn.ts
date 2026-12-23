@@ -169,6 +169,7 @@ import {
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
+  UNKNOWN_PAYER_MESSAGE,
   upsertBotSpaceMetaFromToolResult,
 } from "./household-utils.ts";
 import type { loadBotCategoryContext } from "./conversation-context.ts";
@@ -1629,7 +1630,12 @@ export async function runBotTurn(
                         : resolved.candidate.amountMajor || 0,
                       updatesArgs,
                     );
-                    if (splitConfig.payerUserId) {
+                    if (splitConfig.unknownPayer) {
+                      toolResult = toolRefusal(
+                        "MEMBER_NOT_FOUND",
+                        UNKNOWN_PAYER_MESSAGE,
+                      );
+                    } else if (splitConfig.payerUserId) {
                       updates.payer_user_id = splitConfig.payerUserId;
                       updateRequestBody.payerUserId = splitConfig.payerUserId;
                     }

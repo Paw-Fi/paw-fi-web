@@ -155,6 +155,26 @@ Deno.test("a named payer and member splits reach the save, in any script", async
   assertEquals(paidByBob.payerUserId, BOB);
 });
 
+Deno.test("without a named payer none is sent, so an edit keeps its own", async () => {
+  const { client } = fakeSupabase();
+  for (
+    const args of [
+      { split_type: "equal" },
+      { member_splits: [{ member_name: "Alice", percentage: 70 }] },
+      { split_type: "percentage" },
+    ]
+  ) {
+    const config = await resolveHouseholdSplitConfig(
+      client,
+      SPACE,
+      ALICE,
+      100,
+      args,
+    );
+    assertEquals(config.payerUserId, undefined, JSON.stringify(args));
+  }
+});
+
 Deno.test("an equal split the user asked for is sent as equal, in every form", async () => {
   const { client } = fakeSupabase();
   const equal = {

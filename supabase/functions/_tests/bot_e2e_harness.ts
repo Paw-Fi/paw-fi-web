@@ -684,7 +684,14 @@ export async function withBotBackend(
           if (table === "expenses") {
             throw new Error("Financial lookup bypassed the scoped reader");
           }
-          const rows = scenario.tables?.[table] ?? restRows[table]?.() ?? [];
+          const memberId = table === "household_members"
+            ? url.searchParams.get("user_id")
+            : null;
+          const rows = (scenario.tables?.[table] ?? restRows[table]?.() ?? [])
+            .filter((row) =>
+              !memberId?.startsWith("eq.") || row.user_id === undefined ||
+              row.user_id === memberId.slice(3)
+            );
           const wantsObject = (headers.get("Accept") ?? "").includes(
             "vnd.pgrst.object",
           );

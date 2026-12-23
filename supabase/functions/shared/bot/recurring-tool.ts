@@ -16,11 +16,13 @@ import {
 } from "./date-utils.ts";
 import {
   type BotSpaceMeta,
+  ensureHouseholdMember,
   hasExplicitBotSpaceScope,
   hasSplitRequest,
   listBotSpaceIds,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
+  UNKNOWN_PAYER_MESSAGE,
 } from "./household-utils.ts";
 import {
   type LastListedTransaction,
@@ -946,6 +948,40 @@ export async function executeManageRecurringTool(
               params.args,
             )
           : {};
+      if (splitConfig.unknownPayer) {
+        return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
+      }
+      // The confirmation takes the confirming user as payer when none is
+      // given, so a new split carries the series' own payer.
+      let payerUserId = splitConfig.payerUserId;
+      if (!payerUserId && splitConfig.customSplits && series.split_group_id) {
+        const { data: seriesSplit, error: seriesSplitError } =
+          await params.supabase
+            .from("expense_split_groups")
+            .select("payer_user_id")
+            .eq("id", series.split_group_id)
+            .maybeSingle();
+        if (seriesSplitError) {
+          return {
+            ...toolFailure(
+              "PAYER_LOOKUP_FAILED",
+              "Unable to load who pays this recurring transaction right now. Nothing was changed.",
+            ),
+            action,
+          };
+        }
+        const seriesPayerId = seriesSplit?.payer_user_id;
+        if (
+          seriesPayerId &&
+          (await ensureHouseholdMember(
+            params.supabase,
+            series.household_id,
+            seriesPayerId,
+          ))
+        ) {
+          payerUserId = seriesPayerId;
+        }
+      }
       return await invokeRecurringFunction(
         params,
         action,
@@ -976,9 +1012,7 @@ export async function executeManageRecurringTool(
           ...(params.args.update_future_amount !== undefined
             ? { updateFutureAmount: params.args.update_future_amount === true }
             : {}),
-          ...(splitConfig.payerUserId
-            ? { payerUserId: splitConfig.payerUserId }
-            : {}),
+          ...(payerUserId ? { payerUserId } : {}),
           ...(splitConfig.customSplits
             ? { customSplits: splitConfig.customSplits }
             : {}),
@@ -1414,6 +1448,9 @@ export async function executeManageRecurringTool(
           params.args,
         )
       : {};
+  if (splitConfig.unknownPayer) {
+    return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
+  }
 
   const requestBody: Record<string, unknown> = {
     userId: params.userId,

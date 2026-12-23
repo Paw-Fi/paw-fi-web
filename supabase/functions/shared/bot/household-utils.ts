@@ -324,6 +324,9 @@ export async function ensureHouseholdMember(
   return !!data;
 }
 
+export const UNKNOWN_PAYER_MESSAGE =
+  "No member of this space matches the payer's name. Nothing was changed. Ask the user which member paid.";
+
 /** Whether the call carries a split the user asked for. */
 export function hasSplitRequest(
   args: Record<string, unknown> | null | undefined,
@@ -339,7 +342,14 @@ export async function resolveHouseholdSplitConfig(
   actorUserId: string,
   totalAmount: number,
   args: any,
-): Promise<{ payerUserId?: string; customSplits?: CustomSplits }> {
+): Promise<{
+  // Set only when the user named a payer: otherwise a new entry is paid by
+  // the actor, and an edit keeps its stored payer.
+  payerUserId?: string;
+  // The user named a payer who matches no member.
+  unknownPayer?: boolean;
+  customSplits?: CustomSplits;
+}> {
   const payerName = (args.payer_name || args.paid_by || "").toString().trim();
   const splitTypeHint = (args.split_type || "").toString().trim().toLowerCase();
   const memberSplitsRaw = Array.isArray(args.member_splits)
@@ -354,9 +364,14 @@ export async function resolveHouseholdSplitConfig(
     .filter(Boolean);
   if (memberIds.length === 0) return {};
 
-  const payerUserId = payerName
-    ? resolveMemberIdByName(members as any, payerName) || actorUserId
-    : actorUserId;
+  const namedPayerId = payerName
+    ? resolveMemberIdByName(members as any, payerName)
+    : null;
+  const payer = !payerName
+    ? {}
+    : namedPayerId
+    ? { payerUserId: namedPayerId }
+    : { payerUserId: actorUserId, unknownPayer: true };
 
   // The "equal" type tells the save functions that the user chose an equal
   // split. Without any split the Space's default applies.
@@ -365,10 +380,10 @@ export async function resolveHouseholdSplitConfig(
     memberSplits: memberIds.map((userId) => ({ userId })),
   };
   if (splitTypeHint === "equal") {
-    return { payerUserId, customSplits: equalSplits };
+    return { ...payer, customSplits: equalSplits };
   }
   if (!memberSplitsRaw.length) {
-    return { payerUserId };
+    return payer;
   }
 
   const inferredType = (() => {
@@ -405,7 +420,7 @@ export async function resolveHouseholdSplitConfig(
   if (
     ![...byId.values()].some((split) => typeof split?.[valueKey] === "number")
   ) {
-    return { payerUserId };
+    return payer;
   }
 
   const total = Number.isFinite(totalAmount) ? Math.max(0, totalAmount) : 0;
@@ -488,11 +503,11 @@ export async function resolveHouseholdSplitConfig(
       Math.abs((split[valueKey] ?? 0) - firstValue) < 1e-6
     )
   ) {
-    return { payerUserId, customSplits: equalSplits };
+    return { ...payer, customSplits: equalSplits };
   }
 
   return {
-    payerUserId,
+    ...payer,
     customSplits: { splitType: valueKey, memberSplits: fullSplits },
   };
 }
