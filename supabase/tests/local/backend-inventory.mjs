@@ -98,6 +98,7 @@ export const liveSuites = {
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
     "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
     "update-expense", "update-transactions-batch", "archive-wallet", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
+    "delete-expense",
   ],
   "category-catalog-compat.local.mjs": [
     "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",
@@ -160,7 +161,7 @@ export const liveSuites = {
   "space-lifecycle-and-reset.local.mjs": [
     "households-create-invite", "households-accept-invite", "update-preferred-currency", "save-wallet",
     "create-wallet-transfer", "save-expense", "save-income", "confirm-recurring-occurrence", "manage-user-categories",
-    "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense",
+    "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense", "list-wallets",
   ],
   "app-start.local.mjs": [
     "feature-flags-check", "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
