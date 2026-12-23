@@ -304,7 +304,7 @@ function buildTransactionProperties(
       ? {
         ...splitTypeSchema,
         description:
-          "Shared space only: how to split. If omitted, infer from member_splits fields.",
+          "Shared space only: how to split. Use equal only when the user asks for an equal split. Leave out when the user does not say how to split.",
       }
       : splitTypeSchema,
     member_splits: buildMemberSplitsSchema(mode),

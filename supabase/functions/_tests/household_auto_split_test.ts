@@ -481,6 +481,80 @@ Deno.test(
 );
 
 Deno.test(
+  "resolveEffectiveSplit keeps equal percentages and shares the user entered",
+  () => {
+    const defaultConfig: CustomSplits = {
+      splitType: "percentage",
+      memberSplits: [
+        { userId: twoMembers[0].user_id, percentage: 70 },
+        { userId: twoMembers[1].user_id, percentage: 30 },
+      ],
+    };
+    for (
+      const entered of [
+        { splitType: "percentage", value: { percentage: 50 } },
+        { splitType: "shares", value: { shares: 1 } },
+      ]
+    ) {
+      for (const autoSplitEnabled of [true, false]) {
+        assertEquals(
+          resolveEffectiveSplit(
+            {
+              splitType: entered.splitType,
+              memberSplits: twoMembers.map((member) => ({
+                userId: member.user_id,
+                ...entered.value,
+              })),
+            },
+            { autoSplitEnabled, defaultConfig },
+          ),
+          { kind: "customSplits", customSplits: null, source: "explicit" },
+        );
+      }
+    }
+  },
+);
+
+Deno.test(
+  "resolveEffectiveSplit leaves the Space default in place for equal amounts nobody chose",
+  () => {
+    const defaultConfig: CustomSplits = {
+      splitType: "percentage",
+      memberSplits: [
+        { userId: twoMembers[0].user_id, percentage: 70 },
+        { userId: twoMembers[1].user_id, percentage: 30 },
+      ],
+    };
+    // What Mobile's untouched split editor sends, and early AI requests sent.
+    const untouched = {
+      splitType: "amount",
+      memberSplits: twoMembers.map((member) => ({
+        userId: member.user_id,
+        amount: 50,
+      })),
+    };
+    assertEquals(
+      resolveEffectiveSplit(untouched, {
+        autoSplitEnabled: true,
+        defaultConfig,
+      }),
+      {
+        kind: "customSplits",
+        customSplits: defaultConfig,
+        source: "default",
+      },
+    );
+    assertEquals(
+      resolveEffectiveSplit(untouched, {
+        autoSplitEnabled: false,
+        defaultConfig,
+      }),
+      { kind: "skip" },
+    );
+  },
+);
+
+Deno.test(
   "fetchHouseholdAutoSplitSettings rejects a failed settings read instead of disabling splitting",
   async () => {
     const query = {

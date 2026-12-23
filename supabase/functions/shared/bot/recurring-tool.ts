@@ -17,6 +17,7 @@ import {
 import {
   type BotSpaceMeta,
   hasExplicitBotSpaceScope,
+  hasSplitRequest,
   listBotSpaceIds,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
@@ -931,9 +932,7 @@ export async function executeManageRecurringTool(
           )
         : { accountId: series.account_id || null, error: undefined };
       if (wallet.error) return forwardedError(wallet);
-      const hasSplitHints =
-        Array.isArray(params.args.member_splits) &&
-        params.args.member_splits.length > 0;
+      const hasSplitHints = hasSplitRequest(params.args);
       const hasPayerHint =
         typeof params.args.payer_name === "string" &&
         params.args.payer_name.trim().length > 0;
@@ -1395,9 +1394,7 @@ export async function executeManageRecurringTool(
     updates.currency = currency.currency;
   }
 
-  const hasSplitHints =
-    Array.isArray(params.args.member_splits) &&
-    params.args.member_splits.length > 0;
+  const hasSplitHints = hasSplitRequest(params.args);
   const hasPayerHint =
     typeof params.args.payer_name === "string" &&
     params.args.payer_name.trim().length > 0;

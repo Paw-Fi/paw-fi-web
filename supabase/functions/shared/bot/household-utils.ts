@@ -324,6 +324,15 @@ export async function ensureHouseholdMember(
   return !!data;
 }
 
+/** Whether the call carries a split the user asked for. */
+export function hasSplitRequest(
+  args: Record<string, unknown> | null | undefined,
+): boolean {
+  return (Array.isArray(args?.member_splits) &&
+    args.member_splits.length > 0) ||
+    String(args?.split_type || "").trim().toLowerCase() === "equal";
+}
+
 export async function resolveHouseholdSplitConfig(
   supabase: SupabaseLike,
   householdId: string,
@@ -349,12 +358,21 @@ export async function resolveHouseholdSplitConfig(
     ? resolveMemberIdByName(members as any, payerName) || actorUserId
     : actorUserId;
 
+  // The "equal" type tells the save functions that the user chose an equal
+  // split. Without any split the Space's default applies.
+  const equalSplits: CustomSplits = {
+    splitType: "equal",
+    memberSplits: memberIds.map((userId) => ({ userId })),
+  };
+  if (splitTypeHint === "equal") {
+    return { payerUserId, customSplits: equalSplits };
+  }
   if (!memberSplitsRaw.length) {
     return { payerUserId };
   }
 
   const inferredType = (() => {
-    if (["equal", "amount", "percentage", "shares"].includes(splitTypeHint)) {
+    if (["amount", "percentage", "shares"].includes(splitTypeHint)) {
       return splitTypeHint;
     }
     const hasPct = memberSplitsRaw.some(
@@ -380,6 +398,14 @@ export async function resolveHouseholdSplitConfig(
     const memberId = resolveMemberIdByName(members as any, memberName);
     if (!memberId) continue;
     byId.set(memberId, split);
+  }
+  const valueKey = inferredType as "amount" | "percentage" | "shares";
+  // No member was given a value: the values below would all be filled in, and
+  // must not replace the Space's default.
+  if (
+    ![...byId.values()].some((split) => typeof split?.[valueKey] === "number")
+  ) {
+    return { payerUserId };
   }
 
   const total = Number.isFinite(totalAmount) ? Math.max(0, totalAmount) : 0;
@@ -454,11 +480,19 @@ export async function resolveHouseholdSplitConfig(
     }
   }
 
+  const firstValue = fullSplits[0]?.[valueKey] ?? 0;
+  if (
+    fullSplits.length > 1 &&
+    firstValue > 0 &&
+    fullSplits.every((split) =>
+      Math.abs((split[valueKey] ?? 0) - firstValue) < 1e-6
+    )
+  ) {
+    return { payerUserId, customSplits: equalSplits };
+  }
+
   return {
     payerUserId,
-    customSplits: {
-      splitType: inferredType as CustomSplits["splitType"],
-      memberSplits: fullSplits,
-    },
+    customSplits: { splitType: valueKey, memberSplits: fullSplits },
   };
 }

@@ -164,6 +164,7 @@ import {
   type BotSpaceMeta,
   ensureHouseholdMember,
   hasExplicitBotSpaceScope,
+  hasSplitRequest,
   hasUnknownReadSpace,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
@@ -1617,7 +1618,7 @@ export async function runBotTurn(
                     targetHouseholdId &&
                     ((updatesArgs as any).payer_name !== undefined ||
                       (updatesArgs as any).paid_by !== undefined ||
-                      Array.isArray((updatesArgs as any).member_splits))
+                      hasSplitRequest(updatesArgs as Record<string, unknown>))
                   ) {
                     const splitConfig = await resolveHouseholdSplitConfig(
                       supabase,

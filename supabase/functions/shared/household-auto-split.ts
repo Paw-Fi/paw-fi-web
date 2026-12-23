@@ -492,6 +492,16 @@ function isSemanticallyEqualSplit(customSplits: CustomSplits): boolean {
   return false;
 }
 
+/** Equal percentages or shares for several members: always entered by a user. */
+function isChosenEqualSplit(customSplits: CustomSplits): boolean {
+  const [first] = customSplits.memberSplits;
+  if (customSplits.memberSplits.length <= 1) return false;
+  if (customSplits.splitType === "percentage") {
+    return (first.percentage ?? 0) > 0;
+  }
+  return customSplits.splitType === "shares" && (first.shares ?? 0) > 0;
+}
+
 function coerceCustomSplits(raw: unknown): CustomSplits | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -606,6 +616,11 @@ export async function fetchHouseholdAutoSplitSettings(
  * split settings, resolve the effective split behaviour.
  *
  * - If caller explicitly requested an equal split → honour it.
+ * - If caller provided equal percentages or shares → the same equal split.
+ *   Nothing fills those in for the user, so they are always a choice.
+ * - If caller provided equal amounts → not a choice. Mobile's split editor
+ *   starts with them and sends them untouched, and so did early AI requests
+ *   that may still be queued. A client whose user chose them sends "equal".
  * - If caller provided non-equal customSplits → honour them verbatim.
  * - If autoSplitEnabled is false → skip automatic/default splitting.
  * - If autoSplitEnabled is true and a stored default template exists → use it.
@@ -638,8 +653,15 @@ export function resolveEffectiveSplit(
         : { kind: "skip" };
     }
     if (isSemanticallyEqualSplit(coerced)) {
+      if (isChosenEqualSplit(coerced)) {
+        return {
+          kind: "customSplits",
+          customSplits: null,
+          source: "explicit",
+        };
+      }
       console.log(
-        "[household-auto-split] Ignoring equal-like explicit custom splits; using household default when available",
+        "[household-auto-split] Ignoring equal amounts nobody chose; using household default when available",
       );
       return settings.autoSplitEnabled
         ? {
