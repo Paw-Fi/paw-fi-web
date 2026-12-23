@@ -4,12 +4,15 @@ import { formatDate } from "@/lib/utils";
 import { Helmet } from "@dr.pogodin/react-helmet";
 import { motion, useReducedMotion } from "framer-motion";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { HomeHeader } from "@/components/index/header";
 import { Timeline } from "@/components/ui/timeline";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Coins,
+  ExternalLink,
   Landmark,
   Layers,
   Loader2,
@@ -23,16 +26,18 @@ interface InProgressItem {
   icon: LucideIcon;
   status: string;
   color: string;
+  cta: { label: string; href: string };
 }
 
 const inProgressItems: InProgressItem[] = [
   {
-    title: "Web & Desktop Platform",
+    title: "Moneko Desktop",
     description:
-      "Bring Moneko to web and desktop platforms in the next release, so you can manage your finances from even more places.",
+      "Manage your finances on a bigger screen. Moneko Desktop is in beta testing, and you can open it in your browser.",
     icon: Layers,
-    status: "Next release",
+    status: "In beta testing",
     color: "from-blue-500/20 to-violet-500/20",
+    cta: { label: "Try the beta", href: "https://dashboard.moneko.io" },
   },
 ];
 
@@ -74,34 +79,29 @@ function getChangelogGroups(entry: ChangelogEntry): ChangelogGroup[] {
   return [];
 }
 
-const changelogs: ChangelogEntry[] = [
+const mobileChangelogs: ChangelogEntry[] = [
   {
     title: "More Reliable Saving & Smarter Imports",
     date: "2026-12-23",
     version: "6.0.3",
     tags: ["Fix", "AI", "Import", "Pockets", "Recurring"],
     description:
-      "Moneko 6.0.3 keeps entries that need your attention, brings Space selection back to AI entry, and makes file imports, Pockets, and recurring payments more reliable.",
+      "Moneko 6.0.3 makes saving more reliable, brings Space selection back to AI entry, and improves imports, Pockets, and recurring payments.",
     sections: {
       improvements: [
-        "Choose a Space again when adding an expense with AI, including from the text and camera screens",
-        "Expenses and income that couldn't be saved stay available to review, correct, or discard instead of disappearing",
-        "AI entries made while offline remain visible and are retried when you're back online",
-        "File imports can find recurring payments and show whether they'll start a new series or join an existing one; you can also import them as separate transactions",
+        "Choose a Space again when adding an expense with AI",
+        "Entries that couldn't be saved stay available to correct or discard. AI entries made offline are retried when you're back online",
+        "File imports can find recurring payments, which you can review or import as separate transactions",
         "When a document's currency isn't clear, Moneko asks you to choose instead of assuming US dollars",
       ],
       fixes: [
-        "File imports read amounts and currencies more accurately, including Excel cell formats and formulas, and keep descriptions as written. Unclear amounts or currencies are sent for review",
-        "Deleting a Pocket no longer changes the others, Pocket amounts keep their cents, and a refused carry-over change no longer loses the month's plan",
-        "Pocket plans and changes are better protected when you're offline or another change is waiting for review",
-        "Deleting a recorded recurring payment makes it due again, and recurring changes made on another device refresh more reliably",
-        "Editing a transaction or recurring payment keeps its archived wallet unless you choose otherwise; choosing “No wallet” removes the wallet as expected",
-        "Editing a wallet no longer undoes a balance change, and a repeated balance correction is applied only once",
-        "If a settlement's confirmation is lost, it shows as pending; when an exchange rate is missing, Moneko no longer shows a made-up settlement total",
-        "Dates and times across the app follow your selected time zone more consistently",
-        "Numbers entered in currencies without decimal places are interpreted correctly",
-        "Signing out is more reliable when the server doesn't respond, and deleting an account removes its data from the phone",
-        "Android notification capture can recover from a problem with its saved settings, and bank sync is more reliable when a wallet is archived or transactions have been moved",
+        "File imports read amounts and currencies more accurately, including in Excel files",
+        "Pocket changes, carry-over amounts, and plans save more reliably",
+        "Deleting a recorded recurring payment makes it due again, and changes from other devices appear more reliably",
+        "Editing transactions and recurring payments handles archived wallets and “No wallet” correctly",
+        "Wallet balance changes and shared settlement totals are more reliable",
+        "Dates and times follow your selected time zone more consistently",
+        "Sign-out, Android notification capture, and bank sync are more reliable",
       ],
     },
   },
@@ -130,7 +130,7 @@ const changelogs: ChangelogEntry[] = [
           "Send a diagnostic report straight from an error message with the new “Report issue” button",
         ],
       },
-        {
+      {
         title: "🚀 Improvements",
         items: [
           "Faster loading. Transactions, reports, wallets, and recurring items load faster. Once a Space has been checked on your device, Home, Wallets, Reports, and search read from your device instead of waiting on the network",
@@ -1023,18 +1023,58 @@ const changelogs: ChangelogEntry[] = [
   },
 ];
 
+const desktopChangelogs: ChangelogEntry[] = [
+  {
+    title: "Smarter Imports & More Reliable Saving",
+    date: "2026-12-23",
+    version: "6.0.3",
+    tags: ["Fix", "Import", "Pockets", "Recurring", "Household"],
+    description:
+      "Moneko Desktop 6.0.3 brings more control to Pockets and Spaces, smarter imports, and more reliable saving.",
+    sections: {
+      improvements: [
+        "Adjust the amount a Pocket carries into the current month",
+        "See settlement suggestions and send reminders to people in your Space",
+        "File imports can find recurring payments, which you can review or import as separate transactions",
+        "Change the merchant on multiple transactions at once, hide categories, and manage remembered category rules",
+        "Entries that couldn't be saved stay available to correct or discard",
+      ],
+      fixes: [
+        "File imports read amounts and currencies more accurately, including in Excel files",
+        "Pocket plans, wallet balances, and offline changes are more reliable",
+        "Only confirmed recurring payments count as spending",
+        "Editing transactions and recurring payments handles archived wallets and “No wallet” correctly",
+        "Dates and times follow your selected time zone more consistently",
+      ],
+    },
+  },
+  {
+    title: "Desktop Beta Testing Begins",
+    date: "2026-12-17",
+    version: "6.0.2",
+    tags: ["Release", "Beta"],
+    description: "Beta testing of Moneko Desktop started with version 6.0.2.",
+    items: [
+      "Moneko Desktop is now in beta testing. Some things may still change or not work perfectly while we improve it",
+    ],
+  },
+];
+
 export function ChangelogRouteComponent() {
   const prefersReducedMotion = useReducedMotion();
   const { version: requestedVersion } = useSearch({ from: "/changelog" });
+  const [platform, setPlatform] = React.useState("mobile");
 
   const sortedChangelogs = React.useMemo(
     () =>
-      [...changelogs].sort((a, b) => {
-        const dateA = new Date(a.date).getTime();
-        const dateB = new Date(b.date).getTime();
-        return dateB - dateA;
-      }),
-    [],
+      [...(platform === "desktop" ? desktopChangelogs : mobileChangelogs)].sort(
+        (a, b) => {
+          const dateA = new Date(a.date).getTime();
+          const dateB = new Date(b.date).getTime();
+          return dateB - dateA;
+        },
+      ),
+    [platform],
   );
 
   const timelineData = React.useMemo(() => {
@@ -1254,6 +1294,20 @@ export function ChangelogRouteComponent() {
                             {item.description}
                           </p>
                         </div>
+
+                        <Button asChild size="sm">
+                          <a
+                            href={item.cta.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {item.cta.label}
+                            <ExternalLink aria-hidden="true" />
+                            <span className="sr-only">
+                              (opens in a new tab)
+                            </span>
+                          </a>
+                        </Button>
                       </div>
                     </Card>
                   </motion.div>
@@ -1266,7 +1320,21 @@ export function ChangelogRouteComponent() {
           )}
 
           {/* New Clean Timeline Component */}
-          <Timeline data={timelineData} />
+          <Tabs value={platform} onValueChange={setPlatform}>
+            <TabsList
+              aria-label="Changelog platform"
+              className="mx-5 sm:mx-8 lg:mx-10"
+            >
+              <TabsTrigger value="mobile">Mobile</TabsTrigger>
+              <TabsTrigger value="desktop">Desktop</TabsTrigger>
+            </TabsList>
+            <TabsContent value="mobile">
+              <Timeline data={timelineData} />
+            </TabsContent>
+            <TabsContent value="desktop">
+              <Timeline data={timelineData} />
+            </TabsContent>
+          </Tabs>
 
           {/* Footer Callout */}
           <motion.div
