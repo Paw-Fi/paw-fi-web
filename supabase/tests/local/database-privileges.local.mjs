@@ -71,6 +71,7 @@ test("regression: sensitive service-only functions refuse ordinary callers", { t
     },
     register_notification_device: { p_user_id: victim.id, p_platform: "ios", p_push_token: "qa-forged-token" },
     claim_financial_storage_cleanup_job: { p_user_id: victim.id },
+    retry_financial_storage_cleanup_jobs_v1: { p_since: "2026-12-26T00:00:00Z" },
     delete_recurring_series_v1: { p_actor_user_id: victim.id, p_recurring_id: victim.id },
     stop_recurring_series_v1: { p_actor_user_id: victim.id, p_recurring_id: victim.id },
   };

@@ -272,7 +272,7 @@ test("receipts and logos still shown in a Space are found, and the storage clean
       [SUPABASE_JS]: { createClient: () => ({
         from: () => {
           const query = { select: () => query, update: () => query, eq: () => query,
-            maybeSingle: async () => ({ data: { updated_at: "2026-12-23T10:00:00Z" }, error: null }),
+            maybeSingle: async () => ({ data: { updated_at: "2026-12-23T10:00:00Z", financial_data_reset_at: "2026-12-23T10:00:01Z" }, error: null }),
             then: (resolve) => resolve({ error: null }) };
           return query;
         },
