@@ -6,17 +6,19 @@ import { test } from "node:test";
 import { applyMigration, asUser, createSpace, createUser, fullSchema, grantPlus, newId } from "./full-schema-postgres.mjs";
 
 const MIGRATION = "20261226032000_splits_follow_space_members.sql";
+const EVERY_15_DAYS = "20261226070000_recurring_every_15_days_is_daily.sql";
+const RELINK = "20261226033000_relink_series_whose_payer_left.sql";
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const DUE = day(-5);
 
 /** A monthly series of `cents`, paid by `payer`; `lines` is [[user, cents, percentage | shares]]. */
-async function series(db, space, owner, payer, type, lines, { link = true } = {}) {
+async function series(db, space, owner, payer, type, lines, { link = true, frequency = "monthly", from = DUE } = {}) {
   const [id, group] = [newId(), newId()];
   const total = lines.reduce((sum, [, cents]) => sum + cents, 0);
   await db.query(`insert into public.expenses(id, user_id, household_id, date, amount_cents, currency, category, raw_text, is_recurring, recurrence_rule)
     values ($1, $2, $3, $4, $5, 'EUR', 'housing', 'Rent', true, $6)`,
-  [id, owner, space, DUE, total, { frequency: "monthly", interval: 1, anchor_date: DUE }]);
+  [id, owner, space, from, total, { frequency, interval: 1, anchor_date: from }]);
   await db.query(`insert into public.expense_split_groups(id, household_id, expense_id, payer_user_id, split_type, currency, total_amount_cents, is_recurring_template)
     values ($1, $2, $3, $4, $5, 'EUR', $6, true)`, [group, space, id, payer, type, total]);
   for (const [index, [user, cents, value]] of lines.entries()) {
@@ -240,4 +242,50 @@ test("the migration repairs splits that still name someone who left, and only th
   assert.deepEqual(await splitOf(db, healthy.group), before);
   assert.deepEqual(await revision(healthy.id), untouched);
   assert.deepEqual(await defaultSplit(db, elsewhere), kept);
+});
+
+test("a split that lost its link gets it back when its payer left the Space", async (t) => {
+  const { db, ana, ben, cat, dan, space } = await world(t, { until: MIGRATION });
+  const lines = [[ana, 400], [ben, 200], [cat, 200], [dan, 200]];
+  const paidByDan = await series(db, space, ana, dan, "amount", lines, { link: false });
+  const otherAmount = await series(db, space, ana, dan, "amount", lines, { link: false });
+  await db.query("update public.expenses set amount_cents = 900 where id = $1", [otherAmount.id]);
+  await end.leaves(db, space, dan);
+  await applyMigration(db, MIGRATION);
+  await applyMigration(db, RELINK);
+
+  const linked = async (recurring) => (await rows(db, "select split_group_id from public.expenses where id = $1", [recurring.id]))[0].split_group_id;
+  assert.equal(await linked(paidByDan), paidByDan.group);
+  assert.deepEqual(await splitOf(db, paidByDan.group), { payer: null, type: "amount", lines: { [ana]: [500], [ben]: [250], [cat]: [250] } });
+  assert.equal(await linked(otherAmount), null, "a split of another amount is not the series' split");
+});
+
+test("an every-15-days series whose payer left is converted, nudged and confirmed", async (t) => {
+  const { db, ana, ben, cat, dan, space } = await world(t, { until: MIGRATION });
+  // Due 31 and 16 days ago and yesterday, stored as Desktop used to write it.
+  const [first, second, last] = [day(-31), day(-16), day(-1)];
+  const rent = await series(db, space, ana, dan, "amount", [[ana, 400], [ben, 200], [cat, 200], [dan, 200]], { frequency: "semi_monthly", from: first });
+  await end.leaves(db, space, dan);
+  for (const file of [MIGRATION, RELINK, EVERY_15_DAYS]) await applyMigration(db, file);
+
+  const [stored] = await rows(db, "select recurrence_rule rule, split_group_id from public.expenses where id = $1", [rent.id]);
+  assert.deepEqual(stored, { rule: { frequency: "daily", interval: 15, anchor_date: first }, split_group_id: rent.group });
+  const fitted = { type: "amount", lines: { [ana]: [500], [ben]: [250], [cat]: [250] } };
+  assert.deepEqual(await splitOf(db, rent.group), { payer: null, ...fitted });
+
+  // The day after it was due at 09:00, for everyone who is still in the Space.
+  await db.query("select public.enqueue_recurring_overdue_confirmation_nudges_v1($1)", [`${day(0)}T09:05:00Z`]);
+  const nudges = await rows(db, "select id, user_id from public.notification_events where event_type = 'recurring_reminder' and payload ->> 'phase' = 'overdue'");
+  assert.deepEqual(nudges.map((nudge) => nudge.user_id).sort(), [ana, ben, cat].sort());
+  const [{ claimed, early }] = await rows(db, "select public.claim_notification_event($1) claimed, (now() at time zone 'utc')::time < time '09:00' early", [nudges[0].id]);
+  assert.equal(claimed, !early, "before 09:00 it waits");
+
+  // Ben confirms two dates that never became due before, one of them queued with the old split.
+  const old = { splitType: "amount", memberSplits: [[ana, 4], [ben, 2], [cat, 2], [dan, 2]].map(([userId, amount]) => ({ userId, amount })) };
+  assert.deepEqual(await confirm(db, ben, rent, { payer: dan, customSplits: old, date: second }), { payer: ben, ...fitted });
+  assert.deepEqual(await confirm(db, cat, rent, { date: last, customSplits: { ...old, memberSplits: old.memberSplits.slice(0, 3).map((line, index) => ({ ...line, amount: [5, 2.5, 2.5][index] })) } }), { payer: cat, ...fitted });
+
+  // Someone leaves after the conversion: the same rules.
+  await end.leaves(db, space, cat);
+  assert.deepEqual(await splitOf(db, rent.group), { payer: null, type: "amount", lines: { [ana]: [667], [ben]: [333] } });
 });
