@@ -104,10 +104,32 @@ export async function resolveDefaultAccountIdStrict(
   return typeof data === "string" ? data : null;
 }
 
+/**
+ * Machine reason of a refused edit that would put a transaction into a wallet
+ * that is archived, or gone since it was checked. Final: clients never retry
+ * it and never read the message. A row that already is in an archived wallet
+ * keeps it.
+ */
+export const WALLET_UNAVAILABLE_REASON = "WALLET_UNAVAILABLE";
+export const WALLET_UNAVAILABLE_MESSAGE =
+  "This wallet is archived or no longer exists. Choose another wallet.";
+
+/** The refusal of the split writers and of ensure_expense_account_id. */
+export function isWalletUnavailableError(
+  error: { message?: string } | null | undefined,
+): boolean {
+  const message = String(error?.message ?? "");
+  return (
+    message === "Expense account is not available" ||
+    message.endsWith(": target account is not available")
+  );
+}
+
 export async function assertAccountInScope(
   supabase: SupabaseClient,
   accountId: string,
   context: ScopeContext,
+  options: { includeArchived?: boolean } = {},
 ): Promise<boolean> {
   if (!context.userId) return false;
   const { data, error } = await supabase
@@ -124,7 +146,7 @@ export async function assertAccountInScope(
     return false;
   }
 
-  if (data.is_archived) {
+  if (data.is_archived && !options.includeArchived) {
     return false;
   }
 

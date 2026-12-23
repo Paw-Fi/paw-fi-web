@@ -182,6 +182,82 @@ test("regression: archive and restore keep a wallet's history, transfers, Pocket
   assert.deepEqual([after.income, after.spent, after.netWorth], [5000, 2500, 17_500]);
 });
 
+test("regression: every edit of a row in an archived wallet keeps that wallet; no edit puts another row into it", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [member]);
+  const old = await wallet(owner, { name: "Synthetic old", householdId });
+  const current = await wallet(owner, { name: "Synthetic current", householdId });
+  const split = (mine, theirs) => ({ splitType: "amount",
+    memberSplits: [{ userId: owner.id, amount: mine }, { userId: member.id, amount: theirs }] });
+  const start = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  const monthly = (anchor) => ({ date: anchor, isRecurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: anchor } });
+  const shared = { householdId, accountId: old.id, amount: 20, customSplits: split(10, 10) };
+  const spent = await expense(owner, shared);
+  const earned = await income(owner, shared);
+  const series = await expense(owner, { ...shared, ...monthly(start) });
+  const elsewhere = await expense(owner, { ...shared, accountId: current.id });
+  // A confirmed payment of a personal series, and one more slot to confirm.
+  const mine = await wallet(owner, { name: "Synthetic mine" });
+  const mineOld = await wallet(owner, { name: "Synthetic mine old" });
+  const plain = await expense(owner, { accountId: mineOld.id, amount: 20 });
+  const plainElsewhere = await expense(owner, { accountId: mine.id, amount: 20 });
+  const rent = await expense(owner, { accountId: mineOld.id, amount: 30, ...monthly(dayOf(2, 6)) });
+  const confirm = (month) => ({ recurringId: rent.id, scheduledOccurrenceDate: dayOf(month, 6), paidDate: dayOf(month, 6),
+    amount: 30, accountId: mineOld.id, clientRecordId: randomUUID(), idempotencyKey: randomUUID() });
+  await ok(owner, "confirm-recurring-occurrence", confirm(2));
+  for (const { id } of [old, mineOld]) await ok(owner, "archive-wallet", { accountId: id });
+
+  const state = async (id) => (await sqlJson(`select e.account_id as wallet, e.amount_cents::int as cents,
+      (select g.payer_user_id from public.expense_split_groups g where g.id = e.split_group_id) as payer,
+      (select json_agg(l.amount_cents::int order by l.amount_cents) from public.expense_split_lines l where l.split_group_id = e.split_group_id) as lines
+    from public.expenses e where e.id = ${literal(id)}`))[0];
+  const update = (id, updates, extra = {}) => ok(owner, "update-expense", { expenseId: id, updates, ...extra });
+  for (const { id } of [spent, earned, series]) {
+    const before = await state(id);
+    assert.equal(before.wallet, old.id, "archiving keeps the history");
+    await update(id, { amount_cents: 4000 });
+    assert.deepEqual(await state(id), { ...before, cents: 4000, lines: [2000, 2000] });
+    await update(id, {}, { reSplitRequested: true, splitUpdate: split(10, 30) });
+    assert.deepEqual(await state(id), { ...before, cents: 4000, lines: [1000, 3000] });
+    await update(id, { payer_user_id: member.id });
+    assert.deepEqual(await state(id), { ...before, cents: 4000, lines: [1000, 3000], payer: member.id });
+    // Naming the wallet it already has is no new binding.
+    await update(id, { amount_cents: 5000, account_id: old.id });
+    assert.deepEqual([(await state(id)).wallet, (await state(id)).cents], [old.id, 5000]);
+  }
+  assert.equal((await balances(owner, { householdId, includeArchived: true }))[old.id], 0, "5000 in, 5000 out");
+  await update(plain.id, { amount_cents: 2500, account_id: mineOld.id });
+  await ok(owner, "update-transactions-batch", { transactionIds: [plain.id], updates: { category: "dining", account_id: mineOld.id } });
+  assert.deepEqual([(await state(plain.id)).wallet, (await state(plain.id)).cents], [mineOld.id, 2500]);
+
+  // A confirmed payment: amount, and the wallet named or not.
+  const paid = { recurringId: rent.id, scheduledOccurrenceDate: dayOf(2, 6) };
+  for (const change of [{ amount: 31 }, { amount: 32, accountId: mineOld.id }, { description: "Synthetic note" }]) {
+    const { transaction } = (await ok(owner, "update-recurring-occurrence", { ...paid, ...change })).data;
+    assert.equal(transaction.account_id, mineOld.id);
+  }
+  assert.equal((await balances(owner, { includeArchived: true }))[mineOld.id], -(2500 + 3200));
+
+  // New rows stay out, with a final code.
+  const untouched = [await state(elsewhere.id), await state(plainElsewhere.id)];
+  for (const [name, body] of [
+    ["update-expense", { expenseId: elsewhere.id, updates: { account_id: old.id } }],
+    ["update-expense", { expenseId: elsewhere.id, updates: { amount_cents: 4000, account_id: old.id } }],
+    ["update-expense", { expenseId: plainElsewhere.id, updates: { account_id: mineOld.id } }],
+    ["update-transactions-batch", { transactionIds: [plain.id, plainElsewhere.id], updates: { account_id: mineOld.id } }],
+  ]) {
+    const { code, reason } = await refused(owner, name, body, 400);
+    assert.deepEqual([code, reason], ["VALIDATION_ERROR", "WALLET_UNAVAILABLE"], name);
+  }
+  assert.deepEqual([await state(elsewhere.id), await state(plainElsewhere.id)], untouched);
+  assert.equal((await refused(owner, "confirm-recurring-occurrence", confirm(1), 400)).code, "OCCURRENCE_ACCOUNT_SCOPE_MISMATCH");
+  await ok(owner, "update-recurring-occurrence", { ...paid, accountId: mine.id });
+  assert.equal((await refused(owner, "update-recurring-occurrence", { ...paid, accountId: mineOld.id }, 400)).code,
+    "OCCURRENCE_ACCOUNT_SCOPE_MISMATCH", "once out, it does not go back in");
+});
+
 test("regression: restore-wallet enforces save-wallet's free wallet limit; Plus and in-limit restores still work", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const first = await wallet(owner, { name: "Synthetic first", openingBalanceCents: 100 });

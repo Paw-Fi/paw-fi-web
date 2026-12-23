@@ -401,9 +401,12 @@ test("regression: batch edits are all-or-nothing and never bind rows to a foreig
     [() => batch([first, theirs], { category: "dining" }), 400, "REJECTED"],
     [() => batch([first, dollars], { category: "dining" }), 400, "REJECTED"],
     [() => batch([first, randomUUID()], { category: "dining" }), 400, "REJECTED"],
-    [() => batch([first, second], { category: "dining", account_id: usdWallet }), 409, "CONFLICT"],
-    [() => batch([first, second], { category: "dining", account_id: foreignWallet }), 409, "CONFLICT"],
-    [() => batch([first, second], { currency: "USD" }), 409, "CONFLICT"],
+    // A wrong wallet or currency is final, so it gets the 400 the single edit
+    // (update-expense) gives too, not 409: a resend is refused every time. A
+    // real conflict with stored data (SQLSTATE 23xxx) stays 409.
+    [() => batch([first, second], { category: "dining", account_id: usdWallet }), 400, "VALIDATION_ERROR"],
+    [() => batch([first, second], { category: "dining", account_id: foreignWallet }), 400, "VALIDATION_ERROR"],
+    [() => batch([first, second], { currency: "USD" }), 400, "VALIDATION_ERROR"],
     [() => batch([first, second], { privacy_scope: "private" }), 400, "REJECTED"],
     // update-expense refuses these amounts; a batch edit must too.
     [() => batch([first, second], { amount_cents: 0 }), 400, "VALIDATION_ERROR"],

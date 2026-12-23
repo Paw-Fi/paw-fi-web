@@ -38,7 +38,8 @@ export const liveSuites = {
   "wallets-journeys.local.mjs": [
     "archive-wallet", "confirm-recurring-occurrence", "create-wallet-transfer", "currency-rates", "delete-wallet",
     "delete-wallet-transfer", "list-wallets", "recurring-read", "restore-wallet", "save-expense", "save-income",
-    "save-wallet", "update-expense", "update-wallet", "update-wallet-balance", "update-wallet-transfer", "wallets-overview",
+    "save-wallet", "update-expense", "update-recurring-occurrence", "update-transactions-batch", "update-wallet",
+    "update-wallet-balance", "update-wallet-transfer", "wallets-overview",
   ],
   "financial-sequences.local.mjs": [
     "create-wallet-transfer", "delete-expense", "delete-wallet-transfer", "list-wallets", "save-expense", "save-income",

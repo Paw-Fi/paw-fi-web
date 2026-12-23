@@ -1,5 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { authenticateUser } from "../shared/auth.ts";
+import {
+  assertScopeAccess,
+  getAccountOrNull,
+  isWalletUnavailableError,
+  WALLET_UNAVAILABLE_MESSAGE,
+  WALLET_UNAVAILABLE_REASON,
+} from "../shared/accounts.ts";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import { sameStoredValue } from "../shared/transaction-edit-baseline.ts";
@@ -97,6 +104,46 @@ async function enrichMerchantDomains(
       merchant_logo_url: merchant?.logo_identifier ?? null,
     };
   });
+}
+
+/** ensure_expense_account_id refuses the wallet this edit names. */
+const isWalletRefusal = (error: { message?: string }) => {
+  const message = String(error.message ?? "");
+  return message.startsWith("Expense account is ") ||
+    message.includes(" does not match wallet currency ");
+};
+
+/**
+ * Final: the same edit is refused every time. The reason is only given for a
+ * wallet the user may see; any other wallet is refused in the same words,
+ * whatever state it is in.
+ */
+async function walletRefusal(
+  supabase: Parameters<typeof getAccountOrNull>[0],
+  error: { message?: string },
+  accountId: unknown,
+  userId: string,
+) {
+  const wallet = isWalletUnavailableError(error) &&
+      typeof accountId === "string"
+    ? await getAccountOrNull(supabase, accountId)
+    : null;
+  const visible = wallet && (wallet.household_id
+    ? await assertScopeAccess(supabase, userId, wallet.household_id)
+    : wallet.user_id === userId);
+  return json(
+    visible
+      ? {
+        error: WALLET_UNAVAILABLE_MESSAGE,
+        code: "VALIDATION_ERROR",
+        reason: WALLET_UNAVAILABLE_REASON,
+      }
+      : {
+        error: "This wallet cannot be used for these transactions.",
+        code: "VALIDATION_ERROR",
+      },
+    400,
+  );
 }
 
 // Clients retry 5xx and give up on 4xx, so the status must say which this
@@ -340,6 +387,9 @@ Deno.serve(
       p_descriptors_by_id: descriptors,
       ...(baselines ? { p_baselines_by_id: baselines } : {}),
     });
+    if (error && isWalletRefusal(error)) {
+      return await walletRefusal(supabase, error, updates.account_id, auth.userId);
+    }
     if (error) return batchRpcError(error, auth.userId);
     const conflictsById = baselines
       ? keptNewerValues(data, updates, baselines)

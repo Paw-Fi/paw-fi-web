@@ -60,6 +60,9 @@ import {
 } from "../shared/user-categories.ts";
 import {
   assertAccountInScope,
+  isWalletUnavailableError,
+  WALLET_UNAVAILABLE_MESSAGE,
+  WALLET_UNAVAILABLE_REASON,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
 import {
@@ -123,6 +126,18 @@ function settledSplitRefusal(message: string): Response {
       error: message,
       code: "VALIDATION_ERROR",
       reason: SPLIT_LINES_SETTLED_REASON,
+    },
+    400,
+  );
+}
+
+function walletUnavailableRefusal(): Response {
+  return jsonResponse(
+    {
+      success: false,
+      error: WALLET_UNAVAILABLE_MESSAGE,
+      code: "VALIDATION_ERROR",
+      reason: WALLET_UNAVAILABLE_REASON,
     },
     400,
   );
@@ -1728,17 +1743,32 @@ Deno.serve(
 
       if (requestedAccountIdRaw !== undefined) {
         const targetScopeHouseholdId = targetHouseholdId;
+        // Naming the wallet the row already has changes nothing, so it is kept
+        // like a wallet that is not named, archived or not.
+        const keepsWallet =
+          requestedAccountId === (expense as any)?.account_id &&
+          sameHouseholdScope &&
+          targetCurrency ===
+            validateCurrency((expense as any)?.currency ?? "USD");
         if (requestedAccountId) {
-          const isInScope = await assertAccountInScope(
-            supabase,
-            requestedAccountId,
-            {
-              userId,
-              householdId: targetScopeHouseholdId,
-              currency: targetCurrency,
-            },
-          );
-          if (!isInScope) {
+          const scope = {
+            userId,
+            householdId: targetScopeHouseholdId,
+            currency: targetCurrency,
+          };
+          if (
+            !(await assertAccountInScope(supabase, requestedAccountId, scope, {
+              includeArchived: keepsWallet,
+            }))
+          ) {
+            if (
+              !keepsWallet &&
+              await assertAccountInScope(supabase, requestedAccountId, scope, {
+                includeArchived: true,
+              })
+            ) {
+              return walletUnavailableRefusal();
+            }
             return errorResponse(
               "Provided account_id does not belong to this scope",
               "VALIDATION_ERROR",
@@ -2628,6 +2658,9 @@ Deno.serve(
             "Cannot change splits after any lines have been settled",
           );
         }
+        if (isWalletUnavailableError(commitSplitError)) {
+          return walletUnavailableRefusal();
+        }
         // The split RPC writes the template through guard_recurring_series_v1
         // like the plain update below; its refusals are the same final 400,
         // not a retryable server failure.
@@ -2686,6 +2719,13 @@ Deno.serve(
             "Cannot move split expenses after any lines have been settled",
           );
         }
+        if (
+          isWalletUnavailableError(
+            removePreviousSplitError as { message?: string } | null,
+          )
+        ) {
+          return walletUnavailableRefusal();
+        }
         const removeGuardRefusal = recurringSeriesGuardResponse(
           removePreviousSplitError as { code?: string; message?: string } | null,
           "remove_split_write",
@@ -2727,6 +2767,9 @@ Deno.serve(
             userId,
           );
           if (guardRefusal) return guardRefusal;
+          if (isWalletUnavailableError(updateError)) {
+            return walletUnavailableRefusal();
+          }
           console.error("[update-expense] Update error:", updateError);
           if (updateError.code === "22P02") {
             return errorResponse(

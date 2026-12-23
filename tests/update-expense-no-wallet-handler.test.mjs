@@ -35,9 +35,11 @@ const lines = [USER, OTHER].map((user_id) => ({
 
 async function edit(stored, updates, body = {}, wallets = [
   { id: NEW_WALLET, user_id: USER, household_id: stored.household_id, currency: "EUR", is_archived: false },
-], defaultWallet = DEFAULT) {
+], defaultWallet = DEFAULT, writeError = null) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
+    if (writeError && (request.name?.startsWith("households_") && request.kind === "rpc" ||
+      request.name === "expenses" && request.operation === "update")) return { data: null, error: writeError };
     if (request.name === "expenses") return { data: stored, error: null };
     if (request.name === "expense_split_groups") {
       return { data: { id: GROUP, expense_id: EXPENSE, household_id: SPACE, payer_user_id: USER, split_type: "equal",
@@ -175,4 +177,41 @@ test("a series the bank sync generated records the chosen wallet, also next to a
   assert.equal("user_overrides" in (await edit(series, { raw_text: "x" })).write, false);
   assert.equal("user_overrides" in (await edit({ ...personal, ...recurring }, { account_id: null })).write, false,
     "an ordinary series has no sync to keep it from");
+});
+
+test("an archived wallet keeps the rows it has, also when the edit names it, and takes no others", async () => {
+  const archived = (household_id, id = WALLET) => [{ id, user_id: USER, household_id, currency: "EUR", is_archived: true }];
+  for (const [stored, change] of [
+    [personal, { raw_text: "x" }], [{ ...personal, type: "income" }, { amount_cents: 4400 }],
+    [shared, { amount_cents: 4400 }], [{ ...shared, ...recurring }, { amount_cents: 4400 }],
+  ]) {
+    const kept = await edit(stored, { ...change, account_id: WALLET }, {}, archived(stored.household_id));
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    if (stored.split_group_id) assert.deepEqual(walletArgs(kept), [WALLET, false]);
+    const added = await edit(stored, { ...change, account_id: NEW_WALLET }, {}, archived(stored.household_id, NEW_WALLET));
+    assert.deepEqual([added.status, added.body.code, added.body.reason, added.commits, added.write],
+      [400, "VALIDATION_ERROR", "WALLET_UNAVAILABLE", 0, undefined]);
+  }
+  // Naming it does not carry it to another Space or currency.
+  const moved = await edit(personal, { currency: "USD", account_id: WALLET }, {}, archived(null));
+  assert.deepEqual([moved.status, moved.body.reason], [400, undefined]);
+  // Nor does a wallet the row should not have pass because it is named.
+  const wrong = await edit(personal, { account_id: WALLET }, {}, [{ ...archived(null)[0], currency: "USD" }]);
+  assert.deepEqual([wrong.status, wrong.body.reason, wrong.write], [400, undefined, undefined]);
+  // A stranger's archived wallet is not told apart from any other.
+  const foreign = await edit(personal, { account_id: NEW_WALLET }, {}, [{ ...archived(null, NEW_WALLET)[0], user_id: OTHER }]);
+  assert.deepEqual([foreign.status, foreign.body.reason], [400, undefined]);
+});
+
+test("a wallet archived between the check and the write is a final 400, never a 500 the apps retry", async () => {
+  for (const [stored, change, message] of [
+    [personal, { account_id: NEW_WALLET }, "Expense account is not available"],
+    [shared, { amount_cents: 4400, account_id: NEW_WALLET }, "households_commit_expense_split_write_v3: target account is not available"],
+    [{ ...shared, ...recurring }, { amount_cents: 4400, account_id: NEW_WALLET }, "Expense account is not available"],
+    [shared, { household_id: null, account_id: NEW_WALLET }, "households_remove_expense_split_v3: target account is not available"],
+  ]) {
+    const wallets = [{ id: NEW_WALLET, user_id: USER, household_id: "household_id" in change ? null : stored.household_id, currency: "EUR", is_archived: false }];
+    const refused = await edit(stored, change, {}, wallets, DEFAULT, { code: "P0001", message });
+    assert.deepEqual([refused.status, refused.body.code, refused.body.reason], [400, "VALIDATION_ERROR", "WALLET_UNAVAILABLE"], message);
+  }
 });

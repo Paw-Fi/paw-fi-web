@@ -278,6 +278,20 @@ test("the split writer keeps the wallet for the released call and clears it only
   assert.deepEqual([(await parent(db)).account_id, (await parent(db)).amount_cents], [null, 500]);
 });
 
+test("20261222173000: a split edit keeps the archived wallet its row has and puts no other row into one", async (t) => {
+  const db = await withClearAccount(t);
+  const sql = await migration("20261222173000_edits_keep_archived_wallet.sql");
+  // The split writer only; the recurring function needs tables this fixture lacks.
+  await db.exec(`${sql.slice(0, sql.indexOf("\n$_$;") + 5)}\ncommit;`);
+  await db.exec("update accounts set is_archived = true");
+  await clearedWrite(db, await parent(db), null, false);
+  await clearedWrite(db, await parent(db), ids.wallet, false);
+  assert.deepEqual([(await parent(db)).account_id, (await parent(db)).amount_cents], [ids.wallet, 500]);
+  await clearedWrite(db, await parent(db), null, true);
+  await assert.rejects(clearedWrite(db, await parent(db), ids.wallet, false), /target account is not available/);
+  assert.equal((await parent(db)).account_id, null);
+});
+
 test("only the service role may call the replaced writers", async (t) => {
   const db = await withClearAccount(t);
   const { rows } = await db.query(`select p.proname, count(*) over (partition by p.proname)::int as signatures,
