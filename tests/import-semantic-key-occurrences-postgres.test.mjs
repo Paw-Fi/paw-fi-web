@@ -14,6 +14,16 @@ const migration = await read(
   "20261222130000_import_semantic_keys_from_database.sql",
 );
 
+// 20261222170000 redefines the function (recurring templates).
+const series = await read("20261222170000_import_recurring_series.sql");
+const from = series.indexOf(
+  "create or replace function public.expense_import_semantic_key_occurrences(",
+);
+assert(from >= 0);
+const redefinition = process.env.WITHOUT_TEMPLATE_RULE
+  ? ""
+  : series.slice(from, series.indexOf("$$;", from) + 3);
+
 const owner = "20000000-0000-4000-8000-000000000001";
 const other = "20000000-0000-4000-8000-000000000002";
 const space = "20000000-0000-4000-8000-000000000003";
@@ -41,7 +51,8 @@ async function database(t) {
       user_id uuid, household_id uuid, account_id uuid,
       type text not null default 'expense', date date not null,
       amount_cents bigint not null, currency text, category text, raw_text text,
-      import_request_key text, import_semantic_key text, deleted_at timestamptz
+      import_request_key text, import_semantic_key text, deleted_at timestamptz,
+      is_recurring boolean
     );
     grant select on public.expenses to service_role;
     ${statement("CREATE FUNCTION public.normalize_import_dedupe_text(", "$$;")}
@@ -50,6 +61,7 @@ async function database(t) {
     ${statement("CREATE TRIGGER trg_set_expense_import_semantic_key ", ";")}
   `);
   await db.exec(migration);
+  await db.exec(redefinition);
   return db;
 }
 
@@ -232,4 +244,21 @@ test("rows stored under this request's keys are not counted as stored duplicates
     occurrences(db, [purchase], "service_role", { user: null }),
     /user is required/,
   );
+});
+
+// A recurring template is a schedule: it carries its first payment's key, but
+// no payment is stored until one is confirmed or imported.
+test("a recurring template is no stored copy of an ordinary row, only of a template row", async (t) => {
+  const db = await database(t);
+  const purchase = rows[0];
+  await insert(db, purchase);
+  await db.exec("update public.expenses set is_recurring = true");
+  const counts = async (...input) =>
+    (await occurrences(db, input)).map((row) => row.stored_occurrences);
+  const ordinary = { ...purchase, is_recurring: false };
+  const template = { ...purchase, is_recurring: true };
+  assert.deepEqual(await counts(ordinary, template, purchase), [0, 1, 1]);
+  // A real stored copy still counts for every row.
+  await insert(db, purchase);
+  assert.deepEqual(await counts(ordinary, template, purchase), [1, 2, 2]);
 });

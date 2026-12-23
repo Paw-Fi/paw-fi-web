@@ -369,7 +369,11 @@ const KEY_COLUMNS = [
   "raw_text",
 ];
 const keyColumns = (record: Row) =>
-  Object.fromEntries(KEY_COLUMNS.map((column) => [column, record[column]]));
+  Object.fromEntries([
+    ...KEY_COLUMNS.map((column) => [column, record[column]]),
+    // Asked with the key: a stored recurring template is no stored copy.
+    ["is_recurring", record.is_recurring === true],
+  ]);
 
 test("a full multilingual import chunk checks stored duplicates within the gateway's URL limit", async () => {
   const repeated = row(STATEMENT_LINES[0][1]);

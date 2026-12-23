@@ -32,8 +32,9 @@ export interface ImportKeyLookupAnswer<Row> {
 }
 
 /** A PostgREST read as postgrest-js builds it. */
-export interface ImportKeyLookupQuery<Row>
-  extends PromiseLike<ImportKeyLookupAnswer<Row>> {
+export interface ImportKeyLookupQuery<Row> extends PromiseLike<
+  ImportKeyLookupAnswer<Row>
+> {
   gt(column: string, value: string): ImportKeyLookupQuery<Row>;
   order(
     column: string,
@@ -82,6 +83,8 @@ export interface ImportSemanticKeyRow {
   currency: string;
   category: string | null;
   raw_text: string | null;
+  /** False: stored recurring templates are no stored copy of this row. */
+  is_recurring?: boolean;
 }
 
 export interface StoredSemanticKey {

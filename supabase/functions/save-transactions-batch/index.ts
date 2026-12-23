@@ -66,6 +66,20 @@ import {
   type HouseholdAutoSplitSettings,
   resolveEffectiveSplit,
 } from "../shared/household-auto-split.ts";
+import {
+  detectRecurringSeries,
+  type DetectionRow,
+  type DetectionTemplate,
+} from "./recurring-series-detection.ts";
+import {
+  parseRecurringSeriesSpecs,
+  RECURRING_PLAN_MAX_ROWS,
+  type RecurringRowResult,
+  type RecurringSeriesSpec,
+  type RecurringSeriesSummary,
+  rowSeriesId,
+  seriesKey,
+} from "./recurring-series-import.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -133,6 +147,8 @@ interface TransactionItem {
       unit: "days" | "hours";
     };
   };
+  // A payment of a recurring series of a file import (recurringSeries).
+  recurringImport?: { seriesId?: string };
 }
 
 interface RequestBody {
@@ -148,6 +164,13 @@ interface RequestBody {
   transactions: TransactionItem[];
   // One push confirmation for the saving user ({ version: 1 }).
   actorNotification?: unknown;
+  // Planning read: detect the recurring series of these rows, save nothing.
+  planRecurringSeries?: boolean;
+  // The planning read's rows. Not `transactions`: a deployment that does not
+  // know the planning read then refuses the request instead of saving them.
+  rows?: RequestBody["transactions"];
+  // The recurring series the rows of a file import belong to.
+  recurringSeries?: unknown;
 }
 
 interface SavedTransaction {
@@ -156,9 +179,11 @@ interface SavedTransaction {
   type: "expense" | "income";
   success: boolean;
   duplicate?: boolean;
-  duplicateKind?: "request" | "semantic";
+  duplicateKind?: "request" | "semantic" | "recurring_occurrence";
   error?: string;
+  code?: string;
   data?: any;
+  recurring?: RecurringRowResult;
 }
 
 interface PreparedTransactionRecord {
@@ -168,6 +193,7 @@ interface PreparedTransactionRecord {
   customSplits?: CustomSplits | null;
   payerUserId?: string | null;
   importRequestKey: string | null;
+  seriesId?: string | null;
 }
 
 export interface SaveTransactionsBatchSuccess {
@@ -181,6 +207,26 @@ export interface SaveTransactionsBatchSuccess {
   };
   shared: boolean;
   resolvedUserId: string;
+  recurringSeries?: RecurringSeriesSummary[];
+}
+
+export interface RecurringSeriesPlanEntry {
+  seriesId: string;
+  rowIndexes: number[];
+  frequency: string;
+  interval: number;
+  firstDate: string;
+  lastDate: string;
+  existingRecurringId: string | null;
+  paymentCount: number;
+  ended: boolean;
+  endDate: string | null;
+  nextOccurrenceDate: string | null;
+}
+
+export interface RecurringSeriesPlan {
+  success: true;
+  plan: { today: string | null; series: RecurringSeriesPlanEntry[] };
 }
 
 interface SaveBatchProgressEvent {
@@ -635,9 +681,26 @@ export async function saveTransactionsBatchInternal(
     return resolvedAccountId;
   }
 
+  // The recurring series a file import's rows belong to (planning read).
+  const parsedSeries = parseRecurringSeriesSpecs(
+    body.recurringSeries,
+    body.manualImportMode === true,
+  );
+  if (!parsedSeries.ok) {
+    throw new SaveTransactionsBatchError(
+      parsedSeries.error,
+      400,
+      "RECURRING_SERIES_INVALID",
+    );
+  }
+  const seriesSpecs = parsedSeries.specs;
+  // Type, currency and wallet of a series' first row; its other rows match it.
+  const seriesShapes = new Map<string, string>();
+
   // Prepare batch inserts
   const preparedRecords: PreparedTransactionRecord[] = [];
-  const validationErrors: { index: number; error: string }[] = [];
+  const validationErrors: { index: number; error: string; code?: string }[] =
+    [];
 
   let categoryContext = createFallbackCategoryContext();
   // Null unless the category resolver is switched on for this user.
@@ -889,6 +952,48 @@ export async function saveTransactionsBatchInternal(
       validationErrors.push({ index: i, error: "Invalid import request key" });
       continue;
     }
+
+    const seriesId = rowSeriesId(tx.recurringImport);
+    if (seriesId !== null) {
+      const spec = seriesId ? seriesSpecs.get(seriesId) : undefined;
+      if (!spec) {
+        validationErrors.push({
+          index: i,
+          error: "recurringImport.seriesId names no series of recurringSeries",
+          code: "RECURRING_SERIES_UNKNOWN",
+        });
+        continue;
+      }
+      const shape = [
+        tx.type === "income" ? "income" : "expense",
+        currency,
+        accountIdForRecord ?? "",
+      ].join("|");
+      const firstShape = seriesShapes.get(seriesId);
+      if (tx.date < spec.firstDate || tx.date > spec.lastDate) {
+        validationErrors.push({
+          index: i,
+          error:
+            "A recurring series row must be dated from its series' firstDate to its lastDate",
+          code: "RECURRING_SERIES_DATE_OUTSIDE_SPAN",
+        });
+        continue;
+      }
+      if (
+        tx.isRecurring === true ||
+        (firstShape !== undefined && firstShape !== shape)
+      ) {
+        validationErrors.push({
+          index: i,
+          error:
+            "A recurring series row must be an ordinary row with the series' type, currency and wallet",
+          code: "RECURRING_SERIES_ROW_MISMATCH",
+        });
+        continue;
+      }
+      if (firstShape === undefined) seriesShapes.set(seriesId, shape);
+    }
+
     // import_semantic_key is not sent: the expenses trigger computes it.
     const baseRecord = {
       id: crypto.randomUUID(),
@@ -939,6 +1044,7 @@ export async function saveTransactionsBatchInternal(
         customSplits: tx.customSplits,
         payerUserId: tx.payerUserId,
         importRequestKey,
+        seriesId,
       });
     } else {
       preparedRecords.push({
@@ -951,6 +1057,7 @@ export async function saveTransactionsBatchInternal(
         customSplits: tx.customSplits,
         payerUserId: tx.payerUserId,
         importRequestKey,
+        seriesId,
       });
     }
 
@@ -996,13 +1103,17 @@ export async function saveTransactionsBatchInternal(
       type: body.transactions[err.index]?.type || "expense",
       success: false,
       error: err.error,
+      ...(err.code ? { code: err.code } : {}),
     });
   }
 
   const duplicateRequestKeys = new Map<string, Record<string, unknown>>();
+  const deletedRequestKeys = new Set<string>();
   const duplicateSemanticKeyCounts = new Map<string, number>();
   // The semantic key of each row, as the database will store it.
   const semanticKeyOf = new Map<PreparedTransactionRecord, string>();
+  const storedCountKey = (prepared: PreparedTransactionRecord, key: string) =>
+    `${prepared.record.is_recurring === true ? "template" : "ordinary"}:${key}`;
   const requestKeys = preparedRecords
     .map((record) => record.importRequestKey)
     .filter((key): key is string => !!key);
@@ -1050,6 +1161,7 @@ export async function saveTransactionsBatchInternal(
             currency: record.currency,
             category: record.category,
             raw_text: record.raw_text,
+            is_recurring: record.is_recurring === true,
           })),
           { userId: resolvedUserId, requestKeys },
         )
@@ -1082,12 +1194,11 @@ export async function saveTransactionsBatchInternal(
         supabase
           .from("expenses")
           .select(
-            "id, import_request_key, import_semantic_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category",
+            "id, import_request_key, import_semantic_key, split_group_id, household_id, amount_cents, currency, raw_text, is_recurring, category, deleted_at",
             withCount ? { count: "exact" } : undefined,
           )
           .eq("user_id", resolvedUserId)
-          .in("import_request_key", chunk)
-          .is("deleted_at", null),
+          .in("import_request_key", chunk),
     );
 
     if (existingRequestRows.error) {
@@ -1115,7 +1226,9 @@ export async function saveTransactionsBatchInternal(
           typeof existingRow.import_request_key === "string"
             ? existingRow.import_request_key
             : null;
-        if (requestKey) {
+        if (requestKey && existingRow.deleted_at) {
+          deletedRequestKeys.add(requestKey);
+        } else if (requestKey) {
           duplicateRequestKeys.set(requestKey, {
             ...existingRow,
             id: existingId,
@@ -1141,9 +1254,11 @@ export async function saveTransactionsBatchInternal(
     }
     storedSemanticKeys.data.forEach(({ key, stored }, position) => {
       semanticKeyOf.set(preparedRecords[position], key);
-      // Rows asked in different calls may share a key: one count is used.
-      if (!duplicateSemanticKeyCounts.has(key)) {
-        duplicateSemanticKeyCounts.set(key, stored);
+      // Rows asked in different calls may share a key: one count is used. A
+      // template row also counts stored templates, an ordinary row does not.
+      const countKey = storedCountKey(preparedRecords[position], key);
+      if (!duplicateSemanticKeyCounts.has(countKey)) {
+        duplicateSemanticKeyCounts.set(countKey, stored);
       }
     });
   }
@@ -1160,13 +1275,41 @@ export async function saveTransactionsBatchInternal(
     customSplits?: CustomSplits | null;
     payerUserId?: string | null;
   }> = [];
-  const seenSemanticKeyCounts = new Map<string, number>();
+  // Stored copies already matched by a row of this request, per key.
+  const matchedSemanticKeyCounts = new Map<string, number>();
+  // The rows of each recurring series, written together by the database.
+  const seriesWork = new Map<
+    string,
+    {
+      newRows: PreparedTransactionRecord[];
+      storedRows: Array<{
+        prepared: PreparedTransactionRecord;
+        semanticKey: string;
+        result: SavedTransaction;
+      }>;
+      replayed: SavedTransaction[];
+    }
+  >();
+  const workOf = (seriesId: string) => {
+    let work = seriesWork.get(seriesId);
+    if (!work) {
+      work = { newRows: [], storedRows: [], replayed: [] };
+      seriesWork.set(seriesId, work);
+    }
+    return work;
+  };
 
-  for (const prepared of preparedRecords) {
+  // Ordinary rows take the stored copies first: the database then decides
+  // whether a series row is a payment its series already records.
+  const classificationOrder = [
+    ...preparedRecords.filter((prepared) => !prepared.seriesId),
+    ...preparedRecords.filter((prepared) => prepared.seriesId),
+  ];
+  for (const prepared of classificationOrder) {
     const requestKey = prepared.importRequestKey;
     if (requestKey && duplicateRequestKeys.has(requestKey)) {
       const existingRow = duplicateRequestKeys.get(requestKey)!;
-      results.push({
+      const replay: SavedTransaction = {
         id: typeof existingRow["id"] === "string" ? existingRow["id"] : "",
         index: prepared.index,
         type: prepared.type,
@@ -1174,7 +1317,28 @@ export async function saveTransactionsBatchInternal(
         duplicate: true,
         duplicateKind: "request",
         error: IMPORT_REQUEST_REPLAY_MESSAGE,
-      });
+      };
+      results.push(replay);
+      if (prepared.seriesId) workOf(prepared.seriesId).replayed.push(replay);
+      processedCount += 1;
+      continue;
+    }
+
+    // Saved by an earlier attempt, then undone or deleted by the user. The
+    // key stays taken, so the row cannot be saved again and must not fail the
+    // series it was sent with.
+    if (prepared.seriesId && requestKey && deletedRequestKeys.has(requestKey)) {
+      const replay: SavedTransaction = {
+        id: "",
+        index: prepared.index,
+        type: prepared.type,
+        success: false,
+        duplicate: true,
+        duplicateKind: "request",
+        error: IMPORT_REQUEST_REPLAY_MESSAGE,
+      };
+      results.push(replay);
+      workOf(prepared.seriesId).replayed.push(replay);
       processedCount += 1;
       continue;
     }
@@ -1182,20 +1346,21 @@ export async function saveTransactionsBatchInternal(
     // Set for every row when duplicates are skipped (the read above fails
     // the request otherwise), and never read when they are kept.
     const semanticKey = semanticKeyOf.get(prepared);
-    const semanticOccurrence = semanticKey
-      ? (seenSemanticKeyCounts.get(semanticKey) || 0) + 1
+    const matchedSemanticCount = semanticKey
+      ? matchedSemanticKeyCounts.get(semanticKey) || 0
       : 0;
-    if (semanticKey) seenSemanticKeyCounts.set(semanticKey, semanticOccurrence);
     const existingSemanticCount = semanticKey
-      ? duplicateSemanticKeyCounts.get(semanticKey) || 0
+      ? duplicateSemanticKeyCounts.get(storedCountKey(prepared, semanticKey)) ||
+        0
       : 0;
 
     if (
       body.skipSemanticDuplicates === true &&
       semanticKey &&
-      semanticOccurrence <= existingSemanticCount
+      matchedSemanticCount < existingSemanticCount
     ) {
-      results.push({
+      matchedSemanticKeyCounts.set(semanticKey, matchedSemanticCount + 1);
+      const skipped: SavedTransaction = {
         id: "",
         index: prepared.index,
         type: prepared.type,
@@ -1204,8 +1369,22 @@ export async function saveTransactionsBatchInternal(
         duplicateKind: "semantic",
         error:
           "Matching transaction already exists. Skipping duplicate import.",
-      });
+      };
+      results.push(skipped);
+      // A series links the stored row as its payment where it may.
+      if (prepared.seriesId) {
+        workOf(prepared.seriesId).storedRows.push({
+          prepared,
+          semanticKey,
+          result: skipped,
+        });
+      }
       processedCount += 1;
+      continue;
+    }
+
+    if (prepared.seriesId) {
+      workOf(prepared.seriesId).newRows.push(prepared);
       continue;
     }
 
@@ -1423,8 +1602,406 @@ export async function saveTransactionsBatchInternal(
     });
   }
 
+  // The Space split a row of a series is saved with, as an ordinary row of
+  // this request would be (persistPreparedRows above).
+  function seriesSplitFor(
+    prepared: PreparedTransactionRecord,
+    transactionId: string,
+    amountCents: number,
+  ):
+    | { ok: true; split: { group: unknown; lines: unknown[] } | null }
+    | { ok: false; error: string } {
+    if (!(resolvedHouseholdId && !isPortfolio && householdMembers.length > 0)) {
+      return { ok: true, split: null };
+    }
+    const effective = resolveEffectiveSplit(
+      prepared.customSplits,
+      householdAutoSplitSettings,
+    );
+    if (effective.kind !== "customSplits") return { ok: true, split: null };
+    const built = buildHouseholdSplitRecords({
+      householdId: resolvedHouseholdId,
+      transactionId,
+      payerUserId: sanitizeUuid(prepared.payerUserId ?? null) || resolvedUserId,
+      amountCents,
+      currency: prepared.record.currency,
+      description: prepared.record.raw_text || null,
+      members: householdMembers,
+      customSplits: effective.customSplits,
+      reconcileMemberChanges: effective.source === "default",
+    });
+    return built.ok
+      ? { ok: true, split: { group: built.group, lines: built.lines } }
+      : { ok: false, error: built.error };
+  }
+
+  // Each recurring series of a file import, in one database transaction:
+  // the series (new, or the user's existing one), its payments as confirmed
+  // occurrences, stored copies linked where they may be, and the rows that
+  // cannot be a payment of the series as ordinary transactions.
+  async function persistRecurringSeries(): Promise<RecurringSeriesSummary[]> {
+    const summaries: RecurringSeriesSummary[] = [];
+    for (const [seriesId, work] of seriesWork) {
+      const spec = seriesSpecs.get(seriesId) as RecurringSeriesSpec;
+      const markReplays = (recurringId: string | null) => {
+        for (const replay of work.replayed) {
+          replay.recurring = {
+            seriesId,
+            recurringId,
+            link: "replayed",
+            scheduledOccurrenceDate: null,
+            transactionId: null,
+          };
+        }
+      };
+
+      if (work.newRows.length === 0 && work.storedRows.length === 0) {
+        // Every row was saved by an earlier attempt of this request.
+        let recurringId = spec.existingRecurringId;
+        let endDate: string | null = null;
+        if (!recurringId) {
+          let lookup = supabase
+            .from("expenses")
+            .select("id, recurrence_rule, deleted_at")
+            .eq("user_id", resolvedUserId)
+            .eq("idempotency_key", seriesKey(seriesId));
+          lookup = scopeHouseholdId
+            ? lookup.eq("household_id", scopeHouseholdId)
+            : lookup.is("household_id", null);
+          const { data: template } = await lookup.maybeSingle();
+          recurringId =
+            template && !template.deleted_at && typeof template.id === "string"
+              ? template.id
+              : null;
+          endDate =
+            typeof template?.recurrence_rule?.end_date === "string"
+              ? template.recurrence_rule.end_date
+              : null;
+        }
+        markReplays(recurringId);
+        summaries.push({
+          seriesId,
+          status: "replayed",
+          reason: null,
+          recurringId,
+          endDate,
+          nextOccurrenceDate: null,
+          counts: { replayed: work.replayed.length },
+        });
+        continue;
+      }
+
+      const failRows = (
+        rows: PreparedTransactionRecord[],
+        error: string,
+        code: string,
+      ) => {
+        for (const prepared of rows) {
+          results.push({
+            id: "",
+            index: prepared.index,
+            type: prepared.type,
+            success: false,
+            error,
+            code,
+          });
+          processedCount += 1;
+        }
+      };
+
+      // The stored copies this request matched its rows with; the database
+      // refuses the call when another import has stored one since.
+      const storedSeen = (prepared: PreparedTransactionRecord) => {
+        const key = semanticKeyOf.get(prepared);
+        return key
+          ? (duplicateSemanticKeyCounts.get(storedCountKey(prepared, key)) ?? 0)
+          : null;
+      };
+      const rows: unknown[] = [];
+      const sentNew: PreparedTransactionRecord[] = [];
+      for (const prepared of work.newRows) {
+        const split = seriesSplitFor(
+          prepared,
+          prepared.record.id,
+          prepared.record.amount_cents,
+        );
+        if (!split.ok) {
+          results.push({
+            id: "",
+            index: prepared.index,
+            type: prepared.type,
+            success: false,
+            error: split.error,
+          });
+          processedCount += 1;
+          continue;
+        }
+        sentNew.push(prepared);
+        rows.push({
+          index: prepared.index,
+          kind: "new",
+          date: prepared.record.date,
+          record: prepared.record,
+          split: split.split,
+          semantic_key: semanticKeyOf.get(prepared) ?? null,
+          stored_seen: storedSeen(prepared),
+        });
+      }
+      for (const stored of work.storedRows) {
+        rows.push({
+          index: stored.prepared.index,
+          kind: "stored",
+          date: stored.prepared.record.date,
+          record: stored.prepared.record,
+          semantic_key: stored.semanticKey,
+          stored_seen: storedSeen(stored.prepared),
+        });
+      }
+
+      // A new series takes the terms of its latest payment in this request.
+      let template: Record<string, unknown> | null = null;
+      let templateSplit: { group: unknown; lines: unknown[] } | null = null;
+      if (!spec.existingRecurringId) {
+        const latest = [
+          ...work.newRows,
+          ...work.storedRows.map((stored) => stored.prepared),
+        ].sort(
+          (a, b) =>
+            String(b.record.date).localeCompare(String(a.record.date)) ||
+            b.index - a.index,
+        )[0];
+        const templateId = crypto.randomUUID();
+        template = {
+          ...latest.record,
+          id: templateId,
+          created_at: new Date().toISOString(),
+          import_request_key: null,
+        };
+        const split = seriesSplitFor(
+          latest,
+          templateId,
+          latest.record.amount_cents,
+        );
+        if (!split.ok) {
+          failRows(sentNew, split.error, "RECURRING_SERIES_SPLIT_INVALID");
+          summaries.push({
+            seriesId,
+            status: "failed",
+            reason: "RECURRING_SERIES_SPLIT_INVALID",
+            recurringId: null,
+            endDate: null,
+            nextOccurrenceDate: null,
+            counts: {},
+          });
+          continue;
+        }
+        templateSplit = split.split;
+      }
+
+      const { data, error } = await supabase.rpc("import_recurring_series_v1", {
+        p_actor_user_id: resolvedUserId,
+        p_household_id: scopeHouseholdId,
+        p_series: {
+          series_id: seriesId,
+          frequency: spec.frequency,
+          interval: spec.interval,
+          first_date: spec.firstDate,
+          last_date: spec.lastDate,
+          matched_semantic_keys: [...matchedSemanticKeyCounts.keys()],
+          existing_recurring_id: spec.existingRecurringId,
+        },
+        p_template: template,
+        p_template_split: templateSplit,
+        p_rows: rows,
+        p_request_keys: requestKeys,
+      });
+
+      if (error || !data || typeof data !== "object") {
+        // A concurrent send of this request wrote the series first: its rows
+        // answer as that send's replays.
+        if (error?.code === "23505") {
+          for (const prepared of sentNew) {
+            const replayedId = prepared.importRequestKey
+              ? await storedImportRequestRowId(prepared.importRequestKey)
+              : null;
+            results.push(
+              replayedId
+                ? {
+                    id: replayedId,
+                    index: prepared.index,
+                    type: prepared.type,
+                    success: false,
+                    duplicate: true,
+                    duplicateKind: "request",
+                    error: IMPORT_REQUEST_REPLAY_MESSAGE,
+                  }
+                : {
+                    id: "",
+                    index: prepared.index,
+                    type: prepared.type,
+                    success: false,
+                    error:
+                      "The recurring series could not be saved. Try again.",
+                    code: "RECURRING_SERIES_SAVE_FAILED",
+                  },
+            );
+            processedCount += 1;
+          }
+        } else {
+          const message =
+            typeof error?.message === "string" ? error.message : "";
+          const refused =
+            message === "IMPORT_RECURRING_INVALID_INPUT" ||
+            message === "IMPORT_RECURRING_UNAUTHORIZED";
+          if (!refused && message !== "IMPORT_RECURRING_CONCURRENT_SAVE")
+            rowWriteFailureCodes.push(String(error?.code ?? "series"));
+          failRows(
+            sentNew,
+            refused
+              ? "The recurring series of these rows was refused."
+              : "The recurring series could not be saved. Try again.",
+            refused ? message : "RECURRING_SERIES_SAVE_FAILED",
+          );
+        }
+        summaries.push({
+          seriesId,
+          status: "failed",
+          reason:
+            error?.code === "23505" ||
+            error?.message === "IMPORT_RECURRING_CONCURRENT_SAVE"
+              ? "RECURRING_SERIES_CONCURRENT_SAVE"
+              : typeof error?.message === "string" &&
+                  error.message.startsWith("IMPORT_RECURRING_")
+                ? error.message
+                : "RECURRING_SERIES_SAVE_FAILED",
+          recurringId: null,
+          endDate: null,
+          nextOccurrenceDate: null,
+          counts: {},
+        });
+        continue;
+      }
+
+      const outcome = data as Record<string, any>;
+      const recurringId =
+        typeof outcome.recurring_id === "string" ? outcome.recurring_id : null;
+      markReplays(recurringId);
+      const newByIndex = new Map(
+        sentNew.map((prepared) => [prepared.index, prepared]),
+      );
+      const storedByIndex = new Map(
+        work.storedRows.map((stored) => [stored.prepared.index, stored]),
+      );
+      const answered = new Set<number>();
+      for (const row of Array.isArray(outcome.rows) ? outcome.rows : []) {
+        const index = Number(row?.index);
+        const transaction =
+          row?.transaction && typeof row.transaction === "object"
+            ? row.transaction
+            : null;
+        const recurring: RecurringRowResult = {
+          seriesId,
+          recurringId,
+          link: row?.link,
+          scheduledOccurrenceDate:
+            typeof row?.scheduled_occurrence_date === "string"
+              ? row.scheduled_occurrence_date
+              : null,
+          transactionId: null,
+        };
+        if (row?.kind === "stored") {
+          const stored = storedByIndex.get(index);
+          if (stored) {
+            stored.result.recurring = {
+              ...recurring,
+              transactionId:
+                row.link === "linked_stored" && transaction
+                  ? transaction.id
+                  : null,
+            };
+          }
+          continue;
+        }
+        const prepared = newByIndex.get(index);
+        if (!prepared || answered.has(index)) continue;
+        answered.add(index);
+        processedCount += 1;
+        if (row.link === "duplicate_occurrence") {
+          results.push({
+            id: transaction?.id ?? "",
+            index,
+            type: prepared.type,
+            success: false,
+            duplicate: true,
+            duplicateKind: "recurring_occurrence",
+            error: "This payment of the recurring series is already recorded.",
+            recurring: { ...recurring, transactionId: transaction?.id ?? null },
+          });
+          continue;
+        }
+        if (!transaction) {
+          rowWriteFailureCodes.push("series_row_missing");
+          results.push({
+            id: "",
+            index,
+            type: prepared.type,
+            success: false,
+            error: "The recurring series could not be saved. Try again.",
+            code: "RECURRING_SERIES_SAVE_FAILED",
+          });
+          continue;
+        }
+        results.push({
+          id: transaction.id,
+          index,
+          type: prepared.type,
+          success: true,
+          data: transaction,
+          recurring,
+        });
+        if (resolvedHouseholdId && !isPortfolio) {
+          successfulHouseholdRows.push({
+            type: prepared.type,
+            row: transaction,
+          });
+        }
+      }
+      // Never leave a sent row unanswered.
+      for (const prepared of sentNew) {
+        if (answered.has(prepared.index)) continue;
+        rowWriteFailureCodes.push("series_row_unanswered");
+        results.push({
+          id: "",
+          index: prepared.index,
+          type: prepared.type,
+          success: false,
+          error: "The recurring series could not be saved. Try again.",
+          code: "RECURRING_SERIES_SAVE_FAILED",
+        });
+        processedCount += 1;
+      }
+      summaries.push({
+        seriesId,
+        status: outcome.status,
+        reason: typeof outcome.reason === "string" ? outcome.reason : null,
+        recurringId,
+        endDate: typeof outcome.end_date === "string" ? outcome.end_date : null,
+        nextOccurrenceDate:
+          typeof outcome.next_occurrence_date === "string"
+            ? outcome.next_occurrence_date
+            : null,
+        counts:
+          outcome.counts && typeof outcome.counts === "object"
+            ? outcome.counts
+            : {},
+      });
+    }
+    return summaries;
+  }
+
   await persistPreparedRows("income", incomeRecords, incomeMeta);
   await persistPreparedRows("expense", expenseRecords, expenseMeta);
+  const recurringSeriesSummaries = await persistRecurringSeries();
   if (rowWriteFailureCodes.length > 0) {
     await reportEdgeFunctionError({
       functionName: "save-transactions-batch",
@@ -1435,7 +2012,13 @@ export async function saveTransactionsBatchInternal(
       userId: resolvedUserId,
       context: {
         failedRows: rowWriteFailureCodes.length,
-        attemptedRows: incomeRecords.length + expenseRecords.length,
+        attemptedRows:
+          incomeRecords.length +
+          expenseRecords.length +
+          [...seriesWork.values()].reduce(
+            (total, work) => total + work.newRows.length,
+            0,
+          ),
         errorCodes: [...new Set(rowWriteFailureCodes)].slice(0, 10),
         isFileImport: fileImportLease !== null,
       },
@@ -1699,6 +2282,272 @@ export async function saveTransactionsBatchInternal(
     },
     shared: !!resolvedHouseholdId,
     resolvedUserId: userId,
+    ...(seriesSpecs.size > 0
+      ? { recurringSeries: recurringSeriesSummaries }
+      : {}),
+  };
+}
+
+/**
+ * Planning read of a file import (`planRecurringSeries: true`): the recurring
+ * series among the rows, detected here for every app, from the same row
+ * fields a save sends. Saves nothing.
+ */
+export async function planRecurringSeriesInternal(
+  req: Request,
+  body: RequestBody,
+): Promise<RecurringSeriesPlan> {
+  const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new SaveTransactionsBatchError("Server configuration error", 500);
+  }
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+    global: { headers: { "X-Client-Info": "moneko-save-transactions-batch" } },
+  });
+  const authResult = await authenticateUserOrInternalSecret(req, supabase);
+  if (!authResult.success) {
+    throw new SaveTransactionsBatchError(
+      authResult.error || "Unauthorized",
+      authResult.statusCode ?? 401,
+    );
+  }
+  const userId = authResult.isInternalService
+    ? sanitizeUuid(body.userId)
+    : authResult.userId;
+  if (!userId) throw new SaveTransactionsBatchError("userId is required", 400);
+  if (!Array.isArray(body.rows) || body.rows.length > RECURRING_PLAN_MAX_ROWS) {
+    throw new SaveTransactionsBatchError(
+      `rows must be an array of at most ${RECURRING_PLAN_MAX_ROWS} rows`,
+      400,
+      "RECURRING_PLAN_INVALID",
+    );
+  }
+  const householdId = sanitizeUuid(body.householdId ?? null);
+
+  // The rows a series can hold: valid amount, date and currency.
+  const candidates: Array<
+    Omit<DetectionRow, "merchantKey"> & { text: string | null }
+  > = [];
+  body.rows.forEach((tx, index) => {
+    if (!tx || typeof tx !== "object") return;
+    const normalized = normalizeBatchTransactionInput({
+      type: tx.type,
+      amount: tx.amount,
+    });
+    const date = normalizeBatchDateInput({
+      value: tx.date,
+      manualImportMode: true,
+    });
+    const currency = parseSupportedCurrency(tx.currency);
+    if (!normalized.ok || !date || !currency || tx.isRecurring === true) return;
+    const amountCents = positiveTransactionCents(normalized.amount);
+    if (amountCents === null) return;
+    const merchant = typeof tx.merchant === "string" ? tx.merchant.trim() : "";
+    const description =
+      typeof tx.description === "string" ? tx.description.trim() : "";
+    const record = tx as unknown as Record<string, unknown>;
+    const account = record.accountId ?? record.account_id;
+    candidates.push({
+      index,
+      date,
+      amountCents,
+      currency,
+      type: normalized.type,
+      accountId: typeof account === "string" ? sanitizeUuid(account) : null,
+      text: merchant || description || null,
+    });
+  });
+  if (candidates.length === 0) {
+    return { success: true, plan: { today: null, series: [] } };
+  }
+
+  const unavailable = async (error: unknown, phase: string): Promise<never> => {
+    await reportEdgeFunctionError({
+      functionName: "save-transactions-batch",
+      error,
+      severity: "warning",
+      code: "RECURRING_PLAN_UNAVAILABLE",
+      phase,
+      retryable: true,
+      persistence: "not_persisted",
+      userId,
+    });
+    const failure = new SaveTransactionsBatchError(
+      "Could not check recurring payments",
+      503,
+      "RECURRING_PLAN_UNAVAILABLE",
+    );
+    failure.reported = true;
+    throw failure;
+  };
+
+  const { data: planData, error: planError } = await supabase.rpc(
+    "plan_import_recurring_series_v1",
+    {
+      p_actor_user_id: userId,
+      p_household_id: householdId,
+      p_texts: candidates.map((row) => row.text),
+    },
+  );
+  if (planError?.message === "IMPORT_RECURRING_UNAUTHORIZED") {
+    throw new SaveTransactionsBatchError(
+      "Forbidden household scope",
+      403,
+      "UNAUTHORIZED",
+    );
+  }
+  if (
+    planError ||
+    !planData ||
+    !Array.isArray(planData.merchant_keys) ||
+    planData.merchant_keys.length !== candidates.length ||
+    !Array.isArray(planData.templates)
+  ) {
+    return await unavailable(
+      planError ?? new Error("Malformed plan read"),
+      "plan_read",
+    );
+  }
+
+  const rows: DetectionRow[] = candidates.map(
+    ({ text: _text, ...row }, position) => ({
+      ...row,
+      merchantKey:
+        typeof planData.merchant_keys[position] === "string"
+          ? planData.merchant_keys[position]
+          : null,
+    }),
+  );
+  const templates = new Map<string, Record<string, any>>();
+  const detectionTemplates: DetectionTemplate[] = [];
+  for (const template of planData.templates as Record<string, any>[]) {
+    if (typeof template?.id !== "string") continue;
+    templates.set(template.id, template);
+    detectionTemplates.push({
+      id: template.id,
+      type: String(template.type ?? "expense"),
+      currency: String(template.currency ?? ""),
+      accountId:
+        typeof template.account_id === "string" ? template.account_id : null,
+      amountCents: Number(template.amount_cents),
+      merchantKey:
+        typeof template.merchant_key === "string"
+          ? template.merchant_key
+          : null,
+      anchorDate: String(template.anchor_date),
+      endDate: typeof template.end_date === "string" ? template.end_date : null,
+      frequency: String(template.frequency ?? "monthly"),
+      interval: Number(template.interval) || 1,
+      importEnded: template.import_ended === true,
+      canContinue: template.can_continue === true,
+    });
+  }
+
+  const rowByIndex = new Map(rows.map((row) => [row.index, row]));
+  const series: RecurringSeriesPlanEntry[] = [];
+  for (const detected of detectRecurringSeries(rows, detectionTemplates)) {
+    const existing = detected.existingRecurringId
+      ? templates.get(detected.existingRecurringId)
+      : undefined;
+    const frequency = existing
+      ? String(existing.frequency)
+      : (detected.frequency ?? "monthly");
+    const interval = existing
+      ? Number(existing.interval) || 1
+      : (detected.interval ?? 1);
+    let ended = false;
+    let endDate: string | null =
+      existing && typeof existing.end_date === "string"
+        ? existing.end_date
+        : null;
+    let nextOccurrenceDate: string | null = null;
+    let payments = detected.rowIndexes;
+    if (existing) {
+      // At most one row per slot of the series; the others are ordinary.
+      const { data: kept, error: keptError } = await supabase.rpc(
+        "import_recurring_series_rows_v1",
+        {
+          p_actor_user_id: userId,
+          p_recurring_id: detected.existingRecurringId,
+          p_rows: detected.rowIndexes.map((index) => ({
+            index,
+            date: rowByIndex.get(index)?.date,
+            amount_cents: rowByIndex.get(index)?.amountCents,
+            description: body.rows?.[index]?.description ?? "",
+          })),
+        },
+      );
+      if (keptError || !Array.isArray(kept)) {
+        return await unavailable(
+          keptError ?? new Error("Malformed series rows"),
+          "plan_series_rows",
+        );
+      }
+      const keptIndexes = new Set(kept.map(Number));
+      payments = detected.rowIndexes.filter((index) => keptIndexes.has(index));
+      if (payments.length === 0) continue;
+    }
+    const lastDate =
+      rowByIndex.get(payments[payments.length - 1])?.date ?? detected.lastDate;
+    // The end and the next date of a new series, or of a series an import
+    // ended that these rows continue. Any other series keeps its own.
+    const continues =
+      existing?.can_continue === true && endDate !== null && lastDate > endDate;
+    if (!existing || continues) {
+      const { data: outlook, error: outlookError } = await supabase.rpc(
+        "import_recurring_series_outlook_v1",
+        {
+          p_actor_user_id: userId,
+          p_rule: {
+            frequency,
+            anchor_date: existing?.anchor_date ?? detected.firstDate,
+            ...(interval > 1 ? { interval } : {}),
+          },
+          p_last_payment_date: lastDate,
+        },
+      );
+      if (outlookError || !outlook || typeof outlook !== "object") {
+        return await unavailable(
+          outlookError ?? new Error("Malformed outlook"),
+          "plan_outlook",
+        );
+      }
+      ended = outlook.ended === true;
+      endDate =
+        ended && typeof outlook.last_slot === "string"
+          ? outlook.last_slot
+          : null;
+      nextOccurrenceDate =
+        !ended && typeof outlook.next_occurrence_date === "string"
+          ? outlook.next_occurrence_date
+          : null;
+    }
+    series.push({
+      seriesId: crypto.randomUUID(),
+      rowIndexes: payments,
+      frequency,
+      interval,
+      firstDate: rowByIndex.get(payments[0])?.date ?? detected.firstDate,
+      lastDate,
+      existingRecurringId: detected.existingRecurringId,
+      paymentCount: payments.length,
+      ended,
+      endDate,
+      nextOccurrenceDate,
+    });
+  }
+  return {
+    success: true,
+    plan: {
+      today: typeof planData.today === "string" ? planData.today : null,
+      series,
+    },
   };
 }
 
@@ -1812,6 +2661,28 @@ if (import.meta.main) {
           body = await req.json();
         } catch (_error) {
           return errorResponse("Invalid JSON body", 400);
+        }
+
+        if (body?.planRecurringSeries === true) {
+          try {
+            const plan = await planRecurringSeriesInternal(req, body);
+            return new Response(JSON.stringify(plan), {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          } catch (error) {
+            if (error instanceof SaveTransactionsBatchError) {
+              const response = errorResponse(
+                error.message,
+                error.status,
+                error.code,
+              );
+              return error.reported
+                ? markEdgeErrorReported(response)
+                : response;
+            }
+            throw error;
+          }
         }
 
         console.log("[save-transactions-batch] Incoming request:", {

@@ -143,6 +143,10 @@ export const liveSuites = {
     "save-expense", "update-financial-month-start-day", "confirm-recurring-occurrence",
     "unconfirm-recurring-occurrence", "skip-recurring-occurrence", "households-create-invite", "households-accept-invite",
   ],
+  "import-recurring-series.local.mjs": [
+    "save-transactions-batch", "save-wallet", "list-wallets", "save-expense", "update-expense", "confirm-recurring-occurrence", "recurring-read",
+    "recurring-lifecycle", "unconfirm-recurring-occurrence", "delete-expense", "households-create-invite", "households-accept-invite",
+  ],
   "recurring-series-context.local.mjs": [
     "save-wallet", "save-expense", "update-expense", "confirm-recurring-occurrence", "skip-recurring-occurrence", "recurring-lifecycle",
     "recurring-read", "delete-recurring-template", "associate-recurring-series", "households-create-invite",
