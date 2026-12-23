@@ -13,11 +13,16 @@ import {
 
 const SAVE_KEEPS_CATEGORIES =
   "20261226060000_pocket_save_keeps_unlisted_categories.sql";
+const NAMES_AND_COPIES = "20261226060500_pocket_names_and_copied_settings.sql";
 const month = "2026-12-01";
 
 async function fixture() {
   const db = await legacyFixture();
-  await applyV2(db, [...V2_MIGRATIONS, SAVE_KEEPS_CATEGORIES]);
+  await applyV2(db, [
+    ...V2_MIGRATIONS,
+    SAVE_KEEPS_CATEGORIES,
+    NAMES_AND_COPIES,
+  ]);
   return db;
 }
 
@@ -114,3 +119,215 @@ Deno.test("a save without a Pocket's categories keeps its links", async () => {
     await db.close();
   }
 });
+
+/** The error of a refused save; nothing it wrote stays. */
+async function refusal(run: Promise<unknown>) {
+  try {
+    await run;
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+const same = (left: unknown, right: unknown, what: string) =>
+  assert(
+    JSON.stringify(left) === JSON.stringify(right),
+    `${what}: ${JSON.stringify(left)}`,
+  );
+
+Deno.test(
+  "a new or renamed Pocket cannot take another Pocket's name",
+  async () => {
+    const db = await fixture();
+    try {
+      await save(db, [
+        {
+          id: "optimistic-1",
+          name: "Food",
+          budgetAmountCents: 30000,
+          categories: ["groceries"],
+        },
+        { id: "optimistic-2", name: "Οδος", categories: [] },
+        { id: "optimistic-3", name: "İnternet", categories: [] },
+        { id: "optimistic-4", name: "Straße", categories: [] },
+        { id: "optimistic-5", name: "Еда", categories: [] },
+      ]);
+      const before = await pocketsOf(db);
+      const food = before.find((pocket) => pocket.name === "Food")!;
+      const eda = before.find((pocket) => pocket.name === "Еда")!;
+      for (const name of [
+        "Food",
+        " food\u3000",
+        "ΟΔΟΣ",
+        "internet",
+        "STRASSE",
+        "ЕДА",
+      ]) {
+        same(
+          await refusal(
+            save(db, [{ id: "optimistic-new", name, categories: ["coffee"] }]),
+          ),
+          "POCKET_NAME_TAKEN",
+          `new ${name}`,
+        );
+      }
+      same(
+        await refusal(save(db, [{ id: eda.id, name: "FOOD" }])),
+        "POCKET_NAME_TAKEN",
+        "renamed",
+      );
+      same(
+        await refusal(
+          save(db, [
+            { id: "optimistic-a", name: "Pets" },
+            { id: "optimistic-b", name: "pets" },
+          ]),
+        ),
+        "POCKET_NAME_TAKEN",
+        "two new Pockets",
+      );
+      same(await pocketsOf(db), before, "nothing was written");
+
+      // Its own name in other letters is not another Pocket's name.
+      await save(db, [{ id: food.id, name: "FOOD" }]);
+      same(
+        (await pocketsOf(db)).find((pocket) => pocket.id === food.id)?.name,
+        "FOOD",
+        "own name",
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+Deno.test("a name given up in the same save is free", async () => {
+  const db = await fixture();
+  try {
+    await save(db, [
+      { id: "optimistic-1", name: "Food", categories: ["groceries"] },
+      { id: "optimistic-2", name: "Fun", categories: ["games"] },
+      { id: "optimistic-3", name: "Pets", categories: ["pets"] },
+    ]);
+    const [food, fun, pets] = await pocketsOf(db);
+    // Made offline and sent as one save: Food deleted and created again; Pets
+    // renamed to Animals, then Fun to Pets.
+    await save(
+      db,
+      [
+        { id: fun.id, name: "Pets" },
+        { id: pets.id, name: "Animals" },
+        { id: "optimistic-4", name: "Food", categories: ["coffee"] },
+      ],
+      { deleted: [food.id] },
+    );
+    const after = await pocketsOf(db);
+    same(
+      after.map(({ name, categories }) => [name, categories]),
+      [
+        ["Animals", ["pets"]],
+        ["Food", ["coffee"]],
+        ["Pets", ["games"]],
+      ],
+      "month",
+    );
+    assert(
+      after.every((pocket) => pocket.id !== food.id),
+      "the deleted Pocket was reused",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+Deno.test(
+  "a month that already has similar names still saves and copies",
+  async () => {
+    const db = await fixture();
+    try {
+      await save(db, [
+        { id: "optimistic-1", name: "Food", categories: ["groceries"] },
+        { id: "optimistic-2", name: "b", categories: ["coffee"] },
+        { id: "optimistic-3", name: "c", categories: ["pets"] },
+      ]);
+      // As older versions could save them.
+      await db.exec(`
+      update public.budget_envelopes set name = 'food', currency_tracking = 'all',
+        budget_percentage = 12.5 where name = 'b';
+      update public.budget_envelopes set name = 'Food ' where name = 'c';
+    `);
+      const existing = await pocketsOf(db);
+      await save(
+        db,
+        existing.map(({ id, name }) => ({
+          id,
+          name: name.trim(),
+          budgetAmountCents: 25000,
+        })),
+      );
+      same(await pocketsOf(db), existing, "saved");
+
+      // Copied by hand; queued by a version that did not send the tracking.
+      const lineage = new Map(
+        (
+          await db.query<{ id: string; rollover_group_id: string }>(
+            "select id, rollover_group_id from public.budget_envelopes",
+          )
+        ).rows.map((row) => [row.id, row.rollover_group_id]),
+      );
+      await save(
+        db,
+        existing.map(({ id, name, categories }, index) => ({
+          id: `optimistic-copy-${index}`,
+          name,
+          categories,
+          rolloverGroupId: lineage.get(id),
+        })),
+        { month: "2027-01-01", total: 70000 },
+      );
+      const copied = await pocketsOf(db, "2027-01-01");
+      same(
+        copied.map(({ name, categories }) => [name, categories]),
+        existing.map(({ name, categories }) => [name, categories]),
+        "copied",
+      );
+      same(
+        (
+          await db.query(
+            `select e.name, e.currency_tracking, e.budget_percentage::float percentage
+           from public.budget_envelopes e join public.budgets b on b.id = e.budget_id
+           where b.period_month = '2027-01-01' order by e.name`,
+          )
+        ).rows,
+        [
+          { name: "Food", currency_tracking: null, percentage: 0 },
+          { name: "Food ", currency_tracking: null, percentage: 0 },
+          { name: "food", currency_tracking: "all", percentage: 12.5 },
+        ],
+        "settings",
+      );
+
+      // A copy does not replace a Pocket the month has, either.
+      same(
+        await refusal(
+          save(
+            db,
+            [
+              {
+                id: "optimistic-copy-again",
+                name: "FOOD",
+                rolloverGroupId: lineage.get(existing[0].id),
+              },
+            ],
+            { month: "2027-01-01" },
+          ),
+        ),
+        "POCKET_NAME_TAKEN",
+        "copy over an existing Pocket",
+      );
+    } finally {
+      await db.close();
+    }
+  },
+);
