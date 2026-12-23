@@ -1108,7 +1108,7 @@ export async function saveTransactionsBatchInternal(
   }
 
   const duplicateRequestKeys = new Map<string, Record<string, unknown>>();
-  const deletedRequestKeys = new Set<string>();
+  const deletedRequestKeys = new Map<string, string>();
   const duplicateSemanticKeyCounts = new Map<string, number>();
   // The semantic key of each row, as the database will store it.
   const semanticKeyOf = new Map<PreparedTransactionRecord, string>();
@@ -1227,7 +1227,7 @@ export async function saveTransactionsBatchInternal(
             ? existingRow.import_request_key
             : null;
         if (requestKey && existingRow.deleted_at) {
-          deletedRequestKeys.add(requestKey);
+          deletedRequestKeys.set(requestKey, existingId);
         } else if (requestKey) {
           duplicateRequestKeys.set(requestKey, {
             ...existingRow,
@@ -1325,11 +1325,11 @@ export async function saveTransactionsBatchInternal(
     }
 
     // Saved by an earlier attempt, then undone or deleted by the user. The
-    // key stays taken, so the row cannot be saved again and must not fail the
-    // series it was sent with.
-    if (prepared.seriesId && requestKey && deletedRequestKeys.has(requestKey)) {
+    // key stays taken, so the row cannot be saved again and must not fail, nor
+    // fail the series it was sent with. A series' payment names no row.
+    if (requestKey && deletedRequestKeys.has(requestKey)) {
       const replay: SavedTransaction = {
-        id: "",
+        id: prepared.seriesId ? "" : deletedRequestKeys.get(requestKey)!,
         index: prepared.index,
         type: prepared.type,
         success: false,
@@ -1338,7 +1338,7 @@ export async function saveTransactionsBatchInternal(
         error: IMPORT_REQUEST_REPLAY_MESSAGE,
       };
       results.push(replay);
-      workOf(prepared.seriesId).replayed.push(replay);
+      if (prepared.seriesId) workOf(prepared.seriesId).replayed.push(replay);
       processedCount += 1;
       continue;
     }
@@ -1414,6 +1414,7 @@ export async function saveTransactionsBatchInternal(
   // reply lists them per row with HTTP 200, so they are reported once below.
   const rowWriteFailureCodes: string[] = [];
 
+  /** A row deleted since counts: its key stays taken. */
   async function storedImportRequestRowId(
     requestKey: string,
   ): Promise<string | null> {
@@ -1422,7 +1423,6 @@ export async function saveTransactionsBatchInternal(
       .select("id")
       .eq("user_id", resolvedUserId)
       .eq("import_request_key", requestKey)
-      .is("deleted_at", null)
       .maybeSingle();
     if (error) {
       console.error(

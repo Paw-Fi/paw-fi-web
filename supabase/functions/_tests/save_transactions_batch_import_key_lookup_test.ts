@@ -518,10 +518,10 @@ test("a row stored by an earlier attempt and then deleted by the user is not imp
     store: [deleted],
     storedCopies: [[purchase, 1]],
   });
-  // Row 0 is the copy stored before; row 1 keeps its request key, which the
-  // unique index refuses: it is reported, never stored again.
+  // Row 0 is the copy stored before; row 1 keeps its request key: it is
+  // answered as already saved, never stored again.
   assertEquals(run.verdicts.get(0), "semantic");
-  assertEquals(run.verdicts.get(1), false);
+  assertEquals(run.verdicts.get(1), "request");
   assertEquals(run.inserts.length, 0);
 });
 

@@ -517,8 +517,8 @@ test("a held item whose earlier save was not recorded replays that transaction a
   });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.deepEqual(reply.body.items.map(({ saveStatus, transactionId }) => [saveStatus, transactionId ?? null]),
-    [["saved", live], ["failed", null]],
-    "the live row is found and reported; a key whose row the user deleted is refused by the unique key, not saved again");
+    [["saved", live], ["saved", deleted]],
+    "both keys are already saved; the row the user deleted is neither saved again nor restored");
   assert.deepEqual(state.tables.expenses.map(({ id }) => id), [live, deleted]);
 });
 

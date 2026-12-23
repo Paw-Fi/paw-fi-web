@@ -528,6 +528,33 @@ test("regression: a mixed save batch stores only its valid rows, and replays add
   assert.equal((await summary(owner, { start: day, end: day })).expense_total_cents, 800);
 });
 
+for (const inSpace of [false, true]) {
+  test(`regression: a resent batch in ${inSpace ? "a Space" : "Personal"} answers a since deleted row as already saved and saves its new rows`, { timeout: 300_000 }, async () => {
+    const owner = await actor();
+    const householdId = inSpace ? await sharedSpace(owner, [await actor()]) : null;
+    const row = (type, amount) => ({ ...entry({ amount, ...(type === "income" ? { category: "salary" } : {}) }), type });
+    const send = async (transactions) => {
+      const reply = await ok(owner, "save-transactions-batch", { ...(householdId ? { householdId } : {}), transactions });
+      return [...reply.results].sort((a, b) => a.index - b.index);
+    };
+    const stored = (exceptKey = "") => sqlJson(`select id, idempotency_key as key, amount_cents::int as cents, deleted_at is not null as deleted
+      from public.expenses where user_id = ${literal(owner.id)} and idempotency_key <> ${literal(exceptKey)} order by amount_cents`);
+    const rows = [row("expense", 3), row("expense", 4), row("income", 50), row("income", 60)];
+    const first = await send(rows);
+    assert.deepEqual(first.map(({ success }) => success), [true, true, true, true]);
+    for (const index of [0, 2]) await ok(owner, "delete-expense", { expenseId: first[index].id });
+    const before = await stored();
+    assert.deepEqual(before.map(({ deleted }) => deleted), [true, false, true, false]);
+
+    const added = row("expense", 9);
+    const again = await send([...rows, added]);
+    assert.deepEqual(again.slice(0, 4).map(({ id, success, duplicate, duplicateKind }) => [id, success, duplicate, duplicateKind]),
+      first.map(({ id }) => [id, false, true, "request"]), JSON.stringify(again));
+    assert.equal(again[4].success, true, "the new row is saved");
+    assert.deepEqual(await stored(added.idempotencyKey), before, "nothing is stored twice or restored");
+  });
+}
+
 test("regression: custom category rename, rules and deletion change only the caller's matching rows and keep Pocket tracking", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const other = await actor();
