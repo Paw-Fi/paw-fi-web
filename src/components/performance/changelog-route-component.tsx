@@ -1228,7 +1228,7 @@ export function ChangelogRouteComponent() {
                 Live Updates
               </span>
             </div>
-            <h1 className="text-foreground max-w-[16ch] text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">
+            <h1 className="text-foreground max-w-[20ch] text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">
               Moneko Product Changelog
             </h1>
             <p className="text-muted-foreground max-w-2xl text-base leading-7 sm:text-lg">
@@ -1321,18 +1321,33 @@ export function ChangelogRouteComponent() {
 
           {/* New Clean Timeline Component */}
           <Tabs value={platform} onValueChange={setPlatform}>
-            <TabsList
-              aria-label="Changelog platform"
-              className="mx-5 sm:mx-8 lg:mx-10"
-            >
-              <TabsTrigger value="mobile">Mobile</TabsTrigger>
-              <TabsTrigger value="desktop">Desktop</TabsTrigger>
+            <TabsList aria-label="Changelog platform" className="mx-auto mt-12">
+              <TabsTrigger value="mobile">Mobile updates</TabsTrigger>
+              <TabsTrigger value="desktop">Desktop updates</TabsTrigger>
             </TabsList>
             <TabsContent value="mobile">
-              <Timeline data={timelineData} />
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+              >
+                <Timeline
+                  data={timelineData}
+                  className="[&>div>div:first-child]:pt-6 md:[&>div>div:first-child]:pt-10"
+                />
+              </motion.div>
             </TabsContent>
             <TabsContent value="desktop">
-              <Timeline data={timelineData} />
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+              >
+                <Timeline
+                  data={timelineData}
+                  className="[&>div>div:first-child]:pt-6 md:[&>div>div:first-child]:pt-10"
+                />
+              </motion.div>
             </TabsContent>
           </Tabs>
 
