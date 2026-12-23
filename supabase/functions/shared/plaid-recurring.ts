@@ -441,6 +441,7 @@ function providerStreamCandidate(params: {
   });
   if (!anchorDate) return null;
   const linkedWallet = params.linkedWalletsByBankAccountId.get(account.id);
+  const linkedWalletId = linkedWalletIdFor(linkedWallet, currency);
   const label = stream.merchant_name || stream.description || null;
   const type =
     params.type === "income" && account.type === "credit"
@@ -458,7 +459,7 @@ function providerStreamCandidate(params: {
     idempotencyKey: `bank-recurring:v1:plaid:${account.id}:${stream.stream_id}`,
     userId: params.userId,
     householdId: linkedWallet?.household_id ?? params.householdId,
-    accountId: linkedWallet?.id ?? null,
+    accountId: linkedWalletId,
     bankAccountId: account.id,
     amountCents,
     currency,
@@ -494,7 +495,7 @@ function providerStreamCandidate(params: {
       source: "plaid_recurring_template",
       provider: "plaid",
       bank_account_id: account.id,
-      account_id: linkedWallet?.id ?? null,
+      account_id: linkedWalletId,
       template_identity: stream.stream_id,
       recurring_source: "plaid",
       legacy_category: legacyPlaidCategory(stream.personal_finance_category),
@@ -502,6 +503,36 @@ function providerStreamCandidate(params: {
       projection_enabled: projectionEnabled,
     },
   };
+}
+
+/** The bank account's linked wallet, if it can hold a series in this currency. */
+function linkedWalletIdFor(
+  wallet: LinkedWalletRecord | undefined,
+  currency: string,
+): string | null {
+  return wallet?.currency.trim().toUpperCase() === currency.toUpperCase()
+    ? wallet.id
+    : null;
+}
+
+/** Which of these wallets are archived: a series is never put into one. */
+async function loadArchivedWalletIds(
+  supabase: SupabaseClient,
+  walletIds: string[],
+): Promise<Set<string>> {
+  if (!walletIds.length) return new Set();
+  return await withTransientBankReadRetry(
+    async () => {
+      const { data, error } = await supabase
+        .from("accounts")
+        .select("id")
+        .in("id", walletIds)
+        .eq("is_archived", true);
+      if (error) throw error;
+      return new Set((data || []).map((wallet) => wallet.id as string));
+    },
+    { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 1000 },
+  );
 }
 
 async function detectLedgerRecurringCandidates(params: {
@@ -563,6 +594,20 @@ async function detectLedgerRecurringCandidates(params: {
     groups.set(key, rows);
   }
 
+  const archivedWalletIds = await loadArchivedWalletIds(
+    params.supabase,
+    Array.from(
+      new Set(
+        (data as LedgerRecurringRow[])
+          .filter((row) =>
+            row.account_id !==
+              params.linkedWalletsByBankAccountId.get(row.bank_account_id)?.id
+          )
+          .map((row) => row.account_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ),
+  );
   const candidates: PlaidRecurringTemplateCandidate[] = [];
   for (const [identity, rows] of groups) {
     const amountCluster = largestAmountCluster(rows);
@@ -574,9 +619,13 @@ async function detectLedgerRecurringCandidates(params: {
       frequency: pattern,
     });
     if (!anchorDate) continue;
-    const linkedWallet = params.linkedWalletsByBankAccountId.get(
-      latest.bank_account_id,
-    );
+    const walletId = linkedWalletIdFor(
+      params.linkedWalletsByBankAccountId.get(latest.bank_account_id),
+      latest.currency,
+    ) ??
+      (latest.account_id && !archivedWalletIds.has(latest.account_id)
+        ? latest.account_id
+        : null);
     const type = recurringTypeForLedgerRow(
       latest,
       accountById.get(latest.bank_account_id)?.type,
@@ -592,7 +641,7 @@ async function detectLedgerRecurringCandidates(params: {
       idempotencyKey: `bank-recurring:v1:pattern:${identity}:${pattern.frequency}${intervalPart}`,
       userId: params.userId,
       householdId: params.householdId,
-      accountId: linkedWallet?.id ?? latest.account_id ?? null,
+      accountId: walletId,
       bankAccountId: latest.bank_account_id,
       amountCents: latest.amount_cents,
       currency: latest.currency.toUpperCase(),
@@ -619,7 +668,7 @@ async function detectLedgerRecurringCandidates(params: {
         source: "plaid_recurring_template",
         provider: "plaid",
         bank_account_id: latest.bank_account_id,
-        account_id: linkedWallet?.id ?? latest.account_id ?? null,
+        account_id: walletId,
         template_identity: identity,
         recurring_source: "pattern",
         legacy_category: ledgerRecurringCategoryIdentity(latest),

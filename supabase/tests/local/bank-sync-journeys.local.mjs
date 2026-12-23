@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { client } from "./actors.mjs";
-import { actor, call, grantPlus, literal, ok, refused, sql, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 
 // Bank sync journeys against the real Plaid Edge Functions, RPCs, triggers and
@@ -44,8 +44,8 @@ function bankItem({ checking = 1500.25, card = null } = {}) {
 const spend = (id, accountId, amount, date, extra = {}) => txn({ id, accountId, amount, date, ...extra });
 const groceries = { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_GROCERIES", merchant: "Synthetic Market" };
 
-async function linkNonce(user) {
-  const link = await ok(user, "plaid-create-link-token", { platform: "ios", countryCode: "US" });
+async function linkNonce(user, space = {}) {
+  const link = await ok(user, "plaid-create-link-token", { platform: "ios", countryCode: "US", ...space });
   assert.equal(link.modeUsed, "new");
   assert(link.linkCompletionNonce);
   return link.linkCompletionNonce;
@@ -56,8 +56,8 @@ const exchangeBody = (item, nonce, accountIds = item.accounts.map(({ account_id:
   selectedAccounts: accountIds.map((id) => ({ id })),
 });
 // Plaid Link as the apps complete it, then the queued initial sync.
-async function connect(user, item) {
-  const reply = await ok(user, "plaid-exchange-public-token", exchangeBody(item, await linkNonce(user)));
+async function connect(user, item, space = {}) {
+  const reply = await ok(user, "plaid-exchange-public-token", { ...exchangeBody(item, await linkNonce(user, space)), ...space });
   assert.equal(reply.success, true);
   assert.equal(reply.initialSyncQueued, true);
   await drainJobs(reply.connectionId);
@@ -565,6 +565,153 @@ test("regression: \"No wallet\" on bank rows and generated series survives the n
   await ok(owner, "update-expense", { expenseId: ids.w1.id, updates: { account_id: linked } });
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
   assert.deepEqual(await wallets("w1"), [linked]);
+});
+
+// Rows of one checking account and its linked wallet, with a sync that changes them all.
+async function linkedRows(owner, ids, extra = () => groceries, date = () => day(3), householdId = null) {
+  const { item, chk } = bankItem();
+  const page = (kind, amount) => item.page({ [kind]: ids.map((id, index) => spend(id, chk, amount, date(index), extra(id))) });
+  page("added", 20);
+  const { connectionId } = await connect(owner, item, householdId ? { targetHouseholdId: householdId } : {});
+  const [{ id: bankAccountId }] = await bankAccounts(connectionId);
+  const linked = (await ok(owner, "save-wallet", {
+    name: "Synthetic checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: bankAccountId,
+    ...(householdId && { householdId }),
+  })).data.id;
+  const change = async (amount) => {
+    page("modified", amount);
+    return (await syncSummary(connectionId)).status;
+  };
+  const rows = async () => byTxn(await plaidRows(owner.id));
+  return { item, chk, connectionId, linked, change, rows };
+}
+
+test("regression: bank rows moved to another wallet stay there and never stop the sync", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { linked, change, rows } = await linkedRows(owner, ["m1", "m2", "m3"]);
+  const other = (await ok(owner, "save-wallet", { name: "Synthetic cash", currency: "USD", openingBalanceCents: 0 })).data.id;
+  const before = await rows();
+  await ok(owner, "update-expense", { expenseId: before.m1.id, updates: { account_id: other } });
+  await ok(owner, "update-transactions-batch", { transactionIds: [before.m2.id], currencies: ["USD"], updates: { account_id: other } });
+  for (const amount of [30, 31]) {
+    assert.equal(await change(amount), "succeeded");
+    const after = await rows();
+    assert.deepEqual(["m1", "m2", "m3"].map((id) => [after[id].account_id, after[id].cents]),
+      [[other, amount * 100], [other, amount * 100], [linked, amount * 100]]);
+  }
+});
+
+test("regression: a bank row moved to a Space stays there and never stops the sync", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [member]);
+  const { change, rows } = await linkedRows(owner, ["s1", "s2"]);
+  await ok(owner, "update-expense", { expenseId: (await rows()).s1.id, updates: { household_id: householdId } });
+  const scope = async () => (await sqlJson(`select household_id, account_id from public.expenses where user_id = ${literal(owner.id)}
+    and provider_transaction_id = 's1'`))[0];
+  const moved = await scope();
+  assert.equal(moved.household_id, householdId);
+  assert.equal(await change(30), "succeeded");
+  assert.deepEqual(await scope(), moved);
+  assert.equal((await rows()).s2.cents, 3000);
+});
+
+const scopes = async (owner, ...ids) => {
+  const rows = byTxn(await sqlJson(`select provider_transaction_id as txn, household_id, account_id, amount_cents::int as cents
+    from public.expenses where user_id = ${literal(owner.id)} and provider = 'plaid'`));
+  return ids.map((id) => [rows[id].household_id, rows[id].account_id, rows[id].cents]);
+};
+
+test("regression: a Space's bank row moved to Personal stays there and never stops the sync", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const householdId = await sharedSpace(owner, [await actor()]);
+  const { linked, change, rows } = await linkedRows(owner, ["p1", "p2", "p3"], undefined, undefined, householdId);
+  const cash = (await ok(owner, "save-wallet", { name: "Synthetic cash", currency: "USD", openingBalanceCents: 0 })).data.id;
+  const { p1, p2 } = await rows();
+  await ok(owner, "update-expense", { expenseId: p1.id, updates: { household_id: null, account_id: null } });
+  await ok(owner, "update-expense", { expenseId: p2.id, updates: { household_id: null, account_id: cash } });
+  for (const amount of [30, 31]) {
+    assert.equal(await change(amount), "succeeded");
+    assert.deepEqual(await scopes(owner, "p1", "p2", "p3"),
+      [[null, null, amount * 100], [null, cash, amount * 100], [householdId, linked, amount * 100]]);
+  }
+});
+
+test("regression: a bank row moved to a Space before its account had a wallet is not pulled into the wallet linked later", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const shared = await sharedSpace(owner, [await actor()]);
+  // Nothing is split in a private Space, so only the recorded move marks the row.
+  const own = await sharedSpace(owner, [], { name: "Synthetic private Space" });
+  await sql(`update public.households set is_portfolio = true where id = ${literal(own)}`);
+  const ids = ["l1", "l2", "l3"];
+  const { item, chk } = bankItem();
+  const page = (kind, amount) => item.page({ [kind]: ids.map((id) => spend(id, chk, amount, day(3), groceries)) });
+  page("added", 20);
+  const { connectionId } = await connect(owner, item);
+  const before = byTxn(await plaidRows(owner.id));
+  await ok(owner, "update-expense", { expenseId: before.l1.id, updates: { household_id: own } });
+  await ok(owner, "update-expense", { expenseId: before.l2.id, updates: { household_id: shared } });
+  // A split row keeps the amount its shares add up to.
+  const expected = (wallet, amount) => [[own, null, amount], [shared, null, 2000], [null, wallet, amount]];
+  assert.deepEqual(await scopes(owner, ...ids), expected(null, 2000));
+  const [{ id: linkedBankAccountId }] = await bankAccounts(connectionId);
+  const linked = (await ok(owner, "save-wallet", {
+    name: "Synthetic checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId,
+  })).data.id;
+  assert.deepEqual(await scopes(owner, ...ids), expected(linked, 2000));
+  page("modified", 30);
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual(await scopes(owner, ...ids), expected(linked, 3000));
+});
+
+const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const gym = { primary: "PERSONAL_CARE", detailed: "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS", merchant: "Synthetic Gym" };
+
+test("regression: archiving a bank-linked wallet does not stop the refresh of its detected recurring series", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk, connectionId, linked } = await linkedRows(owner, ["g1", "g2", "g3", "g4"], () => gym, (index) => daysAgo(95 - 30 * index));
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  const series = () => sqlJson(`select id, account_id, deleted_reason from public.expenses where user_id = ${literal(owner.id)}
+    and is_recurring and idempotency_key like 'bank-recurring:v1:pattern:%'`);
+  const pending = async () => (await sqlJson(`select plaid_recurring_refresh_pending as pending from public.bank_connections
+    where id = ${literal(connectionId)}`))[0].pending;
+  const [detected, ...more] = await series();
+  assert.deepEqual([more.length, detected?.account_id, detected?.deleted_reason, await pending()], [0, linked, null, false]);
+  await ok(owner, "archive-wallet", { accountId: linked });
+  item.page({ added: [spend("g5", chk, 12, daysAgo(1), groceries)] });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual([await pending(), await series()], [false, [{ ...detected, account_id: null }]]);
+});
+
+test("regression: a detected series in another currency than the linked wallet's does not stop the refresh", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { connectionId } = await linkedRows(owner, ["e1", "e2", "e3", "e4"], () => ({ ...gym, currency: "EUR" }), (index) => daysAgo(95 - 30 * index));
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  assert.deepEqual(await sqlJson(`select account_id, currency from public.expenses where user_id = ${literal(owner.id)}
+    and is_recurring and deleted_at is null and idempotency_key like 'bank-recurring:v1:pattern:%'`), [{ account_id: null, currency: "EUR" }]);
+  assert.deepEqual(await sqlJson(`select plaid_recurring_refresh_pending as pending from public.bank_connections
+    where id = ${literal(connectionId)}`), [{ pending: false }]);
+});
+
+test("regression: bank rows in an archived wallet keep it when the bank changes them", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk, connectionId, linked, change, rows } = await linkedRows(owner, ["a1"]);
+  await ok(owner, "archive-wallet", { accountId: linked });
+  assert.equal(await change(30), "succeeded");
+  const { a1 } = await rows();
+  assert.deepEqual([a1.cents, a1.account_id], [3000, linked]);
+  // Reported in another currency since, it cannot stay in that wallet.
+  item.page({ modified: [spend("a1", chk, 27, day(3), { ...groceries, currency: "EUR" })] });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  const { a1: euros } = await rows();
+  assert.deepEqual([euros.cents, euros.currency, euros.account_id], [2700, "EUR", null]);
 });
 
 test("regression: deleting a bank-linked wallet while a sync is in flight leaves its account disabled and its new rows hidden", { timeout: 300_000 }, async () => {

@@ -163,6 +163,11 @@ test("a bank row records \"No wallet\" as the user's choice, also when the impor
   }
   // "No wallet", then a currency correction: still no wallet.
   assert.equal(await override(bank(WALLET, { account_id: null, user_overrides: { account_id: null } }), { currency: "USD" }), null);
+  // A Space's bank row moved to Personal: null is the choice, not a missing one.
+  const spaceRow = bank(WALLET, { household_id: SPACE });
+  spaceRow.provider_fields = { ...spaceRow.provider_fields, household_id: SPACE };
+  assert.equal((await edit(spaceRow, { household_id: null, account_id: null })).write.user_overrides.household_id, null);
+  assert.equal("household_id" in (await edit(spaceRow, { raw_text: "x" })).write.user_overrides, false);
   // Never in a wallet (none linked yet): resending null is not a choice, so
   // linking a wallet later still binds the row.
   assert.equal(await override(bank(null, { account_id: null }), { account_id: null, raw_text: "x" }), "none");

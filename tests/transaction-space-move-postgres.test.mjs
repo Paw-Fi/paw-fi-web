@@ -292,6 +292,35 @@ test("20261222173000: a split edit keeps the archived wallet its row has and put
   assert.equal((await parent(db)).account_id, null);
 });
 
+test("20261222175000: linking a wallet takes the account's rows, but none the user moved to another Space", async (t) => {
+  const db = await fixture(t);
+  await db.exec(`create table bank_accounts(id uuid primary key, currency text);
+    alter table accounts add column linked_bank_account_id uuid;
+    alter table expenses add column provider text, add column bank_account_id uuid`);
+  const sql = await migration("20261222175000_linked_wallet_keeps_moved_bank_rows.sql");
+  await db.exec(sql);
+  const row = (index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, "0")}`;
+  const bank = row(99);
+  await db.query("insert into bank_accounts values ($1, 'MYR')", [bank]);
+  await db.query("delete from expenses");
+  const link = async (space) => {
+    await db.query("update accounts set linked_bank_account_id = $1, household_id = $2, user_id = $3, currency = 'MYR' where id = $4",
+      [bank, space, ids.actor, ids.wallet]);
+    await db.query("delete from expenses");
+    for (const [index, [household, overrides]] of [
+      [null, null], [ids.shared, { household_id: ids.shared }], [null, { household_id: null }], [null, { account_id: null }],
+    ].entries()) {
+      await db.query(`insert into expenses(id, user_id, household_id, currency, amount_cents, provider, bank_account_id, user_overrides)
+        values ($1, $2, $3, 'MYR', 100, 'plaid', $4, $5)`, [row(index), ids.actor, household, bank, overrides]);
+    }
+    await db.query("select rebind_bank_account_expenses_to_wallet($1, 'plaid', $2, $3, $4)", [ids.actor, bank, ids.wallet, space]);
+    return (await db.query("select household_id, account_id from expenses order by id")).rows
+      .map(({ household_id: household, account_id: wallet }) => [household, wallet]);
+  };
+  assert.deepEqual(await link(null), [[null, ids.wallet], [ids.shared, null], [null, ids.wallet], [null, null]]);
+  assert.deepEqual(await link(ids.shared), [[ids.shared, ids.wallet], [ids.shared, ids.wallet], [null, null], [null, null]]);
+});
+
 test("only the service role may call the replaced writers", async (t) => {
   const db = await withClearAccount(t);
   const { rows } = await db.query(`select p.proname, count(*) over (partition by p.proname)::int as signatures,

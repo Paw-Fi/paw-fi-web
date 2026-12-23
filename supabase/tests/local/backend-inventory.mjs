@@ -97,7 +97,7 @@ export const liveSuites = {
   "bank-sync-journeys.local.mjs": [
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
     "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
-    "update-expense", "update-transactions-batch", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
+    "update-expense", "update-transactions-batch", "archive-wallet", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
   ],
   "category-catalog-compat.local.mjs": [
     "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",

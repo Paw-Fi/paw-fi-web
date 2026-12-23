@@ -2546,8 +2546,7 @@ Deno.serve(
           recurrence_rule:
             updates.recurrence_rule ?? expenseRecord["recurrence_rule"] ?? null,
           account_id: targetAccountIdForAtomicWrite ?? null,
-          household_id:
-            targetHouseholdId ?? expenseRecord["household_id"] ?? null,
+          household_id: targetHouseholdId ?? null,
         };
 
         updatePayload["user_overrides"] = computeBankExpenseUserOverrides({

@@ -41,6 +41,15 @@ function hasUserAccountOverride(
   return Object.prototype.hasOwnProperty.call(userOverrides, "account_id");
 }
 
+/** The user moved this row to another Space than the wallet's. */
+function isInOtherSpaceByChoice(
+  row: ExpenseWalletBindingRow,
+  walletHouseholdId: string | null,
+): boolean {
+  return Object.hasOwn(row.user_overrides ?? {}, "household_id") &&
+    (row.household_id ?? null) !== walletHouseholdId;
+}
+
 function isMissingRebindRpcError(error: SupabaseErrorLike): boolean {
   return (
     error.code === "PGRST202" ||
@@ -127,6 +136,7 @@ export async function rebindBankAccountExpensesToWallet(
     scanned += rows.length;
     const idsToRebind = rows
       .filter((row) => row.split_group_id == null)
+      .filter((row) => !isInOtherSpaceByChoice(row, targetHouseholdId))
       .filter((row) => !hasUserAccountOverride(row.user_overrides))
       .filter(
         (row) =>

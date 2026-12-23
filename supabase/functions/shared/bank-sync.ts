@@ -1000,6 +1000,88 @@ export interface PreparedPlaidTransactionMutations {
   currencyMismatches: number;
 }
 
+/**
+ * The archived wallets still linked to this bank account that its rows sit in.
+ * Archiving a wallet changes none of its rows, and neither does a sync.
+ */
+async function loadArchivedLinkedWalletIds(
+  params: PersistTransactionsParams,
+  rows: ExistingExpenseProjectionRow[],
+): Promise<Set<string>> {
+  const walletIds = Array.from(
+    new Set(
+      rows.map((row) => row.account_id).filter((id): id is string => !!id),
+    ),
+  );
+  if (params.accountId || !walletIds.length) return new Set();
+  const { data, error } = await params.supabase
+    .from("accounts")
+    .select("id, household_id, currency")
+    .in("id", walletIds)
+    .eq("is_archived", true)
+    .eq("linked_bank_account_id", params.bankAccountId);
+  if (error) throw error;
+  return new Set(
+    ((data || []) as Array<
+      { id: string; household_id: string | null; currency: string }
+    >)
+      .filter((wallet) =>
+        (wallet.household_id ?? null) === (params.householdId ?? null) &&
+        wallet.currency.trim().toUpperCase() ===
+          params.accountCurrency.trim().toUpperCase()
+      )
+      .map((wallet) => wallet.id),
+  );
+}
+
+/**
+ * The wallet, Space and currency apply_plaid_sync_batch_v1 checks are the bank
+ * account's own. It keeps the stored value of every field `user_overrides`
+ * names, so the user's own choice need not be sent, and would be refused.
+ */
+function withBankScope(
+  update: BankExpenseMutationRecord,
+  row: ExistingExpenseProjectionRow,
+  archivedWalletIds: Set<string>,
+  accountCurrency: string,
+): BankExpenseMutationRecord {
+  const overrides = row.user_overrides ?? {};
+  const bank = update.provider_fields as unknown as ExpenseUpsertInput;
+  if (Object.hasOwn(overrides, "account_id")) {
+    return {
+      ...update,
+      account_id: bank.account_id,
+      ...(Object.hasOwn(overrides, "household_id") && {
+        household_id: bank.household_id,
+      }),
+      ...(Object.hasOwn(overrides, "currency") && { currency: bank.currency }),
+    };
+  }
+  if (
+    Object.hasOwn(overrides, "household_id") ||
+    Object.hasOwn(overrides, "currency")
+  ) {
+    // The linked wallet cannot hold a row of another Space or currency.
+    return {
+      ...update,
+      account_id: null,
+      household_id: bank.household_id,
+      currency: bank.currency,
+    };
+  }
+  return row.account_id && archivedWalletIds.has(row.account_id) &&
+      update.currency === accountCurrency
+    ? {
+      ...update,
+      account_id: row.account_id,
+      provider_fields: {
+        ...update.provider_fields,
+        account_id: row.account_id,
+      },
+    }
+    : update;
+}
+
 export async function preparePlaidTransactionMutations(
   params: PersistTransactionsParams,
 ): Promise<PreparedPlaidTransactionMutations> {
@@ -1101,9 +1183,21 @@ export async function preparePlaidTransactionMutations(
         deleted_reason: "bank_account_inactive",
       }))
     : mutationPlan.inserts;
+  const archivedWalletIds = await loadArchivedLinkedWalletIds(
+    params,
+    existingRows,
+  );
+  const existingById = new Map(existingRows.map((row) => [row.id, row]));
   return {
     inserts,
-    updates: mutationPlan.updates,
+    updates: mutationPlan.updates.map((update) =>
+      withBankScope(
+        update,
+        existingById.get(update.id!)!,
+        archivedWalletIds,
+        params.accountCurrency.trim().toUpperCase(),
+      )
+    ),
     skipped: params.transactions.length - normalizedRecords.length,
     currencyMismatches,
   };
