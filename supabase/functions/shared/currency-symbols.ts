@@ -1,3 +1,5 @@
+import { currencyMinorUnits } from "./currency-precision.ts";
+
 /**
  * Currency code to symbol mapping
  * Maps ISO 4217 currency codes to their common symbols
@@ -117,16 +119,29 @@ export function getCurrencySymbol(code?: string | null): string {
 }
 
 /**
+ * An amount without its symbol, in the currency's own decimals: yen has none
+ * ("1500"). A stored fraction of a yen, such as half of a split, stays
+ * visible, as in the apps.
+ */
+export function formatMoneyNumber(
+  cents: number,
+  currencyCode?: string | null,
+): string {
+  const isWhole = cents % 100 === 0 &&
+    currencyMinorUnits(currencyCode ?? "") === 0;
+  return (cents / 100).toFixed(isWhole ? 0 : 2);
+}
+
+/**
  * Format amount with currency symbol
  * @param cents - Amount in cents
  * @param currencyCode - ISO currency code (e.g., 'USD', 'MYR')
- * @returns Formatted string like "RM75.00" or "$100.00"
+ * @returns Formatted string like "RM75.00", "$100.00" or "¥1500"
  */
 export function formatMoney(
   cents: number,
   currencyCode?: string | null,
 ): string {
   const symbol = getCurrencySymbol(currencyCode);
-  const amount = (cents / 100).toFixed(2);
-  return `${symbol}${amount}`;
+  return `${symbol}${formatMoneyNumber(cents, currencyCode)}`;
 }

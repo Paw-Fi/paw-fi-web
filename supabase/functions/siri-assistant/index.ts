@@ -7,7 +7,10 @@ import {
   getBudgetStatusDirect,
   type SupabaseClient as BudgetSupabaseClient,
 } from "../shared/budgets-helpers.ts";
-import { amountPrecisionIssue } from "../shared/currency-precision.ts";
+import {
+  amountPrecisionIssue,
+  currencyMinorUnits,
+} from "../shared/currency-precision.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import {
@@ -86,8 +89,11 @@ function formatMoney(amountCents: number, currency: string): string {
     throw new Error("Amount exceeds supported precision.");
   }
   const absolute = BigInt(Math.abs(amountCents));
-  const minor = String(absolute % 100n).padStart(2, "0");
-  return `${symbol}${amountCents < 0 ? "-" : ""}${absolute / 100n}.${minor}`;
+  // Yen and other currencies without decimals: "1500", not "1500.00".
+  const minor = absolute % 100n === 0n && currencyMinorUnits(currency) === 0
+    ? ""
+    : `.${String(absolute % 100n).padStart(2, "0")}`;
+  return `${symbol}${amountCents < 0 ? "-" : ""}${absolute / 100n}${minor}`;
 }
 
 function titleCaseCategory(value: string): string {

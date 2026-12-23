@@ -3,7 +3,7 @@ import {
   sanitizeCategoryName,
 } from "./category-colors.ts";
 import { DEFAULT_CATEGORY_LABELS } from "./default-categories.ts";
-import { getCurrencySymbol } from "./currency-symbols.ts";
+import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
 
 export function debugLog(enabled: boolean, note: string, data?: unknown) {
   if (!enabled) return;
@@ -133,7 +133,7 @@ export function asCurrencySymbol(iso?: string | null): string {
 
 export function formatAmount(amount: number, currency: string): string {
   const sym = asCurrencySymbol(currency);
-  return `${sym}${amount.toFixed(2)}`;
+  return `${sym}${formatMoneyNumber(Math.round(amount * 100), currency)}`;
 }
 
 export function sanitizeText(str?: string | null): string {

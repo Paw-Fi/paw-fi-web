@@ -7,7 +7,7 @@ import {
   parseSupportedCurrency,
   validateCurrency,
 } from "../shared/currency-validator.ts";
-import { getCurrencySymbol } from "../shared/currency-symbols.ts";
+import { formatMoney } from "../shared/currency-symbols.ts";
 import {
   detectGptRequest,
   ensureGuestIdentity,
@@ -40,11 +40,6 @@ function jsonResponse(body: unknown, status = 200) {
 
 function errorResponse(message: string, status = 400, details?: unknown) {
   return jsonResponse({ error: message, details }, status);
-}
-
-function formatMoney(cents: number, currency: string) {
-  const symbol = getCurrencySymbol(currency);
-  return `${symbol}${(cents / 100).toFixed(2)}`;
 }
 
 Deno.serve(withEdgeErrorReporting("get-budget", async (req: Request) => {

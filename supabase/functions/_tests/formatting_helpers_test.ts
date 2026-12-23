@@ -3,7 +3,10 @@ import {
   assertEquals,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
-import { buildCategoryGuide } from "../shared/formatting-helpers.ts";
+import {
+  buildCategoryGuide,
+  formatAmount,
+} from "../shared/formatting-helpers.ts";
 
 Deno.test(
   "formatting helpers: buildCategoryGuide preserves custom category label",
@@ -74,3 +77,10 @@ Deno.test(
     );
   },
 );
+
+Deno.test("formatting helpers: amounts use the currency's own decimals (B-52)", () => {
+  assertEquals(formatAmount(1500, "JPY"), "¥1500");
+  assertEquals(formatAmount(-1500, "KRW"), "₩-1500");
+  assertEquals(formatAmount(50.5, "JPY"), "¥50.50");
+  assertEquals(formatAmount(1500, "EUR"), "€1500.00");
+});

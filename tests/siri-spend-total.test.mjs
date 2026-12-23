@@ -26,7 +26,7 @@ const salary = row("salary", "income", "salary", 100_000, 0);
 const transfer = row("transfer", "expense", "transfers", 40_000, 0);
 const refund = row("refund", "income", "groceries", 1_000, -1);
 
-async function spendTotal(transactions) {
+async function spendTotal(transactions, currency = "EUR") {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: CALLER } }, error: null };
     if (request.kind === "table" && request.name === "user_contacts")
@@ -44,7 +44,7 @@ async function spendTotal(transactions) {
   });
   return fn.send({
     action: "spend.total",
-    currency: "EUR",
+    currency,
     startDate: "2026-12-01",
     endDate: "2026-12-31",
     periodLabel: "this month",
@@ -67,4 +67,13 @@ test("a period with only income and transfers has no spending", async () => {
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.data.totalCents, undefined);
   assert.match(result.body.data.speech, /could not find any expenses/);
+});
+
+test("a yen total is spoken without decimals (B-52)", async () => {
+  const result = await spendTotal(
+    [{ ...groceries, currency: "JPY", amount_cents: 150_000 }],
+    "JPY",
+  );
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.match(result.body.data.speech, /¥1500(?!\.\d)/);
 });

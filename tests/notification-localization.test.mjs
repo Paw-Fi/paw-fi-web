@@ -994,3 +994,40 @@ test("category edits, acknowledgements and recurring reminders display mobile la
     assert.equal(recurring.data.category, "groceries");
   }
 });
+
+test("amounts use the currency's own decimals: ¥1500, not ¥1500.00 (B-52)", () => {
+  const yen = (cents) => ({
+    ...payload,
+    currency: "JPY",
+    amount_cents: cents,
+    budget_cents: 100_000,
+    spent_cents: 150_000,
+    amounts_before: { you_owe_cents: cents },
+    expense_data: {
+      ...payload.expense_data,
+      currency: "JPY",
+      amount_cents: cents,
+      updated_fields: ["amount_cents"],
+      old_amount_cents: 120_000,
+      new_amount_cents: cents,
+    },
+  });
+  const body = (type, value = yen(150_000)) => primary.render(type, value).body;
+  assert.match(body("expense_added"), /¥1500 /);
+  assert.match(body("expense_deleted"), /¥1500 /);
+  assert.match(body("income_added"), /¥1500 /);
+  assert.match(body("income_acknowledged"), /¥1500 /);
+  assert.match(body("split_created"), /¥1500 /);
+  assert.match(body("split_settled"), /¥1500 /);
+  assert.match(body("expense_edited"), /¥1200 to ¥1500$/);
+  assert.match(body("income_edited"), /¥1200 to ¥1500$/);
+  assert.match(body("budget_warn"), /¥1500 of ¥1000 /);
+  assert.match(body("budget_alert"), /¥500 over/);
+  const acknowledged = { event_type: "income_acknowledged", payload: yen(150_000) };
+  assert.match(queued.render(acknowledged).body, /¥1500 /);
+  const reminder = buildRecurringReminderNotification(yen(150_000));
+  assert.match(reminder.body, /¥1500 /);
+  // Half of a split can be a fraction of a yen: shown as the apps show it.
+  assert.match(body("split_created", yen(5_050)), /¥50\.50 /);
+  assert.match(body("split_created", payload), /€123\.45 /);
+});

@@ -7,7 +7,7 @@ import {
   parseSupportedCurrency,
   validateCurrency,
 } from "../shared/currency-validator.ts";
-import { getCurrencySymbol } from "../shared/currency-symbols.ts";
+import { formatMoney } from "../shared/currency-symbols.ts";
 import {
   detectGptRequest,
   ensureGuestIdentity,
@@ -411,13 +411,10 @@ Deno.serve(withEdgeErrorReporting("set-budget", async (req: Request) => {
   };
 
   // Simple text reply
-  const sym = getCurrencySymbol(budgetCurrency);
-  const toMoney = (cents: number) => (cents / 100).toFixed(2);
-  const reply = `Budget set to ${sym}${toMoney(
-    budgetCents,
-  )}. Today: spent ${sym}${toMoney(totalSpentCents)} / budget ${sym}${toMoney(
-    budgetCents,
-  )}. Remaining: ${sym}${toMoney(remainingCents)}.`;
+  const toMoney = (cents: number) => formatMoney(cents, budgetCurrency);
+  const reply = `Budget set to ${toMoney(budgetCents)}. Today: spent ${toMoney(
+    totalSpentCents,
+  )} / budget ${toMoney(budgetCents)}. Remaining: ${toMoney(remainingCents)}.`;
 
   if (detection.isGpt) {
     return new Response(reply, {
