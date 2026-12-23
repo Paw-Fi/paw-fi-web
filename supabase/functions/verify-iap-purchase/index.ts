@@ -11,6 +11,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { hasActiveHouseholdSubscriptionAccess } from "../shared/household-subscription-sharing.ts";
+import { cancelReplacedStripeSubscription } from "../shared/replaced-stripe-subscription.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
 import {
   Environment,
@@ -532,7 +533,12 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
 
     if (
       (existingSub as any)?.provider === "stripe" &&
-      ["active", "trialing", "past_due", "paused"].includes(
+      // Apple has charged already, so refuse only what the app refuses before
+      // payment. A free account that lost its shared Plus has nothing at
+      // Stripe. A paused trial gives no access and charges nothing; it is
+      // canceled once the purchase is saved.
+      (existingSub as any)?.plan !== "free" &&
+      ["active", "trialing", "past_due"].includes(
         String((existingSub as any)?.status || ""),
       ) &&
       !systemGrantedTrial
@@ -2317,43 +2323,6 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
         environment: environmentString,
       });
 
-      // If user previously had a Stripe subscription, best-effort cancel it to avoid double billing.
-      if (
-        stripe &&
-        existingSub &&
-        (existingSub as any).provider === "stripe" &&
-        typeof (existingSub as any).stripe_subscription_id === "string" &&
-        (existingSub as any).stripe_subscription_id.startsWith("sub_")
-      ) {
-        try {
-          await stripe.subscriptions.cancel(
-            (existingSub as any).stripe_subscription_id,
-            {
-              prorate: false,
-            },
-          );
-        } catch (cancelError) {
-          await reportEdgeFunctionError({
-            functionName: "verify-iap-purchase",
-            error: cancelError,
-            code: "STRIPE_CANCEL_BEFORE_APP_STORE_FAILED",
-            phase: "cancel_previous_stripe_subscription",
-            recovery: "failed",
-            userId,
-            context: {
-              stripeSubscriptionId: (existingSub as any).stripe_subscription_id,
-            },
-          });
-          console.error("Failed to cancel previous Stripe subscription:", {
-            userId,
-            stripe_subscription_id: (existingSub as any).stripe_subscription_id,
-            error: cancelError instanceof Error
-              ? cancelError.message
-              : String(cancelError),
-          });
-        }
-      }
-
       // Upsert by user_id (one row per user, latest state)
       const { error: upsertError } = await supabase
         .from("subscriptions")
@@ -2379,6 +2348,13 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
           },
         );
       }
+
+      await cancelReplacedStripeSubscription({
+        stripe,
+        previous: existingSub as any,
+        functionName: "verify-iap-purchase",
+        userId,
+      });
 
       if (transferredOwnershipFromUserId) {
         if (plan === "lifetime" && originalTransactionId) {
@@ -2859,43 +2835,6 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
       updated_at: nowIso(),
     };
 
-    // If user previously had a Stripe subscription, best-effort cancel it to avoid double billing.
-    if (
-      stripe &&
-      existingSub &&
-      (existingSub as any).provider === "stripe" &&
-      typeof (existingSub as any).stripe_subscription_id === "string" &&
-      (existingSub as any).stripe_subscription_id.startsWith("sub_")
-    ) {
-      try {
-        await stripe.subscriptions.cancel(
-          (existingSub as any).stripe_subscription_id,
-          {
-            prorate: false,
-          },
-        );
-      } catch (cancelError) {
-        await reportEdgeFunctionError({
-          functionName: "verify-iap-purchase",
-          error: cancelError,
-          code: "STRIPE_CANCEL_BEFORE_PLAY_FAILED",
-          phase: "cancel_previous_stripe_subscription",
-          recovery: "failed",
-          userId,
-          context: {
-            stripeSubscriptionId: (existingSub as any).stripe_subscription_id,
-          },
-        });
-        console.error("Failed to cancel previous Stripe subscription:", {
-          userId,
-          stripe_subscription_id: (existingSub as any).stripe_subscription_id,
-          error: cancelError instanceof Error
-            ? cancelError.message
-            : String(cancelError),
-        });
-      }
-    }
-
     const { error: upsertError } = await supabase
       .from("subscriptions")
       .upsert(subscriptionUpdate, { onConflict: "user_id" });
@@ -2919,6 +2858,13 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
         },
       );
     }
+
+    await cancelReplacedStripeSubscription({
+      stripe,
+      previous: existingSub as any,
+      functionName: "verify-iap-purchase",
+      userId,
+    });
 
     const { data: finalSub } = await supabase
       .from("subscriptions")
