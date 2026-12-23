@@ -919,8 +919,9 @@ test("regression: a split recurring payment is settlement-locked only once a set
 // Real contention: a psql fixture holds the template row lock (every confirm,
 // skip, undo and edit of a slot takes it first), the requests are started, and
 // the fixture commits only after pg_blocking_pids shows every request queued
-// behind it. The database then orders them.
-async function overlapOnTemplate(templateId, requests) {
+// behind it. The database then orders them. With `lead`, the first request is
+// queued before the others start, so it is the first to get the row.
+async function overlapOnTemplate(templateId, requests, { lead = false } = {}) {
   const args = localPsqlArgs();
   const fixtureId = randomUUID();
   const lock = spawn("psql", [...args, "-v", `fixture_id=${fixtureId}`], { stdio: ["pipe", "pipe", "inherit"] });
@@ -936,21 +937,25 @@ async function overlapOnTemplate(templateId, requests) {
       select :'fixture_id' from public.expenses where id = ${literal(templateId)} for update;
     `);
     assert.equal((await lines.next()).value, fixtureId);
-    pending = Promise.allSettled(requests.map((request) => request()));
     const queued = `
       with recursive blocked(pid) as (
         select pid from pg_stat_activity where application_name = 'moneko-recurring-slot-lock'
         union
         select activity.pid from pg_stat_activity activity join blocked on blocked.pid = any(pg_blocking_pids(activity.pid))
       ) select count(*) - 1 from blocked;`;
-    let waiting = 0;
     const deadline = Date.now() + 20_000;
-    while (waiting < requests.length && Date.now() < deadline) {
-      const { stdout } = await promisify(execFile)("psql", [...args, "-c", queued], { timeout: 5000 });
-      waiting = Number(stdout.trim());
-      if (waiting < requests.length) await delay(50);
+    const started = [];
+    for (const count of lead ? [1, requests.length] : [requests.length]) {
+      started.push(...requests.slice(started.length, count).map((request) => request()));
+      pending = Promise.allSettled(started);
+      let waiting = 0;
+      while (waiting < count && Date.now() < deadline) {
+        const { stdout } = await promisify(execFile)("psql", [...args, "-c", queued], { timeout: 5000 });
+        waiting = Number(stdout.trim());
+        if (waiting < count) await delay(50);
+      }
+      assert.equal(waiting, count, "every request must queue behind the template lock");
     }
-    assert.equal(waiting, requests.length, "every request must queue behind the template lock");
     lock.stdin.end("commit;\n");
     assert.equal((await closed)[0], 0);
     return (await pending).map((result) => {
@@ -984,7 +989,9 @@ async function assertSlotConsistent(owner, seriesId, day, walletId, openingCents
   return { row, all };
 }
 
-test("regression: with the template row locked, competing confirm, skip, undo and edit requests for one slot leave exactly one consistent outcome", { timeout: 300_000 }, async () => {
+// The request that gets the row first decides each overlap, so every order that
+// ends differently is forced instead of left to chance.
+const competingRequests = ({ skipLeads, undoLeads }) => async () => {
   const owner = await actor();
   const cash = await wallet(owner, "Synthetic contention wallet");
   const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, accountId: cash.id });
@@ -994,11 +1001,13 @@ test("regression: with the template row locked, competing confirm, skip, undo an
   // Two different payments and a skip are queued together: one payment wins.
   const first = confirmation(gym.id, day, { amount: 20, accountId: cash.id });
   const second = confirmation(gym.id, day, { amount: 21, accountId: cash.id });
-  const [replyFirst, replySecond, replySkip] = await overlapOnTemplate(gym.id, [
+  const pay = [
     () => call(owner, "confirm-recurring-occurrence", first),
     () => call(owner, "confirm-recurring-occurrence", second),
-    () => call(owner, "skip-recurring-occurrence", slot),
-  ]);
+  ];
+  const skip = () => call(owner, "skip-recurring-occurrence", slot);
+  const replies = await overlapOnTemplate(gym.id, skipLeads ? [skip, ...pay] : [...pay, skip], { lead: true });
+  const [replyFirst, replySecond, replySkip] = skipLeads ? [replies[1], replies[2], replies[0]] : replies;
   const winners = [[first, replyFirst], [second, replySecond]].filter(([, reply]) => reply.status === 200);
   assert.equal(winners.length, 1, "exactly one of two different payments is recorded");
   const [winner, winnerReply] = winners[0];
@@ -1006,6 +1015,7 @@ test("regression: with the template row locked, competing confirm, skip, undo an
   const [, loserReply] = [[first, replyFirst], [second, replySecond]].find(([, reply]) => reply.status !== 200);
   assert.deepEqual([loserReply.status, loserReply.body.code], [400, "OCCURRENCE_CONFLICT"]);
   const skipWon = replySkip.status === 200;
+  assert.equal(skipWon, skipLeads, "a skip is accepted only before a payment is recorded");
   if (!skipWon) assert.deepEqual([replySkip.status, replySkip.body.code], [400, "OCCURRENCE_CONFLICT"]);
   const { row, all } = await assertSlotConsistent(owner, gym.id, day, cash.id, 10_000, "after the first overlap");
   assert.deepEqual([row.status, row.actual_transaction_id, Number(row.amount_cents), row.was_skipped_before_confirmation],
@@ -1014,11 +1024,13 @@ test("regression: with the template row locked, competing confirm, skip, undo an
 
   // A confirmed slot is raced by undo, an edit and a new payment.
   const third = confirmation(gym.id, day, { amount: 30, accountId: cash.id });
-  const [undo, edit, rerecord] = await overlapOnTemplate(gym.id, [
+  const race = [
     () => call(owner, "unconfirm-recurring-occurrence", slot),
     () => call(owner, "update-recurring-occurrence", { ...slot, amount: 25 }),
     () => call(owner, "confirm-recurring-occurrence", third),
-  ]);
+  ];
+  const raced = await overlapOnTemplate(gym.id, undoLeads ? race : race.reverse(), { lead: true });
+  const [undo, edit, rerecord] = undoLeads ? raced : raced.reverse();
   assert([200, 400].includes(undo.status) && [200, 400].includes(edit.status) && [200, 400].includes(rerecord.status),
     `${undo.text} ${edit.text} ${rerecord.text}`);
   for (const refusal of [undo, edit, rerecord].filter(({ status }) => status !== 200)) {
@@ -1026,6 +1038,7 @@ test("regression: with the template row locked, competing confirm, skip, undo an
   }
   assert.equal(undo.status, 200, "the payment is confirmed when undo runs, so undo always succeeds");
   const outcome = await assertSlotConsistent(owner, gym.id, day, cash.id, 10_000, "after the second overlap");
+  assert.equal(outcome.row.status === "confirmed", undoLeads, "the new payment is recorded only after undo");
   if (outcome.row.status === "confirmed") {
     // Only a payment recorded after undo can remain.
     assert.equal(outcome.row.actual_transaction_id, third.clientRecordId);
@@ -1033,12 +1046,19 @@ test("regression: with the template row locked, competing confirm, skip, undo an
     assert([3000, 2500].includes(Number(outcome.row.amount_cents)), String(outcome.row.amount_cents));
     assert.equal(rerecord.status, 200);
   } else {
-    assert.equal(outcome.row.status, "pending");
+    // Undo returns a slot that was skipped before it was paid to that skip.
+    assert.equal(outcome.row.status, skipWon ? "skipped" : "pending");
     assert.equal(rerecord.status, 400, "the new payment lost to the existing one, then undo removed it");
   }
   // Every earlier payment of the slot is a tombstone released by undo, never a live row.
   assert(outcome.all.filter(({ deleted }) => deleted).every(({ deleted_reason }) => deleted_reason === "recurring_occurrence_unconfirmed"));
-});
+};
+for (const skipLeads of [true, false]) {
+  for (const undoLeads of [true, false]) {
+    test(`regression: with the template row locked, competing confirm, skip, undo and edit requests for one slot leave exactly one consistent outcome (${skipLeads ? "skip" : "payment"} first, then ${undoLeads ? "undo" : "new payment"} first)`,
+      { timeout: 300_000 }, competingRequests({ skipLeads, undoLeads }));
+  }
+}
 
 test("regression: a split recurring payment recorded after a full settlement names that settlement as its cycle boundary and is locked only by its own settlement", { timeout: 300_000 }, async () => {
   const owner = await actor();
