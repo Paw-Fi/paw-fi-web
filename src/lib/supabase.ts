@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { trackPasswordRecovery } from "@/lib/password-recovery";
 import type { Database } from "@/types/database.types";
 
 // Add type declaration for window.__ENV__
@@ -134,6 +135,9 @@ const createSafeClient = () => {
       },
       // Removed global Content-Type header to allow proper MIME types for file uploads
     });
+    if (typeof window !== "undefined") {
+      trackPasswordRecovery(supabaseInstance.auth);
+    }
 
     return supabaseInstance;
   } catch (error) {
