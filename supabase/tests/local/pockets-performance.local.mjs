@@ -55,8 +55,11 @@ const ACTIVE_WRAPPER = functionSql(definingFiles(WRAPPER).at(-1), WRAPPER);
 // The newest pre-fix definition, pinned so a renamed or reordered file fails
 // loudly instead of comparing against an older body.
 const REFERENCE_FILE = "20261220091000_recurring_excluded_dates_ledger.sql";
-assert.equal(projectionFiles.indexOf(REFERENCE_FILE), projectionFiles.length - 2,
-  `${REFERENCE_FILE} must be the projection definition right before the active one`);
+// 20261222166000 changes which slots an unlinked payment hides among identical
+// series; this fixture has none, so the results must still be the same.
+assert.deepEqual(projectionFiles.slice(projectionFiles.indexOf(REFERENCE_FILE)).map((file) => file.slice(0, 14)),
+  ["20261220091000", "20261220100000", "20261222166000"],
+  `${REFERENCE_FILE} must be the projection definition right before the plan fix and the active one`);
 const REFERENCE_PROJECTION = functionSql(REFERENCE_FILE, PROJECTION);
 const REFERENCE_COPY = REFERENCE_PROJECTION.replace(`public.${PROJECTION}(`, "perf_reference.projection(");
 // As released (6.0.0/6.0.1), month reads and Pocket members still counted

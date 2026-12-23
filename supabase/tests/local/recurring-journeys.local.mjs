@@ -2613,3 +2613,43 @@ test("regression: a slot an import skipped by itself and then paid is unpaid aft
   assert.deepEqual([await slotRow(gym.id, "2026-01-10"), await slotRow(gym.id, "2026-02-10")], [unpaidRow, unpaidRow]);
   assert.deepEqual(await excludedDates(owner, gym.id), []);
 });
+
+test("regression: two identical series keep their own forecast: a payment of one never hides the other's slot, an unlinked payment (\"save-expense\") hides exactly one", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const day = "2026-02-10";
+  const forecast = async (ids, space = null) => {
+    const shown = [];
+    for (const id of ids) {
+      const dates = (await projectedRpc(owner, id, "2026-02-01", "2026-03-01", space)).map(([date]) => date);
+      assert(dates.length <= 1);
+      if (dates.length) shown.push(id);
+    }
+    return shown;
+  };
+  for (const [scope, space] of [["Personal", null], ["Space", householdId]]) {
+    const allowance = { anchor: "2026-01-10", end: "2026-04-10", amount: 25, ...(space ? { householdId: space } : {}) };
+    // The same allowance for two children.
+    const twins = [(await series(owner, allowance)).id, (await series(owner, allowance)).id].sort();
+    assert.deepEqual(await forecast(twins, space), twins, `${scope}: both are due`);
+    const paid = confirmation(twins[0], day, { amount: 25 });
+    await ok(owner, "confirm-recurring-occurrence", paid);
+    assert.deepEqual(await forecast(twins, space), [twins[1]], `${scope}: the other child's allowance is still due`);
+    // A Shared Space splits every expense, so a payment recorded by hand there
+    // has its own split and never matches a series' slot.
+    if (space) continue;
+    assert.deepEqual((await projected(owner, twins[1], "2026-02-01", "2026-03-01")).map(([date]) => date), [day], "Pocket forecasts agree");
+    // A payment recorded by hand, linked to no series, hides one open slot.
+    const byHand = async () => (await ok(owner, "save-expense", entry({ amount: 25, date: day }))).data.id;
+    const first = await byHand();
+    assert.deepEqual(await forecast(twins), [], "the hand-recorded payment covers the open slot");
+    // With both slots open it hides one of them, and a second payment the other.
+    await ok(owner, "unconfirm-recurring-occurrence", { recurringId: twins[0], scheduledOccurrenceDate: day });
+    assert.equal((await forecast(twins)).length, 1, "one payment, one hidden slot");
+    const second = await byHand();
+    assert.deepEqual(await forecast(twins), [], "two payments, two hidden slots");
+    await ok(owner, "delete-expense", { expenseIds: `${first},${second}` });
+    assert.deepEqual(await forecast(twins), twins, "both are due again");
+  }
+});
