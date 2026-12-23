@@ -1,10 +1,12 @@
 -- "How was getting started?" at the end of first-run setup. One row per
 -- submitted answer; a skipped screen writes nothing.
 --
--- `feedback` is one JSON object: the rating, the optional reason and the
--- answers the user selected during setup, e.g.
---   {"rating": 4, "reason": "…", "answers": {"intent": "make_budget",
---    "currency": "EUR", "monthly_spending_limit": 1500}}
+-- `feedback` is one JSON object: the rating, the reasons picked from the list,
+-- the optional text and the answers the user selected during setup, e.g.
+--   {"rating": 3, "reasons": ["budget_fit", "too_long"], "reason": "…",
+--    "answers": {"intent": "make_budget", "currency": "EUR",
+--    "monthly_spending_limit": 1500}}
+-- The apps own the list, so only the shape of `reasons` is checked here.
 --
 -- Clients write only through submit_onboarding_feedback_v1, which takes the
 -- owner from the session and the time from the server. The client keeps one
@@ -42,6 +44,7 @@ as $$
 declare
   v_user_id uuid := auth.uid();
   v_rating jsonb := p_feedback -> 'rating';
+  v_reasons jsonb := coalesce(p_feedback -> 'reasons', '[]'::jsonb);
   v_reason jsonb := coalesce(p_feedback -> 'reason', 'null'::jsonb);
   v_answers jsonb := p_feedback -> 'answers';
 begin
@@ -50,13 +53,25 @@ begin
   end if;
   if p_submission_id is null
     or jsonb_typeof(p_feedback) is distinct from 'object'
-    or p_feedback - array['rating', 'reason', 'answers'] <> '{}'::jsonb then
+    or p_feedback - array['rating', 'reasons', 'reason', 'answers'] <> '{}'::jsonb then
     raise exception 'INVALID_ONBOARDING_FEEDBACK' using errcode = '22023';
   end if;
   -- Compared as JSON values: "4", 4.5, 0 and 6 are all refused.
   if v_rating is null
     or not (v_rating = any (array['1', '2', '3', '4', '5']::jsonb[])) then
     raise exception 'INVALID_ONBOARDING_RATING' using errcode = '22023';
+  end if;
+  if jsonb_typeof(v_reasons) <> 'array' then
+    raise exception 'INVALID_ONBOARDING_REASONS' using errcode = '22023';
+  end if;
+  if jsonb_array_length(v_reasons) > (case when v_rating = '5'::jsonb then 0 else 20 end)
+    or exists (
+      select 1 from jsonb_array_elements(v_reasons) as picked (id)
+      where jsonb_typeof(picked.id) <> 'string'
+        or char_length(picked.id #>> '{}') not between 1 and 64)
+    or (select count(distinct picked.id) from jsonb_array_elements(v_reasons) as picked (id))
+      <> jsonb_array_length(v_reasons) then
+    raise exception 'INVALID_ONBOARDING_REASONS' using errcode = '22023';
   end if;
   if jsonb_typeof(v_reason) not in ('null', 'string')
     or (jsonb_typeof(v_reason) = 'string' and (
@@ -75,7 +90,7 @@ begin
   insert into public.onboarding_feedback_responses as response
     (user_id, submission_id, feedback)
   values (v_user_id, p_submission_id, jsonb_build_object(
-    'rating', v_rating, 'reason', v_reason, 'answers', v_answers))
+    'rating', v_rating, 'reasons', v_reasons, 'reason', v_reason, 'answers', v_answers))
   on conflict (user_id, submission_id)
     do update set feedback = excluded.feedback;
 end;

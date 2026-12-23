@@ -76,6 +76,14 @@ test("onboarding feedback is one validated, retry-safe JSON record per submissio
       { rating: null, answers },
       { answers },
       { rating: 5, reason: "kept from a lower rating", answers },
+      { rating: 5, reasons: ["too_long"], answers },
+      { rating: 3, reasons: null, answers },
+      { rating: 3, reasons: "too_long", answers },
+      { rating: 3, reasons: ["too_long", 7], answers },
+      { rating: 3, reasons: [""], answers },
+      { rating: 3, reasons: ["x".repeat(65)], answers },
+      { rating: 3, reasons: ["too_long", "too_long"], answers },
+      { rating: 3, reasons: Array.from({ length: 21 }, (_, i) => `r${i}`), answers },
       { rating: 4, reason: "  ", answers },
       { rating: 4, reason: 7, answers },
       { rating: 4, reason: "x".repeat(2001), answers },
@@ -96,7 +104,12 @@ test("onboarding feedback is one validated, retry-safe JSON record per submissio
 
     // A lost reply is sent again with the same id: still one record.
     await as("authenticated", user);
-    const first = { rating: 4, reason: "Import was hard to find", answers };
+    const first = {
+      rating: 4,
+      reasons: ["budget_fit", "too_long"],
+      reason: "Import was hard to find",
+      answers,
+    };
     await submit(first);
     await submit(first);
     assert.deepEqual(await rows(), [
@@ -105,7 +118,12 @@ test("onboarding feedback is one validated, retry-safe JSON record per submissio
 
     // The same id from another account neither matches nor changes that row.
     await as("authenticated", other);
-    const perfect = { rating: 5, reason: null, answers: { intent: "join_space" } };
+    const perfect = {
+      rating: 5,
+      reasons: [],
+      reason: null,
+      answers: { intent: "join_space" },
+    };
     await submit({ rating: 5, answers: { intent: "join_space" } });
     assert.deepEqual(
       (await rows()).map(({ user_id, feedback }) => [user_id, feedback]),
