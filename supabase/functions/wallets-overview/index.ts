@@ -841,9 +841,11 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
             .map((row) => {
               const current = toNumber(row.provider_balance_current_cents);
               const accountType = `${row.type ?? ""}`.toLowerCase();
+              // Plaid reports what is owed as positive and an overpaid card
+              // as negative.
               const displayBalance =
                 accountType === "credit" || accountType === "loan"
-                  ? -Math.abs(current)
+                  ? -current
                   : current;
               return [`${row.id}`, displayBalance] as const;
             }),

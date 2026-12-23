@@ -317,9 +317,11 @@ Deno.serve(withEdgeErrorReporting("list-wallets", withCors(async (req: Request) 
         if (bankAccount.provider_balance_current_cents == null) continue;
         const current = Number(bankAccount.provider_balance_current_cents);
         const type = String(bankAccount.type ?? "").toLowerCase();
+        // Plaid reports what is owed as positive and an overpaid card as
+        // negative.
         providerBalanceByBankAccountId.set(
           bankAccount.id,
-          type === "credit" || type === "loan" ? -Math.abs(current) : current,
+          type === "credit" || type === "loan" ? -current : current,
         );
       }
     }

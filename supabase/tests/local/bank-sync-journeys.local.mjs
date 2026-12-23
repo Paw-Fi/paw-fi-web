@@ -1094,3 +1094,18 @@ test("regression: a disconnected credit card keeps the amount owed as its balanc
   await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
   assert.deepEqual(await walletBalance(owner, wallet.id), [-32_010, false]);
 });
+
+test("regression: an overpaid credit card is money in the user's favour, also after a disconnect", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, card } = bankItem({ card: -50 });
+  item.page({ added: [spend("c1", card, 40, day(4), groceries)] });
+  const { connectionId } = await connect(owner, item);
+  const cardAccount = (await bankAccounts(connectionId)).find(({ type }) => type === "credit").id;
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic card", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: cardAccount,
+  })).data;
+  assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, true]);
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+  assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, false]);
+});
