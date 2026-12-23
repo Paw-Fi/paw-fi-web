@@ -46,6 +46,10 @@ export interface PdfTransactionItem {
   amount: number;
   category: string;
   currency: string;
+  /** How the model knows the currency; asked for when nobody chose one. */
+  currencySource?: string;
+  currencySymbol?: string;
+  currencyEvidence?: string;
   date: string;
   description?: string;
   merchant?: string;

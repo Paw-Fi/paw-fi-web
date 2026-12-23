@@ -4,6 +4,7 @@ import {
   isCurrencyWrittenWith,
   normalizeCurrencyCode,
   resolveCurrencyMarker,
+  UNIQUE_CURRENCY_SYMBOLS,
 } from "./currency-normalize.ts";
 import { CURRENCY_SYMBOLS } from "./currency-symbols.ts";
 import { unresolvedCurrencyMarkerInText } from "./ocr-currency-resolver.ts";
@@ -332,6 +333,224 @@ function readExtractedClaim(
   return claim === "stated"
     ? { resolved: true, currency: caller, basis: "default", contested: true }
     : byDefault();
+}
+
+/** Told to the model when neither the request nor the profile has a currency. */
+export const NO_CURRENCY_CHOSEN_GUIDANCE =
+  'The user has chosen no currency, and none may be assumed: not from the language, country, bank, timezone, or a symbol several currencies use ($, ¥, kr, Rs). Return a currency code only when the document itself names it, in any language or script (its code, its name, or a symbol only one currency uses); then set currencySource to "stated" and quote those exact words in currencyEvidence on every row they apply to. Otherwise return an empty currency with currencySource "unresolved", and the symbol exactly as written, if any, in currencySymbol.';
+
+/** The supported ISO codes that stand in the text on their own ("in EUR"). */
+function codesIn(text: string): Set<string> {
+  const codes = new Set<string>();
+  let word = "";
+  for (const char of `${text.normalize("NFKC")} `) {
+    if (isCasedLetter(char)) {
+      word += char;
+      continue;
+    }
+    // Capitals only: "try" and "all" are words, TRY and ALL are codes.
+    if (SUPPORTED_CURRENCY_CODES.has(word)) codes.add(word);
+    word = "";
+  }
+  return codes;
+}
+
+/** Whether the text names this currency by its code, and no other. */
+function namesOnlyCode(text: string, code: string): boolean {
+  const codes = codesIn(text);
+  return codes.size === 1 && codes.has(code);
+}
+
+/** Lower case, with single spaces, for comparing words. */
+const spaced = (value: string): string =>
+  [...value.normalize("NFKC").toLowerCase()]
+    .map((char) => (char.trim() === "" ? " " : char))
+    .join("")
+    .split(" ")
+    .filter((word) => word !== "")
+    .join(" ");
+
+/** Whether the words stand in the text, not as part of a longer word. */
+function hasWords(text: string, words: string): boolean {
+  for (
+    let at = words ? text.indexOf(words) : -1;
+    at !== -1;
+    at = text.indexOf(words, at + words.length)
+  ) {
+    if (
+      !(isCasedLetter(words[0]) && isCasedLetter(text[at - 1])) &&
+      !(
+        isCasedLetter(words[words.length - 1]) &&
+        isCasedLetter(text[at + words.length])
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Every currency's CLDR name, by language, in every language the runtime has. */
+let namesByLanguage: Map<string, Map<string, string>> | null = null;
+function currencyNamesByLanguage(): Map<string, Map<string, string>> {
+  if (namesByLanguage) return namesByLanguage;
+  namesByLanguage = new Map();
+  const letters = [..."abcdefghijklmnopqrstuvwxyz"];
+  const languages = Intl.DisplayNames.supportedLocalesOf(
+    letters.flatMap((first) => letters.map((second) => first + second)),
+  );
+  const codes = Intl.supportedValuesOf("currency");
+  for (const language of languages) {
+    const display = new Intl.DisplayNames([language], {
+      type: "currency",
+      fallback: "none",
+    });
+    const names = new Map<string, string>();
+    for (const code of codes) {
+      const name = display.of(code);
+      if (name) names.set(code, spaced(name));
+    }
+    namesByLanguage.set(language, names);
+  }
+  return namesByLanguage;
+}
+
+const formsOfCurrency = new Map<string, Array<[string, string]>>();
+/** The currency's names in every language, each with its forms after a number. */
+function nameForms(currency: string): Array<[string, string]> {
+  let forms = formsOfCurrency.get(currency);
+  if (forms) return forms;
+  forms = [];
+  for (const [language, names] of currencyNamesByLanguage()) {
+    const name = names.get(currency);
+    if (!name) continue;
+    forms.push([name, name]);
+    const format = new Intl.NumberFormat(language, {
+      style: "currency",
+      currency,
+      currencyDisplay: "name",
+      minimumFractionDigits: 0,
+    });
+    for (const count of [1, 2, 5, 1.5]) {
+      const form = format.formatToParts(count)
+        .find((part) => part.type === "currency")?.value;
+      if (form) forms.push([name, spaced(form)]);
+    }
+  }
+  formsOfCurrency.set(currency, forms);
+  return forms;
+}
+
+const ownNames = new Map<string, boolean>();
+/**
+ * Whether the words hold a name of this currency and of no other, in any
+ * language. A name that another currency's name contains does not count
+ * ("ruble", which is also in "Belarusian ruble").
+ */
+function holdsOwnName(words: string, currency: string): boolean {
+  const isOwn = (name: string) => {
+    const key = `${currency} ${name}`;
+    let own = ownNames.get(key);
+    if (own === undefined) {
+      own = ![...currencyNamesByLanguage().values()].some((names) =>
+        [...names].some(([code, other]) =>
+          code !== currency && hasWords(other, name)
+        )
+      );
+      ownNames.set(key, own);
+    }
+    return own;
+  };
+  return nameForms(currency).some(([name, form]) =>
+    hasWords(words, form) && isOwn(name) && isOwn(form)
+  );
+}
+
+/**
+ * Whether the quoted words name the currency: by its code, by a sign only it
+ * uses ("€", "CA$"), or by its name in any language. The model chose the
+ * quote, so that it stands in the document does not prove that it does.
+ */
+function namesCurrency(quote: string, currency: string): boolean {
+  // Every row of a statement may quote the same words.
+  const key = `${currency} ${quote}`;
+  let names = quoteVerdicts.get(key);
+  if (names === undefined) {
+    names = readsAsCurrency(quote, currency);
+    if (quoteVerdicts.size >= 1000) quoteVerdicts.clear();
+    quoteVerdicts.set(key, names);
+  }
+  return names;
+}
+const quoteVerdicts = new Map<string, boolean>();
+
+function readsAsCurrency(quote: string, currency: string): boolean {
+  // An exchange rate ("1 USD = 1.36 CAD") names two: neither is the row's.
+  if (codesIn(quote).size > 0) return namesOnlyCode(quote, currency);
+  const isItsSign = (value: string) =>
+    currencyMarkerOf(value) === null &&
+    normalizeCurrencyCode(value) === currency;
+  if (isItsSign(withoutNumbers(quote))) return true;
+  const signs = spaced(quote).split(" ").flatMap((word) => [
+    word,
+    withoutNumbers(word),
+  ]).filter((word) =>
+    [...word].some((char) => !isCasedLetter(char)) ||
+    Object.hasOwn(UNIQUE_CURRENCY_SYMBOLS, word.toUpperCase())
+  );
+  if (signs.some(isItsSign)) return true;
+  return holdsOwnName(spaced(quote), currency);
+}
+
+/**
+ * Currency of an imported row when nobody chose one: only a currency the
+ * document names counts. The model says it is stated and quotes where; the
+ * quote must be in the text (when there is text) and must itself name the
+ * currency. Without a quote, its code must stand in the text as the only one,
+ * in a text without shared markers. Otherwise the row has no currency;
+ * `written` is what the document shows instead ("$", "XYZ"), or "", for the
+ * user to decide on.
+ */
+export function readStatedCurrency(
+  params: Omit<ExtractedCurrencyInput, "callerCurrency">,
+): { resolved: true; currency: string } | { resolved: false; written: string } {
+  const reported =
+    typeof params.currency === "string" ? params.currency.trim() : "";
+  const isoCode = supportedCurrencyCode(reported);
+  const currency =
+    isoCode ?? supportedCurrencyCode(normalizeCurrencyCode(reported));
+  const claim = currencySource(params.source);
+  const text = typeof params.sourceText === "string" ? params.sourceText : "";
+  const source = withoutNumbers(text);
+  const shown = [params.symbol, params.evidence, isoCode ? "" : reported]
+    .filter((value): value is string => withoutNumbers(value) !== "");
+  const marker = shown
+    .map((value) => currencyMarkerOf(value) ?? findCurrencyMarkers(value)[0])
+    .find((value) => value != null);
+
+  if (currency && claim !== "unresolved" && claim !== "default") {
+    const named = claim === "stated" && shown.some(
+      (value) =>
+        (!source || source.includes(withoutNumbers(value))) &&
+        namesCurrency(value, currency),
+    );
+    const unquoted =
+      withoutNumbers(params.evidence) === "" && marker === undefined;
+    if (
+      named ||
+      (claim !== "inferred" && unquoted && namesOnlyCode(text, currency) &&
+        findCurrencyMarkers(text).length === 0)
+    ) {
+      return { resolved: true, currency };
+    }
+  }
+  // Another sign the document shows ("₩", "Rp"), never a code the model gives.
+  const symbol = typeof params.symbol === "string" ? params.symbol.trim() : "";
+  const seen = codesIn(symbol).size === 0 &&
+      (!source || source.includes(withoutNumbers(symbol)))
+    ? symbol
+    : "";
+  return { resolved: false, written: marker ?? (currency ? seen : reported) };
 }
 
 /**

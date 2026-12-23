@@ -1,8 +1,10 @@
 import type { PdfAnalysisResult, PdfDocumentContent } from "../types.ts";
 import { AI_CATEGORY_POLICY } from "../../ai-category-policy.ts";
+import { NO_CURRENCY_CHOSEN_GUIDANCE } from "../../extracted-currency.ts";
 
 export interface PdfPromptContext {
-  callerCurrency: string;
+  /** Null when nobody chose a currency: rows then need the document's own. */
+  callerCurrency: string | null;
   callerDate: string;
   expenseCategories: string[];
   incomeCategories: string[];
@@ -53,6 +55,7 @@ export function buildPdfSystemPrompt(context: PdfPromptContext): string {
     "- merchant must be the clean store/payee/counterparty name when present; keep it separate from description",
     "- do not include card numbers, reference IDs, dates, or amounts in merchant",
     "- do not invent transactions that are not supported by the document",
+    context.callerCurrency === null ? `- ${NO_CURRENCY_CHOSEN_GUIDANCE}` : "",
     typeHint,
     householdPrompt,
     "",
@@ -70,6 +73,13 @@ export function buildPdfSystemPrompt(context: PdfPromptContext): string {
           amount: 0,
           category: "string",
           currency: "string",
+          ...(context.callerCurrency === null
+            ? {
+                currencySource: "stated|unresolved",
+                currencySymbol: "string",
+                currencyEvidence: "string",
+              }
+            : {}),
           date: "YYYY-MM-DD",
           description: "string",
           merchant: "string",
@@ -91,7 +101,7 @@ export function buildPdfUserPrompt(
   context: PdfPromptContext,
 ): string {
   const sections = [
-    `Caller currency: ${context.callerCurrency}`,
+    `Caller currency: ${context.callerCurrency ?? "none chosen"}`,
     `Caller date: ${context.callerDate}`,
     `Page count: ${content.pageCount}`,
     `Extraction strategy: ${content.extractionStrategy}`,

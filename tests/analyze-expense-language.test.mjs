@@ -25,6 +25,8 @@ function harness({
   resolverSession = null,
   // Whether the caller is a member of the requested household.
   member = true,
+  // The currency the user saved in their profile, for a PDF import.
+  savedCurrency = null,
   // The household's member rows and their public profiles.
   members = [],
   profiles = [],
@@ -114,7 +116,13 @@ function harness({
         automaticIncomeSet: new Set(["salary"]),
       }),
     },
-    "../shared/user-preferred-currency.ts": { loadLatestUserPreferredCurrency: async () => "JPY" },
+    "../shared/user-preferred-currency.ts": {
+      loadLatestUserPreferredCurrency: async () => "JPY",
+      findImportCurrency: async ({ chosenCurrency, userId }) => {
+        assert.equal(userId, "actor");
+        return chosenCurrency ?? savedCurrency;
+      },
+    },
     "../shared/interactive-transaction-contract.ts": {
       parseInteractiveDestinationPolicy,
       parseInteractiveRequest,
@@ -151,7 +159,7 @@ function harness({
     "../shared/bot/date-utils.ts": { formatDateInTimeZone: () => "2026-10-08" },
     "../shared/bot/household-utils.ts": { loadHouseholdMembersWithNames },
     "../shared/ai-capture-defaults.ts": {
-      parseAiCaptureDefaults: () => null,
+      parseAiCaptureDefaults: (value) => value ?? null,
       applyAiCaptureDefaults: (body) => body,
     },
   };
@@ -326,3 +334,64 @@ test("a failed rule read is the same retryable category-context error as today",
     assert.equal(fixture.enriched.length + fixture.analyses.length, 0);
   }
 });
+
+const CAPTURE = { version: 1, capturedAt: "2026-12-16T10:00:00Z", date: "2026-12-16" };
+const pdf = [{ filename: "statement.pdf", contentType: "application/pdf", data: "JVBERi0=" }];
+for (const search of ["", "?stream=true"]) {
+  test(`a PDF import is analysed in the chosen currency, else the saved one, else none, never USD${search}`, async () => {
+    for (const [currency, savedCurrency, expected] of [
+      ["EUR", "PHP", "EUR"], [undefined, "PHP", "PHP"], [undefined, null, null],
+    ]) {
+      const fixture = harness({ savedCurrency });
+      const response = await fixture.analyze({ text: undefined, attachments: pdf, currency }, search);
+      assert.equal(response.status, 200, fixture.errors.join("\n"));
+      await response.text();
+      assert.equal(fixture.enriched.length, 1);
+      const { execution, body } = fixture.enriched[0];
+      assert.equal(execution.importCurrency, expected);
+      assert.equal(body.currency, expected ?? undefined);
+    }
+    // By file name too, as the analysis itself decides.
+    const named = harness();
+    await (await named.analyze({ text: undefined, attachments: [{ ...pdf[0], filename: "STATEMENT.PDF", contentType: "" }] }, search)).text();
+    assert.equal(named.enriched[0].execution.importCurrency, null);
+  });
+
+  test(`anything but a PDF import keeps its currency${search}`, async () => {
+    for (const body of [
+      {}, { text: undefined, attachments: [{ filename: "a.csv", contentType: "text/csv", data: "YQ==" }] },
+      // Home saves a capture's rows without asking for a missing currency.
+      { text: undefined, attachments: pdf, captureContext: CAPTURE }, { text: undefined, attachments: pdf, captureDefaults: CAPTURE },
+    ]) {
+      const fixture = harness();
+      await (await fixture.analyze(body, search)).text();
+      assert.equal("importCurrency" in fixture.enriched[0].execution, false);
+      assert.equal(fixture.enriched[0].body.currency, "JPY");
+    }
+  });
+}
+
+for (const search of ["", "?stream=true"]) {
+  test(`a Home capture that reviews missing currencies has its document read like an import${search}`, async () => {
+    const analyze = async (body, savedCurrency) => {
+      const fixture = harness({ savedCurrency });
+      const response = await fixture.analyze({ text: undefined, attachments: pdf, reviewMissingCurrency: true, ...body }, search);
+      assert.equal(response.status, 200, fixture.errors.join("\n"));
+      await response.text();
+      return fixture.enriched[0].execution.importCurrency;
+    };
+    const csv = [{ filename: "a.csv", contentType: "text/csv", data: "YQ==" }];
+    const xlsx = [{ filename: "a.xlsx", contentType: "application/octet-stream", data: "YQ==" }];
+    for (const attachments of [pdf, csv, xlsx]) {
+      for (const name of ["captureContext", "captureDefaults"]) {
+        assert.equal(await analyze({ attachments, [name]: CAPTURE }, null), null);
+        assert.equal(await analyze({ attachments, [name]: CAPTURE }, "PHP"), "PHP");
+        assert.equal(await analyze({ attachments, [name]: { ...CAPTURE, currency: "EUR" } }, "PHP"), "EUR");
+      }
+      // Only a real true.
+      assert.equal(await analyze({ attachments, captureContext: CAPTURE, reviewMissingCurrency: "true" }, null), undefined);
+    }
+    // Text, images and audio have no such rows.
+    assert.equal(await analyze({ text: "coffee 5", attachments: undefined, captureContext: CAPTURE }, null), undefined);
+  });
+}

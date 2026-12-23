@@ -1,4 +1,4 @@
-import { validateCurrency } from "./currency-validator.ts";
+import { parseSupportedCurrency, validateCurrency } from "./currency-validator.ts";
 
 type PreferredCurrencyClient = {
   from: (table: string) => any;
@@ -19,9 +19,32 @@ export async function loadLatestUserPreferredCurrency(params: {
   fallbackCurrency?: string | null;
   onError?: (error: unknown) => void;
 }): Promise<string> {
-  const fallback = normalizePreferredCurrency(params.fallbackCurrency);
+  const stored = await findStoredPreferredCurrency(params);
+  return normalizePreferredCurrency(stored, params.fallbackCurrency ?? "USD");
+}
+
+/**
+ * The currency an import is read in: the one chosen for it, else the one the
+ * user saved, else null. Null is never replaced by a default, also when the
+ * saved one cannot be read: its rows then ask the user.
+ */
+export async function findImportCurrency(params: {
+  supabase: PreferredCurrencyClient;
+  userId: string;
+  chosenCurrency?: unknown;
+  onError?: (error: unknown) => void;
+}): Promise<string | null> {
+  return parseSupportedCurrency(params.chosenCurrency) ??
+    parseSupportedCurrency(await findStoredPreferredCurrency(params));
+}
+
+async function findStoredPreferredCurrency(params: {
+  supabase: PreferredCurrencyClient;
+  userId?: string | null;
+  onError?: (error: unknown) => void;
+}): Promise<string | null> {
   const userId = typeof params.userId === "string" ? params.userId.trim() : "";
-  if (!userId) return fallback;
+  if (!userId) return null;
 
   try {
     const { data, error } = await params.supabase
@@ -35,12 +58,12 @@ export async function loadLatestUserPreferredCurrency(params: {
 
     if (error) {
       params.onError?.(error);
-      return fallback;
+      return null;
     }
 
-    return normalizePreferredCurrency(data?.preferred_currency, fallback);
+    return data?.preferred_currency ?? null;
   } catch (error) {
     params.onError?.(error);
-    return fallback;
+    return null;
   }
 }

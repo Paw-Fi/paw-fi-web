@@ -40,7 +40,10 @@ import {
   type UserHiddenCategoryRow,
   UserCategoryRemapRow,
 } from "../shared/user-categories.ts";
-import { loadLatestUserPreferredCurrency } from "../shared/user-preferred-currency.ts";
+import {
+  findImportCurrency,
+  loadLatestUserPreferredCurrency,
+} from "../shared/user-preferred-currency.ts";
 import {
   type CategoryResolverSession,
   openCategoryResolverSession,
@@ -316,6 +319,11 @@ interface InteractiveAnalyzeBody extends AnalyzeRequestBody {
   captureDefaults?: unknown;
   interactive?: unknown;
   accountId?: string;
+  /**
+   * Sent by a capture that reviews rows without a currency: its document
+   * (PDF, CSV or Excel) is then read like an import, and no row is given USD.
+   */
+  reviewMissingCurrency?: unknown;
   /** Home/Pocket FAB: Space and explicit wallet bind the analysis. */
   destinationPolicy?: unknown;
 }
@@ -912,6 +920,17 @@ function mapProgressEvent(
   };
 }
 
+/** Read as the attachment analysis reads it: by type, else by file name. */
+function isPdfAttachment(attachments: AnalyzeRequestBody["attachments"]) {
+  const attachment = Array.isArray(attachments) ? attachments[0] : undefined;
+  return (
+    String(attachment?.contentType ?? "")
+      .toLowerCase()
+      .includes("application/pdf") ||
+    String(attachment?.filename ?? "").toLowerCase().endsWith(".pdf")
+  );
+}
+
 function collapseReceiptItems(
   items: any[] | undefined,
   _body: AnalyzeRequestBody,
@@ -1087,6 +1106,9 @@ function createSSEStream(
                 deadlineAt: execution.deadlineAt,
                 signal,
                 categoryResolver: execution.categoryResolver,
+                ...(execution.importCurrency === undefined
+                  ? {}
+                  : { importCurrency: execution.importCurrency }),
               },
               body,
               apiKey: geminiApiKey,
@@ -1402,6 +1424,23 @@ Deno.serve(
       body.userId = callerId;
       body.preferredTimezone = undefined;
       const logoDevSecretKey = Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "";
+      // The import wizards and the import worker send a PDF alone. Its rows
+      // are read in the currency chosen for the import, else the saved one,
+      // else none: they are not given USD. A capture on Home, which carries
+      // its context, has to say that it reviews such rows; without that it
+      // would lose them.
+      const isDocumentImport =
+        !interactive &&
+        (body.reviewMissingCurrency === true
+          ? Array.isArray(body.attachments) && body.attachments.length > 0
+          : !captureDefaults &&
+            !legacyCaptureDefaults &&
+            isPdfAttachment(body.attachments));
+      const onCurrencyError = (error: unknown) =>
+        console.warn(
+          "[analyze-expense] Preferred currency lookup failed",
+          error,
+        );
       // Privileged reads start only now, for the caller Auth confirmed.
       const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
         {
@@ -1410,16 +1449,19 @@ Deno.serve(
           signal: req.signal,
           operation: () =>
             Promise.allSettled([
-              loadLatestUserPreferredCurrency({
-                supabase: preferredCurrencyReader,
-                userId: callerId,
-                fallbackCurrency: body.currency,
-                onError: (error) =>
-                  console.warn(
-                    "[analyze-expense] Preferred currency lookup failed",
-                    error,
-                  ),
-              }),
+              isDocumentImport
+                ? findImportCurrency({
+                    supabase: preferredCurrencyReader,
+                    userId: callerId,
+                    chosenCurrency: interactiveDefaultCurrency,
+                    onError: onCurrencyError,
+                  })
+                : loadLatestUserPreferredCurrency({
+                    supabase: preferredCurrencyReader,
+                    userId: callerId,
+                    fallbackCurrency: body.currency,
+                    onError: onCurrencyError,
+                  }),
               preferredCurrencyReader
                 .from("user_contacts")
                 .select("preferred_timezone, preferred_language")
@@ -1443,7 +1485,10 @@ Deno.serve(
         },
       );
       if (currencyRead.status === "rejected") throw currencyRead.reason;
-      body.currency = currencyRead.value;
+      const importCurrency = isDocumentImport
+        ? { importCurrency: currencyRead.value }
+        : {};
+      body.currency = currencyRead.value ?? undefined;
       const preferenceError =
         preferenceRead.status === "rejected"
           ? preferenceRead.reason
@@ -1656,6 +1701,7 @@ Deno.serve(
             deadlineAt: analysisDeadlineAt,
             signal: req.signal,
             ...categoryResolverExecution,
+            ...importCurrency,
           },
         );
         return new Response(stream, {
@@ -1680,6 +1726,7 @@ Deno.serve(
                 deadlineAt: analysisDeadlineAt,
                 signal,
                 ...categoryResolverExecution,
+                ...importCurrency,
               },
               merchantDeadlineAt: analysisDeadlineAt - 1000,
               merchantContext: {

@@ -1,0 +1,375 @@
+/// <reference lib="deno.ns" />
+
+// A PDF import where neither the document nor the user names a currency.
+// Owner rule: currency comes only from explicit evidence, never USD by
+// default. Such rows are returned without a currency, or with the sign the
+// document writes ("$"), and the apps send both to review. A currency the
+// user chose, or saved, keeps working as before.
+
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import * as XLSX from "https://esm.sh/xlsx@0.18.5?no-dts";
+import { encodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
+import {
+  parseTransactionsJsonToItems,
+  runAnalyzeExpense,
+} from "../shared/analyze-core.ts";
+import { readStatedCurrency } from "../shared/extracted-currency.ts";
+import { normalizePdfAnalysisResult } from "../shared/pdf-analysis/ai/parser.ts";
+import {
+  buildPdfSystemPrompt,
+  buildPdfUserPrompt,
+} from "../shared/pdf-analysis/ai/prompts.ts";
+import {
+  findImportCurrency,
+  loadLatestUserPreferredCurrency,
+} from "../shared/user-preferred-currency.ts";
+
+Deno.test("only a currency the document names is a row's currency, in any language", () => {
+  const read = (
+    currency: string,
+    source: string | undefined,
+    evidence?: string,
+    sourceText?: string,
+    symbol?: string,
+  ) => {
+    const result = readStatedCurrency({ currency, source, evidence, symbol, sourceText, amount: 5 });
+    return result.resolved ? result.currency : `review:${result.written}`;
+  };
+  // Named: quoted from the text, or from a scan that has no text.
+  for (
+    const [code, quote, text] of [
+      ["EUR", "Währung: EUR", "Kontoauszug Währung: EUR 12.12. Miete 5,00"],
+      ["USD", "Currency: USD", "Statement Currency: USD Coffee $5.00"],
+      ["RUB", "российских рублей", "Кофе 5,00 российских рублей"],
+      ["USD", "5,00 US-Dollar", "Kaffee 5,00 US-Dollar"],
+      ["CZK", "Káva 120 Kč", "Káva 120 Kč"],
+      ["MAD", "٥ د.م.", "قهوة ٥ د.م."],
+      ["JPY", "円", "ご利用明細 コーヒー 500円"],
+      ["AED", "درهم إماراتي", "كشف حساب درهم إماراتي قهوة ٥"],
+      ["EUR", "€", "Café 5,00 €"],
+      ["CAD", "CA$", "Coffee CA$5.00"],
+      ["CNY", "人民币", undefined],
+      ["USD", "US dollars", undefined],
+    ] as const
+  ) assertEquals(read(code, "stated", quote, text), code, quote);
+  // A quote that is in the document but does not name the currency proves
+  // nothing, however sure the model is.
+  for (
+    const [code, quote] of [
+      ["USD", "Chase Bank"], ["USD", "Coffee"], ["USD", "amounts in dollars"], ["MXN", "pesos"],
+      ["RUB", "рублей"], ["CNY", "元"], ["USD", "Canadian dollars"], ["EUR", "Europa"], ["DZD", "da Mario"],
+    ] as const
+  ) {
+    for (const text of [`${quote} 5.00`, undefined]) {
+      assertEquals(read(code, "stated", quote, text), quote === "元" ? "review:元" : "review:", quote);
+      assertEquals(read(code, "stated", quote, text, "$").slice(0, 7), "review:", quote);
+    }
+  }
+  // Nor does a code elsewhere, when the row itself shows only a shared sign.
+  assertEquals(read("USD", "stated", "$5.00", "Coffee $5.00. Reference rate 1 USD = 1.36"), "review:$");
+
+  // Nor an exchange rate, quoted or not, or a code beside a shared sign.
+  const rate = "Bakery 7.00. Reference rate 1 USD = 1.36 CAD";
+  for (const quote of [undefined, "1 USD = 1.36 CAD"]) assertEquals(read("USD", "stated", quote, rate), "review:");
+  assertEquals(read("USD", "stated", undefined, "Bakery 7.00. Fee 1 USD. Coffee $5.00"), "review:");
+  assertEquals(read("TRY", "stated", "try our cafe", "try our cafe 5.00"), "review:");
+  // The sign the document shows is kept for the user, when it does show it.
+  assertEquals(read("KRW", "stated", undefined, "커피 ₩5,000", "₩"), "review:₩");
+  assertEquals(read("KRW", "stated", undefined, "커피 5,000", "₩"), "review:");
+  assertEquals(read("USD", "unresolved", undefined, undefined, "USD"), "review:");
+
+  // No quote: the code itself stands in the text.
+  assertEquals(read("GBP", "stated", undefined, "All amounts in GBP"), "GBP");
+  assertEquals(read("GBP", undefined, undefined, "All amounts in GBP"), "GBP");
+  // A model that puts the notation where the code belongs.
+  assertEquals(read("US$", "stated", undefined, "Coffee US$5.00"), "USD");
+
+  // Not named: a sign several currencies share, whatever the model made of it.
+  for (
+    const [code, sign, text] of [
+      ["USD", "$", "Coffee $5.00"],
+      ["CAD", "$", "Coffee $5.00"],
+      ["JPY", "¥", "咖啡 ¥5.00"],
+      ["USD", "$", undefined],
+    ] as const
+  ) {
+    assertEquals(read(code, "stated", sign, text), `review:${sign}`);
+    assertEquals(read(code, "stated", `${sign}5.00`, text), `review:${sign}`);
+    assertEquals(read(code, "unresolved", undefined, text, sign), `review:${sign}`);
+    assertEquals(read(sign, "stated", undefined, text), `review:${sign}`);
+  }
+  assertEquals(read("USD", "stated", "Total $5.00", "Total $5.00"), "review:$");
+  // Nothing, a guess, a default, or a quote the document does not have.
+  assertEquals(read("", "unresolved", undefined, "Coffee 5.00"), "review:");
+  assertEquals(read("USD", undefined, undefined, "Coffee 5.00"), "review:");
+  assertEquals(read("USD", "default", undefined, "1 USD fee. Coffee 5.00"), "review:");
+  assertEquals(read("GBP", "inferred", "London", "London Coffee 5.00 GBP"), "review:");
+  assertEquals(read("EUR", "stated", "Euro", "Kaffee 5,00"), "review:");
+  assertEquals(read("USD", "stated", undefined, "AUSDEHNUNG 5.00"), "review:");
+  // A currency Moneko cannot record is shown as the document has it.
+  assertEquals(read("XYZ", "stated", "XYZ", "Coffee XYZ 5.00"), "review:XYZ");
+});
+
+Deno.test("a document-wide currency the model lists still needs to stand in the document", () => {
+  const parse = (rawText: string) => {
+    const [item] = normalizePdfAnalysisResult({
+      confidence: 1,
+      items: [{ type: "expense", amount: 5, date: "2026-12-01" }],
+      metadata: { currencies_detected: ["USD"] },
+    }, { extractionStrategy: "native", pageCount: 1, rawText }).items;
+    return readStatedCurrency({
+      currency: item.currency,
+      source: item.currencySource,
+      symbol: item.currencySymbol,
+      evidence: item.currencyEvidence,
+      sourceText: rawText,
+    });
+  };
+  assertEquals(parse("Coffee 5.00"), { resolved: false, written: "" });
+  assertEquals(parse("Account currency USD Coffee 5.00"), { resolved: true, currency: "USD" });
+});
+
+Deno.test("the model is told that nobody chose a currency; with one, the prompts are unchanged", () => {
+  const context = {
+    callerDate: "2026-12-01",
+    expenseCategories: ["other"],
+    incomeCategories: ["salary"],
+  };
+  const content = { pageCount: 1, extractionStrategy: "native", text: "x" };
+  const none = { ...context, callerCurrency: null };
+  assertEquals(buildPdfUserPrompt(content, none).includes("Caller currency: none chosen"), true);
+  assertEquals(buildPdfSystemPrompt(none).includes("The user has chosen no currency"), true);
+  assertEquals(buildPdfSystemPrompt(none).includes('"currencyEvidence":"string"'), true);
+  const chosen = { ...context, callerCurrency: "EUR" };
+  assertEquals(buildPdfUserPrompt(content, chosen).includes("Caller currency: EUR"), true);
+  assertEquals(buildPdfSystemPrompt(chosen).includes("currencyEvidence"), false);
+  assertEquals(buildPdfSystemPrompt(chosen).includes("chosen no currency"), false);
+});
+
+Deno.test("an import is read in the chosen currency, else the saved one, else none", async () => {
+  const client = (preferred: string | null, error: unknown = null) => {
+    // deno-lint-ignore no-explicit-any
+    const query: any = {
+      select: () => query,
+      eq: () => query,
+      not: () => query,
+      order: () => query,
+      limit: () => query,
+      maybeSingle: () =>
+        Promise.resolve({ data: preferred && { preferred_currency: preferred }, error }),
+    };
+    return { from: () => query };
+  };
+  const find = (chosenCurrency: unknown, preferred: string | null, error?: unknown) =>
+    findImportCurrency({ supabase: client(preferred, error), userId: "u", chosenCurrency });
+  assertEquals(await find("eur", "USD"), "EUR");
+  assertEquals(await find(undefined, "PHP"), "PHP");
+  assertEquals(await find(undefined, null), null);
+  assertEquals(await find("", null), null);
+  assertEquals(await find("ZZZ", null), null);
+  assertEquals(await find(undefined, "PHP", { message: "down" }), null);
+  // Everything that is not a PDF import keeps its default.
+  const load = (fallbackCurrency: string | undefined, preferred: string | null) =>
+    loadLatestUserPreferredCurrency({ supabase: client(preferred), userId: "u", fallbackCurrency });
+  assertEquals(await load(undefined, null), "USD");
+  assertEquals(await load("EUR", null), "EUR");
+  assertEquals(await load("EUR", "PHP"), "PHP");
+});
+
+Deno.test("the text fallback of a PDF follows the same rule", () => {
+  const read = (rows: Array<Record<string, unknown>>, text: string) =>
+    parseTransactionsJsonToItems(
+      JSON.stringify({ transactions: rows.map((row) => ({ type: "expense", date: "2026-12-01", description: "x", ...row })) }),
+      null,
+      "2026-12-16",
+      text,
+    ).map((item) => [item.currency, item.needsReview === true]);
+  assertEquals(
+    read([
+      { amount: 5, currency: "USD", currencySource: "default" },
+      { amount: 7, currency: "CAD", currencySource: "stated", currencyEvidence: "$7.00" },
+      { amount: 9, currency: "EUR", currencySource: "stated", currencyEvidence: "9.00 EUR" },
+    ], "Coffee 5.00 Bakery $7.00 Hotel 9.00 EUR"),
+    [["", true], ["$", true], ["EUR", false]],
+  );
+});
+
+/** A one-page PDF with [lines]. This runtime extracts no text from it (no PDF
+ * worker), so its analysis is that of a scan; text is covered above and below. */
+function pdf(lines: string[]) {
+  const stream = `BT /F1 10 Tf 12 TL 40 780 Td ${
+    lines.map((line) => `(${line}) Tj T*`).join(" ")
+  } ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const at = body.length;
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${
+    offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")
+  }trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return encodeBase64(new TextEncoder().encode(body));
+}
+
+const FILLER = Array.from({ length: 6 }, (_, index) =>
+  `Synthetic statement line ${index + 1} without any amounts, only words to read.`);
+
+/** The whole analysis of a document, with the model's answer scripted. */
+async function analyze(params: {
+  lines?: string[];
+  /** Instead of a PDF with [lines]. */
+  file?: { filename: string; contentType: string; data: string };
+  items: Array<Record<string, unknown>>;
+  importCurrency?: string | null;
+  currency?: string;
+  body?: Record<string, unknown>;
+}) {
+  const origin = "http://host.docker.internal:9";
+  const env: Record<string, string> = {
+    SUPABASE_URL: "http://kong:8000",
+    MONEKO_LOCAL_AI_STUB_URL: origin,
+    GOOGLE_CLOUD_SERVICE_ACCOUNT: JSON.stringify({ project_id: "synthetic" }),
+  };
+  const previous = Object.keys(env).map((key) => [key, Deno.env.get(key)] as const);
+  for (const [key, value] of Object.entries(env)) Deno.env.set(key, value);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const prompt = await request.text();
+    const items = params.items.map((item) => ({ type: "expense", category: "other", date: "2026-12-01",
+      description: "Synthetic", merchant: "Synthetic", ...item }));
+    // The document analysis, the text fallback, the tool a spreadsheet's
+    // rows come back through, and nothing for the calls after them.
+    const part = prompt.includes("universal PDF document analysis engine")
+      ? { text: JSON.stringify({ document_type: "receipt", language: "en", confidence: 0.95, summary: "", data: {},
+          anomalies: [], items, metadata: { currencies_detected: [] } }) }
+      : prompt.includes("extraction engine for bank statements")
+      ? { text: JSON.stringify({ transactions: items }) }
+      : prompt.includes("functionCallingConfig") && prompt.includes("Caller Currency:")
+      ? { functionCall: { name: "add_transactions", args: { items } } }
+      : { text: "{}" };
+    return new Response(
+      JSON.stringify(!request.url.includes("generateContent") ? null : {
+        candidates: [{ content: { role: "model", parts: [part] }, finishReason: "STOP" }],
+      }),
+      { headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const result = await runAnalyzeExpense(
+      {
+        userId: "11111111-1111-4111-8111-111111111111",
+        date: "2026-12-16",
+        currency: params.currency,
+        attachments: [params.file ?? { filename: "statement.pdf", contentType: "application/pdf", data: pdf([...FILLER, ...params.lines ?? []]) }],
+        ...params.body,
+      },
+      "test-key",
+      undefined,
+      { deadlineAt: Date.now() + 60_000,
+        ...("importCurrency" in params ? { importCurrency: params.importCurrency } : {}) },
+    );
+    return result.success
+      ? (result.items ?? []).map((item) => [item.amount, item.currency, item.currencySymbol, item.needsReview === true])
+      : [result.code, result.status];
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of previous) {
+      if (value === undefined) Deno.env.delete(key);
+      else Deno.env.set(key, value);
+    }
+  }
+}
+
+Deno.test({
+  name: "a PDF naming no currency, with none chosen, is returned without one; nothing becomes USD",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const lines = ["Coffee $5.00", "Bakery 7.00", "Hotel EUR 90.00"];
+    const items = [
+      { amount: 5, currency: "USD", currencySource: "stated", currencySymbol: "$" },
+      { amount: 7, currency: "", currencySource: "unresolved" },
+      { amount: 90, currency: "EUR", currencySource: "stated", currencyEvidence: "EUR 90.00" },
+    ];
+    const rows = await analyze({ lines, items, importCurrency: null }) as unknown[][];
+    assertEquals(rows.map((row) => row.slice(0, 3)), [[5, "$", "$"], [7, "", ""], [90, "EUR", "€"]]);
+    assertEquals(rows.slice(0, 2).map((row) => row[3]), [true, true]);
+
+    // The background import saves by itself: it is refused as a whole.
+    assertEquals(
+      await analyze({ lines, items, importCurrency: null, body: { fileImportJobId: "job" } }),
+      ["PDF_REVIEW_REQUIRED", 422],
+    );
+  },
+});
+
+Deno.test({
+  name: "a chosen import currency still gives rows that state none their currency",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const lines = ["Bakery 7.00", "Coffee $5.00"];
+    const items = [{ amount: 7, currency: "" }, { amount: 5, currency: "$" }];
+    const currencies = async (params: { importCurrency?: string; currency?: string }) =>
+      (await analyze({ lines, items, ...params }) as unknown[][]).map((row) => row[1]);
+    // The import's currency, not the saved one in `currency`.
+    assertEquals(await currencies({ importCurrency: "CAD", currency: "PHP" }), ["CAD", "CAD"]);
+    // The bots and email import pass theirs as before.
+    assertEquals(await currencies({ currency: "CAD" }), ["CAD", "CAD"]);
+    // "$" is not how euros are written: the document is refused, as before.
+    assertEquals(await analyze({ lines, items, importCurrency: "EUR" }), ["CURRENCY_UNRESOLVED", 422]);
+    assertEquals(
+      await analyze({ lines, items: [{ amount: 7, currency: "" }], importCurrency: "EUR", body: { fileImportJobId: "job" } })
+        .then((rows) => (rows as unknown[][]).map((row) => row[1])),
+      ["EUR"],
+    );
+  },
+});
+
+Deno.test({
+  name: "a CSV or Excel file follows the same rule",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const csv = (rows: string[][]) => ({
+      filename: "a.csv", contentType: "text/csv", data: encodeBase64(rows.map((row) => row.join(",")).join("\n")),
+    });
+    const xlsx = (rows: string[][]) => {
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Sheet");
+      return { filename: "a.xlsx", contentType: "application/octet-stream",
+        data: encodeBase64(new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }))) };
+    };
+    const column = [["Date", "Description", "Debit", "Currency"], ["2026-12-01", "Hotel", "90.00", "EUR"], ["2026-12-01", "Bakery", "7.00", ""]];
+    const none = [["Date", "Description", "Debit"], ["2026-12-01", "Bakery", "7.00"]];
+    const sign = [["Date", "Description", "Debit"], ["2026-12-01", "Coffee", "$5.00"]];
+    // What a model that guesses makes of the "$".
+    const items = [{ amount: 5, currency: "USD", currencySource: "stated", currencySymbol: "$" }];
+    for (const file of [csv, xlsx]) {
+      const read = (rows: string[][], currency: { importCurrency?: string | null; currency?: string }) =>
+        analyze({ file: file(rows), items, ...currency });
+      // (The first row's flag is about its category.)
+      assertEquals(await read(column, { importCurrency: null }), [[90, "EUR", "€", true], [7, "", "", true]]);
+      assertEquals(await read(none, { importCurrency: null }), [[7, "", "", true]]);
+      assertEquals(await read(sign, { importCurrency: null }), [[5, "$", "$", true]]);
+      // A chosen currency still gives such rows theirs, or refuses the file.
+      const codes = async (rows: string[][], currency: Parameters<typeof read>[1]) =>
+        (await read(rows, currency) as unknown[][]).map((row) => row[1]);
+      assertEquals(await codes(column, { importCurrency: "CAD" }), ["EUR", "CAD"]);
+      assertEquals(await codes(none, { importCurrency: "CAD", currency: "PHP" }), ["CAD"]);
+      // Everything that does not ask for it is read as before.
+      assertEquals(await codes(none, {}), ["USD"]);
+      assertEquals(await codes(none, { currency: "PHP" }), ["PHP"]);
+    }
+  },
+});

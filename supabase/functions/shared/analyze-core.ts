@@ -67,7 +67,10 @@ import {
 import {
   CURRENCY_SOURCE_DESCRIPTION,
   CURRENCY_SOURCES,
+  type ExtractedCurrencyInput,
+  NO_CURRENCY_CHOSEN_GUIDANCE,
   readExtractedCurrency,
+  readStatedCurrency,
   supportedCurrencyCode,
   UnresolvedCurrencyError,
 } from "./extracted-currency.ts";
@@ -163,16 +166,18 @@ type GenerativeAIClient = ReturnType<typeof createVertexGenerativeAI>;
  */
 function convertParsedTransactions(
   parsed: ParsedTransaction[],
-  fallbackCurrency: string,
+  /** Null when nobody chose a currency: a row that states none needs review. */
+  fallbackCurrency: string | null,
 ): ExpenseItem[] {
   return parsed.map((tx) => {
-    const currency = tx.currency || fallbackCurrency;
+    const currency = tx.currency || (fallbackCurrency ?? "");
     const description = tx.description || "";
     return {
       type: tx.type,
       amount: tx.amount,
       currency,
-      currencySymbol: getCurrencySymbol(currency),
+      currencySymbol: currency ? getCurrencySymbol(currency) : "",
+      ...(currency ? {} : { needsReview: true }),
       date: tx.date,
       description,
       merchant:
@@ -720,13 +725,16 @@ export interface ExpenseItem {
 }
 
 export function buildCallerAnalysisContext(params: {
-  callerCurrency: string;
+  /** Null when nobody chose a currency (a PDF import only). */
+  callerCurrency: string | null;
   callerDate: string;
   preferredTimezone?: string | null;
 }): string {
   const timezone = normalizePreferredTimezone(params.preferredTimezone);
   return [
-    `Caller Currency: ${params.callerCurrency}`,
+    params.callerCurrency === null
+      ? `Caller Currency: none. ${NO_CURRENCY_CHOSEN_GUIDANCE}`
+      : `Caller Currency: ${params.callerCurrency}`,
     `Caller Date: ${params.callerDate}`,
     ...(timezone ? [`Caller Timezone: ${timezone}`] : []),
   ].join("\n");
@@ -1680,7 +1688,7 @@ function extractJsonObject(text: string): Record<string, unknown> | null {
 async function extractTransactionsJsonWithGemini(
   genAI: GenerativeAIClient,
   rawText: string,
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   preferredTimezone?: string,
 ): Promise<string | null> {
@@ -1700,7 +1708,9 @@ async function extractTransactionsJsonWithGemini(
               "No markdown, no commentary, no extra keys.",
               "",
               "Required JSON schema:",
-              '{"transactions":[{"date":"YYYY-MM-DD","description":"string","merchant":"string","merchantCountry":"GB","amount":0,"currency":"USD","currencySource":"stated|inferred|default|unresolved","type":"expense|income"}]}',
+              callerCurrency === null
+                ? '{"transactions":[{"date":"YYYY-MM-DD","description":"string","merchant":"string","merchantCountry":"GB","amount":0,"currency":"string","currencySource":"stated|unresolved","currencyEvidence":"string","currencySymbol":"string","type":"expense|income"}]}'
+                : '{"transactions":[{"date":"YYYY-MM-DD","description":"string","merchant":"string","merchantCountry":"GB","amount":0,"currency":"USD","currencySource":"stated|inferred|default|unresolved","type":"expense|income"}]}',
               "",
               "Rules:",
               "- Interpret expense/income direction semantically across ALL languages, scripts and regional formats, using authoritative debit/credit fields when supplied. Never use an English keyword list or default unknown prose to expense. Return only canonical type identifiers expense and income; do not fabricate an unresolved direction.",
@@ -1708,7 +1718,9 @@ async function extractTransactionsJsonWithGemini(
               "- Exclude source-supported summary/balance rows, not merchant substrings, equal amounts or arithmetic coincidences. Preserve distinct identical-value transactions.",
               "- Interpret numeric/date formats from the complete source in its own language and locale. Never assume DD/MM versus MM/DD or treat ambiguous grouping as decimal punctuation. Do not fabricate a financial value when the source does not establish it.",
               "- Use caller date if no date is present in a row.",
-              "- Use caller currency only when the source gives no currency for the row. Set currencySource to stated, inferred, default or unresolved; when the source names a currency you cannot map to one ISO 4217 code, use unresolved instead of the caller currency.",
+              callerCurrency === null
+                ? `- ${NO_CURRENCY_CHOSEN_GUIDANCE}`
+                : "- Use caller currency only when the source gives no currency for the row. Set currencySource to stated, inferred, default or unresolved; when the source names a currency you cannot map to one ISO 4217 code, use unresolved instead of the caller currency.",
               "- For expense rows, analyze the merchant/store/payee and return it in merchant when identifiable.",
               "- For income rows, analyze the source/payer/origin and return it in merchant when identifiable.",
               "- Only include merchant when the merchant/source is available with reasonable confidence; omit it otherwise.",
@@ -1775,7 +1787,7 @@ async function extractTransactionsJsonWithGemini(
 
 export function parseTransactionsJsonToItems(
   jsonText: string,
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   rawOcrText?: string,
 ): ExpenseItem[] {
@@ -1808,7 +1820,7 @@ export function parseTransactionsJsonToItems(
     // The model read the source; its structured answer is only validated.
     // A currency the source named but that cannot be resolved stops the
     // import instead of becoming the caller's currency.
-    const currencyReading = readExtractedCurrency({
+    const currencyReading = readItemCurrency({
       currency: item?.currency,
       source: item?.currencySource,
       symbol: item?.currencySymbol,
@@ -1818,10 +1830,6 @@ export function parseTransactionsJsonToItems(
       amount,
       amountEvidence: item?.amountEvidence,
     });
-    if (!currencyReading.resolved) {
-      throw new UnresolvedCurrencyError(currencyReading.reported);
-    }
-    const currency = currencyReading.currency;
     let normalizedDateAndDescription;
     try {
       normalizedDateAndDescription = normalizeTransactionDateAndDescription(
@@ -1845,8 +1853,8 @@ export function parseTransactionsJsonToItems(
         typeof item?.category === "string"
           ? (sanitizeCategoryName(item.category) ?? "other")
           : "other",
-      currency,
-      currencySymbol: getCurrencySymbol(currency),
+      currency: currencyReading.currency,
+      currencySymbol: currencyReading.currencySymbol,
       date: normalizedDateAndDescription.date,
       description: normalizedDateAndDescription.description,
       merchant: merchant.length > 0 ? merchant : undefined,
@@ -1855,6 +1863,7 @@ export function parseTransactionsJsonToItems(
         rawOcrText ?? "",
       ),
       merchantCountry: normalizeMerchantCountry(item?.merchantCountry),
+      ...(currencyReading.needsReview ? { needsReview: true } : {}),
     });
   }
 
@@ -1868,7 +1877,7 @@ export function parseTransactionsJsonToItems(
  */
 async function analyzeFromText(
   genAI: GenerativeAIClient,
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   language: string,
   bodyText: string,
@@ -2197,7 +2206,7 @@ async function analyzeFromQuickText(
 async function processTextChunk(
   genAI: GenerativeAIClient,
   chunk: string,
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   _language: string,
   tools: any,
@@ -2356,7 +2365,7 @@ Do NOT summarize - extract every single transaction.
  */
 function processRawItems(
   rawItems: any[],
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   householdContext: ReturnType<typeof resolveHouseholdContext> | null,
   logPrefix: string,
@@ -2389,7 +2398,7 @@ function processRawItems(
         throw new Error("INVALID_TRANSACTION_AMOUNT");
       // The model read the source in its own language and notation; code
       // validates its structured answer and never re-reads the user's words.
-      const currencyReading = readExtractedCurrency({
+      const currencyReading = readItemCurrency({
         currency: it?.currency,
         source: it?.currencySource,
         symbol: it?.currencySymbol,
@@ -2399,13 +2408,6 @@ function processRawItems(
         amount,
         amountEvidence: it?.amountEvidence,
       });
-      // A currency the source named but that cannot be resolved is never
-      // replaced by the caller's currency: the analysis stops and says so.
-      if (!currencyReading.resolved) {
-        throw new UnresolvedCurrencyError(currencyReading.reported);
-      }
-      const itemCurrency = currencyReading.currency;
-      const itemCurrencySymbol = getCurrencySymbol(itemCurrency);
 
       const isHouseholdTransaction =
         (resolvedType === "expense" || resolvedType === "income") &&
@@ -2452,8 +2454,8 @@ function processRawItems(
         type: resolvedType,
         amount,
         category: normalizedCategory,
-        currency: itemCurrency,
-        currencySymbol: itemCurrencySymbol,
+        currency: currencyReading.currency,
+        currencySymbol: currencyReading.currencySymbol,
         date: normalizedDateAndDescription.date,
         description: normalizedDateAndDescription.description,
         merchant: merchant.length > 0 ? merchant : undefined,
@@ -2468,7 +2470,10 @@ function processRawItems(
         customSplits,
         // The model claimed another currency that shares the caller's symbol
         // without evidence for it: the caller's currency applies, flagged.
-        ...(currencyReading.contested ? { needsReview: true } : {}),
+        // A row without a currency (nobody chose one) is flagged too.
+        ...(currencyReading.contested || currencyReading.needsReview
+          ? { needsReview: true }
+          : {}),
       } as ExpenseItem;
     })
     .filter((it) => {
@@ -2505,9 +2510,44 @@ function deduplicateAndCleanItems(
   return items;
 }
 
+/**
+ * An extracted row's currency. A currency the source named but that cannot be
+ * resolved is never replaced by the caller's: the analysis stops and says so.
+ * When nobody chose a currency (null), only one the document states counts;
+ * other rows keep what the document shows, or nothing, and need review.
+ */
+function readItemCurrency(params: ExtractedCurrencyInput): {
+  currency: string;
+  currencySymbol: string;
+  contested?: true;
+  needsReview?: true;
+} {
+  if (params.callerCurrency === null) {
+    const stated = readStatedCurrency(params);
+    return stated.resolved
+      ? {
+          currency: stated.currency,
+          currencySymbol: getCurrencySymbol(stated.currency),
+        }
+      : {
+          currency: stated.written,
+          currencySymbol: stated.written,
+          needsReview: true,
+        };
+  }
+  const reading = readExtractedCurrency(params);
+  if (!reading.resolved) throw new UnresolvedCurrencyError(reading.reported);
+  return {
+    currency: reading.currency,
+    currencySymbol: getCurrencySymbol(reading.currency),
+    ...(reading.contested ? { contested: true } : {}),
+  };
+}
+
 function convertPdfPipelineItems(
   items: any[],
-  fallbackCurrency: string,
+  fallbackCurrency: string | null,
+  rawText: string | undefined,
   callerDate: string,
   householdContext: ReturnType<typeof resolveHouseholdContext> | null,
 ): ExpenseItem[] {
@@ -2529,16 +2569,19 @@ function convertPdfPipelineItems(
           );
         // A row without a currency takes the document's; a row whose currency
         // is not one Moneko records is never given the caller's instead.
-        const currencyReading = readExtractedCurrency({
+        const currencyReading = readItemCurrency({
           currency: item.currency,
           callerCurrency: fallbackCurrency,
-          sourceText: "",
+          ...(fallbackCurrency === null
+            ? {
+                source: item.currencySource,
+                symbol: item.currencySymbol,
+                evidence: item.currencyEvidence,
+                sourceText: rawText,
+              }
+            : { sourceText: "" }),
           amount,
         });
-        if (!currencyReading.resolved) {
-          throw new UnresolvedCurrencyError(currencyReading.reported);
-        }
-        const currency = currencyReading.currency;
         const rawBreakdown = Array.isArray(item.breakdown)
           ? item.breakdown
               .map((value: unknown) => String(value).trim())
@@ -2552,8 +2595,9 @@ function convertPdfPipelineItems(
             typeof item.category === "string"
               ? (sanitizeCategoryName(item.category) ?? "other")
               : "other",
-          currency,
-          currencySymbol: getCurrencySymbol(currency),
+          currency: currencyReading.currency,
+          currencySymbol: currencyReading.currencySymbol,
+          ...(currencyReading.needsReview ? { needsReview: true } : {}),
           date: normalizedDateAndDescription.date,
           description: normalizedDateAndDescription.description,
           merchant:
@@ -2729,6 +2773,7 @@ async function categorizePdfExtractedItems(params: {
     if (!result) return item;
 
     const needsReview =
+      item.needsReview === true ||
       result.confidence < 0.55 ||
       result.category === "other" ||
       result.category === "uncategorized";
@@ -2771,7 +2816,7 @@ async function categorizePdfExtractedItems(params: {
  */
 async function analyzeFromPdf(
   genAI: GenerativeAIClient,
-  callerCurrency: string,
+  callerCurrency: string | null,
   callerDate: string,
   language: string,
   base64Pdf: string,
@@ -2863,10 +2908,14 @@ async function analyzeFromPdf(
       "Review the statement before importing.";
     return { items: [], error, requiresReview: !isPdfPageLimitNew(error) };
   }
-  const inferredFallbackCurrency = inferAttachmentFallbackCurrency({
-    callerCurrency,
-    parsedItems: pipelineResult.items,
-  });
+  // With no chosen currency a row is not given its neighbours' either.
+  const inferredFallbackCurrency =
+    callerCurrency === null
+      ? null
+      : inferAttachmentFallbackCurrency({
+          callerCurrency,
+          parsedItems: pipelineResult.items,
+        });
   const pipelineItemCurrencies = Array.from(
     new Set(
       (Array.isArray(pipelineResult.items) ? pipelineResult.items : [])
@@ -2896,6 +2945,7 @@ async function analyzeFromPdf(
   const extractedItems = convertPdfPipelineItems(
     pipelineResult.items,
     inferredFallbackCurrency,
+    pipelineResult.rawText,
     callerDate,
     householdContext,
   );
@@ -3369,6 +3419,13 @@ async function attemptAnalysis(
 
 export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
   thinkingLevelForModel?: VertexThinkingLevelForModel;
+  /**
+   * The currency an attachment is read in, replacing `body.currency`: the
+   * one chosen for the import or saved by the user. Null when there is none;
+   * its rows then get only a currency the document states. Set by the server
+   * entry point for app imports; the bots and email import leave it out.
+   */
+  importCurrency?: string | null;
   /**
    * Set only by a server entry point that found the category resolver switched
    * on for the caller; never read from a request body. `householdId` is the
@@ -4135,6 +4192,11 @@ export async function runAnalyzeExpense(
       const isPdf =
         /application\/pdf/i.test(contentType) || /\.pdf$/i.test(lowerName);
 
+      const attachmentCurrency =
+        execution.importCurrency !== undefined
+          ? execution.importCurrency
+          : callerCurrency;
+
       let syntheticText = "";
       let pdfProcessingError: string | null = null;
 
@@ -4145,10 +4207,12 @@ export async function runAnalyzeExpense(
           /\.(csv)$/i.test(lowerName) || /text\/csv/i.test(contentType);
         if (isCsv) {
           try {
+            // Without a currency, a row that states none stays blank and a
+            // shared sign ("$") is left to the semantic reading below.
             const csvResult = parseCsvFromBytes(
               bytes,
               callerDate,
-              callerCurrency,
+              attachmentCurrency ?? "",
             );
             if (
               csvResult.errorCode === "CSV_TOO_MANY_ROWS" ||
@@ -4167,7 +4231,7 @@ export async function runAnalyzeExpense(
             if (csvResult.success && csvResult.items.length > 0) {
               items = convertParsedTransactions(
                 csvResult.items,
-                callerCurrency,
+                attachmentCurrency,
               );
               parseDiagnostics = csvResult.diagnostics;
               if (DEBUG_LOGS) {
@@ -4213,7 +4277,7 @@ export async function runAnalyzeExpense(
           const xlsxResult = parseXlsxFromBytes(
             bytes,
             callerDate,
-            callerCurrency,
+            attachmentCurrency ?? "",
           );
           if (xlsxResult.errorCode === "XLSX_TOO_MANY_ROWS") {
             return {
@@ -4227,7 +4291,10 @@ export async function runAnalyzeExpense(
             };
           }
           if (xlsxResult.success && xlsxResult.items.length > 0) {
-            items = convertParsedTransactions(xlsxResult.items, callerCurrency);
+            items = convertParsedTransactions(
+              xlsxResult.items,
+              attachmentCurrency,
+            );
             parseDiagnostics = xlsxResult.diagnostics;
             if (DEBUG_LOGS) {
               console.log(
@@ -4276,7 +4343,7 @@ export async function runAnalyzeExpense(
         try {
           const pdfResult = await analyzeFromPdf(
             genAI,
-            callerCurrency,
+            attachmentCurrency,
             callerDate,
             language,
             base64Data,
@@ -4349,14 +4416,14 @@ export async function runAnalyzeExpense(
           const transactionJson = await extractTransactionsJsonWithGemini(
             genAI,
             syntheticText,
-            callerCurrency,
+            attachmentCurrency,
             callerDate,
             preferredTimezone,
           );
           if (transactionJson) {
             const parsedItems = parseTransactionsJsonToItems(
               transactionJson,
-              callerCurrency,
+              attachmentCurrency,
               callerDate,
               syntheticText,
             );
@@ -4372,7 +4439,7 @@ export async function runAnalyzeExpense(
         if (items.length === 0) {
           items = await analyzeFromText(
             genAI,
-            callerCurrency,
+            attachmentCurrency,
             callerDate,
             language,
             syntheticText,
@@ -4388,6 +4455,21 @@ export async function runAnalyzeExpense(
             onProgress,
           );
         }
+      }
+      // An unattended import saves what it gets: a row without a currency is
+      // the user's to settle first.
+      if (
+        body.fileImportJobId &&
+        items.some((item) => !supportedCurrencyCode(item.currency))
+      ) {
+        return {
+          success: false,
+          code: "PDF_REVIEW_REQUIRED",
+          status: 422,
+          language,
+          error:
+            "The currency of these transactions needs review. Choose Review before importing.",
+        };
       }
       categorySourceText = syntheticText;
     } else if (hasText) {

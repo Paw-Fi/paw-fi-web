@@ -50,6 +50,11 @@ function normalizeTransactionItem(item: unknown): PdfTransactionItem | null {
     amount,
     category,
     currency,
+    ...Object.fromEntries(
+      (["currencySource", "currencySymbol", "currencyEvidence"] as const)
+        .filter((field) => typeof candidate[field] === "string")
+        .map((field) => [field, candidate[field] as string]),
+    ),
     date,
     description:
       typeof candidate.description === "string"
