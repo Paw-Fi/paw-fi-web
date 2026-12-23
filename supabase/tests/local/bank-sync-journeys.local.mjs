@@ -986,9 +986,13 @@ test("regression: a disconnected bank keeps its wallet's balance; reconnecting i
   // The user's own changes: a deleted row and a corrected amount.
   await ok(owner, "delete-expense", { expenseId: before.n2.id });
   await ok(owner, "update-expense", { expenseId: before.n3.id, updates: { amount_cents: 650 } });
+  const counted = async () => (await plaidRows(owner.id)).map(({ txn, pending, final, multiplier }) => [txn, pending, final, multiplier]);
+  const countedBefore = await counted();
+  assert.deepEqual(countedBefore.find(([txn]) => txn === "n1"), ["n1", false, true, 1]);
 
   await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
   assert.deepEqual(await walletBalance(owner, wallet.id), [250_000, false], "the last bank balance stays");
+  assert.deepEqual(await counted(), countedBefore, "past spending still counts");
 
   // The same bank account under new ids: all of its history, one late row, the posted charge and one new payment.
   const second = link(2400);

@@ -1189,8 +1189,8 @@ export function matchImportedHistory(
     }
   };
   pair((_row, rowDate, date) => rowDate === date);
-  // A charge still pending at the disconnect posts some days later. The
-  // disconnect clears provider_pending; the bank's stored fields keep it.
+  // A charge still pending at the disconnect posts some days later. The bank's
+  // stored fields keep that it was pending.
   pair((row, rowDate, date) =>
     (row.provider_fields?.raw_provider_payload as { pending?: boolean } | null)
         ?.pending === true &&
