@@ -444,8 +444,8 @@ test("regression: lifecycle 1 — a Plus user with three currencies' wallets, a 
   await removeMember(user, householdId, partner);
   assert.deepEqual(await formerBalances(partner), [], "a fully settled former member keeps no pair");
   await refused(partner, "households-summary", { household_id: householdId, currency: "EUR" }, 403);
-  assert.deepEqual(unwrap(await partner.client.from("expenses").select("id").eq("household_id", householdId)), [{ id: partnerShared }],
-    "the former member keeps only their own row");
+  assert.deepEqual(unwrap(await partner.client.from("expenses").select("id").eq("household_id", householdId)), [],
+    "the former member reads no Space row, not even their own");
 
   // ---- 13. Final state -------------------------------------------------
   assert.deepEqual(await personalRows(user.id), model.stored(), "every personal row as the journey left it");
@@ -689,7 +689,7 @@ test("regression: lifecycle 3 — a three-member Space through every split type,
     .sort(([, a], [, z]) => a.localeCompare(z)));
   await refused(member, "households-summary", { household_id: householdId, currency: "EUR" }, 403);
   await refused(member, "list-wallets", { householdId, currency: "EUR" }, 403);
-  assert.deepEqual(unwrap(await member.client.from("expenses").select("id").eq("household_id", householdId)), [{ id: x3 }]);
+  assert.deepEqual(unwrap(await member.client.from("expenses").select("id").eq("household_id", householdId)), []);
   assert.deepEqual(unwrap(await member.client.from("household_settlement_events").select("id").eq("household_id", householdId)), []);
   // Only their own pairs' history may still be settled.
   await settle(member, householdId, owner, "to_member", 1000);
