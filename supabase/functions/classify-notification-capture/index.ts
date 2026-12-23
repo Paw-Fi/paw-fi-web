@@ -426,7 +426,8 @@ async function invokeNotificationRecurringConfirmation(params: {
     if (
       !group ||
       group.currency !== params.classification.currency ||
-      !sanitizeUuid(group.payer_user_id)
+      // No payer: the one who paid left the Space, so the user confirming pays.
+      (group.payer_user_id !== null && !sanitizeUuid(group.payer_user_id))
     ) {
       throw new Error("INVALID_RECURRING_SAVED_SPLIT");
     }
@@ -475,13 +476,9 @@ async function invokeNotificationRecurringConfirmation(params: {
   );
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    // A conflicting actual or departed split participant needs resolution; it
-    // must not cause an automatic second payment or discard the notification.
-    if (
-      ["OCCURRENCE_CONFLICT", "OCCURRENCE_SPLIT_MEMBER_NOT_ACTIVE"].includes(
-        payload?.code,
-      )
-    ) {
+    // A conflicting actual needs resolution; it must not cause an automatic
+    // second payment or discard the notification.
+    if (payload?.code === "OCCURRENCE_CONFLICT") {
       throw new Error("NOTIFICATION_RECURRING_REQUIRES_REVIEW");
     }
     return { response, payload };

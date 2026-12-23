@@ -42,6 +42,41 @@ Deno.test("recurring equal split is frozen as concrete amounts before adding new
   });
 });
 
+Deno.test("a former member's equal part goes to the others before a new member is added", () => {
+  const split = (...ids: string[]) => ({
+    splitType: "equal",
+    memberSplits: ids.map((userId) => ({ userId })),
+  });
+  assertEquals(
+    completeRecurringOccurrenceSplitMembers(
+      split("a", "b", "left"),
+      ["a", "b", "new-member"],
+      10001,
+    ),
+    {
+      splitType: "amount",
+      memberSplits: [
+        { userId: "a", amount: 50.01 },
+        { userId: "b", amount: 50 },
+        { userId: "new-member", amount: 0 },
+      ],
+    },
+  );
+  assertEquals(
+    completeRecurringOccurrenceSplitMembers(split("a", "left"), ["a"], 10001),
+    split("a"),
+  );
+  // The database divides a former member's amount, with the rest it locks.
+  const amounts = {
+    splitType: "amount",
+    memberSplits: [{ userId: "a", amount: 60 }, { userId: "left", amount: 40 }],
+  };
+  assertEquals(
+    completeRecurringOccurrenceSplitMembers(amounts, ["a"], 10000),
+    amounts,
+  );
+});
+
 Deno.test("complete recurring split remains byte-shape compatible when membership matches", () => {
   const input = {
     splitType: "equal",

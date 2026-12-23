@@ -2061,35 +2061,37 @@ test("contracts: a new future amount on a split Space series (\"update-recurring
   assert.deepEqual(await ruleAfter(creator, gym.id), { has_dated_terms: true, excluded_dates: [due] });
   assert.deepEqual(await ruleAfter(creator, gym.id), await ruleAfter(creator, solo.id));
 
-  // Members who left: the series editor keeps a former member's line, so does
-  // a new future amount. A payer who left cannot be re-split by the editor
-  // either, so that request is refused finally and nothing is recorded.
+  // A member who left: their share goes to the others in their proportions, and
+  // a new future amount follows that split (20261226032000).
   const water = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
   const waterTwin = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
   const phone = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities", payerUserId: leaver.id });
+  const heating = await series(creator, { anchor: due, amount: 40, householdId, category: "utilities", customSplits: custom([1600, 800, 800, 800]) });
   unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", leaver.id));
+  const staying = [owner, member, creator];
+  const waterLeft = await templateSplit(water.id);
+  assert.deepEqual([Object.values(waterLeft.lines).sort(), waterLeft.lines[leaver.id]], [[666, 667, 667], undefined]);
+  assert.deepEqual(centsOf(staying, (await templateSplit(heating.id)).lines), [2000, 1000, 1000]);
   await ok(creator, "confirm-recurring-occurrence", confirmation(water.id, due, { amount: 20.02, updateFutureAmount: true }));
   await ok(creator, "update-expense", { expenseId: waterTwin.id, updates: { amount_cents: 2002 } });
   const waterAfter = await templateSplit(water.id);
   assert.equal(waterAfter.total, 2002);
-  assert.deepEqual(Object.values(waterAfter.lines).sort(), [500, 500, 501, 501]);
-  assert.equal(typeof waterAfter.lines[leaver.id], "number", "the former member's line is kept");
-  assert.deepEqual(centsOf(everyone, waterAfter.lines), centsOf(everyone, (await templateSplit(waterTwin.id)).lines));
+  assert.deepEqual(Object.values(waterAfter.lines).sort(), [667, 667, 668]);
+  assert.deepEqual(centsOf(staying, waterAfter.lines), centsOf(staying, (await templateSplit(waterTwin.id)).lines));
 
-  const phoneBefore = await templateSplit(phone.id);
-  assert.equal(phoneBefore.payer, leaver.id);
-  const stale = { amount: 25, updateFutureAmount: true };
-  assert.equal((await refused(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, stale), 400)).code,
-    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
-  assert.deepEqual(await ledger(creator, phone.id), []);
-  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
-  // The payment itself is still recorded without the future amount.
-  await ok(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, { amount: 25 }));
-  assert.equal((await refused(owner, "update-recurring-occurrence",
-    { recurringId: phone.id, scheduledOccurrenceDate: due, amount: 26, updateFutureAmount: true }, 400)).code,
-    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
-  assert.deepEqual(await paymentsOf(creator, phone.id), [["confirmed", 2500]]);
-  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
+  // The payer left: the series has none, also after an amount edit, and
+  // whoever confirms a payment paid it, even when the request (queued before
+  // the leave) still names the former member and their share.
+  assert.equal((await templateSplit(phone.id)).payer, null);
+  await ok(creator, "update-expense", { expenseId: phone.id, updates: { amount_cents: 2100 } });
+  assert.equal((await templateSplit(phone.id)).payer, null);
+  const queued = (await ok(member, "confirm-recurring-occurrence", confirmation(phone.id, due, {
+    amount: 40, payerUserId: leaver.id, customSplits: custom([1600, 800, 800, 800]),
+  }))).data;
+  const [paidGroup] = await sqlJson(`select payer_user_id from public.expense_split_groups where id = ${literal(queued.split_group_id)}`);
+  assert.equal(paidGroup.payer_user_id, member.id);
+  assert.deepEqual((await groupLines(queued.split_group_id)).map(({ cents }) => cents), [1000, 1000, 2000]);
+  assert.deepEqual(await paymentsOf(creator, phone.id), [["confirmed", 4000]]);
 });
 
 test("contracts: a new future amount keeps percentage and shares splits like the series editor and refuses a settled split (\"confirm-recurring-occurrence\", \"update-recurring-occurrence\")", { timeout: 300_000 }, async () => {

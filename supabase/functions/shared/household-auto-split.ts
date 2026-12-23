@@ -63,7 +63,8 @@ export interface SplitGroupRecord {
   id: string;
   household_id: string;
   expense_id: string;
-  payer_user_id: string;
+  // Null only for a recurring series whose payer left the Space.
+  payer_user_id: string | null;
   split_type: CustomSplits["splitType"];
   currency: string;
   total_amount_cents: number;
@@ -103,7 +104,7 @@ export type ParsedReSplitRequest =
 export type ExistingSplitPayerIntent =
   | {
       ok: true;
-      effectivePayerUserId: string;
+      effectivePayerUserId: string | null;
       payerChanged: boolean;
       requiresCurrentMembership: boolean;
     }
@@ -323,7 +324,7 @@ export function validateExistingSplitPayerIntent({
   participantIds,
   currentMemberIds,
 }: {
-  storedPayerUserId: string;
+  storedPayerUserId: string | null;
   requestedPayerUserId: string | null;
   reSplitRequested: boolean;
   participantIds: string[];
@@ -332,7 +333,8 @@ export function validateExistingSplitPayerIntent({
   const effectivePayerUserId = requestedPayerUserId ?? storedPayerUserId;
   const payerChanged = effectivePayerUserId !== storedPayerUserId;
   const requiresCurrentMembership = reSplitRequested || payerChanged;
-  if (!requiresCurrentMembership) {
+  // A series without a payer keeps none until someone names one.
+  if (!requiresCurrentMembership || effectivePayerUserId === null) {
     return {
       ok: true,
       effectivePayerUserId,
@@ -1096,7 +1098,8 @@ export function buildPreservedHistoricalSplitRecords({
     uniqueParticipantIds.size !== participantIds.length ||
     lineAmounts.some((amount) => !Number.isSafeInteger(amount) || amount < 0) ||
     storedTotal !== group.total_amount_cents ||
-    !uniqueParticipantIds.has(group.payer_user_id)
+    (group.payer_user_id !== null &&
+      !uniqueParticipantIds.has(group.payer_user_id))
   ) {
     return {
       ok: false,

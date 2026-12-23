@@ -2222,7 +2222,7 @@ Deno.serve(
             id: existingSplitGroupId,
             household_id: targetHouseholdId,
             expense_id: normalizedExpenseId,
-            payer_user_id: String((existingGroup as any).payer_user_id),
+            payer_user_id: sanitizeUuid((existingGroup as any).payer_user_id),
             split_type: splitType,
             currency: String(
               updates.currency ||
@@ -2329,7 +2329,7 @@ Deno.serve(
             id: targetSplitGroupId,
             household_id: targetHouseholdId,
             expense_id: normalizedExpenseId,
-            payer_user_id: String((group as any).payer_user_id),
+            payer_user_id: sanitizeUuid((group as any).payer_user_id),
             split_type: splitType,
             currency: String((group as any).currency),
             total_amount_cents: Number((group as any).total_amount_cents ?? 0),

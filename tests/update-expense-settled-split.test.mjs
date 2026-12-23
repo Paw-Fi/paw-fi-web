@@ -32,8 +32,8 @@ const storedExpense = (isRecurring) => ({
   privacy_scope: "full",
 });
 
-const splitGroup = (settled) => ({
-  id: GROUP, expense_id: EXPENSE, household_id: SPACE, payer_user_id: USER, split_type: "equal",
+const splitGroup = (settled, payer = USER) => ({
+  id: GROUP, expense_id: EXPENSE, household_id: SPACE, payer_user_id: payer, split_type: "equal",
   currency: "EUR", total_amount_cents: 4000, description: "Insurance",
   created_at: "2026-12-01T10:00:00.000Z",
   expense_split_lines: [
@@ -44,14 +44,14 @@ const splitGroup = (settled) => ({
   ],
 });
 
-async function editAmount({ isRecurring, settledLine, rpcError = null, request = null }) {
+async function editAmount({ isRecurring, settledLine, rpcError = null, request = null, payer }) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
     if (request.kind === "table" && request.name === "expenses") {
       return { data: storedExpense(isRecurring), error: null };
     }
     if (request.kind === "table" && request.name === "expense_split_groups") {
-      return { data: splitGroup(settledLine), error: null };
+      return { data: splitGroup(settledLine, payer), error: null };
     }
     if (request.kind === "table" && request.name === "household_members") {
       const members = [
@@ -116,6 +116,22 @@ for (const [label, isRecurring] of [["a series template", true], ["an ordinary S
     assert.deepEqual(result.commits.map(({ name }) => name), [
       isRecurring ? "households_commit_recurring_template_split_v1" : "households_commit_expense_split_write_with_patch_v3",
     ]);
+  });
+}
+
+for (const [label, request, payer] of [
+  ["a new amount", { updates: { amount_cents: 4400 } }, null],
+  ["a new split", { updates: { raw_text: "Insurance" }, reSplitRequested: true,
+    splitUpdate: { splitType: "amount", memberSplits: [{ userId: USER, amount: 30 }, { userId: OTHER, amount: 10 }] } }, null],
+  ["a named payer", { updates: { payer_user_id: OTHER }, reSplitRequested: true,
+    splitUpdate: { splitType: "amount", memberSplits: [{ userId: USER, amount: 30 }, { userId: OTHER, amount: 10 }] } }, OTHER],
+]) {
+  test(`a series whose payer left the Space (no payer stored) takes ${label}`, async () => {
+    const result = await editAmount({ isRecurring: true, settledLine: false, payer: null,
+      request: { expenseId: EXPENSE, userId: USER, ...request } });
+    assert.equal(result.status, 200, JSON.stringify({ body: result.body, trips: result.trips }));
+    assert.deepEqual(result.commits.map(({ name, args }) => [name, args.p_payer_user_id]),
+      [["households_commit_recurring_template_split_v1", payer]]);
   });
 }
 
