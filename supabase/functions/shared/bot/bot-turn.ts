@@ -165,11 +165,11 @@ import {
   ensureHouseholdMember,
   hasExplicitBotSpaceScope,
   hasSplitRequest,
-  hasUnknownReadSpace,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
   UNKNOWN_PAYER_MESSAGE,
+  unknownSpaceRefusal,
   upsertBotSpaceMetaFromToolResult,
 } from "./household-utils.ts";
 import type { loadBotCategoryContext } from "./conversation-context.ts";
@@ -739,17 +739,13 @@ export async function runBotTurn(
           break toolDispatch;
         }
         writeTransport.begin();
-        if (
-          [
-            "list_expenses",
-            "financial_insight",
-            "get_budget",
-            "list_wallets",
-            "get_space_info",
-          ].includes(call.name) &&
-          hasUnknownReadSpace(call.args, spaceMap)
-        ) {
-          toolResult = toolRefusal("SPACE_NOT_FOUND", "Unknown space.");
+        const unknownSpace = unknownSpaceRefusal(
+          call.name,
+          call.args,
+          spaceMap,
+        );
+        if (unknownSpace) {
+          toolResult = unknownSpace;
         } else if (
           call.name === "read_finances" ||
           call.name === "get_budget"
@@ -1408,7 +1404,9 @@ export async function runBotTurn(
               const { data: expenseRow, error: expenseFetchError } =
                 await supabase
                   .from("expenses")
-                  .select("id, user_id, household_id, account_id")
+                  .select(
+                    "id, user_id, household_id, account_id, split_group_id",
+                  )
                   .eq("id", expenseId)
                   .is("deleted_at", null)
                   .maybeSingle();
@@ -1661,15 +1659,20 @@ export async function runBotTurn(
                       updateRequestBody.payerUserId = splitConfig.payerUserId;
                     }
                     if (splitConfig.customSplits) {
-                      const isScopeMove = targetHouseholdId !==
-                        (resolved.candidate.household_id || null);
-                      if (isScopeMove) {
+                      // A stored split is changed in its own Space only; a
+                      // first split, or one in a new Space, is created.
+                      if (
+                        (expenseRow as any).split_group_id &&
+                        targetHouseholdId === expenseHouseholdId
+                      ) {
+                        updateRequestBody.splitUpdate =
+                          splitConfig.customSplits;
+                        // Without it a new amount keeps the stored split.
+                        updateRequestBody.reSplitRequested = true;
+                      } else {
                         updateRequestBody.customSplits =
                           splitConfig.customSplits;
                         updateRequestBody.householdId = targetHouseholdId;
-                      } else {
-                        updateRequestBody.splitUpdate =
-                          splitConfig.customSplits;
                       }
                     }
                   }

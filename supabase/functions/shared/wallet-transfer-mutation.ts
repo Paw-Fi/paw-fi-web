@@ -95,6 +95,14 @@ const failures: Record<string, Failure> = {
     code: "TRANSFER_FEE_SPLIT",
     error: "This transfer's fee is split in its Space; change its split first",
   },
+  // Wallet balances count every transfer, whatever its date. Today is the
+  // caller's own day (20261226050000).
+  TRANSFER_DATE_IN_FUTURE: {
+    status: 422,
+    code: "TRANSFER_DATE_IN_FUTURE",
+    error:
+      "A transfer can't be dated in the future. Choose today or an earlier date.",
+  },
 };
 
 // The Space split guard on the fee expense refuses a new amount, currency or
@@ -114,6 +122,7 @@ const COUNTED_REFUSALS = new Set([
   "SETTLED_EXPENSE_LOCKED",
   "TRANSFER_DELETED",
   "TRANSFER_FEE_SPLIT",
+  "TRANSFER_DATE_IN_FUTURE",
 ]);
 
 /** Fields an edit's `baseline` may describe, as the database compares them. */

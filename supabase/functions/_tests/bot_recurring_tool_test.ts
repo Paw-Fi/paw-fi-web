@@ -1180,6 +1180,10 @@ Deno.test("a split given for a shared series keeps the series' own payer", async
   assertEquals(edited.sent[0].payerUserId, undefined);
   assertEquals(edited.sent[0].updates.payer_user_id, undefined);
 
+  // Said together, the new split and the new amount both apply (B-41).
+  assertEquals(edited.sent[0].splitUpdate.splitType, "percentage");
+  assertEquals(edited.sent[0].reSplitRequested, true);
+
   // A payer the user names is still sent; an unknown name changes nothing.
   const named = await run({ ...confirm, ...split, payer_name: "Ana" });
   assertEquals(named.sent[0].payerUserId, me);

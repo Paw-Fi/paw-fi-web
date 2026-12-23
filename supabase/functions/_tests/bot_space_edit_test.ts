@@ -187,3 +187,83 @@ e2e("a number answers the list of found transactions", async () => {
     [rides[1].id],
   );
 });
+
+// B-41: a change does what was asked, or asks.
+e2e("a new amount and a new split are applied together", async () => {
+  const [both] = await edit({ amount: 80, member_splits: sixtyForty });
+  assertEquals((both.updates as Json).amount_cents, 8000);
+  assertEquals((both.splitUpdate as Json).memberSplits, [
+    { userId: USER_ID, percentage: 60 },
+    { userId: BOB, percentage: 40 },
+  ]);
+  // update-expense ignores a split sent with an amount unless it says so.
+  assertEquals(both.reSplitRequested, true);
+
+  // An expense without a split gets one.
+  const [first] = await edit({ amount: 80, member_splits: sixtyForty }, {
+    transactionsById: [{ ...dinner, split_group_id: null }],
+  });
+  assertEquals(first.splitUpdate, undefined);
+  assertEquals((first.customSplits as Json).splitType, "percentage");
+  assertEquals(first.householdId, SPACE);
+
+  const [amountOnly] = await edit({ amount: 80 });
+  assertEquals(amountOnly.reSplitRequested, undefined);
+});
+
+e2e("an unknown Space is asked about, for a new entry and for an edit", async () => {
+  const entry = {
+    type: "expense",
+    amount: 12,
+    currency: "EUR",
+    category: "groceries",
+    date: "2026-12-20",
+    description: "Pan",
+    request_item: 1,
+  };
+  for (
+    const space of [
+      { space_name: "Cassa" },
+      { space_id: "99999999-9999-4999-8999-999999999999" },
+      // Only a kind of Space does not say which one.
+      { space_scope: "shared_space" },
+    ]
+  ) {
+    const label = JSON.stringify(space);
+    const added = await turn([{
+      name: "add_transaction",
+      args: { ...entry, ...space },
+    }]);
+    assertEquals(added.saveCalls, [], label);
+    const batch = await turn([{
+      name: "add_transactions_batch",
+      args: { ...space, transactions: [entry, { ...entry, request_item: 2 }] },
+    }]);
+    assertEquals(batch.batchCalls, [], label);
+    assertEquals(await edit(space), [], label);
+    const recurring = await turn([{
+      name: "manage_recurring",
+      args: { action: "add", frequency: "monthly", ...entry, ...space },
+    }]);
+    assertEquals(recurring.saveCalls, [], label);
+  }
+
+  // A known Space and the personal account still work.
+  const knownBatch = await turn([{
+    name: "add_transactions_batch",
+    args: { space_name: "Casa", transactions: [entry] },
+  }]);
+  assertEquals(knownBatch.batchCalls.length, 1);
+  const knownSeries = await turn([{
+    name: "manage_recurring",
+    args: { action: "add", frequency: "monthly", ...entry, space_name: "Casa" },
+  }]);
+  assertEquals(knownSeries.saveCalls.map((call) => call.householdId), [SPACE]);
+  const known = await turn([{
+    name: "add_transaction",
+    args: { ...entry, space_name: "casa" },
+  }]);
+  assertEquals(known.saveCalls.map((call) => call.householdId), [SPACE]);
+  const [personal] = await edit({ space_scope: "personal" });
+  assertEquals((personal.updates as Json).household_id, null);
+});

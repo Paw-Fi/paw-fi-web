@@ -1535,8 +1535,12 @@ export async function executeManageRecurringTool(
     customSplits.memberSplits.length > 0
   ) {
     requestBody.householdId = householdId;
-    if (existing.split_group_id) {
+    if (
+      existing.split_group_id && householdId === existing.household_id
+    ) {
       requestBody.splitUpdate = customSplits;
+      // Without it a new amount keeps the stored split.
+      requestBody.reSplitRequested = true;
     } else {
       requestBody.customSplits = customSplits;
     }

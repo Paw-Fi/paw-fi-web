@@ -296,6 +296,22 @@ Deno.test({
       );
 
       records.length = 0;
+      rpcFailure = { code: "22023", message: "TRANSFER_DATE_IN_FUTURE" };
+      const future = await transfer();
+      await settle();
+      assertEquals(future.status, 422);
+      assertEquals(await future.json(), {
+        success: false,
+        error:
+          "A transfer can't be dated in the future. Choose today or an earlier date.",
+        code: "TRANSFER_DATE_IN_FUTURE",
+      });
+      assertEquals(
+        records.map((record) => [record.severity, record.code]),
+        [["expected", "TRANSFER_DATE_IN_FUTURE"]],
+      );
+
+      records.length = 0;
       rpcFailure = { code: "XX000", message: "internal error" };
       const failed = await transfer();
       assertEquals(failed.status, 500);

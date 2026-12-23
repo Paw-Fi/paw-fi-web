@@ -70,8 +70,9 @@ async function edit(body, expense = {}) {
   const commits = db.requests.filter((request) => request.kind === "rpc"
     && request.name.startsWith("households_commit_"));
   assert.equal(commits.length, 1, JSON.stringify({ body: result.body, trips: db.trips() }));
-  return commits[0].args.p_payer_user_id;
+  return commits[0].args;
 }
+const payerOf = async (...args) => (await edit(...args)).p_payer_user_id;
 
 const split = {
   splitType: "percentage",
@@ -79,16 +80,28 @@ const split = {
 };
 
 test("a re-split without a payer keeps the stored payer", async () => {
-  assert.equal(await edit({ updates: {}, splitUpdate: split }), PAYER);
+  assert.equal(await payerOf({ updates: {}, splitUpdate: split }), PAYER);
 });
 
 test("a move to another Space with a split and no payer keeps who paid", async () => {
   const move = { updates: { household_id: TRIP }, householdId: TRIP, customSplits: split };
-  assert.equal(await edit(move), PAYER);
-  assert.equal(await edit({ ...move, payerUserId: EDITOR }), EDITOR);
+  assert.equal(await payerOf(move), PAYER);
+  assert.equal(await payerOf({ ...move, payerUserId: EDITOR }), EDITOR);
 });
 
 test("a first split without a payer is paid by whoever added the transaction", async () => {
   const add = { updates: {}, householdId: HOME, customSplits: split };
-  assert.equal(await edit(add, { split_group_id: null }), PAYER);
+  assert.equal(await payerOf(add, { split_group_id: null }), PAYER);
+});
+
+// B-41: the bots send a new amount and a new split in one edit.
+test("a new amount and a re-split are both stored", async () => {
+  const both = await edit({
+    updates: { amount_cents: 8000 }, splitUpdate: split, reSplitRequested: true,
+  });
+  assert.equal(both.p_total_amount_cents, 8000);
+  assert.deepEqual(
+    both.p_lines.map((line) => [line.user_id, line.amount_cents]),
+    [[EDITOR, 5600], [PAYER, 2400]],
+  );
 });

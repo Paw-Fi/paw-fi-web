@@ -1,4 +1,5 @@
 import type { CustomSplits, MemberSplit } from "../expenses-helpers.ts";
+import { type BotToolError, toolRefusal } from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -89,6 +90,51 @@ export function hasUnknownReadSpace(
   return (!!id && !spaces.has(id)) ||
     (!!name && (!spaces.has(name) || (!!id && spaces.get(name)?.id !== id)));
 }
+
+const UNKNOWN_SPACE_MESSAGE =
+  "Unknown space. Nothing was saved or changed. Ask the user which of their spaces they mean, or the personal account (space_scope \"personal\", without a space name).";
+
+/**
+ * The refusal of a call that names a Space the user does not have. A change
+ * given only a kind of Space ("shared_space") does not say which one either.
+ * Without this check both would act on the personal account.
+ */
+export function unknownSpaceRefusal(
+  tool: string,
+  args: Record<string, any> | undefined | null,
+  spaces: Map<string, BotSpaceMeta>,
+): BotToolError | null {
+  // A new Space has no entry yet.
+  if (tool === "create_space") return null;
+  const target = tool === "update_transaction" ? args?.updates : args;
+  if (hasUnknownReadSpace(target, spaces)) {
+    return toolRefusal("SPACE_NOT_FOUND", UNKNOWN_SPACE_MESSAGE);
+  }
+  const setsDestination = tool === "manage_recurring"
+    ? ["add", "update"].includes(
+      String(args?.action || "").trim().toLowerCase(),
+    )
+    : SPACE_DESTINATION_TOOLS.has(tool);
+  return setsDestination && (target?.space_scope || target?.scope) &&
+      !isExplicitPersonalScope(target) &&
+      !resolveBotSpaceScope(target, spaces).householdId
+    ? toolRefusal("SPACE_NOT_FOUND", UNKNOWN_SPACE_MESSAGE)
+    : null;
+}
+
+// Tools that store something in the Space their arguments name.
+const SPACE_DESTINATION_TOOLS = new Set([
+  "add_transaction",
+  "add_transactions_batch",
+  "update_transaction",
+  "create_wallet",
+  "update_wallet",
+  "draft_budget",
+  "confirm_budget",
+  "set_budget",
+  "set_pocket",
+  "delete_pocket",
+]);
 
 function normalizeToolSpaceScope(value: unknown): string {
   return String(value || "")
