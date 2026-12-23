@@ -205,7 +205,22 @@ function renderSavedTransactionsSection(
   return h`<p><strong>Saved transactions</strong></p><ul>${transactionLines}</ul>`;
 }
 
-function renderAttachmentLines(
+/** The names of the files (and the email's text) that were not imported, with
+ * the reason, for the plain-text part of an email. */
+export function notImportedText(
+  attachmentResults: FollowupAttachmentResult[],
+  language = "en",
+): string {
+  const { t } = createEmailTranslator(language);
+  const names = attachmentResults
+    .filter((item) => !item.success)
+    .map((item) => `${item.filename}: ${item.error || t("analysis failed")}`)
+    .join("; ");
+  if (!names) return "";
+  return t`Not imported: ${names.endsWith(".") ? names : `${names}.`}`;
+}
+
+export function renderAttachmentLines(
   attachmentResults: FollowupAttachmentResult[],
   language = "en",
 ): string {
@@ -313,11 +328,13 @@ function buildTextEmail(
         .filter((reason) => reason.length > 0),
     ),
   );
-  const failureText = failureReasons.length > 0
+  const notImported = notImportedText(params.attachmentResults, language);
+  // Both in one value: the sentence around it is a translation key.
+  const failureText = (failureReasons.length > 0
     ? t` Failure ${
       localizedPluralize(failureReasons.length, "reason", undefined, language)
     }: ${failureReasons.join("; ")}.`
-    : "";
+    : "") + (notImported ? ` ${notImported}` : "");
 
   const statusText = didSkipDuplicatesOnly
     ? t("Moneko skipped this duplicate import")

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
+import { formatReviewDate } from "@/lib/import-review-date";
 import { cn } from "@/lib/utils";
 import { AlertCircle, ArrowRight, Check, FileText, X } from "lucide-react";
 
@@ -766,6 +767,7 @@ function ReviewSourceCard({ source }: { source: ReviewSource }) {
               <FileText className="h-4 w-4 shrink-0 text-slate-400" />
               <span className="truncate text-sm text-slate-700 dark:text-slate-300">
                 {file.name}
+                {file.status === "failed" && " (not imported)"}
               </span>
             </div>
           ))}
@@ -857,16 +859,6 @@ function resultItemLabel(status?: string) {
 
 function formatReviewAmount(amount: number, currency?: string) {
   return `${currency ?? ""} ${amount.toFixed(2)}`.trim();
-}
-
-function formatReviewDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
 }
 
 function titleCase(value: string) {

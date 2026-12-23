@@ -177,7 +177,7 @@ a suite need separate behavioral evidence.
   checkpoints, seat availability), `bank-review-reads` (Plaid review list,
   transfer suggestions, sync snapshot), `ai-logging` (`analyze-expense` against
   the provider stub), `email-import-inbound` (signed inbound email to saved or
-  held rows), `public-table-access` (direct API access to `public.users` and
+  held rows, equal transactions in one email), `public-table-access` (direct API access to `public.users` and
   the formerly unprotected tables as anon, a stranger, a co-member, a creator),
   `space-lifecycle-and-reset` (owner-only deletion of a populated Space,
   Mobile's queued financial reset through the cron worker and Desktop's

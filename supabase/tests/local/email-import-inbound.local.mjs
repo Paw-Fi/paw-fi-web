@@ -84,6 +84,28 @@ test("email-import: a signed Japanese receipt is saved once to Personal and a re
   assert.equal(sentTo(user.email).length, 1, "and sends nothing more");
 });
 
+test("email-import: two equal tickets in one email are both saved, and the same email forwarded again adds none", { timeout: 240_000 }, async () => {
+  const user = await importUser();
+  const marker = stub.marker();
+  const text = `Билеты ${marker}\n2026-10-03\nБилет на автобус 2,50 EUR\nБилет на автобус 2,50 EUR\nОплачено картой`;
+  const ticket = { type: "expense", amount: 2.5, currency: "EUR", date: "2026-10-03", category: "transport" };
+  stub.model.script(marker, {
+    extract: () => [ticket, ticket].map((item) => ({ ...item, currencySource: "stated", currencyEvidence: "EUR" })),
+    review: () => [ticket, ticket].map((item) => accept({ ...item, typeEvidence: "Оплачено картой", dateEvidence: "2026-10-03",
+      amountEvidence: "2,50 EUR", currencyEvidence: "EUR" })),
+  });
+  const counts = async (emailId) => {
+    const reply = await deliver({ from: user.email, emailId });
+    assert.equal(reply.status, 200, reply.text.slice(0, 400));
+    return reply.body.deliveries.map(({ data }) => [data?.savedCount, data?.duplicateCount]);
+  };
+  assert.deepEqual(await counts(stub.resend.inbound({ text })), [[2, 0]]);
+  assert.deepEqual((await rowsOf(user.id)).map(({ amount_cents }) => amount_cents), [250, 250]);
+  assert.deepEqual(await counts(stub.resend.inbound({ text })), [[0, 2]]);
+  assert.equal((await rowsOf(user.id)).length, 2, "forwarded again, nothing is stored twice");
+  assert.deepEqual(unscripted(marker), []);
+});
+
 test("email-import: a review email that fails once is retried by redelivery, which counts the earlier save as saved and stores each transaction once", { timeout: 240_000 }, async () => {
   const user = await importUser();
   const marker = stub.marker();

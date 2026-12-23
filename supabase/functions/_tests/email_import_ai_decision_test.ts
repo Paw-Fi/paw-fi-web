@@ -6,9 +6,11 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   buildEmailImportAiModelConfig,
+  classifyEmailImportWithAi,
   EMAIL_IMPORT_DECISION_MODELS,
   emailImportAiFailureCode,
   emailImportSafeRejectionCodes,
+  EmailImportTooManyTransactionsError,
   parseEmailImportAiDecisionToolCalls,
   shouldEscalateEmailImportAiFailure,
   shouldTryNextEmailImportDecisionModel,
@@ -607,5 +609,137 @@ Deno.test(
 
     assertEquals(codes, ["NO_TRANSACTION_IN_SOURCE", "AI_REJECTED"]);
     assertEquals(codes.join(" ").includes("private forwarded email"), false);
+  },
+);
+
+const tickets = (count: number) => ({
+  sourceText: Array(count).fill("乗車券 EUR 2.50").join("\n"),
+  decisions: Array.from({ length: count }, () => ({
+    action: "accept",
+    candidate: {
+      type: "expense",
+      amount: 2.5,
+      currency: "EUR",
+      date: "2026-08-09",
+      category: "transport",
+      typeEvidence: "乗車券",
+      dateEvidence: "RECEIVED_DATE",
+      amountEvidence: "2.50",
+      currencyEvidence: "EUR",
+    },
+    reasonCodes: [],
+  })),
+});
+
+Deno.test("up to 10 equal transactions in a text are all accepted", () => {
+  const { sourceText, decisions } = tickets(10);
+  const noTransactions = Array(5).fill({
+    action: "reject",
+    reasonCodes: ["NO_TRANSACTION_IN_SOURCE"],
+  });
+  const kinds = validateEmailImportAiDecisions(
+    { decisions: [...decisions, ...noTransactions] },
+    { ...baseParams, sourceText },
+  ).map(({ kind }) => kind);
+  assertEquals(kinds.filter((kind) => kind === "accept").length, 10);
+  assertEquals(kinds.filter((kind) => kind === "reject").length, 5);
+});
+
+Deno.test(
+  "a text with more than 10 transactions says so, after one model call",
+  async () => {
+    const { privateKey } = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    );
+    const pkcs8 = new Uint8Array(
+      await crypto.subtle.exportKey("pkcs8", privateKey),
+    );
+    const account = "GOOGLE_CLOUD_SERVICE_ACCOUNT";
+    const savedAccount = Deno.env.get(account);
+    const savedFetch = globalThis.fetch;
+    Deno.env.set(
+      account,
+      JSON.stringify({
+        project_id: "test-project",
+        client_email: "too-many@example.invalid",
+        private_key: `-----BEGIN PRIVATE KEY-----\n${
+          btoa(String.fromCharCode(...pkcs8))
+        }\n-----END PRIVATE KEY-----`,
+      }),
+    );
+    try {
+      const classify = async (
+        candidate: Record<string, unknown>,
+        sourceText: string,
+        extracted: number,
+      ) => {
+        let calls = 0;
+        globalThis.fetch = (input) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url.includes("token")) {
+            return Promise.resolve(
+              Response.json({ access_token: "test", expires_in: 3600 }),
+            );
+          }
+          calls += 1;
+          return Promise.resolve(Response.json({ candidates: [candidate] }));
+        };
+        const error = await assertRejects(() =>
+          classifyEmailImportWithAi({
+            ...baseParams,
+            sourceText,
+            rejectedCandidates: Array(extracted).fill({
+              item: { amount: 2.5 },
+              reasons: [],
+            }),
+          })
+        );
+        return { error, calls };
+      };
+      const { sourceText, decisions } = tickets(11);
+      const answered = await classify(
+        {
+          content: {
+            parts: [{
+              functionCall: { name: "review_email_import", args: { decisions } },
+            }],
+          },
+        },
+        sourceText,
+        11,
+      );
+      assertEquals(
+        answered.error instanceof EmailImportTooManyTransactionsError,
+        true,
+        String(answered.error),
+      );
+      assertEquals(answered.calls, 1, "another model is not asked");
+
+      // So many that the answer itself is cut off.
+      const cutOff = { finishReason: "MAX_TOKENS", content: { parts: [] } };
+      const long = await classify(cutOff, sourceText, 30);
+      assertEquals(
+        long.error instanceof EmailImportTooManyTransactionsError,
+        true,
+        String(long.error),
+      );
+      // An answer cut off for another reason is no such statement.
+      const other = await classify(cutOff, sourceText, 2);
+      assertEquals(
+        other.error instanceof EmailImportTooManyTransactionsError,
+        false,
+      );
+    } finally {
+      globalThis.fetch = savedFetch;
+      if (savedAccount === undefined) Deno.env.delete(account);
+      else Deno.env.set(account, savedAccount);
+    }
   },
 );
