@@ -754,3 +754,61 @@ test("regression: a removed bank payment frees its recurring slot; a replacement
   assert.deepEqual((await sqlJson(`select amount_cents::int as cents from public.expenses where user_id = ${literal(owner.id)}
     and is_recurring is not true and deleted_at is null order by 1`)).map(({ cents }) => cents), [700, 4100], "nothing is counted twice");
 });
+
+test("regression: a stranger's row cannot stop the bank sync of the series it names; a connection an older such row stopped recovers by itself once the row is unlinked (\"bank-sync-processor\")", { timeout: 300_000 }, async () => {
+  const stranger = await actor();
+  // A connected bank whose next sync pays a tracked series and brings one more payment.
+  const setup = async () => {
+    const owner = await actor();
+    await grantPlus(owner.id);
+    const { item, chk } = bankItem();
+    item.page({ added: [spend("rent-1", chk, 40, day(5))] });
+    const { connectionId } = await connect(owner, item);
+    const [bank] = await bankAccounts(connectionId);
+    const series = (await ok(owner, "save-expense", {
+      amount: 40, category: "housing", currency: "USD", accountId: null, categoryAlreadyResolved: true,
+      idempotencyKey: randomUUID(), date: day(5), isRecurring: true,
+      recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day(5) },
+    })).data;
+    await sql(`update public.expenses set provider_fields = jsonb_build_object('source', 'plaid_recurring_template',
+      'bank_account_id', ${literal(bank.id)}, 'transaction_ids', '["rent-1"]'::jsonb) where id = ${literal(series.id)}`);
+    item.page({ added: [spend("other-1", chk, 7, day(20))] });
+    return { owner, connectionId, series };
+  };
+  const state = async ({ owner, connectionId, series }) => {
+    const { status, item_health_state: health, error_code: error } = await connectionRow(connectionId);
+    const [slot] = await sqlJson(`select status from public.recurring_occurrences where recurring_id = ${literal(series.id)}
+      and scheduled_occurrence_date = ${literal(day(5))}`);
+    return { status, health, error, rows: visibleTxns(await plaidRows(owner.id)), slot: slot?.status ?? null };
+  };
+  const synced = { status: "active", health: "healthy", error: null, rows: ["other-1", "rent-1"], slot: "confirmed" };
+
+  const guarded = await setup();
+  const attack = await stranger.client.from("expenses").insert({
+    id: randomUUID(), user_id: stranger.id, date: day(5), amount_cents: 1, currency: "USD", category: "groceries",
+    type: "expense", is_recurring: false, parent_recurring_id: guarded.series.id, scheduled_occurrence_date: day(5),
+  });
+  await syncNow(guarded.connectionId);
+  assert.deepEqual({ attack: attack.error?.code ?? "accepted", ...await state(guarded) }, { attack: "42501", ...synced });
+
+  // Such a row stored before the guard existed: the sync imports nothing.
+  const stopped = await setup();
+  const id = randomUUID();
+  await sql(`begin; set local session_replication_role = replica;
+    insert into public.expenses (id, user_id, date, amount_cents, currency, category, type, is_recurring,
+      parent_recurring_id, scheduled_occurrence_date)
+    values (${literal(id)}, ${literal(stranger.id)}, ${literal(day(5))}, 1, 'USD', 'groceries', 'expense', false,
+      ${literal(stopped.series.id)}, ${literal(day(5))}); commit;`);
+  const broken = { status: "error", health: "unhealthy", error: "23505", rows: ["rent-1"], slot: null };
+  for (const attempt of ["first", "second"]) {
+    await syncNow(stopped.connectionId);
+    assert.deepEqual(await state(stopped), broken, `${attempt} sync`);
+  }
+  // Unlinked by an operator; the scheduler's daily recovery then syncs it with no other help.
+  await sql(`update public.expenses set parent_recurring_id = null, scheduled_occurrence_date = null where id = ${literal(id)}`);
+  await sql(`update public.bank_connections set last_successful_sync_at = now() - interval '25 hours' where id = ${literal(stopped.connectionId)}`);
+  for (let round = 0; round < 6 && (await state(stopped)).status === "error"; round += 1) {
+    await ok(null, "bank-sync-processor", {}, internal());
+  }
+  assert.deepEqual(await state(stopped), synced);
+});

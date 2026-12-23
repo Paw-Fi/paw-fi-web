@@ -2497,6 +2497,92 @@ test("security: a user who restores a row of their own that names another user's
     { parent_recurring_id: null, scheduled_occurrence_date: null, confirmed: false, deleted: false });
 });
 
+test("security: a signed-in user cannot put a row of their own under another user's recurring series and block its slots", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const stranger = await actor();
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20 });
+  const start = addDays(today(), 20);
+  const fresh = await series(owner, { anchor: start, amount: 9 });
+  const row = (caller, seriesId, day, extra = {}) => ({
+    id: randomUUID(), user_id: caller.id, date: day, amount_cents: 100, currency: "EUR", category: "groceries",
+    type: "expense", is_recurring: false, parent_recurring_id: seriesId, scheduled_occurrence_date: day, ...extra,
+  });
+  // PostgREST with the caller's own session, as any signed-in client can.
+  const insert = async (caller, values) => (await caller.client.from("expenses").insert(values)).error?.code ?? "accepted";
+  const link = async (caller, id, seriesId, day) => (await caller.client.from("expenses")
+    .update({ parent_recurring_id: seriesId, scheduled_occurrence_date: day }).eq("id", id)).error?.code ?? "accepted";
+  const plain = (await ok(stranger, "save-expense", entry({ amount: 1, date: "2026-03-10" }))).data.id;
+  const answer = ({ status, body }) => [status, body.code ?? null];
+
+  const attempts = {
+    insert: await insert(stranger, row(stranger, gym.id, "2026-02-10")),
+    update: await link(stranger, plain, gym.id, "2026-03-10"),
+    unstarted: await insert(stranger, row(stranger, fresh.id, start)),
+    unknown: await insert(stranger, row(stranger, randomUUID(), "2026-02-10")),
+  };
+  const due = (await slots(owner, gym.id)).map(({ scheduled_occurrence_date: day, status }) => [day, status]);
+  const forecast = (await projected(owner, gym.id, "2026-01-01", "2026-05-01")).map(([day]) => day);
+  // What the series' owner then experiences.
+  const experience = {
+    inserted: answer(await call(owner, "confirm-recurring-occurrence", confirmation(gym.id, "2026-02-10", { amount: 20 }))),
+    updated: answer(await call(owner, "confirm-recurring-occurrence", confirmation(gym.id, "2026-03-10", { amount: 20 }))),
+    deleteUnstarted: answer(await call(owner, "delete-recurring-template", { recurringId: fresh.id })),
+    visibleRows: (await actuals(owner, gym.id)).map(({ scheduled_occurrence_date: day, amount_cents: cents }) => [day, Number(cents)]),
+    recordedCents: (await feed(owner, "2026-01-01", "2026-04-30")).reduce((sum, item) => sum + Number(item.amount_cents), 0),
+  };
+  assert.deepEqual({ attempts, due, forecast, experience }, {
+    attempts: { insert: "42501", update: "42501", unstarted: "42501", unknown: "42501" },
+    due: [["2026-04-10", "pending"], ["2026-03-10", "pending"], ["2026-02-10", "pending"], ["2026-01-10", "pending"]],
+    forecast: ["2026-01-10", "2026-02-10", "2026-03-10", "2026-04-10"],
+    experience: {
+      inserted: [200, null], updated: [200, null], deleteUnstarted: [200, null],
+      visibleRows: [["2026-02-10", 2000], ["2026-03-10", 2000]], recordedCents: 4000,
+    },
+  });
+
+  // Clients never write the link, not even to their own series, nor change or clear a stored one.
+  const mine = unwrap(await owner.client.from("expenses").select("id,user_id,household_id,date,amount_cents,currency,category,type,is_recurring,parent_recurring_id,scheduled_occurrence_date")
+    .eq("parent_recurring_id", gym.id).eq("scheduled_occurrence_date", "2026-02-10").single());
+  const write = async (values) => (await owner.client.from("expenses").update(values).eq("id", mine.id)).error?.code ?? "accepted";
+  assert.deepEqual({
+    own: await insert(owner, row(owner, gym.id, "2026-04-10")),
+    dateOnly: await insert(owner, row(owner, null, "2026-04-10")),
+    moved: await write({ scheduled_occurrence_date: "2026-04-10" }),
+    movedRow: await write({ ...mine, scheduled_occurrence_date: "2026-04-10" }),
+    cleared: await write({ parent_recurring_id: null, scheduled_occurrence_date: null }),
+  }, { own: "42501", dateOnly: "42501", moved: "42501", movedRow: "42501", cleared: "42501" });
+  // Whole rows that carry the stored link unchanged, and ordinary writes, are accepted.
+  assert.equal(await write({ ...mine, category: "dining" }), "accepted");
+  assert.equal((await owner.client.from("expenses").upsert({ ...mine, category: "travel" })).error?.code ?? "accepted", "accepted");
+  assert.equal(await write({ category: "fitness" }), "accepted");
+  const { parent_recurring_id: parent, scheduled_occurrence_date: scheduled, category } = (await sqlJson(
+    `select parent_recurring_id, scheduled_occurrence_date, category from public.expenses where id = ${literal(mine.id)}`))[0];
+  assert.deepEqual([parent, scheduled, category, (await slotRow(gym.id, "2026-02-10")).actual_transaction_id],
+    [gym.id, "2026-02-10", "fitness", mine.id]);
+  assert.equal(await insert(owner, { ...row(owner, null, null), date: "2026-04-11" }), "accepted");
+
+  // Not even while the linked row an insert repeats is being deleted.
+  const deleting = sql(`begin; delete from public.expenses where id = ${literal(mine.id)}; select pg_sleep(2); commit;`);
+  await delay(700);
+  assert.equal(await insert(stranger, row(stranger, gym.id, "2026-02-10", { id: mine.id })), "42501");
+  await deleting;
+  assert.deepEqual(await slotRow(gym.id, "2026-02-10"), unpaidRow);
+
+  // The server links to a series of the row's own user or one shared in its Space.
+  const householdId = await sharedSpace(owner, [stranger]);
+  const rent = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, householdId });
+  const stored = (seriesId, day, space) => sql(`insert into public.expenses (id, user_id, household_id, date, amount_cents,
+      currency, category, type, is_recurring, privacy_scope, parent_recurring_id, scheduled_occurrence_date)
+    values (${literal(randomUUID())}, ${literal(stranger.id)}, ${space ? literal(space) : "null"}, ${literal(day)}, 100,
+      'EUR', 'groceries', 'expense', false, 'full', ${literal(seriesId)}, ${literal(day)})`);
+  const notAccessible = /RECURRING_SERIES_NOT_ACCESSIBLE/;
+  await assert.rejects(stored(gym.id, "2026-04-10", null), notAccessible);
+  await assert.rejects(stored(rent.id, "2026-01-10", null), notAccessible, "a Personal row under a Space series");
+  await stored(rent.id, "2026-01-10", householdId);
+  await sql(`update public.expenses set privacy_scope = 'private' where id = ${literal(rent.id)}`);
+  await assert.rejects(stored(rent.id, "2026-02-10", householdId), notAccessible, "a series its creator keeps private");
+});
+
 test("regression: a queued edit (\"update-recurring-occurrence\") or undo of a payment that is gone is refused finally and changes nothing; a transient failure stays retryable", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const cash = await wallet(owner, "Synthetic stale edit wallet");
