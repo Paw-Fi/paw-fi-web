@@ -2082,6 +2082,8 @@ test("contracts: a new future amount on a split Space series (\"update-recurring
   assert.equal((await templateSplit(phone.id)).payer, null);
   const queued = (await ok(member, "confirm-recurring-occurrence", confirmation(phone.id, due, {
     amount: 40, payerUserId: leaver.id, customSplits: custom([1600, 800, 800, 800]),
+    // This slot was due before the amount edit above, so it keeps 20.00.
+    expectedTerms: { amount_cents: 2000, currency: "EUR", account_id: null },
   }))).data;
   const [paidGroup] = await sqlJson(`select payer_user_id from public.expense_split_groups where id = ${literal(queued.split_group_id)}`);
   assert.equal(paidGroup.payer_user_id, member.id);
