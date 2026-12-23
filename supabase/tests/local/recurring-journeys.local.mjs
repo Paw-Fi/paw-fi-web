@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { localPsqlArgs } from "./actors.mjs";
@@ -2652,4 +2653,86 @@ test("regression: two identical series keep their own forecast: a payment of one
     await ok(owner, "delete-expense", { expenseIds: `${first},${second}` });
     assert.deepEqual(await forecast(twins), twins, "both are due again");
   }
+});
+
+test("regression: the one-time repair (20261222167000) makes slots due since 2026-09-23 whose payment was deleted before the rule unpaid, and changes no other slot, total or reminder", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const cash = await wallet(owner, "Synthetic repair wallet");
+  const weekly = (anchor, extra = {}) => series(owner, { anchor, frequency: "weekly", amount: 20, accountId: cash.id, ...extra });
+  const reminder = { reminder: { enabled: true, value: 1, unit: "days" } };
+  const older = await weekly("2026-09-22", { end: "2026-10-20" });
+  const recent = await weekly("2026-09-23", { rule: reminder });
+  const early = addDays(today(), 20);
+  const upcoming = await series(owner, { anchor: early, amount: 20, accountId: cash.id, rule: reminder });
+  const pay = async (id, day, paidDate = day) => {
+    const request = confirmation(id, day, { amount: 20, accountId: cash.id, paidDate });
+    await ok(owner, "confirm-recurring-occurrence", request);
+    return request.clientRecordId;
+  };
+  const paid = {
+    beforeLimit: await pay(older.id, "2026-09-22"),
+    onLimit: await pay(recent.id, "2026-09-23"),
+    hidden: await pay(recent.id, "2026-09-30"),
+    ambiguous: await pay(recent.id, "2026-10-07"),
+    live: await pay(recent.id, "2026-10-14"),
+    upcoming: await pay(upcoming.id, early, today()),
+  };
+  await ok(owner, "skip-recurring-occurrence", { recurringId: recent.id, scheduledOccurrenceDate: "2026-10-21" });
+  paid.skippedFirst = await pay(recent.id, "2026-10-21");
+  const other = (await ok(owner, "save-expense", entry({ amount: 20, date: "2026-10-08" }))).data;
+
+  // The state an earlier deletion left: the row is gone, the slot still names
+  // it. A reminder was sent for two slots and one is still waiting.
+  await sql(`begin; set local session_replication_role = replica;
+    update public.expenses set deleted_at = now(), deleted_reason = case id
+      when ${literal(paid.hidden)} then 'bank_account_inactive' else 'user_deleted' end
+      where id in (${["beforeLimit", "onLimit", "hidden", "ambiguous", "upcoming", "skippedFirst"].map((key) => literal(paid[key])).join(", ")});
+    update public.expenses set parent_recurring_id = ${literal(recent.id)}, scheduled_occurrence_date = '2026-10-07'
+      where id = ${literal(other.id)};
+    insert into public.recurring_transaction_reminders_sent (expense_id, occurrence_date)
+      values (${literal(recent.id)}, '2026-09-23'), (${literal(upcoming.id)}, ${literal(early)}) on conflict do nothing;
+    insert into public.notification_events (user_id, event_type, payload, is_sent) values (${literal(owner.id)}, 'recurring_reminder',
+      jsonb_build_object('expense_id', ${literal(recent.id)}, 'occurrence_date', '2026-09-23'), false);
+    commit;`);
+
+  const kept = [[older.id, "2026-09-22"], [recent.id, "2026-09-30"], [recent.id, "2026-10-07"], [recent.id, "2026-10-14"]];
+  const keptSlots = () => Promise.all(kept.map(([id, day]) => slotRow(id, day)));
+  const money = async () => ({
+    transactions: await sqlJson(`select to_jsonb(e) as row from public.expenses e
+      where e.user_id = ${literal(owner.id)} and e.is_recurring is not true order by e.id`),
+    balance: await balance(owner, cash.id),
+    feed: (await feed(owner, "2026-09-01", today())).map(({ id, amount_cents: cents }) => [id, cents]),
+    pockets: (await pocketRows(owner, "2026-09-01", addDays(today(), 60))).filter(({ is_projected: forecast }) => !forecast),
+  });
+  const before = { slots: await keptSlots(), money: await money() };
+  assert.deepEqual(before.slots.map(({ status }) => status), kept.map(() => "confirmed"));
+
+  const repair = await readFile(new URL("../../migrations/20261222167000_repair_deleted_recurring_payments.sql", import.meta.url), "utf8");
+  for (const notice of ["3 (2 unpaid, 1 skipped)", "0 (0 unpaid, 0 skipped)"]) {
+    const { stderr } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", repair], { timeout: 10_000 });
+    assert(stderr.includes(`Recurring slots repaired: ${notice}`), stderr);
+    assert.deepEqual(await slotRow(recent.id, "2026-09-23"), unpaidRow);
+    assert.deepEqual(await slotRow(upcoming.id, early), unpaidRow);
+    assert.deepEqual(await slotRow(recent.id, "2026-10-21"), { ...unpaidRow, status: "skipped", confirmation_source: "user" });
+    assert.deepEqual({ slots: await keptSlots(), money: await money() }, before);
+    assert.deepEqual(await excludedDates(owner, older.id), ["2026-09-22"]);
+    assert.deepEqual(await excludedDates(owner, recent.id), ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21"]);
+    assert.deepEqual(await excludedDates(owner, upcoming.id), []);
+  }
+
+  // Nobody is notified about a repaired slot, neither now nor when the
+  // reminder of the upcoming one, already sent once, would be due.
+  for (const at of ["now()", `${literal(addDays(early, -1))}::timestamptz + interval '12 hours'`]) {
+    await sql(`select public.check_recurring_reminders(${at})`);
+  }
+  await sql("select public.enqueue_recurring_overdue_confirmation_nudges_v1(now())");
+  assert.deepEqual(await sqlJson(`select payload from public.notification_events where event_type = 'recurring_reminder'
+    and ((payload ->> 'expense_id' = ${literal(recent.id)} and payload ->> 'occurrence_date' in ('2026-09-23', '2026-10-21'))
+      or (payload ->> 'expense_id' = ${literal(upcoming.id)} and payload ->> 'occurrence_date' = ${literal(early)}))`), []);
+
+  // Repaired slots are due and can be paid again.
+  assert.equal((await slots(owner, recent.id)).find(({ scheduled_occurrence_date: day }) => day === "2026-09-23").status, "pending");
+  await pay(recent.id, "2026-09-23");
+  await pay(upcoming.id, early, today());
+  assert.equal(await balance(owner, cash.id), before.money.balance - 4000);
 });
