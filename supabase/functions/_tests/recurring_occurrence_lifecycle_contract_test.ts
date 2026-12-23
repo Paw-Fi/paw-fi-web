@@ -41,6 +41,12 @@ const listFunction = await Deno.readTextFile(
 const deleteExpenseFunction = await Deno.readTextFile(
   new URL("../delete-expense/index.ts", import.meta.url),
 );
+const deletedPaymentMigration = await Deno.readTextFile(
+  new URL(
+    "../../migrations/20261222165000_deleted_recurring_payment_is_unpaid.sql",
+    import.meta.url,
+  ),
+);
 const deleteRecurringFunction = await Deno.readTextFile(
   new URL("../delete-recurring-template/index.ts", import.meta.url),
 );
@@ -122,10 +128,10 @@ Deno.test(
   "skip conflicts with a confirmed occurrence and series deletion is soft",
   () => {
     assertStringIncludes(followUpMigration, "OCCURRENCE_CONFLICT");
-    assertStringIncludes(deleteExpenseFunction, '.from("expenses")');
+    assertStringIncludes(deleteExpenseFunction, '"soft_delete_expenses_v1"');
     assertStringIncludes(
-      deleteExpenseFunction,
-      'deleted_reason: "user_deleted"',
+      deletedPaymentMigration,
+      "set deleted_at = clock_timestamp(), deleted_reason = 'user_deleted'",
     );
   },
 );

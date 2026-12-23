@@ -280,13 +280,10 @@ Deno.test(
         { id: PRIVATE_ROW, reason: "not_found" },
       ]);
       const softDeletes = writes(db.trips).filter(
-        (trip) => trip.table === "expenses",
+        (trip) => trip.table === "soft_delete_expenses_v1",
       );
       assertEquals(softDeletes.length, 1);
-      assertEquals(
-        softDeletes[0].url.searchParams.get("id"),
-        `in.(${FULL_ROW})`,
-      );
+      assertEquals(softDeletes[0].body, { p_expense_ids: [FULL_ROW] });
     });
   },
 );

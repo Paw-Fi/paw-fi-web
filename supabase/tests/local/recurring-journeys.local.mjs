@@ -2187,3 +2187,429 @@ test("regression: a split series line settled after the series editor read the s
     "VALIDATION_ERROR");
   assert.deepEqual(await templateSplit(insurance.id), settled);
 });
+
+// Owner decision OD14 (2026-12-22, 20261222165000): a deleted payment leaves
+// its slot unpaid again, in the same transaction, whoever deletes it.
+const slotRow = async (seriesId, day) => (await sqlJson(`select status, confirmation_source, actual_transaction_id,
+    split_group_id, paid_date, amount_cents, currency, confirmed_at, confirmed_by_user_id, idempotency_key, request_fingerprint
+  from public.recurring_occurrences where recurring_id = ${literal(seriesId)} and scheduled_occurrence_date = ${literal(day)}`))[0];
+const unpaidRow = {
+  status: "pending", confirmation_source: null, actual_transaction_id: null, split_group_id: null, paid_date: null,
+  amount_cents: null, currency: null, confirmed_at: null, confirmed_by_user_id: null, idempotency_key: null,
+  request_fingerprint: null,
+};
+const paymentRow = async (id) => (await sqlJson(`select parent_recurring_id, scheduled_occurrence_date, recurring_confirmed_at is not null as confirmed,
+    deleted_at is not null as deleted from public.expenses where id = ${literal(id)}`))[0];
+
+test("regression: deleting a recurring payment (\"delete-expense\") makes its slot unpaid on its own terms, reaches other devices, and stale queued commands stay harmless", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const cash = await wallet(owner, "Synthetic deleted payment wallet");
+  const card = await wallet(owner, "Synthetic edited payment wallet");
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, accountId: cash.id });
+  const february = confirmation(gym.id, "2026-02-10", { amount: 23, accountId: card.id, paidDate: "2026-02-12" });
+  await ok(owner, "confirm-recurring-occurrence", february);
+  const march = confirmation(gym.id, "2026-03-10", { amount: 20, accountId: cash.id });
+  await ok(owner, "confirm-recurring-occurrence", march);
+  // Every slot of this schedule is due, so this edit records their terms at 20.
+  await ok(owner, "update-expense", { expenseId: gym.id, updates: { amount_cents: 9900 } });
+  const terms = () => sqlJson(`select through_date, terms from public.recurring_series_terms where series_id = ${literal(gym.id)} order by 1`);
+  const recordedTerms = await terms();
+  assert.equal(recordedTerms.length, 1);
+  assert.equal(await balance(owner, card.id), 7700);
+
+  const pull = async (cursor) => unwrap(await owner.client.rpc("mobile_sync_pull_v1", { p_user_id: owner.id, p_cursor: cursor }));
+  const { horizon } = await pull(0);
+  const revision = async () => Number((await sqlJson(`select sync_revision from public.expenses where id = ${literal(gym.id)}`))[0].sync_revision);
+  const revisionBefore = await revision();
+
+  assert.equal((await ok(owner, "delete-expense", { expenseId: february.clientRecordId })).deletedCount, 1);
+  assert.deepEqual(await slotRow(gym.id, "2026-02-10"), unpaidRow);
+  assert.deepEqual(await excludedDates(owner, gym.id), ["2026-03-10"], "only the deleted payment's slot is due again");
+  // Due again with the terms it fell due under, not the deleted payment's or the edited ones.
+  assert.deepEqual(await projected(owner, gym.id, "2026-02-01", "2026-04-01"), [["2026-02-10", 2000, "groceries"]]);
+  const listed = (await slots(owner, gym.id)).find(({ scheduled_occurrence_date }) => scheduled_occurrence_date === "2026-02-10");
+  assert.deepEqual([listed.status, Number(listed.amount_cents), listed.effective_account_id, listed.actual_transaction_id],
+    ["pending", 2000, cash.id, null]);
+  assert.deepEqual(await terms(), recordedTerms, "the recorded terms are untouched");
+  assert.equal(await balance(owner, card.id), 10_000);
+  const spent = (await pocketRows(owner, "2026-02-01", "2026-03-01")).filter(({ is_projected }) => !is_projected);
+  assert.deepEqual(spent, [], "an unpaid slot counts nowhere");
+
+  // Another device pulls the removed payment and the changed series.
+  const delta = await pull(horizon);
+  assert.deepEqual(delta.removedTransactionIds, [february.clientRecordId]);
+  assert.deepEqual(delta.transactions.map(({ id }) => id), [gym.id]);
+  assert(await revision() > revisionBefore);
+
+  // Commands queued elsewhere before the deletion arrived there.
+  const slot = { recurringId: gym.id, scheduledOccurrenceDate: "2026-02-10" };
+  assert.equal((await refused(owner, "unconfirm-recurring-occurrence", slot, 400)).code, "OCCURRENCE_NOT_CONFIRMED");
+  assert.equal((await refused(owner, "update-recurring-occurrence", { ...slot, amount: 24 }, 400)).code, "OCCURRENCE_NOT_CONFIRMED");
+  const seen = { expectedTerms: { amount_cents: 2000, currency: "EUR", account_id: cash.id } };
+  assert.equal((await refused(owner, "confirm-recurring-occurrence", { ...february, ...seen }, 400)).code,
+    "OCCURRENCE_DUPLICATE_RECORD", "a resent confirmation that names its record never revives the deleted payment");
+  assert.deepEqual(await slotRow(gym.id, "2026-02-10"), unpaidRow);
+  assert.deepEqual((await actuals(owner, gym.id)).map(({ id }) => id), [march.clientRecordId]);
+
+  // Recorded again, then the first deletion is resent: the new payment stays.
+  const again = confirmation(gym.id, "2026-02-10", { amount: 20, accountId: cash.id });
+  await ok(owner, "confirm-recurring-occurrence", again);
+  const resent = await ok(owner, "delete-expense", { expenseId: february.clientRecordId });
+  assert.deepEqual([resent.success, resent.deletedCount, resent.alreadyDeletedCount], [true, 0, 1]);
+  assert.equal((await slotRow(gym.id, "2026-02-10")).actual_transaction_id, again.clientRecordId);
+  assert.deepEqual(await excludedDates(owner, gym.id), ["2026-02-10", "2026-03-10"]);
+
+  // A batch deletes both payments of one series.
+  assert.equal((await ok(owner, "delete-expense", { expenseIds: `${again.clientRecordId},${march.clientRecordId}` })).deletedCount, 2);
+  assert.deepEqual([await slotRow(gym.id, "2026-02-10"), await slotRow(gym.id, "2026-03-10")], [unpaidRow, unpaidRow]);
+  assert.deepEqual(await excludedDates(owner, gym.id), []);
+  assert.equal(await balance(owner, cash.id), 10_000);
+
+  // A slot skipped before it was paid is skipped again, exactly as after Undo.
+  const january = { recurringId: gym.id, scheduledOccurrenceDate: "2026-01-10" };
+  await ok(owner, "skip-recurring-occurrence", january);
+  const late = confirmation(gym.id, "2026-01-10", { amount: 20, accountId: cash.id });
+  await ok(owner, "confirm-recurring-occurrence", late);
+  await ok(owner, "delete-expense", { expenseId: late.clientRecordId });
+  assert.deepEqual(await slotRow(gym.id, "2026-01-10"), { ...unpaidRow, status: "skipped", confirmation_source: "user" });
+  assert.deepEqual(await excludedDates(owner, gym.id), ["2026-01-10"]);
+
+  // Recurring income follows the same rule.
+  const salary = await series(owner, { endpoint: "save-income", anchor: "2026-01-20", end: "2026-02-20", amount: 100, category: "salary", accountId: cash.id });
+  const pay = confirmation(salary.id, "2026-01-20", { amount: 100, accountId: cash.id });
+  await ok(owner, "confirm-recurring-occurrence", pay);
+  assert.equal(await balance(owner, cash.id), 20_000);
+  await ok(owner, "delete-expense", { expenseId: pay.clientRecordId });
+  assert.deepEqual(await slotRow(salary.id, "2026-01-20"), unpaidRow);
+  assert.equal(await balance(owner, cash.id), 10_000);
+});
+
+test("regression: deleting a Shared Space recurring payment (\"delete-expense\") drops its split and makes the slot unpaid for every member; a settled one stays paid", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const utilities = await series(owner, { anchor: "2026-02-05", end: "2026-04-05", amount: 30, householdId });
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  const paid = (await ok(member, "confirm-recurring-occurrence",
+    confirmation(utilities.id, "2026-02-05", { amount: 30, customSplits: split }))).data;
+  assert.equal((await refused(member, "delete-expense", { expenseId: paid.transaction.id }, 403)).code, "SPACE_ROLE_REQUIRED");
+  assert.equal((await slotRow(utilities.id, "2026-02-05")).status, "confirmed", "a refused deletion changes nothing");
+
+  await ok(owner, "delete-expense", { expenseId: paid.transaction.id });
+  assert.deepEqual(await slotRow(utilities.id, "2026-02-05"), unpaidRow);
+  assert.deepEqual(await sqlJson(`select id from public.expense_split_groups where id = ${literal(paid.split_group_id)}`), []);
+  const listed = (await slots(member, utilities.id)).find(({ scheduled_occurrence_date }) => scheduled_occurrence_date === "2026-02-05");
+  assert.equal(listed.status, "pending");
+
+  // The slot key of the deleted payment does not block the next one.
+  const again = (await ok(member, "confirm-recurring-occurrence",
+    confirmation(utilities.id, "2026-02-05", { amount: 30, customSplits: split }))).data;
+  const scope = { p_household_id: householdId, p_member_user_id: member.id, p_currency: "EUR" };
+  const owed = unwrap(await owner.client.rpc("households_get_settlement_calculation_v3", scope));
+  assert.equal(owed.net_cents, 1500, "only the live payment is owed");
+  assert.equal(unwrap(await owner.client.rpc("households_settle_amount_and_notify_v2", {
+    ...scope, p_mode: "to_member", p_amount_cents: 1500,
+    p_expected_snapshot_token: owed.snapshot_token, p_client_mutation_id: randomUUID(),
+  })).status, "applied");
+  assert.equal((await refused(owner, "delete-expense", { expenseId: again.transaction.id }, 422)).code, "SETTLED_EXPENSE_LOCKED");
+  assert.equal((await slotRow(utilities.id, "2026-02-05")).actual_transaction_id, again.transaction.id);
+  assert.deepEqual(await excludedDates(owner, utilities.id), ["2026-02-05"]);
+});
+
+test("regression: wallet deletion (\"delete-wallet\"), a direct delete and a bank removal make the slot unpaid; a payment that comes back never leaves it both unpaid and paid", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const home = await wallet(owner, "Synthetic series wallet");
+  const card = await wallet(owner, "Synthetic removed wallet");
+  const rent = await series(owner, { anchor: "2026-01-15", end: "2026-04-15", amount: 40, accountId: home.id });
+  const bound = await series(owner, { anchor: "2026-01-15", end: "2026-04-15", amount: 5, accountId: card.id });
+  const pay = async (seriesId, day, overrides = {}) => {
+    const request = confirmation(seriesId, day, { amount: 40, accountId: home.id, ...overrides });
+    await ok(owner, "confirm-recurring-occurrence", request);
+    return request.clientRecordId;
+  };
+
+  // A wallet takes its payments, and the series bound to it, along.
+  await pay(rent.id, "2026-01-15", { accountId: card.id });
+  await pay(bound.id, "2026-01-15", { amount: 5, accountId: card.id });
+  const kept = await pay(rent.id, "2026-02-15");
+  await ok(owner, "delete-wallet", { accountId: card.id, confirmDestructiveDelete: true });
+  assert.deepEqual(await slotRow(rent.id, "2026-01-15"), unpaidRow);
+  assert.deepEqual(await slotRow(bound.id, "2026-01-15"), unpaidRow);
+  assert.equal((await slotRow(rent.id, "2026-02-15")).actual_transaction_id, kept);
+  assert.deepEqual(await excludedDates(owner, rent.id), ["2026-02-15"]);
+
+  // A signed-in client deleting the row itself (the web dashboard).
+  const direct = await pay(rent.id, "2026-03-15");
+  unwrap(await owner.client.from("expenses").delete().eq("id", direct));
+  assert.equal(await paymentRow(direct), undefined);
+  assert.deepEqual(await slotRow(rent.id, "2026-03-15"), unpaidRow);
+
+  // Written as the bank sync writes them.
+  const mark = (id, reason) => sql(`update public.expenses set deleted_at = now(), deleted_reason = ${literal(reason)} where id = ${literal(id)}`);
+  const restore = (id) => sql(`update public.expenses set deleted_at = null, deleted_reason = null where id = ${literal(id)}`);
+
+  // Disabling a bank account only hides its rows: the slot stays paid throughout.
+  await mark(kept, "bank_account_inactive");
+  assert.deepEqual([(await slotRow(rent.id, "2026-02-15")).status, await excludedDates(owner, rent.id)], ["confirmed", ["2026-02-15"]]);
+  await restore(kept);
+  assert.equal((await slotRow(rent.id, "2026-02-15")).actual_transaction_id, kept);
+
+  // Removed by the bank, then reported again while the slot is still unpaid.
+  await mark(kept, "provider_removed");
+  assert.deepEqual(await slotRow(rent.id, "2026-02-15"), unpaidRow);
+  await restore(kept);
+  const back = await slotRow(rent.id, "2026-02-15");
+  assert.deepEqual([back.status, back.actual_transaction_id, back.paid_date, Number(back.amount_cents), back.currency],
+    ["confirmed", kept, "2026-02-15", 4000, "EUR"]);
+  assert.deepEqual(await excludedDates(owner, rent.id), ["2026-02-15"]);
+
+  // Reported again after the user recorded the slot anew: an ordinary transaction.
+  await mark(kept, "provider_removed");
+  const replacement = await pay(rent.id, "2026-02-15");
+  await restore(kept);
+  assert.deepEqual(await paymentRow(kept),
+    { parent_recurring_id: null, scheduled_occurrence_date: null, confirmed: false, deleted: false });
+  assert.equal((await slotRow(rent.id, "2026-02-15")).actual_transaction_id, replacement);
+
+  // Reported again after the user skipped the slot: the skip stands.
+  await mark(replacement, "provider_removed");
+  await ok(owner, "skip-recurring-occurrence", { recurringId: rent.id, scheduledOccurrenceDate: "2026-02-15" });
+  await restore(replacement);
+  assert.equal((await paymentRow(replacement)).parent_recurring_id, null);
+  assert.equal((await slotRow(rent.id, "2026-02-15")).status, "skipped");
+});
+
+test("regression: with the template row locked, deleting a payment (\"delete-expense\") that is also undone or edited leaves one consistent outcome and no deadlock", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const cash = await wallet(owner, "Synthetic delete contention wallet");
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, accountId: cash.id });
+  const day = "2026-01-10";
+  const slot = { recurringId: gym.id, scheduledOccurrenceDate: day };
+  for (const order of ["undo first", "delete first"]) {
+    const paid = confirmation(gym.id, day, { amount: 20, accountId: cash.id });
+    await ok(owner, "confirm-recurring-occurrence", paid);
+    const undo = () => call(owner, "unconfirm-recurring-occurrence", slot);
+    const remove = () => call(owner, "delete-expense", { expenseId: paid.clientRecordId });
+    const edit = () => call(owner, "update-recurring-occurrence", { ...slot, amount: 25 });
+    const requests = order === "undo first" ? [undo, remove, edit] : [remove, undo, edit];
+    const replies = await overlapOnTemplate(gym.id, requests, { lead: true });
+    const [undone, removed, edited] = [undo, remove, edit].map((request) => replies[requests.indexOf(request)]);
+    assert.equal(removed.status, 200, `${order}: ${removed.text}`);
+    for (const reply of [undone, edited]) {
+      assert(reply.status === 200 || (reply.status === 400 && reply.body.code === "OCCURRENCE_NOT_CONFIRMED"), `${order}: ${reply.text}`);
+    }
+    assert.deepEqual(await slotRow(gym.id, day), unpaidRow, order);
+    assert.deepEqual(await actuals(owner, gym.id), [], order);
+    assert.deepEqual(await excludedDates(owner, gym.id), [], order);
+    assert.equal(await balance(owner, cash.id), 10_000, order);
+  }
+});
+
+test("regression: with the Space series locked, deleting its payment (\"delete-expense\") while a member records or undoes another command never deadlocks", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const split = { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] };
+  for (const leader of ["remove", "record", "undo"]) {
+    const bill = await series(owner, { anchor: "2026-01-05", end: "2026-04-05", amount: 30, householdId });
+    const paid = (await ok(member, "confirm-recurring-occurrence",
+      confirmation(bill.id, "2026-01-05", { amount: 30, customSplits: split }))).data.transaction;
+    const commands = {
+      remove: () => call(owner, "delete-expense", { expenseId: paid.id }),
+      record: () => call(member, "confirm-recurring-occurrence", confirmation(bill.id, "2026-02-05", { amount: 30, customSplits: split })),
+      undo: () => call(member, "unconfirm-recurring-occurrence", { recurringId: bill.id, scheduledOccurrenceDate: "2026-01-05" }),
+    };
+    const order = [leader, ...Object.keys(commands).filter((name) => name !== leader)];
+    const replies = await overlapOnTemplate(bill.id, order.map((name) => commands[name]), { lead: true });
+    const reply = Object.fromEntries(order.map((name, index) => [name, replies[index]]));
+    assert.equal(reply.remove.status, 200, `${leader} first: ${reply.remove.text}`);
+    assert.equal(reply.record.status, 200, `${leader} first: ${reply.record.text}`);
+    assert(reply.undo.status === 200 || (reply.undo.status === 400 && reply.undo.body.code === "OCCURRENCE_NOT_CONFIRMED"),
+      `${leader} first: ${reply.undo.text}`);
+    assert.deepEqual(await slotRow(bill.id, "2026-01-05"), unpaidRow, leader);
+    assert.equal((await slotRow(bill.id, "2026-02-05")).status, "confirmed", leader);
+    assert.deepEqual(await excludedDates(owner, bill.id), ["2026-02-05"], leader);
+  }
+  // A payment moved into the Space from a Personal series: its own Space lock comes after the series.
+  for (const leader of ["remove", "undo"]) {
+    const gym = await series(owner, { anchor: "2026-01-05", end: "2026-04-05", amount: 30 });
+    const paid = confirmation(gym.id, "2026-01-05", { amount: 30 });
+    await ok(owner, "confirm-recurring-occurrence", paid);
+    await ok(owner, "update-expense", { expenseId: paid.clientRecordId, updates: { household_id: householdId } });
+    const commands = {
+      remove: () => call(owner, "delete-expense", { expenseId: paid.clientRecordId }),
+      undo: () => call(owner, "unconfirm-recurring-occurrence", { recurringId: gym.id, scheduledOccurrenceDate: "2026-01-05" }),
+    };
+    const order = leader === "remove" ? ["remove", "undo"] : ["undo", "remove"];
+    const replies = await overlapOnTemplate(gym.id, order.map((name) => commands[name]), { lead: true });
+    const reply = Object.fromEntries(order.map((name, index) => [name, replies[index]]));
+    assert.equal(reply.remove.status, 200, `moved, ${leader} first: ${reply.remove.text}`);
+    assert(reply.undo.status === 200 || (reply.undo.status === 400 && reply.undo.body.code === "OCCURRENCE_NOT_CONFIRMED"),
+      `moved, ${leader} first: ${reply.undo.text}`);
+    assert.deepEqual(await slotRow(gym.id, "2026-01-05"), unpaidRow, `moved, ${leader}`);
+  }
+});
+
+test("security: a user who restores a row of their own that names another user's series never pays or changes that series", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const stranger = await actor();
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20 });
+  const paid = confirmation(gym.id, "2026-02-10", { amount: 20 });
+  await ok(owner, "confirm-recurring-occurrence", paid);
+  await ok(owner, "delete-expense", { expenseId: paid.clientRecordId });
+  const before = await sqlJson(`select to_jsonb(e) as row from public.expenses e where e.id = ${literal(gym.id)}
+    union all select to_jsonb(o) from public.recurring_occurrences o where o.recurring_id = ${literal(gym.id)} order by 1`);
+  // A deleted row as already stored, without the write-time triggers.
+  const storedDeleted = (id, userId, seriesId, day, householdId = null) => sql(`begin; set local session_replication_role = replica;
+    insert into public.expenses (id, user_id, household_id, date, amount_cents, currency, category, type, is_recurring,
+      parent_recurring_id, scheduled_occurrence_date, deleted_at, deleted_reason)
+    values (${literal(id)}, ${literal(userId)}, ${householdId ? literal(householdId) : "null"}, ${literal(day)}, 2000, 'EUR', 'groceries', 'expense', false,
+      ${literal(seriesId)}, ${literal(day)}, now(), 'provider_removed'); commit;`);
+  // The stranger's own row comes back as when a bank reports it again. (Clients
+  // cannot restore a row themselves: the policies hide deleted rows.)
+  const reported = (id) => sql(`update public.expenses set deleted_at = null, deleted_reason = null where id = ${literal(id)}`);
+  for (const day of ["2026-01-10", "2026-02-10"]) {
+    const id = randomUUID();
+    await storedDeleted(id, stranger.id, gym.id, day);
+    await reported(id);
+    assert.deepEqual(await paymentRow(id),
+      { parent_recurring_id: null, scheduled_occurrence_date: null, confirmed: false, deleted: false }, day);
+  }
+  assert.deepEqual(await sqlJson(`select to_jsonb(e) as row from public.expenses e where e.id = ${literal(gym.id)}
+    union all select to_jsonb(o) from public.recurring_occurrences o where o.recurring_id = ${literal(gym.id)} order by 1`), before);
+
+  // A member's payment of a series shared in their Space does come back to its slot.
+  const householdId = await sharedSpace(owner, [stranger]);
+  const rent = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, householdId });
+  const id = randomUUID();
+  await storedDeleted(id, stranger.id, rent.id, "2026-01-10", householdId);
+  await reported(id);
+  const slot = await slotRow(rent.id, "2026-01-10");
+  assert.deepEqual([slot.status, slot.actual_transaction_id, Number(slot.amount_cents)], ["confirmed", id, 2000]);
+
+  // Not to a series its creator keeps private.
+  await sql(`update public.expenses set privacy_scope = 'private' where id = ${literal(rent.id)}`);
+  const hidden = randomUUID();
+  await storedDeleted(hidden, stranger.id, rent.id, "2026-02-10", householdId);
+  await reported(hidden);
+  assert.deepEqual(await paymentRow(hidden),
+    { parent_recurring_id: null, scheduled_occurrence_date: null, confirmed: false, deleted: false });
+});
+
+test("regression: a queued edit (\"update-recurring-occurrence\") or undo of a payment that is gone is refused finally and changes nothing; a transient failure stays retryable", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const cash = await wallet(owner, "Synthetic stale edit wallet");
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-05-10", amount: 20, accountId: cash.id });
+  const pay = async (day) => {
+    const request = confirmation(gym.id, day, { amount: 20, accountId: cash.id });
+    await ok(owner, "confirm-recurring-occurrence", request);
+    return request.clientRecordId;
+  };
+  const recorded = () => sqlJson(`select to_jsonb(e) as row from public.expenses e where e.user_id = ${literal(owner.id)}
+    union all select to_jsonb(o) from public.recurring_occurrences o where o.recurring_id = ${literal(gym.id)} order by 1`);
+  // As a client queues it; a resend carries the same keys.
+  const editOf = (day) => {
+    const key = `recurring-occurrence:v1:${owner.id}:${gym.id}:${day}`;
+    return { recurringId: gym.id, scheduledOccurrenceDate: day, amount: 27, paidDate: day, accountId: cash.id,
+      merchant: "Synthetic edit", updateFutureAmount: false, clientMutationId: key, idempotencyKey: key };
+  };
+  const refusedForGood = async (label, day) => {
+    const before = await recorded();
+    for (const attempt of ["first", "resent"]) {
+      const reply = await call(owner, "update-recurring-occurrence", editOf(day));
+      assert.deepEqual([reply.status, reply.body?.code], [400, "OCCURRENCE_NOT_CONFIRMED"], `${label}, ${attempt} edit: ${reply.text}`);
+    }
+    const undo = await call(owner, "unconfirm-recurring-occurrence", { recurringId: gym.id, scheduledOccurrenceDate: day });
+    assert.deepEqual([undo.status, undo.body?.code], [400, "OCCURRENCE_NOT_CONFIRMED"], `${label}, undo: ${undo.text}`);
+    assert.deepEqual(await recorded(), before, `${label}: nothing changed`);
+  };
+  // Rows as they were left before deletions reset the slot: written without triggers.
+  const untracked = (statement) => sql(`begin; set local session_replication_role = replica; ${statement}; commit;`);
+
+  const stuck = await pay("2026-01-10");
+  await untracked(`update public.expenses set deleted_at = now(), deleted_reason = 'user_deleted' where id = ${literal(stuck)}`);
+  assert.equal((await slotRow(gym.id, "2026-01-10")).actual_transaction_id, stuck);
+  await refusedForGood("slot still confirmed, payment deleted", "2026-01-10");
+
+  const missing = await pay("2026-02-10");
+  await untracked(`delete from public.expenses where id = ${literal(missing)}`);
+  assert.equal((await slotRow(gym.id, "2026-02-10")).actual_transaction_id, missing);
+  await refusedForGood("slot still confirmed, payment row missing", "2026-02-10");
+
+  const deleted = await pay("2026-03-10");
+  await ok(owner, "delete-expense", { expenseId: deleted });
+  await refusedForGood("payment deleted, then the edit arrives", "2026-03-10");
+  assert.equal((await slotRow(gym.id, "2026-03-10")).status, "pending");
+
+  // A failure that passes (here a lock timeout while the payment is written) is
+  // answered as retryable, writes nothing, and the same edit then succeeds.
+  const live = await pay("2026-04-10");
+  await sql(`create function public.synthetic_lock_timeout() returns trigger language plpgsql as $f$
+      begin raise exception 'synthetic lock timeout' using errcode = '55P03'; end $f$;
+    create trigger synthetic_lock_timeout before update on public.expenses for each row
+      when (old.id = ${literal(live)}) execute function public.synthetic_lock_timeout();`);
+  const before = await recorded();
+  try {
+    const reply = await call(owner, "update-recurring-occurrence", editOf("2026-04-10"));
+    assert.deepEqual([reply.status, reply.body?.code], [503, "SERVER_ERROR"], reply.text);
+    assert.deepEqual(await recorded(), before);
+  } finally {
+    await sql("drop function public.synthetic_lock_timeout() cascade");
+  }
+  await ok(owner, "update-recurring-occurrence", editOf("2026-04-10"));
+  assert.equal(Number((await slotRow(gym.id, "2026-04-10")).amount_cents), 2700);
+});
+
+test("regression: moving a recurring payment (\"update-expense\", \"update-transactions-batch\") to another date, wallet, currency or Space is not a deletion: its slot stays paid", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const cash = await wallet(owner, "Synthetic move wallet");
+  const card = await wallet(owner, "Synthetic second move wallet");
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20, accountId: cash.id });
+  const paid = confirmation(gym.id, "2026-01-10", { amount: 20, accountId: cash.id });
+  await ok(owner, "confirm-recurring-occurrence", paid);
+  const id = paid.clientRecordId;
+  const before = await slotRow(gym.id, "2026-01-10");
+  const current = async () => (await sqlJson(`select date, account_id, currency, household_id, category, deleted_at
+    from public.expenses where id = ${literal(id)}`))[0];
+  for (const [label, move, changed] of [
+    ["another month", () => ok(owner, "update-expense", { expenseId: id, updates: { date: "2026-02-03" } }), { date: "2026-02-03" }],
+    ["another wallet", () => ok(owner, "update-expense", { expenseId: id, updates: { account_id: card.id } }), { account_id: card.id }],
+    ["a batch edit", () => ok(owner, "update-transactions-batch", { transactionIds: [id], updates: { category: "dining" } }), { category: "dining" }],
+    ["a Space", () => ok(owner, "update-expense", { expenseId: id, updates: { household_id: householdId } }), { household_id: householdId }],
+    ["Personal", () => ok(owner, "update-expense", { expenseId: id, updates: { household_id: null } }), { household_id: null }],
+    ["another currency", () => ok(owner, "update-expense", { expenseId: id, updates: { currency: "USD", account_id: null } }), { currency: "USD" }],
+  ]) {
+    await move();
+    const row = await current();
+    for (const [field, value] of Object.entries(changed)) assert.equal(row[field], value, `${label}: moved`);
+    assert.equal(row.deleted_at, null, label);
+    assert.deepEqual(await slotRow(gym.id, "2026-01-10"), before, `${label}: the slot stays paid`);
+    assert.deepEqual(await excludedDates(owner, gym.id), ["2026-01-10"], label);
+  }
+  // Deleting the moved payment still finds its slot.
+  await ok(owner, "delete-expense", { expenseId: id });
+  assert.deepEqual(await slotRow(gym.id, "2026-01-10"), unpaidRow);
+  assert.deepEqual(await excludedDates(owner, gym.id), []);
+});
+
+test("regression: a slot an import skipped by itself and then paid is unpaid after its payment is deleted (\"delete-expense\") or undone, not skipped", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const gym = await series(owner, { anchor: "2026-01-10", end: "2026-04-10", amount: 20 });
+  // As a file import records a gap: the user never chose to skip it.
+  await sql(`insert into public.recurring_occurrences (recurring_id, scheduled_occurrence_date, status, confirmation_source)
+    values (${literal(gym.id)}, '2026-01-10', 'skipped', 'system'), (${literal(gym.id)}, '2026-02-10', 'skipped', 'system')`);
+  const slot = (day) => ({ recurringId: gym.id, scheduledOccurrenceDate: day });
+  const pay = async (day) => {
+    const request = confirmation(gym.id, day, { amount: 20 });
+    await ok(owner, "confirm-recurring-occurrence", request);
+    return request.clientRecordId;
+  };
+  await ok(owner, "delete-expense", { expenseId: await pay("2026-01-10") });
+  await pay("2026-02-10");
+  const undone = (await ok(owner, "unconfirm-recurring-occurrence", slot("2026-02-10"))).data;
+  assert.deepEqual([undone.occurrence.status, undone.restored_projection], ["pending", true]);
+  assert.deepEqual([await slotRow(gym.id, "2026-01-10"), await slotRow(gym.id, "2026-02-10")], [unpaidRow, unpaidRow]);
+  assert.deepEqual(await excludedDates(owner, gym.id), []);
+});

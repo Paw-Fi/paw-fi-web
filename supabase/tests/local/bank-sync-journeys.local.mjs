@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { client } from "./actors.mjs";
-import { actor, call, grantPlus, literal, ok, refused, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, call, grantPlus, literal, ok, refused, sql, sqlJson, unwrap } from "./edge-http.mjs";
 import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 
 // Bank sync journeys against the real Plaid Edge Functions, RPCs, triggers and
@@ -15,7 +15,8 @@ import { account, plaidErrors, startPlaidStub, txn } from "./plaid-stub.mjs";
 // Edge endpoints exercised (register in backend-inventory.mjs):
 // "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor",
 // "plaid-sync-transactions", "plaid-webhook", "plaid-item-control",
-// "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets", "update-expense", "delete-wallet".
+// "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets", "update-expense", "delete-wallet",
+// "save-expense", "confirm-recurring-occurrence".
 
 const internal = () => ({ headers: { "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET } });
 let stub;
@@ -647,4 +648,56 @@ test("integration: users cannot reach another user's bank link, and a disconnect
   assert.equal(a.item.calls("/transactions/sync").length, 1);
   assert.deepEqual(await plaidRows(ownerA.id), kept);
   assert.deepEqual(await snapshotB(), beforeB, "B's link never changed");
+});
+
+test("regression: a removed bank payment frees its recurring slot; a replacement, a re-report and a hand-recorded payment (\"confirm-recurring-occurrence\") each pay it once", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk } = bankItem();
+  item.page({ added: [spend("rent-1", chk, 40, day(5))] });
+  const { connectionId } = await connect(owner, item);
+  const [bank] = await bankAccounts(connectionId);
+  const [first] = await plaidRows(owner.id);
+  // The series as the recurring refresh stores one for this account.
+  const series = (await ok(owner, "save-expense", {
+    amount: 40, category: "housing", currency: "USD", accountId: null, categoryAlreadyResolved: true,
+    idempotencyKey: randomUUID(), date: day(5), isRecurring: true,
+    recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day(5) },
+  })).data;
+  await sql(`update public.expenses set provider_fields = jsonb_build_object('source', 'plaid_recurring_template',
+    'bank_account_id', ${literal(bank.id)}, 'transaction_ids', '["rent-1", "rent-2"]'::jsonb) where id = ${literal(series.id)}`);
+  const slot = async () => (await sqlJson(`select status, actual_transaction_id as payment, amount_cents::int as cents
+    from public.recurring_occurrences where recurring_id = ${literal(series.id)} and scheduled_occurrence_date = ${literal(day(5))}`))[0];
+  const linked = async () => (await sqlJson(`select id from public.expenses
+    where parent_recurring_id = ${literal(series.id)} and deleted_at is null`)).map(({ id }) => id);
+  const sync = async (page) => { item.page(page); await syncSummary(connectionId); };
+  const paidBy = async (id, cents, label) => {
+    assert.deepEqual(await slot(), { status: "confirmed", payment: id, cents }, label);
+    assert.deepEqual(await linked(), [id], `${label}: one live payment`);
+  };
+
+  await sync({ added: [spend("other-1", chk, 7, day(20))] });
+  await paidBy(first.id, 4000, "the bank payment pays the slot");
+
+  // Removed and replaced in one sync: the replacement pays the slot at once.
+  await sync({ removed: ["rent-1"], added: [spend("rent-2", chk, 41, day(6))] });
+  const second = byTxn(await plaidRows(owner.id))["rent-2"];
+  await paidBy(second.id, 4100, "the replacement");
+
+  // Removed without a replacement: unpaid, and paid again when it is re-reported.
+  await sync({ removed: ["rent-2"] });
+  assert.deepEqual([await slot(), await linked()], [{ status: "pending", payment: null, cents: null }, []]);
+  await sync({ added: [spend("rent-2", chk, 41, day(6))] });
+  await paidBy(second.id, 4100, "the re-reported payment");
+
+  // Recorded by hand after a removal, then re-reported: still one payment.
+  await sync({ removed: ["rent-2"] });
+  const id = randomUUID();
+  await ok(owner, "confirm-recurring-occurrence", { recurringId: series.id, scheduledOccurrenceDate: day(5), paidDate: day(6),
+    amount: 41, accountId: second.account_id, clientRecordId: id, idempotencyKey: randomUUID() });
+  await paidBy(id, 4100, "the hand-recorded payment");
+  await sync({ added: [spend("rent-2", chk, 41, day(6))] });
+  await paidBy(id, 4100, "the hand-recorded payment after the re-report");
+  assert.deepEqual((await sqlJson(`select amount_cents::int as cents from public.expenses where user_id = ${literal(owner.id)}
+    and is_recurring is not true and deleted_at is null order by 1`)).map(({ cents }) => cents), [700, 4100], "nothing is counted twice");
 });

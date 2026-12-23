@@ -68,10 +68,11 @@ export const liveSuites = {
     "households-summary", "households-validate-invite", "list-wallets", "save-expense", "save-wallet", "update-expense",
   ],
   "recurring-journeys.local.mjs": [
-    "confirm-recurring-occurrence", "delete-recurring-template", "list-recurring-occurrences", "list-wallets",
-    "manage-user-categories", "recurring-lifecycle", "recurring-read", "save-expense", "save-income", "save-recurring-occurrence-override",
+    "confirm-recurring-occurrence", "delete-expense", "delete-recurring-template", "delete-wallet",
+    "list-recurring-occurrences", "list-wallets", "manage-user-categories", "recurring-lifecycle", "recurring-read", "save-expense", "save-income", "save-recurring-occurrence-override",
     "save-wallet", "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense",
     "update-financial-month-start-day", "update-preferred-timezone", "update-recurring-occurrence",
+    "update-transactions-batch",
   ],
   "automation-journeys.local.mjs": [
     "classify-notification-capture", "email-import-review-inspect", "email-import-review-submit", "file-import-maintenance",
@@ -94,7 +95,7 @@ export const liveSuites = {
   "bank-sync-journeys.local.mjs": [
     "plaid-create-link-token", "plaid-exchange-public-token", "bank-sync-processor", "plaid-sync-transactions",
     "plaid-webhook", "plaid-item-control", "plaid-user-offboarding-cleanup", "save-wallet", "list-wallets",
-    "update-expense", "delete-wallet",
+    "update-expense", "delete-wallet", "save-expense", "confirm-recurring-occurrence",
   ],
   "category-catalog-compat.local.mjs": [
     "save-expense", "save-income", "save-transactions-batch", "update-expense", "update-transactions-batch",

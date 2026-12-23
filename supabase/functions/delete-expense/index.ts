@@ -589,14 +589,12 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
       }
     }
 
-    const { error: softDeleteError } = await supabase
-      .from("expenses")
-      .update({
-        deleted_at: new Date().toISOString(),
-        deleted_reason: "user_deleted",
-        updated_at: new Date().toISOString(),
-      })
-      .in("id", allowedExpenseIds);
+    // One write for the whole request (deleted_reason "user_deleted"). A deleted
+    // recurring payment becomes unpaid again in the same transaction.
+    const { error: softDeleteError } = await supabase.rpc(
+      "soft_delete_expenses_v1",
+      { p_expense_ids: allowedExpenseIds },
+    );
 
     if (softDeleteError) {
       // Established recurring series are stopped, not deleted.
