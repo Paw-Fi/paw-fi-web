@@ -76,6 +76,36 @@ function getChangelogGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 const changelogs: ChangelogEntry[] = [
   {
+    title: "More Reliable Saving & Smarter Imports",
+    date: "2026-12-23",
+    version: "6.0.3",
+    tags: ["Fix", "AI", "Import", "Pockets", "Recurring"],
+    description:
+      "Moneko 6.0.3 keeps entries that need your attention, brings Space selection back to AI entry, and makes file imports, Pockets, and recurring payments more reliable.",
+    sections: {
+      improvements: [
+        "Choose a Space again when adding an expense with AI, including from the text and camera screens",
+        "Expenses and income that couldn't be saved stay available to review, correct, or discard instead of disappearing",
+        "AI entries made while offline remain visible and are retried when you're back online",
+        "File imports can find recurring payments and show whether they'll start a new series or join an existing one; you can also import them as separate transactions",
+        "When a document's currency isn't clear, Moneko asks you to choose instead of assuming US dollars",
+      ],
+      fixes: [
+        "File imports read amounts and currencies more accurately, including Excel cell formats and formulas, and keep descriptions as written. Unclear amounts or currencies are sent for review",
+        "Deleting a Pocket no longer changes the others, Pocket amounts keep their cents, and a refused carry-over change no longer loses the month's plan",
+        "Pocket plans and changes are better protected when you're offline or another change is waiting for review",
+        "Deleting a recorded recurring payment makes it due again, and recurring changes made on another device refresh more reliably",
+        "Editing a transaction or recurring payment keeps its archived wallet unless you choose otherwise; choosing “No wallet” removes the wallet as expected",
+        "Editing a wallet no longer undoes a balance change, and a repeated balance correction is applied only once",
+        "If a settlement's confirmation is lost, it shows as pending; when an exchange rate is missing, Moneko no longer shows a made-up settlement total",
+        "Dates and times across the app follow your selected time zone more consistently",
+        "Numbers entered in currencies without decimal places are interpreted correctly",
+        "Signing out is more reliable when the server doesn't respond, and deleting an account removes its data from the phone",
+        "Android notification capture can recover from a problem with its saved settings, and bank sync is more reliable when a wallet is archived or transactions have been moved",
+      ],
+    },
+  },
+  {
     title: "A Reworked, Faster Moneko",
     date: "2026-12-16",
     version: "6.0.0",
