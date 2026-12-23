@@ -3,6 +3,11 @@ export function getLocalTimeMinutes(
   date = new Date(),
 ): number {
   const tz = (timezone || "UTC").trim();
+  const fixedOffset = parseUtcOffsetMinutes(tz);
+  if (fixedOffset != null) {
+    const local = new Date(date.getTime() + fixedOffset * 60_000);
+    return local.getUTCHours() * 60 + local.getUTCMinutes();
+  }
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: tz,
@@ -16,6 +21,32 @@ export function getLocalTimeMinutes(
     return hour * 60 + minute;
   } catch {
     return date.getUTCHours() * 60 + date.getUTCMinutes();
+  }
+}
+
+/** The user's calendar day, YYYY-MM-DD; a missing or unknown zone is UTC. */
+export function getLocalDate(
+  timezone?: string | null,
+  date = new Date(),
+): string {
+  const tz = (timezone || "UTC").trim();
+  const fixedOffset = parseUtcOffsetMinutes(tz);
+  if (fixedOffset != null) {
+    return new Date(date.getTime() + fixedOffset * 60_000)
+      .toISOString().slice(0, 10);
+  }
+  try {
+    const parts = new Map(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(date).map((part) => [part.type, part.value]),
+    );
+    return `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
   }
 }
 

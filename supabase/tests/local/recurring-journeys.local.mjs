@@ -1451,7 +1451,7 @@ test("regression: a split edit with an empty income source (\"update-expense\") 
   assert.deepEqual(await splitCents(bonus.id), [2500, 2500]);
 });
 
-test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) count their lead from the owner's local day, once", { timeout: 240_000 }, async () => {
+test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) are sent at 09:00 on each recipient's own clock, once", { timeout: 240_000 }, async () => {
   const kolkata = await actor();
   const losAngeles = await actor();
   const utc = await actor();
@@ -1477,31 +1477,26 @@ test("regression: configured recurring reminders (\"check_recurring_reminders\",
     .map((event) => `${names.find((name) => rows[name].id === event.series)}>${who[event.user_id]}@${event.day}`).sort();
   const run = (instant) => sql(`select public.check_recurring_reminders(${literal(instant)}::timestamptz)`);
 
-  // "1 day before" opens at 00:00 on the 14th in the owner's zone, never earlier.
-  // Kolkata 23:50 on the 13th: nothing yet.
-  await run("2027-01-13T18:20:00Z");
+  // "1 day before" is sent at 09:00 on the 14th in the recipient's zone, never earlier.
+  // Kolkata 08:50 on the 14th: nothing yet.
+  await run("2027-01-14T03:20:00Z");
   assert.deepEqual(await state(), []);
-  // Kolkata 00:00 on the 14th: the Kolkata series, and the Space series for every member.
-  await run("2027-01-13T18:30:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`]);
-  // 00:00Z on the 14th is 16:00 on the 13th in Los Angeles: too early there.
-  await run("2027-01-14T00:00:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`, `utc>utc@${day}`]);
-  await run("2027-01-14T07:50:00Z");
-  assert.equal((await state()).filter((entry) => entry.startsWith("losAngeles>")).length, 0, "23:50 on the 13th in Los Angeles");
-  await run("2027-01-14T08:00:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `losAngeles>losAngeles@${day}`, `space>kolkata@${day}`,
-    `space>losAngeles@${day}`, `utc>utc@${day}`]);
-  // "2 hours before" is 22:00 on the 14th in Los Angeles (06:00Z on the 15th), not 22:00Z on the 14th.
-  await run("2027-01-15T05:50:00Z");
-  assert.equal((await state()).filter((entry) => entry.startsWith("losAngelesHours>")).length, 0);
-  await run("2027-01-15T06:00:00Z");
-  assert.deepEqual((await state()).filter((entry) => entry.startsWith("losAngelesHours>")), [`losAngelesHours>losAngeles@${day}`]);
+  // Kolkata 09:00: the Kolkata series, and the Space series for the member there.
+  await run("2027-01-14T03:30:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`]);
+  await run("2027-01-14T09:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `utc>utc@${day}`]);
+  await run("2027-01-14T16:50:00Z");
+  assert.equal((await state()).filter((entry) => entry.includes(">losAngeles@")).length, 0, "08:50 on the 14th in Los Angeles");
+  // Los Angeles 09:00. "2 hours before" a date without a time is sent on the same day, at the same time.
+  await run("2027-01-14T17:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `losAngeles>losAngeles@${day}`, `losAngelesHours>losAngeles@${day}`,
+    `space>kolkata@${day}`, `space>losAngeles@${day}`, `utc>utc@${day}`]);
 
   // Every later run, including the ones above again, queues nothing twice.
   const settled = await state();
   assert.equal(settled.length, 6);
-  for (const instant of ["2027-01-13T18:30:00Z", "2027-01-14T08:00:00Z", "2027-01-15T06:00:00Z", "2027-01-15T06:10:00Z", "2027-01-15T12:00:00Z"]) {
+  for (const instant of ["2027-01-14T03:30:00Z", "2027-01-14T09:10:00Z", "2027-01-14T17:00:00Z", "2027-01-15T06:00:00Z", "2027-01-15T17:00:00Z"]) {
     await run(instant);
   }
   assert.deepEqual(await state(), settled);

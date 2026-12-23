@@ -428,6 +428,7 @@ function deliveryHarness(
     eventType = "member_joined",
     platform = "android",
     eventPayload = payload,
+    preferredTimezone = "UTC",
   } = {},
 ) {
   const sent = [], reads = [], writes = [];
@@ -437,7 +438,7 @@ function deliveryHarness(
       id: 3,
       user_id: users[0],
       preferred_language: "fr_CA",
-      preferred_timezone: "UTC",
+      preferred_timezone: preferredTimezone,
     },
     {
       id: 2,
@@ -678,6 +679,33 @@ test("fallback browser pushes use data-only localized content for the service wo
     assert.deepEqual(message.webpush.data, message.data);
   }
 });
+
+for (const kind of ["primary", "queue"]) {
+  // Kiritimati and Pago Pago are 25 hours apart: whatever the time of this run,
+  // a day counted in UTC is wrong in one of them.
+  test(`${kind}: a recurring reminder says "tomorrow" on the recipient's own day`, async () => {
+    for (const preferredTimezone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      const today = timezone.getLocalDate(preferredTimezone);
+      const tomorrow = new Date(Date.parse(today) + 86_400_000);
+      const eventPayload = {
+        ...payload,
+        occurrence_date: tomorrow.toISOString().slice(0, 10),
+      };
+      const harness = deliveryHarness(kind, {
+        eventType: "recurring_reminder",
+        eventPayload,
+        preferredTimezone,
+      });
+      assert.equal((await harness.invoke()).status, 200);
+      const { t } = createNotificationTranslator("fr");
+      assert.ok(
+        harness.sent.find((x) => x.token === "fr-user-token").notification.body
+          .includes(t("tomorrow")),
+        preferredTimezone,
+      );
+    }
+  });
+}
 
 for (const kind of ["primary", "queue", "nudge"]) {
   test(`${kind}: actual delivery selects each recipient's current language`, async () => {

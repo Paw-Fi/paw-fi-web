@@ -934,11 +934,14 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         };
 
         const pushPromises = devices.map(async (device) => {
+          const contact = contacts?.find((row) =>
+            row.user_id === device.user_id
+          );
           const { title, body } = buildQueuedNotificationMessage(
             event,
-            contacts?.find((contact) => contact.user_id === device.user_id)
-              ?.preferred_language,
+            contact?.preferred_language,
             messageNow,
+            contact?.preferred_timezone,
           );
           const send = () => sendFCMv1Notification(
             device.push_token,
@@ -1122,6 +1125,7 @@ function buildQueuedNotificationMessage(
   },
   language = "en",
   now = new Date(),
+  timezone?: string | null,
 ) {
   const { t } = createNotificationTranslator(language);
   let title = "";
@@ -1301,6 +1305,7 @@ function buildQueuedNotificationMessage(
         event.payload ?? {},
         now,
         language,
+        timezone,
       );
       title = recurringReminder.title;
       body = recurringReminder.body;

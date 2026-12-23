@@ -1203,6 +1203,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       hydratedPayload,
       recipientSplit,
       contact?.preferred_language,
+      contact?.preferred_timezone,
     );
 
     if (event_type === "recurring_reminder") {
@@ -1392,6 +1393,7 @@ function buildNotificationMessage(
   payload: Record<string, any>,
   recipientSplit?: RecipientSplitContext,
   language = "en",
+  timezone?: string | null,
 ): {
   title: string;
   body: string;
@@ -1756,7 +1758,12 @@ function buildNotificationMessage(
     }
 
     case "recurring_reminder": {
-      return buildRecurringReminderNotification(payload, undefined, language);
+      return buildRecurringReminderNotification(
+        payload,
+        undefined,
+        language,
+        timezone,
+      );
     }
 
     case "log_expense_reminder": {
