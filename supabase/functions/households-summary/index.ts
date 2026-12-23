@@ -7,6 +7,7 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { validateCurrency } from "../shared/currency-validator.ts";
+import { readWalletLedgerPages } from "../shared/wallet-ledger-pages.ts";
 import {
   householdIncomeEffectCents,
   householdSpendingEffectCents,
@@ -17,6 +18,18 @@ const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
+
+const SUMMARY_PAGE_SIZE = 1000;
+
+async function readPages<T extends { id: string }>(
+  fetchPage: Parameters<typeof readWalletLedgerPages<T>>[0],
+): Promise<{ data: T[] | null; error: unknown }> {
+  try {
+    return { data: await readWalletLedgerPages<T>(fetchPage), error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
 
 interface HouseholdSummaryRequest {
   household_id: string;
@@ -195,36 +208,43 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
 
     // Fetch household expenses
     // NOTE: No share_scope filter - all household members can see all expenses
-    let expensesQuery = supabase
-      .from("expenses")
-      .select(
-        `
-        id,
-        user_id,
-        household_id,
-        split_group_id,
-        date,
-        amount_cents,
-        currency,
-        category,
-        privacy_scope,
-        is_recurring,
-        analytics_class,
-        analytics_is_final,
-        analytics_spending_multiplier,
-        analytics_counts_toward_income
-      `,
-      )
-      .eq("household_id", household_id)
-      .is("deleted_at", null)
-      .gte("date", startDate.split("T")[0]) // expenses table uses 'date' not 'created_at'
-      .lte("date", endDate.split("T")[0]);
+    // Every read here is paged: a busy Space passes the API's row cap.
+    const loadExpensePage = (afterId: string | null) => {
+      let expensesQuery = supabase
+        .from("expenses")
+        .select(
+          `
+          id,
+          user_id,
+          household_id,
+          split_group_id,
+          date,
+          amount_cents,
+          currency,
+          category,
+          privacy_scope,
+          is_recurring,
+          analytics_class,
+          analytics_is_final,
+          analytics_spending_multiplier,
+          analytics_counts_toward_income
+        `,
+        )
+        .eq("household_id", household_id)
+        .is("deleted_at", null)
+        .gte("date", startDate.split("T")[0]) // expenses table uses 'date' not 'created_at'
+        .lte("date", endDate.split("T")[0]);
 
-    if (currencyCode) {
-      expensesQuery = expensesQuery.ilike("currency", currencyCode);
-    }
+      if (currencyCode) {
+        expensesQuery = expensesQuery.ilike("currency", currencyCode);
+      }
+      if (afterId) expensesQuery = expensesQuery.gt("id", afterId);
+      return expensesQuery.order("id").limit(SUMMARY_PAGE_SIZE);
+    };
 
-    const { data: expensesRaw, error: expensesError } = await expensesQuery;
+    const { data: expensesRaw, error: expensesError } = await readPages(
+      loadExpensePage,
+    );
 
     if (expensesError) {
       console.error("Error fetching expenses:", expensesError);
@@ -274,25 +294,33 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
     // Fetch splits FIRST for accurate member contribution calculations
     // CRITICAL: Do NOT filter splits by date - we need ALL splits for ANY expense in the household
     // The expense date filtering is sufficient - splits just need to match expense IDs
-    const { data: splitGroups, error: splitGroupsError } = await supabase
-      .from("expense_split_groups")
-      .select(
-        `
-        id,
-        expense_id,
-        payer_user_id,
-        total_amount_cents,
-        created_at,
-        currency,
-        expense_split_lines (
-          user_id,
-          amount_cents,
-          is_settled
+    const loadSplitGroupPage = (afterId: string | null) => {
+      const splitGroupsQuery = supabase
+        .from("expense_split_groups")
+        .select(
+          `
+          id,
+          expense_id,
+          payer_user_id,
+          total_amount_cents,
+          created_at,
+          currency,
+          expense_split_lines (
+            user_id,
+            amount_cents,
+            is_settled
+          )
+        `,
         )
-      `,
-      )
-      .eq("household_id", household_id)
-      .ilike("currency", currencyCode);
+        .eq("household_id", household_id)
+        .ilike("currency", currencyCode);
+      return (afterId ? splitGroupsQuery.gt("id", afterId) : splitGroupsQuery)
+        .order("id")
+        .limit(SUMMARY_PAGE_SIZE);
+    };
+    const { data: splitGroups, error: splitGroupsError } = await readPages(
+      loadSplitGroupPage,
+    );
 
     if (splitGroupsError) {
       console.error("Error fetching split groups:", splitGroupsError);
@@ -342,9 +370,6 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
       return [];
     });
 
-    const economicSplitGroupIds = economicSplitGroups.map(
-      ({ splitGroup }) => splitGroup.id,
-    );
     const spendingDirectionBySplitGroupId = new Map(
       economicSplitGroups.map(({ splitGroup, expense }) => [
         splitGroup.id,
@@ -352,15 +377,23 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
       ]),
     );
     let settlementAllocations: Array<Record<string, unknown>> = [];
-    if (economicSplitGroupIds.length > 0) {
-      const { data, error: settlementAllocationsError } = await supabase
-        .from("household_settlement_event_allocations_v2")
-        .select(
-          "payer_user_id, participant_user_id, allocated_amount_cents, split_group_id",
-        )
-        .eq("household_id", household_id)
-        .ilike("currency", currencyCode)
-        .in("split_group_id", economicSplitGroupIds);
+    if (economicSplitGroups.length > 0) {
+      const { data, error: settlementAllocationsError } = await readPages(
+        (afterId) => {
+          const allocationsQuery = supabase
+            .from("household_settlement_event_allocations_v2")
+            .select(
+              "id, payer_user_id, participant_user_id, allocated_amount_cents, split_group_id",
+            )
+            .eq("household_id", household_id)
+            .ilike("currency", currencyCode);
+          return (afterId
+            ? allocationsQuery.gt("id", afterId)
+            : allocationsQuery)
+            .order("id")
+            .limit(SUMMARY_PAGE_SIZE);
+        },
+      );
       if (settlementAllocationsError) {
         console.error(
           "Error fetching settlement allocations:",
@@ -380,7 +413,10 @@ serve(withEdgeErrorReporting("households-summary", async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      settlementAllocations = data || [];
+      // Matched here: the ids of a busy period do not fit in a request address.
+      settlementAllocations = (data || []).filter((allocation) =>
+        spendingDirectionBySplitGroupId.has(String(allocation.split_group_id))
+      );
     }
 
     for (const ev of settlementAllocations) {

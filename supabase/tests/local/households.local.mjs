@@ -274,3 +274,26 @@ test("regression: an amount edit of a shared expense whose split has a settled l
       reason: "SPLIT_LINES_SETTLED" });
   assert.deepEqual(await state(), before);
 });
+
+test("contracts: households-summary counts every split of a Space with more rows than one database page", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  // 1,100 older bills, then this month's: 1,010 bills of 1.00 split in half.
+  await sql(`with bills as (
+      insert into public.expenses (user_id, household_id, date, amount_cents, currency, privacy_scope, category, type)
+      select ${literal(owner.id)}, ${literal(householdId)}, case when n <= 1100 then date ${literal(today)} - 400 else date ${literal(today)} end,
+        100, 'EUR', 'full', 'groceries', 'expense' from generate_series(1, 2110) n
+      returning id
+    ), groups as (
+      insert into public.expense_split_groups (household_id, expense_id, payer_user_id, total_amount_cents, currency, split_type)
+      select ${literal(householdId)}, id, ${literal(owner.id)}, 100, 'EUR', 'equal' from bills returning id
+    )
+    insert into public.expense_split_lines (split_group_id, user_id, amount_cents)
+    select groups.id, person, 50 from groups cross join unnest(array[${literal(owner.id)}, ${literal(member.id)}]::uuid[]) person`);
+  const summary = await ok(member, "households-summary", { household_id: householdId, currency: "EUR", start_date: today, end_date: today });
+  assert.equal(summary.totals.total_expenses_cents, 101_000);
+  assert.equal(summary.totals.transaction_count, 1010);
+  const spent = Object.fromEntries(summary.member_contributions.map(({ user_id, total_spent_cents }) => [user_id, total_spent_cents]));
+  assert.deepEqual(spent, { [owner.id]: 50_500, [member.id]: 50_500 });
+});
