@@ -58,6 +58,11 @@ export const Route = createFileRoute("/payment-status")({
   },
 });
 
+// Only verify-payment confirms a payment; the address alone never does.
+function unverifiedStatus(status: string | undefined) {
+  return !status || status === "success" ? "pending" : status;
+}
+
 function PaymentStatusPage() {
   const search = useSearch({ from: "/payment-status" });
   const navigate = useNavigate();
@@ -67,7 +72,7 @@ function PaymentStatusPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [paymentStatus, setPaymentStatus] = useState<string>(
-    search.status || "pending",
+    unverifiedStatus(search.status),
   );
   const [error, setError] = useState<string | null>(search.error || null);
   const [subscriptionDetails, setSubscriptionDetails] = useState<any>(null);
@@ -181,7 +186,7 @@ function PaymentStatusPage() {
   useEffect(() => {
     // Only update from search param if not loading/verifying
     if (!search.session_id) {
-      setPaymentStatus(search.status || "pending");
+      setPaymentStatus(unverifiedStatus(search.status));
     }
   }, [search.status, search.session_id]);
 
