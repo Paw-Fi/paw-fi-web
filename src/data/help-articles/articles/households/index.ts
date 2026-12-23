@@ -27,12 +27,18 @@ export const householdsArticle: HelpArticle = {
     {
       question: "How many people can I invite to a Space?",
       answer:
-        "Moneko Plus allows you to invite multiple members to any Space. Free plans are typically limited to personal use or a single shared Space depending on current trial terms.",
+        "You can invite several people to a shared Space. With Moneko Free you can create one private Space and one shared Space, besides your Personal space. Moneko Plus has no limit on Spaces.",
     },
     {
       question: "What are the different member roles?",
       answer:
         "There are three roles: 1. Owner: Full control, can delete the Space. 2. Admin: Can invite/remove members and manage settings. 3. Member: Can log expenses and view data but cannot manage members.",
+    },
+    {
+      question:
+        "What happens when a member leaves a Space or deletes their account?",
+      answer:
+        "When a member leaves, the Space keeps its entries and Pocket plans. Their share of upcoming recurring payments and of the default split is divided among the members who stay, and open balances can still be settled. When a member deletes their account, the entries they recorded are deleted and their Pocket plans go to the Space's owner. If the owner deletes their account, the longest-standing member becomes the owner.",
     },
     {
       question: "Can I hide my personal expenses from a shared Space?",
@@ -76,7 +82,7 @@ Moneko uses **Spaces** to separate different financial lives:
 - **Personal**: Your private budget. Nobody else can ever see this.
 - **Household**: Permanent shared spaces for couples, families, or long-term roommates.
 - **Group/Trip**: Temporary spaces for vacations or specific events.
-- **Portfolio**: Advanced spaces for managing investments or business entities (Moneko Plus).
+- **Private**: Extra Spaces that only you can see, for example for a side business. Moneko Free includes one.
 
 ---
 

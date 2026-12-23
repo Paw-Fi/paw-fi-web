@@ -93,7 +93,9 @@ test("Splitwise intent has a dedicated source-backed comparison", () => {
 test("Moneko free-plan claims are permanent and explicit", () => {
   const freeText = JSON.stringify(freePage);
   assert.match(freeText, /permanent free plan/i);
-  assert.match(freeText, /up to two Spaces/i);
+  // enforce_free_plan_owned_space_limit: one Space of each kind.
+  assert.match(freeText, /one private and one shared Space/i);
+  assert.doesNotMatch(freeText, /two Spaces/i);
   assert.match(freeText, /up to two Wallets/i);
   assert.match(freeText, /WhatsApp and Telegram capture/i);
   const monekoFree = freePage.editorialComparison.apps.find(
@@ -107,6 +109,10 @@ test("Moneko free-plan claims are permanent and explicit", () => {
   const pricingRoute = read("src/routes/pricing.tsx");
   const llms = read("public/llms.txt");
   assert.match(homeFaq, /Moneko Free is a permanent plan/);
+  for (const text of [homeFaq, schema, read("src/components/pricing/pricing-cards-grid.tsx")]) {
+    assert.match(text, /(1|one) private (\+|and) (1|one) shared Space/);
+    assert.doesNotMatch(text, /(2|two) Spaces/i);
+  }
   assert.match(schema, /name: "Moneko Free"/);
   assert.match(schema, /price: "0"/);
   assert.match(pricingRoute, /offers: createMonekoFreeOffer\(pageUrl\)/);

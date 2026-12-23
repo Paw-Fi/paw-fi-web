@@ -53,7 +53,7 @@ export const privacySecurityArticle: HelpArticle = {
     {
       question: "Can I delete all my data?",
       answer:
-        "You can export available transaction records and receipt files before requesting account deletion. Deletion is irreversible in the app; review the Privacy Policy for the current deletion scope and retention terms.",
+        "You can export available transaction records and receipt files before requesting account deletion. Deleting your account also deletes the entries you recorded in Spaces; your Pocket plans in shared Spaces go to the Space's owner. Deletion is irreversible in the app; review the Privacy Policy for the current deletion scope and retention terms.",
     },
   ],
   howToSteps: [

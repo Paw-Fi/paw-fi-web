@@ -32,6 +32,11 @@ export const emailReceiptsArticle: HelpArticle = {
       answer: "Moneko supports PDF, CSV, XLS, and XLSX attachments.",
     },
     {
+      question: "How much can I send in one email?",
+      answer:
+        "Up to 5 files, and up to 10 transactions in the text of the email. If the text has more, none of them are imported: send them as a PDF, CSV or Excel file, or split them over several emails. If more than 100 transactions need your review, nothing from that email is imported.",
+    },
+    {
       question: "Do I need to approve my email address?",
       answer:
         "Yes. For security, Moneko only processes emails from approved sender addresses that you configure in your Profile Settings.",
@@ -73,6 +78,15 @@ Supported attachment types include:
 - **CSV**
 - **XLS**
 - **XLSX**
+
+---
+
+### Limits per Email
+- **Files:** Moneko reads up to 5 files. Forward the others in another email.
+- **Email text:** Up to 10 transactions. If the text has more, none of them are imported. Send them as a PDF, CSV or Excel file, or split them over several emails.
+- **Review:** If more than 100 transactions need your review, nothing from that email is imported. Send them in smaller parts.
+
+Moneko emails you what was not imported.
 
 ---
 

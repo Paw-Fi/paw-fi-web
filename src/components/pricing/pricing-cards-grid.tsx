@@ -22,7 +22,7 @@ export function PricingCardsGrid({
 }: PricingCardsGridProps) {
   const freeFeatures = [
     "AI expense capture (Text, Photo, Voice)",
-    "Up to 2 Spaces",
+    "1 private + 1 shared Space",
     "Up to 2 Wallets",
     "Standard Support",
   ];

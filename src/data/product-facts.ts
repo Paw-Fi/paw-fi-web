@@ -27,9 +27,9 @@ export const productFacts = {
   },
   walletTransfers: {
     statement:
-      "Transfers are available only between Wallets with the same native currency.",
+      "Transfers move money between two Wallets in the same Space. When their currencies differ, the amount that arrives is entered separately and each Wallet keeps its native currency.",
     source: "AGENTS.md: Moneko Multi-Currency Behavior",
-    verifiedAt: "2026-09-03",
+    verifiedAt: "2026-12-23",
   },
   pricing: {
     statement:

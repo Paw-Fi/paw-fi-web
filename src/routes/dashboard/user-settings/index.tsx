@@ -344,7 +344,9 @@ function UserSettings() {
                       This action cannot be undone. All your data will be
                       permanently deleted, including the entries you
                       recorded in Spaces. If you own a shared Space, its
-                      longest-standing member becomes the owner.
+                      longest-standing member becomes the owner. Your
+                      Pocket plans in shared Spaces go to the
+                      Space&apos;s owner.
                     </p>
                     <div className="flex gap-2">
                       <Button

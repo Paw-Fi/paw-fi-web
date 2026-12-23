@@ -97,7 +97,7 @@
       },
       {
         "question": "Is Moneko free to try?",
-        "answer": "Yes. Moneko Free is a permanent plan with AI capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard support. Advanced capture, bank sync, chat channels, multi-currency, and priority support require Plus."
+        "answer": "Yes. Moneko Free is a permanent plan with AI capture by text, photo, and voice, one private and one shared Space, up to two Wallets, and standard support. Advanced capture, bank sync, chat channels, multi-currency, and priority support require Plus."
       },
       {
         "question": "Is Moneyko the same as Moneko?",
@@ -126,7 +126,7 @@
     "pageDescription": "The best free budgeting app depends on whether you need automated bank sync, envelope budgeting, shared IOUs, or fast expense capture. Moneko is our top free-forever option for AI-assisted capture; Splitwise suits group expense ledgers, Goodbudget suits manual envelopes, and Empower is stronger for free net-worth tracking.",
     "pageVariant": "editorialComparison",
     "keyTakeaways": [
-      "Moneko has a permanent free plan with AI capture by text, photo, and voice, plus up to two Spaces and two Wallets.",
+      "Moneko has a permanent free plan with AI capture by text, photo, and voice, plus one private Space, one shared Space, and two Wallets.",
       "Splitwise remains a strong freemium choice for group IOUs, trips, and tracking who owes whom, but it is not a complete monthly budgeting system.",
       "Goodbudget offers a permanent manual envelope plan; Empower offers a permanent free dashboard for budgets, net worth, and investments.",
       "EveryDollar and Rocket Money are freemium; PocketGuard currently advertises a trial rather than a permanent free plan.",
@@ -170,7 +170,7 @@
       {
         "title": "What is included in Moneko Free?",
         "paragraphs": [
-          "Moneko Free is a permanent plan. It includes AI expense capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard customer support.",
+          "Moneko Free is a permanent plan. It includes AI expense capture by text, photo, and voice, one private and one shared Space, up to two Wallets, and standard customer support.",
           "Moneko Plus is required for WhatsApp and Telegram capture, email receipt imports, unlimited capture, bank sync, multi-currency, advanced AI features, and priority support. The free plan remains usable if you do not upgrade."
         ]
       },
@@ -221,7 +221,7 @@
           "platforms": "iPhone, Android, and web",
           "bankSync": "Plus feature for supported institutions in the United States and Canada",
           "budgetingMethod": "Envelope-style Pockets, Wallets, recurring transactions, and cash-flow views",
-          "householdSupport": "Up to two Spaces on Free, including personal and household workflows",
+          "householdSupport": "One private and one shared Space on Free, for personal and household workflows",
           "aiCapabilities": "Free text, photo, and voice capture; advanced AI and chat channels require Plus",
           "strengths": [
             "Permanent free tier",
@@ -229,7 +229,7 @@
             "Pockets and Wallets in one app"
           ],
           "limitations": [
-            "Two Spaces and two Wallets on Free",
+            "One private Space, one shared Space, and two Wallets on Free",
             "Bank sync, multi-currency, email, WhatsApp, and Telegram require Plus"
           ],
           "sourceLabel": "Moneko pricing",
@@ -420,7 +420,7 @@
       },
       {
         "question": "Is Moneko free forever?",
-        "answer": "Yes. Moneko Free is a permanent plan with AI capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard support."
+        "answer": "Yes. Moneko Free is a permanent plan with AI capture by text, photo, and voice, one private and one shared Space, up to two Wallets, and standard support."
       },
       {
         "question": "Which Moneko features require Plus?",
@@ -590,7 +590,7 @@
             "Personal and shared workflows"
           ],
           "limitations": [
-            "Free plan is limited to two Spaces and two Wallets",
+            "Free plan is limited to one private Space, one shared Space, and two Wallets",
             "Bank sync, multi-currency, WhatsApp, Telegram, email, and unlimited capture require Plus"
           ],
           "sourceLabel": "Moneko pricing",
@@ -2701,7 +2701,7 @@
     "keyTakeaways": [
       "Choose Splitwise when your main need is group IOUs, trip costs, flexible splits, and simplified settlements.",
       "Choose Moneko when shared expenses must also update monthly Pockets, Wallets, recurring costs, and household cash flow.",
-      "Both have free access, but Splitwise Free has a daily expense limit and Moneko Free is limited to two Spaces and two Wallets.",
+      "Both have free access, but Splitwise Free has a daily expense limit and Moneko Free is limited to one private Space, one shared Space, and two Wallets.",
       "Moneko does not currently document a one-click Splitwise import, so do not assume historical balances transfer automatically."
     ],
     "comparisonTitle": "Moneko vs Splitwise",
@@ -2721,7 +2721,7 @@
       {
         "label": "Free-plan tradeoff",
         "value": "Different limits",
-        "description": "Splitwise limits daily free expense entry; Moneko Free allows AI capture but limits users to two Spaces and two Wallets."
+        "description": "Splitwise limits daily free expense entry; Moneko Free allows AI capture but limits users to one private Space, one shared Space, and two Wallets."
       }
     ],
     "sections": [
@@ -2734,7 +2734,7 @@
         "bullets": [
           "Moneko: shared Spaces, automatic or custom splits, settlements, Pockets, Wallets, recurring costs, and AI capture",
           "Splitwise: groups, balances, equal or unequal splits, percentages, shares, recurring expenses, debt simplification, and payment integrations",
-          "Moneko Free: two Spaces, two Wallets, and AI text, photo, or voice capture",
+          "Moneko Free: one private Space, one shared Space, two Wallets, and AI text, photo, or voice capture",
           "Splitwise Free: core shared-ledger features with a daily expense-entry limit"
         ]
       },
@@ -2800,7 +2800,7 @@
             "Personal and shared finances can remain separate"
           ],
           "limitations": [
-            "Free is limited to two Spaces and two Wallets",
+            "Free is limited to one private Space, one shared Space, and two Wallets",
             "Bank sync, multi-currency, WhatsApp, Telegram, email, and unlimited capture require Plus",
             "No one-click Splitwise import is currently documented"
           ],
@@ -2842,7 +2842,7 @@
       },
       {
         "question": "Is Moneko free like Splitwise?",
-        "answer": "Both offer free access with different limits. Moneko Free includes AI text, photo, and voice capture with up to two Spaces and two Wallets. Splitwise Free has a daily expense-entry limit."
+        "answer": "Both offer free access with different limits. Moneko Free includes AI text, photo, and voice capture with one private Space, one shared Space, and two Wallets. Splitwise Free has a daily expense-entry limit."
       },
       {
         "question": "Can Moneko split expenses like Splitwise?",

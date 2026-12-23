@@ -30,7 +30,7 @@ export const transfersRefundsCashArticle: HelpArticle = {
       question:
         "Can I transfer money between Wallets with different currencies?",
       answer:
-        "No. Moneko transfers require two different Wallets with the same native currency. Currency conversion is for aggregate display, not a cross-currency transfer workflow.",
+        "Yes, when both Wallets are in the same Space. Enter the amount that left the first Wallet and the amount that arrived in the second. Each Wallet keeps its own currency.",
     },
     {
       question: "How should I record a refund or reimbursement?",
@@ -40,7 +40,7 @@ export const transfersRefundsCashArticle: HelpArticle = {
     {
       question: "How should I record cash from an ATM?",
       answer:
-        "If you track both the source Wallet and a cash Wallet in the same currency, move the amount between them as a Wallet transfer. Record later cash purchases as expenses from the cash Wallet.",
+        "If you track both the source Wallet and a cash Wallet, move the amount between them as a Wallet transfer. Record later cash purchases as expenses from the cash Wallet.",
     },
   ],
   content: `# Transfers, Card Payments, Refunds, and Cash in Moneko
@@ -54,11 +54,11 @@ The rule is simple: use a **Wallet transfer** only when the same money moves bet
 Use a **Wallet transfer** when both answers are yes:
 
 1. The money left one tracked Wallet and arrived in another tracked Wallet.
-2. Both Wallets use the same native currency.
+2. Both Wallets are in the same Space.
 
 For example, moving EUR from a bank Wallet to a cash Wallet is a transfer. Moneko updates both Wallet balances and represents the movement as outgoing and incoming transfer entries. It is not a new expense or income.
 
-Transfers cannot use the same Wallet twice and cannot move money between different currencies. Do not use a transfer as a currency-conversion shortcut.
+The two Wallets can have different currencies. Enter the amount that left the first Wallet and the amount that arrived in the second. If you paid a fee, add it to the transfer: only the fee counts as spending. A transfer cannot use the same Wallet twice.
 
 ### Did you buy something or pay a fee?
 
@@ -73,14 +73,14 @@ Create or keep **income**. Moneko has a Refund income category for a returned pu
 Start with the purchase, not the payment:
 
 1. The purchase is an expense and should be recorded once.
-2. If you track the card and the paying account as separate Wallets in Moneko and they use the same currency, the repayment between them is a Wallet transfer.
+2. If you track the card and the paying account as separate Wallets in the same Space, the repayment between them is a Wallet transfer.
 3. If the payment is already represented by a connected-account import, review it before adding anything manually. Do not add a second expense for the same card repayment.
 
 This keeps the purchase in spending and treats the repayment as money movement between Wallets rather than another purchase.
 
 ## Cash Withdrawals and Cash Spending
 
-For a withdrawal from a tracked bank Wallet into a tracked cash Wallet, create a same-currency Wallet transfer. After that, record each cash purchase as its own expense from the cash Wallet.
+For a withdrawal from a tracked bank Wallet into a tracked cash Wallet, create a Wallet transfer. After that, record each cash purchase as its own expense from the cash Wallet.
 
 If you do not track a separate cash Wallet, record only what you can verify and avoid creating both a withdrawal expense and the later cash purchases. That would count the same cash twice.
 

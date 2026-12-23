@@ -39,7 +39,7 @@ export function createMonekoFreeOffer(url = "https://moneko.io/download") {
     price: "0",
     priceCurrency: "USD",
     description:
-      "Permanent free plan with AI capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard support.",
+      "Permanent free plan with AI capture by text, photo, and voice, one private and one shared Space, up to two Wallets, and standard support.",
     availability: "https://schema.org/InStock",
     url,
   };

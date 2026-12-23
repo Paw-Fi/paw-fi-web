@@ -84,9 +84,9 @@ export const planComparisonFeatures: PlanComparisonFeature[] = [
   },
   {
     category: "Space Creation",
-    description: "Create personal or shared budgeting spaces",
+    description: "Create private or shared budgeting spaces",
     values: {
-      free: { included: null, label: "2" },
+      free: { included: null, label: "1 private + 1 shared" },
       plus: { included: null, label: "Unlimited" },
     },
   },

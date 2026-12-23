@@ -38,7 +38,7 @@ export const bankSyncSecurityArticle: HelpArticle = {
     {
       question: "Can I disconnect my bank account at any time?",
       answer:
-        "Yes. You can remove a connected bank account or disconnect Plaid at any time from the app settings or your Plaid portal.",
+        "Yes. You can remove a connected bank account or disconnect Plaid at any time from the app settings or your Plaid portal. The Wallet and its past transactions stay in Moneko, and past spending still counts in your totals.",
     },
   ],
   howToSteps: [
@@ -87,7 +87,7 @@ Moneko **never** stores your bank username or password. Those credentials are ha
 
 ## You Stay in Control
 
-You can disconnect a linked bank account at any time from the app settings. If you choose to disconnect, Moneko will stop receiving new transactions from that account. You can also manage or revoke Plaid connections through your Plaid portal at any time.
+You can disconnect a linked bank account at any time from the app settings. If you choose to disconnect, Moneko will stop receiving new transactions from that account. The Wallet and its past transactions stay in Moneko, and past spending still counts in your totals. You can also manage or revoke Plaid connections through your Plaid portal at any time.
 
 ---
 

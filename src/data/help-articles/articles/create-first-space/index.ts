@@ -53,7 +53,8 @@ export const createFirstSpaceArticle: HelpArticle = {
     },
     {
       question: "Who can manage members in a shared Space?",
-      answer: "Only the owner or admins can manage members or delete a shared Space.",
+      answer:
+        "The owner and admins can manage members. Only the owner can delete a shared Space.",
     },
     {
       question: "Can changes in one Space affect another Space?",
@@ -263,7 +264,7 @@ From Space Settings, you can:
 - invite new members
 - see who is in the Space
 - view member roles
-- delete the Space if needed
+- delete the Space, if you are its owner
 
 Any changes you make only apply to the Space you are currently managing.
 
@@ -273,12 +274,11 @@ They do not affect your other Spaces.
 
 ## Who Can Manage a Shared Space?
 
-If the Space is shared, only the **owner** or **admins** can manage members or delete the Space.
-
-This means owner or admin permissions may be required to:
+If the Space is shared, only the **owner** and **admins** can:
 - invite new members
 - manage members
-- delete the Space
+
+Only the **owner** can delete the Space.
 
 Personal Spaces can only be edited by you.
 
@@ -310,7 +310,7 @@ Switch back to the correct Space to view the expected recurring items.
 
 ### I Cannot Manage Members in a Shared Space
 
-Only the owner or admins can manage members or delete a shared Space.
+Only the owner and admins can manage members, and only the owner can delete a shared Space.
 
 If you do not see management options, you may not have the required role.
 

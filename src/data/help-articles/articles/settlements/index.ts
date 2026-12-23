@@ -55,7 +55,7 @@ Use a **settlement** when money repays an existing shared balance.
 
 Use a **new expense** when people bought something new and it should appear in spending, a Pocket, a Wallet, and reports.
 
-Use a **Wallet transfer** only when you are moving money between two same-currency Wallets you track in Moneko. A Wallet transfer is separate from a shared settlement.
+Use a **Wallet transfer** only when you are moving money between two Wallets you track in Moneko. A Wallet transfer is separate from a shared settlement.
 
 ## Why the Suggested Amount Can Change
 
