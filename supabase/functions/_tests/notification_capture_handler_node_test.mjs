@@ -6,6 +6,8 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { webcrypto } from "node:crypto";
 import ts from "typescript";
 import * as recurring from "../shared/android-recurring-capture.ts";
+import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
+import * as walletCapture from "../shared/wallet-capture.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { getExpenseCategories, getIncomeCategories } from "../shared/category-colors.ts";
 
@@ -86,11 +88,13 @@ async function handlerFixture(options = {}) {
   const client = {
     from(table) {
       let patch;
+      const filters = {};
       const query = {
         select() {
           return query;
         },
-        eq() {
+        eq(column, value) {
+          filters[column] = value;
           return query;
         },
         is() {
@@ -148,6 +152,19 @@ async function handlerFixture(options = {}) {
           return { data: null, error: null };
         },
         then(resolve, reject) {
+          // The lookups that tell a stored capture from one never stored.
+          if (["expenses", "wallet_capture_events", "recurring_occurrences"].includes(table)) {
+            return Promise.resolve(
+              options.storedError === table
+                ? { data: null, error: { code: "57014", message: "timeout" } }
+                : {
+                  data: (options.stored?.[table] ?? []).filter((row) =>
+                    Object.entries(filters).every(([column, value]) => row[column] === value)
+                  ),
+                  error: null,
+                },
+            ).then(resolve, reject);
+          }
           return Promise.resolve({
             data: [
               { user_id: user, amount_cents: 600 },
@@ -205,6 +222,7 @@ async function handlerFixture(options = {}) {
       assertAccountInScope: async () => options.accountAllowed ?? true,
       assertScopeAccess: async () => {
         await options.read?.("scope_resolution");
+        if (options.scopeError) throw options.scopeError;
         return options.scopeAllowed ?? true;
       },
       getAccountOrNull: async () => ({ currency: "THB" }),
@@ -253,7 +271,9 @@ async function handlerFixture(options = {}) {
       createVertexGenerativeAI: () => ({}),
       getVertexAiConfigFromEnv: () => ({}),
     },
+    "saved-not-accessible.ts": { SAVED_NOT_ACCESSIBLE },
     "wallet-capture.ts": {
+      explicitWalletCaptureIdempotencyKey: walletCapture.explicitWalletCaptureIdempotencyKey,
       getLocalYyyyMmDdInTimeZone: () => "2024-09-26",
       resolveNotificationCaptureSource: (source) => source,
       resolveWalletCaptureAccountForCurrency: async () => wallet,
@@ -1687,7 +1707,7 @@ test("changed notification, timestamp or source cannot reuse a checkpoint under 
 test("a checkpoint never bypasses current Plus, Space or wallet authorization", async () => {
   for (const [options, status] of [
     [{ entitled: false }, 403],
-    [{ scopeAllowed: false }, 400],
+    [{ scopeAllowed: false }, 403],
     [{ accountAllowed: false }, 400],
   ]) {
     const response = await handlerFixture({
@@ -1960,7 +1980,8 @@ test("concurrent context reads keep every refusal in its original order and ever
   assert.equal(malformed.status, 400);
   assert.equal(malformed.body.error, "Valid household id required");
   const outside = await handlerFixture({ scopeAllowed: false, categoryError: new Error(privateFailure) });
-  assert.equal(outside.status, 400);
+  assert.equal(outside.status, 403);
+  assert.equal(outside.body.code, "UNAUTHORIZED");
   assert.equal(outside.body.error, "Destination scope is not accessible");
   const wrongWallet = await handlerFixture({ accountAllowed: false });
   assert.equal(wrongWallet.status, 400);
@@ -2098,4 +2119,75 @@ test("a failure that is not a model provider failure is stored on a device retry
     );
     assert.notEqual(records[0].phase, "handled_server_error");
   }
+});
+
+test("a capture stored before the user left the Space is told apart from one never stored", async () => {
+  const other = "00000000-0000-4000-8000-000000000009";
+  // The key save-wallet-transaction stores this capture under.
+  const key = `wallet_capture:${user}:wallet_capture|android|${user}|native-event|transaction`;
+  const saved = { user_id: user, wallet_capture_idempotency_key: key };
+  const merged = { user_id: user, exact_event_key: key, status: "duplicate" };
+  const confirmed = {
+    confirmed_by_user_id: user,
+    idempotency_key: "native-event|transaction",
+    status: "confirmed",
+  };
+  const replay = async (options) => {
+    const response = await handlerFixture({
+      householdId: household,
+      scopeAllowed: false,
+      classify: async () => assert.fail("a refused capture never reaches a model"),
+      ...options,
+    });
+    assert.deepEqual(response.requests, [], "a refused capture is never sent to a save");
+    assert.deepEqual(response.writes, []);
+    return response;
+  };
+
+  for (const captureSource of ["ios_notification_shortcut", "android_notification"]) {
+    for (const stored of [
+      { expenses: [saved] },
+      // Deleted since: it was stored all the same.
+      { expenses: [{ ...saved, deleted_at: "2024-09-27T00:00:00Z" }] },
+      { wallet_capture_events: [merged] },
+      { recurring_occurrences: [confirmed] },
+    ]) {
+      const { status, body } = await replay({ captureSource, stored });
+      assert.deepEqual([status, body], [403, { ...SAVED_NOT_ACCESSIBLE }], JSON.stringify(stored));
+    }
+  }
+  for (const stored of [
+    {},
+    { expenses: [{ ...saved, user_id: other }] },
+    { expenses: [{ ...saved, wallet_capture_idempotency_key: `${key}-2` }] },
+    { wallet_capture_events: [{ ...merged, user_id: other }] },
+    { wallet_capture_events: [{ ...merged, status: "failed" }] },
+    { recurring_occurrences: [{ ...confirmed, confirmed_by_user_id: other }] },
+    { recurring_occurrences: [{ ...confirmed, status: "pending" }] },
+  ]) {
+    const { status, body } = await replay({ stored });
+    assert.deepEqual([status, body.code], [403, "UNAUTHORIZED"], JSON.stringify(stored));
+  }
+});
+
+test("a failed Space membership or stored-capture read is retryable, never a refusal", async () => {
+  for (const options of [
+    { scopeError: new Error("Failed to verify Space membership") },
+    ...["expenses", "wallet_capture_events", "recurring_occurrences"]
+      .map((storedError) => ({ scopeAllowed: false, storedError })),
+  ]) {
+    const { status, body, requests, reports } = await handlerFixture({ householdId: household, ...options });
+    assert.deepEqual([status, body.code, body.retryable], [503, "CLASSIFICATION_RETRYABLE", true]);
+    assert.deepEqual(requests, []);
+    assert.equal(reports[0].phase, "scope_resolution");
+  }
+});
+
+test("a recurring payment refused because the user left the Space meanwhile is UNAUTHORIZED, like any other capture", async () => {
+  const { status, body } = await handlerFixture({
+    householdId: household,
+    status: 403,
+    payload: { success: false, code: "OCCURRENCE_UNAUTHORIZED", error: "Not allowed" },
+  });
+  assert.deepEqual([status, body.code], [403, "UNAUTHORIZED"]);
 });

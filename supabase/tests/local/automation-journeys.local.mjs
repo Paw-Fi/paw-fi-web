@@ -220,12 +220,12 @@ test("contracts: \"classify-notification-capture\" refuses unentitled, disabled,
   await grantPlus(user.id);
   for (const [overrides, error] of [
     [{ householdId: "nope" }, "Valid household id required"],
-    [{ householdId: foreignSpace }, "Destination scope is not accessible"],
     [{ accountId: "nope" }, "Valid account id required"],
     [{ accountId: foreignWallet.id }, "Provided account does not belong to this scope"],
   ]) {
     assert.equal((await refused(user, "classify-notification-capture", capture(overrides), 400)).error, error);
   }
+  assert.equal((await refused(user, "classify-notification-capture", capture({ householdId: foreignSpace }), 403)).code, "UNAUTHORIZED");
   await ok(user, "update-wallet-capture-setting", { enabled: false });
   assert.equal((await refused(user, "classify-notification-capture", capture(), 403)).error, "Wallet capture is disabled");
 
@@ -746,6 +746,32 @@ test("regression: a \"save-wallet-transaction\" capture replayed after leaving i
     error: "This was already saved in a Space you can no longer access.",
   });
   assert.equal((await refused(user, "save-wallet-transaction", walletCapture({ householdId }), 403)).code, "UNAUTHORIZED");
+  assert.deepEqual(await rowsOf(user.id), before);
+});
+
+test("regression: a \"classify-notification-capture\" notification replayed after leaving its Space says it was saved; one never stored is UNAUTHORIZED", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const user = await actor();
+  const householdId = await sharedSpace(owner, [user]);
+  await grantPlus(user.id);
+  // Local has no model, so the classified capture is stored the way
+  // classify-notification-capture sends it: same source, same derived key.
+  const notified = capture({ householdId });
+  await ok(user, "save-wallet-transaction", {
+    ...walletCapture({ householdId }),
+    captureSource: "android_notification_listener",
+    idempotencyKey: `${notified.idempotencyKey}|transaction`,
+  });
+  const before = await rowsOf(user.id);
+  assert.deepEqual(before.map((row) => row.household_id), [householdId]);
+  assert.equal((await user.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", user.id).select("id")).data.length, 1);
+  assert.deepEqual(await refused(user, "classify-notification-capture", notified, 403), {
+    success: false, code: "SAVED_NOT_ACCESSIBLE",
+    error: "This was already saved in a Space you can no longer access.",
+  });
+  assert.equal((await refused(user, "classify-notification-capture", capture({ householdId }), 403)).code, "UNAUTHORIZED");
+  assert.deepEqual(await claims(user.id), [], "no refused capture is claimed or sent to a model");
   assert.deepEqual(await rowsOf(user.id), before);
 });
 

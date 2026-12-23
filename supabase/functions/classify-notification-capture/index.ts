@@ -50,11 +50,13 @@ import {
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
 import { queueCapturePlusRequiredNotification } from "../shared/capture-plus-notification.ts";
+import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
 } from "../shared/vertex-ai-chat.ts";
 import {
+  explicitWalletCaptureIdempotencyKey,
   getLocalYyyyMmDdInTimeZone,
   resolveNotificationCaptureSource,
   resolveWalletCaptureAccountForCurrency,
@@ -476,12 +478,61 @@ async function invokeNotificationRecurringConfirmation(params: {
     ) {
       throw new Error("NOTIFICATION_RECURRING_REQUIRES_REVIEW");
     }
+    // The user left the Space while the notification was being read: nothing
+    // was stored, which every capture refusal says with the same code.
+    if (payload?.code === "OCCURRENCE_UNAUTHORIZED") {
+      return { response, payload: { ...payload, code: "UNAUTHORIZED" } };
+    }
     return { response, payload };
   }
   return {
     response,
     payload: notificationRecurringConfirmationPayload(payload),
   };
+}
+
+/**
+ * Whether an earlier attempt already recorded this notification: as its own
+ * transaction, merged into the same purchase reported by another source, or
+ * as a confirmed recurring payment. The keys are the ones
+ * save-wallet-transaction and confirm-recurring-occurrence store. Deleted rows
+ * count: they were stored. A failed read throws, which is retryable.
+ */
+async function isCaptureStored(
+  supabase: any,
+  userId: string,
+  eventKey: string,
+): Promise<boolean> {
+  const idempotencyKey = `${eventKey}|transaction`;
+  // save-wallet-transaction scopes a notification's key to its user this way.
+  const captureKey = explicitWalletCaptureIdempotencyKey(
+    userId,
+    `wallet_capture|android|${userId}|${idempotencyKey}`,
+  );
+  const reads = await Promise.all([
+    supabase
+      .from("expenses")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("wallet_capture_idempotency_key", captureKey)
+      .limit(1),
+    supabase
+      .from("wallet_capture_events")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("exact_event_key", captureKey)
+      .eq("status", "duplicate")
+      .limit(1),
+    supabase
+      .from("recurring_occurrences")
+      .select("id")
+      .eq("confirmed_by_user_id", userId)
+      .eq("idempotency_key", idempotencyKey)
+      .eq("status", "confirmed")
+      .limit(1),
+  ]);
+  for (const { error } of reads) if (error) throw error;
+  return reads.some(({ data }) => (data?.length ?? 0) > 0);
 }
 
 /**
@@ -497,12 +548,15 @@ async function resolveCaptureScope(
     requestedAccountId: string | null;
   },
 ): Promise<
-  | { refusal: string }
+  | { refusal: string; spaceUnavailable?: true }
   | { accountId: string | null; accountCurrency: string | null }
 > {
   const { userId, householdId } = params;
   if (!(await assertScopeAccess(supabase, userId, householdId))) {
-    return { refusal: "Destination scope is not accessible" };
+    return {
+      refusal: "Destination scope is not accessible",
+      spaceUnavailable: true,
+    };
   }
   const accountId =
     params.requestedAccountId ??
@@ -733,6 +787,16 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     setStage("scope_resolution");
     const scope = await scopeRead!;
     if ("refusal" in scope) {
+      if (scope.spaceUnavailable) {
+        // UNAUTHORIZED says nothing was stored, so the apps keep the capture
+        // for review; one an earlier attempt stored answers differently.
+        return (await isCaptureStored(client, userId, eventKey))
+          ? respond({ ...SAVED_NOT_ACCESSIBLE }, 403)
+          : respond(
+              { success: false, code: "UNAUTHORIZED", error: scope.refusal },
+              403,
+            );
+      }
       return respond({ success: false, error: scope.refusal }, 400);
     }
     const { accountId, accountCurrency } = scope;
