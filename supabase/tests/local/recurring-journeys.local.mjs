@@ -2822,3 +2822,24 @@ test("regression: the one-time repair (20261222167000) makes slots due since 202
   await pay(upcoming.id, early, today());
   assert.equal(await balance(owner, cash.id), before.money.balance - 4000);
 });
+
+test("regression: a paid occurrence is edited (\"update-recurring-occurrence\") on the user's own day, and one paid ahead keeps its date", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  await ok(owner, "update-preferred-timezone", { timezone: "Pacific/Kiritimati" });
+  // UTC+14: from 10:00 UTC on this is already the server's tomorrow.
+  const paidDate = localToday(14);
+  const gym = await series(owner, { anchor: addDays(paidDate, -2), frequency: "daily", amount: 15.99 });
+  await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, addDays(paidDate, -1), { amount: 15.99, paidDate }));
+  const edit = (body) => ok(owner, "update-recurring-occurrence", { recurringId: gym.id, scheduledOccurrenceDate: addDays(paidDate, -1), ...body });
+  let { transaction } = (await edit({ amount: 17.99, paidDate })).data;
+  assert.deepEqual([Number(transaction.amount_cents), transaction.date], [1799, paidDate]);
+
+  // Recorded ahead of its day (or by a member in a later zone): the amount is still editable, a new future date is not.
+  const ahead = addDays(paidDate, 3);
+  await sql(`update public.expenses set date = ${literal(ahead)} where id = ${literal(transaction.id)}`);
+  ({ transaction } = (await edit({ amount: 18.5 })).data);
+  assert.deepEqual([Number(transaction.amount_cents), transaction.date], [1850, ahead]);
+  assert.equal((await refused(owner, "update-recurring-occurrence", {
+    recurringId: gym.id, scheduledOccurrenceDate: addDays(paidDate, -1), paidDate: addDays(paidDate, 4),
+  }, 400)).code, "OCCURRENCE_PAID_DATE_IN_FUTURE");
+});
