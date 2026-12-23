@@ -683,6 +683,27 @@ export async function runBotTurn(
     // Text the model wrote alongside tool calls was written before any of
     // them ran. It is never delivered.
     finalResponseText = "";
+    // Transactions found by searching for what the user described. The user's
+    // number picks from them once these calls, which still count in the list
+    // the user saw before, have run.
+    const foundTransactions: LastListedTransaction[] = [];
+    const numberFound = (selection: {
+      needs_disambiguation: true;
+      choices: Array<{ index: number; summary: string }>;
+      found?: LastListedTransaction[];
+    }) => {
+      const { found, ...result } = selection;
+      if (!found) return result;
+      const offset = foundTransactions.length;
+      foundTransactions.push(...found);
+      return {
+        ...result,
+        choices: result.choices.map((choice) => ({
+          ...choice,
+          index: choice.index + offset,
+        })),
+      };
+    };
     for (const call of functionCalls) {
       let toolResult = {};
       toolCallFailureReported = false;
@@ -1379,7 +1400,7 @@ export async function runBotTurn(
             });
 
             if ("needs_disambiguation" in resolved) {
-              toolResult = withChoicesText(resolved, userLang);
+              toolResult = withChoicesText(numberFound(resolved), userLang);
             } else if ("error" in resolved) {
               toolResult = selectionRefusalResult(resolved);
             } else {
@@ -1824,7 +1845,7 @@ export async function runBotTurn(
             lastSaved: readLastSavedTransactions(sessionState),
           });
           if ("needs_disambiguation" in resolved) {
-            toolResult = withChoicesText(resolved, userLang);
+            toolResult = withChoicesText(numberFound(resolved), userLang);
           } else if ("error" in resolved) {
             toolResult = selectionRefusalResult(resolved);
           } else {
@@ -2303,6 +2324,9 @@ export async function runBotTurn(
               );
             },
           });
+          if ("choices" in toolResult && "found" in toolResult) {
+            toolResult = numberFound(toolResult as any);
+          }
         } else if (executionToolName === "financial_insight") {
           toolResult = await executeBotFinancialInsight({
             supabase,
@@ -2414,6 +2438,17 @@ export async function runBotTurn(
           response: sanitizeBotToolResultForModel(toolResult),
         },
       });
+    }
+
+    if (foundTransactions.length > 0) {
+      sessionState = setLastListedTransactions(sessionState, foundTransactions);
+      await saveSessionState(
+        supabase,
+        sessionId,
+        sessionState,
+        debugNotes,
+        debugEnabled,
+      );
     }
 
     // Send tool outputs back to Gemini with error handling

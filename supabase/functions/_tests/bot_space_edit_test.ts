@@ -132,3 +132,58 @@ e2e("a payer the user names is sent, one that matches nobody changes nothing", a
     [],
   );
 });
+
+// B-13: the numbers of a searched list are the numbers the user answers with,
+// also after another list was shown before.
+e2e("a number answers the list of found transactions", async () => {
+  const uber = (id: string, date: string): Json => ({
+    ...dinner,
+    id,
+    date,
+    raw_text: "Uber",
+    household_id: null,
+    split_group_id: null,
+  });
+  const rides = [
+    uber("eeeeeeee-0000-4000-8000-000000000011", "2026-12-18"),
+    uber("eeeeeeee-0000-4000-8000-000000000012", "2026-12-02"),
+  ];
+  const listed = {
+    moneko_state: {
+      last_listed_transactions: {
+        saved_at: new Date().toISOString(),
+        items: [{
+          id: DINNER,
+          amountMajor: 60,
+          currency: "EUR",
+          date: "2026-12-20",
+          category: "restaurants",
+          description: "Dinner",
+        }],
+      },
+    },
+  };
+  const change = (selection: Json): Array<{ name: string; args: Json }> => [{
+    name: "update_transaction",
+    args: { ...selection, updates: { amount: 12 }, request_item: 1 },
+  }];
+  const scenario = {
+    transactionsById: [dinner, ...rides],
+    searchedTransactions: rides,
+  };
+  const asked = await turn(change({ match: { description_contains: "uber" } }), {
+    ...scenario,
+    sessionState: listed,
+  });
+  assertEquals(asked.functionCalls, []);
+
+  const saved = asked.sessionWrites.at(-1)?.system_prompt;
+  const answered = await turn(change({ selection_index: 2 }), {
+    ...scenario,
+    sessionState: (typeof saved === "string" ? JSON.parse(saved) : saved) as Json,
+  });
+  assertEquals(
+    answered.functionCalls.map((call) => call.body.expenseId),
+    [rides[1].id],
+  );
+});

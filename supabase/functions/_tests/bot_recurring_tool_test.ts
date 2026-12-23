@@ -1189,3 +1189,96 @@ Deno.test("a split given for a shared series keeps the series' own payer", async
     assertEquals(unknown.result.code, "MEMBER_NOT_FOUND");
   }
 });
+
+// B-13: a series the user names is never replaced by the only listed one or by
+// the one discussed before.
+Deno.test("a described series is searched for, asked about or not found, never replaced", async () => {
+  const series = (id: string, raw_text: string, merchant: string | null = null) => ({
+    id,
+    amount_cents: 1299,
+    currency: "EUR",
+    date: "2026-01-05",
+    category: "subscriptions",
+    raw_text,
+    merchant,
+    type: "expense",
+    household_id: null,
+  });
+  const gym = "11111111-aaaa-4111-8111-111111111111";
+  const netflix = "22222222-aaaa-4222-8222-222222222222";
+  const netflixKids = "33333333-aaaa-4333-8333-333333333333";
+  const run = async (
+    args: Record<string, unknown>,
+    stored: Array<Record<string, unknown>>,
+    discussed: string | null = gym,
+  ) => {
+    const stopped: unknown[] = [];
+    const result = await executeManageRecurringTool({
+      ...recurringParams({
+        functions: {
+          invoke: (name: string, options: any) => {
+            if (name === "recurring-read") {
+              return Promise.resolve({
+                data: { success: true, data: { items: stored } },
+                error: null,
+              });
+            }
+            stopped.push(options.body.recurringId);
+            return Promise.resolve({
+              data: { success: true, data: {} },
+              error: null,
+            });
+          },
+        },
+      }, { action: "stop", ...args }),
+      lastListedTransactions: [{
+        id: gym,
+        amountMajor: 30,
+        currency: "EUR",
+        date: "2026-01-01",
+        category: "gym",
+        description: "Gym",
+        type: "expense" as const,
+        household_id: null,
+      }],
+      sessionState: discussed
+        ? {
+          moneko_state: {
+            active_recurring: {
+              recurring_id: discussed,
+              saved_at: new Date().toISOString(),
+            },
+          },
+        }
+        : null,
+    });
+    return { result, stopped };
+  };
+  const named = { match: { description_contains: "netflix" } };
+
+  const missing = await run(named, [series(gym, "Gym")]);
+  assertEquals(missing.stopped, []);
+  assertEquals(missing.result.code, "NOT_FOUND");
+
+  const found = await run(named, [
+    series(gym, "Gym"),
+    series(netflix, "Subscription", "Netflix"),
+  ]);
+  assertEquals(found.stopped, [netflix]);
+
+  const two = [series(netflix, "Netflix"), series(netflixKids, "Netflix Kids")];
+  const several = await run(named, two);
+  assertEquals(several.stopped, []);
+  assertEquals(several.result.needs_disambiguation, true);
+  // Of several, the one the conversation is about is meant.
+  assertEquals((await run(named, two, netflixKids)).stopped, [netflixKids]);
+
+  // A number outside the list is not the series discussed before either.
+  const outside = await run({ selection_index: 4 }, [series(gym, "Gym")]);
+  assertEquals(outside.stopped, []);
+  assertEquals(outside.result.code, "INVALID_ARGUMENT");
+
+  // "Stop the first one" and "stop it" still work.
+  assertEquals((await run({ selection_index: 1 }, [])).stopped, [gym]);
+  assertEquals((await run({}, [])).stopped, [gym]);
+});

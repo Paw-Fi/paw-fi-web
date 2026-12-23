@@ -544,6 +544,21 @@ function matchesTransaction(
   return true;
 }
 
+/** Whether the call describes the item it means by any of its details. */
+export function describesItem(args: { match?: unknown }): boolean {
+  const match = args.match;
+  return !!match && typeof match === "object" && !Array.isArray(match) &&
+    Object.values(match).some((value) => String(value ?? "").trim() !== "");
+}
+
+/** Whether a stored row fits the details, by its description or merchant. */
+export function storedRowMatches(row: any, match: TransactionMatch): boolean {
+  const item = normalizeLastListedTransactionFromRow(row);
+  return !!item && [row.raw_text, row.merchant].some((text) =>
+    matchesTransaction({ ...item, description: String(text ?? "") }, match)
+  );
+}
+
 export function buildChoiceSummary(
   item: LastListedTransaction,
   spaceName?: string | null,
@@ -604,16 +619,9 @@ export function resolveLastListedSelection(
       ? (matchRaw as TransactionMatch)
       : {};
 
-  const filtered = Object.keys(match).length
-    ? list.filter((item) => matchesTransaction(item, match))
-    : [];
-
-  if (filtered.length === 1) {
-    return { candidate: filtered[0] };
-  }
-
-  const choicesSource = filtered.length ? filtered : list;
-  const choices = choicesSource
+  // Details that fit nothing never stand for another item of the list.
+  const choices = list
+    .filter((item) => matchesTransaction(item, match))
     .slice(0, 10)
     .map((item) => {
       const index = list.findIndex((x) => x.id === item.id) + 1;
