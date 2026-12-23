@@ -196,12 +196,6 @@ function harness(endpoint, options = {}) {
       hasReachedHouseholdSubscriptionGrantLimit: () => false,
       HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT: 4,
     },
-    "../shared/user-contacts.ts": {
-      fetchLatestUserContact: async () => ({
-        data: null,
-        error: options.contactError ? new Error("contact unavailable") : null,
-      }),
-    },
     "../shared/user-display-name.ts": {
       resolveUserDisplayName: (name) => name,
     },
@@ -412,6 +406,34 @@ for (const status of ["expired", "revoked", "accepted"]) {
   });
 }
 
+test("a current member reopening a used, cancelled or expired invite gets their Space; anyone else gets the refusal", async () => {
+  for (const status of ["accepted", "revoked", "expired"]) {
+    const used = { ...invite, status, is_reusable: false };
+    const member = await harness("households-validate-invite", {
+      invite: used,
+      membership: { id: "member-1", role: "member" },
+    }).request();
+    assert.equal(member.status, 409);
+    assert.equal(member.body.error_code, "ALREADY_MEMBER");
+    assert.equal(member.body.household.id, householdId);
+
+    for (const authorization of ["Bearer test-user", null]) {
+      const other = await harness("households-validate-invite", {
+        invite: used,
+      }).request(undefined, authorization);
+      assert.equal(other.body.error_code, status.toUpperCase());
+      assert.equal(other.body.household, undefined);
+    }
+    // A failed membership read must not turn a member away with the refusal.
+    const unknown = await harness("households-validate-invite", {
+      invite: used,
+      membershipError: true,
+    }).request();
+    assert.equal(unknown.status, 500);
+    assert.equal(unknown.body.error_code, undefined);
+  }
+});
+
 test("validation refuses an invite whose creator may no longer invite, and never guesses when that read fails", async () => {
   const gone = harness("households-validate-invite", { creator: null });
   const refusedInvite = await gone.request();
@@ -580,10 +602,14 @@ test("RPC failure is safe and does not fall back to non-atomic writes", async ()
   assert.equal(h.notifications.length, 0);
 });
 
-test("post-commit contact failure does not suppress existing join notifications", async () => {
-  const h = harness("households-accept-invite", { contactError: true });
+test("joining a Space leaves the member's personal preferences alone", async () => {
+  const h = harness("households-accept-invite");
   assert.equal((await h.request()).status, 200);
   assert.equal(h.notifications.length, 1);
+  assert.equal(
+    h.calls.some((call) => call.table === "user_contacts"),
+    false,
+  );
 });
 
 test("accept requires authentication and valid token before RPC", async () => {

@@ -151,6 +151,79 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       );
     }
 
+    const inviteMetadata = {
+      personal_message: invite.personal_message ?? null,
+      is_reusable: invite.is_reusable,
+      invited_role: invite.invited_role,
+    };
+
+    // A failed read is retryable, never a verdict about the invite.
+    const lookupFailed = async (error: unknown, code: string) => {
+      await reportEdgeFunctionError({
+        functionName: "households-validate-invite",
+        error,
+        code,
+        phase: "load_membership",
+        retryable: true,
+      });
+      return new Response(
+        JSON.stringify({
+          valid: false,
+          error: "Failed to validate invitation",
+        } as ValidateInviteResponse),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    };
+
+    // Membership is answered before the invite's own status: a current member
+    // reopening a used, cancelled or expired link still gets their Space. A
+    // removed member has no membership row and sees the refusal below.
+    const authHeader = req.headers.get("Authorization");
+    if (authHeader) {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      // Any other error is a token that names nobody: an anonymous preview.
+      if (userError?.name === "AuthRetryableFetchError") {
+        return await lookupFailed(userError, "INVITE_USER_LOOKUP_FAILED");
+      }
+
+      if (user) {
+        recordEdgeErrorAffectedUser(user.id);
+        const { data: existingMember, error: memberError } = await supabase
+          .from("household_members")
+          .select("id")
+          .eq("household_id", invite.household_id)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (memberError) {
+          return await lookupFailed(memberError, "INVITE_MEMBER_LOOKUP_FAILED");
+        }
+
+        if (existingMember) {
+          return new Response(
+            JSON.stringify({
+              valid: false,
+              error: "You are already a member of this household",
+              error_code: "ALREADY_MEMBER",
+              household: invite.households as any,
+              status: invite.status,
+              expires_at: invite.expires_at,
+              invite: inviteMetadata,
+            } as ValidateInviteResponse),
+            {
+              status: 409,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+    }
+
     // Check if invite is already accepted
     if (invite.status === "accepted") {
       return new Response(
@@ -215,77 +288,6 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
-    }
-
-    const inviteMetadata = {
-      personal_message: invite.personal_message ?? null,
-      is_reusable: invite.is_reusable,
-      invited_role: invite.invited_role,
-    };
-
-    // A failed read is retryable, never a verdict about the invite.
-    const lookupFailed = async (error: unknown, code: string) => {
-      await reportEdgeFunctionError({
-        functionName: "households-validate-invite",
-        error,
-        code,
-        phase: "load_membership",
-        retryable: true,
-      });
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          error: "Failed to validate invitation",
-        } as ValidateInviteResponse),
-        {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    };
-
-    // If user is authenticated, check if they're already a member
-    const authHeader = req.headers.get("Authorization");
-    if (authHeader) {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
-      // Any other error is a token that names nobody: an anonymous preview.
-      if (userError?.name === "AuthRetryableFetchError") {
-        return await lookupFailed(userError, "INVITE_USER_LOOKUP_FAILED");
-      }
-
-      if (user) {
-        recordEdgeErrorAffectedUser(user.id);
-        const { data: existingMember, error: memberError } = await supabase
-          .from("household_members")
-          .select("id")
-          .eq("household_id", invite.household_id)
-          .eq("user_id", user.id)
-          .maybeSingle();
-        if (memberError) {
-          return await lookupFailed(memberError, "INVITE_MEMBER_LOOKUP_FAILED");
-        }
-
-        if (existingMember) {
-          return new Response(
-            JSON.stringify({
-              valid: false,
-              error: "You are already a member of this household",
-              error_code: "ALREADY_MEMBER",
-              household: invite.households as any,
-              status: invite.status,
-              expires_at: invite.expires_at,
-              invite: inviteMetadata,
-            } as ValidateInviteResponse),
-            {
-              status: 409,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
-        }
-      }
     }
 
     // Same rule as households_accept_invite_v1: only a current Space owner or

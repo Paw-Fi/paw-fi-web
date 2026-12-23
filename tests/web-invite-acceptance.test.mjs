@@ -51,6 +51,7 @@ function harness({
 } = {}) {
   let token = "token-1";
   let auth = { user: user ? { id: user } : null, isLoading: loading };
+  const signOuts = [];
   let current;
   let dirty = true;
   let tree;
@@ -131,7 +132,12 @@ function harness({
     },
     "framer-motion": { motion: new Proxy({}, { get: (_, name) => name }) },
     "lucide-react": { Clock: "clock" },
-    "@/contexts/auth-context": { useAuth: () => auth },
+    "@/contexts/auth-context": {
+      useAuth: () => ({
+        ...auth,
+        signOut: async () => signOuts.push(auth.user?.id),
+      }),
+    },
     "@/lib/supabase": {
       supabase: {
         auth: { getSession: () => getSession() },
@@ -243,6 +249,7 @@ function harness({
     calls,
     navigation,
     notifications,
+    signOuts,
     location,
     render,
     flush,
@@ -345,8 +352,8 @@ for (const role of ["member", "admin"]) {
     assert.match(h.text(), /家族/);
     h.click("Go to Dashboard");
     assert.equal(h.navigation.at(-1).to, "/dashboard");
-    h.click("Open in Moneko App");
-    assert.equal(h.location.href, "moneko://households/join?token=token-1");
+    h.click("Open the Space in Moneko");
+    assert.equal(h.location.href, "moneko://household/space-1");
     h.fireTimer(2500);
     await h.flush();
     assert.equal(h.calls.length, 2);
@@ -410,7 +417,42 @@ test("HTTP 409 ALREADY_MEMBER validation is success with household details and n
   assert.equal(h.calls.length, 1);
   assert.match(h.text(), /You're In/);
   assert.match(h.text(), /家族/);
-  assert.doesNotMatch(h.text(), /Invalid Invitation/);
+  assert.doesNotMatch(h.text(), /Couldn't check|can't use/);
+  // The app gets the Space, never the spent invitation token.
+  h.click("Open the Space in Moneko");
+  assert.equal(h.location.href, "moneko://household/space-1");
+});
+
+test("a settled refusal explains the next step, offers another account and never retries", async () => {
+  for (const [code, copy] of [
+    ["EXPIRED", /expired/],
+    ["REVOKED", /cancelled/],
+    ["ACCEPTED", /already been used/],
+    ["INVALID_STATUS", /can no longer be used/],
+    ["NOT_FOUND", /isn't valid/],
+    ["PRIVATE_SPACE", /private/],
+  ]) {
+    for (const phase of ["validation", "acceptance"]) {
+      const h = harness();
+      await h.flush();
+      if (phase === "acceptance") {
+        h.calls[0].resolve({ data: validation(), error: null });
+        await h.flush();
+      }
+      const requests = h.calls.length;
+      h.calls[requests - 1].resolve(
+        httpError({ valid: false, error_code: code, error: "raw server text" }),
+      );
+      await h.flush();
+      assert.match(h.text(), copy);
+      assert.doesNotMatch(h.text(), /raw server text|Try Again|You're In/);
+      h.click("Use Another Account");
+      assert.deepEqual(h.signOuts, ["actor-a"]);
+      h.click("Go to Dashboard");
+      assert.equal(h.navigation.at(-1).to, "/dashboard");
+      assert.equal(h.calls.length, requests);
+    }
+  }
 });
 
 test("already-member acceptance race is success; malformed acceptance never claims success", async () => {
