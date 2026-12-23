@@ -1,3 +1,4 @@
+import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
 /**
  * Supabase Edge Function: save-wallet-transaction
@@ -67,6 +68,7 @@ import {
 import {
   buildLegacyWalletCaptureIdempotencyKey,
   buildWalletCaptureIdempotencyKey,
+  explicitWalletCaptureIdempotencyKey,
   getLocalYyyyMmDdInTimeZone,
   aiCurrencyEvidenceMarker,
   hasAmbiguousWalletCaptureCurrencyEvidence,
@@ -1311,6 +1313,12 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     ) {
       return errorResponse("Invalid accountId", 400, "VALIDATION_ERROR");
     }
+    const explicitCaptureKey = isNotificationCapture
+      ? buildServerScopedAndroidIdempotencyKey({
+          explicitKey: body.idempotencyKey,
+          userId,
+        })
+      : body.idempotencyKey;
     const description = buildDescription(tx);
     const transactionType =
       typeof tx.type === "string" && tx.type.trim().toLowerCase() === "income"
@@ -1331,7 +1339,64 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         .eq("user_id", userId)
         .maybeSingle();
 
-      if (membershipError || !membership?.id) {
+      if (membershipError) {
+        await reportCaptureServerFailure({
+          error: membershipError,
+          code: "HOUSEHOLD_MEMBERSHIP_READ_FAILED",
+          phase: "household_scope",
+          userId,
+          captureSource,
+        });
+        return errorResponse(
+          "Failed to verify household membership",
+          500,
+          "SERVER_ERROR",
+        );
+      }
+
+      if (!membership?.id) {
+        // UNAUTHORIZED says nothing was stored, so a capture an earlier
+        // attempt stored before the user left the Space answers differently.
+        const storedKey = explicitWalletCaptureIdempotencyKey(
+          userId,
+          explicitCaptureKey,
+        );
+        if (storedKey) {
+          // Under its own key, or merged into the same purchase reported by
+          // another source, which keeps that source's key.
+          const [stored, merged] = await Promise.all([
+            supabase
+              .from("expenses")
+              .select("id")
+              .eq("user_id", userId)
+              .eq("wallet_capture_idempotency_key", storedKey)
+              .limit(1),
+            supabase
+              .from("wallet_capture_events")
+              .select("id")
+              .eq("user_id", userId)
+              .eq("exact_event_key", storedKey)
+              .eq("status", "duplicate")
+              .limit(1),
+          ]);
+          const storedError = stored.error ?? merged.error;
+          if (storedError) {
+            await reportCaptureServerFailure({
+              error: storedError,
+              code: "CAPTURE_REPLAY_LOOKUP_FAILED",
+              phase: "household_scope",
+              userId,
+              captureSource,
+            });
+            return errorResponse(
+              "Failed to verify the wallet capture",
+              500,
+              "SERVER_ERROR",
+            );
+          }
+          if (stored.data?.length || merged.data?.length)
+            return jsonResponse(SAVED_NOT_ACCESSIBLE, 403);
+        }
         return errorResponse(
           "Unauthorized household scope",
           403,
@@ -1740,12 +1805,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     const idempotencyKeyParts: Parameters<
       typeof buildWalletCaptureIdempotencyKey
     >[0] = {
-      explicitKey: isNotificationCapture
-        ? buildServerScopedAndroidIdempotencyKey({
-            explicitKey: body.idempotencyKey,
-            userId,
-          })
-        : body.idempotencyKey,
+      explicitKey: explicitCaptureKey,
       captureSource,
       userId,
       householdId,

@@ -31,6 +31,7 @@ import {
 import {
   invokeTransactionSave,
   normalizeTransactionToolArgs,
+  savedNotAccessibleInvokeResult,
   type TransactionSaveRefusal,
 } from "./transaction-tool.ts";
 import {
@@ -1252,6 +1253,8 @@ export async function executeManageRecurringTool(
       }
       return { success: true, action };
     }
+    const stored = await savedNotAccessibleInvokeResult(error);
+    if (stored) return { ...stored, action };
 
     const formatted =
       formatInvokeError(error ?? data?.error) ||

@@ -1026,3 +1026,40 @@ Deno.test(
     assertEquals(savedActiveRecurring, null);
   },
 );
+Deno.test("adding a recurring transaction already stored in a Space the user has left is not a failed save", async () => {
+  const failures: unknown[] = [];
+  const sent: string[] = [];
+  const result = await executeManageRecurringTool({
+    ...recurringParams(
+      {
+        functions: {
+          invoke: (name: string) => {
+            sent.push(name);
+            return Promise.resolve({
+              data: null,
+              error: refusedInvoke(403, "SAVED_NOT_ACCESSIBLE"),
+            });
+          },
+        },
+      },
+      {
+        action: "add",
+        type: "expense",
+        amount: 9,
+        category: "utilities",
+        currency: "EUR",
+        date: "2026-12-10",
+        frequency: "monthly",
+        description: "Internet",
+      },
+    ),
+    reportFailure: (failure) => {
+      failures.push(failure);
+      return Promise.resolve(true);
+    },
+  });
+  assertEquals(sent, ["save-expense"], JSON.stringify(result));
+  assertEquals(result.code, "SAVED_NOT_ACCESSIBLE");
+  assertEquals(result.outcome_unknown, true);
+  assertEquals(failures, []);
+});

@@ -97,3 +97,36 @@ Deno.test("other database failures of a keyed create still throw", async () => {
   }
   assertEquals(threw, true);
 });
+
+Deno.test("a stored save the caller can no longer access is told apart from one that was never stored", async () => {
+  const answering = (data: unknown, error: unknown = null) =>
+    // deno-lint-ignore no-explicit-any
+    ({ rpc: () => Promise.resolve({ data, error }) }) as any;
+  for (const kind of ["expense", "income"] as const) {
+    // The replay lookup, and a create that finds the key already used.
+    for (const create of [undefined, { expense, split: null }]) {
+      const { response } = await transactionSaveReceipt(
+        answering({ outcome: "unavailable" }),
+        request(kind),
+        create,
+      );
+      assertEquals(response?.status, 403);
+      assertEquals(await response!.json(), {
+        success: false,
+        code: "SAVED_NOT_ACCESSIBLE",
+        error: "This was already saved in a Space you can no longer access.",
+      });
+    }
+    // Membership lost before the create: the transaction rolled back.
+    const { response } = await transactionSaveReceipt(
+      answering(null, {
+        code: "42501",
+        message: "Requested Space is unavailable",
+      }),
+      request(kind),
+      { expense, split: null },
+    );
+    assertEquals(response?.status, 403);
+    assertEquals((await response!.json()).code, "UNAUTHORIZED");
+  }
+});

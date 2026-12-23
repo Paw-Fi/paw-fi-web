@@ -9,7 +9,10 @@ import {
   canonicalCalendarDate,
   normalizeCalendarDateString,
 } from "../date-normalization.ts";
-import { formatInvokeError } from "../formatting-helpers.ts";
+import {
+  formatInvokeError,
+  readInvokeErrorResponseDetails,
+} from "../formatting-helpers.ts";
 import {
   type AnalyzedMerchantIdentity,
   resolveAnalyzedMerchantIdentity,
@@ -662,6 +665,36 @@ function storedRow(data: any): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * The result for a save an earlier attempt stored in a Space the user has
+ * since left. Calling it unsaved would invite saving it a second time.
+ */
+function savedNotAccessibleResult(
+  body: { code?: unknown } | null | undefined,
+): (BotToolError & { outcome_unknown: true }) | null {
+  return body?.code === "SAVED_NOT_ACCESSIBLE"
+    ? {
+      ...toolRefusal(
+        "SAVED_NOT_ACCESSIBLE",
+        "This was already saved earlier, in a Space the user can no longer access. Nothing new was saved. Do not send it again or save it elsewhere; tell the user it was already recorded in that Space.",
+      ),
+      outcome_unknown: true,
+    }
+    : null;
+}
+
+/** The same, read from a failed function call (recurring and batch saves). */
+export async function savedNotAccessibleInvokeResult(error: unknown) {
+  const details = await readInvokeErrorResponseDetails(error);
+  try {
+    return savedNotAccessibleResult(
+      details?.body ? JSON.parse(details.body) : null,
+    );
+  } catch {
+    return null;
+  }
+}
+
 async function readTransactionSave(
   outcome: { data: any; error: any; refusal?: TransactionSaveToolResult },
 ): Promise<SaveReading> {
@@ -722,6 +755,8 @@ async function readTransactionSave(
         },
       };
     }
+    const stored = savedNotAccessibleResult(body);
+    if (stored) return { state: "rejected", result: stored };
     return {
       state: "rejected",
       result: {

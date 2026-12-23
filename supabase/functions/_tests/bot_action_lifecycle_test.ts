@@ -589,6 +589,38 @@ const save = (
   );
 
 Deno.test(
+  "a save already stored in a Space the user has left is never reported as unsaved, nor sent again",
+  async () => {
+    const left = fakeSaveBackend([
+      () =>
+        httpError(403, {
+          success: false,
+          code: "SAVED_NOT_ACCESSIBLE",
+          error: "This was already saved in a Space you can no longer access.",
+        }),
+    ]);
+    const { result } = await save(left);
+    assertEquals(isStored(result), false);
+    assertEquals(isUnknown(result), true);
+    assertEquals((result as { code?: string }).code, "SAVED_NOT_ACCESSIBLE");
+    assertEquals(left.bodies.length, 1);
+    // Never stored: an ordinary refusal.
+    const refused = fakeSaveBackend([
+      () =>
+        httpError(403, {
+          success: false,
+          code: "UNAUTHORIZED",
+          error: "Forbidden household scope",
+        }),
+    ]);
+    assertEquals((await save(refused)).result, {
+      error: "Forbidden household scope",
+      code: "UNAUTHORIZED",
+    });
+  },
+);
+
+Deno.test(
   "a save reports what the persistence function confirmed, not how the request went",
   async () => {
     // Stored.

@@ -5,6 +5,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
 import ts from "typescript";
 import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
+import { SAVED_NOT_ACCESSIBLE } from "../supabase/functions/shared/saved-not-accessible.ts";
 import * as identity from "../supabase/functions/shared/notification-capture-identity.ts";
 import * as dates from "../supabase/functions/shared/date-normalization.ts";
 import * as currencies from "../supabase/functions/shared/currency-validator.ts";
@@ -156,6 +157,16 @@ async function fixture(options = {}) {
           inserts.push(value);
           return { data: value, error: null };
         }
+        if (
+          (table === "expenses" || table === "wallet_capture_events") &&
+          operation === undefined
+        )
+          return {
+            data: (
+              (table === "expenses" ? options.stored : options.events) ?? []
+            ).filter((row) => scope.every((match) => match(row))),
+            error: null,
+          };
         throw new Error(`Unexpected table operation ${table}.${operation}`);
       };
       const query = {
@@ -255,6 +266,7 @@ async function fixture(options = {}) {
   };
   const implementations = {
     ...walletCapture,
+    SAVED_NOT_ACCESSIBLE,
     ...identity,
     ...dates,
     ...currencies,
@@ -1250,6 +1262,50 @@ test("resolver on: a space the user does not belong to is refused before any loo
   assert.deepEqual(callsTo(f, PREFERENCE_READ), []);
   assert.equal(f.categoryReviews, 0);
 });
+
+for (const [source, storedKey] of [
+  ["ios_wallet_shortcut", `wallet_capture:${user}:capture-1`],
+  [
+    "android_notification_listener",
+    `wallet_capture:${user}:wallet_capture|android|${user}|capture-1`,
+  ],
+]) {
+  test(`${source}: a capture stored before the user left the space is told apart from one never stored`, async () => {
+    const send = async (options) => {
+      const f = await fixture(options);
+      const { status, body } = await f.send(source, {
+        householdId: SPACE,
+        idempotencyKey: "capture-1",
+        transaction: purchase(),
+      });
+      assert.equal(f.inserts.length, 0);
+      assert.deepEqual(f.rpcCalls, []);
+      return { status, body: JSON.parse(JSON.stringify(body)) };
+    };
+    const stored = { id: "row", user_id: user, wallet_capture_idempotency_key: storedKey };
+    assert.deepEqual(await send({ stored: [stored] }), {
+      status: 403,
+      body: { ...SAVED_NOT_ACCESSIBLE },
+    });
+    // Merged into the same purchase reported by another source.
+    const merged = { id: "event", user_id: user, exact_event_key: storedKey, status: "duplicate" };
+    assert.deepEqual(await send({ events: [merged] }), {
+      status: 403,
+      body: { ...SAVED_NOT_ACCESSIBLE },
+    });
+    const unsaved = await send({ events: [{ ...merged, status: "failed" }] });
+    assert.deepEqual([unsaved.status, unsaved.body.code], [403, "UNAUTHORIZED"]);
+    for (const rows of [[], [{ ...stored, user_id: OTHER_USER }]]) {
+      const reply = await send({ stored: rows });
+      assert.deepEqual([reply.status, reply.body.code], [403, "UNAUTHORIZED"]);
+    }
+    // A failed read is retryable, never a verdict.
+    for (const table of ["household_members", "expenses", "wallet_capture_events"]) {
+      const reply = await send({ stored: [stored], fail: { [table]: { message: "x" } } });
+      assert.deepEqual([reply.status, reply.body.code], [500, "SERVER_ERROR"], table);
+    }
+  });
+}
 
 // ── Resolver on: evidence and the model request ─────────────────────────────
 

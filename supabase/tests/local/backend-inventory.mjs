@@ -29,7 +29,8 @@ export const liveSuites = {
   ],
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
-    "acknowledge-income", "delete-expense", "expenses-summary", "households-summary", "income-summary", "list-expenses",
+    "acknowledge-income", "delete-expense", "expenses-summary", "households-accept-invite", "households-create-invite",
+    "households-summary", "income-summary", "list-expenses",
     "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
     "save-wallet", "update-expense", "update-transactions-batch",
   ],
@@ -185,6 +186,8 @@ export const isolatedSuites = {
   "tests/security-budget-handler.test.mjs": ["get-budget", "set-budget"],
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses", "expenses-summary"],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
+  "tests/save-replay-after-leaving-handlers.test.mjs": ["save-expense", "save-income"],
+  "tests/save-transactions-batch-saved-not-accessible-handler.test.mjs": ["save-transactions-batch"],
   "tests/wallet-capture-handler.test.mjs": ["save-wallet-transaction"],
   "tests/save-wallet-client-mutation-id.test.mjs": ["save-wallet"],
   "tests/ai-scenario-planner-plus.test.mjs": ["ai-scenario-planner"],

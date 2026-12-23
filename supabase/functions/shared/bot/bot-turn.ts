@@ -62,6 +62,7 @@ import {
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
   resolveTransactionUpdateCurrency,
+  savedNotAccessibleInvokeResult,
 } from "./transaction-tool.ts";
 import {
   resolveBotTransactionSelection,
@@ -1177,6 +1178,7 @@ export async function runBotTurn(
           );
 
           const success = !error && data?.success === true;
+          const stored = await savedNotAccessibleInvokeResult(error);
           console.log(
             `[${logPrefix}] add_transactions_batch: save result`,
             {
@@ -1193,6 +1195,8 @@ export async function runBotTurn(
               summary: data?.summary,
               results: data?.results,
             };
+          } else if (stored) {
+            toolResult = stored;
           } else {
             const formatted = formatInvokeError(error ?? data?.error);
             if (debugEnabled) {

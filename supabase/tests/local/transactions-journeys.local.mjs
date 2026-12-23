@@ -682,6 +682,58 @@ test("regression: an unkeyed save naming a Space the caller does not belong to i
   assert.deepEqual(await feedIds(owner, { start: day, end: day }, { p_household_id: householdId }), []);
 });
 
+test("regression: replaying a stored save after leaving its Space says it was saved, without the row; a save never stored is still UNAUTHORIZED", { timeout: 300_000 }, async () => {
+  // The apps offer "Save to Personal" for UNAUTHORIZED, so calling a stored
+  // save unsaved would record it twice.
+  const owner = await actor();
+  const member = await actor();
+  const householdId = await sharedSpace(owner, [member]);
+  const template = { isRecurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: day } };
+  const saves = [
+    ["save-expense", entry({ householdId })],
+    ["save-income", entry({ householdId, category: "salary", amount: 90 })],
+    ["save-expense", entry({ householdId, amount: 7, ...template })],
+    ["save-income", entry({ householdId, category: "salary", amount: 70, ...template })],
+  ];
+  const line = (amount) => ({ type: "expense", amount, currency: "EUR", date: day, category: "groceries", idempotencyKey: randomUUID() });
+  const batch = { householdId, transactions: [line(3), line(4)] };
+  // Mobile queues a save and sends it through the batch under the same key.
+  const queued = batch.transactions.map(({ type: _type, ...rest }) => ["save-expense", entry({ ...rest, householdId })]);
+  for (const [name, body] of [...saves, ["save-transactions-batch", batch]]) {
+    assert.equal((await ok(member, name, body)).success, true, name);
+  }
+  const stored = () => sqlJson(`select id, household_id, amount_cents::int as cents from public.expenses
+    where user_id = ${literal(member.id)} order by id`);
+  const before = await stored();
+  assert.equal(before.length, 6);
+  // One stored batch row is deleted before the member leaves.
+  const deleted = (await sqlJson(`select id from public.expenses where import_request_key = ${literal(batch.transactions[0].idempotencyKey)}`))[0].id;
+  await ok(member, "delete-expense", { expenseId: deleted });
+
+  assert.equal(unwrap(await member.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", member.id).select("id")).length, 1);
+  for (const [name, body] of [...saves, ...queued, ["save-transactions-batch", batch]]) {
+    assert.deepEqual(await refused(member, name, body, 403), {
+      success: false, code: "SAVED_NOT_ACCESSIBLE",
+      error: "This was already saved in a Space you can no longer access.",
+    }, name);
+  }
+  for (const [name, body] of [
+    ...saves.map(([name, body]) => [name, { ...body, idempotencyKey: randomUUID() }]),
+    ["save-transactions-batch", { householdId, transactions: [line(5)] }],
+    ["save-transactions-batch", { householdId, transactions: [...batch.transactions, line(5)] }],
+  ]) {
+    assert.equal((await refused(member, name, body, 403)).code, "UNAUTHORIZED", name);
+  }
+  assert.deepEqual(await stored(), before, "nothing was written, in the Space or in Personal");
+
+  // Back in the Space, the same keys answer as ordinary replays.
+  const invite = await ok(owner, "households-create-invite", { household_id: householdId, invited_role: "member" });
+  await ok(member, "households-accept-invite", { token: invite.token });
+  for (const [name, body] of saves) assert.equal((await ok(member, name, body)).duplicate, true, name);
+  assert.deepEqual(await stored(), before);
+});
+
 test("contracts: only the creator, the Space owner or a Space admin edits or deletes another member's shared expense", { timeout: 300_000 }, async () => {
   // Owner decision 2026-12-15. Ordinary members keep full rights on their own
   // Space expenses; every refusal is a final 403 and writes nothing.

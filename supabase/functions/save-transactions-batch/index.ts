@@ -53,6 +53,7 @@ import {
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
 import { buildImportRequestKey } from "../shared/import-dedupe.ts";
+import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import {
   readStoredSemanticKeys,
   selectRowsByImportKeys,
@@ -207,6 +208,17 @@ class SaveTransactionsBatchError extends Error {
     this.status = status;
     this.code = code ?? resolveErrorCode(status);
   }
+}
+
+/** The key a row was sent with, which it is stored and recognized by. */
+function explicitRowKey(tx: {
+  idempotencyKey?: unknown;
+  clientMutationId?: unknown;
+}): string | null {
+  const key = typeof tx.idempotencyKey === "string"
+    ? tx.idempotencyKey
+    : tx.clientMutationId;
+  return typeof key === "string" ? key.trim() || null : null;
 }
 
 function createFallbackCategoryContext(): CategoryContext {
@@ -448,6 +460,61 @@ export async function saveTransactionsBatchInternal(
     }
 
     if (!membership) {
+      // UNAUTHORIZED says nothing was stored, so a request whose every row an
+      // earlier attempt stored before the user left the Space answers
+      // differently. With only some rows stored the request is not saved; the
+      // stored ones are recognized by their keys wherever it is sent next.
+      const keys = body.transactions.map((tx, index) =>
+        explicitRowKey(tx) ?? buildImportRequestKey(body.debugTraceId, index),
+      );
+      const distinctKeys = [
+        ...new Set(keys.filter((key): key is string => !!key)),
+      ];
+      if (keys.length > 0 && keys.every((key) => key !== null)) {
+        const stored = await selectRowsByImportKeys<{
+          id: string;
+          import_request_key: string;
+        }>(distinctKeys, (chunk, withCount) =>
+          supabase
+            .from("expenses")
+            .select(
+              "id, import_request_key",
+              withCount ? { count: "exact" } : undefined,
+            )
+            .eq("user_id", resolvedUserId)
+            // Deleted rows too: they were stored, and keep their key.
+            .in("import_request_key", chunk),
+        );
+        if (stored.error) {
+          await reportEdgeFunctionError({
+            functionName: "save-transactions-batch",
+            error: stored.error,
+            severity: "warning",
+            code: "IMPORT_REPLAY_LOOKUP_FAILED",
+            phase: "verify_household_membership",
+            retryable: true,
+            persistence: "unknown",
+            userId: resolvedUserId,
+            context: { householdId: requestedHouseholdId },
+          });
+          const failure = new SaveTransactionsBatchError(
+            "Could not check import duplicates",
+            503,
+          );
+          failure.reported = true;
+          throw failure;
+        }
+        const storedKeys = new Set(
+          stored.data.map((row) => row.import_request_key),
+        );
+        if (distinctKeys.every((key) => storedKeys.has(key))) {
+          throw new SaveTransactionsBatchError(
+            SAVED_NOT_ACCESSIBLE.error,
+            403,
+            SAVED_NOT_ACCESSIBLE.code,
+          );
+        }
+      }
       throw new SaveTransactionsBatchError(
         "Forbidden household scope",
         403,
@@ -812,12 +879,7 @@ export async function saveTransactionsBatchInternal(
 
     const accountIdForRecord = resolvedAccountId || null;
     const householdIdForRecord = scopeHouseholdId;
-    const idempotencyKey =
-      typeof tx.idempotencyKey === "string"
-        ? tx.idempotencyKey.trim() || null
-        : typeof tx.clientMutationId === "string"
-          ? tx.clientMutationId.trim() || null
-          : null;
+    const idempotencyKey = explicitRowKey(tx);
     const importRequestKey =
       idempotencyKey ?? buildImportRequestKey(body.debugTraceId, i);
     if (

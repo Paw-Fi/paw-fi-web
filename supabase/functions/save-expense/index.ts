@@ -1,4 +1,8 @@
 import {
+  isSaveStored,
+  SAVED_NOT_ACCESSIBLE,
+} from "../shared/saved-not-accessible.ts";
+import {
   buildSaveReceiptRequest,
   transactionSaveReceipt,
 } from "../shared/transaction-save-receipt.ts";
@@ -752,6 +756,15 @@ Deno.serve(
         } else {
           // Keyed or not, a Space the caller does not belong to is refused;
           // the expense is never filed as Personal instead.
+          if (
+            normalizedIdempotencyKey &&
+            (await isSaveStored(supabase, userId, normalizedIdempotencyKey))
+          ) {
+            return Response.json(SAVED_NOT_ACCESSIBLE, {
+              status: 403,
+              headers: corsHeaders,
+            });
+          }
           return errorResponse(
             "Forbidden household scope",
             403,

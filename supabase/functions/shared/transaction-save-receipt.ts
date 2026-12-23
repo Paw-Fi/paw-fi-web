@@ -2,6 +2,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7
 import { corsHeaders } from "./cors.ts";
 import { reportEdgeFunctionErrorInBackground } from "./edge-error-alert.ts";
 import { recurringSeriesGuardFailure } from "./recurring-occurrence-errors.ts";
+import { SAVED_NOT_ACCESSIBLE } from "./saved-not-accessible.ts";
 import type {
   SplitGroupRecord,
   SplitLineRecord,
@@ -230,13 +231,7 @@ export async function transactionSaveReceipt(
         }),
       };
     case "unavailable":
-      return {
-        response: reply(403, {
-          success: false,
-          code: "UNAUTHORIZED",
-          error: "This transaction is no longer accessible.",
-        }),
-      };
+      return { response: reply(403, SAVED_NOT_ACCESSIBLE) };
     case "unverified_legacy":
       return {
         response: reply(409, {

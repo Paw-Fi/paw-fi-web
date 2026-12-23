@@ -730,6 +730,25 @@ test("contracts: \"save-wallet-transaction\" stores a capture once, only in a ma
   assert.equal(await walletBalance(user, eur.id), 10_000 - 2340 + 10_000);
 });
 
+test("regression: a \"save-wallet-transaction\" capture replayed after leaving its Space says it was saved; one never stored is still UNAUTHORIZED", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const user = await actor();
+  const householdId = await sharedSpace(owner, [user]);
+  await grantPlus(user.id);
+  const body = walletCapture({ householdId });
+  await ok(user, "save-wallet-transaction", body);
+  const before = await rowsOf(user.id);
+  assert.deepEqual(before.map((row) => row.household_id), [householdId]);
+  assert.equal((await user.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", user.id).select("id")).data.length, 1);
+  assert.deepEqual(await refused(user, "save-wallet-transaction", body, 403), {
+    success: false, code: "SAVED_NOT_ACCESSIBLE",
+    error: "This was already saved in a Space you can no longer access.",
+  });
+  assert.equal((await refused(user, "save-wallet-transaction", walletCapture({ householdId }), 403)).code, "UNAUTHORIZED");
+  assert.deepEqual(await rowsOf(user.id), before);
+});
+
 test("regression: \"save-wallet-transaction\" never stores a guessed currency when the capture and the account name none", {
   timeout: 240_000,
 }, async (t) => {

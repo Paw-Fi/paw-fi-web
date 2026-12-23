@@ -451,6 +451,15 @@ export function buildLegacyWalletCaptureIdempotencyKey(
   return legacy === buildWalletCaptureIdempotencyKey(params) ? null : legacy;
 }
 
+/** The stored key of a capture sent with its own key; null without one. */
+export function explicitWalletCaptureIdempotencyKey(
+  userId: string,
+  explicitKey?: string | null,
+): string | null {
+  const key = (explicitKey ?? "").trim();
+  return key ? `wallet_capture:${userId}:${key}` : null;
+}
+
 export function buildWalletCaptureIdempotencyKey(params: {
   explicitKey?: string | null;
   captureSource: string;
@@ -466,8 +475,11 @@ export function buildWalletCaptureIdempotencyKey(params: {
   externalSourceId?: string | null;
   packageName?: string | null;
 }, merchantKeyPart = normalizeMerchantForDedup): string {
-  const explicitKey = (params.explicitKey ?? "").trim();
-  if (explicitKey) return `wallet_capture:${params.userId}:${explicitKey}`;
+  const explicitKey = explicitWalletCaptureIdempotencyKey(
+    params.userId,
+    params.explicitKey,
+  );
+  if (explicitKey) return explicitKey;
 
   const scopeKey = params.householdId
     ? `${params.householdId}:${params.isPortfolio ? "portfolio" : "household"}`
