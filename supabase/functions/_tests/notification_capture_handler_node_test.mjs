@@ -225,8 +225,13 @@ async function handlerFixture(options = {}) {
         if (options.scopeError) throw options.scopeError;
         return options.scopeAllowed ?? true;
       },
-      getAccountOrNull: async () => ({ currency: "THB" }),
-      resolveDefaultAccountIdStrict: async () => wallet,
+      // options.walletRow: the wallet as stored; null once it was deleted.
+      getAccountOrNull: async () =>
+        options.walletRow === undefined ? { currency: "THB" } : options.walletRow,
+      resolveDefaultAccountIdStrict: async () =>
+        options.withoutPrimaryWallet
+          ? assert.fail("the primary wallet must not stand in")
+          : wallet,
     },
     "category-resolution.ts": {
       loadCategoryContext: async () => {
@@ -276,7 +281,12 @@ async function handlerFixture(options = {}) {
       explicitWalletCaptureIdempotencyKey: walletCapture.explicitWalletCaptureIdempotencyKey,
       getLocalYyyyMmDdInTimeZone: () => "2024-09-26",
       resolveNotificationCaptureSource: (source) => source,
-      resolveWalletCaptureAccountForCurrency: async () => wallet,
+      isCaptureStoredInSpace: walletCapture.isCaptureStoredInSpace,
+      unavailableCaptureWallet: walletCapture.unavailableCaptureWallet,
+      resolveWalletCaptureAccountForCurrency: async () =>
+        options.withoutPrimaryWallet
+          ? assert.fail("the primary wallet must not stand in")
+          : wallet,
     },
   };
   const context = createContext({
@@ -300,6 +310,10 @@ async function handlerFixture(options = {}) {
     fetch: async (url, init) => {
       requests.push({ url, body: JSON.parse(init.body) });
       if (options.saveError) throw options.saveError;
+      const answer = options.answer?.(url);
+      if (answer) {
+        return new Response(JSON.stringify(answer.payload), { status: answer.status });
+      }
       const payload = options.payload ?? {
         success: true,
         data: {
@@ -342,6 +356,8 @@ async function handlerFixture(options = {}) {
         clientCreatedAt: options.clientCreatedAt,
         idempotencyKey: "native-event",
         householdId: options.householdId,
+        accountId: options.accountId,
+        accountCurrency: options.accountCurrency,
         notification: options.notification ?? {
           packageName: "ios.shortcut.notification",
           title: "支払い完了",
@@ -1707,7 +1723,7 @@ test("changed notification, timestamp or source cannot reuse a checkpoint under 
 test("a checkpoint never bypasses current Plus, Space or wallet authorization", async () => {
   for (const [options, status] of [
     [{ entitled: false }, 403],
-    [{ scopeAllowed: false }, 403],
+    [{ walletCaptureEnabled: false }, 403],
     [{ accountAllowed: false }, 400],
   ]) {
     const response = await handlerFixture({
@@ -1979,10 +1995,6 @@ test("concurrent context reads keep every refusal in its original order and ever
   const malformed = await handlerFixture({ householdId: "not-a-space", scopeAllowed: false });
   assert.equal(malformed.status, 400);
   assert.equal(malformed.body.error, "Valid household id required");
-  const outside = await handlerFixture({ scopeAllowed: false, categoryError: new Error(privateFailure) });
-  assert.equal(outside.status, 403);
-  assert.equal(outside.body.code, "UNAUTHORIZED");
-  assert.equal(outside.body.error, "Destination scope is not accessible");
   const wrongWallet = await handlerFixture({ accountAllowed: false });
   assert.equal(wrongWallet.status, 400);
   assert.equal(wrongWallet.body.error, "Provided account does not belong to this scope");
@@ -2125,35 +2137,41 @@ test("a capture stored before the user left the Space is told apart from one nev
   const other = "00000000-0000-4000-8000-000000000009";
   // The key save-wallet-transaction stores this capture under.
   const key = `wallet_capture:${user}:wallet_capture|android|${user}|native-event|transaction`;
-  const saved = { user_id: user, wallet_capture_idempotency_key: key };
-  const merged = { user_id: user, exact_event_key: key, status: "duplicate" };
+  const saved = { user_id: user, household_id: household, wallet_capture_idempotency_key: key };
+  const merged = {
+    user_id: user, exact_event_key: key, status: "duplicate", duplicate_of_expense_id: "stored-row",
+  };
   const confirmed = {
     confirmed_by_user_id: user,
     idempotency_key: "native-event|transaction",
     status: "confirmed",
+    actual_transaction_id: "stored-row",
   };
-  const replay = async (options) => {
-    const response = await handlerFixture({
-      householdId: household,
-      scopeAllowed: false,
-      classify: async () => assert.fail("a refused capture never reaches a model"),
-      ...options,
-    });
-    assert.deepEqual(response.requests, [], "a refused capture is never sent to a save");
-    assert.deepEqual(response.writes, []);
-    return response;
-  };
+  const row = { id: "stored-row", household_id: household };
+  const replay = (options) => handlerFixture({
+    householdId: household,
+    scopeAllowed: false,
+    withoutPrimaryWallet: true,
+    ...options,
+  });
 
   for (const captureSource of ["ios_notification_shortcut", "android_notification"]) {
     for (const stored of [
       { expenses: [saved] },
       // Deleted since: it was stored all the same.
       { expenses: [{ ...saved, deleted_at: "2024-09-27T00:00:00Z" }] },
+      { wallet_capture_events: [merged], expenses: [row] },
+      // The payment it was merged into no longer exists.
       { wallet_capture_events: [merged] },
-      { recurring_occurrences: [confirmed] },
+      { recurring_occurrences: [confirmed], expenses: [row] },
     ]) {
-      const { status, body } = await replay({ captureSource, stored });
+      const { status, body, requests, writes } = await replay({
+        captureSource,
+        stored,
+        classify: async () => assert.fail("a refused capture never reaches a model"),
+      });
       assert.deepEqual([status, body], [403, { ...SAVED_NOT_ACCESSIBLE }], JSON.stringify(stored));
+      assert.deepEqual([requests, writes], [[], []], "a refused capture is never sent to a save");
     }
   }
   for (const stored of [
@@ -2164,9 +2182,20 @@ test("a capture stored before the user left the Space is told apart from one nev
     { wallet_capture_events: [{ ...merged, status: "failed" }] },
     { recurring_occurrences: [{ ...confirmed, confirmed_by_user_id: other }] },
     { recurring_occurrences: [{ ...confirmed, status: "pending" }] },
+    // Stored by an earlier attempt, in Personal already: its replay goes on.
+    { expenses: [{ ...saved, household_id: null }] },
+    { recurring_occurrences: [confirmed], expenses: [{ ...row, household_id: null }] },
   ]) {
-    const { status, body } = await replay({ stored });
-    assert.deepEqual([status, body.code], [403, "UNAUTHORIZED"], JSON.stringify(stored));
+    const { status, requests } = await replay({
+      stored,
+      proposal: { ...proposal, isRecurring: false },
+      payload: { success: true, data: { id: "saved" } },
+    });
+    assert.equal(status, 200, JSON.stringify(stored));
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].url.endsWith("/save-wallet-transaction"));
+    // The save resolves the Space the same way when it stores the payment.
+    assert.deepEqual([requests[0].body.householdId, "accountId" in requests[0].body], [household, false]);
   }
 });
 
@@ -2183,11 +2212,53 @@ test("a failed Space membership or stored-capture read is retryable, never a ref
   }
 });
 
-test("a recurring payment refused because the user left the Space meanwhile is UNAUTHORIZED, like any other capture", async () => {
-  const { status, body } = await handlerFixture({
+test("a recurring payment of a Space the user leaves while the notice is read is saved like any other capture", async () => {
+  const { status, body, requests } = await handlerFixture({
     householdId: household,
-    status: 403,
-    payload: { success: false, code: "OCCURRENCE_UNAUTHORIZED", error: "Not allowed" },
+    answer: (url) =>
+      url.endsWith("/confirm-recurring-occurrence")
+        ? { status: 403, payload: { success: false, code: "OCCURRENCE_UNAUTHORIZED", error: "Not allowed" } }
+        : { status: 200, payload: { success: true, data: { id: "saved" } } },
   });
-  assert.deepEqual([status, body.code], [403, "UNAUTHORIZED"]);
+  assert.deepEqual([status, body.data.id], [200, "saved"]);
+  assert.deepEqual(requests.map(({ url }) => url.split("/").at(-1)), [
+    "confirm-recurring-occurrence",
+    "save-wallet-transaction",
+  ]);
+  assert.equal(requests[1].body.householdId, household);
+});
+
+test("a capture for an archived or deleted wallet is read in that wallet's currency and saved without one", async () => {
+  const archived = { user_id: user, household_id: null, currency: "JPY", is_archived: true };
+  // A deleted wallet's currency is known only to a device that stored it.
+  for (const [walletRow, accountCurrency, currency] of [
+    [archived, "USD", "JPY"], [null, "JPY", "JPY"], [null, undefined, null], [null, "??", null],
+  ]) {
+    const contexts = [];
+    const options = {
+      accountId: wallet,
+      accountAllowed: false,
+      withoutPrimaryWallet: true,
+      walletRow,
+      accountCurrency,
+    };
+    const ordinary = await handlerFixture({
+      ...options,
+      classify: async (params) => {
+        contexts.push(params.accountCurrency);
+        return { ...proposal, isRecurring: false };
+      },
+      payload: { success: true, data: { id: "saved" } },
+    });
+    assert.deepEqual([ordinary.status, contexts], [200, [currency]]);
+    // The wallet is still named, so the save finds the same currency and
+    // stores no wallet instead of looking for the primary one.
+    assert.equal(ordinary.requests[0].body.accountId, wallet);
+    assert.equal(ordinary.requests[0].body.accountCurrency, accountCurrency);
+    // A payment of a series kept in that wallet confirms it, with no wallet.
+    const recurring = await handlerFixture(options);
+    assert.equal(recurring.status, 200);
+    assert.ok(recurring.requests[0].url.endsWith("/confirm-recurring-occurrence"));
+    assert.equal(recurring.requests[0].body.accountId, null);
+  }
 });

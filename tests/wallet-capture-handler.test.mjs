@@ -295,7 +295,11 @@ async function fixture(options = {}) {
       options.accountValid !== false &&
       (scope.currency == null ||
         scope.currency === (options.walletCurrency ?? "MYR")),
-    getAccountOrNull: async () => ({ currency: options.walletCurrency ?? "MYR" }),
+    // options.walletRow: the wallet as stored; null once it was deleted.
+    getAccountOrNull: async () =>
+      options.walletRow === undefined
+        ? { currency: options.walletCurrency ?? "MYR" }
+        : options.walletRow,
     reportEdgeFunctionError: async (report) => reports.push(report),
     // Pass-through: these tests read the handler's own reports. The real
     // request wrapper is covered by _tests/edge_error_scope_coverage_test.ts.
@@ -689,6 +693,99 @@ test("an Apple Pay capture without a currency is saved in its wallet's currency"
   assert.equal(f.inserts[0].currency, "CZK");
   assert.equal(f.inserts[0].amount_cents, 86240);
   assert.equal(f.inserts[0].account_id, wallet);
+});
+
+const ownWallet = { user_id: user, household_id: null, currency: "CZK", is_archived: false };
+for (const [how, walletRow, currency] of [
+  ["archived", { ...ownWallet, is_archived: true }, "CZK"],
+  // Nothing says what the wallet's currency was: the preferred one, as for a
+  // capture that never had a wallet.
+  ["deleted", null, "EUR"],
+]) {
+  for (const source of ["ios_wallet_shortcut", "android_notification_listener"]) {
+    test(`${source}: a capture for a wallet that was ${how} is saved with no wallet`, async () => {
+      // The fixture has no resolve_default_account: looking for the primary
+      // wallet instead would fail the capture.
+      const f = await fixture({
+        claim: { status: "claimed", claimId: "capture-owner" },
+        preferredCurrency: "EUR",
+        accountValid: false,
+        walletRow,
+      });
+      const result = await f.send(source, {
+        transaction: { merchantName: "Albert", amount: 862.4 },
+      });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(
+        [f.inserts.length, f.inserts[0].account_id, f.inserts[0].currency, f.inserts[0].amount_cents],
+        [1, null, currency, 86240],
+      );
+    });
+  }
+}
+
+test("a notice read in the currency of a wallet that is gone is saved in it, with no wallet", async () => {
+  // A deleted wallet's currency is the one the device stored with the choice.
+  for (const [walletRow, accountCurrency] of [
+    [{ ...ownWallet, is_archived: true }, undefined],
+    [null, "czk"],
+  ]) {
+    const f = await fixture({
+      claim: { status: "claimed", claimId: "capture-owner" },
+      preferredCurrency: "EUR",
+      internalService: true,
+      accountValid: false,
+      walletRow,
+    });
+    const result = await f.send("android_notification_listener", {
+      accountCurrency,
+      transaction: {
+        merchantName: "Albert", amount: 862.4, currency: "CZK",
+        currencyEvidenceType: "ai_account_context",
+      },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual([f.inserts[0].account_id, f.inserts[0].currency], [null, "CZK"]);
+  }
+});
+
+test("the currency a device states for its wallet does not replace that of an existing one", async () => {
+  const f = await fixture({ claim: { status: "claimed", claimId: "capture-owner" }, walletCurrency: "CZK" });
+  await f.send("ios_wallet_shortcut", {
+    accountCurrency: "EUR",
+    transaction: { merchantName: "Albert", amount: 862.4 },
+  });
+  assert.equal(f.inserts[0].currency, "CZK");
+});
+
+test("a wallet that is not the user's is refused, archived or not", async () => {
+  for (const is_archived of [false, true]) {
+    const f = await fixture({
+      accountValid: false,
+      walletRow: { ...ownWallet, user_id: "99999999-9999-4999-8999-999999999999", is_archived },
+    });
+    assert.equal((await f.send("ios_wallet_shortcut")).status, 400);
+    assert.deepEqual([f.rpcCalls.length, f.inserts.length], [0, 0]);
+  }
+});
+
+test("a capture without a currency for a wallet in a Space the user left keeps that wallet's currency", async () => {
+  const f = await fixture({
+    claim: { status: "claimed", claimId: "capture-owner" },
+    preferredCurrency: "EUR",
+    memberships: [],
+    walletRow: { user_id: "99999999-9999-4999-8999-999999999999",
+      household_id: "33333333-3333-4333-8333-333333333333", currency: "CZK", is_archived: false },
+  });
+  const result = await f.send("ios_wallet_shortcut", {
+    householdId: "33333333-3333-4333-8333-333333333333",
+    transaction: { merchantName: "Albert", amount: 862.4 },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(
+    [f.inserts[0].household_id, f.inserts[0].account_id, f.inserts[0].currency],
+    [null, null, "CZK"],
+  );
 });
 
 test("an Apple Pay capture whose explicit currency contradicts its wallet is refused", async () => {
@@ -1243,7 +1340,7 @@ test("resolver on: a space capture uses that space's learning only, after member
   assert.equal(own.categoryReviews, 0);
 });
 
-test("resolver on: a space the user does not belong to is refused before any lookup", async () => {
+test("resolver on: a capture for a space the user is not in is saved to Personal without that space's learning", async () => {
   const f = await resolverOn({
     reviewCategory: "dining out",
     memberships: [{ household_id: SPACE, user_id: OTHER_USER }],
@@ -1257,12 +1354,15 @@ test("resolver on: a space the user does not belong to is refused before any loo
     isPortfolio: true,
     transaction: purchase(),
   });
-  assert.equal(result.status, 403);
-  assert.equal(result.body.code, "UNAUTHORIZED");
-  assert.equal(f.inserts.length, 0);
-  assert.deepEqual(f.rpcCalls, []);
-  assert.deepEqual(callsTo(f, PREFERENCE_READ), []);
-  assert.equal(f.categoryReviews, 0);
+  assertSaved(result, f, "dining out");
+  assert.deepEqual(
+    [f.inserts[0].household_id, f.inserts[0].account_id],
+    [null, null],
+  );
+  assert.equal(
+    f.rpcCalls.find(({ name }) => name === MATCH_RPC.slice(4)).args.p_household_id,
+    null,
+  );
 });
 
 for (const [source, storedKey] of [
@@ -1280,27 +1380,62 @@ for (const [source, storedKey] of [
         idempotencyKey: "capture-1",
         transaction: purchase(),
       });
-      assert.equal(f.inserts.length, 0);
-      assert.deepEqual(f.rpcCalls, []);
-      return { status, body: JSON.parse(JSON.stringify(body)) };
+      return { status, body: JSON.parse(JSON.stringify(body)), inserts: f.inserts, rpcCalls: f.rpcCalls };
     };
-    const stored = { id: "row", user_id: user, wallet_capture_idempotency_key: storedKey };
-    assert.deepEqual(await send({ stored: [stored] }), {
-      status: 403,
-      body: { ...SAVED_NOT_ACCESSIBLE },
-    });
+    const refused = async (options, expected) => {
+      const { status, body, inserts, rpcCalls } = await send(options);
+      assert.deepEqual([inserts.length, rpcCalls.length], [0, 0]);
+      assert.deepEqual({ status, body }, expected);
+    };
+    const stored = {
+      id: "row", user_id: user, household_id: SPACE,
+      wallet_capture_idempotency_key: storedKey,
+    };
+    const notAccessible = { status: 403, body: { ...SAVED_NOT_ACCESSIBLE } };
+    await refused({ stored: [stored] }, notAccessible);
     // Merged into the same purchase reported by another source.
-    const merged = { id: "event", user_id: user, exact_event_key: storedKey, status: "duplicate" };
-    assert.deepEqual(await send({ events: [merged] }), {
-      status: 403,
-      body: { ...SAVED_NOT_ACCESSIBLE },
-    });
-    const unsaved = await send({ events: [{ ...merged, status: "failed" }] });
-    assert.deepEqual([unsaved.status, unsaved.body.code], [403, "UNAUTHORIZED"]);
-    for (const rows of [[], [{ ...stored, user_id: OTHER_USER }]]) {
-      const reply = await send({ stored: rows });
-      assert.deepEqual([reply.status, reply.body.code], [403, "UNAUTHORIZED"]);
+    const merged = {
+      id: "event", user_id: user, exact_event_key: storedKey, status: "duplicate",
+      duplicate_of_expense_id: "other-report",
+    };
+    const other = { id: "other-report", user_id: user, household_id: SPACE };
+    await refused({ events: [merged], stored: [other] }, notAccessible);
+    // The payment it was merged into no longer exists: it was stored all the same.
+    await refused({ events: [merged] }, notAccessible);
+    // Never stored: saved to Personal, with no wallet (owner decision).
+    for (const options of [
+      {},
+      { events: [{ ...merged, status: "failed" }] },
+      { stored: [{ ...stored, user_id: OTHER_USER }] },
+    ]) {
+      const { status, body, inserts, rpcCalls } = await send({ claim: claimed, ...options });
+      assert.deepEqual([status, body.duplicate], [200, false], JSON.stringify(body));
+      assert.deepEqual(
+        [inserts.length, inserts[0].household_id, inserts[0].account_id, inserts[0].wallet_capture_idempotency_key],
+        [1, null, null, storedKey],
+      );
+      // Later reports of this payment still find it by the Space they ask for.
+      const { args } = rpcCalls.find(({ name }) => name === "claim_wallet_capture_event_v3");
+      assert.deepEqual(
+        [args.p_scope_key, args.p_household_id, args.p_account_id],
+        [`${SPACE}:household`, null, null],
+      );
     }
+    // The reply of that save was lost: its retry gets the Personal transaction.
+    const personal = { ...stored, household_id: null };
+    const replay = await send({
+      stored: [personal],
+      claim: { status: "duplicate", expenseId: "row", amountCents: 1299, currency: "MYR", category: "food" },
+    });
+    assert.deepEqual([replay.status, replay.body.duplicate, replay.body.data.id], [200, true, "row"]);
+    assert.equal(replay.inserts.length, 0);
+    // Another report of the payment was stored in the space before the user left.
+    const joined = await send({
+      stored: [other],
+      claim: { status: "duplicate", expenseId: "other-report", amountCents: 1299, currency: "MYR", category: "food" },
+    });
+    assert.deepEqual({ status: joined.status, body: joined.body }, notAccessible);
+    assert.equal(joined.inserts.length, 0);
     // A failed read is retryable, never a verdict.
     for (const table of ["household_members", "expenses", "wallet_capture_events"]) {
       const reply = await send({ stored: [stored], fail: { [table]: { message: "x" } } });

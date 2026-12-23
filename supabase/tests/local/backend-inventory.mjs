@@ -77,7 +77,8 @@ export const liveSuites = {
     "update-transactions-batch",
   ],
   "automation-journeys.local.mjs": [
-    "classify-notification-capture", "email-import-review-inspect", "email-import-review-submit", "file-import-maintenance",
+    "archive-wallet", "classify-notification-capture", "delete-wallet", "email-import-review-inspect", "email-import-review-submit",
+    "file-import-maintenance",
     "list-wallets", "save-expense", "save-income", "save-transactions-batch", "save-wallet", "save-wallet-transaction",
     "siri-assistant",
     "update-wallet-capture-setting",
