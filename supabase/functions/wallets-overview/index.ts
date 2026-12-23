@@ -8,6 +8,7 @@ import {
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
+import { bankWalletHistoryStarts } from "../shared/bank-wallet-history-start.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -35,6 +36,7 @@ interface WalletRow {
   exclude_from_analytics: boolean;
   current_balance_cents?: number;
   has_provider_balance?: boolean;
+  bank_history_start?: string | null;
 }
 
 interface WalletTransaction {
@@ -48,6 +50,7 @@ interface WalletTransaction {
   rawText: string | null;
   splitGroupId: string | null;
   walletId: string | null;
+  bankAccountId: string | null;
   type: string;
   analyticsIsFinal: boolean;
   analyticsSpendingMultiplier: number;
@@ -90,8 +93,10 @@ interface WalletTransfer {
 interface WalletSnapshot {
   totalIncomeCents: number;
   totalSpentCents: number;
-  netWorthCents: number;
-  walletBalances: Record<string, number>;
+  /** Null when a counted bank wallet's balance is not known for that month. */
+  netWorthCents: number | null;
+  /** Null: a bank wallet before its first imported entry. */
+  walletBalances: Record<string, number | null>;
 }
 
 const projectedRecurringExpenseIdPattern = /^recurring_(.+)_([0-9]{8})$/;
@@ -270,6 +275,47 @@ function buildWalletAvailableMonths(
   return months;
 }
 
+/**
+ * A bank wallet's balance at [endExclusive], worked out backwards from the
+ * balance the bank reports today; null before its first imported entry.
+ *
+ * Only the bank's own rows move its balance: rows added by hand and transfers
+ * recorded in the app are left out. Rows older than the current link no longer
+ * name their bank account (the bank was reconnected), so those all count.
+ */
+function pastBankWalletBalance(
+  wallet: WalletRow,
+  transactions: WalletTransaction[],
+  endExclusive: Date,
+): number | null {
+  const start = parseDateOnly(wallet.bank_history_start);
+  if (!start || start.getTime() >= endExclusive.getTime()) return null;
+  const rows = transactions.filter(
+    (row) =>
+      row.walletId === wallet.id &&
+      extractRecurringTransactionIdFromProjectedExpenseId(row.id) == null,
+  );
+  const isLinked = (row: WalletTransaction) =>
+    row.bankAccountId != null &&
+    row.bankAccountId === wallet.linked_bank_account_id;
+  const linkedSince = rows.filter(isLinked).reduce(
+    (first, row) => Math.min(first, row.date.getTime()),
+    Infinity,
+  );
+  let balanceCents = toNumber(wallet.current_balance_cents);
+  for (const row of rows) {
+    if (!row.analyticsIsFinal || row.date.getTime() < endExclusive.getTime()) {
+      continue;
+    }
+    if (!isLinked(row) && row.date.getTime() >= linkedSince) continue;
+    const amountCents = Math.abs(row.amountCents);
+    balanceCents += row.type.toLowerCase() === "income"
+      ? -amountCents
+      : amountCents;
+  }
+  return balanceCents;
+}
+
 // Balances are cumulative up to the end of the month; income and spending
 // count only that month (Mobile's buildWalletSnapshot with periodStart).
 function buildWalletSnapshot(
@@ -305,22 +351,22 @@ function buildWalletSnapshot(
     }
   }
 
-  const walletBalances: Record<string, number> = {};
+  const ledgerBalances: Record<string, number> = {};
   for (const wallet of wallets) {
-    walletBalances[wallet.id] = toNumber(wallet.opening_balance_cents);
+    ledgerBalances[wallet.id] = toNumber(wallet.opening_balance_cents);
   }
 
   for (const transaction of filteredTransactions) {
     const resolvedWalletId = resolveTransactionWalletId(transaction, wallets);
-    if (!resolvedWalletId || !(resolvedWalletId in walletBalances)) {
+    if (!resolvedWalletId || !(resolvedWalletId in ledgerBalances)) {
       continue;
     }
 
     const amountCents = Math.abs(transaction.amountCents);
     if (transaction.type.toLowerCase() === "income") {
-      walletBalances[resolvedWalletId] += amountCents;
+      ledgerBalances[resolvedWalletId] += amountCents;
     } else {
-      walletBalances[resolvedWalletId] -= amountCents;
+      ledgerBalances[resolvedWalletId] -= amountCents;
     }
   }
 
@@ -328,25 +374,45 @@ function buildWalletSnapshot(
   // income nor spending.
   for (const transfer of transfers) {
     if (transfer.date.getTime() >= endExclusive.getTime()) continue;
-    if (transfer.fromAccountId in walletBalances) {
-      walletBalances[transfer.fromAccountId] -= transfer.amountCents;
+    if (transfer.fromAccountId in ledgerBalances) {
+      ledgerBalances[transfer.fromAccountId] -= transfer.amountCents;
     }
-    if (transfer.toAccountId in walletBalances) {
-      walletBalances[transfer.toAccountId] += transfer.toAmountCents;
+    if (transfer.toAccountId in ledgerBalances) {
+      ledgerBalances[transfer.toAccountId] += transfer.toAmountCents;
     }
   }
 
-  const netWorthCents = Object.entries(walletBalances).reduce(
-    (sum, [walletId, value]) =>
-      excludedWalletIds.has(walletId) ? sum : sum + value,
-    0,
-  );
+  const walletBalances: Record<string, number | null> = { ...ledgerBalances };
+  for (const wallet of wallets) {
+    if (!wallet.has_provider_balance) continue;
+    walletBalances[wallet.id] = pastBankWalletBalance(
+      wallet,
+      transactions,
+      endExclusive,
+    );
+  }
   return {
     totalIncomeCents,
     totalSpentCents,
-    netWorthCents,
+    netWorthCents: sumWalletBalances(walletBalances, excludedWalletIds),
     walletBalances,
   };
+}
+
+/** A total without one of its wallets would read as 0 for that wallet. */
+function sumWalletBalances(
+  walletBalances: Record<string, number | null>,
+  excludedWalletIds: Set<string>,
+): number | null {
+  return Object.entries(walletBalances).reduce<number | null>(
+    (sum, [walletId, value]) =>
+      excludedWalletIds.has(walletId)
+        ? sum
+        : sum == null || value == null
+        ? null
+        : sum + value,
+    0,
+  );
 }
 
 function applyCurrentWalletBalances(
@@ -367,11 +433,7 @@ function applyCurrentWalletBalances(
   return {
     ...snapshot,
     walletBalances,
-    netWorthCents: Object.entries(walletBalances).reduce(
-      (sum, [walletId, balance]) =>
-        excludedWalletIds.has(walletId) ? sum : sum + balance,
-      0,
-    ),
+    netWorthCents: sumWalletBalances(walletBalances, excludedWalletIds),
   };
 }
 
@@ -552,6 +614,7 @@ function projectRecurringTransactions(
         rawText: recurring.description,
         splitGroupId: recurring.splitGroupId,
         walletId: recurring.accountId,
+        bankAccountId: null,
         type: recurring.type,
         analyticsIsFinal: true,
         analyticsSpendingMultiplier:
@@ -859,13 +922,21 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
             wallet.has_provider_balance = true;
           }
         }
+        const historyStarts = await bankWalletHistoryStarts(
+          supabase,
+          wallets.filter((wallet) => wallet.has_provider_balance)
+            .map((wallet) => wallet.id),
+        );
+        for (const wallet of wallets) {
+          wallet.bank_history_start = historyStarts.get(wallet.id) ?? null;
+        }
       }
     }
 
     let actualTransactionsQuery = supabase
       .from("expenses")
       .select(
-        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
+        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, bank_account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
       )
       .eq("is_recurring", false)
       .is("deleted_at", null)
@@ -910,6 +981,9 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
       rawText: row.raw_text == null ? null : `${row.raw_text}`,
       splitGroupId: row.split_group_id == null ? null : `${row.split_group_id}`,
       walletId: row.account_id == null ? null : `${row.account_id}`,
+      bankAccountId: row.bank_account_id == null
+        ? null
+        : `${row.bank_account_id}`,
       type: `${row.type ?? "expense"}`,
       analyticsIsFinal: row.analytics_is_final != false,
       analyticsSpendingMultiplier: toNumber(row.analytics_spending_multiplier),
@@ -1014,6 +1088,7 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
             ? null
             : `${row.split_group_id}`,
           walletId: row.account_id == null ? null : `${row.account_id}`,
+          bankAccountId: null,
           type: `${row.type ?? "expense"}`,
           analyticsIsFinal: true,
           analyticsSpendingMultiplier: income ? 0 : 1,

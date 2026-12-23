@@ -9,11 +9,13 @@ let handler: (req: Request) => Response | Promise<Response> = () =>
 
 /** Answers wallets-overview from in-memory tables; today is 2026-12-10. */
 async function overview(
-  { bank, wallet = {}, expenses = [], transfers = [], months }: {
+  { bank, wallet = {}, cash, expenses = [], transfers = [], start, months }: {
     bank: Row | null;
     wallet?: Row;
+    cash?: Row;
     expenses?: Row[];
     transfers?: Row[];
+    start?: string;
     months?: string[];
   },
 ) {
@@ -38,9 +40,12 @@ async function overview(
       exclude_from_analytics: false,
       linked_bank_account_id: bank ? "bank" : null,
       ...wallet,
-    }],
+    }, ...(cash ? [{ id: "cash", currency: "EUR", ...cash }] : [])],
     bank_accounts: bank ? [{ id: "bank", ...bank }] : [],
     get_wallet_ledger_totals_v1: [],
+    get_bank_wallet_history_starts_v1: bank
+      ? [{ account_id: "wallet", first_date: start ?? null }]
+      : [],
   };
   globalThis.fetch = (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -118,4 +123,103 @@ Deno.test("wallets-overview shows an overpaid card or loan in the user's favour"
     assertEquals(data.wallets[0].current_balance_cents, walletCents);
     assertEquals(data.month_snapshots[0].net_worth_cents, walletCents);
   }
+});
+
+const month = (data: { month_snapshots: Row[] }, start: string) => {
+  const row = data.month_snapshots.find((item) => item.month_start === start)!;
+  return [
+    row.net_worth_cents,
+    Object.fromEntries(
+      (row.wallet_balances as Row[]).map((
+        item,
+      ) => [item.wallet_id, item.balance_cents]),
+    ),
+  ];
+};
+
+Deno.test("past net worth of a bank wallet is worked back from today's bank balance, and is unknown before the first import", async () => {
+  const linked = { bank_account_id: "bank" };
+  const input = {
+    bank: { type: "depository", provider_balance_current_cents: 200000 },
+    cash: { opening_balance_cents: 50000 },
+    start: "2026-10-05",
+    months: ["2026-12-01", "2026-11-01", "2026-10-01", "2026-09-01"],
+    expenses: [
+      { date: "2026-08-02", amount_cents: 1000, account_id: "cash" },
+      { date: "2026-10-05", amount_cents: 300, ...linked },
+      { date: "2026-11-20", amount_cents: 50000, type: "income", ...linked },
+      { date: "2026-12-01", amount_cents: 20000, ...linked },
+      {
+        date: "2026-12-09",
+        amount_cents: 777,
+        analytics_is_final: false,
+        ...linked,
+      },
+      // Added by hand: the bank's balance never moved for these.
+      { date: "2026-12-05", amount_cents: 9900 },
+      { date: "2026-09-10", amount_cents: 1234 },
+    ],
+    transfers: [{
+      id: "transfer",
+      from_account_id: "wallet",
+      to_account_id: "cash",
+      amount_cents: 4000,
+      to_amount_cents: 4000,
+      date: "2026-12-06",
+    }],
+  };
+  const data = await overview(input);
+  assertEquals(data.wallets[0].bank_history_start, "2026-10-05");
+  assertEquals(month(data, "2026-11-01"), [
+    220000 + 49000,
+    { wallet: 220000, cash: 49000 },
+  ]);
+  assertEquals(month(data, "2026-10-01"), [
+    170000 + 49000,
+    { wallet: 170000, cash: 49000 },
+  ]);
+  // Before the first imported entry there is no figure, also not in the total.
+  assertEquals(month(data, "2026-09-01"), [null, {
+    wallet: null,
+    cash: 49000,
+  }]);
+  assertEquals(
+    data.history.net_worth_series.map((
+      point: Row,
+    ) => [point.month_start, point.net_worth_cents]),
+    [
+      ["2026-08-01", null],
+      ["2026-09-01", null],
+      ["2026-10-01", 219000],
+      ["2026-11-01", 269000],
+      ["2026-12-01", 250000],
+    ],
+  );
+
+  // A wallet left out of the total doesn't hide it.
+  const excluded = await overview({
+    ...input,
+    wallet: { exclude_from_analytics: true },
+  });
+  assertEquals(month(excluded, "2026-09-01"), [
+    49000,
+    { wallet: null, cash: 49000 },
+  ]);
+});
+
+Deno.test("after a reconnect the older imported rows still count in the bank wallet's past", async () => {
+  const data = await overview({
+    bank: { type: "depository", provider_balance_current_cents: 100000 },
+    start: "2026-09-03",
+    months: ["2026-10-01", "2026-09-01"],
+    expenses: [
+      // Imported by the earlier link: they no longer name a bank account.
+      { date: "2026-09-03", amount_cents: 500 },
+      { date: "2026-10-20", amount_cents: 700 },
+      { date: "2026-11-15", amount_cents: 900, bank_account_id: "bank" },
+      { date: "2026-11-16", amount_cents: 40 },
+    ],
+  });
+  assertEquals(month(data, "2026-10-01"), [100900, { wallet: 100900 }]);
+  assertEquals(month(data, "2026-09-01"), [101600, { wallet: 101600 }]);
 });

@@ -1012,6 +1012,8 @@ test("regression: a disconnected bank keeps its wallet's balance; reconnecting i
   assert.deepEqual(await sqlJson(`select id, linked_bank_account_id as bank, name from public.accounts
     where user_id = ${literal(owner.id)}`), [{ id: wallet.id, bank: reconnected.id, name: "My checking" }]);
   assert.deepEqual(await walletBalance(owner, wallet.id), [240_000, true]);
+  assert.equal((await ok(owner, "list-wallets", { currency: "USD" })).data[0].bank_history_start, day(1),
+    "past balances reach back to the first entry of the earlier link");
 
   const after = await plaidRows(owner.id);
   const rows = byTxn(after);
