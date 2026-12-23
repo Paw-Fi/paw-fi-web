@@ -1688,7 +1688,7 @@ test("regression: without history a start-date change (\"update-expense\") moves
 // projected again next to the payment: a double count in Pockets.
 const excludedDates = async (caller, seriesId) =>
   [...((await template(caller, seriesId)).recurrence_rule.excluded_dates ?? [])].sort();
-// The read wallets-overview and month reviews use for dated series: [date, amount].
+// The read month reviews use for dated series: [date, amount].
 const projectedRpc = async (caller, seriesId, start, endExclusive, householdId = null) =>
   unwrap(await caller.client.rpc("get_projected_scoped_recurring_expenses_v1", {
     p_user_id: caller.id, p_scope: householdId ? "household" : "personal", p_household_id: householdId,

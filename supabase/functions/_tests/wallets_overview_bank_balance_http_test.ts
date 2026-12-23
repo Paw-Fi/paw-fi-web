@@ -7,13 +7,30 @@ const originalServe = Deno.serve;
 let handler: (req: Request) => Response | Promise<Response> = () =>
   new Response();
 
+/** One reply of the API: at most 1,000 rows, whatever the caller asked for. */
+function page(url: URL, rows: Row[]) {
+  const after = url.searchParams.get("id")?.replace("gt.", "") ?? "";
+  return rows.filter((row) => `${row.id}` > after)
+    .sort((a, b) => `${a.id}` < `${b.id}` ? -1 : 1).slice(0, 1000);
+}
+
 /** Answers wallets-overview from in-memory tables; today is 2026-12-10. */
 async function overview(
-  { bank, wallet = {}, cash, expenses = [], transfers = [], start, months }: {
+  {
+    bank,
+    wallet = {},
+    cash,
+    expenses = [],
+    series = [],
+    transfers = [],
+    start,
+    months,
+  }: {
     bank: Row | null;
     wallet?: Row;
     cash?: Row;
     expenses?: Row[];
+    series?: Row[];
     transfers?: Row[];
     start?: string;
     months?: string[];
@@ -52,9 +69,11 @@ async function overview(
     const table = url.pathname.split("/").pop()!;
     let data = tables[table] ?? [];
     if (table === "expenses") {
-      data = url.searchParams.get("is_recurring") === "eq.false"
-        ? expenses.map((row, index) => ({
-          id: `row-${index}`,
+      const isRecurring = url.searchParams.get("is_recurring") === "eq.true";
+      data = page(
+        url,
+        (isRecurring ? series : expenses).map((row, index) => ({
+          id: `row-${`${index}`.padStart(5, "0")}`,
           user_id: user,
           currency: "EUR",
           account_id: "wallet",
@@ -62,14 +81,14 @@ async function overview(
           analytics_is_final: true,
           analytics_spending_multiplier: 1,
           ...row,
-        }))
-        : [];
+        })),
+      );
     }
     if (table === "account_transfers") {
       const column = url.searchParams.has("from_account_id")
         ? "from_account_id"
         : "to_account_id";
-      data = transfers.filter((row) => row[column] === "wallet");
+      data = page(url, transfers.filter((row) => row[column] === "wallet"));
     }
     return Promise.resolve(
       new Response(JSON.stringify(data), {
@@ -222,4 +241,42 @@ Deno.test("after a reconnect the older imported rows still count in the bank wal
   });
   assertEquals(month(data, "2026-10-01"), [100900, { wallet: 100900 }]);
   assertEquals(month(data, "2026-09-01"), [101600, { wallet: 101600 }]);
+});
+
+Deno.test("a wallet with more entries than the API returns at once keeps every entry in its history", async () => {
+  const data = await overview({
+    bank: null,
+    wallet: { opening_balance_cents: 500000 },
+    months: ["2026-11-01", "2026-09-01"],
+    expenses: Array.from({ length: 1500 }, (_, index) => ({
+      date: index < 1000 ? "2026-09-10" : "2026-11-10",
+      amount_cents: 100,
+    })),
+    transfers: Array.from({ length: 1100 }, (_, index) => ({
+      id: `transfer-${`${index}`.padStart(5, "0")}`,
+      from_account_id: "wallet",
+      to_account_id: "elsewhere",
+      amount_cents: 10,
+      to_amount_cents: 10,
+      date: "2026-11-12",
+    })),
+  });
+  assertEquals(month(data, "2026-09-01"), [400000, { wallet: 400000 }]);
+  assertEquals(month(data, "2026-11-01"), [339000, { wallet: 339000 }]);
+});
+
+Deno.test("a recurring payment nobody confirmed stays out of the wallet history", async () => {
+  const data = await overview({
+    bank: null,
+    wallet: { opening_balance_cents: 200000 },
+    months: ["2026-11-01"],
+    expenses: [{ date: "2026-11-03", amount_cents: 2500 }],
+    series: [{
+      date: "2026-11-01",
+      amount_cents: 80000,
+      recurrence_rule: { frequency: "monthly", anchorDate: "2026-11-01" },
+    }],
+  });
+  assertEquals(month(data, "2026-11-01"), [197500, { wallet: 197500 }]);
+  assertEquals(data.month_snapshots[0].spent_total_cents, 2500);
 });

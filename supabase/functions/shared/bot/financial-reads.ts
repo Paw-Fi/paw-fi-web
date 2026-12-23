@@ -221,7 +221,6 @@ async function readWalletHistory(
     ...(known.length < series.length
       ? { no_total_known_before: known[0]?.month_start ?? null }
       : {}),
-    includes_scheduled: true,
   };
 }
 
