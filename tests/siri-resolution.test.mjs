@@ -257,7 +257,7 @@ test("model-derived writes use the confirmed cycle without reinterpreting a chan
   assert.equal(app.writes[0].total_budget_cents, 10000);
 });
 
-test("old budget requests keep their USD target and clamp short financial months", async () => {
+test("old budget requests use the user's own currency and clamp short financial months", async () => {
   const app = await setup({ profile: { financial_month_start_day: 31 }, realBudget: true });
   const result = await app.send({
     action: "budget.set_total", resolutionVersion: undefined, amount: 100,
@@ -266,7 +266,33 @@ test("old budget requests keep their USD target and clamp short financial months
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.data.startDate, "2026-02-28");
   assert.equal(app.writes[0].period_month, "2026-02-01");
-  assert.equal(app.writes[0].currency, "USD");
+  assert.equal(app.writes[0].currency, "EUR");
+});
+
+test("a budget without a currency is in the user's own currency, a named one is kept", async () => {
+  const set = async (body, profile = {}) => {
+    const app = await setup({ realBudget: true, profile });
+    const result = await app.send({ action: "v2.budget.set_total", amount: 100, ...body });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return { currency: app.writes[0]?.currency, ...result.body.data };
+  };
+  const own = await set({});
+  assert.equal(own.currency, "EUR");
+  assert.match(own.speech, /^Set the EUR budget for your personal account to €100\.00/);
+  assert.equal((await set({ currency: "usd" })).currency, "USD");
+  // Only a user without a saved currency still gets the general default.
+  assert.equal((await set({}, { preferred_currency: null })).currency, "USD");
+
+  // A reworded period is confirmed in that currency too.
+  const plan = await set({ periodText: "先月" });
+  assert.equal(plan.currency, undefined);
+  assert.match(plan.question, /^Set the EUR budget/);
+
+  // Asking for the budget reads the same one.
+  const app = await setup();
+  const status = await app.send({ action: "v2.budget.status" });
+  assert.equal(status.status, 200, JSON.stringify(status.body));
+  assert.equal(app.budgetReads[0][4], "EUR");
 });
 
 test("legacy read actions still default to USD while versioned reads respect their currency contract", async () => {
@@ -293,7 +319,7 @@ test("model-free saved budget targets keep working on the versioned client", asy
   assert.equal(app.modelCalls.length, 0);
   assert.equal(app.writes[0].period_month, "2026-02-01");
   assert.equal(app.writes[0].household_id, space);
-  assert.equal(app.writes[0].currency, "USD");
+  assert.equal(app.writes[0].currency, "EUR");
 });
 
 test("duplicate Space names require scope clarification even when the models agree", async () => {

@@ -323,6 +323,11 @@ test("contracts: Siri saves through \"save-expense\" once per item, and \"siri-a
   const set = await ok(user, "siri-assistant", { action: "budget.set_total", amount: 300, currency: "EUR", periodMonth: "2026-10" });
   assert.equal(set.data.status, "complete");
   assert.deepEqual(await budgets(), [{ user_id: user.id, household_id: null, currency: "EUR", total_budget_cents: 30_000 }]);
+  // Without a currency the budget is in the user's own.
+  await sql(`insert into public.user_contacts (user_id, preferred_currency) values (${literal(user.id)}, 'EUR')
+    on conflict (user_id) do update set preferred_currency = 'EUR'`);
+  await ok(user, "siri-assistant", { action: "budget.set_total", amount: 400, periodMonth: "2026-10" });
+  assert.deepEqual(await budgets(), [{ user_id: user.id, household_id: null, currency: "EUR", total_budget_cents: 40_000 }]);
 });
 
 test("regression: \"save-expense\" and \"save-income\" never store a currency nobody chose as the user's preferred one", { timeout: 120_000 }, async () => {

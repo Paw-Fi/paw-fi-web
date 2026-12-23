@@ -14,6 +14,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { loadUserCurrency } from "../shared/user-preferred-currency.ts";
 import {
   makeBudgetConfirmation,
   readBudgetConfirmation,
@@ -270,13 +271,29 @@ function budgetReadOptions(
 }
 
 function requestedCurrency(body: SiriAssistantRequest) {
-  // A saved Set Budget action with a blank currency still targets USD after
-  // either the backend or the app is upgraded. Untargeted v2 spending can
-  // describe multiple currencies without changing a budget.
+  // Unversioned spending reads without a currency are in USD. Untargeted v2
+  // spending can describe multiple currencies. A budget without one is in the
+  // user's own currency (budgetCurrency).
   return currencyCode(body.currency) ??
-    (body.resolutionVersion == null || body.action?.startsWith("budget.")
+    (body.resolutionVersion == null && !body.action?.startsWith("budget.")
       ? "USD"
       : null);
+}
+
+/** The currency said for a budget, else the user's own, as in other entries. */
+async function budgetCurrency(
+  supabase: BudgetSupabaseClient,
+  userId: string,
+  requested: string | null,
+  preferredCurrency: string | null,
+) {
+  const { currency } = await loadUserCurrency({
+    supabase,
+    userId,
+    chosenCurrency: requested,
+    fallbackCurrency: preferredCurrency,
+  });
+  return currency;
 }
 
 function budgetAmountCents(amount: unknown, currency: string) {
@@ -301,7 +318,12 @@ async function buildBudgetStatusResponse(
   contactId: string | null,
   body: SiriAssistantRequestBody,
 ) {
-  const currency = requestedCurrency(body) || preferredCurrency || "USD";
+  const currency = await budgetCurrency(
+    supabase,
+    userId,
+    requestedCurrency(body),
+    preferredCurrency,
+  );
   const period = body.resolvedPeriod!;
   const periodMonth = period.budgetPeriod!;
   const rows = await spendingSnapshot(
@@ -708,8 +730,13 @@ Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
 
     switch (action) {
       case "budget.set_total": {
-        const currency = target?.currency ?? explicitCurrency ??
-          preferredCurrency ?? "USD";
+        const currency = target?.currency ??
+          await budgetCurrency(
+            budgetSupabase,
+            userId,
+            explicitCurrency,
+            preferredCurrency,
+          );
         const amountCents = target?.amountCents ??
           budgetAmountCents(body.amount, currency);
         const periodMonth = period.budgetPeriod!;
