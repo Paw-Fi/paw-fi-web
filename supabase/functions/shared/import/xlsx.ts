@@ -67,6 +67,61 @@ export function parseSignedAmountFromCell(
   return { amount: normalized, isNegative: hasNegative };
 }
 
+/**
+ * The text each section of a number format writes beside the number:
+ * [$€-407], "kr", \\$ or a bare £. A locale tag ([$-409]), a colour or a
+ * condition writes none. Read from the format itself: SheetJS shows [$-409]
+ * as "$" and refuses to format with a bare "£".
+ */
+function formatTexts(format: string): string[] {
+  const texts = [""];
+  const add = (text: string) => texts[texts.length - 1] += text;
+  for (let at = 0; at < format.length; at++) {
+    const char = format[at];
+    if (char === '"' || char === "[") {
+      const end = format.indexOf(char === '"' ? '"' : "]", at + 1);
+      const text = format.slice(at + 1, end < 0 ? undefined : end);
+      if (char === '"') add(text);
+      else if (text.startsWith("$")) add(` ${text.slice(1).split("-")[0]} `);
+      if (end < 0) break;
+      at = end;
+    } else if (char === "\\") {
+      add(format[++at] ?? "");
+    } else if (char === "_" || char === "*") {
+      at++; // Padding as wide as, or filled with, the next character.
+    } else if (char === ";") {
+      texts.push("");
+    } else if (format.slice(at, at + 7).toLowerCase() === "general") {
+      at += 6;
+    } else if (/[Ee]/.test(char) && "+-".includes(format[at + 1] || " ")) {
+      at++;
+    } else {
+      add("0123456789#?.,%@+-".includes(char) ? " " : char);
+    }
+  }
+  return texts.map((text) =>
+    text.split(/[\s()]+/).filter((word) => /[\p{L}\p{Sc}]/u.test(word)).join(" ")
+  );
+}
+
+/**
+ * A number whose cell format writes a sign, code or word beside it
+ * ("$"#,##0.00, [$€-407], [$USD]), as text that states it: "$ 5". That is how
+ * Excel stores most currencies; the value alone has lost it. Null for every
+ * other cell. What the text means is decided as if it were typed in the cell.
+ */
+// deno-lint-ignore no-explicit-any
+function amountWithFormatText(cell: any): string | null {
+  if (cell?.t !== "n" || typeof cell.z !== "string") return null;
+  if (XLSX.SSF.is_date(cell.z)) return null;
+  const texts = formatTexts(cell.z);
+  const section = cell.v < 0 ? 1 : cell.v === 0 ? 2 : 0;
+  // A section without text, such as "(0.00)" for negatives, is still in the
+  // currency the format shows for other values.
+  const text = texts[section] || texts.find(Boolean);
+  return text ? `${text} ${cell.v}` : null;
+}
+
 // ---------------------------------------------------------------------------
 // Header detection
 // ---------------------------------------------------------------------------
@@ -119,6 +174,7 @@ export function buildXlsxPreview(
     const wb = XLSX.read(buf, {
       type: "array",
       cellDates: requireComplete,
+      cellNF: true,
     }) as any;
     const sheetNames: string[] = Array.isArray(wb.SheetNames)
       ? wb.SheetNames
@@ -136,6 +192,10 @@ export function buildXlsxPreview(
       if (!requireComplete && totalRows >= MAX_TOTAL_ROWS) break;
       const sheet = wb.Sheets[sheetName];
       if (!sheet) continue;
+      for (const address of Object.keys(sheet)) {
+        const text = amountWithFormatText(sheet[address]);
+        if (text !== null) sheet[address] = { t: "s", v: text };
+      }
       // deno-lint-ignore no-explicit-any
       const rows: any[] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
       if (!Array.isArray(rows) || rows.length === 0) continue;
@@ -231,7 +291,7 @@ export function parseXlsxFromBytes(
   // deno-lint-ignore no-explicit-any
   let wb: any;
   try {
-    wb = XLSX.read(bytes, { type: "array", cellDates: true });
+    wb = XLSX.read(bytes, { type: "array", cellDates: true, cellNF: true });
   } catch (e) {
     return {
       success: false,
@@ -336,6 +396,7 @@ export function parseXlsxFromBytes(
       raw: true,
     });
     if (!Array.isArray(rows) || rows.length === 0) continue;
+    const { s: origin } = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
 
     // --- Detect header ---
     let columnMap: XlsxColumnMap | null = null;
@@ -415,20 +476,16 @@ export function parseXlsxFromBytes(
         : stripAmountsAndDates(joined) || joined;
 
       // --- Currency ---
-      // Without a currency column only the money cells can state a currency.
+      // A currency column decides. Without one, or where it is blank, only the
+      // cell that gives the amount can state a currency, in its text or format.
       // Words in a description are never read as currency codes.
       const currencyText = columnMap && columnMap.currency >= 0
         ? cells[columnMap.currency]
-        : columnMap
-        ? [columnMap.moneyOut, columnMap.moneyIn, columnMap.amount]
-          .filter((index) => index >= 0)
-          .map((index) => cells[index] || "")
-          .join(" ")
         : "";
-
       // --- Amount & Type ---
       let amountValue: number | null = null;
       let type: "expense" | "income" = "expense";
+      let amountColumn = -1;
 
       const debit = columnMap && columnMap.moneyOut >= 0
         ? parseSignedAmountFromCell(row[columnMap.moneyOut])
@@ -445,9 +502,11 @@ export function parseXlsxFromBytes(
       }
       if (debit && debit.amount > 0) {
         amountValue = debit.amount;
+        amountColumn = columnMap!.moneyOut;
         type = "expense";
       } else if (credit && credit.amount > 0) {
         amountValue = credit.amount;
+        amountColumn = columnMap!.moneyIn;
         type = "income";
       }
 
@@ -456,6 +515,7 @@ export function parseXlsxFromBytes(
         const parsed = parseSignedAmountFromCell(rows[i][columnMap.amount]);
         if (parsed) {
           amountValue = parsed.amount;
+          amountColumn = columnMap.amount;
           type = inferTypeFromText(joined);
         }
       }
@@ -485,10 +545,15 @@ export function parseXlsxFromBytes(
       }
 
       if (!rowDate) throw new Error("SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED");
-      const currency = columnMap && columnMap.currency >= 0
-        ? parseStructuredCurrency(currencyText || "", callerCurrency)
-        : detectCurrencyFromText(currencyText, callerCurrency) ||
-          callerCurrency;
+      const moneyText = amountColumn < 0 ? "" : amountWithFormatText(
+        sheet[XLSX.utils.encode_cell({
+          r: origin.r + i,
+          c: origin.c + amountColumn,
+        })],
+      ) ?? cells[amountColumn] ?? "";
+      const currency = currencyText
+        ? parseStructuredCurrency(currencyText, callerCurrency)
+        : detectCurrencyFromText(moneyText, callerCurrency) || callerCurrency;
 
       allItems.push({
         type,

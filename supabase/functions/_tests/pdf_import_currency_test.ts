@@ -6,7 +6,7 @@
 // document writes ("$"), and the apps send both to review. A currency the
 // user chose, or saved, keeps working as before.
 
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import * as XLSX from "https://esm.sh/xlsx@0.18.5?no-dts";
 import { encodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 import {
@@ -14,6 +14,7 @@ import {
   runAnalyzeExpense,
 } from "../shared/analyze-core.ts";
 import { readStatedCurrency } from "../shared/extracted-currency.ts";
+import { buildXlsxPreview, parseXlsxFromBytes } from "../shared/import/xlsx.ts";
 import { normalizePdfAnalysisResult } from "../shared/pdf-analysis/ai/parser.ts";
 import {
   buildPdfSystemPrompt,
@@ -371,5 +372,76 @@ Deno.test({
       assertEquals(await codes(none, {}), ["USD"]);
       assertEquals(await codes(none, { currency: "PHP" }), ["PHP"]);
     }
+  },
+});
+
+// Excel stores a currency as the cell's number format; the value is a number.
+const formatted = (rows: Array<[number, string, string?]>, origin = "A1") => {
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["Date", "Description", "Debit", "Currency"],
+    ...rows.map(([amount, , column]) => ["2026-12-01", "Coffee", amount, column ?? null]),
+  ], { origin });
+  const { r: top, c: left } = XLSX.utils.decode_cell(origin);
+  // The range Excel stores begins where the table does.
+  sheet["!ref"] = `${origin}:${XLSX.utils.encode_cell({ r: top + rows.length, c: left + 3 })}`;
+  rows.forEach(([, format], row) => sheet[XLSX.utils.encode_cell({ r: top + row + 1, c: left + 2 })].z = format);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "Sheet");
+  return new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }));
+};
+
+Deno.test("a currency that is only an Excel cell format is read as if written in the cell", () => {
+  const read = (format: string, chosen: string, amount = 5, column?: string) =>
+    parseXlsxFromBytes(formatted([[amount, format, column]]), "2026-12-16", chosen).items.map((item) => [item.amount, item.currency]);
+  const accounting = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)';
+  // One currency's sign or code is that currency, whatever was chosen.
+  for (const format of ["#,##0.00\\ [$€-407]", '#,##0.00\\ "€"']) assertEquals(read(format, "USD"), [[5, "EUR"]], format);
+  for (const format of ["[$USD]\\ #,##0.00", "#,##0.00\\ [$USD-409]"]) assertEquals(read(format, "EUR"), [[5, "USD"]], format);
+  // A shared sign is the chosen currency only when that is written with it.
+  for (const format of ['"$"#,##0.00', "[$$-409]#,##0.00", accounting]) {
+    assertEquals(read(format, "CAD", 5.25), [[5.25, "CAD"]], format);
+    for (const chosen of ["EUR", ""]) assertThrows(() => read(format, chosen), Error, "SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED");
+  }
+  assertEquals(read('#,##0.00\\ "kr"', "SEK"), [[5, "SEK"]]);
+  assertThrows(() => read("#,##0.00\\ [$kr-41D]", "EUR"), Error, "SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED");
+  // Nor is a sign, code or currency not known here ever the chosen one.
+  for (const format of ["£#,##0.00", "¥#,##0", "#,##0.00 [$лв.-402]", '#,##0.00\\ "лв."', "[$KWD] #,##0.000", '"QAR" 0.00', "[$B/.-180A] 0.00"]) {
+    assertThrows(() => read(format, "EUR"), Error, "SEMANTIC_FINANCIAL_EXTRACTION_REQUIRED", format);
+  }
+  for (const [format, currency] of [["₹#,##0.00", "INR"], ["#,##0.00 zł", "PLN"], ["R$ #,##0.00", "BRL"], ['"Total USD:" 0.00', "USD"]]) {
+    assertEquals(read(format, "EUR"), [[5, currency]], format);
+  }
+  // A locale tag names no currency, nor does a plain number format.
+  for (const format of ["[$-409]#,##0.00", "#,##0.00", "0.00E+00", "General", "0%", "[Red]0.00", "#,##0.00_);[Red](#,##0.00)"]) {
+    assertEquals(read(format, "EUR"), [[5, "EUR"]], format);
+  }
+  // Wherever the table starts, and only from the cell that gives the amount.
+  assertEquals(parseXlsxFromBytes(formatted([[5, "0.00"], [6, "[$USD] 0.00"]], "C5"), "2026-12-16", "EUR").items.map((item) => item.currency), ["EUR", "USD"]);
+  const two = XLSX.utils.aoa_to_sheet([["Date", "Description", "Debit", "Credit"], ["2026-12-01", "Refund", 0, 6]]);
+  two.C2.z = "[$€-407] 0.00";
+  two.D2.z = "[$USD] 0.00";
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, two, "Sheet");
+  const credit = parseXlsxFromBytes(new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" })), "2026-12-16", "EUR");
+  assertEquals(credit.items.map((item) => [item.type, item.amount, item.currency]), [["income", 6, "USD"]]);
+  // The row's own currency column still decides.
+  assertEquals(read('"$"#,##0.00', "PHP", 5, "EUR"), [[5, "EUR"]]);
+  assertEquals(
+    buildXlsxPreview(formatted([[5.25, '"$"#,##0.00'], [6, "[$-409]#,##0.00"], [7, "#,##0.00\\ [$€-407]"], [-8, '"£"0.00;(0.00)']]), true)!.split("\n").slice(2),
+    ['["2026-12-01","Coffee","$ 5.25"]', '["2026-12-01","Coffee",6]', '["2026-12-01","Coffee","€ 7"]', '["2026-12-01","Coffee","£ -8"]'],
+  );
+});
+
+Deno.test({
+  name: "a Home Excel file with a \"$\" cell format never becomes EUR",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const file = { filename: "a.xlsx", contentType: "application/octet-stream", data: encodeBase64(formatted([[5, '"$"#,##0.00']])) };
+    const items = [{ amount: 5, currency: "USD", currencySource: "stated", currencySymbol: "$" }];
+    const read = (importCurrency: string | null) => analyze({ file, items, importCurrency });
+    assertEquals(await read("EUR"), ["CURRENCY_UNRESOLVED", 422]);
+    assertEquals((await read("CAD") as unknown[][]).map((row) => row.slice(0, 2)), [[5, "CAD"]]);
+    assertEquals(await read(null), [[5, "$", "$", true]]);
   },
 });
