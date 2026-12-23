@@ -56,6 +56,8 @@ export interface Scenario {
   idempotency?: Map<string, Json>;
   // The user's preferred language (defaults to Spanish).
   language?: string;
+  // The user's saved currency (defaults to EUR); null for none.
+  preferredCurrency?: string | null;
   // Earlier messages of the conversation, oldest first.
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   expenses?: Json[];
@@ -253,6 +255,9 @@ export async function withBotBackend(
     : [];
   const storedKeys = scenario.savedKeys ?? new Set<string>();
   const language = scenario.language ?? "es";
+  const preferredCurrency = scenario.preferredCurrency === undefined
+    ? "EUR"
+    : scenario.preferredCurrency;
 
   const env: Record<string, string> = {
     TELEGRAM_BOT_TOKEN: "test-telegram-token",
@@ -286,7 +291,7 @@ export async function withBotBackend(
     user_contacts: () => [
       {
         id: CONTACT_ID,
-        preferred_currency: "EUR",
+        preferred_currency: preferredCurrency,
         preferred_language: language,
         preferred_timezone: "Europe/Madrid",
         preferred_space_id: null,
@@ -586,6 +591,8 @@ export async function withBotBackend(
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         return json({
           ...CONTEXT_ROW,
+          // As the database function does, which hides that none is saved.
+          preferred_currency: preferredCurrency ?? "USD",
           preferred_language: language,
           households: scenario.spaces ?? [],
           spaces: scenario.spaces ?? [],

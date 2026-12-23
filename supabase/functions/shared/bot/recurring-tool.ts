@@ -70,6 +70,8 @@ type ExecuteManageRecurringParams = {
   internalFunctionKey: string;
   userId: string;
   userCurrency: string;
+  /** Nobody chose `userCurrency`; it is only the default. */
+  userCurrencyIsFallback?: boolean;
   userTimezone: string;
   userMessageContent: string;
   // Stable identities for this turn's saves (see operation-key.ts).
@@ -1154,6 +1156,7 @@ export async function executeManageRecurringTool(
     const normalized = normalizeTransactionToolArgs(params.args, {
       date,
       currency: params.userCurrency,
+      currencyIsFallback: params.userCurrencyIsFallback,
       currencyEvidenceText: params.userMessageContent,
     });
     if (!normalized.ok) return toolErrorOf(normalized);
@@ -1206,6 +1209,7 @@ export async function executeManageRecurringTool(
         amount: transaction.amount,
         category: transaction.category,
         currency: currency.currency,
+        currencyIsFallback: !wallet.accountId && transaction.currencyIsFallback,
         date: transaction.date!,
         description: transaction.description,
         merchant: transaction.merchant,

@@ -81,7 +81,7 @@ import {
   loadSessionState,
 } from "../shared/bot/session-state.ts";
 import {
-  loadLatestUserPreferredCurrency,
+  loadUserCurrency,
   normalizePreferredCurrency,
 } from "../shared/user-preferred-currency.ts";
 
@@ -664,6 +664,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     const userCurrency = normalizePreferredCurrency(
       contactRow?.preferred_currency,
     );
+    const userCurrencyIsFallback = !contactRow?.preferred_currency;
     const userLang = resolvePreferredReplyLanguage(
       contactRow?.preferred_language,
       contactRow?.preferred_currency,
@@ -977,6 +978,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       sessionId: String(session.id),
       operationKeyBase: appIdempotencyKey,
       userCurrency,
+      userCurrencyIsFallback,
       userTimezone,
       userLang,
       userLangLabel,
@@ -1587,7 +1589,6 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   }
 
   const userId = contact.user_id;
-  let userCurrency = normalizePreferredCurrency(contact.preferred_currency);
   const userLang = resolvePreferredReplyLanguage(
     contact.preferred_language,
     contact.preferred_currency,
@@ -1601,13 +1602,16 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   const categoryContextRead = startBotRead(
     loadBotCategoryContext({ supabase, userId }),
   );
-  userCurrency = await loadLatestUserPreferredCurrency({
-    supabase,
-    userId,
-    fallbackCurrency: userCurrency,
-    onError: (error) =>
-      debugLog(WHATSAPP_DEBUG, "preferred currency refresh failed", { error }),
-  });
+  // The context lookup answers USD when none is saved, so only this read tells
+  // a saved currency from the default.
+  const { currency: userCurrency, isFallback: userCurrencyIsFallback } =
+    await loadUserCurrency({
+      supabase,
+      userId,
+      fallbackCurrency: contact.preferred_currency,
+      onError: (error) =>
+        debugLog(WHATSAPP_DEBUG, "preferred currency refresh failed", { error }),
+    });
 
   const categoryContext = await categoryContextRead;
 
@@ -1806,6 +1810,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       sessionId,
       operationKeyBase: idempotencyKey,
       userCurrency,
+      userCurrencyIsFallback,
       userTimezone,
       userLang,
       userLangLabel,

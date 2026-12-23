@@ -121,6 +121,11 @@ interface RequestBody {
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
   categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code (required)
+  /**
+   * Nobody chose `currency`: it was the default for an entry that named none.
+   * It is then not stored as the user's preferred currency.
+   */
+  currencyIsFallback?: unknown;
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
   description?: string; // Optional description/note
@@ -446,6 +451,8 @@ Deno.serve(
           "VALIDATION_ERROR",
         );
       }
+      // The currency was only the default for this entry; nobody chose it.
+      const currencyIsFallback = body.currencyIsFallback === true;
 
       const isPortfolio = body.isPortfolio === true;
 
@@ -563,7 +570,7 @@ Deno.serve(
       if (contact) {
         contactId = contact.id;
         // Update preferred currency if not set
-        if (!contact.preferred_currency && currency) {
+        if (!contact.preferred_currency && !currencyIsFallback) {
           await supabase
             .from("user_contacts")
             .update({ preferred_currency: currency })

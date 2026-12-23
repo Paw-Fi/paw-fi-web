@@ -22,7 +22,7 @@ import {
 } from "../shared/pdf-analysis/ai/prompts.ts";
 import {
   findImportCurrency,
-  loadLatestUserPreferredCurrency,
+  loadUserCurrency,
 } from "../shared/user-preferred-currency.ts";
 
 Deno.test("only a currency the document names is a row's currency, in any language", () => {
@@ -171,10 +171,10 @@ Deno.test("an import is read in the chosen currency, else the saved one, else no
   assertEquals(await find(undefined, "PHP", { message: "down" }), null);
   // Everything that is not a PDF import keeps its default.
   const load = (fallbackCurrency: string | undefined, preferred: string | null) =>
-    loadLatestUserPreferredCurrency({ supabase: client(preferred), userId: "u", fallbackCurrency });
-  assertEquals(await load(undefined, null), "USD");
-  assertEquals(await load("EUR", null), "EUR");
-  assertEquals(await load("EUR", "PHP"), "PHP");
+    loadUserCurrency({ supabase: client(preferred), userId: "u", fallbackCurrency });
+  assertEquals(await load(undefined, null), { currency: "USD", isFallback: true });
+  assertEquals(await load("EUR", null), { currency: "EUR", isFallback: true });
+  assertEquals(await load("EUR", "PHP"), { currency: "PHP", isFallback: false });
 });
 
 Deno.test("the text fallback of a PDF follows the same rule", () => {

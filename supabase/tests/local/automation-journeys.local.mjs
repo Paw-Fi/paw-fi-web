@@ -325,6 +325,32 @@ test("contracts: Siri saves through \"save-expense\" once per item, and \"siri-a
   assert.deepEqual(await budgets(), [{ user_id: user.id, household_id: null, currency: "EUR", total_budget_cents: 30_000 }]);
 });
 
+test("regression: \"save-expense\" and \"save-income\" never store a currency nobody chose as the user's preferred one", { timeout: 120_000 }, async () => {
+  for (const [name, category] of [["save-expense", "groceries"], ["save-income", "salary"]]) {
+    const user = await actor();
+    await sql(`insert into public.user_contacts (user_id) values (${literal(user.id)})
+      on conflict (user_id) do update set preferred_currency = null`);
+    const preferred = async () => (await sqlJson(`select preferred_currency from public.user_contacts
+      where user_id = ${literal(user.id)}`))[0].preferred_currency;
+    const entry = (overrides) => ({ ...item({ category }), clientCreatedAt: `${date}T08:00:00Z`, ...overrides });
+
+    const guess = entry({ currency: "USD", currencyIsFallback: true });
+    const first = await ok(user, name, guess);
+    assert.equal(await preferred(), null, "USD nobody chose stays with its entry");
+    // An offline replay, also from a client that dropped the field, is the same transaction.
+    assert.equal((await ok(user, name, guess)).data.id, first.data.id);
+    assert.equal(await preferred(), null);
+    assert.equal((await ok(user, name, { ...guess, currencyIsFallback: undefined })).data.id, first.data.id);
+
+    await sql(`update public.user_contacts set preferred_currency = null where user_id = ${literal(user.id)}`);
+    await ok(user, name, entry({ currency: "MXN" }));
+    assert.equal(await preferred(), "MXN", "the first currency the user chose is stored, as before");
+    await ok(user, name, entry({ currency: "USD", currencyIsFallback: true }));
+    assert.equal(await preferred(), "MXN");
+    assert.deepEqual((await rowsOf(user.id)).map(({ currency }) => currency).sort(), ["MXN", "USD", "USD"]);
+  }
+});
+
 test("contracts: \"email-import-review-inspect\" shows a pending receipt review only for its token, without evidence or a saved transaction", { timeout: 120_000 }, async () => {
   const user = await actor();
   const token = randomBytes(32).toString("base64url");

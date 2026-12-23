@@ -27,6 +27,10 @@ const READERS = [READER, READER];
 
 function fixture({
   preferenceError = false,
+  // The currency saved in the profile; null for none. Left out, the lookup is
+  // stubbed. "unreadable" makes only that lookup fail.
+  savedCurrency,
+  wallets = [],
   providerFailure,
   // One reply for every reading, or `(reading, attempt) => reply`, where
   // reading is "first" or "second".
@@ -69,7 +73,7 @@ function fixture({
     spaces: [
       { id: "personal", name: "Personal", isPortfolio: false, members: [] },
     ],
-    wallets: [],
+    wallets,
   };
   const db = {
     auth: {
@@ -86,8 +90,13 @@ function fixture({
     },
     from(table) {
       assert.equal(table, "user_contacts");
+      let currencyRead = false;
       const query = {
-        select: () => query,
+        select: (fields) => {
+          currencyRead = fields === "preferred_currency";
+          return query;
+        },
+        not: () => query,
         eq: (column, value) => {
           if (column === "user_id") contactUserIds.push(value);
           return query;
@@ -95,6 +104,11 @@ function fixture({
         order: () => query,
         limit: () => query,
         maybeSingle: async () => {
+          if (currencyRead) {
+            return savedCurrency === "unreadable"
+              ? { data: null, error: new Error("unavailable") }
+              : { data: savedCurrency && { preferred_currency: savedCurrency }, error: null };
+          }
           reads.add("locale");
           events.push("read:locale");
           return {
@@ -200,15 +214,15 @@ function fixture({
             return { reportEdgeFunctionError: async () => {} };
           if (specifier.endsWith("user-categories.ts"))
             return { ...load(new URL(specifier, url)), ...categories };
-          if (specifier.endsWith("user-preferred-currency.ts"))
+          if (specifier.endsWith("user-preferred-currency.ts") && savedCurrency === undefined)
             return {
-              loadLatestUserPreferredCurrency: async () => {
+              loadUserCurrency: async () => {
                 await Promise.resolve();
                 assert.ok(
                   reads.has("locale") && reads.has("categories"),
                   "independent context reads must overlap",
                 );
-                return "JPY";
+                return { currency: "JPY", isFallback: false };
               },
             };
           if (specifier.endsWith("interactive-transaction-context.ts"))
@@ -219,7 +233,13 @@ function fixture({
               }),
               loadInteractiveTransactionContext: async (params) => {
                 contextParams.push(params);
-                return context;
+                return savedCurrency === undefined ? context : {
+                  ...context,
+                  currency: params.currency,
+                  defaultSpaceId: params.defaultSpaceId,
+                  spaces: [...context.spaces, { id: "space", name: "Space", isPortfolio: false, members: [] }],
+                  defaultWalletId: params.defaultWalletId,
+                };
               },
             };
           if (specifier.endsWith("merchant-analysis.ts"))
@@ -937,4 +957,116 @@ test("a retryable clarification failure reports which readings and fields kept i
   const reported = JSON.stringify(reports[0].context);
   assert.equal(reported.includes("50"), false);
   assert.equal(reported.includes("小商店"), false);
+});
+
+const PHOTO = { text: undefined, image: { data: "/9j/4AAQSkZJRg==", contentType: "image/jpeg" } };
+const VOICE = {
+  text: undefined,
+  audio: {
+    data: Buffer.from("\0\0\0\x18ftypM4A \0\0\0\0M4A isom").toString("base64"),
+    contentType: "audio/aac",
+  },
+};
+const analysedItem = async (options, body) => {
+  const f = fixture(options);
+  const response = await f.handler(textRequest("Bearer test", body));
+  assert.equal(response.status, 200, f.errors.join("\n"));
+  const { currency, currencyIsFallback } = (await response.json()).data.items[0];
+  return [currency, currencyIsFallback];
+};
+const readingWith = (item) => ({
+  ...defaultReading,
+  items: [{ ...defaultReading.items[0], ...item }],
+});
+
+test("an entry that names no currency gets the saved one before USD, in any language, by text, photo or voice", async () => {
+  for (const source of [
+    { text: "コーヒー 5" }, { text: "قهوة ٥" }, { text: "кофе 5" }, { text: "कॉफ़ी ५" },
+    // A sign several currencies share names none.
+    { text: "กาแฟ $5" },
+    PHOTO, VOICE,
+  ]) {
+    const label = JSON.stringify(source).slice(0, 40);
+    assert.deepEqual(await analysedItem({ savedCurrency: "MXN" }, source), ["MXN", undefined], label);
+    // Nothing is known: USD, and the reply says that nobody chose it.
+    assert.deepEqual(await analysedItem({ savedCurrency: null }, source), ["USD", true], label);
+  }
+});
+
+test("the currency the client names stays ahead of the saved one", async () => {
+  const clock = { version: 1, capturedAt: "2026-12-23T08:00:00.000Z", date: "2026-12-23" };
+  for (const body of [
+    { currency: "EUR" },
+    { captureContext: { ...clock, currency: "EUR" } },
+    { captureDefaults: { ...clock, currency: "EUR" } },
+  ]) {
+    assert.deepEqual(await analysedItem({ savedCurrency: "MXN" }, body), ["EUR", undefined]);
+    assert.deepEqual(await analysedItem({ savedCurrency: null }, body), ["EUR", undefined]);
+  }
+  // A code nobody can record is no choice.
+  assert.deepEqual(await analysedItem({ savedCurrency: "MXN" }, { currency: "ZZZ" }), ["MXN", undefined]);
+  assert.deepEqual(await analysedItem({ savedCurrency: null }, { currency: "ZZZ" }), ["USD", true]);
+});
+
+test("USD the entry states, or a wallet's currency, is not reported as a guess", async () => {
+  const stated = readingWith({ currency: "USD", explicitFields: ["merchant", "currency"] });
+  assert.deepEqual(
+    await analysedItem({ savedCurrency: null, reading: stated }, { text: "コーヒー 5米ドル" }),
+    ["USD", undefined],
+  );
+  // A bare "$" does not name USD, whatever the reading says.
+  assert.deepEqual(
+    await analysedItem({ savedCurrency: null, reading: stated }, { text: "กาแฟ $50" }),
+    ["USD", true],
+  );
+  for (const text of ["кофе 50 USD", "コーヒー US$50"]) {
+    assert.deepEqual(await analysedItem({ savedCurrency: null, reading: stated }, { text }), ["USD", undefined], text);
+  }
+  const wallets = [{ id: "cash", name: "Cash", currency: "USD", spaceId: "personal" }];
+  // The wallet the user selected.
+  assert.deepEqual(
+    await analysedItem({ savedCurrency: null, wallets }, { accountId: "cash" }),
+    ["USD", undefined],
+  );
+  // The wallet the entry names.
+  const named = readingWith({ walletId: "cash", explicitFields: ["merchant", "walletId"] });
+  assert.deepEqual(
+    await analysedItem({ savedCurrency: null, wallets, reading: named }, { text: "нал 5" }),
+    ["USD", undefined],
+  );
+});
+
+test("without a saved currency, Personal wallets that share one currency name it", async () => {
+  const wallet = (id, currency, spaceId = "personal") => ({ id, name: id, currency, spaceId });
+  const euros = [wallet("a", "EUR"), wallet("b", "EUR"), wallet("c", "THB", "space")];
+  for (const source of [{ text: "コーヒー 5" }, { text: "قهوة ٥" }, PHOTO, VOICE]) {
+    assert.deepEqual(await analysedItem({ savedCurrency: null, wallets: euros }, source), ["EUR", undefined]);
+  }
+  // Their own USD wallet is no guess either.
+  assert.deepEqual(await analysedItem({ savedCurrency: null, wallets: [wallet("a", "USD")] }), ["USD", undefined]);
+  // Several currencies, or only a Space's wallets, name none.
+  for (const wallets of [[...euros, wallet("d", "THB")], [wallet("c", "THB", "space")]]) {
+    assert.deepEqual(await analysedItem({ savedCurrency: null, wallets }), ["USD", true]);
+  }
+  // Personal wallets say nothing about an entry for a Space.
+  assert.deepEqual(
+    await analysedItem(
+      { savedCurrency: null, wallets: euros, reading: readingWith({ spaceId: "space" }) },
+      { householdId: "space" },
+    ),
+    ["USD", true],
+  );
+  // What the user saved or sent stays ahead.
+  assert.deepEqual(await analysedItem({ savedCurrency: "MXN", wallets: euros }), ["MXN", undefined]);
+  assert.deepEqual(await analysedItem({ savedCurrency: null, wallets: euros }, { currency: "GBP" }), ["GBP", undefined]);
+});
+
+test("a saved currency that cannot be read is not taken for none", async () => {
+  const f = fixture({ savedCurrency: "unreadable" });
+  const response = await f.handler(textRequest());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "AI_TEMPORARILY_UNAVAILABLE");
+  assert.deepEqual(f.models, []);
+  // Not needed when the client names one.
+  assert.deepEqual(await analysedItem({ savedCurrency: "unreadable" }, { currency: "EUR" }), ["EUR", undefined]);
 });

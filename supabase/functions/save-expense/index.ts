@@ -127,6 +127,11 @@ interface RequestBody {
   categoryAlreadyResolved?: boolean; // Category finalized by analysis
   categorySource?: string; // Who chose the category: "user", "suggested" or "default"
   currency: string; // ISO currency code
+  /**
+   * Nobody chose `currency`: it was the default for an entry that named none.
+   * It is then not stored as the user's preferred currency.
+   */
+  currencyIsFallback?: unknown;
   date: string; // ISO date (YYYY-MM-DD) or ISO datetime (YYYY-MM-DDTHH:mm:ss)
   clientCreatedAt?: string; // Optional client-side timestamp with timezone (ISO)
   description?: string; // Optional description/note
@@ -366,6 +371,8 @@ Deno.serve(
           "VALIDATION_ERROR",
         );
       }
+      // The currency was only the default for this entry; nobody chose it.
+      const currencyIsFallback = body.currencyIsFallback === true;
       const resolvedUserMetadata: Record<string, unknown> = {};
       if (detection.conversationId) {
         resolvedUserMetadata.conversationId = detection.conversationId;
@@ -492,7 +499,7 @@ Deno.serve(
 
         if (contact) {
           contactId = contact.id;
-          if (!contact.preferred_currency && currency) {
+          if (!contact.preferred_currency && !currencyIsFallback) {
             const { error: updateCurrencyError } = await supabase
               .from("user_contacts")
               .update({ preferred_currency: currency })
@@ -519,7 +526,7 @@ Deno.serve(
           const guestIdentity = await ensureGuestIdentity({
             supabase,
             conversationId: detection.conversationId,
-            currency,
+            currency: currencyIsFallback ? null : currency,
           });
           if (
             claimedGuestId &&

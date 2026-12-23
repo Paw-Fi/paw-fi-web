@@ -117,7 +117,7 @@ function harness({
       }),
     },
     "../shared/user-preferred-currency.ts": {
-      loadLatestUserPreferredCurrency: async () => "JPY",
+      loadUserCurrency: async ({ chosenCurrency }) => ({ currency: chosenCurrency ?? "JPY", isFallback: false }),
       findImportCurrency: async ({ chosenCurrency, userId }) => {
         assert.equal(userId, "actor");
         return chosenCurrency ?? savedCurrency;
@@ -155,6 +155,8 @@ function harness({
       lookupInternalMerchantIdentity: async () => ({ descriptorKey: null, resolution: null }),
     },
     "../shared/currency-validator.ts": { VALID_CURRENCIES: ["JPY", "USD"] },
+    // Only read when nobody chose a currency, which these cases never reach.
+    "../shared/ocr-currency-resolver.ts": {},
     "../shared/ai-response-language.ts": { resolveAiResponseLanguage },
     "../shared/bot/date-utils.ts": { formatDateInTimeZone: () => "2026-10-08" },
     "../shared/bot/household-utils.ts": { loadHouseholdMembersWithNames },
@@ -355,6 +357,12 @@ for (const search of ["", "?stream=true"]) {
     const named = harness();
     await (await named.analyze({ text: undefined, attachments: [{ ...pdf[0], filename: "STATEMENT.PDF", contentType: "" }] }, search)).text();
     assert.equal(named.enriched[0].execution.importCurrency, null);
+  });
+
+  test(`text without a conversation is read in the currency the client names${search}`, async () => {
+    const fixture = harness();
+    await (await fixture.analyze({ currency: "EUR" }, search)).text();
+    assert.equal(fixture.enriched[0].body.currency, "EUR");
   });
 
   test(`anything but a PDF import keeps its currency${search}`, async () => {

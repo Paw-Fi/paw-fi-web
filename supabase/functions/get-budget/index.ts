@@ -3,7 +3,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders } from "../shared/cors.ts";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import {
+  parseSupportedCurrency,
+  validateCurrency,
+} from "../shared/currency-validator.ts";
 import { getCurrencySymbol } from "../shared/currency-symbols.ts";
 import {
   detectGptRequest,
@@ -134,7 +137,8 @@ Deno.serve(withEdgeErrorReporting("get-budget", async (req: Request) => {
       const identity = await ensureGuestIdentity({
         supabase,
         conversationId,
-        currency: validateCurrency(inputCurrency),
+        // Only a currency the request names becomes the guest's own.
+        currency: parseSupportedCurrency(inputCurrency),
       });
       if (!assistantClaimMatches(caller.claimedUserId, identity.userId)) {
         return errorResponse(

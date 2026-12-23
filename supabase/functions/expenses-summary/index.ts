@@ -11,7 +11,10 @@ import {
   assistantClaimMatches,
   resolveBodyNamedCaller,
 } from "../shared/body-named-caller.ts";
-import { validateCurrency } from "../shared/currency-validator.ts";
+import {
+  parseSupportedCurrency,
+  validateCurrency,
+} from "../shared/currency-validator.ts";
 import {
   ALLOWED_CATEGORIES,
   resolveCategoryColor,
@@ -500,7 +503,8 @@ Deno.serve(withCors(async (req) => {
         const identity = await ensureGuestIdentity({
           supabase,
           conversationId,
-          currency: currencyFilter,
+          // Only a currency the request names becomes the guest's own.
+          currency: parseSupportedCurrency(body.currency),
         });
         if (!assistantClaimMatches(caller.claimedUserId, identity.userId)) {
           return new Response(

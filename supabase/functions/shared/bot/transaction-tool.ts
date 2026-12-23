@@ -17,7 +17,7 @@ import {
   type AnalyzedMerchantIdentity,
   resolveAnalyzedMerchantIdentity,
 } from "../merchant-analysis.ts";
-import { readExtractedCurrency } from "../extracted-currency.ts";
+import { readExtractedCurrency, readStatedCurrency } from "../extracted-currency.ts";
 import { unresolvedCurrencyMarkerInText } from "../ocr-currency-resolver.ts";
 import { enrichSourceVerifiedMerchantItems } from "../merchant-source-verification.ts";
 import { analyzedMerchantSaveFields } from "../merchant-auto-resolution-policy.ts";
@@ -54,6 +54,8 @@ export type NormalizedTransactionToolArgs = {
   category: string;
   date?: string;
   currency?: string;
+  /** `currency` is the default, and the user has not chosen one. */
+  currencyIsFallback?: true;
   description?: string;
   merchant?: string;
   merchantId?: string;
@@ -66,6 +68,7 @@ export type TransactionSaveParams = {
   amount: number;
   category: string;
   currency: string;
+  currencyIsFallback?: boolean;
   date: string;
   description?: string;
   merchant?: string;
@@ -107,6 +110,8 @@ type BotMerchantTransaction = Pick<
 type TransactionToolFallback = {
   date?: string;
   currency?: string;
+  /** `currency` is only the default: the user has not chosen one. */
+  currencyIsFallback?: boolean;
   /** The user's message, for checking currency evidence the model quotes. */
   currencyEvidenceText?: string | null;
 };
@@ -236,7 +241,7 @@ export function resolveTransactionUpdateCurrency(params: {
 function resolveTransactionToolCurrency(
   input: Record<string, any>,
   fallback: TransactionToolFallback,
-): { currency?: string } | BotToolError {
+): { currency?: string; currencyIsFallback?: true } | BotToolError {
   const fallbackCurrency = normalizeOptionalString(fallback.currency);
   const rawCurrency = normalizeOptionalString(input.currency);
 
@@ -265,7 +270,7 @@ function resolveTransactionToolCurrency(
 
   // The model read the user's message and decided the currency. Code only
   // validates that structured answer; it never re-reads the user's words.
-  const reading = readExtractedCurrency({
+  const claim = {
     currency: rawCurrency,
     source: input.currency_source ?? input.currencySource,
     symbol:
@@ -274,9 +279,12 @@ function resolveTransactionToolCurrency(
     evidence:
       normalizeOptionalString(input.currency_evidence) ||
       normalizeOptionalString(input.currencyEvidence),
-    callerCurrency: fallbackCurrency,
     sourceText: fallback.currencyEvidenceText ?? "",
     amount: input.amount,
+  };
+  const reading = readExtractedCurrency({
+    ...claim,
+    callerCurrency: fallbackCurrency,
   });
   // A currency the user named is never replaced by their default one.
   if (!reading.resolved) {
@@ -291,7 +299,15 @@ function resolveTransactionToolCurrency(
       `The symbol in the message is used by both ${reading.currency} and ${rawCurrency.toUpperCase()}, and currency_evidence does not quote what names ${rawCurrency.toUpperCase()}. Nothing was saved. Quote the user's exact words in currency_evidence, or ask which currency they mean.`,
     );
   }
-  return { currency: reading.currency };
+  // The model knows the default, so its word that the user stated it is not
+  // enough: their message must name it. "$" does not, nor does a photo's note.
+  const isGuess = fallback.currencyIsFallback &&
+    reading.currency === fallbackCurrency &&
+    !readStatedCurrency(claim).resolved;
+  return {
+    currency: reading.currency,
+    ...(isGuess ? { currencyIsFallback: true } : {}),
+  };
 }
 
 export function normalizeSignedTransactionAmount(
@@ -489,6 +505,7 @@ export function normalizeTransactionToolArgs(
       category: categoryResult.value,
       ...(date ? { date } : {}),
       ...(currency ? { currency } : {}),
+      ...(currencyResult.currencyIsFallback ? { currencyIsFallback: true } : {}),
       ...(description ? { description } : {}),
       ...(merchant ? { merchant } : {}),
       ...merchantIdentitySaveFields({
@@ -598,6 +615,7 @@ export async function invokeTransactionSave(
     amount: amountResult.amount,
     category: categoryResult.value,
     currency: params.currency,
+    ...(params.currencyIsFallback ? { currencyIsFallback: true } : {}),
     date: normalizedDate,
     description,
     merchant,

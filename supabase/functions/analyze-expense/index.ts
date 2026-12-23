@@ -42,7 +42,7 @@ import {
 } from "../shared/user-categories.ts";
 import {
   findImportCurrency,
-  loadLatestUserPreferredCurrency,
+  loadUserCurrency,
 } from "../shared/user-preferred-currency.ts";
 import {
   type CategoryResolverSession,
@@ -80,6 +80,7 @@ import {
   lookupInternalMerchantIdentity,
 } from "../shared/merchant-analysis.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
+import { unresolvedCurrencyMarkerInText } from "../shared/ocr-currency-resolver.ts";
 import { resolveAiResponseLanguage } from "../shared/ai-response-language.ts";
 import { formatDateInTimeZone } from "../shared/bot/date-utils.ts";
 import { loadHouseholdMembersWithNames } from "../shared/bot/household-utils.ts";
@@ -336,6 +337,8 @@ async function interactiveAnalysisResponse(
   >[0]["supabase"],
   merchantContext: MerchantAnalysisContext,
   defaultCurrency: string | undefined,
+  /** Nobody chose `body.currency`; it is only the default. */
+  currencyIsFallback: boolean,
   stream: boolean,
   execution: AnalysisExecutionOptions & { deadlineAt: number },
   categoryResolver: CategoryResolverSession | null,
@@ -403,6 +406,18 @@ async function interactiveAnalysisResponse(
       expenseCategories: body.allowedExpenseCategories!,
       incomeCategories: body.allowedIncomeCategories!,
     });
+    if (currencyIsFallback && context.defaultSpaceId === "personal") {
+      // The one currency of all the user's Personal wallets is no guess.
+      const [currency, ...others] = new Set(
+        context.wallets
+          .filter((wallet) => wallet.spaceId === "personal")
+          .map((wallet) => wallet.currency.trim().toUpperCase()),
+      );
+      if (VALID_CURRENCIES.includes(currency) && !others.length) {
+        context.currency = currency;
+        currencyIsFallback = false;
+      }
+    }
     if (destinationPolicy) {
       // A stale resolution (wallet removed or moved) is discarded so the
       // conflict is asked again with current choices.
@@ -689,7 +704,34 @@ async function interactiveAnalysisResponse(
         };
       }
     }
-    const items = merchant.items;
+    // USD that stands in for a currency nobody chose is marked, so that the
+    // save does not store it as the user's own.
+    const items = currencyIsFallback
+      ? merchant.items.map((item, index) => {
+          const { amount, explicitFields, destination } = result.items[index];
+          const spaceId = destination.householdId ?? "personal";
+          // A text that only shows "$" does not state USD, unless the user
+          // has been asked since.
+          const isStated = explicitFields.includes("currency") &&
+            (item.currency !== context.currency ||
+              request.answers.length > 0 ||
+              !unresolvedCurrencyMarkerInText({
+                text: source.text,
+                currency: context.currency,
+                contextCurrency: null,
+                transactionAmount: { amount },
+              }));
+          return isStated ||
+              destination.accountId !== null ||
+              context.wallets.some(
+                (wallet) =>
+                  wallet.id === context.defaultWalletId &&
+                  wallet.spaceId === spaceId,
+              )
+            ? item
+            : { ...item, currencyIsFallback: true };
+        })
+      : merchant.items;
     const path = typeof approvalPath === "string" ? approvalPath : "none";
     console.log("[analyze-expense][interactive]", {
       ...diagnosticContext,
@@ -1436,11 +1478,20 @@ Deno.serve(
           : !captureDefaults &&
             !legacyCaptureDefaults &&
             isPdfAttachment(body.attachments));
-      const onCurrencyError = (error: unknown) =>
+      let currencyReadError: unknown = null;
+      const onCurrencyError = (error: unknown) => {
+        currencyReadError = error;
         console.warn(
           "[analyze-expense] Preferred currency lookup failed",
           error,
         );
+      };
+      // A document without a conversation keeps its own order: the saved
+      // currency before a bare `currency`.
+      const chosenCurrency =
+        !interactive && Array.isArray(body.attachments) && body.attachments.length > 0
+          ? undefined
+          : interactiveDefaultCurrency;
       // Privileged reads start only now, for the caller Auth confirmed.
       const [currencyRead, preferenceRead, categoryRead] = await runWithTimeout(
         {
@@ -1455,10 +1506,11 @@ Deno.serve(
                     userId: callerId,
                     chosenCurrency: interactiveDefaultCurrency,
                     onError: onCurrencyError,
-                  })
-                : loadLatestUserPreferredCurrency({
+                  }).then((currency) => ({ currency, isFallback: false }))
+                : loadUserCurrency({
                     supabase: preferredCurrencyReader,
                     userId: callerId,
+                    chosenCurrency,
                     fallbackCurrency: body.currency,
                     onError: onCurrencyError,
                   }),
@@ -1486,13 +1538,16 @@ Deno.serve(
       );
       if (currencyRead.status === "rejected") throw currencyRead.reason;
       const importCurrency = isDocumentImport
-        ? { importCurrency: currencyRead.value }
+        ? { importCurrency: currencyRead.value.currency }
         : {};
-      body.currency = currencyRead.value ?? undefined;
+      body.currency = currencyRead.value.currency ?? undefined;
+      // An unread currency is not "none": a conversation retries rather than
+      // reading the entry in USD.
       const preferenceError =
-        preferenceRead.status === "rejected"
+        (preferenceRead.status === "rejected"
           ? preferenceRead.reason
-          : preferenceRead.value.error;
+          : preferenceRead.value.error) ??
+        (interactive ? currencyReadError : null);
       const contact =
         preferenceRead.status === "fulfilled"
           ? preferenceRead.value.data
@@ -1590,6 +1645,7 @@ Deno.serve(
             preferredTimezone: body.preferredTimezone,
           },
           interactiveDefaultCurrency,
+          currencyRead.value.isFallback,
           isStreamMode,
           { deadlineAt: requestStartedAt + 140000, signal: req.signal },
           categoryResolver,

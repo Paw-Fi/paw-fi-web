@@ -228,6 +228,8 @@ export interface BotTurnOptions {
   /** The idempotency key of the incoming message: saves derive their keys from it. */
   operationKeyBase: string;
   userCurrency: string;
+  /** Nobody chose `userCurrency`; it is only the default. */
+  userCurrencyIsFallback?: boolean;
   userTimezone: string;
   userLang: string;
   userLangLabel: string;
@@ -299,6 +301,7 @@ export async function runBotTurn(
     allowedIncomeCategories,
   } = options.categories;
   let { userCurrency, preferredSpaceId, sessionState } = options;
+  let userCurrencyIsFallback = options.userCurrencyIsFallback === true;
   const declaredToolNames = new Set(tools.map((tool) => tool.name));
   // A tool call's failure is reported once: where its backend call failed,
   // otherwise from its result.
@@ -874,6 +877,8 @@ export async function runBotTurn(
               // A marker several currencies share is read against the chosen
               // wallet's currency, otherwise the user's default one.
               currency: chosenCurrency(requestedAccount, userCurrency),
+              currencyIsFallback: userCurrencyIsFallback &&
+                !requestedAccount.accountId,
               currencyEvidenceText: userMessageContent,
             },
           );
@@ -921,6 +926,7 @@ export async function runBotTurn(
               amount: transaction.amount,
               category: transaction.category,
               currency: currencyResult.currency,
+              currencyIsFallback: transaction.currencyIsFallback,
               date: transaction.date!,
               description: transaction.description,
               merchant: transaction.merchant,
@@ -1967,6 +1973,7 @@ export async function runBotTurn(
               (toolResult as any).currency || currency || userCurrency,
               userCurrency,
             );
+            userCurrencyIsFallback = false;
           }
           if (preferenceResult.failure) {
             if (debugEnabled) {
@@ -2243,6 +2250,7 @@ export async function runBotTurn(
           lastGeneratedChartUrl = url;
         } else if (call.name === "manage_recurring") {
           toolResult = await executeManageRecurringTool({
+            userCurrencyIsFallback,
             operationKeys,
             supabase,
             internalFunctionKey: internalFunctionKey,

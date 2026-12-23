@@ -13,14 +13,26 @@ export function normalizePreferredCurrency(
   return validateCurrency(normalized || fallback);
 }
 
-export async function loadLatestUserPreferredCurrency(params: {
+/**
+ * The currency of an entry that names none: the one chosen for it, else the
+ * one the user saved, else a default. `isFallback` marks that default: nobody
+ * chose it, so it must never be stored as the user's preference.
+ */
+export async function loadUserCurrency(params: {
   supabase: PreferredCurrencyClient;
   userId?: string | null;
+  chosenCurrency?: unknown;
   fallbackCurrency?: string | null;
   onError?: (error: unknown) => void;
-}): Promise<string> {
-  const stored = await findStoredPreferredCurrency(params);
-  return normalizePreferredCurrency(stored, params.fallbackCurrency ?? "USD");
+}): Promise<{ currency: string; isFallback: boolean }> {
+  const known = parseSupportedCurrency(params.chosenCurrency) ??
+    parseSupportedCurrency(await findStoredPreferredCurrency(params));
+  return known
+    ? { currency: known, isFallback: false }
+    : {
+      currency: normalizePreferredCurrency(null, params.fallbackCurrency ?? "USD"),
+      isFallback: true,
+    };
 }
 
 /**

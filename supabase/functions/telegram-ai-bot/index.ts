@@ -85,7 +85,7 @@ import {
   loadSessionState,
 } from "../shared/bot/session-state.ts";
 import {
-  loadLatestUserPreferredCurrency,
+  loadUserCurrency,
   normalizePreferredCurrency,
 } from "../shared/user-preferred-currency.ts";
 
@@ -840,7 +840,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         const earlyReads = userIdForSubscription
           ? {
             currency: startBotRead(
-              loadLatestUserPreferredCurrency({
+              loadUserCurrency({
                 supabase,
                 userId: userIdForSubscription,
                 fallbackCurrency: normalizePreferredCurrency(
@@ -938,9 +938,6 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         }
 
         const userId = contact.user_id as string;
-        let userCurrency = normalizePreferredCurrency(
-          contact.preferred_currency,
-        );
         const userLang = resolvePreferredReplyLanguage(
           contact.preferred_language,
           contact.preferred_currency,
@@ -948,11 +945,14 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         const userLangLabel = getReplyLanguagePromptLabel(userLang);
         const userTimezone = contact.preferred_timezone || "UTC";
 
-        userCurrency = await (earlyReads?.currency ??
-          loadLatestUserPreferredCurrency({
+        // The context lookup answers USD when none is saved, so only this read
+        // tells a saved currency from the default.
+        const { currency: userCurrency, isFallback: userCurrencyIsFallback } =
+          await (earlyReads?.currency ??
+          loadUserCurrency({
             supabase,
             userId,
-            fallbackCurrency: userCurrency,
+            fallbackCurrency: contact.preferred_currency,
             onError: (error) =>
               debugNotes.push(
                 `preferred currency refresh error: ${formatInvokeError(error)}`,
@@ -1163,6 +1163,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           sessionId,
           operationKeyBase: idempotencyKey,
           userCurrency,
+          userCurrencyIsFallback,
           userTimezone,
           userLang: replyLanguage,
           userLangLabel,
