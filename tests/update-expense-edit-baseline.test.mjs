@@ -122,3 +122,21 @@ test("a stale receipt removal leaves the newer receipt in place", () => {
     stored: { ...stored, receipt_image_url: "newer.png" },
   }), ["receipt_image_url"]);
 });
+
+test("an edit queued while Every 15 days had its own type is not a conflict", () => {
+  // The series was converted to daily x 15 after the device made the edit.
+  const rule = { frequency: "daily", interval: 15, anchor_date: "2026-10-01" };
+  const old = { frequency: "semi_monthly", interval: null, anchor_date: "2026-10-01" };
+  const series = { ...stored, is_recurring: true, recurrence_rule: { ...rule, end_date: null } };
+  assert.deepEqual(staleEditFields({
+    updates: { is_recurring: true, recurrence_rule: { ...old, end_date: "2027-01-01" } },
+    baseline: { is_recurring: true, recurrence_rule: { ...old, end_date: null } },
+    stored: series,
+  }), []);
+  // A real change made elsewhere still wins.
+  assert.deepEqual(staleEditFields({
+    updates: { is_recurring: true, recurrence_rule: { ...old, end_date: "2027-01-01" } },
+    baseline: { is_recurring: true, recurrence_rule: { ...old, end_date: null } },
+    stored: { ...series, recurrence_rule: { ...rule, interval: 30, end_date: null } },
+  }), ["is_recurring", "recurrence_rule"]);
+});

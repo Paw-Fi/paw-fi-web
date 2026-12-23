@@ -42,15 +42,23 @@ interface LedgerRecurringRow {
 }
 
 interface DetectedPattern {
-  frequency:
-    | "daily"
-    | "weekly"
-    | "biweekly"
-    | "semi_monthly"
-    | "monthly"
-    | "yearly";
+  frequency: "daily" | "weekly" | "biweekly" | "monthly" | "yearly";
   interval?: number;
   cadenceDays: number;
+}
+
+// Twice a month at the bank. Bank matching steps it by 15 days, so it is saved
+// as daily with an interval of 15. As before, it is never forecast.
+const TWICE_A_MONTH = { frequency: "daily", interval: 15 } as const;
+
+function isTwiceAMonth(pattern: {
+  frequency: DetectedPattern["frequency"];
+  interval?: number;
+}): boolean {
+  return (
+    pattern.frequency === TWICE_A_MONTH.frequency &&
+    pattern.interval === TWICE_A_MONTH.interval
+  );
 }
 
 interface RecurringRefreshResult {
@@ -448,7 +456,7 @@ function providerStreamCandidate(params: {
       ? "expense"
       : params.type;
   const projectionEnabled =
-    frequency.frequency !== "semi_monthly" &&
+    !isTwiceAMonth(frequency) &&
     isProjectionSafePfc(
       type,
       primary,
@@ -631,14 +639,18 @@ async function detectLedgerRecurringCandidates(params: {
       accountById.get(latest.bank_account_id)?.type,
     );
     const projectionEnabled =
-      pattern.frequency !== "semi_monthly" &&
+      !isTwiceAMonth(pattern) &&
       isProjectionSafeAnalyticsClass(
         latest.analytics_class,
         latest.classification_review_state,
       );
     const intervalPart = pattern.interval ? `:${pattern.interval}` : "";
+    // Series saved before keep their key, or the sync would add them again.
+    const patternKey = isTwiceAMonth(pattern)
+      ? "semi_monthly"
+      : `${pattern.frequency}${intervalPart}`;
     candidates.push({
-      idempotencyKey: `bank-recurring:v1:pattern:${identity}:${pattern.frequency}${intervalPart}`,
+      idempotencyKey: `bank-recurring:v1:pattern:${identity}:${patternKey}`,
       userId: params.userId,
       householdId: params.householdId,
       accountId: walletId,
@@ -762,7 +774,7 @@ function detectPattern(rows: LedgerRecurringRow[]): DetectedPattern | null {
     { frequency: "daily", cadenceDays: 1, min: 1, max: 2 },
     { frequency: "weekly", cadenceDays: 7, min: 6, max: 8 },
     { frequency: "biweekly", cadenceDays: 14, min: 13, max: 15 },
-    { frequency: "semi_monthly", cadenceDays: 15, min: 12, max: 19 },
+    { ...TWICE_A_MONTH, cadenceDays: 15, min: 12, max: 19 },
     { frequency: "monthly", cadenceDays: 30, min: 28, max: 35 },
     {
       frequency: "monthly",
@@ -781,10 +793,7 @@ function detectPattern(rows: LedgerRecurringRow[]): DetectedPattern | null {
       matches.length === 0
         ? 0
         : matches.reduce((sum, gap) => sum + gap, 0) / matches.length;
-    if (
-      pattern.frequency === "semi_monthly" &&
-      (averageGap < 14 || averageGap > 16)
-    ) {
+    if (isTwiceAMonth(pattern) && (averageGap < 14 || averageGap > 16)) {
       continue;
     }
     const minimumOccurrences = pattern.frequency === "yearly" ? 2 : 3;
@@ -957,9 +966,6 @@ function addOccurrence(
     case "biweekly":
       result.setUTCDate(result.getUTCDate() + 14 * interval);
       break;
-    case "semi_monthly":
-      result.setUTCDate(result.getUTCDate() + 15 * interval);
-      break;
     case "monthly": {
       const day = result.getUTCDate();
       result.setUTCDate(1);
@@ -993,7 +999,6 @@ function isRecentPattern(lastDate: string, pattern: DetectedPattern): boolean {
     daily: 4,
     weekly: 12,
     biweekly: 22,
-    semi_monthly: 22,
     monthly: 45,
     yearly: 400,
   };
@@ -1004,8 +1009,9 @@ function isRecentPattern(lastDate: string, pattern: DetectedPattern): boolean {
     now.getUTCDate(),
   );
   const ageDays = Math.floor((today - parsed.getTime()) / 86400000);
-  const allowedAge =
-    pattern.interval && pattern.interval > 1
+  const allowedAge = isTwiceAMonth(pattern)
+    ? 22
+    : pattern.interval && pattern.interval > 1
       ? Math.ceil(pattern.cadenceDays * 1.3)
       : maximumAgeDays[pattern.frequency];
   return ageDays <= allowedAge;
@@ -1021,7 +1027,7 @@ function mapPlaidRecurringFrequency(value?: string | null): {
     case "BIWEEKLY":
       return { frequency: "biweekly" };
     case "SEMI_MONTHLY":
-      return { frequency: "semi_monthly" };
+      return TWICE_A_MONTH;
     case "MONTHLY":
       return { frequency: "monthly" };
     case "ANNUALLY":

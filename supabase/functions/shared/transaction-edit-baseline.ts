@@ -12,6 +12,8 @@
 // A request without a baseline (web, desktop builds that do not send one,
 // assistants) behaves exactly as before.
 
+import { withoutSemiMonthly } from "./semi-monthly-recurrence.ts";
+
 const ALIASES: Record<string, string> = {
   householdId: "household_id",
   accountId: "account_id",
@@ -109,7 +111,10 @@ export function sameStoredValue(
     case "is_recurring":
       return (left === true) === (right === true);
     case "recurrence_rule":
-      return stable(left ?? null) === stable(right ?? null);
+      return (
+        stable(withoutSemiMonthly(left) ?? null) ===
+        stable(withoutSemiMonthly(right) ?? null)
+      );
     default:
       return text(left) === text(right);
   }

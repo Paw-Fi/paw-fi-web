@@ -1,4 +1,5 @@
 import { normalizeCalendarDateString } from "./date-normalization.ts";
+import { withoutSemiMonthly } from "./semi-monthly-recurrence.ts";
 
 // Durable recurring lifecycle commands queued by Mobile and Desktop.
 // Each command maps to one database function; the database authorizes the
@@ -41,7 +42,7 @@ export function recurringLifecycleRequest(
   actor: string,
 ): RecurringLifecycleOperation | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const body = input as Record<string, unknown>;
+  const body = withoutSemiMonthly(input as Record<string, unknown>);
   const series = uuid(body.recurringId);
   if (!series) return null;
 

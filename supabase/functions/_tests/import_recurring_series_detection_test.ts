@@ -230,6 +230,15 @@ Deno.test(
       parsed.ok && parsed.specs.get(spec.seriesId)?.frequency,
       "monthly",
     );
+    const queued = parseRecurringSeriesSpecs(
+      [{ ...spec, frequency: "semi_monthly", interval: 1 }],
+      true,
+    );
+    const every15Days = queued.ok ? queued.specs.get(spec.seriesId) : null;
+    assertEquals(
+      [every15Days?.frequency, every15Days?.interval],
+      ["daily", 15],
+    );
     assertEquals(parseRecurringSeriesSpecs([spec, spec], true).ok, false);
     assertEquals(
       parseRecurringSeriesSpecs([{ ...spec, frequency: "fortnightly" }], true)
