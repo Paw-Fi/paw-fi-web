@@ -13,6 +13,27 @@ interface RequestBody {
   targetBalanceCents: number;
   note?: string;
   userId?: string;
+  /**
+   * The client's id for this change, the same on every retry. A repeat is
+   * answered with the first result instead of setting the balance again.
+   */
+  clientMutationId?: string;
+  /** The same id under the name other endpoints accept. */
+  idempotencyKey?: string;
+}
+
+const MUTATION_ID_MAX_LENGTH = 255;
+
+/** The request's id, "" when it has none, or null when it is unusable. */
+function mutationIdOf(body: RequestBody): string | null {
+  for (const value of [body.clientMutationId, body.idempotencyKey]) {
+    if (value == null) continue;
+    if (typeof value !== "string") return null;
+    const id = value.trim();
+    if (id.length > MUTATION_ID_MAX_LENGTH) return null;
+    if (id) return id;
+  }
+  return "";
 }
 
 function jsonResponse(payload: unknown, status = 200) {
@@ -67,6 +88,19 @@ Deno.serve(withEdgeErrorReporting("update-wallet-balance", withCors(async (req: 
         {
           success: false,
           error: "Invalid targetBalanceCents",
+          code: "VALIDATION_ERROR",
+        },
+        400,
+      );
+    }
+
+    // Refused, not ignored: without its id a retry would set the balance again.
+    const mutationId = mutationIdOf(body);
+    if (mutationId === null) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "Invalid clientMutationId",
           code: "VALIDATION_ERROR",
         },
         400,
@@ -180,16 +214,53 @@ Deno.serve(withEdgeErrorReporting("update-wallet-balance", withCors(async (req: 
     const newOpeningBalanceCents =
       Number(account.opening_balance_cents || 0) + delta;
 
-    const { data, error } = await supabase
-      .from("accounts")
-      .update({
-        opening_balance_cents: newOpeningBalanceCents,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", accountId)
-      .select()
-      .single();
+    const meta = {
+      previous_balance_cents: currentBalanceCents,
+      target_balance_cents: targetBalanceCents,
+      opening_balance_delta_cents: delta,
+      note: body.note?.trim() || null,
+    };
 
+    // With an id, the database applies the change and records it at once, or
+    // finds it already applied: `data` is then the wallet as it is now and
+    // `meta` what the first request did.
+    const { data: applied, error } = mutationId
+      ? await supabase.rpc("apply_wallet_balance_adjustment_v1", {
+          p_user_id: userId,
+          p_mutation_id: mutationId,
+          p_account_id: accountId,
+          p_target_balance_cents: targetBalanceCents,
+          p_opening_balance_cents: newOpeningBalanceCents,
+          p_meta: meta,
+        })
+      : await supabase
+          .from("accounts")
+          .update({
+            opening_balance_cents: newOpeningBalanceCents,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", accountId)
+          .select()
+          .single();
+    const data = mutationId ? applied?.account : applied;
+
+    if (error?.message === "IDEMPOTENCY_CONFLICT") {
+      return jsonResponse(
+        {
+          success: false,
+          error:
+            "clientMutationId was already used for a different balance change",
+          code: "IDEMPOTENCY_CONFLICT",
+        },
+        409,
+      );
+    }
+    if (error?.message === "ACCOUNT_NOT_FOUND") {
+      return jsonResponse(
+        { success: false, error: "Account not found", code: "NOT_FOUND" },
+        404,
+      );
+    }
     if (error || !data) {
       await reportEdgeFunctionError({
         functionName: "update-wallet-balance",
@@ -214,12 +285,7 @@ Deno.serve(withEdgeErrorReporting("update-wallet-balance", withCors(async (req: 
     return jsonResponse({
       success: true,
       data,
-      meta: {
-        previous_balance_cents: currentBalanceCents,
-        target_balance_cents: targetBalanceCents,
-        opening_balance_delta_cents: delta,
-        note: body.note?.trim() || null,
-      },
+      meta: mutationId ? applied.meta : meta,
     });
   } catch (error) {
     console.error("[update-account-balance]", error);

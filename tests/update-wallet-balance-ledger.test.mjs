@@ -37,7 +37,7 @@ const totals = {
 // the ledger counts their rows through that day, as their apps do.
 const userWallNow = { data: "2031-01-01T07:30:00.123456", error: null };
 
-async function adjust({ account = wallet(), ledger = { data: [totals], error: null }, wallNow = userWallNow } = {}) {
+async function adjust({ account = wallet(), ledger = { data: [totals], error: null }, wallNow = userWallNow, body = {}, apply } = {}) {
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: USER } }, error: null };
     if (request.kind === "rpc" && request.name === "recurring_user_wall_now_v1") {
@@ -45,6 +45,7 @@ async function adjust({ account = wallet(), ledger = { data: [totals], error: nu
       return wallNow;
     }
     if (request.kind === "rpc" && request.name === "get_wallet_ledger_totals_v1") return ledger;
+    if (apply && request.kind === "rpc" && request.name === "apply_wallet_balance_adjustment_v1") return apply;
     if (request.kind === "table" && request.name === "accounts" && request.operation === "select")
       return { data: account, error: null };
     if (request.kind === "table" && request.name === "accounts" && request.operation === "update")
@@ -62,7 +63,7 @@ async function adjust({ account = wallet(), ledger = { data: [totals], error: nu
     stubs: { "https://esm.sh/@supabase/supabase-js@2.39.7": { createClient: db.createClient } },
   });
   const result = await fn.send(
-    { accountId: WALLET, targetBalanceCents: 100_000 },
+    { accountId: WALLET, targetBalanceCents: 100_000, ...body },
     { Authorization: "Bearer user-token" },
   );
   const ledgerCalls = db.requests
@@ -73,7 +74,10 @@ async function adjust({ account = wallet(), ledger = { data: [totals], error: nu
     .map((request) => request.value.opening_balance_cents);
   const rowReads = db.requests
     .filter((request) => request.kind === "table" && ["expenses", "account_transfers"].includes(request.name));
-  return { ...result, ledgerCalls, writes, rowReads };
+  const applied = db.requests
+    .filter((request) => request.kind === "rpc" && request.name === "apply_wallet_balance_adjustment_v1")
+    .map((request) => plain(request.args));
+  return { ...result, ledgerCalls, writes, rowReads, applied };
 }
 
 test("the adjustment targets the balance list-wallets shows", async () => {
@@ -124,4 +128,50 @@ test("a failed ledger read changes nothing", async () => {
     assert.equal(result.body.code, "SERVER_ERROR");
     assert.deepEqual(result.writes, []);
   }
+});
+
+// A lost reply is answered by sending the change again. The id tells the
+// database it is the same change; supabase/tests/local/wallets-journeys
+// proves what it then does.
+const applied = {
+  account: wallet({ opening_balance_cents: 97_000 }),
+  meta: { previous_balance_cents: 1, target_balance_cents: 100_000, opening_balance_delta_cents: 2, note: null },
+};
+
+test("with the client's id, the change and its receipt are written in one call", async () => {
+  for (const body of [
+    { clientMutationId: " desktop:1 " }, { idempotencyKey: "desktop:1" },
+    { clientMutationId: "desktop:1", idempotencyKey: "other" }, { clientMutationId: "", idempotencyKey: "desktop:1" },
+  ]) {
+    const result = await adjust({ body, apply: { data: applied, error: null } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.writes, [], "never beside the receipt");
+    assert.deepEqual(result.applied, [{
+      p_user_id: USER, p_mutation_id: "desktop:1", p_account_id: WALLET, p_target_balance_cents: 100_000,
+      p_opening_balance_cents: 97_000,
+      p_meta: { previous_balance_cents: 13_000, target_balance_cents: 100_000, opening_balance_delta_cents: 87_000, note: null },
+    }]);
+    // The database's answer, which for a repeat is the first result.
+    assert.deepEqual(plain([result.body.data, result.body.meta]), [applied.account, applied.meta]);
+  }
+});
+
+test("a reused id is a final 409, a wallet deleted meanwhile a 404, a database failure a retryable 500", async () => {
+  for (const [message, status, code] of [
+    ["IDEMPOTENCY_CONFLICT", 409, "IDEMPOTENCY_CONFLICT"], ["ACCOUNT_NOT_FOUND", 404, "NOT_FOUND"],
+    ["canceling statement due to statement timeout", 500, "SERVER_ERROR"],
+  ]) {
+    const result = await adjust({ body: { clientMutationId: "a" }, apply: { data: null, error: { code: "X", message } } });
+    assert.deepEqual([result.status, result.body.code], [status, code]);
+    assert.deepEqual(result.writes, []);
+  }
+});
+
+test("an unusable id is refused, and the id is only looked up for a caller who may change the wallet", async () => {
+  for (const body of [{ clientMutationId: 5 }, { idempotencyKey: {} }, { clientMutationId: "x".repeat(256) }]) {
+    const result = await adjust({ body });
+    assert.deepEqual([result.status, result.body.code, result.applied.length], [400, "VALIDATION_ERROR", 0]);
+  }
+  const foreign = await adjust({ body: { clientMutationId: "a" }, account: wallet({ user_id: SPACE }) });
+  assert.deepEqual([foreign.status, foreign.body.code, foreign.applied.length], [403, "UNAUTHORIZED", 0]);
 });

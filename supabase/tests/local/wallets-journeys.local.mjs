@@ -656,6 +656,76 @@ test("regression: duplicate transfer submissions apply once and concurrent walle
   assert.deepEqual(await balances(owner), { [from.id]: 5900, [to.id]: 2200 }, "later spending applies on top of a correction");
 });
 
+test("regression: a repeated update-wallet-balance after a lost reply keeps what was recorded in between; its id is one change of one user", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id); // more than two wallets is a Plus entitlement
+  const member = await actor();
+  const cash = await wallet(owner, { name: "Synthetic cash", openingBalanceCents: 1000 });
+  const other = await wallet(owner, { name: "Synthetic other", openingBalanceCents: 1000 });
+  const mutationId = `mobile:wallet_${randomUUID()}`;
+  const change = { accountId: cash.id, targetBalanceCents: 10_000, clientMutationId: mutationId, note: "count" };
+
+  // The change lands, its reply is lost, an expense follows, the client retries.
+  const first = await ok(owner, "update-wallet-balance", change);
+  await expense(owner, { amount: 25, accountId: cash.id });
+  const retried = await ok(owner, "update-wallet-balance", change);
+  assert.equal((await balances(owner))[cash.id], 7500, "the expense still counts");
+  assert.deepEqual(retried.meta, first.meta, "the first result");
+  assert.deepEqual(retried.meta, {
+    previous_balance_cents: 1000, target_balance_cents: 10_000, opening_balance_delta_cents: 9000, note: "count",
+  });
+  assert.equal(retried.data.id, cash.id);
+  assert.equal(Number(retried.data.opening_balance_cents), 10_000);
+
+  // The id names one change: another target or wallet is refused for good.
+  for (const reused of [{ targetBalanceCents: 1 }, { accountId: other.id }]) {
+    assert.equal((await refused(owner, "update-wallet-balance", { ...change, ...reused }, 409)).code, "IDEMPOTENCY_CONFLICT");
+  }
+  assert.deepEqual(await balances(owner), { [cash.id]: 7500, [other.id]: 1000 });
+
+  // Desktop's name for it, and a new change, which applies to the balance now.
+  const next = { accountId: cash.id, targetBalanceCents: 500, idempotencyKey: `desktop:${randomUUID()}` };
+  await ok(owner, "update-wallet-balance", next);
+  await income(owner, { amount: 1, accountId: cash.id });
+  await ok(owner, "update-wallet-balance", next);
+  assert.equal((await balances(owner))[cash.id], 600);
+
+  // Without an id each request sets the balance, as before.
+  await ok(owner, "update-wallet-balance", { accountId: cash.id, targetBalanceCents: 500 });
+  await expense(owner, { amount: 1, accountId: cash.id });
+  await ok(owner, "update-wallet-balance", { accountId: cash.id, targetBalanceCents: 500 });
+  assert.equal((await balances(owner))[cash.id], 500);
+
+  // Overlapping requests with one id: one change, one receipt.
+  const burst = { accountId: other.id, targetBalanceCents: 4000, clientMutationId: `mobile:wallet_${randomUUID()}` };
+  const replies = await Promise.all(Array.from({ length: 4 }, () => ok(owner, "update-wallet-balance", burst)));
+  assert.equal(new Set(replies.map(({ meta }) => JSON.stringify(meta))).size, 1);
+  assert.equal(replies[0].meta.opening_balance_delta_cents, 3000);
+  assert.equal((await balances(owner))[other.id], 4000);
+  assert.deepEqual(await sqlJson(`select count(*)::int as receipts from public.wallet_balance_adjustment_receipts
+    where mutation_id = ${literal(burst.clientMutationId)}`), [{ receipts: 1 }]);
+
+  // Another user: the id opens nothing, and in a Space it is their own.
+  assert.equal((await refused(member, "update-wallet-balance", change, 403)).code, "UNAUTHORIZED");
+  const householdId = await sharedSpace(owner, [member]);
+  const shared = (await ok(owner, "save-wallet", { name: "Synthetic shared", currency: "EUR", openingBalanceCents: 0, householdId })).data;
+  const sharedChange = { accountId: shared.id, targetBalanceCents: 100, clientMutationId: mutationId.replace("mobile", "space") };
+  await ok(owner, "update-wallet-balance", sharedChange);
+  const theirs = await ok(member, "update-wallet-balance", { ...sharedChange, targetBalanceCents: 300 });
+  assert.equal(theirs.meta.previous_balance_cents, 100, "their own change, not the owner's receipt");
+  assert.equal((await balances(owner, { householdId }))[shared.id], 300);
+  // Removed since: refused before the id is looked up.
+  await sql(`delete from public.household_members where household_id = ${literal(householdId)} and user_id = ${literal(member.id)}`);
+  assert.equal((await refused(member, "update-wallet-balance", { ...sharedChange, targetBalanceCents: 300 }, 403)).code, "UNAUTHORIZED");
+
+  // The receipts are the server's alone.
+  for (const reply of [
+    await owner.client.from("wallet_balance_adjustment_receipts").select("mutation_id"),
+    await owner.client.rpc("apply_wallet_balance_adjustment_v1", { p_user_id: owner.id, p_mutation_id: "x", p_account_id: cash.id,
+      p_target_balance_cents: 1, p_opening_balance_cents: 1, p_meta: {} }),
+  ]) assert.equal(reply.error?.code, "42501");
+});
+
 test("regression: repeated and overlapping save-wallet requests with one clientMutationId create one wallet, also at the free limit; without it each request creates one", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const other = await actor();
