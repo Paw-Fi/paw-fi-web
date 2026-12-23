@@ -5,7 +5,10 @@ import {
 } from "../budgets-helpers.ts";
 import { getBotSpaceInfo } from "./space-tools.ts";
 import { listBotWallets } from "./wallet-tools.ts";
-import { resolveAnyInternalFunctionKey } from "../auth.ts";
+import {
+  buildInternalInvokeHeaders,
+  resolveAnyInternalFunctionKey,
+} from "../auth.ts";
 import { normalizeCalendarDateString } from "../date-normalization.ts";
 import { formatDateInTimeZone } from "./date-utils.ts";
 import {
@@ -184,6 +187,42 @@ export async function executeFinancialRead(
       "Unable to read the requested financial records.",
     );
   }
+}
+
+/**
+ * The wallets' total per month up to [lastMonth], from the same source as the
+ * apps' Wallets page. A month without a total (it ended before a bank wallet's
+ * first imported entry) is left out, so the model can't report it as 0.
+ */
+async function readWalletHistory(
+  { supabase, userId }: FinancialReadParams,
+  householdId: string | null,
+  currency: string,
+  lastMonth: string,
+): Promise<Record<string, any>> {
+  const { data, error } = await supabase.functions.invoke("wallets-overview", {
+    body: {
+      userId,
+      householdId,
+      selectedCurrency: currency,
+      currentMonthStart: lastMonth,
+    },
+    headers: buildInternalInvokeHeaders(resolveAnyInternalFunctionKey()),
+  });
+  const series = data?.data?.history?.net_worth_series;
+  if (error || !Array.isArray(series)) {
+    throw new Error("Unable to read the wallet history.");
+  }
+  const known = series.filter((point: any) => point.net_worth_cents !== null);
+  return {
+    net_worth_series: known.filter((point: any) =>
+      point.month_start <= lastMonth
+    ),
+    ...(known.length < series.length
+      ? { no_total_known_before: known[0]?.month_start ?? null }
+      : {}),
+    includes_scheduled: true,
+  };
 }
 
 async function readScope(
@@ -385,13 +424,14 @@ async function readScope(
         cursor: args.cursor,
       });}
   }
-  const data = await readChatFinance(
-    supabase,
-    userId,
-    read,
-    householdId,
-    options,
-  );
+  const data = read === "wallet_history"
+    ? await readWalletHistory(
+      params,
+      householdId,
+      currency,
+      String(options.start_date),
+    )
+    : await readChatFinance(supabase, userId, read, householdId, options);
   if (read === "pockets" && args.include_chart && data.totals) {
     data.chart = buildBudgetGauge(
       data.totals.budget_cents,
