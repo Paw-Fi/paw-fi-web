@@ -20,6 +20,9 @@ import { toast } from "react-toastify";
 import { getRegionalPricingMarket } from "@/data/regional-pricing.generated";
 import { detectRegionalPricingCountry } from "@/lib/regional-pricing";
 
+// The app's own payment link (DeepLinks.paymentCallback on Mobile).
+const APP_PAYMENT_LINK = "moneko://payment";
+
 // Define the search params type for this route
 type CheckoutSearchParams = {
   plan?: string;
@@ -104,11 +107,16 @@ function CheckoutPage() {
     session_id,
     v,
     source,
-    redirectUrl,
     accessToken,
     refreshToken,
     userId,
   } = searchParams;
+  // Anyone can write this address into a link, so only the app's own payment
+  // link is followed. Any other value is ignored, here and in every use below.
+  const redirectUrl =
+    searchParams.redirectUrl === APP_PAYMENT_LINK
+      ? APP_PAYMENT_LINK
+      : undefined;
 
   const [checkoutCountry] = useState(detectRegionalPricingCountry);
   const checkoutCurrency =
