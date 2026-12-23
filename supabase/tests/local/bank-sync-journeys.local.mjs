@@ -1042,6 +1042,40 @@ test("regression: a disconnected bank keeps its wallet's balance; reconnecting i
   assert(visibleTxns(await plaidRows(owner.id)).includes("r1"));
 });
 
+test("regression: an account added to a reconnected bank later uses its old wallet without importing its history again", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const institutionId = `ins_${randomUUID().slice(0, 8)}`;
+  const link = () => {
+    const tag = randomUUID().slice(0, 8);
+    const [chk, sav] = [`${tag}-chk`, `${tag}-sav`];
+    return { chk, sav, accounts: [account({ id: chk, name: "Synthetic checking", mask: "4321", current: 900 }),
+      account({ id: sav, name: "Synthetic second", mask: "8765", current: 400 })] };
+  };
+  const first = link();
+  const firstItem = stub.item({ institutionId, accounts: first.accounts });
+  firstItem.page({ added: [spend("s1", first.sav, 20, day(1), groceries), spend("s2", first.sav, 30, day(20), groceries)] });
+  const { connectionId } = await connect(owner, firstItem);
+  const savings = (await bankAccounts(connectionId)).find((row) => row.provider_account_id === first.sav);
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "My second", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: savings.id,
+  })).data;
+  const kept = byTxn(await plaidRows(owner.id)).s2.id;
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+
+  // Only the checking account is reconnected; the second one appears in a later background sync.
+  const second = link();
+  const item = stub.item({ institutionId, accounts: [second.accounts[0]] });
+  const reply = await connect(owner, item);
+  item.accounts.push(second.accounts[1]);
+  item.page({ added: [spend("t1", second.sav, 20, day(1), groceries), spend("t2", second.sav, 30, day(20), groceries),
+    spend("t3", second.sav, 5, day(24), groceries)] });
+  assert.equal((await syncSummary(reply.connectionId)).status, "succeeded");
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["s1", "t2", "t3"]);
+  assert.equal(byTxn(await plaidRows(owner.id)).t2.id, kept);
+  assert.deepEqual(await walletBalance(owner, wallet.id), [40_000, true]);
+});
+
 test("regression: a disconnected credit card keeps the amount owed as its balance", { timeout: 300_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);

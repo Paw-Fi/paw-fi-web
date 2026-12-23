@@ -1125,7 +1125,11 @@ async function reattachImportedHistory(
     .gte("provider_fields->>date", windowStart);
   if (error) throw error;
 
-  const rows = (data || []) as unknown as ImportedHistoryRow[];
+  // A row the bank took back must not return beside the one that replaced it,
+  // and a visible row goes before one the user deleted.
+  const rows = ((data || []) as unknown as ImportedHistoryRow[])
+    .filter((row) => row.deleted_reason !== "provider_removed")
+    .sort((a, b) => Number(!!a.deleted_at) - Number(!!b.deleted_at));
   const pairs = matchImportedHistory(recent, rows);
   const reattached: ExistingExpenseProjectionRow[] = [];
   for (const [providerTransactionId, row] of pairs) {
