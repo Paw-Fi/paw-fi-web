@@ -564,6 +564,11 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
   const householdId = await space(O, [{ who: B }, { who: A, role: "admin" }], "Synthetic kept Space");
   const alone = await space(O, [], "Synthetic private Space");
   const shared = await wallet(O, { name: "Synthetic Space wallet", householdId, openingBalanceCents: 50_000 });
+  // Spaces created before 2026-07-23 have an automatic wallet that nothing else may reassign.
+  const automatic = randomUUID();
+  await sql(`insert into public.accounts (id, user_id, household_id, name, icon, color, currency, is_system, is_default)
+    values (${literal(automatic)}, ${literal(O.id)}, ${literal(householdId)}, 'Spending', 'wallet', '#7458FF', 'EUR', true, false),
+      (gen_random_uuid(), ${literal(O.id)}, ${literal(alone)}, 'Spending', 'wallet', '#7458FF', 'EUR', true, false)`);
   const own = await saveShared(O, householdId, 9000, amounts([[O, 3000], [A, 3000], [B, 3000]]), { accountId: shared.id });
   const kept = await saveShared(A, householdId, 4000, amounts([[O, 1000], [A, 1500], [B, 1500]]), { accountId: shared.id });
   await saveShared(B, householdId, 3000, amounts([[O, 0], [A, 1000], [B, 2000]]));
@@ -582,7 +587,8 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
   assert.deepEqual(await sqlJson(`select user_id, role::text as role from public.household_members where household_id = ${literal(householdId)}
     order by role::text`), [{ user_id: A.id, role: "admin" }, { user_id: B.id, role: "owner" }]);
   assert.deepEqual(await pockets(), [{ ...planned, user_id: B.id, budget_user: B.id }]);
-  assert.deepEqual(await sqlJson(`select id, user_id from public.accounts where household_id = ${literal(householdId)}`), [{ id: shared.id, user_id: B.id }]);
+  assert.deepEqual(await sqlJson(`select id, user_id from public.accounts where household_id = ${literal(householdId)} order by is_system`),
+    [{ id: shared.id, user_id: B.id }, { id: automatic, user_id: B.id }]);
   assert.deepEqual(await sqlJson(`select id from public.expenses where id in (${literal(own)}, ${literal(kept)})`), [{ id: kept }]);
   const listed = (await ok(A, "list-wallets", { householdId, currency: "EUR" })).data.find(({ id }) => id === shared.id);
   assert.equal(listed.current_balance_cents, 50_000 - 4000);
@@ -591,11 +597,19 @@ test("space-lifecycle: when the owner deletes their account the longest-standing
   assert.deepEqual(await unfinalized(householdId), []);
 
   // The new owner has the owner's rights: they manage the wallet and may delete the Space.
-  await ok(B, "save-wallet", { accountId: shared.id, name: "Renamed by the new owner", currency: "EUR", openingBalanceCents: 50_000, householdId });
+  await ok(B, "update-wallet", { accountId: shared.id, name: "Renamed by the new owner" });
+  assert.deepEqual(await sqlJson(`select name from public.accounts where id = ${literal(shared.id)}`), [{ name: "Renamed by the new owner" }]);
   assert.equal((await deleteSpace(A, householdId)).error?.code, "42501");
-  // An ordinary member's account deletion keeps the settle screens of the others working too.
+  // An ordinary member's account deletion keeps the settle screens of the others working too,
+  // and a wallet of theirs that others used; an unused one still goes with the account.
+  const used = await wallet(A, { name: "Synthetic member wallet", householdId });
+  await wallet(A, { name: "Synthetic unused wallet", householdId });
+  const paidFrom = await saveShared(B, householdId, 700, amounts([[B, 700]]), { accountId: used.id });
   assert.equal(unwrap(await A.client.rpc("delete_user_account")).success, true);
   assert.deepEqual(await settlementReads(B, householdId, []), {});
+  assert.deepEqual(await sqlJson(`select a.id, a.user_id, e.id as expense from public.accounts a left join public.expenses e on e.account_id = a.id
+    where a.household_id = ${literal(householdId)} and not a.is_system and a.id <> ${literal(shared.id)}`),
+    [{ id: used.id, user_id: B.id, expense: paidFrom }]);
   assert.deepEqual(await sqlJson(`select owner_id from public.households where id = ${literal(householdId)}`), [{ owner_id: B.id }]);
   assert.ifError((await deleteSpace(B, householdId)).error);
 });

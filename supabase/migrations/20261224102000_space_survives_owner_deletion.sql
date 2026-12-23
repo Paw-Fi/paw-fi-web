@@ -7,13 +7,77 @@
 -- transactions and transfers) is still deleted, as before. A Space without
 -- another member is still deleted with the account.
 --
+-- A wallet of any deleted member that holds what others recorded could not be
+-- deleted, so their account deletion always failed; it moves to the Space's
+-- owner. An old automatic ("system") wallet may change its owner here only.
+--
 -- Deleting any member also removed their split shares, and with them the
 -- "finalized" mark of those splits, so every settlement read of the Space
 -- failed (settlement_data_incomplete_split_group). The other members' shares
 -- are unchanged, so the mark is kept.
 -- Rollback: re-create delete_user_account() from
--- 20261205000000_production_schema_baseline.sql.
+-- 20261205000000_production_schema_baseline.sql and
+-- prevent_system_account_mutation() from
+-- 20261222101500_delete_and_archive_default_wallets.sql.
 begin;
+
+CREATE OR REPLACE FUNCTION public.prevent_system_account_mutation() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+begin
+  if tg_op = 'DELETE' then
+    if old.is_system then
+      if old.user_id::text = any(
+        string_to_array(
+          coalesce(current_setting('moneko.deleting_user_ids', true), ''),
+          ','
+        )
+      ) then
+        return old;
+      end if;
+
+      if old.household_id is not null
+        and old.household_id::text = any(
+          string_to_array(
+            coalesce(current_setting('moneko.deleting_household_ids', true), ''),
+            ','
+          )
+        ) then
+        return old;
+      end if;
+
+      raise exception 'System account cannot be deleted';
+    end if;
+
+    return old;
+  end if;
+
+  -- default_wallet_archivable: an archived wallet stops being the default.
+  if tg_op = 'UPDATE'
+     and old.is_default
+     and old.is_archived = false
+     and new.is_archived = true then
+    new.is_default := false;
+  end if;
+
+  if old.is_system and (
+    -- account_deletion_handover: a deleted account's Space wallet moves on.
+    (new.user_id is distinct from old.user_id
+      and not (old.household_id is not null
+        and old.user_id::text = any(string_to_array(
+          coalesce(current_setting('moneko.deleting_user_ids', true), ''), ','))))
+    or new.household_id is distinct from old.household_id
+    or new.currency is distinct from old.currency
+    or new.is_system is distinct from old.is_system
+    or new.linked_bank_account_id is distinct from old.linked_bank_account_id
+  ) then
+    raise exception 'System account scope cannot be modified';
+  end if;
+
+  return new;
+end;
+$$;
 
 create or replace function public.delete_user_account() returns jsonb
     language plpgsql security definer
@@ -25,6 +89,7 @@ declare
   v_failure text;
   v_space record;
   v_kept_space_ids uuid[] := '{}'::uuid[];
+  v_wallet_ids uuid[];
   v_finalized_splits jsonb;
 begin
   current_user_id := auth.uid();
@@ -70,19 +135,32 @@ begin
     raise exception 'account_reset_failed';
   end if;
 
-  if cardinality(v_kept_space_ids) > 0 then
+  select coalesce(array_agg(wallet.id), '{}'::uuid[])
+  into v_wallet_ids
+  from public.accounts wallet
+  join public.households household on household.id = wallet.household_id
+  where wallet.user_id = current_user_id
+    and household.owner_id <> current_user_id
+    and (
+      household.id = any(v_kept_space_ids)
+      -- The user's own rows are gone by now; these are other members'.
+      or exists (select 1 from public.expenses expense where expense.account_id = wallet.id)
+      or exists (select 1 from public.account_transfers transfer where transfer.from_account_id = wallet.id)
+      or exists (select 1 from public.account_transfers transfer where transfer.to_account_id = wallet.id)
+    );
+  if cardinality(v_wallet_ids) > 0 then
     -- A wallet linked to the user's bank cannot belong to someone else.
     delete from public.bank_accounts bank_account
     using public.accounts wallet
     where wallet.linked_bank_account_id = bank_account.id
-      and wallet.household_id = any(v_kept_space_ids)
+      and wallet.id = any(v_wallet_ids)
       and bank_account.user_id = current_user_id;
+    perform set_config('moneko.deleting_user_ids', current_user_id::text, true);
     update public.accounts wallet
-    set user_id = household.owner_id
+    set user_id = household.owner_id, previous_bank_account = null
     from public.households household
     where household.id = wallet.household_id
-      and wallet.household_id = any(v_kept_space_ids)
-      and wallet.user_id = current_user_id;
+      and wallet.id = any(v_wallet_ids);
   end if;
 
   delete from public.user_contacts
