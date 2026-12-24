@@ -1105,7 +1105,6 @@ export function buildPreservedHistoricalSplitRecords({
     participantIds.some((userId) => userId.length === 0) ||
     uniqueParticipantIds.size !== participantIds.length ||
     lineAmounts.some((amount) => !Number.isSafeInteger(amount) || amount < 0) ||
-    storedTotal !== group.total_amount_cents ||
     (group.payer_user_id !== null &&
       !uniqueParticipantIds.has(group.payer_user_id))
   ) {
@@ -1116,9 +1115,15 @@ export function buildPreservedHistoricalSplitRecords({
     };
   }
 
+  // The lines of a deleted account are gone, and splits from before 2026 can
+  // be a cent off their total. The amount is then divided among those who are
+  // left, in their proportions (equally when none of them had a share), as
+  // households_fit_splits_to_members_v1 does when a member leaves.
+  const linesAddUp = storedTotal === group.total_amount_cents;
   let targetLineAmounts = lineAmounts;
-  if (targetAmountCents !== group.total_amount_cents) {
-    const weights = orderedLines.map((line) => {
+  let targetPercentages: number[] | null = null;
+  if (targetAmountCents !== group.total_amount_cents || !linesAddUp) {
+    let weights = orderedLines.map((line) => {
       if (group.split_type === "equal") return 1;
       if (group.split_type === "percentage") {
         const percentage = Number(line.percentage ?? 0);
@@ -1131,13 +1136,21 @@ export function buildPreservedHistoricalSplitRecords({
       return Number(line.amount_cents ?? 0);
     });
     if (weights.reduce((sum, weight) => sum + weight, 0) <= 0) {
-      return {
-        ok: false,
-        code: "INVALID_STORED_SPLIT",
-        error: "The stored split has no positive allocation weights",
-      };
+      if (linesAddUp) {
+        return {
+          ok: false,
+          code: "INVALID_STORED_SPLIT",
+          error: "The stored split has no positive allocation weights",
+        };
+      }
+      weights = orderedLines.map(() => 1);
     }
     targetLineAmounts = allocateCentsByWeights(targetAmountCents, weights);
+    if (!linesAddUp && group.split_type === "percentage") {
+      targetPercentages = allocateCentsByWeights(10000, weights).map(
+        (hundredths) => hundredths / 100,
+      );
+    }
   }
 
   return {
@@ -1154,7 +1167,9 @@ export function buildPreservedHistoricalSplitRecords({
       user_id: participantIds[index],
       amount_cents: targetLineAmounts[index] ?? 0,
       percentage:
-        group.split_type === "percentage" ? Number(line.percentage ?? 0) : null,
+        group.split_type === "percentage"
+          ? (targetPercentages?.[index] ?? Number(line.percentage ?? 0))
+          : null,
       shares:
         group.split_type === "shares" && Number(line.shares ?? 0) > 0
           ? Math.trunc(Number(line.shares))

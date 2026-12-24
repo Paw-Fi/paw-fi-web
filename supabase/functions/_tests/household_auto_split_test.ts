@@ -980,6 +980,167 @@ Deno.test(
   },
 );
 
+// The lines of a deleted account are gone, and splits from before 2026 can be
+// a cent or two off their total. An edit then divides the amount among those
+// who are left, in their proportions, as households_fit_splits_to_members_v1
+// does when a member leaves; it was refused as a server error before.
+Deno.test(
+  "an edit of a split whose lines do not add up divides the amount among those who are left",
+  () => {
+    const [ana, ben] = [members[0].user_id, members[1].user_id];
+    const edit = (
+      splitType: "equal" | "amount" | "percentage" | "shares",
+      total: number,
+      lines: Array<[string, number, number?]>,
+      target = total,
+    ) => {
+      const result = buildPreservedHistoricalSplitRecords({
+        group: {
+          id: "66666666-6666-4666-8666-666666666666",
+          household_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          expense_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          payer_user_id: ana,
+          split_type: splitType,
+          currency: "EUR",
+          total_amount_cents: total,
+          description: null,
+          created_at: "2025-01-01T00:00:00.000Z",
+        },
+        lines: lines.map(([user_id, amount_cents, value], index) => ({
+          user_id,
+          amount_cents,
+          percentage: splitType === "percentage" ? value : null,
+          shares: splitType === "shares" ? value : null,
+          created_at: `2025-01-01T00:00:0${index}.000Z`,
+        })),
+        targetAmountCents: target,
+        targetCurrency: "EUR",
+        targetDescription: null,
+      });
+      if (!result.ok) throw new Error(`${result.code}: ${result.error}`);
+      assertEquals(
+        result.lines.reduce((sum, line) => sum + line.amount_cents, 0),
+        target,
+      );
+      return result.lines.map((line) => [
+        line.amount_cents,
+        line.percentage ?? line.shares ?? null,
+      ]);
+    };
+
+    // A third member deleted their account: 6000 in three, 4000 are left.
+    assertEquals(
+      edit("equal", 6000, [
+        [ana, 2000],
+        [ben, 2000],
+      ]),
+      [
+        [3000, null],
+        [3000, null],
+      ],
+    );
+    assertEquals(
+      edit(
+        "equal",
+        6000,
+        [
+          [ana, 2000],
+          [ben, 2000],
+        ],
+        9000,
+      ),
+      [
+        [4500, null],
+        [4500, null],
+      ],
+    );
+    assertEquals(
+      edit("amount", 800, [
+        [ana, 400],
+        [ben, 200],
+      ]),
+      [
+        [533, null],
+        [267, null],
+      ],
+    );
+    // Percentages add up to 100 again; numbers of shares stay as they are.
+    assertEquals(
+      edit(
+        "percentage",
+        6000,
+        [
+          [ana, 3000, 50],
+          [ben, 1500, 25],
+        ],
+        9000,
+      ),
+      [
+        [6000, 66.67],
+        [3000, 33.33],
+      ],
+    );
+    assertEquals(
+      edit("shares", 800, [
+        [ana, 400, 2],
+        [ben, 200, 1],
+      ]),
+      [
+        [533, 2],
+        [267, 1],
+      ],
+    );
+    // Nobody who is left had a share: equal parts.
+    assertEquals(
+      edit("amount", 1001, [
+        [ana, 0],
+        [ben, 0],
+      ]),
+      [
+        [501, null],
+        [500, null],
+      ],
+    );
+    // A cent too many or too few, as old splits are stored.
+    assertEquals(
+      edit(
+        "amount",
+        1000,
+        [
+          [ana, 501],
+          [ben, 500],
+        ],
+        2000,
+      ),
+      [
+        [1001, null],
+        [999, null],
+      ],
+    );
+    assertEquals(
+      edit("percentage", 1000, [
+        [ana, 333, 33.33],
+        [ben, 666, 66.67],
+      ]),
+      [
+        [333, 33.33],
+        [667, 66.67],
+      ],
+    );
+    // A split that adds up is not touched by an edit that keeps its amount.
+    assertEquals(
+      edit("amount", 1000, [
+        [ana, 1],
+        [ben, 999],
+      ]),
+      [
+        [1, null],
+        [999, null],
+      ],
+    );
+  },
+);
+
 Deno.test(
   "explicit re-split rejects historical members and uses every current member",
   () => {
