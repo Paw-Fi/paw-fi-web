@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { getPlanOptions, PlanOption } from "@/data/pricing-plans";
 import { toast } from "react-toastify";
@@ -23,7 +23,11 @@ interface PlanSelectorProps {
   currentPlan: string;
   currentStatus?: string;
   currentBillingInterval?: string; // Add current billing interval
-  onChangePlan: (plan: string, billingInterval: string) => void | Promise<void>;
+  /** Resolves with the server's answer, which can ask for a new purchase. */
+  onChangePlan: (
+    plan: string,
+    billingInterval: string,
+  ) => void | Promise<{ action?: string } | void>;
   onPreviewPlanChange: (plan: string, billingInterval: string) => void;
   isLoading: boolean;
   isPreviewLoading: boolean;
@@ -37,6 +41,14 @@ interface PlanSelectorProps {
 }
 
 // Using PlanOption interface from shared pricing-plans.ts
+
+/**
+ * The server's way of saying that a change needs a new purchase, because no
+ * running subscription can be changed. Nothing has been changed then.
+ */
+const needsCheckout = (answer: { action?: string } | null | void) =>
+  answer?.action === "redirect_to_checkout" ||
+  answer?.action === "new_subscription";
 
 export function PlanSelector({
   currentPlan,
@@ -106,12 +118,39 @@ export function PlanSelector({
     }
   }, [mutationError, t]);
 
-  // Show confirmation dialog when preview data is ready
+  // New paid subscriptions still need checkout for payment collection. A link
+  // from an answer is never opened: checkout is reached inside the site.
+  const goToCheckout = useCallback(
+    (planId: string) =>
+      navigate({
+        to: "/checkout",
+        search: {
+          plan: planId,
+          billing: billingInterval,
+          trial: "false", // No trial for upgrades
+        },
+      }),
+    [navigate, billingInterval],
+  );
+
+  // Show confirmation dialog when preview data is ready. A change that needs
+  // a new purchase goes to checkout instead, where the price is shown and paid.
   useEffect(() => {
-    if (previewData && !previewError && !showConfirmDialog) {
-      setShowConfirmDialog(true);
+    if (!previewData || previewError) return;
+    if (needsCheckout(previewData) && selectedPlan) {
+      resetPreview();
+      goToCheckout(selectedPlan);
+      return;
     }
-  }, [previewData, previewError, showConfirmDialog]);
+    if (!showConfirmDialog) setShowConfirmDialog(true);
+  }, [
+    previewData,
+    previewError,
+    showConfirmDialog,
+    selectedPlan,
+    goToCheckout,
+    resetPreview,
+  ]);
 
   const handleSelectPlan = (planId: string) => {
     if (isSharedHouseholdAccess) {
@@ -155,16 +194,8 @@ export function PlanSelector({
       return;
     }
 
-    // New paid subscriptions still need checkout for payment collection.
     if (currentPlan === "free" || !currentPlan || isSystemGrantedTrial) {
-      navigate({
-        to: "/checkout",
-        search: {
-          plan: planId,
-          billing: billingInterval,
-          trial: "false", // No trial for upgrades
-        },
-      });
+      goToCheckout(planId);
       return;
     }
 
@@ -184,10 +215,15 @@ export function PlanSelector({
     if (!selectedPlan || !previewData) return;
 
     try {
-      await onChangePlan(selectedPlan, billingInterval);
+      const answer = await onChangePlan(selectedPlan, billingInterval);
       setShowConfirmDialog(false);
       resetPreview();
       setSelectedPlan(null);
+
+      if (needsCheckout(answer)) {
+        goToCheckout(selectedPlan);
+        return;
+      }
 
       const scheduledChangeDate = previewData.currentPeriodEnd
         ? new Date(previewData.currentPeriodEnd * 1000).toLocaleDateString(intl)

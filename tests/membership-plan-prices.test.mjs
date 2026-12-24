@@ -35,6 +35,7 @@ const react = {
   useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
   useEffect: () => {},
   useMemo: (make) => make(),
+  useCallback: (run) => run,
 };
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "fragment" };
 const i18n = {

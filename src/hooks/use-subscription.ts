@@ -399,7 +399,8 @@ export function useSubscription(userId: string | undefined) {
 
   const changePlan = async (plan: string, billingInterval: string) => {
     if (!userId) return;
-    await mutateSubscription({
+    // The answer can ask for a new purchase instead of reporting a change.
+    return mutateSubscription({
       userId,
       action: "change_plan",
       plan,
