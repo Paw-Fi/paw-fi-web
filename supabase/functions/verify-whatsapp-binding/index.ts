@@ -10,6 +10,11 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
+import {
+  beginBotLinkAttempt,
+  returnBotLinkAttempt,
+  tooManyBotLinkAttemptsResponse,
+} from "../shared/bot-link-attempts.ts";
 
 interface UserContactRow {
   id: string;
@@ -193,6 +198,19 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
     }
     recordEdgeErrorAffectedUser(user.id);
 
+    // Every check of a code takes one of the user's few tries. A wrong code
+    // keeps it; a right code, or a failure of ours, gives it back.
+    const attempt = await beginBotLinkAttempt(supabase, user.id);
+    if (!attempt.allowed) {
+      return tooManyBotLinkAttemptsResponse(attempt.retryAfterSeconds, cors);
+    }
+    const returnAttempt = () =>
+      returnBotLinkAttempt(
+        supabase,
+        attempt.attemptId,
+        "verify-whatsapp-binding",
+      );
+
     const nowIso = new Date().toISOString();
 
     // Find valid verification.
@@ -240,6 +258,7 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
           userId: user.id,
           context: { userScopeFailed: !!userScoped.error },
         });
+        await returnAttempt();
         return new Response(
           JSON.stringify({ error: "Failed to verify code" }),
           {
@@ -264,6 +283,7 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
     if (candidates.length > 1) {
       // Extremely rare but possible at scale with 6-digit OTPs.
       // Safer to force re-issue than to bind the wrong number.
+      await returnAttempt();
       return new Response(
         JSON.stringify({
           error:
@@ -285,6 +305,9 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
         headers: { ...cors, "Content-Type": "application/json" },
       });
     }
+
+    // The code is right.
+    await returnAttempt();
 
     // Preview: say which number this code would link, so the app can ask
     // the user first. Nothing is claimed or linked, and only the last digits

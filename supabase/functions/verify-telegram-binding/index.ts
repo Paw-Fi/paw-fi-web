@@ -9,6 +9,11 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
+import {
+  beginBotLinkAttempt,
+  returnBotLinkAttempt,
+  tooManyBotLinkAttemptsResponse,
+} from "../shared/bot-link-attempts.ts";
 
 interface UserContactRow {
   id: string;
@@ -238,6 +243,19 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
     }
     recordEdgeErrorAffectedUser(user.id);
 
+    // Every check of a code takes one of the user's few tries. A wrong code
+    // keeps it; a right code, or a failure of ours, gives it back.
+    const attempt = await beginBotLinkAttempt(supabase, user.id);
+    if (!attempt.allowed) {
+      return tooManyBotLinkAttemptsResponse(attempt.retryAfterSeconds, cors);
+    }
+    const returnAttempt = () =>
+      returnBotLinkAttempt(
+        supabase,
+        attempt.attemptId,
+        "verify-telegram-binding",
+      );
+
     const { data: verification, error: verifyError } = await supabase
       .from("whatsapp_verifications")
       .select("*")
@@ -256,6 +274,7 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
         phase: "verification_lookup",
         userId: user.id,
       });
+      await returnAttempt();
     }
     if (verifyError || !verification) {
       return new Response(
@@ -266,6 +285,9 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
         },
       );
     }
+
+    // The code is right.
+    await returnAttempt();
 
     // Preview: say which chat this code would link, so the app can ask the
     // user first. Nothing is claimed or linked, and only the chat's name

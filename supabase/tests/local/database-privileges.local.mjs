@@ -74,6 +74,7 @@ test("regression: sensitive service-only functions refuse ordinary callers", { t
     retry_financial_storage_cleanup_jobs_v1: { p_since: "2026-12-26T00:00:00Z" },
     claim_pending_stripe_offboarding_jobs: { p_batch_size: 1 },
     dispatch_stripe_offboarding_jobs_v1: {},
+    begin_bot_link_attempt_v1: { p_user_id: victim.id },
     delete_recurring_series_v1: { p_actor_user_id: victim.id, p_recurring_id: victim.id },
     stop_recurring_series_v1: { p_actor_user_id: victim.id, p_recurring_id: victim.id },
   };
