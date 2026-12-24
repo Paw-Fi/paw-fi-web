@@ -684,6 +684,47 @@ Deno.test("buildHouseholdSplitRecords creates percentage split rows", () => {
   );
 });
 
+Deno.test("percentages may be 0.01 away from 100, and no further", () => {
+  const cases: Array<[number[], boolean]> = [
+    [[33.33, 33.33, 33.33], true],
+    [[33.33, 33.33, 33.34], true],
+    [[33.34, 33.34, 33.33], true],
+    [Array(6).fill(16.6667), true],
+    [Array(6).fill(16.67), false],
+    [Array(7).fill(14.29), false],
+    [[33.3, 33.3, 33.3], false],
+    [[33.34, 33.34, 33.3], false],
+  ];
+  for (const [percentages, accepted] of cases) {
+    const people = percentages.map((_, index) => ({ user_id: `member-${index}` }));
+    const result = buildHouseholdSplitRecords({
+      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      payerUserId: "member-0",
+      amountCents: 10000,
+      currency: "EUR",
+      description: "Dinner",
+      members: people,
+      customSplits: {
+        splitType: "percentage",
+        memberSplits: percentages.map((percentage, index) => ({
+          userId: `member-${index}`,
+          percentage,
+        })),
+      },
+    });
+    assertEquals(result.ok, accepted, percentages.join(" / "));
+    if (!result.ok) {
+      assertEquals(result.code, "PERCENTAGE_TOTAL");
+      continue;
+    }
+    assertEquals(
+      result.lines.reduce((sum, line) => sum + line.amount_cents, 0),
+      10000,
+    );
+  }
+});
+
 Deno.test(
   "buildHouseholdSplitRecords allocates 40/60 percentage defaults exactly",
   () => {

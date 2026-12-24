@@ -758,6 +758,15 @@ function sameMembers(
   return JSON.stringify(expected) === JSON.stringify(actual);
 }
 
+/**
+ * The database's rule for percentages, at most 0.01 away from 100, compared in
+ * whole numbers: as floats, 33.33 three times is more than 0.01 away.
+ */
+export function percentagesTotalHundred(percentages: number[]): boolean {
+  const total = percentages.reduce((sum, value) => sum + value, 0);
+  return Math.round(Math.abs(total - 100) * 1_000_000) <= 10_000;
+}
+
 function normalizePercentWeights(weights: number[]): number[] {
   const total = weights.reduce((sum, value) => sum + value, 0);
   if (total <= 0) return weights;
@@ -961,8 +970,7 @@ export function buildHouseholdSplitRecords({
     const weights = reconciledCustomSplits.memberSplits.map(
       (split) => normalizePercentage(split.percentage) || 0,
     );
-    const totalPercent = weights.reduce((sum, value) => sum + value, 0);
-    if (Math.abs(totalPercent - 100) > 0.01) {
+    if (!percentagesTotalHundred(weights)) {
       return {
         ok: false,
         code: "PERCENTAGE_TOTAL",

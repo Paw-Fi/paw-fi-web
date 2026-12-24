@@ -73,6 +73,7 @@ import {
   expectedSplitParentFromTransaction,
   fetchHouseholdAutoSplitSettings,
   parseExplicitReSplitRequested,
+  percentagesTotalHundred,
   removeHouseholdSplitWithPatch,
   resolveEffectiveSplit,
   resolveExistingSplitMutationDecision,
@@ -2101,11 +2102,11 @@ Deno.serve(
             );
           }
         } else if (splitType === "percentage") {
-          const totalPercent = splitUpdate.memberSplits.reduce(
-            (sum, s) => sum + (s.percentage || 0),
-            0,
-          );
-          if (Math.abs(totalPercent - 100) > 0.01) {
+          if (
+            !percentagesTotalHundred(
+              splitUpdate.memberSplits.map((s) => s.percentage || 0),
+            )
+          ) {
             return errorResponse(
               "Custom percentage splits must total 100%",
               "VALIDATION_ERROR",

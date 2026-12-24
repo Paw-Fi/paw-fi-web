@@ -281,6 +281,29 @@ Deno.test("a default split given by member names is stored as the app stores it,
   assertEquals(writes[1].values.ai_default_split_config, null);
 });
 
+Deno.test("three times 33.33 percent is a default split, three times 33.3 is not", async () => {
+  for (const [percentage, stored] of [[33.33, 1], [33.3, 0]]) {
+    const { client, writes } = fakeSupabase({ members: [ALICE, BOB, CHLOE] });
+    const result = await updateBotSpaceSettings({
+      supabase: client,
+      userId: ALICE,
+      args: {
+        space_id: SPACE,
+        ai_default_split_config: {
+          split_type: "percentage",
+          member_splits: ["Alice", "Bob", "Chloé"].map((member_name) => ({
+            member_name,
+            percentage,
+          })),
+        },
+      },
+      spaceMap: new Map([[SPACE, { id: SPACE, name: "Home", isPortfolio: false }]]),
+    });
+    assertEquals("error" in result, stored === 0, JSON.stringify(result));
+    assertEquals(writes.length, stored);
+  }
+});
+
 Deno.test("a default split the saves could not use is refused, and nothing is written", async () => {
   const cases: Array<[string, Record<string, unknown>]> = [
     ["a member is missing", {
