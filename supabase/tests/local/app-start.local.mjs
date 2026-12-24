@@ -366,7 +366,7 @@ test("app-start: onboarding feedback is one JSON record per submission, readable
   const user = await actor();
   const submissionId = randomUUID();
   const feedback = {
-    rating: 4, reason: "Import was hard to find",
+    rating: 4, reasons: ["budget_fit", "too_long"], reason: "Import was hard to find",
     answers: { intent: "make_budget", currency: "EUR", monthly_spending_limit: 1500 },
   };
   const submit = (who, value) =>
