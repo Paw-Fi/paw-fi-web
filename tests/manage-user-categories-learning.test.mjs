@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as auth from "../supabase/functions/shared/auth.ts";
 import * as categoryColors from "../supabase/functions/shared/category-colors.ts";
@@ -131,6 +132,7 @@ function harness(seed = {}, options = {}) {
   const clients = [];
   const reports = [];
   let handler;
+  const deno = { serve: (callback) => (handler = callback), env: { get: () => "test-config" } };
   runInNewContext(compiled, {
     exports: {},
     Request,
@@ -141,13 +143,14 @@ function harness(seed = {}, options = {}) {
         return { createClient: (url, key, config) => (clients.push(copy(config)), database.client) };
       if (specifier === "../shared/cors.ts") return { corsHeaders: {}, withCors: (wrapped) => wrapped };
       if (specifier === "../shared/auth.ts") return auth;
+      if (specifier === "../shared/supabase-keys.ts") return supabaseKeysModule(deno);
       if (specifier === "../shared/category-colors.ts") return categoryColors;
       if (specifier === "../shared/user-categories.ts") return userCategories;
       if (specifier === "../shared/edge-error-alert.ts")
         return { reportEdgeFunctionError: async (input) => (reports.push(input), true) };
       throw new Error(`Unexpected import ${specifier}`);
     },
-    Deno: { serve: (callback) => (handler = callback), env: { get: () => "test-config" } },
+    Deno: deno,
   });
   return {
     tables,

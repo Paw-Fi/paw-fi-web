@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../supabase/functions/shared/saved-not-accessible.ts";
@@ -359,6 +360,7 @@ async function fixture(options = {}) {
       throw new Error("Unexpected network request");
     },
   });
+  Object.assign(implementations, supabaseKeysModule(context.Deno));
   const module = new SourceTextModule(
     ts.transpileModule(source, {
       compilerOptions: {

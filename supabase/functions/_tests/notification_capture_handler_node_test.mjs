@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { webcrypto } from "node:crypto";
+import { supabaseKeysModule } from "../../../tests/support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as recurring from "../shared/android-recurring-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
@@ -337,6 +338,8 @@ async function handlerFixture(options = {}) {
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase")
       ? { createClient: () => client }
+      : specifier.endsWith("/supabase-keys.ts")
+      ? supabaseKeysModule(context.Deno)
       : Object.entries(exportsBySuffix).find(([suffix]) =>
         specifier.endsWith("/" + suffix)
       )?.[1];
@@ -2044,6 +2047,8 @@ async function loadRealReporter() {
       ? { createClient: () => assert.fail("no database in this test") }
       : specifier.endsWith("/edge-error-request-scope.ts")
       ? scope
+      : specifier.endsWith("/supabase-keys.ts")
+      ? supabaseKeysModule(context.Deno)
       : null;
     assert.ok(exports, specifier);
     return new SyntheticModule(Object.keys(exports), function () {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { buildFounderFollowupEmail } from "../supabase/functions/subscription-founder-followup/email-copy.ts";
 import * as notificationDelivery from "../supabase/functions/shared/notification-delivery.ts";
@@ -80,23 +81,27 @@ function harness(options = {}) {
       return builder;
     },
   };
+  const deno = {
+    env: {
+      get: (key) =>
+        key === "SUBSCRIPTION_FOLLOWUP_DELAY_MINUTES"
+          ? undefined
+          : key === "SUPABASE_SECRET_KEYS"
+            ? JSON.stringify({ default: databaseKey })
+            : "test-config",
+    },
+  };
   runInNewContext(compiled.outputText, {
     exports: {},
     Request,
     Response,
     Intl,
     console: { error() {}, warn() {} },
-    Deno: {
-      env: {
-        get: (key) =>
-          key === "SUBSCRIPTION_FOLLOWUP_DELAY_MINUTES"
-            ? undefined
-            : key === "SUPABASE_SECRET_KEYS"
-              ? JSON.stringify({ default: databaseKey })
-              : "test-config",
-      },
-    },
+    Deno: deno,
     require(specifier) {
+      if (specifier === "../shared/supabase-keys.ts") {
+        return supabaseKeysModule(deno);
+      }
       if (specifier.startsWith("https://deno.land/")) {
         return {
           serve: (callback) => {

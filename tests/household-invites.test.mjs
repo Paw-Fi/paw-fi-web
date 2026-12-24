@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { createHouseholdInvite } from "../supabase/functions/shared/household-invites.ts";
 import * as emailLocalization from "../supabase/functions/shared/automated-email-localization.ts";
@@ -57,6 +58,8 @@ function realAuth() {
     require: (specifier) => {
       if (specifier === "./edge-error-request-scope.ts")
         return edgeErrorRequestScope;
+      if (specifier === "./supabase-keys.ts")
+        return supabaseKeysModule({ env: environment });
       throw new Error(`Unexpected dependency ${specifier}`);
     },
   });
@@ -210,6 +213,7 @@ function harness(endpoint, options = {}) {
   };
   const dependencies = {
     "../shared/auth.ts": realAuth(),
+    "../shared/supabase-keys.ts": supabaseKeysModule({ env: environment }),
     "../shared/automated-email-localization.ts": emailLocalization,
     "../shared/cors.ts": { getCorsHeaders: () => ({}) },
     "../shared/household-invites.ts": { createHouseholdInvite },

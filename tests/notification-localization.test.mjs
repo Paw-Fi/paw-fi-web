@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import process from "node:process";
 import test from "node:test";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import {
   createNotificationTranslator,
@@ -84,6 +85,9 @@ export function loadEndpoint(name, {
         return { PRICING_URL: "https://moneko.io/pricing" };
       }
       if (path.endsWith("cors.ts")) return { getCorsHeaders: () => ({}) };
+      if (path.endsWith("supabase-keys.ts")) {
+        return supabaseKeysModule(scope.Deno);
+      }
       if (path.endsWith("edge-error-alert.ts")) {
         return {
           reportEdgeFunctionError: () => Promise.resolve(),

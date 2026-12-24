@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { resolveAiResponseLanguage } from "../supabase/functions/shared/ai-response-language.ts";
 import { runWithTimeout } from "../supabase/functions/shared/async-timeout.ts";
@@ -165,16 +166,18 @@ function harness({
       applyAiCaptureDefaults: (body) => body,
     },
   };
+  const deno = { serve: (callback) => { handler = callback; }, env: { get: () => "test-config" } };
   runInNewContext(compiled, {
     exports: {}, URL, Request, Response, setTimeout, clearTimeout,
     AbortController, AbortSignal, DOMException, crypto, TextEncoder, ReadableStream,
     console: { log() {}, warn() {}, error: (...values) => errors.push(values.map(String).join(" ")) },
     require: (specifier) => {
       if (specifier.startsWith("https://esm.sh/@supabase/")) return { createClient: () => client };
+      if (specifier === "../shared/supabase-keys.ts") return supabaseKeysModule(deno);
       if (specifier in imports) return imports[specifier];
       throw new Error(`Unexpected import ${specifier}`);
     },
-    Deno: { serve: (callback) => { handler = callback; }, env: { get: () => "test-config" } },
+    Deno: deno,
   });
   return {
     queries, contexts, analyses, errors, sessionRequests, enriched, client,

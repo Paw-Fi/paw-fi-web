@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { normalizeEmailAddress } from "../supabase/functions/shared/email-import.ts";
 import * as verification from "../supabase/functions/shared/email-sender-verification.ts";
@@ -109,6 +110,19 @@ function harness(options = {}) {
     },
   });
   assert.equal(compiled.diagnostics?.length ?? 0, 0);
+  const deno = {
+    serve: (callback) => {
+      handler = callback;
+    },
+    env: {
+      get: (key) =>
+        options.configured === false
+          ? undefined
+          : key === "SUPABASE_URL"
+            ? "https://example.test"
+            : "test-key",
+    },
+  };
   runInNewContext(compiled.outputText, {
     exports: {},
     Request,
@@ -119,6 +133,8 @@ function harness(options = {}) {
     require: (specifier) => {
       if (specifier.startsWith("https://esm.sh/@supabase/"))
         return { createClient: () => client };
+      if (specifier === "../shared/supabase-keys.ts")
+        return supabaseKeysModule(deno);
       if (specifier === "../shared/cors.ts") return { corsHeaders: {}, withCors: (handler) => handler };
       if (specifier === "../shared/accounts.ts")
         return {
@@ -151,19 +167,7 @@ function harness(options = {}) {
         };
       throw new Error(`Unexpected test import ${specifier}`);
     },
-    Deno: {
-      serve: (callback) => {
-        handler = callback;
-      },
-      env: {
-        get: (key) =>
-          options.configured === false
-            ? undefined
-            : key === "SUPABASE_URL"
-              ? "https://example.test"
-              : "test-key",
-      },
-    },
+    Deno: deno,
   });
   return {
     calls,

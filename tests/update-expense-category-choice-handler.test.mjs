@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 
 // Handler-level proof that update-expense records a user's category correction
@@ -39,6 +40,7 @@ const REAL_MODULES = [
   "shared/space-expense-permissions.ts",
   "shared/recurrence-anchor.ts",
   "shared/edge-error-request-scope.ts",
+  "shared/supabase-keys.ts",
 ].map((path) => new URL(path, functionsDir).href);
 
 /** Never reached by a personal, manually entered, non-recurring edit. */

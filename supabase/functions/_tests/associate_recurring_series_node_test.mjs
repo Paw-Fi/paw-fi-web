@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { test } from "node:test";
+import { supabaseKeysModule } from "../../../tests/support/supabase-keys-module.mjs";
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const actor = id(1);
@@ -24,6 +25,7 @@ async function load({ auth = { success: true, userId: actor }, error = null, thr
   const module = new SourceTextModule(stripTypeScriptTypes(source), { context });
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase") ? { createClient: () => client }
+      : specifier.endsWith("supabase-keys.ts") ? supabaseKeysModule(context.Deno)
       : specifier.endsWith("cors.ts") ? { corsHeaders: {}, withCors: (handler) => handler }
       : specifier.endsWith("edge-error-alert.ts") ? {
         reportEdgeFunctionError: async () => true,

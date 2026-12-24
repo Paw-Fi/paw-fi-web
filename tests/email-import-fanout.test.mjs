@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as emailImport from "../supabase/functions/shared/email-import.ts";
 import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
@@ -411,6 +412,18 @@ function harness(options = {}) {
       },
     },
   };
+  const deno = {
+    env: {
+      get: (key) =>
+        ({
+          SUPABASE_URL: "https://example.test",
+          SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+          GEMINI_API_KEY: "test-ai-key",
+          RESEND_WEBHOOK_SECRET: "test-signature",
+          RESEND_API_KEY: "test-mail-key",
+        })[key],
+    },
+  };
   runInNewContext(compiled.outputText, {
     exports,
     Error,
@@ -468,20 +481,12 @@ function harness(options = {}) {
       if (name.includes("/encoding/base64.ts")) {
         return { encodeBase64: () => "" };
       }
+      if (name === "../shared/supabase-keys.ts") {
+        return supabaseKeysModule(deno);
+      }
       return modules[name] ?? {};
     },
-    Deno: {
-      env: {
-        get: (key) =>
-          ({
-            SUPABASE_URL: "https://example.test",
-            SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
-            GEMINI_API_KEY: "test-ai-key",
-            RESEND_WEBHOOK_SECRET: "test-signature",
-            RESEND_API_KEY: "test-mail-key",
-          })[key],
-      },
-    },
+    Deno: deno,
   });
   return {
     options,

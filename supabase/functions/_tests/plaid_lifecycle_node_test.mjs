@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import { supabaseKeysModule } from "../../../tests/support/supabase-keys-module.mjs";
 import * as lifecycle from "../shared/plaid-lifecycle.ts";
 import * as updateMode from "../shared/plaid-update-mode.ts";
 import * as country from "../shared/plaid-country.ts";
@@ -78,6 +79,8 @@ async function handler(endpoint, client, overrides = {}) {
   await module.link((specifier) => {
     const exports = specifier.includes("@supabase")
       ? { createClient: () => client }
+      : specifier.endsWith("/supabase-keys.ts")
+      ? supabaseKeysModule(context.Deno)
       : exportsByFile[specifier.split("/").at(-1)];
     assert.ok(exports, `Missing test authority for ${specifier}`);
     return new SyntheticModule(Object.keys(exports), function () {

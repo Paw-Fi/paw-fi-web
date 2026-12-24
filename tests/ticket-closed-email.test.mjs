@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
+import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { buildTicketClosedEmail } from "../supabase/functions/shared/ticket-closed-email.ts";
 import { emailCatalogs } from "../supabase/functions/shared/email-translations/catalogs.ts";
@@ -220,6 +221,7 @@ function server(options = {}) {
         return { reportEdgeFunctionError: () => Promise.resolve() };
       }
       if (path === "./resend-api.ts") return { resolveResendApiBaseUrl };
+      if (path === "./supabase-keys.ts") return supabaseKeysModule(scope.Deno);
       throw new Error(`Unexpected sender import: ${path}`);
     },
   };
@@ -260,6 +262,9 @@ function server(options = {}) {
       };
     }
     if (path.endsWith("email-service.ts")) return sender;
+    if (path.endsWith("supabase-keys.ts")) {
+      return supabaseKeysModule(scope.Deno);
+    }
     if (path.endsWith("ticket-closed-email.ts")) {
       return { buildTicketClosedEmail };
     }
