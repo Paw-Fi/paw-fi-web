@@ -16,6 +16,8 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
 import {
+  CREATOR_NOT_IN_TARGET_SPACE_MESSAGE,
+  CREATOR_NOT_IN_TARGET_SPACE_REASON,
   isSpaceManagerRole,
   SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
   SPACE_ROLE_REQUIRED_CODE,
@@ -376,6 +378,53 @@ Deno.serve(
           },
           403,
         );
+      }
+      // Another member's expense moves only into a Space that member is in,
+      // as for a single edit (update-expense).
+      const targetHouseholdId = updates.household_id;
+      if (
+        typeof targetHouseholdId === "string" &&
+        UUID.test(targetHouseholdId) &&
+        targetHouseholdId.toLowerCase() !== householdId.toLowerCase()
+      ) {
+        const { data: othersExpenses, error: othersError } = await supabase
+          .from("expenses")
+          .select("user_id")
+          .in("id", ids)
+          .eq("household_id", householdId)
+          .neq("user_id", auth.userId)
+          // Another member's restricted row stays "out of scope" (RPC).
+          .eq("privacy_scope", "full");
+        if (othersError) return batchRpcError(othersError, auth.userId);
+        const creators = [
+          ...new Set(
+            (othersExpenses ?? []).map((row: { user_id: string }) => row.user_id),
+          ),
+        ];
+        if (creators.length > 0) {
+          const { data: creatorMembers, error: creatorMembersError } =
+            await supabase
+              .from("household_members")
+              .select("user_id")
+              .eq("household_id", targetHouseholdId)
+              .in("user_id", creators);
+          if (creatorMembersError) {
+            return batchRpcError(creatorMembersError, auth.userId);
+          }
+          const inTarget = new Set(
+            (creatorMembers ?? []).map((row: { user_id: string }) => row.user_id),
+          );
+          if (creators.some((creator) => !inTarget.has(creator))) {
+            return json(
+              {
+                error: CREATOR_NOT_IN_TARGET_SPACE_MESSAGE,
+                code: "REJECTED",
+                reason: CREATOR_NOT_IN_TARGET_SPACE_REASON,
+              },
+              400,
+            );
+          }
+        }
       }
     }
     const { data, error } = await supabase.rpc("bulk_update_transactions", {

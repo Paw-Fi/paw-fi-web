@@ -36,6 +36,8 @@ import {
 } from "../shared/transaction-privacy.ts";
 import {
   canManageSpaceExpense,
+  CREATOR_NOT_IN_TARGET_SPACE_MESSAGE,
+  CREATOR_NOT_IN_TARGET_SPACE_REASON,
   SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
   SPACE_ROLE_REQUIRED_CODE,
 } from "../shared/space-expense-permissions.ts";
@@ -1683,6 +1685,47 @@ Deno.serve(
             "UNAUTHORIZED",
             403,
           );
+        }
+
+        // Another member's expense moves only into a Space that member is in:
+        // elsewhere they could no longer see or change what they recorded.
+        const creatorUserId = (expense as any)?.user_id as string | undefined;
+        if (
+          targetHouseholdId !== expenseHouseholdId &&
+          creatorUserId &&
+          creatorUserId !== userId
+        ) {
+          const { data: creatorMembership, error: creatorMembershipError } =
+            await supabase
+              .from("household_members")
+              .select("id")
+              .eq("household_id", targetHouseholdId)
+              .eq("user_id", creatorUserId)
+              .maybeSingle();
+
+          if (creatorMembershipError) {
+            console.error(
+              "[update-expense] Failed to verify the creator's membership of the target household:",
+              creatorMembershipError,
+            );
+            return errorResponse(
+              "Failed to verify target household",
+              "SERVER_ERROR",
+              500,
+            );
+          }
+
+          if (!creatorMembership) {
+            return jsonResponse(
+              {
+                success: false,
+                error: CREATOR_NOT_IN_TARGET_SPACE_MESSAGE,
+                code: "VALIDATION_ERROR",
+                reason: CREATOR_NOT_IN_TARGET_SPACE_REASON,
+              },
+              400,
+            );
+          }
         }
       }
       const targetCurrency =

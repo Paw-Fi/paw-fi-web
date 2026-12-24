@@ -10,6 +10,13 @@ export const SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE =
 export const SPACE_EXPENSE_DELETE_FORBIDDEN_MESSAGE =
   "Only the person who added this expense, the Space owner or a Space admin can delete it";
 
+// A Space owner or admin moves another member's expense only into a Space that
+// member is in (owner decision 2026-12-24): elsewhere the person who recorded
+// it could no longer see or change it. Final 400, with this machine reason.
+export const CREATOR_NOT_IN_TARGET_SPACE_REASON = "CREATOR_NOT_IN_TARGET_SPACE";
+export const CREATOR_NOT_IN_TARGET_SPACE_MESSAGE =
+  "The person who added this expense is not a member of that Space";
+
 // Expenses that carry a recorded settlement payment cannot be deleted; the
 // settlement must be reversed first (migration 20261217101000).
 export const SETTLED_EXPENSE_LOCKED_CODE = "SETTLED_EXPENSE_LOCKED";
