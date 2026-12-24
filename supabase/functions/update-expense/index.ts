@@ -1149,12 +1149,26 @@ Deno.serve(
           }
         } else {
           // Household expense: require that the caller is a member of the household
-          const { data: membership } = await supabase
+          const { data: membership, error: membershipError } = await supabase
             .from("household_members")
             .select("user_id, role")
             .eq("household_id", expenseHouseholdIdRaw)
             .eq("user_id", userId)
             .maybeSingle();
+
+          // A failed read is not "no permission": the apps retry a server
+          // error and would cancel the edit for good on a 403.
+          if (membershipError) {
+            console.error(
+              "[update-expense] Failed to verify household membership:",
+              membershipError,
+            );
+            return errorResponse(
+              "Failed to verify household membership",
+              "SERVER_ERROR",
+              500,
+            );
+          }
 
           if (!membership) {
             console.warn(
