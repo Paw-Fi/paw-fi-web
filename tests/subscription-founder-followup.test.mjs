@@ -4,6 +4,10 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { buildFounderFollowupEmail } from "../supabase/functions/subscription-founder-followup/email-copy.ts";
+import * as notificationDelivery from "../supabase/functions/shared/notification-delivery.ts";
+
+// What the database trigger sends: the secret key from Vault, as `apikey`.
+const databaseKey = "sb_secret_test-database-key";
 
 const source = readFileSync(
   new URL(
@@ -87,7 +91,9 @@ function harness(options = {}) {
         get: (key) =>
           key === "SUBSCRIPTION_FOLLOWUP_DELAY_MINUTES"
             ? undefined
-            : "test-config",
+            : key === "SUPABASE_SECRET_KEYS"
+              ? JSON.stringify({ default: databaseKey })
+              : "test-config",
       },
     },
     require(specifier) {
@@ -116,6 +122,9 @@ function harness(options = {}) {
           markEdgeErrorReported: (response) => response,
         };
       }
+      if (specifier === "../shared/notification-delivery.ts") {
+        return notificationDelivery;
+      }
       if (specifier === "./email-copy.ts") return { buildFounderFollowupEmail };
       throw new Error(`Unexpected import ${specifier}`);
     },
@@ -124,7 +133,7 @@ function harness(options = {}) {
     queries,
     queued,
     errors,
-    request(event = "welcome", overrides = {}) {
+    request(event = "welcome", overrides = {}, headers = { apikey: databaseKey }) {
       const record = {
         id: "subscription-1",
         user_id: "actor-1",
@@ -137,6 +146,7 @@ function harness(options = {}) {
       return handler(
         new Request("https://example.test/followup", {
           method: "POST",
+          headers,
           body: JSON.stringify({
             type: event === "welcome" ? "INSERT" : "UPDATE",
             table: "subscriptions",
@@ -395,4 +405,27 @@ test("locale does not change deduplication or subscription eligibility", async (
   );
   assert.equal(free.queries.length, 0);
   assert.equal(free.queued.length, 0);
+});
+
+test("only the database trigger can queue a follow-up email", async () => {
+  for (const event of ["welcome", "cancellation"]) {
+    const fixture = harness({ language: "en" });
+    for (const headers of [
+      {},
+      { apikey: "sb_publishable_from-an-app" },
+      { Authorization: "Bearer sb_publishable_from-an-app", apikey: "sb_publishable_from-an-app" },
+      { Authorization: "Bearer a-signed-in-user-token" },
+      { apikey: `${databaseKey}x` },
+    ]) {
+      const response = await fixture.request(event, { user_id: "someone-else" }, headers);
+      assert.equal(response.status, 401, JSON.stringify(headers));
+      assert.deepEqual(await response.json(), { success: false, error: "Unauthorized" });
+    }
+    assert.deepEqual(fixture.queries, []);
+    assert.deepEqual(fixture.queued, []);
+
+    const response = await fixture.request(event);
+    assert.equal(response.status, 200);
+    assert.equal(fixture.queued.length, 1);
+  }
 });

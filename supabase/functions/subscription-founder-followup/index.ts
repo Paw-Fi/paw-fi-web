@@ -6,6 +6,7 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 import { buildFounderFollowupEmail } from "./email-copy.ts";
 
 interface SubscriptionRecord {
@@ -116,6 +117,22 @@ serve(withEdgeErrorReporting("subscription-founder-followup", async (req: Reques
         error: "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY",
       },
       500,
+      corsHeaders,
+    );
+  }
+
+  // Only the database trigger on subscriptions may queue a follow-up email.
+  // The function runs without the gateway's JWT check, so anyone can reach it.
+  if (
+    !isServiceRoleRequest(
+      req,
+      SUPABASE_SERVICE_ROLE_KEY,
+      Deno.env.get("SUPABASE_SECRET_KEYS"),
+    )
+  ) {
+    return jsonResponse(
+      { success: false, error: "Unauthorized" },
+      401,
       corsHeaders,
     );
   }
