@@ -418,6 +418,18 @@ test("contracts: accepted and removed Space members see only shared transactions
   unwrap(await ownerBucket.upload(`${folder}/${name}`, image, { contentType: "image/png" }));
   assert.deepEqual(unwrap(await ownerBucket.list(folder)).map((file) => file.name), [name]);
   assert.deepEqual(unwrap(await memberBucket.list(folder)), []);
+
+  // Pictures: one's own is replaced as the apps do it (upsert) and listed. Nobody else lists it, signed in
+  // or not, and its public link still opens (`20261228060100`).
+  const picture = `${owner.id}/avatar.png`;
+  const ownerPictures = owner.client.storage.from("avatars");
+  for (let upload = 0; upload < 2; upload += 1) {
+    unwrap(await ownerPictures.upload(picture, image, { contentType: "image/png", upsert: true }));
+  }
+  assert.deepEqual(unwrap(await ownerPictures.list(owner.id)).map((file) => file.name), ["avatar.png"]);
+  assert.deepEqual(unwrap(await member.client.storage.from("avatars").list(owner.id)), []);
+  assert.deepEqual(unwrap(await client().storage.from("avatars").list(owner.id)), []);
+  assert.equal((await fetch(ownerPictures.getPublicUrl(picture).data.publicUrl)).status, 200);
 });
 
 test("regression: concurrent save, batch and single edits, and deletion reconcile with wallet ledger and sync", { timeout: 300_000 }, async () => {
