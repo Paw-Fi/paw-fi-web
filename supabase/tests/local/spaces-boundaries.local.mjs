@@ -291,12 +291,14 @@ test("regression: a single-use invitation racing two joiners, or a revoke, admit
   }
 });
 
-test("regression: an invitation is valid only while its creator is still a Space owner or admin; demoting, removing or losing the creator refuses it in the preview and on accept", { timeout: 300_000 }, async () => {
+test("regression: an invitation is valid only while its creator is still a Space owner or admin; demoting, removing or losing the creator refuses it in the preview and on accept, and removing a member turns off every reusable link of the Space", { timeout: 300_000 }, async () => {
   // Owner decision 2026-12-22 (20261222164500): owners and admins create member
   // and admin invitations, so a creator who is neither any more admits nobody.
+  // Owner decision A-16 (20261228060300): removing a member turns off the
+  // Space's reusable links, whoever made them. A member who leaves is not removed.
   const owner = await actor();
   const [demoted, removed, left, steady] = await Promise.all(Array.from({ length: 4 }, actor));
-  const [joiner, viaAdmin, viaAdminTwo, viaOwner, viaOwnerTwo] = await Promise.all(Array.from({ length: 5 }, actor));
+  const [joiner, viaAdmin, viaAdminTwo, viaOwner, viaOwnerTwo, viaNew] = await Promise.all(Array.from({ length: 6 }, actor));
   const householdId = await space(owner, [demoted, removed, left, steady].map((who) => ({ who, role: "admin" })));
   const create = (who, invited_role) => ok(who, "households-create-invite", {
     household_id: householdId, invited_role, is_reusable: true, expires_in_days: 0,
@@ -323,18 +325,32 @@ test("regression: an invitation is valid only while its creator is still a Space
     assert(!(await roster(householdId)).some((row) => row.startsWith(`${who.id}:`)), "nobody joined");
     assert.equal((await inviteState(token)).status, "pending");
   };
+  const turnedOff = async (who, token) => {
+    for (const reply of [
+      await refused(null, "households-validate-invite", { token }, 410),
+      await refused(who, "households-validate-invite", { token }, 410),
+      await refused(who, "households-accept-invite", { token }, 410),
+    ]) {
+      assert.deepEqual([reply.error_code, reply.error], ["REVOKED", "This invitation has been revoked"]);
+      assert.equal(reply.household, undefined, "a refused invitation reveals nothing about the Space");
+    }
+    assert(!(await roster(householdId)).some((row) => row.startsWith(`${who.id}:`)), "nobody joined");
+    assert.equal((await inviteState(token)).status, "revoked", "turned off, not deleted");
+  };
 
   const [demotedLinks, removedLinks, leftLinks, steadyLinks, ownerLinks] =
     [await links(demoted), await links(removed), await links(left), await links(steady), await links(owner)];
-  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks]) await usable(joiner, token);
+  // For one person, not reusable: a removal leaves it to the creator rule.
+  const { token: removedPersonal } = await ok(removed, "households-create-invite", { household_id: householdId, invited_role: "member" });
+  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks, removedPersonal]) await usable(joiner, token);
 
+  // A demotion and a leave turn no link off: only the creator's own links stop.
   await setRole(demoted, "member");
-  await remove(owner, removed);
   await remove(left, left);
-  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks]) await noLongerValid(joiner, token);
+  for (const token of [...demotedLinks, ...leftLinks]) await noLongerValid(joiner, token);
   // Their own link no longer brings a former admin back, as admin or otherwise.
-  for (const token of removedLinks) await noLongerValid(removed, token);
   for (const token of leftLinks) await noLongerValid(left, token);
+  for (const token of [...removedLinks, removedPersonal]) await usable(joiner, token);
 
   // Someone already inside keeps the ALREADY_MEMBER answer, whoever made the link.
   for (const who of [demoted, steady, owner]) {
@@ -360,6 +376,19 @@ test("regression: an invitation is valid only while its creator is still a Space
   await usable(joiner, demotedLinks[0]);
   assert.equal((await ok(joiner, "households-accept-invite", { token: demotedLinks[0] })).success, true);
   assert((await roster(householdId)).includes(`${joiner.id}:member`));
+
+  // The owner removes a member: every reusable link of the Space is off, for the
+  // removed admin (their own links included) and for anyone else who has one.
+  await remove(owner, removed);
+  for (const token of [...demotedLinks, ...removedLinks, ...leftLinks, ...steadyLinks, ...ownerLinks]) await turnedOff(removed, token);
+  await turnedOff(viaNew, ownerLinks[0]);
+  // The invitation for one person is not turned off; its creator is gone, so it admits nobody.
+  await noLongerValid(viaNew, removedPersonal);
+  // The owner makes a new link, and it works.
+  const fresh = await create(owner, "member");
+  await usable(viaNew, fresh);
+  assert.equal((await ok(viaNew, "households-accept-invite", { token: fresh })).success, true);
+  assert((await roster(householdId)).includes(`${viaNew.id}:member`));
 });
 
 test("regression: an accept racing its creator's demotion or removal waits for it and admits nobody", { timeout: 240_000 }, async () => {
