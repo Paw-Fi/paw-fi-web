@@ -23,6 +23,46 @@ const invite = {
   households: { id: householdId, name: "家族", is_portfolio: false },
 };
 
+const internalKey = "test-internal-key";
+const environment = {
+  get: (key) =>
+    key === "SUPABASE_SERVICE_ROLE_KEY"
+      ? "test-service"
+      : key === "INTERNAL_SERVICE_SECRET"
+        ? internalKey
+        : key === "SECRET_SUPABASE_SERVICE_ROLE_API_KEY"
+          ? undefined
+          : "https://example.com",
+};
+
+/** The real shared/auth.ts, reading the harness's environment. */
+function realAuth() {
+  const compiled = ts.transpileModule(
+    readFileSync(
+      new URL("../supabase/functions/shared/auth.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  );
+  const exports = {};
+  runInNewContext(compiled.outputText, {
+    exports,
+    console: { log() {}, warn() {}, error() {} },
+    Deno: { env: environment },
+    require: (specifier) => {
+      if (specifier === "./edge-error-request-scope.ts")
+        return edgeErrorRequestScope;
+      throw new Error(`Unexpected dependency ${specifier}`);
+    },
+  });
+  return exports;
+}
+
 function harness(endpoint, options = {}) {
   let handler;
   const calls = [];
@@ -169,6 +209,7 @@ function harness(endpoint, options = {}) {
     },
   };
   const dependencies = {
+    "../shared/auth.ts": realAuth(),
     "../shared/automated-email-localization.ts": emailLocalization,
     "../shared/cors.ts": { getCorsHeaders: () => ({}) },
     "../shared/household-invites.ts": { createHouseholdInvite },
@@ -217,14 +258,7 @@ function harness(endpoint, options = {}) {
     Response,
     URL,
     console: { log() {}, warn() {}, error() {} },
-    Deno: {
-      env: {
-        get: (key) =>
-          key === "SUPABASE_SERVICE_ROLE_KEY"
-            ? "test-service"
-            : "https://example.com",
-      },
-    },
+    Deno: { env: environment },
     require: (specifier) => {
       if (specifier.includes("http/server.ts"))
         return {
@@ -245,11 +279,29 @@ function harness(endpoint, options = {}) {
     request: async (
       body = { token: invite.token },
       authorization = "Bearer test-user",
+      headers = {},
     ) => {
       const response = await handler(
         new Request("https://example.com", {
           method: "POST",
-          headers: authorization ? { Authorization: authorization } : {},
+          headers: {
+            ...(authorization ? { Authorization: authorization } : {}),
+            ...headers,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+      return { status: response.status, body: await response.json() };
+    },
+    /** As the scheduled job calls the reminder function. */
+    asScheduledJob: async (body = {}) => {
+      const response = await handler(
+        new Request("https://example.com", {
+          method: "POST",
+          headers: {
+            "X-Moneko-Internal-Key": internalKey,
+            "X-Internal-Service-Secret": internalKey,
+          },
           body: JSON.stringify(body),
         }),
       );
@@ -505,7 +557,7 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
       reminderInvites: [pending],
       creators,
     });
-    const result = await h.request({}, "Bearer test-service");
+    const result = await h.asScheduledJob();
     assert.equal(result.status, 200);
     assert.equal(h.notifications.length > 0, reminded);
   }
@@ -514,7 +566,7 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
     creatorError: true,
     membershipError: true,
   });
-  assert.equal((await failed.request({}, "Bearer test-service")).status, 500);
+  assert.equal((await failed.asScheduledJob()).status, 500);
   assert.equal(failed.notifications.length, 0);
 });
 
@@ -644,8 +696,44 @@ test("revoke update guards pending/expired lifecycle and suppresses losing-race 
 
 test("reusable general links never enter recipient reminder processing", async () => {
   const h = harness("households-process-invite-reminders");
-  const result = await h.request({}, "Bearer test-service");
+  const result = await h.asScheduledJob();
   assert.equal(result.status, 200);
   assert.equal(result.body.processed, 0);
   assert.equal(h.notifications.length, 0);
+});
+
+test("reminders run only for the scheduled job's internal key", async () => {
+  const pending = {
+    ...invite,
+    is_reusable: false,
+    invited_user_id: null,
+    created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
+    reminder_count: 0,
+    last_reminder_sent_at: null,
+  };
+  const h = harness("households-process-invite-reminders", {
+    reminderInvites: [pending],
+    creators: [{ household_id: householdId, user_id: inviterId }],
+  });
+  for (const [authorization, headers] of [
+    [null, {}],
+    // The gateway no longer checks a JWT for this function: a key that
+    // anyone can read from an app must not be enough.
+    ["Bearer sb_publishable_from-an-app", { apikey: "sb_publishable_from-an-app" }],
+    ["Bearer test-user", {}],
+    // The old way (service key as Bearer) is gone with the legacy keys.
+    ["Bearer test-service", { apikey: "test-service" }],
+    [null, { "X-Moneko-Internal-Key": `${internalKey}x` }],
+    [null, { "X-Internal-Service-Secret": "" }],
+  ]) {
+    const refused = await h.request({}, authorization, headers);
+    assert.equal(refused.status, 401, JSON.stringify({ authorization, headers }));
+    assert.deepEqual(refused.body, { error: "Unauthorized" });
+  }
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.notifications, []);
+
+  const allowed = await h.asScheduledJob();
+  assert.equal(allowed.status, 200);
+  assert.equal(h.notifications.length > 0, true);
 });

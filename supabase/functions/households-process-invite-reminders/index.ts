@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { authenticateInternalSecret } from "../shared/auth.ts";
 import { getCorsHeaders } from "../shared/cors.ts";
 import {
   reportEdgeFunctionError,
@@ -544,13 +545,11 @@ serve(withEdgeErrorReporting("households-process-invite-reminders", async (req: 
       });
     }
 
-    // Verify authorization
-    // This function is intended to be called by pg_cron using the service role key.
-    // Treat any other caller as unauthorized.
-    const authHeader = req.headers.get("Authorization") || "";
-    const expected = `Bearer ${supabaseServiceRoleKey}`;
-
-    if (authHeader !== expected) {
+    // Only the scheduled job may run this. It sends the internal key; the
+    // function is deployed without the gateway's JWT check, so this is the
+    // whole caller check.
+    const internalAuth = await authenticateInternalSecret(req);
+    if (!internalAuth.success) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
