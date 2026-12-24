@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { translateClient } from "@/i18n/client";
+import type { SubscriberPlanPrices } from "@/lib/regional-pricing";
 
 // Define types for subscription data
 interface Subscription {
@@ -53,6 +54,8 @@ interface SubscriptionData {
   payment_method: PaymentMethod | null;
   invoices: Invoice[];
   days_until_next_payment: number | null;
+  /** What Stripe charges this subscriber per billing period. */
+  plan_prices?: SubscriberPlanPrices | null;
 }
 
 interface SubscriptionMutationVariables {
@@ -437,6 +440,7 @@ export function useSubscription(userId: string | undefined) {
     features: data?.features || [],
     paymentMethod: data?.payment_method || null,
     invoices: data?.invoices || [],
+    planPrices: data?.plan_prices ?? null,
     isLoading,
     isSuccess,
     error,

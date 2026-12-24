@@ -23,6 +23,10 @@ import {
 } from "lucide-react";
 import { getLocaleInfo } from "@/i18n/locales";
 import { useLocale, useT } from "@/i18n/react";
+import {
+  stripeAmountToNumber,
+  stripeCurrencyDigits,
+} from "@/lib/stripe-amount";
 import { getPlanLabel } from "./SubscriptionDetails";
 
 interface PlanChangePreview {
@@ -73,11 +77,13 @@ export function PlanChangeConfirmationDialog({
 
   if (!preview) return null;
 
+  // Stripe's amounts are in the smallest unit of the currency (yen has none).
   const formatCurrency = (amount: number, currency: string) => {
+    const digits = stripeCurrencyDigits(currency);
     const value = new Intl.NumberFormat(intl, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount / 100);
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(stripeAmountToNumber(amount, currency));
     return `${value} ${currency.toUpperCase()}`;
   };
 

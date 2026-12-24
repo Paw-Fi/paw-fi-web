@@ -2,8 +2,13 @@ import {
   getRegionalPricingMarket,
   REGIONAL_PRICING_COUNTRY_CODES,
   REGIONAL_PRICING_COUNTRY_TO_MARKET,
+  REGIONAL_PRICING_MARKETS,
   type RegionalPricingMarket,
 } from "@/data/regional-pricing.generated";
+import {
+  stripeAmountToNumber,
+  stripeCurrencyDigits,
+} from "@/lib/stripe-amount";
 import { getCountryCodeFromTimezone } from "@/lib/timezone-to-country";
 
 const COUNTRY_STORAGE_KEY = "moneko_pricing_country";
@@ -114,6 +119,60 @@ export function getRegionalPriceLabels(countryCode: string) {
     compareAtMonthly: formatRegionalPrice(market, market.compareAtMonthly),
     compareAtYearly: formatRegionalPrice(market, market.compareAtYearly),
     yearlySavingsPercent,
+  };
+}
+
+/** What Stripe charges a subscriber per billing period, in its smallest unit. */
+export interface SubscriberPlanPrices {
+  currency: string;
+  monthly: number;
+  yearly: number;
+}
+
+function formatSubscriberPrice(amount: number, currencyCode: string): string {
+  const currency = currencyCode.toUpperCase();
+  const market = (
+    Object.values(REGIONAL_PRICING_MARKETS) as RegionalPricingMarket[]
+  ).find((candidate) => candidate.currencyCode === currency);
+  // Written the way the pricing page writes that currency.
+  if (market) return formatRegionalPrice(market, amount);
+
+  const digits = stripeCurrencyDigits(currency);
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(stripeAmountToNumber(amount, currency));
+}
+
+/**
+ * The Plus prices of the membership page: what Stripe charges this
+ * subscriber, or, before a purchase, what checkout charges in the visitor's
+ * country.
+ */
+export function getMembershipPriceLabels({
+  planPrices,
+  countryCode,
+}: {
+  planPrices?: SubscriberPlanPrices | null;
+  countryCode: string;
+}) {
+  if (planPrices) {
+    const format = (amount: number) =>
+      formatSubscriberPrice(amount, planPrices.currency);
+    return {
+      monthly: format(planPrices.monthly),
+      yearly: format(planPrices.yearly),
+      yearAtMonthlyPrice: format(planPrices.monthly * 12),
+    };
+  }
+
+  const market = getRegionalPricingMarket(countryCode);
+  return {
+    monthly: formatRegionalPrice(market, market.monthly),
+    yearly: formatRegionalPrice(market, market.yearly),
+    yearAtMonthlyPrice: formatRegionalPrice(market, market.monthly * 12),
   };
 }
 

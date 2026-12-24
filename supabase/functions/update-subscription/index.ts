@@ -2,7 +2,6 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import Stripe from "https://esm.sh/stripe@13.10.0";
 import { corsHeaders, withCors } from "../shared/cors.ts";
-import { getPriceId } from "../shared/stripe-subscription-prices.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import type {
   BillingInterval,
@@ -15,6 +14,10 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import {
+  PlanPricingUnavailableError,
+  resolvePlanChangePriceId,
+} from "../shared/regional-stripe-price.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -301,14 +304,46 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
           );
         }
 
-        // For existing subscriptions, update the subscription in Stripe
+        // Retrieve the current subscription from Stripe (single API call)
+        const stripeSubscription = await stripe.subscriptions.retrieve(
+          subscription.stripe_subscription_id,
+        );
+
+        if (!stripeSubscription || !stripeSubscription.items.data[0]) {
+          return new Response(
+            JSON.stringify({
+              error: "Could not retrieve subscription details from Stripe",
+            }),
+            {
+              status: 500,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+
+        // For existing subscriptions, update the subscription in Stripe to
+        // the price checkout sells in the subscription's currency.
         let priceId: string;
         try {
-          priceId = getPriceId(
-            plan as PlanType,
-            billingInterval as BillingInterval,
-          );
+          priceId = await resolvePlanChangePriceId(stripe, {
+            plan: plan as PlanType,
+            billingInterval: billingInterval as BillingInterval,
+            subscription: stripeSubscription,
+          });
         } catch (error) {
+          if (error instanceof PlanPricingUnavailableError) {
+            console.error("No regional price for the plan change:", error);
+            return new Response(
+              JSON.stringify({
+                error: "Internal server error",
+                code: "PLAN_PRICING_UNAVAILABLE",
+              }),
+              {
+                status: 500,
+                headers: { ...corsHeaders, "Content-Type": "application/json" },
+              },
+            );
+          }
           return new Response(
             JSON.stringify({
               error: error instanceof Error
@@ -327,23 +362,6 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
             JSON.stringify({ error: "Invalid plan or billing interval" }),
             {
               status: 400,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
-        }
-
-        // Retrieve the current subscription from Stripe (single API call)
-        const stripeSubscription = await stripe.subscriptions.retrieve(
-          subscription.stripe_subscription_id,
-        );
-
-        if (!stripeSubscription || !stripeSubscription.items.data[0]) {
-          return new Response(
-            JSON.stringify({
-              error: "Could not retrieve subscription details from Stripe",
-            }),
-            {
-              status: 500,
               headers: { ...corsHeaders, "Content-Type": "application/json" },
             },
           );

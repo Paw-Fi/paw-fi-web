@@ -4,6 +4,7 @@ import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
+import { readPlusPlanPrices } from "../shared/regional-stripe-price.ts";
 import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
@@ -208,6 +209,9 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
     // Get additional details from Stripe if this is a Stripe subscription
     let paymentMethod: any = null;
     let invoices: any[] = [];
+    // What Stripe charges this subscriber per billing period, in the
+    // subscription's own currency. The membership page shows these.
+    let planPrices: Awaited<ReturnType<typeof readPlusPlanPrices>> = null;
 
     const provider = (finalSubscription as any).provider || "stripe";
     const isBorrowedHouseholdSubscription = Boolean(
@@ -274,6 +278,10 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
               }
               : null;
           }
+
+          if (finalSubscription.plan === "plus") {
+            planPrices = await readPlusPlanPrices(stripe, stripeSubscription);
+          }
         }
       } catch (error) {
         console.error("Error fetching Stripe details:", error);
@@ -311,6 +319,7 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
         payment_method: paymentMethod,
         invoices,
         days_until_next_payment: daysUntilNextPayment,
+        plan_prices: planPrices,
       }),
       {
         status: 200,

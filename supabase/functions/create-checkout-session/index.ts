@@ -15,11 +15,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { validate as validateUuid } from "https://deno.land/std@0.177.0/uuid/mod.ts";
-import {
-  getLifetimeStripePriceLookupKey,
-  getPriceId,
-  validatePriceId,
-} from "../shared/stripe-subscription-prices.ts";
+import { validatePriceId } from "../shared/stripe-subscription-prices.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { validateEnvironment } from "../shared/env-validation.ts";
 import { generateIdempotencyKey } from "../shared/idempotency.ts";
@@ -41,16 +37,11 @@ import {
   PlanType,
 } from "../shared/subscription-constants.ts";
 import {
-  DEFAULT_REGIONAL_PRICING_MARKET_ID,
-  getRegionalStripePriceLookupKey,
-  type RegionalPricingMarket,
-} from "../shared/regional-pricing.generated.ts";
-import {
   assertCheckoutLineItem,
   assertCheckoutSessionCurrency,
-  buildRegionalPriceCacheKey,
   resolveRegionalCheckoutMarket,
 } from "../shared/regional-checkout.ts";
+import { resolveRegionalPriceId } from "../shared/regional-stripe-price.ts";
 import { buildCheckoutRedirectUrls } from "../shared/checkout-redirect.ts";
 import {
   checkoutVerificationPersistenceErrorResponse,
@@ -84,8 +75,6 @@ const stripe = new Stripe(env.stripeSecretKey, {
   httpClient: Stripe.createFetchHttpClient(),
 });
 
-const regionalPriceIdCache = new Map<string, string>();
-
 async function assertSessionPricingOrExpire(
   session: Stripe.Checkout.Session,
   expected: { priceId: string; currency: string },
@@ -109,60 +98,6 @@ async function assertSessionPricingOrExpire(
     await stripe.checkout.sessions.expire(session.id);
     throw error;
   }
-}
-
-async function resolveRegionalPriceId(
-  plan: PlanType,
-  billingInterval: BillingInterval | undefined,
-  market: RegionalPricingMarket,
-): Promise<string> {
-  const planTarget =
-    plan === "lifetime"
-      ? "lifetime"
-      : billingInterval === "yearly"
-        ? "plus_yearly"
-        : "plus_monthly";
-  const lookupKey =
-    plan === "lifetime"
-      ? getLifetimeStripePriceLookupKey()
-      : getRegionalStripePriceLookupKey(planTarget);
-  const cacheKey = buildRegionalPriceCacheKey(lookupKey, market.currencyCode);
-  const cached = regionalPriceIdCache.get(cacheKey);
-  if (cached) return cached;
-
-  const matches = await stripe.prices.list({
-    lookup_keys: [lookupKey],
-    active: true,
-    expand: ["data.currency_options"],
-    limit: 2,
-  });
-  if (matches.data.length > 1) {
-    throw new Error(`Multiple Stripe Prices found for ${lookupKey}`);
-  }
-  const regionalPrice = matches.data[0];
-  if (regionalPrice) {
-    const currency = market.currencyCode.toLowerCase();
-    const actualAmount =
-      regionalPrice.currency === currency
-        ? regionalPrice.unit_amount
-        : regionalPrice.currency_options?.[currency]?.unit_amount;
-    if (!Number.isInteger(actualAmount) || (actualAmount ?? 0) <= 0) {
-      throw new Error(
-        `Stripe Price does not support ${market.currencyCode} for ${lookupKey}`,
-      );
-    }
-    regionalPriceIdCache.set(cacheKey, regionalPrice.id);
-    return regionalPrice.id;
-  }
-
-  // Keep the original USD recurring checkout available until the first catalog sync.
-  // Lifetime checkout must use the generated regional catalog Price.
-  if (market.id === DEFAULT_REGIONAL_PRICING_MARKET_ID && plan !== "lifetime") {
-    return getPriceId(plan, billingInterval);
-  }
-  throw new Error(
-    `Regional Stripe Price not found for ${market.id}. Run pricing:stripe:sync.`,
-  );
 }
 
 // Initialize Supabase client
@@ -317,6 +252,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     try {
       // Lifetime doesn't use billing interval
       priceId = await resolveRegionalPriceId(
+        stripe,
         plan as PlanType,
         billingInterval as BillingInterval | undefined,
         regionalMarket,

@@ -11,6 +11,10 @@ import { authenticateUser } from "../shared/auth.ts";
 import { buildCheckoutPageUrl } from "../shared/checkout-redirect.ts";
 import { getSubscriptionChangePolicy } from "../shared/subscription-change-policy.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import {
+  PlanPricingUnavailableError,
+  resolvePlanChangePriceId,
+} from "../shared/regional-stripe-price.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -356,24 +360,6 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
       );
     }
 
-    // For existing subscriptions, get the new price ID
-    let newPriceId: string;
-    try {
-      newPriceId = resolveRecurringPriceId(newPlan, billingInterval);
-    } catch (error) {
-      return new Response(
-        JSON.stringify({
-          error: error instanceof Error
-            ? error.message
-            : "Invalid plan or billing interval",
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
     // Retrieve the current subscription from Stripe
     const stripeSubscription = await stripe.subscriptions.retrieve(
       subscription.stripe_subscription_id,
@@ -386,6 +372,41 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
         }),
         {
           status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    // The new price is the one checkout sells in the subscription's currency.
+    let newPriceId: string;
+    try {
+      newPriceId = await resolvePlanChangePriceId(stripe, {
+        plan: newPlan as PlanType,
+        billingInterval,
+        subscription: stripeSubscription,
+      });
+    } catch (error) {
+      if (error instanceof PlanPricingUnavailableError) {
+        console.error("No regional price for the plan change:", error);
+        return new Response(
+          JSON.stringify({
+            error: "Failed to preview subscription change",
+            code: "PLAN_PRICING_UNAVAILABLE",
+          }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          error: error instanceof Error
+            ? error.message
+            : "Invalid plan or billing interval",
+        }),
+        {
+          status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );

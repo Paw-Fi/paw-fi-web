@@ -12,6 +12,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { isSystemGrantedFreeTrialUser } from "@/utils/subscription";
 import { getLocaleInfo, lowerInSentence } from "@/i18n/locales";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
+import {
+  detectRegionalPricingCountry,
+  getMembershipPriceLabels,
+  type SubscriberPlanPrices,
+} from "@/lib/regional-pricing";
 import { getPlanLabel } from "./SubscriptionDetails";
 
 interface PlanSelectorProps {
@@ -27,6 +32,8 @@ interface PlanSelectorProps {
   mutationError: Error | null;
   resetPreview: () => void;
   isSharedHouseholdAccess?: boolean;
+  /** What Stripe charges this subscriber; absent before a Stripe purchase. */
+  planPrices?: SubscriberPlanPrices | null;
 }
 
 // Using PlanOption interface from shared pricing-plans.ts
@@ -44,6 +51,7 @@ export function PlanSelector({
   mutationError,
   resetPreview,
   isSharedHouseholdAccess = false,
+  planPrices,
 }: PlanSelectorProps) {
   const navigate = useNavigate();
   const t = useT("membership");
@@ -54,6 +62,13 @@ export function PlanSelector({
     (currentBillingInterval as "monthly" | "yearly") || "yearly",
   );
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  // The amount and currency Stripe charges: the subscriber's own prices, or
+  // the prices checkout uses for this visitor's country.
+  const [pricingCountry] = useState(detectRegionalPricingCountry);
+  const plusPrices = getMembershipPriceLabels({
+    planPrices,
+    countryCode: pricingCountry,
+  });
 
   // Get plan options from shared data module
   const planOptions = useMemo(() => getPlanOptions(), []);
@@ -326,13 +341,20 @@ export function PlanSelector({
               (plan.id === "lifetime" ||
                 billingInterval === currentBillingInterval);
             const isSelected = selectedPlan === plan.id;
+            const isPlus = plan.id === "plus";
             const priceLabel =
               billingInterval === "yearly"
-                ? plan.priceYearly
-                : plan.priceMonthly;
+                ? isPlus
+                  ? plusPrices.yearly
+                  : plan.priceYearly
+                : isPlus
+                  ? plusPrices.monthly
+                  : plan.priceMonthly;
             const compareAtPriceLabel =
               billingInterval === "yearly"
-                ? plan.compareAtPriceYearly
+                ? isPlus
+                  ? plusPrices.yearAtMonthlyPrice
+                  : plan.compareAtPriceYearly
                 : plan.compareAtPriceMonthly;
 
             return (

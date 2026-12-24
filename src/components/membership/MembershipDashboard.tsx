@@ -50,6 +50,7 @@ export function MembershipDashboard() {
     features,
     paymentMethod,
     invoices,
+    planPrices,
     isLoading,
     error,
     cancelSubscription,
@@ -469,6 +470,7 @@ export function MembershipDashboard() {
                     mutationError={mutationError}
                     resetPreview={resetPreview}
                     isSharedHouseholdAccess={isSharedHouseholdAccess}
+                    planPrices={planPrices}
                   />
                 </motion.div>
               </TabsContent>
