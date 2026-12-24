@@ -697,6 +697,11 @@ test("regression: a former member no longer reads, changes or deletes the Space 
   const [envelope] = visible.budget_envelopes;
   assert.deepEqual(unwrap(await former.client.from("envelope_category_links").select("category").eq("envelope_id", envelope)), []);
   assert(refusedWrite(await former.client.from("envelope_category_links").delete().eq("envelope_id", envelope).select("category")));
+  // The delete function runs with owner rights, so it asks for the membership itself (`20261228060000`).
+  const removal = unwrap(await former.client.rpc("delete_pocket_envelope_with_allocations", {
+    p_envelope_id: envelope, p_budget_id: visible.budgets[0], p_period_month: month, p_sibling_allocations: [],
+  }));
+  assert.deepEqual([removal.success, removal.code], [false, "UNAUTHORIZED"], JSON.stringify(removal));
   assert.deepEqual(await stored(), state, "the Space is unchanged");
 
   // The debt stays readable for the pair, and Personal rows work as before.
