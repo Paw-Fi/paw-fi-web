@@ -155,6 +155,8 @@ const EDGE_ERROR_ALERT_DEFAULTS = {
  *   exports }. Every other import is the real module.
  * options.env: environment the code reads through Deno.env.get.
  * options.globals: extra or replacement globals for the realm.
+ * options.main: load the entry as the program's main module, so a function
+ *   that starts its server only under `import.meta.main` registers a handler.
  */
 export async function loadModule(entryPath, options = {}) {
   const entry = href(entryPath);
@@ -327,6 +329,9 @@ export async function loadModule(entryPath, options = {}) {
     context,
     identifier: entry,
     importModuleDynamically,
+    initializeImportMeta: (meta) => {
+      if (options.main) meta.main = true;
+    },
   });
   instances.set(entry, module);
   await module.link(link);

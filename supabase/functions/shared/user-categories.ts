@@ -286,6 +286,8 @@ export async function fetchUserCategoryPreferences(params: {
   supabase: SupabaseClient;
   userId: string;
   limit?: number;
+  /** Throw when the read fails, for a caller that must not treat it as "none". */
+  failOnError?: boolean;
 }): Promise<UserCategoryPreferenceRow[]> {
   const limit = Math.max(0, Math.min(200, Math.trunc(params.limit ?? 50)));
 
@@ -300,6 +302,9 @@ export async function fetchUserCategoryPreferences(params: {
     .limit(limit);
 
   if (error || !Array.isArray(data)) {
+    if (params.failOnError) {
+      throw new Error("Failed to load the category preferences");
+    }
     return [];
   }
 

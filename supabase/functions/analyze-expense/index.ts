@@ -1088,11 +1088,21 @@ async function getCategoryPreferencesCached(params: {
     return [...cached.preferences];
   }
 
-  const preferences = await fetchUserCategoryPreferences({
-    supabase: params.supabase,
-    userId: params.userId,
-    limit: 60,
-  });
+  let preferences: UserCategoryPreferenceRow[];
+  try {
+    preferences = await fetchUserCategoryPreferences({
+      supabase: params.supabase,
+      userId: params.userId,
+      limit: 60,
+      failOnError: true,
+    });
+  } catch {
+    // A failed read says nothing about the user. It is answered as "none",
+    // as before, but never kept: the read may have been made with a token
+    // nobody has verified yet (see bearerTokenSubject), and a kept empty
+    // answer would hide this user's preferences from their own next request.
+    return [];
+  }
 
   categoryPreferencesCache.set(params.userId, {
     preferences,
