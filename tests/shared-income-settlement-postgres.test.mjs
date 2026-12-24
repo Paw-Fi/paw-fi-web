@@ -985,6 +985,78 @@ test("the bank corrects a shared transaction to an income or an expense", async 
   assert.equal(await net(db, at.space, ben, ana), 0);
 });
 
+test("a corrected entry costs only the work of its own Spaces", async (t) => {
+  const db = await fullSchema(t, { until: MIGRATION });
+  // Three Spaces with an open, a partly paid and a fully paid income, and one
+  // income that has left its Space since.
+  const incomes = [];
+  for (const paid of [0, 4_000, 14_000]) {
+    const at = await home(db);
+    const [ana, ben] = at.members;
+    const shares = at.members.map((user) => [user, 10_000]);
+    const income = await save(db, at, "income", ana, shares);
+    await save(db, at, "expense", ana, [[ben, 4_000]]);
+    if (paid) await pays(db, at.space, ben, ana, paid);
+    incomes.push({ at, income });
+  }
+  const left = await home(db);
+  const moved = await netted(db, left);
+  await changes["it moves to Personal"][1](db, left, moved, left.members);
+  incomes.push({ at: left, income: moved });
+  await applyMigration(db, MIGRATION);
+
+  const recorded = (where = "true", params = []) =>
+    rows(
+      db,
+      `select household_id, expense_id, payer_user_id, participant_user_id, currency, amount_cents
+      from public.household_settlement_settled_income where ${where} order by household_id, expense_id`,
+      params,
+    );
+  const all = await recorded();
+  assert.deepEqual(
+    all.map((row) => Number(row.amount_cents)).sort((a, b) => a - b),
+    [4_000, 10_000, 10_000],
+  );
+
+  // One entry at a time in its own Space records the same amounts.
+  await db.exec("truncate public.household_settlement_settled_income");
+  for (const { at, income } of incomes) {
+    await db.query(
+      "select public.households_record_settled_income_v1($1, $2)",
+      [[at.space], income.expense],
+    );
+  }
+  assert.deepEqual(await recorded(), all);
+  // Another Space is not looked at, whatever the entry.
+  await db.exec("truncate public.household_settlement_settled_income");
+  await db.query("select public.households_record_settled_income_v1($1)", [
+    [incomes[1].at.space],
+  ]);
+  assert.deepEqual(
+    await recorded(),
+    all.filter((row) => row.household_id === incomes[1].at.space),
+  );
+
+  // The bank corrects an entry that was never shared: nothing is worked out.
+  await db.exec(
+    "alter function public.households_record_settled_income_v1 rename to not_for_entries_without_a_split",
+  );
+  const [ana] = incomes[0].at.members;
+  const personal = newId();
+  await db.query(
+    `insert into public.expenses(id, user_id, date, amount_cents, currency, category, raw_text, type)
+    values ($1, $2, '2026-12-01', 5000, 'EUR', 'groceries', 'Entry', 'expense')`,
+    [personal, ana],
+  );
+  await setType(db, { expense: personal }, "income");
+  await setType(db, { expense: personal }, "expense");
+  const shared = await save(db, incomes[0].at, "expense", ana, [[ana, 100]]);
+  await assert.rejects(
+    setType(db, shared, "income"),
+    /households_record_settled_income_v1.* does not exist/,
+  );
+});
+
 test("payments from before July 2026 count as full when they left the pair at zero", async (t) => {
   const db = await fullSchema(t, { until: MIGRATION });
   const spaces = [];

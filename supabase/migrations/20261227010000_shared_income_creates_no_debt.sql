@@ -42,12 +42,63 @@
 -- income and adds one group per pair for the settled part, so that Mobile
 -- computes the same balance while a change is still waiting to be sent.
 --
+-- Every step that locks a table live requests write is a short transaction of
+-- its own. The trigger does nothing until the last step, which copies the
+-- amounts and switches all definitions at once. A step that cannot get its lock
+-- can be run again, from the start of this file.
+--
 -- Rollback: restore those five definitions, then drop the trigger, the three
--- new functions and the table.
+-- new functions, the table and the index.
 
 begin;
+set local lock_timeout = '5s';
+create table if not exists public.household_settlement_settled_income (
+  household_id uuid not null references public.households(id) on delete cascade,
+  -- No foreign key: a deleted income stays settled, like its payment.
+  expense_id uuid not null,
+  payer_user_id uuid not null references auth.users(id) on delete cascade,
+  participant_user_id uuid not null references auth.users(id) on delete cascade,
+  currency text not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  primary key (household_id, expense_id, payer_user_id, participant_user_id, currency)
+);
+comment on table public.household_settlement_settled_income is
+  'What settlements have closed of each shared income. Shared income creates no debt, so this is all of it that still counts in a settlement balance.';
+alter table public.household_settlement_settled_income enable row level security;
+revoke all on table public.household_settlement_settled_income
+  from public, anon, authenticated, service_role;
+commit;
 
-set local lock_timeout = '10s';
+begin;
+set local lock_timeout = '5s';
+-- Finds what settlements closed of one entry.
+create index if not exists settlement_baseline_lines_expense_id_idx
+  on public.household_settlement_cycle_baseline_lines (expense_id)
+  where expense_id is not null;
+commit;
+
+begin;
+set local lock_timeout = '5s';
+create or replace function public.households_reclassify_income_change_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  return null;
+end;
+$$;
+revoke all on function public.households_reclassify_income_change_v1()
+  from public, anon, authenticated;
+create or replace trigger trg_reclassify_income_change_v1
+  after update of type on public.expenses
+  for each row
+  execute function public.households_reclassify_income_change_v1();
+commit;
+
+begin;
+set local lock_timeout = '5s';
 
 -- Payments older than the allocation records (April 2026) are allocated below,
 -- which locks their Space. Those locks come first, in the order balance reads
@@ -76,22 +127,6 @@ $$;
 -- Every balance read and settlement reads this table, so none can record a
 -- payment for an income between the copy below and the new definitions.
 lock table public.expense_split_groups in access exclusive mode;
-
-create table public.household_settlement_settled_income (
-  household_id uuid not null references public.households(id) on delete cascade,
-  -- No foreign key: a deleted income stays settled, like its payment.
-  expense_id uuid not null,
-  payer_user_id uuid not null references auth.users(id) on delete cascade,
-  participant_user_id uuid not null references auth.users(id) on delete cascade,
-  currency text not null,
-  amount_cents bigint not null check (amount_cents > 0),
-  primary key (household_id, expense_id, payer_user_id, participant_user_id, currency)
-);
-comment on table public.household_settlement_settled_income is
-  'What settlements have closed of each shared income. Shared income creates no debt, so this is all of it that still counts in a settlement balance.';
-alter table public.household_settlement_settled_income enable row level security;
-revoke all on table public.household_settlement_settled_income
-  from public, anon, authenticated, service_role;
 
 -- The way the settlement breakdown used to allocate them on first view.
 do $$
@@ -127,7 +162,10 @@ begin
 end;
 $$;
 
-create function public.households_record_settled_income_v1(p_expense_id uuid default null)
+-- p_household_ids: every Space the entry was split or settled in. Everything
+-- below is worked out per Space, so the others cannot change the result.
+create or replace function public.households_record_settled_income_v1(
+  p_household_ids uuid[], p_expense_id uuid default null)
 returns void
 language sql
 set search_path = ''
@@ -139,6 +177,7 @@ as $$
     from public.household_settlement_legacy_cutovers_v3 cutover
     join public.household_settlement_legacy_cutover_lines_v3 line
       on line.cutover_id = cutover.id
+    where cutover.household_id = any (p_household_ids)
     union all
     select cutover.id, event.settlement_ledger_seq, event.id,
       case when event.participant_user_id = cutover.user_a_id
@@ -150,6 +189,7 @@ as $$
       and event.settlement_ledger_seq < cutover.cutover_ledger_seq
       and cutover.user_a_id in (event.payer_user_id, event.participant_user_id)
       and cutover.user_b_id in (event.payer_user_id, event.participant_user_id)
+    where cutover.household_id = any (p_household_ids)
   ),
   july_balances as (
     select july_ledger.*, sum(signed_cents) over (
@@ -175,8 +215,8 @@ as $$
     left join july_balances july
       on july.event_id = event.id
       and event.cleared_pair_balance is null
-    where event.cleared_pair_balance is true
-      or july.balance_cents = 0
+    where event.household_id = any (p_household_ids)
+      and (event.cleared_pair_balance is true or july.balance_cents = 0)
     order by 1, 2, 3, 4, event.settlement_ledger_seq desc
   ),
   -- The shares that settlement closed.
@@ -209,8 +249,9 @@ as $$
       and last_full.user_a = least(event.payer_user_id, event.participant_user_id)
       and last_full.user_b = greatest(event.payer_user_id, event.participant_user_id)
       and last_full.currency = upper(event.currency)
-    where last_full.ledger_seq is null
-      or event.settlement_ledger_seq > last_full.ledger_seq
+    where event.household_id = any (p_household_ids)
+      and (last_full.ledger_seq is null
+        or event.settlement_ledger_seq > last_full.ledger_seq)
     group by event.household_id, event.payer_user_id, event.participant_user_id,
       upper(event.currency), last_full.ledger_seq, last_full.cutover_id
   ),
@@ -226,7 +267,8 @@ as $$
     join public.expenses expense
       on expense.id = split_group.expense_id
       and expense.deleted_at is null
-    where split_line.is_settled is false
+    where split_group.household_id = any (p_household_ids)
+      and split_line.is_settled is false
       and split_line.user_id <> split_group.payer_user_id
       and abs(split_line.amount_cents) > 0
   ),
@@ -349,14 +391,17 @@ as $$
     household_settlement_settled_income.amount_cents, excluded.amount_cents
   );
 $$;
-comment on function public.households_record_settled_income_v1(uuid) is
-  'Records what settlements have closed of one shared income, or of all of them.';
-revoke all on function public.households_record_settled_income_v1(uuid)
+comment on function public.households_record_settled_income_v1(uuid[], uuid) is
+  'Records what settlements have closed of one shared income, or of all of them, in these Spaces.';
+revoke all on function public.households_record_settled_income_v1(uuid[], uuid)
   from public, anon, authenticated, service_role;
 
-select public.households_record_settled_income_v1();
+-- Where nothing was ever paid, nothing is settled.
+select public.households_record_settled_income_v1(
+  (select array_agg(distinct event.household_id) from public.household_settlement_events event)
+);
 
-create function public.households_settled_income_v1(p_household_id uuid, p_user_id uuid)
+create or replace function public.households_settled_income_v1(p_household_id uuid, p_user_id uuid)
 returns table(payer_user_id uuid, participant_user_id uuid, currency text, amount_cents bigint)
 language sql
 stable
@@ -382,13 +427,14 @@ revoke all on function public.households_settled_income_v1(uuid, uuid)
   from public, anon, authenticated, service_role;
 
 -- The bank feed can correct an expense to an income and back.
-create function public.households_reclassify_income_change_v1()
+create or replace function public.households_reclassify_income_change_v1()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
+  v_household_ids uuid[];
   v_household_id uuid;
 begin
   if (old.type = 'income') = (new.type = 'income') then
@@ -396,7 +442,9 @@ begin
   end if;
 
   -- It can have been settled in a Space it has left since.
-  for v_household_id in
+  select array_agg(space.household_id order by space.household_id)
+  into v_household_ids
+  from (
     select split_group.household_id
     from public.expense_split_groups split_group
     where split_group.expense_id = new.id
@@ -408,15 +456,24 @@ begin
     select line.household_id
     from public.household_settlement_cycle_baseline_lines line
     where line.expense_id = new.id
-    order by household_id
-  loop
+    union
+    select line.household_id
+    from public.household_settlement_legacy_cutover_lines_v3 line
+    where line.expense_id = new.id
+  ) space;
+  -- Never shared, like most entries of a bank feed.
+  if v_household_ids is null then
+    return null;
+  end if;
+
+  foreach v_household_id in array v_household_ids loop
     perform pg_advisory_xact_lock(
       hashtextextended('household:' || v_household_id::text, 0)
     );
   end loop;
 
   if new.type = 'income' then
-    perform public.households_record_settled_income_v1(new.id);
+    perform public.households_record_settled_income_v1(v_household_ids, new.id);
     return null;
   end if;
 
@@ -441,11 +498,6 @@ end;
 $$;
 revoke all on function public.households_reclassify_income_change_v1()
   from public, anon, authenticated;
-
-create trigger trg_reclassify_income_change_v1
-  after update of type on public.expenses
-  for each row
-  execute function public.households_reclassify_income_change_v1();
 
 create or replace function public.households_get_pairwise_settlement_balances_v2(p_household_id uuid, p_currency text DEFAULT NULL::text) RETURNS TABLE(other_user_id uuid, currency text, split_to_cents bigint, split_from_cents bigint, paid_to_cents bigint, paid_from_cents bigint, net_cents bigint)
     LANGUAGE plpgsql SECURITY DEFINER
