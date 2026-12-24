@@ -151,8 +151,13 @@ Deno.test(
 Deno.test(
   "a call to another function carries the internal key and no Supabase key",
   async () => {
-    // JWT-shaped, like the legacy anon and service_role keys.
-    const legacyJwt = "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.c2lnbmF0dXJl";
+    // JWT-shaped, like the legacy anon and service_role keys (built here so
+    // that no tracked file carries such a key).
+    const part = (value: unknown) =>
+      btoa(JSON.stringify(value)).replaceAll("=", "");
+    const legacyJwt = `${part({ alg: "HS256" })}.${
+      part({ role: "service_role" })
+    }.${part("signature")}`;
     const names = [
       "SECRET_SUPABASE_SERVICE_ROLE_API_KEY",
       "SUPABASE_SERVICE_ROLE_KEY",
