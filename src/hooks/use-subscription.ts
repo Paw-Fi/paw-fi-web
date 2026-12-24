@@ -152,6 +152,27 @@ const fetchSubscription = async (
   return data as SubscriptionData;
 };
 
+/**
+ * The subscription was bought in the App Store or Play Store, so it is
+ * cancelled, resumed and changed there. The message is the sentence to show.
+ */
+export class SubscriptionManagedInStoreError extends Error {
+  constructor() {
+    super(
+      translateClient("checkout.your_subscription_is_managed_through_an_in"),
+    );
+    this.name = "SubscriptionManagedInStoreError";
+  }
+}
+
+/** supabase-js keeps the answer of a refused request on the error it returns. */
+const isManagedInStoreRefusal = async (error: unknown): Promise<boolean> => {
+  const answer = (error as { context?: unknown } | null)?.context;
+  if (!(answer instanceof Response)) return false;
+  const body = await answer.json().catch(() => null);
+  return body?.code === "SUBSCRIPTION_MANAGED_IN_APP";
+};
+
 // Mutation function for previewing subscription change
 const previewSubscriptionChange = async ({
   userId,
@@ -175,6 +196,10 @@ const previewSubscriptionChange = async ({
 
     // If there's a network/request error
     if (error) {
+      if (await isManagedInStoreRefusal(error)) {
+        throw new SubscriptionManagedInStoreError();
+      }
+
       // Try to get the error message from context or data
       let errorMessage =
         translateClient("app.failed_to_preview_subscription_change_please_try");
@@ -224,6 +249,10 @@ const updateSubscription = async ({
 
     // If there's a network/request error
     if (error) {
+      if (await isManagedInStoreRefusal(error)) {
+        throw new SubscriptionManagedInStoreError();
+      }
+
       // Try to get the error message from context or data
       let errorMessage = translateClient("app.failed_to_update_subscription_please_try_again");
 

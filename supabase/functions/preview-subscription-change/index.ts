@@ -15,6 +15,10 @@ import {
   PlanPricingUnavailableError,
   resolvePlanChangePriceId,
 } from "../shared/regional-stripe-price.ts";
+import {
+  isStoreManagedSubscription,
+  storeManagedSubscriptionResponse,
+} from "../shared/store-managed-subscription.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -201,6 +205,12 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
+    }
+
+    // A purchase made in the App Store or Play Store has no Stripe
+    // subscription to change: that is done in the store.
+    if (isStoreManagedSubscription(subscription)) {
+      return storeManagedSubscriptionResponse();
     }
 
     // IMPORTANT: Lifetime users cannot preview plan changes (one-time purchase, permanent)

@@ -1,7 +1,10 @@
 import React, { useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import { motion, AnimatePresence } from "framer-motion";
-import { useSubscription } from "@/hooks/use-subscription";
+import {
+  SubscriptionManagedInStoreError,
+  useSubscription,
+} from "@/hooks/use-subscription";
 import { InvoiceHistory } from "./InvoiceHistory";
 import { PaymentMethodManager } from "./PaymentMethodManager";
 import { PlanSelector } from "./PlanSelector";
@@ -159,6 +162,13 @@ export function MembershipDashboard() {
       });
   };
 
+  /** A store purchase cannot be managed here; the person is told where. */
+  const showManagedInStore = (error: unknown) => {
+    if (!(error instanceof SubscriptionManagedInStoreError)) return false;
+    toast.error(error.message);
+    return true;
+  };
+
   const handleCancelSubscription = async (
     submission: CancelReasonSubmission | null,
   ) => {
@@ -184,8 +194,16 @@ export function MembershipDashboard() {
             })
           : t("cancel_scheduled"),
       );
-    } catch {
-      toast.error(t("cancel_failed"));
+    } catch (error) {
+      if (!showManagedInStore(error)) toast.error(t("cancel_failed"));
+    }
+  };
+
+  const handleResumeSubscription = async () => {
+    try {
+      await resumeSubscription();
+    } catch (error) {
+      if (!showManagedInStore(error)) throw error;
     }
   };
 
@@ -293,7 +311,7 @@ export function MembershipDashboard() {
                   subscription?.status === "active" &&
                   subscription?.cancel_at_period_end && (
                     <Button
-                      onClick={() => resumeSubscription()}
+                      onClick={handleResumeSubscription}
                       disabled={isMutating}
                       variant="outline"
                       size="sm"

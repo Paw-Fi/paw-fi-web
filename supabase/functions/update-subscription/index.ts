@@ -18,6 +18,10 @@ import {
   PlanPricingUnavailableError,
   resolvePlanChangePriceId,
 } from "../shared/regional-stripe-price.ts";
+import {
+  isStoreManagedSubscription,
+  storeManagedSubscriptionResponse,
+} from "../shared/store-managed-subscription.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -130,6 +134,15 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
+    }
+
+    // A purchase made in the App Store or Play Store has no Stripe
+    // subscription to cancel, resume or change: that is done in the store.
+    if (
+      isStoreManagedSubscription(subscription) &&
+      ["change_plan", "cancel", "cancel_immediately", "resume"].includes(action)
+    ) {
+      return storeManagedSubscriptionResponse();
     }
 
     // Handle different subscription actions
