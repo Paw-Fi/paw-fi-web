@@ -334,8 +334,7 @@ deployed only removed functions, was deleted). `goal-tracker-ai` and `shared/act
 still call removed names and now fail gracefully. Further deletion candidates
 with no live caller: `newsletter-subscription`, `pseo-manager`,
 `app-store-reviews`, `categories`, `check-user-claim`, `log-dev-env-values`,
-`households-send-nudge`, `wallets-overview`, `initiate-whatsapp-binding`,
-`goal-tracker-ai`.
+`households-send-nudge`, `wallets-overview`, `goal-tracker-ai`.
 
 After removal and a fresh `all` run (`all-9`, exit 0: 63 live scenarios in
 17 suites, 115 pgTAP, 11 native fixtures, Mobile and Desktop contracts,

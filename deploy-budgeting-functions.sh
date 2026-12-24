@@ -19,12 +19,6 @@ echo "  Project: $PROJECT_REF"
 echo "═══════════════════════════════════════════   ═════════════════"
 echo ""
 
-# Step 3: Deploy initiate-whatsapp-binding
-echo "📦 [1/22] Deploying initiate-whatsapp-binding function..."
-supabase functions deploy initiate-whatsapp-binding --project-ref "$PROJECT_REF"
-echo "✅ initiate-whatsapp-binding deployed"
-echo ""
-
 # Step 4: Deploy verify-whatsapp-binding
 echo "📦 [2/22] Deploying verify-whatsapp-binding function..."
 supabase functions deploy verify-whatsapp-binding --project-ref "$PROJECT_REF"
