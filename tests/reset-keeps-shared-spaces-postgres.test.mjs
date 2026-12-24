@@ -237,6 +237,37 @@ test("a reset keeps what a debt with a former member is calculated from, and cle
   for (const name of ["owed 500", "owes 500"]) assert.deepEqual((await debt(db, spaces[name].household, U, F)).former, []);
 });
 
+test("a reset clears shared income nobody settled, and keeps what was settled of one", async (t) => {
+  const db = await fullSchema(t);
+  const [U, F] = [await createUser(db), await createUser(db)];
+  for (const user of [U, F]) await grantPlus(db, user);
+  const spaces = {};
+  for (const paid of [0, 500]) {
+    const household = await createSpace(db, U, [F], `income ${paid}`);
+    const income = await expense(db, U, household, { type: paid ? "expense" : "income" });
+    await split(db, household, income, U, { [U]: 1000, [F]: 2000 });
+    if (paid) {
+      await settle(db, household, F, U, paid);
+      // As a bank corrects it.
+      await db.query("update public.expenses set type = 'income' where id = $1", [income]);
+    }
+    // Something F does owe, so there is a debt to compare.
+    const dinner = await expense(db, U, household);
+    await split(db, household, dinner, U, { [U]: 2000, [F]: 1000 });
+    spaces[paid] = { household, income, dinner };
+  }
+  await db.query("delete from public.household_members where user_id = $1", [F]);
+  const before = {};
+  for (const [paid, { household }] of Object.entries(spaces)) before[paid] = await debt(db, household, U, F);
+  assert.deepEqual([before[0], before[500]].map(({ former }) => former.map((row) => row.net_cents)), [[1000], [1000]]);
+
+  const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+  assert.equal(reset.success, true, JSON.stringify(reset));
+  assert.equal(await count(db, "expenses", [spaces[0].income]), 0);
+  assert.equal(await count(db, "expenses", [spaces[500].income, spaces[0].dinner, spaces[500].dinner]), 3);
+  for (const [paid, { household }] of Object.entries(spaces)) assert.deepEqual(await debt(db, household, U, F), before[paid], paid);
+});
+
 test("a kept entry stays when its series, its transfer or its split is cleared, with its receipt and capture", async (t) => {
   const { db, U, F, spaces: { "owed 0": { household, account, shared } }, leave } = await formerMemberWorld(t);
   const url = `https://example.test/storage/v1/object/public/expense-receipts/receipts/${U}/kept.jpg`;

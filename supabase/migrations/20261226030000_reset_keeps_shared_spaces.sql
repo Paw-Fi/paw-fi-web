@@ -12,6 +12,8 @@
 --    In a Space everyone else has left, the user's entries of which somebody
 --    owed the payer a part, or with a recorded settlement, stay too: what the
 --    two owe each other is calculated from them (owner decision, 2026-12-24).
+--    Nobody owes a part of a shared income (20261227010000), so one without a
+--    settlement goes.
 --    They stay in their Space wallet, with their receipt. A payment whose
 --    series is cleared, and a fee whose transfer is cleared, stay as ordinary
 --    entries.
@@ -67,7 +69,8 @@ revoke all on function public.financial_reset_space_ids_v1(uuid)
 -- The user's entries in the cleared Spaces that a debt with somebody who left
 -- is calculated from: somebody owes the payer a part of it, or a settlement is
 -- recorded for it. Everyone in the Space has a line in every split, so a part
--- of 0.00 is no debt; nor is the split of a series, which is a plan.
+-- of 0.00 is no debt; nor is the split of a series, which is a plan, or a part
+-- of an income.
 create function public.financial_reset_kept_expense_ids_v1(p_actor uuid, p_space_ids uuid[])
 returns uuid[]
 language sql
@@ -76,7 +79,7 @@ security definer
 set search_path = ''
 as $$
   with own as (
-    select expense.id, expense.deleted_at is null and exists (
+    select expense.id, expense.deleted_at is null and expense.type <> 'income' and exists (
       select 1
       from public.expense_split_groups split_group
       join public.expense_split_lines split_line on split_line.split_group_id = split_group.id
