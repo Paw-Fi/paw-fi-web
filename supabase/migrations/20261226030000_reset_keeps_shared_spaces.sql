@@ -9,6 +9,12 @@
 --    planner answers. Space wallets and bank connections stay as before.
 --    get_financial_data_reset names the Spaces that were cleared, so a device
 --    can drop its unsent changes to those and keep the ones to shared Spaces.
+--    In a Space everyone else has left, the user's entries of which somebody
+--    owed the payer a part, or with a recorded settlement, stay too: what the
+--    two owe each other is calculated from them (owner decision, 2026-12-24).
+--    They stay in their Space wallet, with their receipt. A payment whose
+--    series is cleared, and a fee whose transfer is cleared, stay as ordinary
+--    entries.
 -- 2. Account deletion resets first, and still removes the user's own entries
 --    from every Space: the shared helper takes p_account_deletion, which only
 --    delete_user_account() sets (no client may call the helper).
@@ -31,7 +37,8 @@
 -- No stored row is changed by this migration.
 -- Rollback: drop the two-argument helpers, re-create all of the above from
 -- those migrations, then drop financial_reset_space_ids_v1,
--- storage_objects_in_use_v1 and financial_reset_jobs.cleared_space_ids.
+-- financial_reset_kept_expense_ids_v1, storage_objects_in_use_v1 and
+-- financial_reset_jobs.cleared_space_ids.
 begin;
 
 alter table public.financial_reset_jobs
@@ -57,11 +64,62 @@ $$;
 revoke all on function public.financial_reset_space_ids_v1(uuid)
   from public, anon, authenticated, service_role;
 
+-- The user's entries in the cleared Spaces that a debt with somebody who left
+-- is calculated from: somebody owes the payer a part of it, or a settlement is
+-- recorded for it. Everyone in the Space has a line in every split, so a part
+-- of 0.00 is no debt; nor is the split of a series, which is a plan.
+create function public.financial_reset_kept_expense_ids_v1(p_actor uuid, p_space_ids uuid[])
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with own as (
+    select expense.id, expense.deleted_at is null and exists (
+      select 1
+      from public.expense_split_groups split_group
+      join public.expense_split_lines split_line on split_line.split_group_id = split_group.id
+      where split_group.expense_id = expense.id
+        and split_group.is_recurring_template is false
+        and split_line.user_id <> split_group.payer_user_id
+        and coalesce(split_line.amount_cents, 1) > 0
+    ) as is_owed
+    from public.expenses expense
+    where expense.user_id = p_actor
+      and expense.household_id = any(p_space_ids)
+  )
+  select coalesce(array_agg(own.id), '{}'::uuid[])
+  from own
+  where own.is_owed
+    or own.id = any(public.expenses_with_settlement_activity_v1(array(
+      -- Only these can have any.
+      select other.id
+      from own other
+      where not other.is_owed and (
+        exists (select 1 from public.expense_split_groups split_group where split_group.expense_id = other.id)
+        or other.id in (
+          select allocation.expense_id from public.household_settlement_event_allocations_v2 allocation
+          where allocation.household_id = any(p_space_ids) and allocation.expense_id is not null
+          union
+          select baseline.expense_id from public.household_settlement_cycle_baseline_lines baseline
+          where baseline.household_id = any(p_space_ids) and baseline.expense_id is not null
+          union
+          select cutover.expense_id from public.household_settlement_legacy_cutover_lines_v3 cutover
+          where cutover.household_id = any(p_space_ids) and cutover.expense_id is not null
+        )
+      )
+    )));
+$$;
+revoke all on function public.financial_reset_kept_expense_ids_v1(uuid, uuid[])
+  from public, anon, authenticated, service_role;
+
 drop function public.perform_user_financial_data_reset_for_actor(uuid);
 drop function public.reset_user_financial_data_for_actor(uuid);
 
--- p_space_ids: the Spaces whose entries go as well as Personal; null: every
--- Space, and the banks connected there (account deletion).
+-- p_space_ids: the Spaces whose entries go as well as Personal, except those
+-- of a debt with a former member; null: every entry in every Space, and the
+-- banks connected there (account deletion).
 CREATE FUNCTION public.perform_user_financial_data_reset_for_actor(p_actor uuid, p_space_ids uuid[]) RETURNS jsonb
     LANGUAGE plpgsql
     SET search_path TO ''
@@ -71,6 +129,7 @@ declare
   removed_wallet_count integer := 0;
   deletable_account_ids uuid[] := '{}'::uuid[];
   v_deletable_expense_ids uuid[] := '{}'::uuid[];
+  v_kept_expense_ids uuid[] := '{}'::uuid[];
   v_legacy_expense_ids uuid[] := '{}'::uuid[];
   v_existing_deleting_user_ids text;
   v_plaid_connection_payload jsonb := '[]'::jsonb;
@@ -281,6 +340,10 @@ begin
      or expense.id = any(v_legacy_expense_ids)
   for update;
 
+  if p_space_ids is not null then
+    v_kept_expense_ids := public.financial_reset_kept_expense_ids_v1(current_user_id, p_space_ids);
+  end if;
+
   -- The actor's own rows, plus legacy owner-less rows that are unambiguously
   -- theirs (financial_reset_legacy_contact_expense_ids_v1).
   select coalesce(array_agg(expense.id), '{}'::uuid[])
@@ -288,7 +351,8 @@ begin
   from public.expenses expense
   where (expense.user_id = current_user_id
       and (expense.household_id is null or p_space_ids is null
-        or expense.household_id = any(p_space_ids)))
+        or expense.household_id = any(p_space_ids))
+      and expense.id <> all(v_kept_expense_ids))
      or expense.id = any(v_legacy_expense_ids);
 
   if array_length(v_deletable_expense_ids, 1) is not null then
@@ -335,6 +399,14 @@ begin
     where expense.id = any(v_deletable_expense_ids)
       and expense.parent_recurring_id is null;
   end if;
+
+  -- A transfer that is deleted takes its fee with it: a kept one leaves it.
+  update public.expenses expense
+  set transfer_fee_transfer_id = null, updated_at = clock_timestamp()
+  from public.account_transfers transfer
+  where expense.id = any(v_kept_expense_ids)
+    and transfer.id = expense.transfer_fee_transfer_id
+    and transfer.created_by_user_id = current_user_id;
 
   delete from public.ai_scenario_history scenario
   where scenario.user_id = current_user_id
@@ -408,6 +480,7 @@ declare
   v_phase text := 'authenticate';
   v_existing_deleting_user_ids text;
   v_deletable_expense_id_texts text[] := '{}'::text[];
+  v_kept_expense_ids uuid[] := '{}'::uuid[];
   v_plaid_connection_ids uuid[] := '{}'::uuid[];
   v_plaid_provider_item_ids text[] := '{}'::text[];
   -- The Spaces whose entries go as well; null: every Space (account deletion).
@@ -425,6 +498,7 @@ begin
 
   if not p_account_deletion then
     v_space_ids := public.financial_reset_space_ids_v1(current_user_id);
+    v_kept_expense_ids := public.financial_reset_kept_expense_ids_v1(current_user_id, v_space_ids);
   end if;
 
   v_phase := 'capture_expense_ids';
@@ -433,7 +507,8 @@ begin
   from public.expenses expense
   where (expense.user_id = current_user_id
       and (expense.household_id is null or v_space_ids is null
-        or expense.household_id = any(v_space_ids)))
+        or expense.household_id = any(v_space_ids))
+      and expense.id <> all(v_kept_expense_ids))
      or expense.id = any(
        public.financial_reset_legacy_contact_expense_ids_v1(current_user_id)
      );
@@ -495,8 +570,8 @@ begin
 
   if to_regclass('public.notification_capture_classifications') is not null then
     v_phase := 'notification_capture_classifications';
-    -- One whose payment stays recorded in a shared Space still proves that
-    -- the payment was saved.
+    -- One whose payment stays recorded in a Space still proves that the
+    -- payment was saved.
     execute 'delete from public.notification_capture_classifications capture
       where capture.user_id = $1 and ($2 is null or not exists (
         select 1 from public.expenses expense where expense.id = capture.expense_id))'
@@ -505,8 +580,10 @@ begin
 
   if to_regclass('public.wallet_capture_events') is not null then
     v_phase := 'wallet_capture_events';
-    execute 'delete from public.wallet_capture_events
-      where user_id = $1 and (household_id is null or $2 is null or household_id = any($2))'
+    execute 'delete from public.wallet_capture_events capture
+      where capture.user_id = $1 and ($2 is null or ((capture.household_id is null or capture.household_id = any($2))
+        and not exists (select 1 from public.expenses expense
+          where expense.id in (capture.expense_id, capture.duplicate_of_expense_id))))'
       using current_user_id, v_space_ids;
   end if;
 

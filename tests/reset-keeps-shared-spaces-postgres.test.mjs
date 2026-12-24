@@ -138,12 +138,180 @@ test("a reset clears Personal and private Spaces and leaves shared Spaces untouc
   assert.equal(Number((await one(db, "select count(*) n from public.expenses where household_id is null")).n), 0);
 });
 
+/** `payer` paid `expenseId`; each member's part is the given cents. */
+async function split(db, household, expenseId, payer, shares, extra = {}) {
+  const group = await insert(db, "expense_split_groups", {
+    household_id: household, expense_id: expenseId, payer_user_id: payer, split_type: "amount", currency: "EUR",
+    total_amount_cents: Object.values(shares).reduce((sum, cents) => sum + cents, 0), ...extra,
+  });
+  for (const [user, cents] of Object.entries(shares)) {
+    await insert(db, "expense_split_lines", { split_group_id: group, user_id: user, amount_cents: cents, is_settled: false, settled_at: null });
+  }
+  await db.query("update public.expenses set split_group_id = $1 where id = $2", [group, expenseId]);
+  return group;
+}
+
+/** What U and F owe each other in the Space, as each of them reads it. */
+async function debt(db, household, U, F) {
+  // The token also covers parts of 0.00, which a reset clears.
+  const calculation = async (user, other) => {
+    const [{ reply: { snapshot_token: _token, ...reply } }] = await asUser(db, user,
+      "select public.households_get_settlement_calculation_v3($1, $2, 'EUR') reply", [household, other]);
+    return reply;
+  };
+  const former = (await asUser(db, F, "select * from public.households_get_former_space_balances_v1()"))
+    .filter((row) => row.household_id === household);
+  return {
+    former: former.map(({ other_user_id, currency, net_cents }) => ({ other_user_id, currency, net_cents: Number(net_cents) })),
+    own: await asUser(db, U, "select * from public.households_get_pairwise_settlement_balances_v2($1, 'EUR')", [household]),
+    ownCalculation: await calculation(U, F), formerCalculation: await calculation(F, U),
+  };
+}
+
+async function settle(db, household, from, to, cents) {
+  const [{ reply: { snapshot_token: token } }] = await asUser(db, from,
+    "select public.households_get_settlement_calculation_v3($1, $2, 'EUR') reply", [household, to]);
+  const [{ reply }] = await asUser(db, from,
+    "select public.households_settle_amount_and_notify_v2($1, $2, 'to_member', $3, 'EUR', $4, $5) reply",
+    [household, to, cents, token, newId()]);
+  assert.equal(reply.status, "applied");
+}
+
+// Spaces that F has left, so U is alone there. In "owed" U paid 30.00 and F's
+// part is 20.00; in "owes" F paid 30.00, U recorded it and U's part is 20.00.
+async function formerMemberWorld(t) {
+  const db = await fullSchema(t);
+  const [U, F] = [await createUser(db), await createUser(db)];
+  for (const user of [U, F]) await grantPlus(db, user);
+  const spaces = {};
+  for (const direction of ["owed", "owes"]) {
+    for (const paid of [0, 500, 2000]) {
+      const household = await createSpace(db, U, [F], `${direction} ${paid}`);
+      const account = await wallet(db, U, household, { opening_balance_cents: 10000 });
+      const [payer, debtor] = direction === "owed" ? [U, F] : [F, U];
+      const shared = await expense(db, U, household, { account_id: account });
+      await split(db, household, shared, payer, { [payer]: 1000, [debtor]: 2000 });
+      if (paid) await settle(db, household, debtor, payer, paid);
+      const alone = await expense(db, U, household, { account_id: account });
+      // Only U's: like every split it names F too, with nothing to pay.
+      const own = await expense(db, U, household);
+      await split(db, household, own, U, { [U]: 3000, [F]: 0 });
+      spaces[`${direction} ${paid}`] = { household, account, shared, cleared: [alone, own], plan: await plan(db, U, household) };
+    }
+  }
+  const leave = () => db.query("delete from public.household_members where user_id = $1", [F]);
+  return { db, U, F, spaces, leave };
+}
+
+test("a reset keeps what a debt with a former member is calculated from, and clears the rest of the Space", async (t) => {
+  const { db, U, F, spaces, leave } = await formerMemberWorld(t);
+  await leave();
+  const before = {};
+  for (const [name, { household }] of Object.entries(spaces)) before[name] = await debt(db, household, U, F);
+  assert.deepEqual(Object.fromEntries(Object.entries(before).map(([name, { former }]) => [name, former.map((row) => row.net_cents)])), {
+    // Seen by F: what they still owe is positive, what they are owed negative.
+    "owed 0": [2000], "owed 500": [1500], "owed 2000": [],
+    "owes 0": [-2000], "owes 500": [-1500], "owes 2000": [],
+  });
+
+  // Repeated: the second reset finds the same entries.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+    assert.equal(reset.success, true, JSON.stringify(reset));
+    assert.deepEqual(reset.cleared_space_ids, Object.values(spaces).map(({ household }) => household).sort());
+    for (const [name, { household, account, shared, cleared, plan: { budget, pocket } }] of Object.entries(spaces)) {
+      assert.deepEqual(await debt(db, household, U, F), before[name], name);
+      assert.deepEqual(await rows(db, "select id, account_id, deleted_at from public.expenses where household_id = $1", [household]),
+        [{ id: shared, account_id: account, deleted_at: null }], name);
+      assert.equal(await count(db, "expenses", cleared), 0, name);
+      assert.equal(await count(db, "budgets", [budget]) + await count(db, "budget_envelopes", [pocket]), 0, name);
+    }
+  }
+
+  // A device that dropped its copy of the Space receives them again.
+  const [{ reply }] = await asUser(db, U, "select public.mobile_sync_pull_v1($1, 0, null, null, 500, true) reply", [U]);
+  assert.deepEqual(reply.transactions.map((row) => row.id).sort(), Object.values(spaces).map(({ shared }) => shared).sort());
+  // Both can still settle the rest.
+  await settle(db, spaces["owed 500"].household, F, U, 1500);
+  await settle(db, spaces["owes 500"].household, U, F, 1500);
+  for (const name of ["owed 500", "owes 500"]) assert.deepEqual((await debt(db, spaces[name].household, U, F)).former, []);
+});
+
+test("a kept entry stays when its series, its transfer or its split is cleared, with its receipt and capture", async (t) => {
+  const { db, U, F, spaces: { "owed 0": { household, account, shared } }, leave } = await formerMemberWorld(t);
+  const url = `https://example.test/storage/v1/object/public/expense-receipts/receipts/${U}/kept.jpg`;
+  await db.query("update public.expenses set receipt_image_url = $1 where id = $2", [url, shared]);
+  const capture = (key, expenseId) => insert(db, "wallet_capture_events", {
+    user_id: U, scope_key: key, household_id: household, capture_source: "apple_pay", exact_event_key: key,
+    logical_fingerprint: key, transaction_type: "expense", amount_cents: 3000, currency: "EUR",
+    transaction_date: "2026-12-10", notification_posted_at: "2026-12-10T10:00:00Z", status: "saved", expense_id: expenseId,
+  });
+  const clearedEntry = await expense(db, U, household);
+  const [keptCapture, clearedCapture] = [await capture("kept", shared), await capture("cleared", clearedEntry)];
+
+  // A split series with one payment, and one that was paid without a split.
+  const series = await expense(db, U, household, {
+    is_recurring: true, recurrence_rule: { frequency: "monthly", interval: 1, anchor_date: "2026-11-10" }, date: "2026-11-10",
+  });
+  await split(db, household, series, U, { [U]: 1500, [F]: 1500 }, { is_recurring_template: true });
+  const pay = async (date, splits) => (await one(db, `select public.confirm_recurring_occurrence_v1($1, $2, $3, $3, 3000, null, null, null,
+    p_custom_splits => $4, p_payer_user_id => $1) reply`, [U, series, date, splits])).reply;
+  await pay("2026-11-10", { splitType: "equal", memberSplits: [{ userId: U }, { userId: F }] });
+  await pay("2026-12-10", null);
+  const payments = await rows(db, "select id, split_group_id from public.expenses where parent_recurring_id = $1 order by scheduled_occurrence_date", [series]);
+
+  // A transfer whose fee was split.
+  const savings = await wallet(db, U, household);
+  const { reply: { data: moved } } = await one(db, "select public.mutate_wallet_transfer_v2($1, 'create', $2) reply", [U, {
+    fromAccountId: account, toAccountId: savings, amountCents: 2000, currency: "EUR", toAmountCents: 2000, toCurrency: "EUR",
+    exchangeRate: "1", feeAmountCents: 150, date: "2026-12-10", clientRecordId: newId(), transferContractVersion: 2,
+  }]);
+  await split(db, household, moved.fee_expense_id, U, { [U]: 50, [F]: 100 });
+
+  // Settled before payments were recorded by amount: only the mark is left.
+  const settled = await expense(db, U, household);
+  const settledGroup = await split(db, household, settled, U, { [U]: 3000, [F]: 0 });
+  await db.exec("alter table public.expense_split_lines disable trigger user");
+  await db.query("update public.expense_split_lines set is_settled = true, settled_at = now() where split_group_id = $1", [settledGroup]);
+  await db.exec("alter table public.expense_split_lines enable trigger user");
+
+  await leave();
+  const before = await debt(db, household, U, F);
+  const request = newId();
+  await asUser(db, U, "select public.request_financial_data_reset($1, $2)", [request, U]);
+  await db.query("select public.process_financial_data_reset_job()");
+  assert.deepEqual(await rows(db, "select status, failure_detail from public.financial_reset_jobs"), [{ status: "completed", failure_detail: null }]);
+
+  assert.deepEqual(await debt(db, household, U, F), before);
+  const kept = await rows(db, `select id, parent_recurring_id, scheduled_occurrence_date, transfer_fee_transfer_id, deleted_at
+    from public.expenses where household_id = $1 order by id`, [household]);
+  assert.deepEqual(kept, [shared, payments[0].id, moved.fee_expense_id, settled].sort().map((id) => ({
+    id, parent_recurring_id: null, scheduled_occurrence_date: null, transfer_fee_transfer_id: null, deleted_at: null,
+  })));
+  assert.equal(await count(db, "account_transfers", [moved.id]), 0);
+  assert.equal(await count(db, "recurring_occurrences", (await rows(db, "select id from public.recurring_occurrences")).map(({ id }) => id)), 0);
+  assert.equal(await count(db, "accounts", [account, savings]), 2);
+  assert.deepEqual(await rows(db, "select id from public.wallet_capture_events where id = any($1)", [[keptCapture, clearedCapture]]), [{ id: keptCapture }]);
+  assert.deepEqual((await one(db, "select public.storage_objects_in_use_v1($1) paths", [U])).paths, [`expense-receipts/receipts/${U}/kept.jpg`]);
+});
+
+test("deleting an account removes the user's entries also where a former member owes them", async (t) => {
+  const { db, U, F, leave } = await formerMemberWorld(t);
+  await leave();
+  const [{ deleted }] = await asUser(db, U, "select public.delete_user_account() deleted");
+  assert.equal(deleted.success, true, JSON.stringify(deleted));
+  assert.deepEqual(await rows(db, "select id from public.expenses"), []);
+  assert.deepEqual(await rows(db, "select id from public.expense_split_groups"), []);
+  assert.deepEqual(await asUser(db, F, "select * from public.households_get_former_space_balances_v1()"), []);
+});
+
 test("clients cannot ask for the reset that account deletion uses", async (t) => {
   const { db, U } = await world(t);
   for (const call of [
     "public.reset_user_financial_data_for_actor($1, true)",
     "public.perform_user_financial_data_reset_for_actor($1, null)",
     "public.financial_reset_space_ids_v1($1)",
+    "public.financial_reset_kept_expense_ids_v1($1, '{}')",
     "public.storage_objects_in_use_v1($1)",
   ]) {
     await assert.rejects(asUser(db, U, `select ${call}`, [U]), { code: "42501" }, call);
