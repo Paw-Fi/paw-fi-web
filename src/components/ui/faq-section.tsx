@@ -1,3 +1,4 @@
+import { useT } from "@/i18n/react";
 import {
   Accordion,
   AccordionContent,
@@ -18,7 +19,9 @@ interface FaqSectionProps {
 }
 
 // Exported Component
-export function FaqSection({ faqData, title = "Frequently Asked Questions" }: FaqSectionProps) {
+export function FaqSection({ faqData, title: titleProp }: FaqSectionProps) {
+  const t = useT("common");
+  const title = titleProp ?? t("frequently_asked_questions");
   return (
     <section className="py-16 sm:py-20 md:py-24">
       <div className="mx-auto max-w-4xl">

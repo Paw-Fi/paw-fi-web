@@ -1,17 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/privacy-policy")({
   component: PrivacyPolicy,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "privacy-policy");
     const pageUrl = getCanonicalUrl("/privacy-policy");
     const meta = seo({
-      title: "Privacy Policy | Moneko",
+      title: t("privacy_policy_moneko"),
       description:
-        "Learn how Moneko collects, uses, and protects your personal information when you use our financial education services.",
+        t("learn_how_moneko_collects_uses_and_protects"),
       keywords:
-        "privacy policy, data protection, personal information, Moneko privacy",
+        t("privacy_policy_data_protection_personal"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -20,9 +23,9 @@ export const Route = createFileRoute("/privacy-policy")({
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "WebPage",
-      name: "Privacy Policy",
+      name: t("privacy_policy"),
       description:
-        "Moneko's privacy policy explaining how we collect, use, and protect your personal information",
+        t("monekos_privacy_policy_explaining_how_we_collect"),
       url: pageUrl,
       publisher: {
         "@type": "Organization",
@@ -50,6 +53,7 @@ export const Route = createFileRoute("/privacy-policy")({
 });
 
 function PrivacyPolicy() {
+  const t = useT("privacy-policy");
   return (
     <div className="flex-1 bg-white px-6 py-12 md:px-12 lg:px-24">
       <div className="mx-auto max-w-4xl">
@@ -57,199 +61,153 @@ function PrivacyPolicy() {
           to="/"
           className="mb-8 inline-flex items-center text-purple-600 hover:text-purple-800"
         >
-          &larr; Back to Home
+          {t("back_to_home")}
         </Link>
 
-        <h1 className="mb-8 text-4xl font-bold">Privacy Policy</h1>
+        <h1 className="mb-8 text-4xl font-bold">{t("privacy_policy")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">Last updated: 2026-09-02</p>
+          <p className="text-lg text-gray-700">{t("last_updated_2026_09_02")}</p>
 
-          <h2 className="mt-8 text-2xl font-semibold">1. Introduction</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("1_introduction")}</h2>
           <p>
-            Welcome to Moneko's Privacy Policy. This policy explains how we
-            collect, use, and protect your personal information when you use our
-            services.
+            {t("welcome_to_monekos_privacy_policy_this_policy")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            2. Information We Collect
+            {t("2_information_we_collect")}
           </h2>
-          <p>We may collect the following types of information:</p>
+          <p>{t("we_may_collect_the_following_types_of")}</p>
           <ul className="list-disc pl-8">
-            <li>Contact information (such as name and email address)</li>
-            <li>Usage data (how you interact with our services)</li>
-            <li>Device information (browser type, IP address)</li>
+            <li>{t("contact_information_such_as_name_and_email")}</li>
+            <li>{t("usage_data_how_you_interact_with_our")}</li>
+            <li>{t("device_information_browser_type_ip_address")}</li>
             <li>
-              Financial data you add or import, such as transactions, balances,
-              budgets, recurring items, and receipts
+              {t("financial_data_you_add_or_import_such")}
             </li>
             <li>
-              Bank transaction and balance data that Plaid provides when you
-              choose to use Bank Sync; Moneko does not receive or store your
-              bank login credentials
+              {t("bank_transaction_and_balance_data_that_plaid")}
             </li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            3. How We Use Your Information
+            {t("3_how_we_use_your_information")}
           </h2>
-          <p>We use your information to:</p>
+          <p>{t("we_use_your_information_to")}</p>
           <ul className="list-disc pl-8">
-            <li>Provide and improve our services</li>
-            <li>Communicate with you about updates or changes</li>
-            <li>Personalize your experience</li>
-            <li>Analyze usage patterns to improve functionality</li>
+            <li>{t("provide_and_improve_our_services")}</li>
+            <li>{t("communicate_with_you_about_updates_or_changes")}</li>
+            <li>{t("personalize_your_experience")}</li>
+            <li>{t("analyze_usage_patterns_to_improve_functionality")}</li>
           </ul>
 
-          <h2 className="mt-8 text-2xl font-semibold">4. Data Security</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("4_data_security")}</h2>
           <p>
-            We use AES-256 encryption at rest and TLS 1.2+ encryption in transit
-            to protect data sent between your device and our services. Moneko is
-            not an end-to-end encrypted service. Access to production data is
-            restricted to authorized personnel and systems that need it to
-            operate, secure, or support the service. However, no method of
-            transmission over the Internet is 100% secure, and we cannot
-            guarantee absolute security.
+            {t("we_use_aes_256_encryption_at_rest")}
           </p>
 
-          <h3 className="mt-6 text-xl font-semibold">Data Location</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("data_location")}</h3>
           <p>
-            Our production application data is hosted by Supabase in AWS&apos;s
-            US East (Ohio) region (us-east-2). Third-party services, including
-            Plaid, Google Gemini, and payment providers, process data under
-            their own terms and may use different locations.
+            {t("our_production_application_data_is_hosted_by")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">5. AI Processing</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("5_ai_processing")}</h2>
           <p>
-            Moneko uses Google Gemini for selected AI features. The information
-            sent depends on the feature you use: expense capture can send the
-            text, receipt, image, voice-derived information, or notification
-            details you submit or choose to capture;
-            on iOS 27, notification capture runs only through the Shortcuts
-            automation you configure for selected apps, and Moneko receives
-            only the notification details passed by that automation;
-            financial guidance and scenario planning can also send the relevant
-            Moneko financial context needed to answer your request, such as
-            applicable transactions, balances, budgets, recurring items, and
-            conversation context. We do not send bank login credentials to
-            Gemini.
+            {t("moneko_uses_google_gemini_for_selected_ai")}
           </p>
           <p>
-            We use Gemini through its paid API. Prompts, attachments, and
-            responses are not used to train Google&apos;s models. Google may
-            retain API prompts and responses for a limited period for safety,
-            abuse prevention, and legal requirements. Moneko may retain the
-            records and conversation history needed to provide an AI feature;
-            you can delete your conversation history or account data from
-            Moneko.
+            {t("we_use_gemini_through_its_paid_api")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            6. Data Export and Deletion
+            {t("6_data_export_and_deletion")}
           </h2>
           <p>
-            We believe your financial data is yours alone. You have complete
-            control over your data with the following rights:
+            {t("we_believe_your_financial_data_is_yours")}
           </p>
 
-          <h3 className="mt-6 text-xl font-semibold">Data Export</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("data_export")}</h3>
           <p>
-            You can export all your data from Moneko at any time, free of
-            charge. We provide:
+            {t("you_can_export_all_your_data_from")}
           </p>
           <ul className="list-disc pl-8">
             <li>
-              Excel (.xlsx) format downloads of your complete transaction
-              history
+              {t("excel_xlsx_format_downloads_of_your_complete")}
             </li>
             <li>
-              CSV format exports for compatibility with other financial tools
+              {t("csv_format_exports_for_compatibility_with_other")}
             </li>
-            <li>Instant download access from your account settings</li>
-            <li>No restrictions on how you use your exported data</li>
+            <li>{t("instant_download_access_from_your_account")}</li>
+            <li>{t("no_restrictions_on_how_you_use_your")}</li>
           </ul>
           <p className="mt-3">
-            This allows you to maintain your own backups, perform custom
-            analysis, or migrate to other services seamlessly.
+            {t("this_allows_you_to_maintain_your_own")}
           </p>
 
-          <h3 className="mt-6 text-xl font-semibold">Complete Data Deletion</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("complete_data_deletion")}</h3>
           <p>
-            If you decide to stop using Moneko, you can permanently delete your
-            account and all associated data with a single click:
+            {t("if_you_decide_to_stop_using_moneko")}
           </p>
           <ul className="list-disc pl-8">
-            <li>One-click account deletion from your settings</li>
+            <li>{t("one_click_account_deletion_from_your_settings")}</li>
             <li>
-              Immediate removal of all personal information and financial data
+              {t("immediate_removal_of_all_personal_information")}
             </li>
-            <li>No backup copies retained by Moneko</li>
+            <li>{t("no_backup_copies_retained_by_moneko")}</li>
             <li>
-              Irreversible deletion - once deleted, data cannot be recovered
+              {t("irreversible_deletion_once_deleted_data_cannot")}
             </li>
           </ul>
           <p className="mt-3">
-            We implement true deletion, not just deactivation. When you delete
-            your account, we permanently remove all your data from our systems.
-            We do not keep backups of deleted user data, ensuring your privacy
-            is maintained even after you leave our service.
+            {t("we_implement_true_deletion_not_just_deactivation")}
           </p>
 
-          <h3 className="mt-6 text-xl font-semibold">Our Commitment</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("our_commitment")}</h3>
           <p>
-            These features reflect our commitment to data ownership and user
-            privacy:
+            {t("these_features_reflect_our_commitment_to_data")}
           </p>
           <ul className="list-disc pl-8">
             <li>
-              We never sell your personal or financial data to third parties
+              {t("we_never_sell_your_personal_or_financial")}
             </li>
-            <li>We make it easy for you to take your data with you</li>
-            <li>We respect your right to complete data removal</li>
+            <li>{t("we_make_it_easy_for_you_to")}</li>
+            <li>{t("we_respect_your_right_to_complete_data")}</li>
             <li>
-              We believe in zero lock-in - you should always control your
-              financial information
+              {t("we_believe_in_zero_lock_in_you")}
             </li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            7. Third-Party Services
+            {t("7_third_party_services")}
           </h2>
           <p>
-            Our service may contain links to third-party websites. We are not
-            responsible for the privacy practices of these external sites and
-            encourage you to read their privacy policies.
+            {t("our_service_may_contain_links_to_third")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">8. Your Rights</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("8_your_rights")}</h2>
           <p>
-            Depending on your location, you may have certain rights regarding
-            your personal information, including:
+            {t("depending_on_your_location_you_may_have")}
           </p>
           <ul className="list-disc pl-8">
-            <li>The right to access your data</li>
-            <li>The right to correct inaccurate data</li>
-            <li>The right to delete your data</li>
-            <li>The right to restrict processing</li>
+            <li>{t("the_right_to_access_your_data")}</li>
+            <li>{t("the_right_to_correct_inaccurate_data")}</li>
+            <li>{t("the_right_to_delete_your_data")}</li>
+            <li>{t("the_right_to_restrict_processing")}</li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            9. Changes to This Policy
+            {t("9_changes_to_this_policy")}
           </h2>
           <p>
-            We may update this privacy policy from time to time. We will notify
-            you of any changes by posting the new policy on this page.
+            {t("we_may_update_this_privacy_policy_from")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">10. Contact Us</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("10_contact_us")}</h2>
           <p>
-            If you have questions about this Privacy Policy, please contact us
-            at:
+            {t("if_you_have_questions_about_this_privacy")}
           </p>
           <p className="mt-2">
-            <strong>Email:</strong> hello@moneko.io
+            {t.rich("email_hello_moneko_io", [<strong />])}
           </p>
         </div>
 
@@ -259,13 +217,13 @@ function PrivacyPolicy() {
               to="/terms-of-service"
               className="text-purple-600 hover:text-purple-800"
             >
-              Terms of Service
+              {t("terms_of_service")}
             </Link>
             <Link
               to="/cookie-policy"
               className="text-purple-600 hover:text-purple-800"
             >
-              Cookie Policy
+              {t("cookie_policy")}
             </Link>
           </div>
         </div>

@@ -9,8 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "@tanstack/react-router";
 import { Footer } from "@/components/homepage/footer";
+import { useLocalized, useT } from "@/i18n/react";
 
 export function ResourcesIndexRouteComponent() {
+  const t = useT("resources-index");
+  const items = useLocalized(resources);
   return (
     <AmbientHaloLayout>
       <HomeHeader />
@@ -22,16 +25,15 @@ export function ResourcesIndexRouteComponent() {
           className="mb-12 text-center"
         >
           <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
-            Financial Resources & Tools
+            {t("financial_resources_tools")}
           </h1>
           <p className="mx-auto max-w-2xl text-xl text-slate-600 dark:text-slate-400">
-            A curated collection of the best tools and resources to help you manage your finances,
-            optimize your workflow, and achieve your financial goals.
+            {t("a_curated_collection_of_the_best_tools")}
           </p>
         </motion.div>
 
         <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
-          {resources.map((resource, index) => (
+          {items.map((resource, index) => (
             <motion.div
               key={resource.id}
               initial={{ opacity: 0, y: 20 }}
@@ -64,7 +66,7 @@ export function ResourcesIndexRouteComponent() {
                 <CardFooter>
                   <Button asChild className="w-full font-semibold">
                     <Link to="/resources/$resourceId" params={{ resourceId: resource.id }}>
-                      View Details
+                      {t("view_details")}
                     </Link>
                   </Button>
                 </CardFooter>

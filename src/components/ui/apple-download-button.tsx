@@ -1,11 +1,13 @@
 import classNames from "classnames";
 import { trackDownloadClick } from "@/lib/download-attribution";
 import { APP_STORE_URL } from "@/lib/external-links";
+import { useT } from "@/i18n/react";
 
 export const AppleDownloadButton = (props: {
   className?: string;
   onClick?: () => void;
 }) => {
+  const t = useT("common");
   return (
     <div className="flex shrink-0 items-center justify-center">
       <a
@@ -28,10 +30,10 @@ export const AppleDownloadButton = (props: {
         </div>
         <div className="min-w-0 text-left leading-none">
           <div className="text-xs leading-4 whitespace-nowrap">
-            Download on the
+            {t("download_on_the")}
           </div>
           <div className="font-sans text-xl leading-6 font-semibold whitespace-nowrap">
-            App Store
+            {t("app_store")}
           </div>
         </div>
       </a>

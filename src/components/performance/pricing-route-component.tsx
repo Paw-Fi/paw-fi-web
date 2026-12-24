@@ -51,6 +51,8 @@ import { BentoCard, BentoGrid } from "@/components/ui/bento-grid";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { DotPattern } from "@/components/ui/dot-pattern";
 import { OrbitingCircles } from "@/components/ui/orbiting-circles";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
 
 export const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
 
@@ -63,6 +65,7 @@ function BillingToggle({
   onChange: (yearly: boolean) => void;
   savingsPercent: number;
 }) {
+  const tr = useT("pricing");
   return (
     <div className="border-border/40 bg-card/50 mx-auto flex w-fit items-center rounded-full border p-1.5 shadow-sm backdrop-blur-md">
       <button
@@ -81,7 +84,7 @@ function BillingToggle({
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
           />
         )}
-        <span className="relative z-10">Monthly</span>
+        <span className="relative z-10">{tr("monthly")}</span>
       </button>
       <button
         onClick={() => onChange(true)}
@@ -99,9 +102,9 @@ function BillingToggle({
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
           />
         )}
-        <span className="relative z-10">Annual plan</span>
+        <span className="relative z-10">{tr("annual_plan")}</span>
         <span className="bg-primary/10 text-primary relative z-10 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase">
-          Save {savingsPercent}%
+          {tr.rich("save", [], { savingsPercent })}
         </span>
       </button>
     </div>
@@ -117,19 +120,26 @@ function CountryPricingSelector({
   currencyCode: string;
   onChange: (countryCode: string) => void;
 }) {
+  const tr = useT("pricing");
+  const locale = useLocale();
   const countryOptions = useMemo(
     () =>
       getRegionalCountryOptions(
-        typeof navigator === "undefined" ? "en" : navigator.language,
+        // English keeps following the browser's regional wording.
+        locale !== "en"
+          ? getLocaleInfo(locale).intl
+          : typeof navigator === "undefined"
+            ? "en"
+            : navigator.language,
       ),
-    [],
+    [locale],
   );
 
   return (
     <div className="border-border/40 bg-card/50 mx-auto flex min-h-11 items-center gap-2 rounded-full border px-4 shadow-sm backdrop-blur-md">
       <Globe2 className="text-muted-foreground h-4 w-4 shrink-0" />
       <label htmlFor="pricing-country" className="sr-only">
-        Pricing country or region
+        {tr("pricing_country_or_region")}
       </label>
       <select
         id="pricing-country"
@@ -154,6 +164,7 @@ function CountryPricingSelector({
 }
 
 export function PricingRouteComponent() {
+  const tr = useT("pricing");
   const prefersReducedMotion = usePrefersReducedMotion();
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
@@ -176,81 +187,82 @@ export function PricingRouteComponent() {
   }, []);
 
   const regionalPrices = getRegionalPriceLabels(pricingCountry);
-  const pricingTiers = getPricingTiers({
-    monthly: regionalPrices.monthly,
-    yearly: regionalPrices.yearly,
-    effectiveMonthly: regionalPrices.effectiveMonthly,
-    compareAtYearly: regionalPrices.compareAtYearly,
-  });
-
-  const plusMonthlyTier = pricingTiers.find(
-    (t) =>
-      t.title === "Plus" ||
-      (t.title.includes("Plus") && !t.title.includes("Yearly")),
+  const tierData = useMemo(
+    () =>
+      getPricingTiers({
+        monthly: regionalPrices.monthly,
+        yearly: regionalPrices.yearly,
+        effectiveMonthly: regionalPrices.effectiveMonthly,
+        compareAtYearly: regionalPrices.compareAtYearly,
+      }),
+    [
+      regionalPrices.monthly,
+      regionalPrices.yearly,
+      regionalPrices.effectiveMonthly,
+      regionalPrices.compareAtYearly,
+    ],
   );
-  const plusYearlyTier = pricingTiers.find(
-    (t) => t.title.includes("Plus") && t.title.includes("Yearly"),
-  );
+  const [plusMonthlyTier, plusYearlyTier] = useLocalized(tierData);
   const safelyGetTier = (tier: any, fallbackParams: any) =>
     tier || fallbackParams;
 
   const pmTier = safelyGetTier(plusMonthlyTier, {
-    title: "Plus Monthly",
+    title: tr("plus_monthly"),
     priceMonthly: regionalPrices.monthly,
     features: [
-      "Log expenses your way (Text, Photo, Voice)",
-      "Stay in control with Pockets",
-      "Track spending across currencies",
-      "Budget in WhatsApp",
+      tr("log_expenses_your_way_text_photo_voice"),
+      tr("stay_in_control_with_pockets"),
+      tr("track_spending_across_currencies"),
+      tr("budget_in_whatsapp"),
     ],
   });
   const pyTier = safelyGetTier(plusYearlyTier, {
-    title: "Plus Yearly",
+    title: tr("plus_yearly"),
     priceMonthly: regionalPrices.yearly,
     effectiveMonthlyPrice: regionalPrices.effectiveMonthly,
     compareAtPriceMonthly: regionalPrices.compareAtYearly,
     features: [
-      "Log expenses your way (Text, Photo, Voice)",
-      "Stay in control with Pockets",
-      "Track spending across currencies",
-      "Budget in WhatsApp",
+      tr("log_expenses_your_way_text_photo_voice"),
+      tr("stay_in_control_with_pockets"),
+      tr("track_spending_across_currencies"),
+      tr("budget_in_whatsapp"),
     ],
   });
   const faqData = [
     {
-      question: "Can I switch billing later?",
+      question: tr("can_i_switch_billing_later"),
       answer:
-        "You can switch between monthly billing and the discounted yearly plan. The yearly plan is paid upfront and changes take effect at the applicable renewal date.",
+        tr("you_can_switch_between_monthly_billing_and"),
     },
     {
-      question: "What payment methods do you accept?",
+      question: tr("what_payment_methods_do_you_accept"),
       answer:
-        "We accept major credit cards. Payments are processed through Stripe.",
+        tr("we_accept_major_credit_cards_payments_are"),
     },
     {
-      question: "Is my financial data secure?",
+      question: tr("is_my_financial_data_secure"),
       answer:
-        "We use encrypted connections and follow least-privilege access patterns. For details on how we handle information, see our Privacy Policy or contact hello@moneko.io.",
+        tr("we_use_encrypted_connections_and_follow_least"),
     },
     {
-      question: "What is your cancellation and refund policy?",
+      question: tr("what_is_your_cancellation_and_refund_policy"),
       answer:
-        "Monthly subscriptions can be canceled anytime. The discounted yearly plan is paid upfront and cancellation prevents the next yearly renewal. For billing questions, contact hello@moneko.io.",
+        tr("monthly_subscriptions_can_be_canceled_anytime"),
     },
     {
-      question: "What happens when I cancel the Annual Plan?",
+      question: tr("what_happens_when_i_cancel_the_annual"),
       answer:
-        "The Annual Plan remains available through the paid yearly period. Cancellation prevents the next annual renewal, and there are no remaining monthly installments.",
+        tr("the_annual_plan_remains_available_through_the"),
     },
     {
-      question: "What does the AI help with in Moneko?",
+      question: tr("what_does_the_ai_help_with_in"),
       answer:
-        "Moneko supports faster capture (text, receipt photos, voice notes where available), smarter categorization workflows, and scenario-style insights ('what if' planning) to help you understand spending patterns and make informed budgeting decisions.",
+        tr("moneko_supports_faster_capture_text_receipt"),
     },
     {
-      question: "Do you offer discounts?",
+      question: tr("do_you_offer_discounts"),
       answer:
-        "Discounts may be offered during limited-time promotions. Join our Discord or contact hello@moneko.io for current options.",
+        tr("discounts_may_be_offered_during_limited_time"),
     },
   ];
 
@@ -273,7 +285,7 @@ export function PricingRouteComponent() {
 
       if (!userId) {
         setIsLoading(false);
-        toast.error("Please sign in to subscribe");
+        toast.error(tr("please_sign_in_to_subscribe"));
         navigate({ to: "/login", search: { redirect: "/pricing" } });
         return;
       }
@@ -300,7 +312,7 @@ export function PricingRouteComponent() {
     } catch (err) {
       console.error("Error handling subscription:", err);
       setIsLoading(false);
-      toast.error("An error occurred. Please try again.");
+      toast.error(tr("an_error_occurred_please_try_again"));
     }
   };
 
@@ -330,10 +342,10 @@ export function PricingRouteComponent() {
   // Bento Grid features
   const bentoFeatures = [
     {
-      name: "Proactive AI Coaching",
-      description: "Dual-persona AI runs scenario planning based on your life.",
+      name: tr("proactive_ai_coaching"),
+      description: tr("dual_persona_ai_runs_scenario_planning_based"),
       href: "/features/ai-insights",
-      cta: "Meet your AI",
+      cta: tr("meet_your_ai"),
       className: "lg:row-span-2",
       Icon: Sparkles,
       component: (
@@ -345,13 +357,12 @@ export function PricingRouteComponent() {
           <div className="bg-card/90 border-border/50 relative z-10 mx-auto w-full max-w-[90%] rounded-2xl border p-5 shadow-2xl backdrop-blur md:max-w-[70%] lg:max-w-[80%]">
             <div className="mb-4 flex items-end justify-end gap-3">
               <div className="bg-primary text-primary-foreground rounded-2xl rounded-tr-sm p-3 text-sm">
-                Can I afford a new car next month?
+                {tr("can_i_afford_a_new_car_next")}
               </div>
             </div>
             <div className="flex gap-3">
               <div className="bg-muted text-foreground rounded-2xl rounded-tl-sm p-3 text-sm">
-                Based on your pockets, you can afford a $400/mo payment if we
-                reallocate the 'Dining Out' pocket.
+                {tr("based_on_your_pockets_you_can_afford")}
               </div>
             </div>
           </div>
@@ -359,10 +370,10 @@ export function PricingRouteComponent() {
       ),
     },
     {
-      name: "Household Sync",
-      description: "Manage pockets together.",
+      name: tr("household_sync"),
+      description: tr("manage_pockets_together"),
       href: "/features/household-mode",
-      cta: "Sync up",
+      cta: tr("sync_up"),
       className: "lg:col-span-1",
       Icon: Users,
       component: (
@@ -370,14 +381,14 @@ export function PricingRouteComponent() {
           <OrbitingCircles duration={15} radius={50} speed={1}>
             <img
               src="https://api.dicebear.com/7.x/notionists/svg?seed=Felix&backgroundColor=b6e3f4"
-              alt="user 1"
+              alt={tr("user_1")}
               className="h-10 w-10 rounded-full shadow-md"
             />
           </OrbitingCircles>
           <OrbitingCircles duration={15} radius={50} speed={1} reverse>
             <img
               src="https://api.dicebear.com/7.x/notionists/svg?seed=Aneka&backgroundColor=c0aede"
-              alt="user 2"
+              alt={tr("user_2")}
               className="h-10 w-10 rounded-full shadow-md"
             />
           </OrbitingCircles>
@@ -388,10 +399,10 @@ export function PricingRouteComponent() {
       ),
     },
     {
-      name: "Instant Capture",
-      description: "Forward receipts or use WhatsApp.",
+      name: tr("instant_capture"),
+      description: tr("forward_receipts_or_use_whatsapp"),
       href: "/features/whatsapp-assistant",
-      cta: "Try capture",
+      cta: tr("try_capture"),
       className: "lg:col-span-1",
       Icon: Zap,
       component: (
@@ -404,9 +415,9 @@ export function PricingRouteComponent() {
                 <Check className="h-4 w-4 text-white" />
               </div>
               <div className="flex flex-col">
-                <span className="text-sm font-semibold">Coffee 4.50</span>
+                <span className="text-sm font-semibold">{tr("coffee_4_50")}</span>
                 <span className="text-muted-foreground text-xs">
-                  Logged to "Dining" pocket
+                  {tr("logged_to_dining_pocket")}
                 </span>
               </div>
             </div>
@@ -437,7 +448,7 @@ export function PricingRouteComponent() {
             >
               <ShieldCheck className="h-4 w-4" />
               <span className="text-sm font-semibold tracking-wide">
-                Monthly, annual, and lifetime options
+                {tr("monthly_annual_and_lifetime_options")}
               </span>
             </motion.div>
 
@@ -445,19 +456,14 @@ export function PricingRouteComponent() {
               variants={itemVariants}
               className="text-foreground mb-6 max-w-4xl text-5xl font-extrabold tracking-tight sm:text-6xl lg:text-7xl"
             >
-              One simple app. <br className="hidden sm:block" />
-              <span className="from-primary bg-gradient-to-r to-purple-600 bg-clip-text text-transparent">
-                Master your money.
-              </span>
+              {tr.rich("one_simple_app_master_your_money", [<br className="hidden sm:block" />, <span className="from-primary bg-gradient-to-r to-purple-600 bg-clip-text text-transparent" />])}
             </motion.h1>
 
             <motion.p
               variants={itemVariants}
               className="text-muted-foreground mb-12 max-w-2xl text-lg leading-relaxed sm:text-xl"
             >
-              Stop manually tracking every penny in spreadsheets. Moneko
-              automates the heavy lifting with AI, giving you the intentionality
-              of zero-based budgeting.
+              {tr("stop_manually_tracking_every_penny_in")}
             </motion.p>
 
             <motion.div
@@ -480,7 +486,7 @@ export function PricingRouteComponent() {
               )}
               {!import.meta.env.DEV && (
                 <p className="text-muted-foreground text-sm" aria-live="polite">
-                  Prices shown in {regionalPrices.market.currencyCode}
+                  {tr.rich("prices_shown_in", [], { currencyCode: regionalPrices.market.currencyCode })}
                 </p>
               )}
             </motion.div>
@@ -489,7 +495,7 @@ export function PricingRouteComponent() {
               variants={itemVariants}
               className="mx-auto mt-12 w-full max-w-7xl"
             >
-              <h2 className="sr-only">Compare Moneko plans</h2>
+              <h2 className="sr-only">{tr("compare_moneko_plans")}</h2>
               <PricingCardsGrid
                 isYearly={isYearly}
                 pmTier={pmTier}
@@ -503,7 +509,7 @@ export function PricingRouteComponent() {
                 <CompareWithChatGptButton
                   source="compare-pricings-with-chatgpt"
                   topic="pricing"
-                  label="Compare Pricings with ChatGPT"
+                  label={tr("compare_pricings_with_chatgpt")}
                   className="border-primary/20 bg-background/80 hover:bg-background text-foreground rounded-full shadow-sm"
                 />
               </div>
@@ -516,7 +522,7 @@ export function PricingRouteComponent() {
             <CompareWithChatGptButton
               source="compare-pricings-with-chatgpt"
               topic="pricing"
-              label="Compare Pricings with ChatGPT"
+              label={tr("compare_pricings_with_chatgpt")}
               labelClassName="truncate"
               className="border-primary/20 bg-background/80 hover:bg-background/95 text-foreground group w-full rounded-full shadow-[0_8px_30px_rgba(var(--primary),0.2)] backdrop-blur-md transition-all duration-300 sm:w-auto"
             />
@@ -543,10 +549,10 @@ export function PricingRouteComponent() {
         >
           <div className="mb-10 w-full text-center lg:text-left">
             <h2 className="mb-3 text-2xl font-bold tracking-tight md:text-3xl">
-              Plus Features
+              {tr("plus_features")}
             </h2>
             <p className="text-muted-foreground mx-auto max-w-xl text-lg lg:mx-0">
-              Everything we currently offer is included in Plus.
+              {tr("everything_we_currently_offer_is_included_in")}
             </p>
           </div>
           <div className="bg-card border-border/50 min-h-[800px] overflow-hidden rounded-3xl border shadow-2xl lg:min-h-[500px]">
@@ -566,7 +572,7 @@ export function PricingRouteComponent() {
           variants={containerVariants}
           className="mt-20 md:mt-32"
         >
-          <FaqSection faqData={faqData} title="Pricing & Billing FAQ" />
+          <FaqSection faqData={faqData} title={tr("pricing_billing_faq")} />
         </motion.div>
 
         {/* Final CTA Strip */}
@@ -580,13 +586,12 @@ export function PricingRouteComponent() {
           <Card className="mx-auto max-w-2xl border-0 bg-transparent text-center shadow-none">
             <CardHeader className="pb-4">
               <CardTitle className="text-foreground text-3xl font-bold">
-                Still have questions?
+                {tr("still_have_questions")}
               </CardTitle>
             </CardHeader>
             <CardContent>
               <CardDescription className="text-muted-foreground mb-8 text-lg">
-                We're here to help you make the best decision for your financial
-                future.
+                {tr("were_here_to_help_you_make_the")}
               </CardDescription>
               <Button
                 size="lg"
@@ -598,7 +603,7 @@ export function PricingRouteComponent() {
                   href="mailto:hello@moneko.io"
                   className="inline-flex items-center gap-2"
                 >
-                  Contact Support Team
+                  {tr("contact_support_team")}
                 </a>
               </Button>
             </CardContent>
@@ -618,7 +623,7 @@ export function PricingRouteComponent() {
                 <Loader2 className="text-primary relative h-12 w-12 animate-spin" />
               </div>
               <p className="text-foreground animate-pulse text-sm font-medium">
-                Processing your request...
+                {tr("processing_your_request")}
               </p>
             </CardContent>
           </Card>

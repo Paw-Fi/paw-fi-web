@@ -7,33 +7,39 @@ import { HomeHeader } from "@/components/index/header";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import {
-  getSolutionCategoryOverview,
-  getSolutionGuidesByCategory,
+  solutionCategorySummaries,
+  solutionGuideSummaries,
 } from "@/data/solutions";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT, localizeSync } from "@/i18n/store";
 
 export const Route = createFileRoute("/solutions/")({
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "solutions");
     const pageUrl = getCanonicalUrl("/solutions");
     const title =
-      "Moneko Solutions | Budgeting Guides for Individuals and Couples";
+      t("moneko_solutions_budgeting_guides_for");
     const description =
-      "Browse Moneko's SEO solution guides for budgeting, expense tracking, bill splitting, household planning, and money goals for individuals and couples.";
+      t("browse_monekos_seo_solution_guides_for_budgeting");
 
     const meta = seo({
       title,
       description,
       keywords:
-        "budgeting solutions, personal budgeting guide, couple budgeting guide, bill splitting, household budgeting, expense tracking, financial goals",
+        t("budgeting_solutions_personal_budgeting_guide"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
 
-    const overview = getSolutionCategoryOverview();
+    const overview = localizeSync(
+      match.context.locale,
+      solutionCategorySummaries,
+    );
 
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "CollectionPage",
-      name: "Moneko Solutions",
+      name: t("moneko_solutions"),
       description,
       url: pageUrl,
       mainEntity: {
@@ -62,7 +68,9 @@ export const Route = createFileRoute("/solutions/")({
 });
 
 function SolutionsIndexRoute() {
-  const categories = getSolutionCategoryOverview();
+  const t = useT("solutions");
+  const categories = useLocalized(solutionCategorySummaries);
+  const guideSummaries = useLocalized(solutionGuideSummaries);
 
   return (
     <AmbientHaloLayout>
@@ -70,15 +78,13 @@ function SolutionsIndexRoute() {
       <main className="mx-auto max-w-7xl px-4 pt-28 pb-16 sm:px-6 lg:px-8">
         <section className="mx-auto max-w-4xl text-center">
           <p className="text-primary text-sm font-semibold tracking-[0.2em] uppercase">
-            Solutions
+            {t("solutions")}
           </p>
           <h1 className="text-foreground mt-4 text-4xl font-bold tracking-tight sm:text-5xl">
-            Budgeting guides built for real life
+            {t("budgeting_guides_built_for_real_life")}
           </h1>
           <p className="text-muted-foreground mt-5 text-lg leading-relaxed sm:text-xl">
-            Browse practical solution pages for individuals and couples, then
-            jump into step-by-step guides for the exact money situation you are
-            solving right now.
+            {t("browse_practical_solution_pages_for_individuals")}
           </p>
         </section>
 
@@ -89,7 +95,7 @@ function SolutionsIndexRoute() {
               id="solution-paths"
               className="text-foreground text-xl font-semibold"
             >
-              Start with a solution path
+              {t("start_with_a_solution_path")}
             </h2>
           </div>
 
@@ -112,10 +118,10 @@ function SolutionsIndexRoute() {
                 </p>
                 <div className="mt-5 flex items-center justify-between gap-4">
                   <span className="text-foreground text-sm font-medium">
-                    {category.guideCount} guides
+                    {t.rich("guides", [], { guideCount: category.guideCount })}
                   </span>
                   <span className="text-primary inline-flex items-center gap-1 text-sm font-semibold transition-transform group-hover:translate-x-0.5">
-                    Open the path
+                    {t("open_the_path")}
                     <ChevronRight className="h-4 w-4" />
                   </span>
                 </div>
@@ -131,13 +137,15 @@ function SolutionsIndexRoute() {
               id="all-solutions"
               className="text-foreground text-xl font-semibold"
             >
-              All solution guides
+              {t("all_solution_guides")}
             </h2>
           </div>
 
           <div className="space-y-10">
             {categories.map((category) => {
-              const guides = getSolutionGuidesByCategory(category.slug);
+              const guides = guideSummaries.filter(
+                (guide) => guide.categorySlug === category.slug,
+              );
 
               return (
                 <section
@@ -161,7 +169,7 @@ function SolutionsIndexRoute() {
                       params={{ categorySlug: category.slug }}
                       className="text-primary hidden text-sm font-semibold sm:inline-flex"
                     >
-                      View intro
+                      {t("view_intro")}
                     </Link>
                   </div>
 

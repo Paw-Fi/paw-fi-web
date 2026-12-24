@@ -2,6 +2,7 @@ import { Gift } from "lucide-react";
 import { motion } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n/react";
 
 interface AcceptInvitationCardProps {
   code: string;
@@ -16,6 +17,7 @@ export function AcceptInvitationCard({
   onAccept,
   isLoading,
 }: AcceptInvitationCardProps) {
+  const t = useT("referral");
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -29,19 +31,17 @@ export function AcceptInvitationCard({
               <Gift className="text-foreground h-8 w-8" />
             </div>
             <h3 className="text-foreground mb-2 text-2xl font-medium">
-              You're Invited
+              {t("youre_invited")}
             </h3>
             <p className="text-muted-foreground mb-3">
-              {referrerEmail} invited you to join Moneko and claim{" "}
-              <strong>50% off the lifetime plan</strong>.
+              {t.rich("invited_you_to_join_moneko_and_claim", [<strong />], { referrerEmail })}
             </p>
             <p className="text-muted-foreground mb-4 text-sm">
-              Your 50% discount will be applied automatically at checkout, and
-              you'll enter your card details there to complete the purchase.
+              {t("your_50_discount_will_be_applied_automatically")}
             </p>
             <div className="bg-subtle-background mb-6 inline-block rounded-2xl p-4">
               <p className="text-muted-foreground mb-1 text-sm">
-                Referral Code
+                {t("referral_code")}
               </p>
               <p className="text-foreground font-mono text-2xl font-semibold">
                 {code}
@@ -55,7 +55,7 @@ export function AcceptInvitationCard({
             size="lg"
             className="w-full rounded-full"
           >
-            {isLoading ? "Preparing Checkout..." : "Continue to Checkout"}
+            {isLoading ? t("preparing_checkout") : t("continue_to_checkout")}
           </Button>
         </CardContent>
       </Card>

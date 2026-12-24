@@ -3,50 +3,50 @@ import type { HelpCategory } from "./types";
 export const helpCategories: HelpCategory[] = [
   {
     id: "getting-started",
-    title: "Getting Started",
-    eyebrow: "Setup basics",
+    title: "t:help.category.getting-started.title",
+    eyebrow: "t:help.category.getting-started.eyebrow",
     description:
-      "Learn what Moneko is, create your first Space, and move your data in or out safely.",
+      "t:help.category.getting-started.description",
     iconName: "rocket",
   },
   {
     id: "logging-expenses",
-    title: "Logging Expenses",
-    eyebrow: "Capture spending",
+    title: "t:help.category.logging-expenses.title",
+    eyebrow: "t:help.category.logging-expenses.eyebrow",
     description:
-      "Track purchases manually, with assistants, from Apple Pay, through email, or with quick actions.",
+      "t:help.category.logging-expenses.description",
     iconName: "receipt",
   },
   {
     id: "budgeting-pockets",
-    title: "Budgets & Pockets",
-    eyebrow: "Organize money",
+    title: "t:help.category.budgeting-pockets.title",
+    eyebrow: "t:help.category.budgeting-pockets.eyebrow",
     description:
-      "Use envelope budgeting, Pockets, categories, and Wallets to keep every dollar clear.",
+      "t:help.category.budgeting-pockets.description",
     iconName: "wallet",
   },
   {
     id: "bank-sync",
-    title: "Bank Sync",
-    eyebrow: "Connect accounts",
+    title: "t:help.category.bank-sync.title",
+    eyebrow: "t:help.category.bank-sync.eyebrow",
     description:
-      "Troubleshoot bank connections, Plaid imports, opening balances, and synced wallet balances.",
+      "t:help.category.bank-sync.description",
     iconName: "wallet",
   },
   {
     id: "automation-planning",
-    title: "Automation & Planning",
-    eyebrow: "Plan ahead",
+    title: "t:help.category.automation-planning.title",
+    eyebrow: "t:help.category.automation-planning.eyebrow",
     description:
-      "Automate recurring activity and test spending decisions with AI scenario planning.",
+      "t:help.category.automation-planning.description",
     iconName: "sparkles",
   },
   {
     id: "security-privacy",
-    title: "Security & Privacy",
-    eyebrow: "Protect your data",
+    title: "t:help.category.security-privacy.title",
+    eyebrow: "t:help.category.security-privacy.eyebrow",
     description:
-      "Learn how Moneko keeps your financial data safe with encryption, biometrics, and local processing.",
+      "t:help.category.security-privacy.description",
     iconName: "lock",
   },
 ];

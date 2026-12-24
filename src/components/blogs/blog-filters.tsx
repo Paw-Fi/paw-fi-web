@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faFilter, faTimes, faSearch } from "@fortawesome/free-solid-svg-icons";
 import { BlogTag } from "@/components/blogs/blogs.typing";
+import { useT } from "@/i18n/react";
 
 interface BlogFiltersProps {
   tags: BlogTag[];
@@ -14,6 +15,7 @@ interface BlogFiltersProps {
 }
 
 export function BlogFilters({ tags, selectedTags, onTagSelect, onSearch }: BlogFiltersProps) {
+  const t = useT("blogs");
   const [searchQuery, setSearchQuery] = useState("");
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 
@@ -31,7 +33,7 @@ export function BlogFilters({ tags, selectedTags, onTagSelect, onSearch }: BlogF
         >
           <input
             type="text"
-            placeholder="Search articles..."
+            placeholder={t("search_articles")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full rounded-full border-0 bg-white dark:bg-gray-800 px-4 py-3 pl-12 shadow-sm ring-1 ring-inset ring-gray-200 dark:ring-gray-700 focus:ring-2 focus:ring-primary dark:focus:ring-dark-primary text-foreground dark:text-dark-foreground placeholder:text-gray-500 dark:placeholder:text-gray-400"
@@ -48,7 +50,7 @@ export function BlogFilters({ tags, selectedTags, onTagSelect, onSearch }: BlogF
           className="flex items-center gap-2 rounded-full bg-primary/10 dark:bg-dark-primary/10 px-4 py-2 font-medium text-primary dark:text-dark-primary transition-colors hover:bg-primary/20 dark:hover:bg-dark-primary/20 md:ml-4"
         >
           <FontAwesomeIcon icon={faFilter} className="h-4 w-4" aria-hidden="true" />
-          <span>Filter</span>
+          <span>{t("filter")}</span>
           {selectedTags.length > 0 && (
             <span className="ml-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary dark:bg-dark-primary text-xs text-white">
               {selectedTags.length}
@@ -66,13 +68,13 @@ export function BlogFilters({ tags, selectedTags, onTagSelect, onSearch }: BlogF
           className="mt-4 overflow-hidden rounded-xl bg-white dark:bg-gray-800 p-4 shadow-sm border border-gray-200 dark:border-gray-700"
         >
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-lg font-medium text-foreground dark:text-dark-foreground">Filter by tags</h3>
+            <h3 className="text-lg font-medium text-foreground dark:text-dark-foreground">{t("filter_by_tags")}</h3>
             {selectedTags.length > 0 && (
               <button
                 onClick={() => selectedTags.forEach(tag => onTagSelect(tag))}
                 className="text-sm text-primary dark:text-dark-primary hover:text-secondary dark:hover:text-dark-secondary"
               >
-                Clear all
+                {t("clear_all")}
               </button>
             )}
           </div>

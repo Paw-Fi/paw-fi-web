@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/auth-context';
 import * as domtoimage from 'dom-to-image';
 import { getCriticalQueryConfig, getStandardQueryConfig, retryOperation } from '@/lib/query-config';
+import { useT } from "@/i18n/react";
 
 // Query keys for TanStack Query
 const AVATAR_QUERY_KEYS = {
@@ -24,6 +25,7 @@ const AVATAR_QUERY_KEYS = {
 // };
 
 export function useAvatar() {
+  const t = useT("app");
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -137,7 +139,7 @@ export function useAvatar() {
     }
   ): Promise<{ success: boolean; avatarUrl?: string; error?: string }> => {
     if (!user) {
-      return { success: false, error: 'User not authenticated' };
+      return { success: false, error: t("user_not_authenticated") };
     }
 
     setIsUploading(true);
@@ -193,7 +195,7 @@ export function useAvatar() {
         const ctx = canvas.getContext('2d');
         
         if (!ctx) {
-          throw new Error('Failed to get canvas context');
+          throw new Error(t("failed_to_get_canvas_context"));
         }
         
         ctx.drawImage(img, 0, 0, targetWidth, scaledHeight);
@@ -215,7 +217,7 @@ export function useAvatar() {
 
       // Validate file size (2MB limit)
       if (typedBlob.size > 2 * 1024 * 1024) {
-        throw new Error('Avatar file too large. Please try with lower quality.');
+        throw new Error(t("avatar_file_too_large_please_try_with"));
       }
 
       setUploadProgress(60);
@@ -234,7 +236,7 @@ export function useAvatar() {
           });
 
         if (uploadError) {
-          throw new Error(`Upload failed: ${uploadError.message}`);
+          throw new Error(t("upload_failed", { message: uploadError.message }));
         }
 
         return uploadData;
@@ -271,7 +273,7 @@ export function useAvatar() {
           .eq('id', user.id);
 
         if (updateError) {
-          throw new Error(`Database update failed: ${updateError.message}`);
+          throw new Error(t("database_update_failed", { message: updateError.message }));
         }
       };
 
@@ -288,7 +290,7 @@ export function useAvatar() {
       return { success: true, avatarUrl };
 
     } catch (err: any) {
-      const errorMessage = err.message || 'Failed to save avatar';
+      const errorMessage = err.message || t("failed_to_save_avatar");
       setError(errorMessage);
       console.error('Avatar save error:', err);
       return { success: false, error: errorMessage };
@@ -302,7 +304,7 @@ export function useAvatar() {
 
   const deleteAvatar = async (): Promise<{ success: boolean; error?: string }> => {
     if (!user) {
-      return { success: false, error: 'User not authenticated' };
+      return { success: false, error: t("user_not_authenticated") };
     }
 
     try {
@@ -331,7 +333,7 @@ export function useAvatar() {
         .eq('id', user.id);
 
       if (updateError) {
-        throw new Error(`Database update failed: ${updateError.message}`);
+        throw new Error(t("database_update_failed", { message: updateError.message }));
       }
 
       // Invalidate all avatar-related queries after successful delete
@@ -343,7 +345,7 @@ export function useAvatar() {
 
       return { success: true };
     } catch (err: any) {
-      const errorMessage = err.message || 'Failed to delete avatar';
+      const errorMessage = err.message || t("failed_to_delete_avatar");
       console.error('Avatar delete error:', err);
       return { success: false, error: errorMessage };
     }
@@ -351,7 +353,7 @@ export function useAvatar() {
 
   const skipAvatarForNow = async (): Promise<{ success: boolean; error?: string }> => {
     if (!user) {
-      return { success: false, error: 'User not authenticated' };
+      return { success: false, error: t("user_not_authenticated") };
     }
 
     try {
@@ -365,7 +367,7 @@ export function useAvatar() {
         .eq('id', user.id);
 
       if (error) {
-        throw new Error(`Failed to update skip status: ${error.message}`);
+        throw new Error(t("failed_to_update_skip_status", { message: error.message }));
       }
 
       // Invalidate all avatar-related queries after successful skip
@@ -377,7 +379,7 @@ export function useAvatar() {
 
       return { success: true };
     } catch (err: any) {
-      const errorMessage = err.message || 'Failed to skip avatar';
+      const errorMessage = err.message || t("failed_to_skip_avatar");
       console.error('Avatar skip error:', err);
       return { success: false, error: errorMessage };
     }

@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { planData } from "@/data/pricing-plans";
 import { isSystemGrantedFreeTrialUser } from "@/utils/subscription";
+import { useLocalized } from "@/i18n/react";
 
 interface SubscriptionDetailsProps {
   subscription: {
@@ -66,8 +67,9 @@ export function SubscriptionDetails({
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const isSharedHouseholdAccess = Boolean(subscription?.bound_to_user_id);
   const isSystemGrantedTrial = isSystemGrantedFreeTrialUser(subscription);
-  const sharedPlanFeatures =
-    planData[subscription?.plan as keyof typeof planData]?.features;
+  const sharedPlanFeatures = useLocalized(
+    planData[subscription?.plan as keyof typeof planData]?.features,
+  );
   const displayedFeatures = sharedPlanFeatures
     ? sharedPlanFeatures.map((feature) => ({
         feature,

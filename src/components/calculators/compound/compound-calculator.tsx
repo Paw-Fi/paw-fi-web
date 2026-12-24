@@ -3,6 +3,7 @@
 import { useState, useMemo, useRef } from 'react';
 import { BarChart } from '@/components/ui/bar-chart';
 import { FinancialTooltip, CommonTooltips } from '@/components/ui/financial-tooltip';
+import { useT } from "@/i18n/react";
 
 interface CalculationResult {
   finalAmount: number;
@@ -18,6 +19,7 @@ interface CalculationResult {
 }
 
 const CompoundCalculator = () => {
+  const t = useT("calc-compound");
   // Form state
   const [initialInvestment, setInitialInvestment] = useState<number | ''>(1000);
   const [annualContribution, setAnnualContribution] = useState<number | ''>(1200);
@@ -139,7 +141,7 @@ const CompoundCalculator = () => {
           <div>
             <label htmlFor="initialInvestment" className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground">
               <FinancialTooltip term="initial investment">
-                Initial Investment
+                {t("initial_investment")}
               </FinancialTooltip>
             </label>
             <input
@@ -155,7 +157,7 @@ const CompoundCalculator = () => {
           <div>
             <label htmlFor="annualContribution" className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground">
               <FinancialTooltip term="annual contribution">
-                Annual Contribution
+                {t("annual_contribution")}
               </FinancialTooltip>
             </label>
             <input
@@ -171,7 +173,7 @@ const CompoundCalculator = () => {
           <div>
             <label htmlFor="annualReturn" className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground">
               <FinancialTooltip term="annual return">
-                Annual Return (%)
+                {t("annual_return")}
               </FinancialTooltip>
             </label>
             <input
@@ -187,7 +189,7 @@ const CompoundCalculator = () => {
           
           <div>
             <label htmlFor="years" className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground">
-              Investment Period (Years)
+              {t("investment_period_years")}
             </label>
             <input
               id="years"
@@ -202,7 +204,7 @@ const CompoundCalculator = () => {
           <div>
             <label htmlFor="compoundingFrequency" className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground">
               <FinancialTooltip term="compounding frequency">
-                Compounding Frequency
+                {t("compounding_frequency")}
               </FinancialTooltip>
             </label>
             <select
@@ -211,35 +213,35 @@ const CompoundCalculator = () => {
               onChange={(e) => setCompoundingFrequency(e.target.value)}
               className="w-full p-2 border border-subtle-border dark:border-dark-subtle-border rounded bg-card dark:bg-dark-card text-foreground dark:text-dark-foreground focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary"
             >
-              <option value="daily">Daily</option>
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="annually">Annually</option>
+              <option value="daily">{t("daily")}</option>
+              <option value="monthly">{t("monthly")}</option>
+              <option value="quarterly">{t("quarterly")}</option>
+              <option value="annually">{t("annually")}</option>
             </select>
           </div>
           
           {/* Results Summary */}
           <div className="bg-primary/10 dark:bg-dark-primary/10 p-4 rounded-lg mt-6">
-            <h3 className="text-lg font-semibold text-primary dark:text-dark-primary mb-2">Results</h3>
+            <h3 className="text-lg font-semibold text-primary dark:text-dark-primary mb-2">{t("results")}</h3>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">Final Balance</p>
+                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">{t("final_balance")}</p>
                 <p className="text-lg font-bold text-primary dark:text-dark-primary">{formatCurrency(calculationResult.finalAmount)}</p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">Total Contributions</p>
+                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">{t("total_contributions")}</p>
                 <p className="text-lg font-bold text-secondary dark:text-dark-secondary">{formatCurrency(calculationResult.contributions)}</p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">
                   <CommonTooltips.CompoundInterest>
-                    Total Interest
+                    {t("total_interest")}
                   </CommonTooltips.CompoundInterest>
                 </p>
                 <p className="text-lg font-bold text-success dark:text-dark-success">{formatCurrency(calculationResult.interest)}</p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">Interest / Contribution Ratio</p>
+                <p className="text-sm text-muted-foreground dark:text-dark-muted-foreground">{t("interest_contribution_ratio")}</p>
                 <p className="text-lg font-bold text-icon dark:text-dark-icon">
                   {(calculationResult.interest / calculationResult.contributions).toFixed(2)}x
                 </p>
@@ -250,7 +252,7 @@ const CompoundCalculator = () => {
         
         {/* Chart & Visualization */}
         <div>
-          <h3 className="text-lg font-semibold mb-4 text-foreground dark:text-dark-foreground">Growth Visualization</h3>
+          <h3 className="text-lg font-semibold mb-4 text-foreground dark:text-dark-foreground">{t("growth_visualization")}</h3>
           <div 
             ref={chartContainerRef} 
             className="h-[300px] border border-subtle-border dark:border-dark-subtle-border rounded-lg p-4 relative bg-card dark:bg-dark-card"
@@ -259,19 +261,19 @@ const CompoundCalculator = () => {
               labels={calculationResult.yearlyData.map(d => d.year.toString())}
               datasets={[
                 {
-                  label: 'Contributions',
+                  label: t("contributions"),
                   data: calculationResult.yearlyData.map(d => d.totalContributions),
                   backgroundColor: (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) ? '#8B70FF' : '#7458FF',
                   stack: 'total',
                 },
                 {
-                  label: 'Interest',
+                  label: t("interest"),
                   data: calculationResult.yearlyData.map(d => d.totalInterest),
                   backgroundColor: (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) ? '#16CDA2' : '#10B981',
                   stack: 'total',
                 },
               ]}
-              title="Compound Growth Over Time"
+              title={t("compound_growth_over_time")}
               stacked
             />
           </div>
@@ -283,20 +285,17 @@ const CompoundCalculator = () => {
               <div className="mt-2 p-4 bg-warning-light dark:bg-dark-warning-light rounded-lg">
                 <h4 className="font-semibold mb-2 text-foreground dark:text-dark-foreground">
                   <CommonTooltips.CompoundInterest>
-                    The Shocking Power of Compounding
+                    {t("the_shocking_power_of_compounding")}
                   </CommonTooltips.CompoundInterest>
                 </h4>
                 <p className="text-sm mb-2 text-foreground dark:text-dark-foreground">
-                  If you invest $1 with a <strong>1% daily return</strong> for 365 days, 
-                  your investment would grow to <strong>${exampleCalculation.finalAmount}</strong>!
+                  {t.rich("if_you_invest_1_with_a_1", [<strong />, <strong>${exampleCalculation.finalAmount}</strong>])}
                 </p>
                 <p className="text-sm font-mono bg-subtle-background dark:bg-dark-subtle-background p-2 rounded text-foreground dark:text-dark-foreground border border-subtle-border dark:border-dark-subtle-border">
-                  Formula: $1 × (1 + 0.01)<sup>365</sup> = ${exampleCalculation.finalAmount}
+                  {t.rich("formula_1_1_0_01", [<sup>365</sup>], { finalAmount: exampleCalculation.finalAmount })}
                 </p>
                 <p className="text-sm mt-2 text-muted-foreground dark:text-dark-muted-foreground italic">
-                  This extreme example illustrates how compounding can create exponential growth over time.
-                  While 1% daily returns aren't realistic, even modest returns can lead to significant growth 
-                  over long periods.
+                  {t("this_extreme_example_illustrates_how_compounding")}
                 </p>
               </div>
             

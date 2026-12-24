@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Check, X, ArrowRightLeft } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn } from "@/lib/utils";
+import { useLocalized, useT } from "@/i18n/react";
 
 type VendorKey = "moneko" | "ynab" | "monarch" | "copilot" | "simplifi";
 
@@ -13,33 +14,33 @@ interface Vendor {
   highlight?: boolean;
 }
 
-const vendors: ReadonlyArray<Vendor> = [
+const vendorsMessages: ReadonlyArray<Vendor> = [
   { key: "moneko", label: "Moneko", highlight: true },
   { key: "ynab", label: "YNAB" },
-  { key: "monarch", label: "Monarch Money" },
-  { key: "copilot", label: "Copilot Money" },
-  { key: "simplifi", label: "Quicken Simplifi" },
+  { key: "monarch", label: "t:home.monarch_money" },
+  { key: "copilot", label: "t:home.copilot_money" },
+  { key: "simplifi", label: "t:home.quicken_simplifi" },
 ];
 
-const competitors = vendors.filter((v) => v.key !== "moneko");
+const competitorsMessages = vendorsMessages.filter((v) => v.key !== "moneko");
 
 type FeatureRow = {
   name: string;
 } & Record<VendorKey, string | boolean>;
 
-const features: FeatureRow[] = [
+const featuresMessages: FeatureRow[] = [
   {
-    name: "Capture with or without bank sync",
+    name: "t:home.capture_with_or_without_bank_sync",
     moneko:
-      "AI quick-add via text, photo, voice notes, files, or WhatsApp review",
-    ynab: "Manual entry, direct import, or file import when banks don’t sync",
-    monarch: "Bank import plus mobile receipt scanning & auto-split",
-    copilot: "Relies on connected accounts with AI categorization",
+      "t:home.ai_quick_add_via_text_photo_voice",
+    ynab: "t:home.manual_entry_direct_import_or_file_import",
+    monarch: "t:home.bank_import_plus_mobile_receipt_scanning_auto",
+    copilot: "t:home.relies_on_connected_accounts_with_ai",
     simplifi:
-      "Connect accounts or enter transactions manually inside Spending Plan",
+      "t:home.connect_accounts_or_enter_transactions_manually",
   },
   {
-    name: "WhatsApp budgeting assistant",
+    name: "t:home.whatsapp_budgeting_assistant",
     moneko: true,
     ynab: false,
     monarch: false,
@@ -47,24 +48,24 @@ const features: FeatureRow[] = [
     simplifi: false,
   },
   {
-    name: "Personal vs household views",
+    name: "t:home.personal_vs_household_views",
     moneko:
-      "One-tap Personal / Household modes with shared widgets & notifications",
-    ynab: "Share a single budget via YNAB Together (manual coordination)",
-    monarch: "Invite collaborators to the same workspace (no dual-mode toggle)",
-    copilot: "Share full account access by forwarding a magic-link login",
-    simplifi: "Secure sharing inside one account; no separate household views",
+      "t:home.one_tap_personal_household_modes_with_shared",
+    ynab: "t:home.share_a_single_budget_via_ynab_together",
+    monarch: "t:home.invite_collaborators_to_the_same_workspace_no",
+    copilot: "t:home.share_full_account_access_by_forwarding_a",
+    simplifi: "t:home.secure_sharing_inside_one_account_no_separate",
   },
   {
-    name: 'Chat-based "What if?" planning',
+    name: "t:home.chat_based_what_if_planning",
     moneko:
-      "Ask natural-language scenarios in app or WhatsApp and store answers",
-    ynab: "Loan calculator + manual targets (no conversational planner)",
+      "t:home.ask_natural_language_scenarios_in_app_or",
+    ynab: "t:home.loan_calculator_manual_targets_no_conversational",
     monarch:
-      "In-app AI assistant answers account questions (no chat budgeting on messaging apps)",
+      "t:home.in_app_ai_assistant_answers_account_questions",
     copilot:
-      "AI explains spending trends but no conversational budget adjustments",
-    simplifi: "Projected cash flow dashboard (no chat assistant)",
+      "t:home.ai_explains_spending_trends_but_no",
+    simplifi: "t:home.projected_cash_flow_dashboard_no_chat_assistant",
   },
 ];
 
@@ -97,6 +98,10 @@ const getCellContent = (value: string | boolean) => {
 };
 
 export function ComparisonTable() {
+  const t = useT("home");
+  const vendors = useLocalized(vendorsMessages);
+  const features = useLocalized(featuresMessages);
+  const competitors = useLocalized(competitorsMessages);
   const [selectedCompetitor, setSelectedCompetitor] =
     useState<VendorKey>("ynab");
 
@@ -105,11 +110,10 @@ export function ComparisonTable() {
       <div className="relative z-10 container mx-auto max-w-6xl px-4 md:px-6">
         <div className="mb-16 space-y-4 text-center">
           <h2 className="text-foreground text-3xl font-bold tracking-tighter sm:text-4xl md:text-5xl">
-            Moneko vs traditional budgeting apps
+            {t("moneko_vs_traditional_budgeting_apps")}
           </h2>
           <p className="text-muted-foreground mx-auto max-w-[700px] md:text-xl">
-            Moneko is built around chat-based capture, Pockets, and household
-            workflows.
+            {t("moneko_is_built_around_chat_based_capture")}
           </p>
         </div>
 
@@ -138,12 +142,12 @@ export function ComparisonTable() {
           {/* Header Row */}
           <div className="mb-8 grid grid-cols-1 items-center gap-4 px-6 md:grid-cols-12 md:gap-8">
             <div className="text-muted-foreground/50 hidden pl-4 text-lg font-bold tracking-widest uppercase md:col-span-4 md:block">
-              Feature
+              {t("feature")}
             </div>
             <div className="col-span-12 text-center md:col-span-4">
               <div className="text-primary flex items-center justify-center gap-2 text-2xl font-bold">
                 <div className="bg-primary/20 text-primary flex h-8 w-8 items-center justify-center rounded-lg">
-                  M
+                  {t("m")}
                 </div>
                 Moneko
               </div>

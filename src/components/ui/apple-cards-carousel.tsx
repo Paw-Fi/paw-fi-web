@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { IconArrowNarrowLeft, IconArrowNarrowRight } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/react";
 
 export interface CarouselProps {
   /**
@@ -40,6 +41,7 @@ export function Carousel({
   className,
   onCurrentIndexChange,
 }: CarouselProps) {
+  const t = useT("common");
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastReportedIndexRef = useRef<number | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -197,7 +199,7 @@ export function Carousel({
         <div className="absolute right-3 bottom-2 z-30 flex gap-2 lg:right-20">
           <button
             type="button"
-            aria-label="Scroll left"
+            aria-label={t("scroll_left")}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-600 shadow-sm transition disabled:opacity-40 dark:bg-gray-800 dark:text-gray-300"
             onClick={scrollPrev}
             disabled={!canScrollLeft}
@@ -206,7 +208,7 @@ export function Carousel({
           </button>
           <button
             type="button"
-            aria-label="Scroll right"
+            aria-label={t("scroll_right")}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-600 shadow-sm transition disabled:opacity-40 dark:bg-gray-800 dark:text-gray-300"
             onClick={scrollNext}
             disabled={!canScrollRight}

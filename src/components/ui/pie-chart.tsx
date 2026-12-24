@@ -1,5 +1,6 @@
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale } from 'chart.js';
 import { Pie } from 'react-chartjs-2';
+import { useT } from "@/i18n/react";
 
 ChartJS.register(
   ArcElement,
@@ -20,6 +21,7 @@ interface TooltipItem {
 }
 
 export function PieChart({ labels, data, title }: PieChartProps) {
+  const t = useT("common");
   // Get CSS custom properties for consistent colors
   const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
   const getChartColor = (colorName: string) => {
@@ -87,9 +89,9 @@ export function PieChart({ labels, data, title }: PieChartProps) {
   };
 
   return (
-    <div className="w-full flex flex-col items-center" aria-label={title || 'Pie chart'} role="img">
+    <div className="w-full flex flex-col items-center" aria-label={title || t("pie_chart")} role="img">
       <span className="sr-only">
-        {title ? `${title}. ` : ''}This chart shows the distribution of: {labels.join(', ')}.
+        {title ? `${title}. ` : ''}{t("this_chart_shows_the_distribution_of")}{" "}{labels.join(', ')}.
       </span>
       <div className="w-full max-w-sm">
         <Pie data={chartData} options={options} />

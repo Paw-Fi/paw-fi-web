@@ -1,4 +1,7 @@
+import { useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 export function BudgetingComparisonLinks() {
+  const t = useT("geo");
   return (
     <section
       aria-labelledby="budgeting-comparison-guides"
@@ -9,37 +12,36 @@ export function BudgetingComparisonLinks() {
           id="budgeting-comparison-guides"
           className="text-foreground text-2xl font-bold tracking-tight"
         >
-          Compare budgeting apps before you choose
+          {t("compare_budgeting_apps_before_you_choose")}
         </h2>
         <p className="text-muted-foreground mt-3 max-w-3xl leading-7">
-          Review current prices, free-plan limits, budgeting methods, bank sync,
-          household support, AI capabilities, strengths, and tradeoffs.
+          {t("review_current_prices_free_plan_limits_budgeting")}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
-          <a
+          <LocalizedAnchor
             href="/budgeting-app-2026"
             className="bg-primary text-primary-foreground rounded-full px-5 py-3 text-sm font-semibold"
           >
-            Best budgeting apps in 2026
-          </a>
-          <a
+            {t("best_budgeting_apps_in_2026")}
+          </LocalizedAnchor>
+          <LocalizedAnchor
             href="/free-budgeting-app"
             className="border-border bg-background text-foreground rounded-full border px-5 py-3 text-sm font-semibold"
           >
-            Best free budgeting apps
-          </a>
-          <a
+            {t("best_free_budgeting_apps")}
+          </LocalizedAnchor>
+          <LocalizedAnchor
             href="/splitwise-alternative"
             className="border-border bg-background text-foreground rounded-full border px-5 py-3 text-sm font-semibold"
           >
-            Moneko vs Splitwise
-          </a>
-          <a
+            {t("moneko_vs_splitwise")}
+          </LocalizedAnchor>
+          <LocalizedAnchor
             href="/ai-budgeting-app"
             className="border-border bg-background text-foreground rounded-full border px-5 py-3 text-sm font-semibold"
           >
-            How Moneko’s AI budgeting works
-          </a>
+            {t("how_monekos_ai_budgeting_works")}
+          </LocalizedAnchor>
         </div>
       </div>
     </section>

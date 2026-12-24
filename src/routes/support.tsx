@@ -5,15 +5,18 @@ import AmbientHalo from "@/components/ui/ambient-halo";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { Mail } from "lucide-react";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/support")({
   component: SupportPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "support");
     const pageUrl = getCanonicalUrl("/support");
     return {
       meta: seo({
-        title: "Support | Moneko",
-        description: "Need help? Contact the Moneko team for support and inquiries.",
+        title: t("support_moneko"),
+        description: t("need_help_contact_the_moneko_team_for"),
         url: pageUrl,
       }),
       links: [{ rel: "canonical", href: pageUrl }],
@@ -22,6 +25,7 @@ export const Route = createFileRoute("/support")({
 });
 
 function SupportPage() {
+  const t = useT("support");
   return (
     <div className="relative flex pt-24 min-h-screen flex-col bg-background font-sans selection:bg-primary/20">
       <AmbientHalo />
@@ -31,10 +35,10 @@ function SupportPage() {
         <div className="mx-auto max-w-2xl space-y-8">
           <div className="space-y-4">
             <h1 className="text-4xl font-bold tracking-tight text-slate-900 dark:text-white md:text-5xl">
-              How can we help?
+              {t("how_can_we_help")}
             </h1>
             <p className="mx-auto max-w-lg text-lg text-slate-600 dark:text-slate-300">
-              We're here to answer your questions and help you get the most out of Moneko.
+              {t("were_here_to_answer_your_questions_and")}
             </p>
           </div>
 
@@ -43,17 +47,13 @@ function SupportPage() {
             className="inline-flex items-center gap-2 rounded-full bg-primary px-8 py-4 text-lg font-semibold text-white shadow-lg shadow-primary/25 transition-all hover:scale-105 hover:shadow-xl hover:shadow-primary/40 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900"
           >
             <Mail className="h-5 w-5" />
-            Contact Support
+            {t("contact_support")}
           </a>
 
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            or email us directly at{" "}
-            <a 
+            {t.rich("or_email_us_directly_at_hello_moneko", [<a 
               href="mailto:hello@moneko.io"
-              className="font-medium text-slate-900 hover:text-primary dark:text-slate-200 dark:hover:text-primary transition-colors"
-            >
-              hello@moneko.io
-            </a>
+              className="font-medium text-slate-900 hover:text-primary dark:text-slate-200 dark:hover:text-primary transition-colors" />])}
           </p>
         </div>
       </main>

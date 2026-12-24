@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase"
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome"
 import { faSpinner } from "@fortawesome/free-solid-svg-icons"
 import { faGoogle } from "@fortawesome/free-brands-svg-icons"
+import { useT } from "@/i18n/react";
 
 interface GoogleLoginButtonProps {
   redirectUrl?: string
@@ -19,6 +20,7 @@ export function GoogleLoginButton({
   className = "w-full",
   disabled = false
 }: GoogleLoginButtonProps) {
+  const t = useT("auth");
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -56,7 +58,7 @@ export function GoogleLoginButton({
       // signInWithOAuth handles redirect to built-in Supabase callback, then to our app
     } catch (error: any) {
       console.error('Google login error:', error)
-      setError(error.message || 'Failed to sign in with Google')
+      setError(error.message || t("failed_to_sign_in_with_google"))
       setIsLoading(false)
     }
     // Don't set loading to false - the page will redirect
@@ -74,12 +76,12 @@ export function GoogleLoginButton({
         {isLoading ? (
           <>
             <FontAwesomeIcon icon={faSpinner} className="mr-2 h-4 w-4 animate-spin" />
-            Signing in with Google...
+            {t("signing_in_with_google")}
           </>
         ) : (
           <>
             <FontAwesomeIcon icon={faGoogle} className="mr-2 h-4 w-4" />
-            Continue with Google
+            {t("continue_with_google")}
           </>
         )}
       </Button>

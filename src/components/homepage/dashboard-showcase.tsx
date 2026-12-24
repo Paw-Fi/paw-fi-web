@@ -10,47 +10,50 @@ import portfolioImgWebp from "@/assets/images/home-showcase/dashboard-porfolio.w
 import portfolioImgPng from "@/assets/images/home-showcase/dashboard-porfolio.png";
 import learningImgWebp from "@/assets/images/home-showcase/dashboard-learning.webp";
 import learningImgPng from "@/assets/images/home-showcase/dashboard-learning.png";
+import { useLocalized, useT } from "@/i18n/react";
 
-const features = [
+const featuresMessages = [
   {
     id: "budget-planner",
-    title: "Budget Planner",
+    title: "t:home.budget_planner",
     routeLink: "/tracker",
     description:
-      "Create a realistic monthly plan with clear categories and AI tips that help you adjust over time.",
+      "t:home.create_a_realistic_monthly_plan_with_clear",
     imageWebp: goalImgWebp,
     imagePng: goalImgPng,
   },
   {
     id: "savings-goals",
-    title: "Savings Goals",
+    title: "t:home.savings_goals",
     routeLink: "/tracker",
     description:
-      "Set target amounts and timeframes, then see how much to set aside each month to stay on track.",
+      "t:home.set_target_amounts_and_timeframes_then_see",
     imageWebp: monekoImgWebp,
     imagePng: monekoImgPng,
   },
   {
     id: "spending-overview",
-    title: "Spending Overview",
+    title: "t:home.spending_overview",
     routeLink: "/portfolio",
     description:
-      "Understand fixed vs variable costs and keep an eye on subscriptions with simple, visual summaries.",
+      "t:home.understand_fixed_vs_variable_costs_and_keep",
     imageWebp: portfolioImgWebp,
     imagePng: portfolioImgPng,
   },
   {
     id: "learning",
-    title: "Budgeting Lessons",
+    title: "t:home.budgeting_lessons",
     routeLink: "/learning",
     description:
-      "Short, practical lessons on budgeting basics, cutting spending leaks, and building money habits.",
+      "t:home.short_practical_lessons_on_budgeting_basics",
     imageWebp: learningImgWebp,
     imagePng: learningImgPng,
   },
 ];
 
 export function DashboardShowcase() {
+  const t = useT("home");
+  const features = useLocalized(featuresMessages);
   const [selectedFeature, setSelectedFeature] = useState(features[3]);
 
   return (
@@ -59,12 +62,11 @@ export function DashboardShowcase() {
         {/* Section Header */}
         <div className="mb-16 text-center">
           <h2 className="text-foreground font-lato mb-6 text-4xl leading-tight font-bold sm:text-5xl md:text-6xl">
-            Your AI Budgeting Dashboard
+            {t("your_ai_budgeting_dashboard")}
           </h2>
 
           <p className="text-muted-foreground font-lato mx-auto max-w-3xl text-xl leading-relaxed">
-            Build a clear monthly plan, set savings goals, and learn practical
-            budgeting skills with guided AI support.
+            {t("build_a_clear_monthly_plan_set_savings")}
           </p>
         </div>
 
@@ -141,7 +143,7 @@ export function DashboardShowcase() {
               size="lg"
               className="px-8 py-3 text-lg font-semibold dark:text-white"
             >
-              <Link to="/how-it-works">Try {selectedFeature.title}</Link>
+              <Link to="/how-it-works">{t.rich("try", [], { title: selectedFeature.title })}</Link>
             </Button>
           </div>
         </div>

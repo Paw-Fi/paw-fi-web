@@ -3,9 +3,9 @@
  * @param dateString ISO date string
  * @returns Formatted date string (e.g., "June 3, 2025")
  */
-export function formatDate(dateString: string): string {
+export function formatDate(dateString: string, intlLocale = 'en-US'): string {
   const date = new Date(dateString);
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(intlLocale, {
     year: 'numeric',
     month: 'long',
     day: 'numeric',

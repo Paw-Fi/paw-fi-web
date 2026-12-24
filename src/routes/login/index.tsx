@@ -13,6 +13,8 @@ import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { StructuredData } from "@/components/seo/structured-data";
 import { OptimizedImage } from "@/components/seo/optimized-image";
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/login/")({
   component: Login,
@@ -24,14 +26,15 @@ export const Route = createFileRoute("/login/")({
       error: (search.error as string) || undefined,
     };
   },
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "login");
     const pageUrl = getCanonicalUrl("/login");
     const meta = seo({
-      title: "Sign In - Access Your Financial Dashboard | Moneko",
+      title: t("sign_in_access_your_financial_dashboard_moneko"),
       description:
-        "Sign in to access personalized financial education, AI coaching, portfolio tracking & smart calculators.",
+        t("sign_in_to_access_personalized_financial"),
       keywords:
-        "sign in, login, Moneko, financial education, user account, secure login, financial dashboard access",
+        t("sign_in_login_moneko_financial_education_user"),
       url: pageUrl,
     });
 
@@ -41,7 +44,7 @@ export const Route = createFileRoute("/login/")({
       "@type": "Organization",
       name: "Moneko",
       description:
-        "AI-powered financial education platform providing personalized budgeting, investment guidance, and wealth-building tools",
+        t("ai_powered_financial_education_platform"),
       url: "https://moneko.io",
       logo: "https://moneko.io/logo192.png",
       sameAs: [
@@ -49,15 +52,15 @@ export const Route = createFileRoute("/login/")({
         "https://x.com/moneko_ai",
         "https://facebook.com/moneko-ai",
       ],
-      serviceType: "Financial Education Technology",
-      areaServed: "United States",
+      serviceType: t("financial_education_technology"),
+      areaServed: t("united_states"),
       knowsAbout: [
-        "Personal Finance",
-        "Investment Strategy",
-        "Budgeting",
-        "Financial Planning",
-        "Wealth Building",
-        "AI-Powered Financial Coaching",
+        t("personal_finance"),
+        t("investment_strategy"),
+        t("budgeting"),
+        t("financial_planning"),
+        t("wealth_building"),
+        t("ai_powered_financial_coaching"),
       ],
     };
 
@@ -86,6 +89,7 @@ export const Route = createFileRoute("/login/")({
 });
 
 function Login() {
+  const t = useT("login");
   const { redirect, error } = Route.useSearch();
   const navigate = useNavigate();
   const hasShownErrorRef = useRef(false);
@@ -111,19 +115,19 @@ function Login() {
         type="faq"
         data={[
           {
-            question: "How do I securely access my Moneko financial dashboard?",
+            question: t("how_do_i_securely_access_my_moneko"),
             answer:
-              "Sign in with your registered email and password to access your dashboard and account features.",
+              t("sign_in_with_your_registered_email_and"),
           },
           {
-            question: "What features are available after logging into Moneko?",
+            question: t("what_features_are_available_after_logging_into"),
             answer:
-              "Once logged in, you'll access your personalized financial dashboard with AI coaching, portfolio tracking, budgeting tools, investment calculators, educational courses, and progress tracking for your financial goals.",
+              t("once_logged_in_youll_access_your_personalized"),
           },
           {
-            question: "Is my login information secure with Moneko?",
+            question: t("is_my_login_information_secure_with_moneko"),
             answer:
-              "We use encryption in transit and follow industry-standard security practices to protect your account.",
+              t("we_use_encryption_in_transit_and_follow"),
           },
         ]}
       />
@@ -135,10 +139,10 @@ function Login() {
           <div className="flex items-center justify-between px-6 py-4">
             <MonekoIcon />
             <div className="text-muted-foreground flex items-center gap-2 text-sm">
-              <span>New to Moneko?</span>
+              <span>{t("new_to_moneko")}</span>
               <Button asChild size="sm" variant="outline">
                 <Link to="/register" search={{ redirect }}>
-                  Register
+                  {t("register")}
                 </Link>
               </Button>
             </div>
@@ -150,11 +154,10 @@ function Login() {
               {/* Heading */}
               <div className="mb-8">
                 <h1 className="text-moneko-foreground text-3xl font-semibold tracking-tight">
-                  Login to your account
+                  {t("login_to_your_account")}
                 </h1>
                 <p className="text-muted-foreground mt-1">
-                  Access your personalized financial education and AI coaching
-                  dashboard.
+                  {t("access_your_personalized_financial_education_and")}
                 </p>
               </div>
 
@@ -163,7 +166,7 @@ function Login() {
                 variant="plain"
                 hideHeader
                 redirectUrl={redirect}
-                submitLabel="Login"
+                submitLabel={t("login")}
               >
                 <Dialog>
                   <div className="flex items-center justify-between">
@@ -173,7 +176,7 @@ function Login() {
                     >
                       <Checkbox id="remember" />
                       <span className="text-muted-foreground text-sm">
-                        Remember me
+                        {t("remember_me")}
                       </span>
                     </label>
                     <DialogTrigger asChild>
@@ -182,7 +185,7 @@ function Login() {
                         className="h-auto p-0 text-sm"
                         type="button"
                       >
-                        Forgot password?
+                        {t("forgot_password")}
                       </Button>
                     </DialogTrigger>
                   </div>
@@ -201,7 +204,7 @@ function Login() {
           <OptimizedImage
             src={authBgPng}
             webpSrc={authBg}
-            alt="Secure financial dashboard access for personalized budgeting and investment education"
+            alt={t("secure_financial_dashboard_access_for")}
             className="absolute inset-0 h-full w-full object-cover dark:brightness-90 dark:contrast-80"
             priority={true}
             loading="eager"
@@ -212,13 +215,13 @@ function Login() {
           {/* GEO-Enhanced Value Proposition Overlay */}
           <div className="bg-overlay/80 dark:text-moneko-foreground absolute right-6 bottom-6 left-6 rounded-lg p-4 text-white backdrop-blur-sm">
             <h3 className="dark:text-moneko-foreground mb-2 font-semibold text-white">
-              Sign in to continue
+              {t("sign_in_to_continue")}
             </h3>
             <ul className="dark:text-moneko-foreground space-y-1 text-sm text-white opacity-90">
-              <li>• AI-powered personalized financial coaching</li>
-              <li>• Expert-designed investment education courses</li>
-              <li>• Real-time portfolio tracking and analysis</li>
-              <li>• Tools to help you stay organized</li>
+              <li>{t("ai_powered_personalized_financial_coaching")}</li>
+              <li>{t("expert_designed_investment_education_courses")}</li>
+              <li>{t("real_time_portfolio_tracking_and_analysis")}</li>
+              <li>{t("tools_to_help_you_stay_organized")}</li>
             </ul>
           </div>
         </div>

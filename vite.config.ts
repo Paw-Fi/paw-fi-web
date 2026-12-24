@@ -8,6 +8,7 @@ import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { VitePluginRadar } from "vite-plugin-radar";
 import tailwindcss from "@tailwindcss/vite";
+import { i18nPlugin } from "./src/i18n/vite-plugin";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -170,6 +171,7 @@ export default defineConfig(({ command, isSsrBuild }) => {
     },
     plugins: [
       devJsonSourceImportPlugin(),
+      i18nPlugin(),
       tsConfigPaths({
         projects: ["./tsconfig.json"],
       }),

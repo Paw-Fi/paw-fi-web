@@ -32,6 +32,8 @@ import { DISCORD_URL } from "@/lib/external-links";
 import { faDiscord } from "@fortawesome/free-brands-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { HomeHeader } from "@/components/index/header";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 // Define search params type
 type OfferSearchParams = {
@@ -52,13 +54,14 @@ export const Route = createFileRoute("/offer")({
       });
     }
   },
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "offer");
     const pageUrl = getCanonicalUrl("/offer");
     return {
       meta: seo({
-        title: "Claim Your Special Offer | 15% Off Lifetime | Moneko",
+        title: t("claim_your_special_offer_15_off_lifetime"),
         description:
-          "You just received an exclusive 15% discount for Moneko Lifetime. Join now and unlock all premium features forever.",
+          t("you_just_received_an_exclusive_15_discount"),
         url: pageUrl,
       }),
       links: [{ rel: "canonical", href: pageUrl }],
@@ -67,35 +70,37 @@ export const Route = createFileRoute("/offer")({
 });
 
 // FAQ data for the 15% off offer
-const offerFaq = [
+const offerFaqMessages = [
   {
-    question: "How do I claim the 15% discount?",
+    question: "t:offer.how_do_i_claim_the_15_discount",
     answer:
-      "Simply click the 'Claim your offer' button to register or sign in. The discount code is pre-applied to your account and will be automatically visible when you reach the checkout page.",
+      "t:offer.simply_click_the_claim_your_offer_button",
   },
   {
-    question: "Is this a one-time payment?",
+    question: "t:offer.is_this_a_one_time_payment",
     answer:
-      "Yes! The lifetime plan is a one-time purchase. You pay once and get access to all current and future premium features of Moneko forever—no recurring subscriptions.",
+      "t:offer.yes_the_lifetime_plan_is_a_one",
   },
   {
-    question: "What features are included in Moneko Plus?",
+    question: "t:offer.what_features_are_included_in_moneko_plus",
     answer:
-      "Moneko Plus gives you instant expense capture from receipts, WhatsApp, and chat.",
+      "t:offer.moneko_plus_gives_you_instant_expense_capture",
   },
   {
-    question: "Is my payment secure?",
+    question: "t:offer.is_my_payment_secure",
     answer:
-      "Absolutely. We use Stripe for all payment processing, ensuring your card details are handled with industry-standard encryption and security (PCI DSS compliance).",
+      "t:offer.absolutely_we_use_stripe_for_all_payment",
   },
   {
-    question: "Can I use this offer if I already have an account?",
+    question: "t:offer.can_i_use_this_offer_if_i",
     answer:
-      "Yes! If you are an existing free member, simply sign in and click 'Claim your offer' to be redirected to the discounted checkout.",
+      "t:offer.yes_if_you_are_an_existing_free",
   },
 ];
 
 function OfferPage() {
+  const t = useT("offer");
+  const offerFaq = useLocalized(offerFaqMessages);
   const { plan, promo } = useSearch({ from: "/offer" });
   const { user, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -157,11 +162,10 @@ function OfferPage() {
           >
           
             <h1 className="text-foreground mb-4 text-5xl leading-tight font-bold tracking-tight sm:text-6xl lg:text-7xl">
-              Exclusive 15% Off Moneko Expense Tracker Lifetime
+              {t("exclusive_15_off_moneko_expense_tracker_lifetime")}
             </h1>
             <p className="text-muted-foreground mx-auto mb-8 max-w-2xl text-lg leading-relaxed sm:text-xl">
-              Congratulations! You've unlocked an exclusive discount for Moneko Expense Tracker. Start building your financial future today with
-              AI-powered guidance and our most powerful wealth-building tools.
+              {t("congratulations_youve_unlocked_an_exclusive")}
             </p>
 
             <div className="flex flex-col items-center gap-4">
@@ -171,7 +175,7 @@ function OfferPage() {
                 className="group relative h-16 rounded-full px-10 text-lg font-medium transition-all hover:scale-105 active:scale-95"
               >
                 <Sparkles className="mr-2 h-5 w-5" />
-                {user ? "Claim your offer" : "Register to claim the offer"}
+                {user ? t("claim_your_offer") : t("register_to_claim_the_offer")}
                 <ArrowRight className="ml-2 h-5 w-5 transition-transform group-hover:translate-x-1" />
               </Button>
 
@@ -181,7 +185,7 @@ function OfferPage() {
                   className="inline-flex items-center gap-2"
                 >
                   <HelpCircle className="h-4 w-4" />
-                  How it works
+                  {t("how_it_works")}
                 </a>
               </Button>
             </div>
@@ -193,8 +197,8 @@ function OfferPage() {
           className="z-10 px-4 sm:px-8 lg:px-8"
           contentClassName="max-w-none"
           carouselClassName="h-[560px] w-screen md:h-[640px] lg:h-[640px] xl:h-[680px] 2xl:h-[720px]"
-          title="Your AI Finance Companion"
-          description="Take Moneko with you. Track expenses, get AI coaching, and manage your wealth from anywhere."
+          title={t("your_ai_finance_companion")}
+          description={t("take_moneko_with_you_track_expenses_get")}
         />
 
         {/* How It Works Section */}
@@ -202,11 +206,10 @@ function OfferPage() {
           <div className="mx-auto max-w-5xl">
             <div className="mb-12 text-center">
               <h2 className="text-foreground mb-3 text-4xl font-bold tracking-tight sm:text-5xl">
-                How to claim your offer
+                {t("how_to_claim_your_offer")}
               </h2>
               <p className="text-muted-foreground mx-auto max-w-2xl">
-                Follow these simple steps to unlock your lifetime discount and
-                start your premium journey.
+                {t("follow_these_simple_steps_to_unlock_your")}
               </p>
             </div>
 
@@ -220,20 +223,20 @@ function OfferPage() {
                       </div>
                       <div className="flex-1">
                         <span className="text-muted-foreground text-xs font-medium">
-                          Step {num}
+                          {t.rich("step", [], { num })}
                         </span>
                         <h3 className="text-foreground mt-1 mb-1 text-lg font-medium">
-                          {num === 1 && "Register or Sign In"}
-                          {num === 2 && "Pre-applied Discount"}
-                          {num === 3 && "Secure Checkout"}
+                          {num === 1 && t("register_or_sign_in")}
+                          {num === 2 && t("pre_applied_discount")}
+                          {num === 3 && t("secure_checkout")}
                         </h3>
                         <p className="text-muted-foreground">
                           {num === 1 &&
-                            "Create your free Moneko account. If you already have one, just sign in to continue."}
+                            t("create_your_free_moneko_account_if_you")}
                           {num === 2 &&
-                            "    You’ll be redirected to our secure checkout page, where your promo code will be applied automatically."}
+                            t("youll_be_redirected_to_our_secure_checkout")}
                           {num === 3 &&
-                            "Complete your purchase and start enjoying Moneko Premium right away."}
+                            t("complete_your_purchase_and_start_enjoying_moneko")}
                         
                         </p>
                       </div>
@@ -247,23 +250,20 @@ function OfferPage() {
             <Card className="border-subtle-border mt-8 rounded-3xl">
               <CardContent className="p-6">
                 <h4 className="text-foreground mb-3 font-medium">
-                  Good to know
+                  {t("good_to_know")}
                 </h4>
                 <ul className="text-muted-foreground space-y-2 text-sm">
                   <li className="flex items-start gap-2">
-                    <span className="text-primary mt-0.5">•</span>     Your Lifetime plan can be shared with family members at no additional cost
+                    <span className="text-primary mt-0.5">•</span>{" "}{t("your_lifetime_plan_can_be_shared_with")}
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="text-primary mt-0.5">•</span> The discount
-                    is applied to the one-time purchase price.
+                    <span className="text-primary mt-0.5">•</span>{" "}{t("the_discount_is_applied_to_the_one")}
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="text-primary mt-0.5">•</span> No monthly
-                    fees, no hidden costs. Pay once, use forever.
+                    <span className="text-primary mt-0.5">•</span>{" "}{t("no_monthly_fees_no_hidden_costs_pay")}
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="text-primary mt-0.5">•</span>This offer
-                    is valid for the Lifetime plan only.
+                    <span className="text-primary mt-0.5">•</span>{t("this_offer_is_valid_for_the_lifetime")}
                   </li>
                 </ul>
               </CardContent>
@@ -275,7 +275,7 @@ function OfferPage() {
         <section id="faq" className="relative z-10 w-full pb-20">
           <div className="mx-auto max-w-5xl px-0 sm:px-8 lg:px-8">
             <h2 className="text-foreground mb-12 text-center text-4xl font-bold tracking-tight sm:mb-16 sm:text-5xl">
-              Common Questions
+              {t("common_questions")}
             </h2>
             <Accordion
               type="single"
@@ -307,7 +307,7 @@ function OfferPage() {
           className="relative z-10 pb-16 text-center"
         >
           <p className="text-muted-foreground text-sm">
-            Already have an account?{" "}
+            {t("already_have_an_account")}{" "}
             <Button
               variant="link"
               className="p-0 text-sm underline"
@@ -318,7 +318,7 @@ function OfferPage() {
                 })
               }
             >
-              Sign in here
+              {t("sign_in_here")}
             </Button>
           </p>
         </motion.div>

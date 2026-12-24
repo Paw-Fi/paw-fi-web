@@ -5,6 +5,7 @@ import https from "https";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer } from "vite";
+import { computeCoverage, groupByNamespace } from "../src/i18n/coverage.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,7 +43,10 @@ async function updateSitemap() {
   try {
     console.log("🚀 Starting sitemap update process...");
 
-    const baseXml = await loadBaseSitemap(process.argv.includes("--local"));
+    // Language entries are regenerated from the translations on every run.
+    const baseXml = stripLanguageAlternates(
+      await loadBaseSitemap(process.argv.includes("--local")),
+    );
     const budgetingAppVariants = loadBudgetingAppVariants();
 
     const sitemapWithGeoPages = mergeGeoLandingPages(baseXml, loadGeoPages());
@@ -62,8 +66,12 @@ async function updateSitemap() {
 
     const cleanedSitemap = filterNonPublicUrls(sitemapWithBlogs, budgetingAppVariants);
 
-    const finalSitemap = dedupeSitemapUrls(
+    const englishSitemap = dedupeSitemapUrls(
       mergeFixedPublicUrls(cleanedSitemap),
+    );
+    const finalSitemap = addLanguageAlternates(
+      englishSitemap,
+      await loadSitemapLocales(),
     );
 
     writeSitemap(OUTPUT_PATH, finalSitemap);
@@ -78,6 +86,98 @@ async function updateSitemap() {
 
     process.exitCode = 1;
   }
+}
+
+const XHTML_NAMESPACE = 'xmlns:xhtml="http://www.w3.org/1999/xhtml"';
+// Every prefix the site can serve, so stale entries are removed too.
+const LANGUAGE_PATH =
+  /^https:\/\/moneko\.io\/(de|es|fr|it|ja|ko|nl|ur|ru|th|uk|zh|zh-tw|vi)(\/|$)/;
+
+function stripLanguageAlternates(xmlContent) {
+  return xmlContent
+    .replace(/<url>[\s\S]*?<\/url>\s*/g, (block) =>
+      LANGUAGE_PATH.test(block.match(/<loc>(.*?)<\/loc>/)?.[1] ?? "")
+        ? ""
+        : block,
+    )
+    .replace(/\n[ \t]*<xhtml:link [^>]*\/>/g, "")
+    .replace(` ${XHTML_NAMESPACE}`, "");
+}
+
+/**
+ * Languages to advertise: only fully translated ones, so no sitemap entry ever
+ * points at a page that declares the English URL as canonical.
+ */
+async function loadSitemapLocales() {
+  const root = path.resolve(__dirname, "..");
+  const translations = JSON.parse(
+    fs.readFileSync(path.join(root, "src/i18n/translations.json"), "utf8"),
+  );
+  const vite = await createServer({
+    root,
+    configFile: false,
+    server: { middlewareMode: true, ws: false, watch: null },
+    // Only one module is read; do not scan the project for dependencies.
+    optimizeDeps: { noDiscovery: true },
+  });
+  try {
+    const { LOCALES, isUnlocalizedPath, localizePath } =
+      await vite.ssrLoadModule("/src/i18n/locales.ts");
+    const coverage = computeCoverage(
+      translations,
+      LOCALES.map(({ code }) => code),
+    );
+    const namespaceCount = groupByNamespace(translations).size;
+    return {
+      isUnlocalizedPath,
+      localizePath,
+      locales: LOCALES.filter(
+        ({ code }) =>
+          code === "en" || coverage[code].length === namespaceCount,
+      ),
+    };
+  } finally {
+    await vite.close();
+  }
+}
+
+export function addLanguageAlternates(
+  xmlContent,
+  { locales, localizePath, isUnlocalizedPath },
+) {
+  if (locales.length < 2) return xmlContent;
+
+  return xmlContent
+    .replace("<urlset", `<urlset ${XHTML_NAMESPACE}`)
+    .replace(/<url>[\s\S]*?<\/url>/g, (block) => {
+      const location = block.match(/<loc>(.*?)<\/loc>/)?.[1];
+      if (!location) return block;
+      const pathname = new URL(location).pathname;
+      // Blog posts are not translated, so they have one language only.
+      if (isUnlocalizedPath(pathname) || /^\/blogs\/./.test(pathname)) {
+        return block;
+      }
+      const urlFor = (code) =>
+        `https://moneko.io${localizePath(pathname, code)}`;
+      const alternates = [
+        ...locales.map(({ code, hreflang }) => [hreflang, urlFor(code)]),
+        ["x-default", urlFor("en")],
+      ]
+        .map(
+          ([hreflang, href]) =>
+            `\n    <xhtml:link rel="alternate" hreflang="${hreflang}" href="${href}"/>`,
+        )
+        .join("");
+      // Each language is listed as its own page with the full set of links.
+      return locales
+        .map(({ code }) =>
+          block.replace(
+            `<loc>${location}</loc>`,
+            `<loc>${urlFor(code)}</loc>${alternates}`,
+          ),
+        )
+        .join("\n");
+    });
 }
 
 function loadRegisteredHelpArticlePages() {

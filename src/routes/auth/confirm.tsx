@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { supabase } from '@/lib/supabase';
 import type { EmailOtpType } from '@supabase/supabase-js';
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute('/auth/confirm')({
   component: AuthConfirm,
@@ -16,6 +17,7 @@ export const Route = createFileRoute('/auth/confirm')({
 });
 
 function AuthConfirm() {
+  const t = useT("auth_confirm");
   const navigate = useNavigate();
   const { next } = Route.useSearch();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -96,8 +98,8 @@ function AuthConfirm() {
   return (
     <div className="flex items-center justify-center min-h-screen">
       <div className="text-center">
-        <h2 className="text-xl font-semibold mb-2">Verifying your email...</h2>
-        <p className="text-gray-600">Please wait while we confirm your email address.</p>
+        <h2 className="text-xl font-semibold mb-2">{t("verifying_your_email")}</h2>
+        <p className="text-gray-600">{t("please_wait_while_we_confirm_your_email")}</p>
       </div>
     </div>
   );

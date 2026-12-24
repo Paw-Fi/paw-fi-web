@@ -28,27 +28,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StructuredData } from "@/components/seo/structured-data";
 import {
-  getFeaturedHelpArticles,
-  getHelpArticlesByCategory,
+  helpArticleSummaries,
   helpCategories,
   listedHelpArticles,
   totalHelpArticles,
   type HelpArticle,
+  type HelpArticleSummary,
 } from "@/data/help-articles";
 import { cn } from "@/lib/utils";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/help")({
   component: HelpCenterPage,
-  head: ({ matches }) => {
+  head: ({ match, matches }) => {
+  const t = getT(match.context.locale, "help");
     if (matches.at(-1)?.routeId !== "/help") return {};
 
     const title =
-      "Moneko Help Center | Guides for Budgeting, Expenses, Pockets, and AI Planning";
+      t("moneko_help_center_guides_for_budgeting_expenses");
     const description =
-      "Learn how to use Moneko with step-by-step help guides for Spaces, expenses, splits, Apple Pay tracking, Pockets, Wallets, recurring expenses, and AI scenario planning.";
+      t("learn_how_to_use_moneko_with_step");
     const pageUrl = getCanonicalUrl("/help");
 
     return {
@@ -56,7 +59,7 @@ export const Route = createFileRoute("/help")({
         title,
         description,
         keywords:
-          "Moneko help center, budgeting app help, expense tracking guide, envelope budgeting, Pockets, Wallets, AI spending planner",
+          t("moneko_help_center_budgeting_app_help_expense"),
         url: pageUrl,
       }),
       links: [{ rel: "canonical", href: pageUrl }],
@@ -87,6 +90,7 @@ const itemVariants = {
 };
 
 function HelpCenterPage() {
+  const t = useT("help");
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -94,9 +98,19 @@ function HelpCenterPage() {
   const deferredSearchQuery = useDeferredValue(
     searchQuery.trim().toLowerCase(),
   );
-  const featuredArticles = getFeaturedHelpArticles();
-  const visibleArticles = filterHelpArticles(deferredSearchQuery);
   const hasSearchQuery = deferredSearchQuery.length > 0;
+  const categories = useLocalized(helpCategories);
+  const summaries = useLocalized(helpArticleSummaries);
+  // Article bodies are only fetched once the visitor searches them.
+  const searchable = useLocalized<HelpArticleSummary[] | HelpArticle[]>(
+    hasSearchQuery ? listedHelpArticles : helpArticleSummaries,
+  );
+  const featuredArticles = summaries.filter((article) => article.featured);
+  const visibleArticles = hasSearchQuery
+    ? filterHelpArticles(searchable as HelpArticle[], deferredSearchQuery)
+    : summaries;
+  const getHelpArticlesByCategory = (categoryId: string) =>
+    summaries.filter((article) => article.categoryId === categoryId);
 
   const isIndex = pathname === "/help";
 
@@ -106,7 +120,7 @@ function HelpCenterPage() {
       <div className="pt-16 md:pt-20">
         <StructuredData
           type="breadcrumb"
-          data={[{ name: "Help Center", url: getCanonicalUrl("/help") }]}
+          data={[{ name: t("help_center"), url: getCanonicalUrl("/help") }]}
         />
 
         <div className="mx-auto flex max-w-[1440px] px-4 sm:px-6 lg:px-8">
@@ -114,10 +128,10 @@ function HelpCenterPage() {
           <aside className="hidden w-72 flex-shrink-0 pb-12 lg:block">
             <div className="sticky top-24 max-h-[calc(100vh-8rem)] overflow-y-auto">
               <h2 className="text-muted-foreground mb-6 text-sm font-bold tracking-wider uppercase">
-                Guides & Resources
+                {t("guides_resources")}
               </h2>
               <Accordion type="multiple" className="w-full border-none">
-                {helpCategories.map((category) => (
+                {categories.map((category) => (
                   <AccordionItem
                     key={category.id}
                     value={category.id}
@@ -171,7 +185,7 @@ function HelpCenterPage() {
                     transition={{ duration: 0.5 }}
                     className="font-hepta-slab text-foreground text-4xl font-bold tracking-tight sm:text-5xl"
                   >
-                    How can we help?
+                    {t("how_can_we_help")}
                   </motion.h1>
 
                   <motion.div
@@ -186,7 +200,7 @@ function HelpCenterPage() {
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search articles, guides, and workflows..."
+                        placeholder={t("search_articles_guides_and_workflows")}
                         className="border-border bg-card focus:ring-primary/10 h-14 w-full rounded-2xl pr-6 pl-14 text-base shadow-sm transition-all focus:ring-4 focus:outline-none"
                       />
                     </div>
@@ -220,11 +234,11 @@ function HelpCenterPage() {
                           id="categories-heading"
                           className="text-foreground mb-8 text-xl font-bold tracking-tight sm:text-2xl"
                         >
-                          Browse by topic
+                          {t("browse_by_topic")}
                         </h2>
 
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                          {helpCategories.map((category) => (
+                          {categories.map((category) => (
                             <motion.div
                               key={category.id}
                               variants={itemVariants}
@@ -255,7 +269,7 @@ function HelpCenterPage() {
                                           params={{ helpId: articles[0].slug }}
                                           className="text-primary inline-flex items-center text-xs font-semibold hover:underline"
                                         >
-                                          View guides
+                                          {t("view_guides")}
                                           <ChevronRight className="ml-1 h-3 w-3 transition-transform group-hover:translate-x-0.5" />
                                         </Link>
                                       );
@@ -275,13 +289,13 @@ function HelpCenterPage() {
                             id="featured-heading"
                             className="text-foreground text-xl font-bold tracking-tight sm:text-2xl"
                           >
-                            Featured Guides
+                            {t("featured_guides")}
                           </h2>
                           <Link
                             to="/help"
                             className="text-primary hidden text-xs font-semibold hover:underline sm:block"
                           >
-                            View all {totalHelpArticles}
+                            {t.rich("view_all", [], { totalHelpArticles })}
                           </Link>
                         </div>
 
@@ -304,17 +318,16 @@ function HelpCenterPage() {
                               id="all-guides-heading"
                               className="text-foreground text-xl font-bold tracking-tight sm:text-2xl"
                             >
-                              All Guides
+                              {t("all_guides")}
                             </h2>
                             <p className="text-muted-foreground mt-2 text-sm">
-                              Browse all {totalHelpArticles} Moneko Help Center
-                              articles.
+                              {t.rich("browse_all_moneko_help_center_articles", [], { totalHelpArticles })}
                             </p>
                           </div>
                         </div>
 
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                          {listedHelpArticles.map((article) => (
+                          {summaries.map((article) => (
                             <motion.div
                               key={article.id}
                               variants={itemVariants}
@@ -332,11 +345,10 @@ function HelpCenterPage() {
                           className="mx-auto max-w-xl"
                         >
                           <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-                            Still need a hand?
+                            {t("still_need_a_hand")}
                           </h2>
                           <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
-                            Our support team is ready to help you get the most
-                            out of Moneko.
+                            {t("our_support_team_is_ready_to_help")}
                           </p>
                           <div className="mt-8 flex justify-center">
                             <Button
@@ -345,7 +357,7 @@ function HelpCenterPage() {
                               className="border-border hover:bg-primary/5 hover:text-primary h-11 rounded-xl px-8 font-semibold transition-all"
                             >
                               <a href="mailto:hello@moneko.io">
-                                Contact Support
+                                {t("contact_support")}
                               </a>
                             </Button>
                           </div>
@@ -371,8 +383,11 @@ function HelpCenterPage() {
   );
 }
 
-function HelpArticleCard({ article }: { article: HelpArticle }) {
-  const category = helpCategories.find((c) => c.id === article.categoryId);
+function HelpArticleCard({ article }: { article: HelpArticleSummary }) {
+  const t = useT("help");
+  const category = useLocalized(helpCategories).find(
+    (c) => c.id === article.categoryId,
+  );
 
   return (
     <Link
@@ -397,7 +412,7 @@ function HelpArticleCard({ article }: { article: HelpArticle }) {
       </p>
 
       <div className="text-primary mt-4 flex items-center pt-2 text-[10px] font-bold tracking-wider uppercase">
-        <span>Read Guide</span>
+        <span>{t("read_guide")}</span>
         <ChevronRight className="ml-1 h-3 w-3 transition-transform group-hover:translate-x-0.5" />
       </div>
     </Link>
@@ -461,15 +476,18 @@ function SearchResults({
   articles,
   query,
 }: {
-  articles: HelpArticle[];
+  articles: HelpArticleSummary[];
   query: string;
 }) {
+  const t = useT("help");
   return (
     <div className="space-y-12">
       <div className="flex flex-col items-start text-left">
         <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-          {articles.length} {articles.length === 1 ? "result" : "results"} for{" "}
-          <span className="text-primary">"{query}"</span>
+          {t.rich("results_for", [<span className="text-primary" />], {
+            count: articles.length,
+            query,
+          })}
         </h2>
       </div>
 
@@ -491,10 +509,9 @@ function SearchResults({
           <div className="bg-muted mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full">
             <Search className="text-muted-foreground h-6 w-6" />
           </div>
-          <h3 className="text-lg font-bold">No results found</h3>
+          <h3 className="text-lg font-bold">{t("no_results_found")}</h3>
           <p className="text-muted-foreground mt-2 px-6 text-sm">
-            Try searching for general terms like "budget", "wallet", or
-            "expense".
+            {t("try_searching_for_general_terms_like_budget")}
           </p>
         </div>
       )}
@@ -502,10 +519,11 @@ function SearchResults({
   );
 }
 
-function filterHelpArticles(query: string): HelpArticle[] {
-  if (!query) return listedHelpArticles;
-
-  return listedHelpArticles.filter((article) => {
+function filterHelpArticles(
+  articles: HelpArticle[],
+  query: string,
+): HelpArticle[] {
+  return articles.filter((article) => {
     const searchableText = [
       article.title,
       article.description,

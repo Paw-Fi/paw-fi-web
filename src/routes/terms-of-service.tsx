@@ -1,16 +1,19 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/terms-of-service")({
   component: TermsOfService,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "terms-of-service");
     const pageUrl = getCanonicalUrl("/terms-of-service");
     const meta = seo({
-      title: "Terms of Service | Moneko",
+      title: t("terms_of_service_moneko"),
       description:
-        "Read Moneko's terms of service agreement. Learn about the rules, guidelines, and policies for using our financial education platform.",
-      keywords: "terms of service, user agreement, legal terms, Moneko terms",
+        t("read_monekos_terms_of_service_agreement_learn"),
+      keywords: t("terms_of_service_user_agreement_legal_terms"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -19,9 +22,9 @@ export const Route = createFileRoute("/terms-of-service")({
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "WebPage",
-      name: "Terms of Service",
+      name: t("terms_of_service"),
       description:
-        "Moneko's terms of service agreement outlining the rules and policies for using our platform",
+        t("monekos_terms_of_service_agreement_outlining_the"),
       url: pageUrl,
       publisher: {
         "@type": "Organization",
@@ -49,6 +52,7 @@ export const Route = createFileRoute("/terms-of-service")({
 });
 
 function TermsOfService() {
+  const t = useT("terms-of-service");
   return (
     <div className="flex-1 bg-white px-6 py-12 md:px-12 lg:px-24">
       <div className="mx-auto max-w-4xl">
@@ -56,167 +60,137 @@ function TermsOfService() {
           to="/"
           className="mb-8 inline-flex items-center text-purple-600 hover:text-purple-800"
         >
-          &larr; Back to Home
+          {t("back_to_home")}
         </Link>
 
-        <h1 className="mb-8 text-4xl font-bold">Terms of Service</h1>
+        <h1 className="mb-8 text-4xl font-bold">{t("terms_of_service")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">Last updated: 2026-09-02</p>
+          <p className="text-lg text-gray-700">{t("last_updated_2026_09_02")}</p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            1. Acceptance of Terms
+            {t("1_acceptance_of_terms")}
           </h2>
           <p>
-            By accessing or using Moneko's services, you agree to be bound by
-            these Terms of Service. If you do not agree to these terms, please
-            do not use our services.
+            {t("by_accessing_or_using_monekos_services_you")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            2. Description of Service
+            {t("2_description_of_service")}
           </h2>
           <p>
-            Moneko provides an educational platform designed to help users learn
-            financial concepts in an engaging way. Our services may include
-            interactive lessons, quizzes, and personalized learning paths.
+            {t("moneko_provides_an_educational_platform_designed")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">3. User Accounts</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("3_user_accounts")}</h2>
           <p>
-            When you create an account with us, you agree to provide accurate,
-            current, and complete information. You are responsible for
-            maintaining the confidentiality of your account credentials and for
-            all activities that occur under your account.
+            {t("when_you_create_an_account_with_us")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">4. Acceptable Use</h2>
-          <p>You agree not to:</p>
+          <h2 className="mt-8 text-2xl font-semibold">{t("4_acceptable_use")}</h2>
+          <p>{t("you_agree_not_to")}</p>
           <ul className="list-disc pl-8">
-            <li>Use our services for any illegal purpose</li>
+            <li>{t("use_our_services_for_any_illegal_purpose")}</li>
             <li>
-              Attempt to gain unauthorized access to any portion of our services
+              {t("attempt_to_gain_unauthorized_access_to_any")}
             </li>
             <li>
-              Interfere with or disrupt the integrity or performance of the
-              services
+              {t("interfere_with_or_disrupt_the_integrity_or")}
             </li>
-            <li>Harass, abuse, or harm other users</li>
-            <li>Infringe the intellectual property rights of others</li>
+            <li>{t("harass_abuse_or_harm_other_users")}</li>
+            <li>{t("infringe_the_intellectual_property_rights_of")}</li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            5. Data Ownership and Control
+            {t("5_data_ownership_and_control")}
           </h2>
           <p>
-            At Moneko, we believe your data belongs to you. You maintain
-            complete ownership and control over your personal and financial
-            information.
+            {t("at_moneko_we_believe_your_data_belongs")}
           </p>
 
-          <h3 className="mt-6 text-xl font-semibold">Your Data Rights</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("your_data_rights")}</h3>
           <ul className="list-disc pl-8">
             <li>
-              You can export all your data at any time in Excel or CSV format
+              {t("you_can_export_all_your_data_at")}
             </li>
             <li>
-              You can delete your account and all associated data with one click
+              {t("you_can_delete_your_account_and_all")}
             </li>
-            <li>We do not keep backup copies of deleted user data</li>
+            <li>{t("we_do_not_keep_backup_copies_of")}</li>
             <li>
-              We never sell your personal or financial data to third parties
+              {t("we_never_sell_your_personal_or_financial")}
             </li>
-            <li>You maintain full ownership of your financial information</li>
+            <li>{t("you_maintain_full_ownership_of_your_financial")}</li>
           </ul>
 
-          <h3 className="mt-6 text-xl font-semibold">No Lock-in Policy</h3>
+          <h3 className="mt-6 text-xl font-semibold">{t("no_lock_in_policy")}</h3>
           <p>
-            We are committed to ensuring you can easily use your data however
-            you choose. This means:
+            {t("we_are_committed_to_ensuring_you_can")}
           </p>
           <ul className="list-disc pl-8">
-            <li>No restrictions on using exported data with other services</li>
-            <li>No barriers to migrating away from Moneko</li>
-            <li>Complete data portability and portability rights</li>
+            <li>{t("no_restrictions_on_using_exported_data_with")}</li>
+            <li>{t("no_barriers_to_migrating_away_from_moneko")}</li>
+            <li>{t("complete_data_portability_and_portability_rights")}</li>
             <li>
-              True deletion - not just deactivation - when you choose to leave
+              {t("true_deletion_not_just_deactivation_when_you")}
             </li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            6. Plans and Lifetime Purchases
+            {t("6_plans_and_lifetime_purchases")}
           </h2>
           <p>
-            A Lifetime purchase is a one-time payment for permanent access to
-            Moneko Plus features, without a recurring Moneko subscription fee.
-            This includes AI features and Bank Sync while they are offered as
-            Plus features. Bank Sync depends on Plaid, supported financial
-            institutions, and supported regions, so availability can change
-            outside Moneko&apos;s control.
+            {t("a_lifetime_purchase_is_a_one_time")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            7. Intellectual Property
+            {t("7_intellectual_property")}
           </h2>
           <p>
-            All content on Moneko, including text, graphics, logos, and
-            software, is the property of Moneko or its content suppliers and is
-            protected by copyright and other intellectual property laws.
+            {t("all_content_on_moneko_including_text_graphics")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            8. Disclaimer of Warranties
+            {t("8_disclaimer_of_warranties")}
           </h2>
           <p>
-            Our services are provided "as is" without warranties of any kind,
-            either express or implied. We do not guarantee that our services
-            will be uninterrupted, secure, or error-free.
+            {t("our_services_are_provided_as_is_without")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            9. Limitation of Liability
+            {t("9_limitation_of_liability")}
           </h2>
           <p>
-            Moneko shall not be liable for any indirect, incidental, special,
-            consequential, or punitive damages arising out of or relating to
-            your use of our services.
+            {t("moneko_shall_not_be_liable_for_any")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            10. Educational Content Disclaimer
+            {t("10_educational_content_disclaimer")}
           </h2>
           <p>
-            The educational content provided by Moneko is for informational
-            purposes only and does not constitute financial advice. Users should
-            consult with qualified financial professionals before making
-            investment decisions.
+            {t("the_educational_content_provided_by_moneko_is")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            11. Modification of Terms
+            {t("11_modification_of_terms")}
           </h2>
           <p>
-            We reserve the right to modify these Terms of Service at any time.
-            We will notify users of any material changes through our website or
-            by email.
+            {t("we_reserve_the_right_to_modify_these")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">12. Governing Law</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("12_governing_law")}</h2>
           <p>
-            These Terms of Service shall be governed by and construed in
-            accordance with the laws of the jurisdiction in which Moneko
-            operates, without regard to its conflict of law provisions.
+            {t("these_terms_of_service_shall_be_governed")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            13. Contact Information
+            {t("13_contact_information")}
           </h2>
           <p>
-            If you have any questions about these Terms of Service, please
-            contact us at:
+            {t("if_you_have_any_questions_about_these")}
           </p>
           <p className="mt-2">
-            <strong>Email:</strong> hello@moneko.io
+            {t.rich("email_hello_moneko_io", [<strong />])}
           </p>
         </div>
 
@@ -226,13 +200,13 @@ function TermsOfService() {
               to="/privacy-policy"
               className="text-purple-600 hover:text-purple-800"
             >
-              Privacy Policy
+              {t("privacy_policy")}
             </Link>
             <Link
               to="/cookie-policy"
               className="text-purple-600 hover:text-purple-800"
             >
-              Cookie Policy
+              {t("cookie_policy")}
             </Link>
           </div>
         </div>

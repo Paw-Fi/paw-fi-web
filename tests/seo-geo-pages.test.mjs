@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { inEnglish } from "./support/i18n.mjs";
+
 const read = (path) =>
-  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  inEnglish(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
 const pages = JSON.parse(read("src/data/landing-pages/geo-pages.json"));
 const comparisonPage = pages["budgeting-app-2026"];
 const freePage = pages["free-budgeting-app"];

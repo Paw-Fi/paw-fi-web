@@ -11,10 +11,15 @@ import {
   findSolutionCategory,
   findSolutionGuide,
   getSolutionGuidesByCategory,
+  summarizeSolutionCategory,
+  summarizeSolutionGuide,
 } from "@/data/solutions";
+import { useLocale, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { countWords } from "@/i18n/format";
 
 export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
-  loader: async ({ params }) => {
+  loader: async ({ params, context }) => {
     const category = findSolutionCategory(params.categorySlug);
     const guide = findSolutionGuide(params.categorySlug, params.solutionSlug);
 
@@ -22,26 +27,27 @@ export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
       throw new Response("Not Found", { status: 404 });
     }
 
-    return {
-      category,
+    return context.i18n.localize(context.locale, {
+      category: summarizeSolutionCategory(category),
       guide,
-      relatedGuides: getSolutionGuidesByCategory(category.slug).filter(
-        (item) => item.slug !== guide.slug,
-      ),
-    };
+      relatedGuides: getSolutionGuidesByCategory(category.slug)
+        .filter((item) => item.slug !== guide.slug)
+        .map(summarizeSolutionGuide),
+    });
   },
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "solutions_categorySlug_solutionSlug");
     const guide = loaderData?.guide;
     const category = loaderData?.category;
 
     if (!guide || !category) {
-      return { title: "Solution not found" };
+      return { title: t("solution_not_found") };
     }
 
     const pageUrl = getCanonicalUrl(
       `/solutions/${category.slug}/${guide.slug}`,
     );
-    const title = `${guide.title} | ${category.title} | Moneko`;
+    const title = t("moneko", { title: guide.title, title2: category.title });
     const description = guide.excerpt;
 
     const meta = seo({
@@ -52,7 +58,7 @@ export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
       url: pageUrl,
     });
 
-    const wordCount = guide.content.trim().split(/\s+/).length;
+    const wordCount = countWords(guide.content, match.context.locale);
 
     const structuredData = {
       "@context": "https://schema.org",
@@ -84,6 +90,8 @@ export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
 });
 
 function SolutionArticleRoute() {
+  const t = useT("solutions_categorySlug_solutionSlug");
+  const locale = useLocale();
   const { category, guide, relatedGuides } = Route.useLoaderData();
   const pageUrl = getCanonicalUrl(`/solutions/${category.slug}/${guide.slug}`);
 
@@ -96,7 +104,7 @@ function SolutionArticleRoute() {
             to="/solutions"
             className="hover:text-primary transition-colors"
           >
-            Solutions
+            {t("solutions")}
           </Link>
           <span>/</span>
           <Link
@@ -123,11 +131,10 @@ function SolutionArticleRoute() {
           <div className="text-muted-foreground mt-5 flex items-center gap-2 text-sm">
             <Clock3 className="h-4 w-4" />
             <span>
-              {Math.max(
+              {t.rich("min_read", [], { value: Math.max(
                 1,
-                Math.round(guide.content.trim().split(/\s+/).length / 220),
-              )}{" "}
-              min read
+                Math.round(countWords(guide.content, locale) / 220),
+              ) })}
             </span>
           </div>
 
@@ -139,7 +146,7 @@ function SolutionArticleRoute() {
         {relatedGuides.length > 0 && (
           <section className="mt-12">
             <h2 className="text-foreground text-2xl font-semibold">
-              Related guides
+              {t("related_guides")}
             </h2>
             <div className="mt-5 grid gap-4 md:grid-cols-2">
               {relatedGuides.slice(0, 4).map((relatedGuide) => (
@@ -168,7 +175,7 @@ function SolutionArticleRoute() {
       <StructuredData
         type="breadcrumb"
         data={[
-          { name: "Solutions", url: getCanonicalUrl("/solutions") },
+          { name: t("solutions"), url: getCanonicalUrl("/solutions") },
           {
             name: category.title,
             url: getCanonicalUrl(`/solutions/${category.slug}`),

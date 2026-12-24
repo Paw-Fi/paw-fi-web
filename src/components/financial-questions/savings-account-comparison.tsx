@@ -1,59 +1,60 @@
 import { Footer } from "@/components/homepage/footer";
 import { HomeHeader } from "@/components/index/header";
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
-const comparison = [
+const comparisonMessages = [
   [
-    "Access",
-    "Withdraw when you need the money, subject to the bank’s terms.",
-    "The term has a maturity date. Early withdrawal may carry a penalty.",
+    "t:financial-questions.access",
+    "t:financial-questions.withdraw_when_you_need_the_money_subject",
+    "t:financial-questions.the_term_has_a_maturity_date_early",
   ],
   [
-    "Interest rate",
-    "Usually variable. The bank can change it after you deposit.",
-    "Usually fixed for the term on a traditional CD.",
+    "t:financial-questions.interest_rate",
+    "t:financial-questions.usually_variable_the_bank_can_change_it",
+    "t:financial-questions.usually_fixed_for_the_term_on_a",
   ],
   [
-    "Example use",
-    "Emergency savings or money you may need on short notice.",
-    "Money set aside for a known date after the CD matures.",
+    "t:financial-questions.example_use",
+    "t:financial-questions.emergency_savings_or_money_you_may_need",
+    "t:financial-questions.money_set_aside_for_a_known_date",
   ],
 ];
 
 export function SavingsAccountComparison({ title }: { title: string }) {
+  const t = useT("financial-questions");
+  const comparison = useLocalized(comparisonMessages);
   return (
     <div className="bg-background text-foreground min-h-screen">
       <HomeHeader />
       <main className="mx-auto max-w-4xl space-y-9 px-5 pt-28 pb-16 sm:px-8 sm:pt-36">
         <header>
-          <a className="text-primary underline" href="/questions">
-            Financial questions
-          </a>
+          <LocalizedAnchor className="text-primary underline" href="/questions">
+            {t("financial_questions")}
+          </LocalizedAnchor>
           <h1 className="mt-4 text-4xl font-extrabold tracking-tight sm:text-5xl">
             {title}
           </h1>
           <p className="text-muted-foreground mt-5 text-lg leading-relaxed">
-            A high-yield savings account is useful when you need access to your
-            money on short notice. A traditional certificate of deposit (CD) can
-            make sense when you can leave the money untouched until a fixed date
-            and want a rate that stays the same during that term.
+            {t("a_high_yield_savings_account_is_useful")}
           </p>
         </header>
         <section>
           <h2 className="text-2xl font-semibold">
-            Access, interest, and when each fits
+            {t("access_interest_and_when_each_fits")}
           </h2>
           <div className="border-border mt-4 overflow-x-auto rounded-xl border">
             <table className="w-full min-w-[36rem] border-collapse text-left text-sm leading-relaxed">
               <thead className="bg-muted">
                 <tr>
                   <th scope="col" className="p-4">
-                    Feature
+                    {t("feature")}
                   </th>
                   <th scope="col" className="p-4">
-                    High-yield savings account
+                    {t("high_yield_savings_account")}
                   </th>
                   <th scope="col" className="p-4">
-                    Traditional CD
+                    {t("traditional_cd")}
                   </th>
                 </tr>
               </thead>
@@ -76,52 +77,34 @@ export function SavingsAccountComparison({ title }: { title: string }) {
         </section>
         <section className="space-y-3 leading-relaxed">
           <h2 className="text-2xl font-semibold">
-            What to check before you open an account
+            {t("what_to_check_before_you_open_an")}
           </h2>
           <p>
-            Compare the annual percentage yield (APY), minimum balance, fees,
-            and withdrawal rules. For a CD, confirm the maturity date,
-            early-withdrawal penalty, and whether it renews automatically.
+            {t("compare_the_annual_percentage_yield_apy_minimum")}
           </p>
           <p>
-            In the US, eligible savings deposits and CDs at an FDIC-insured bank
-            count toward coverage of $250,000 per depositor, per insured bank,
-            per ownership category.{" "}
-            <a
+            {t.rich("in_the_us_eligible_savings_deposits_and", [<a
               className="text-primary underline"
-              href="https://www.fdic.gov/resources/deposit-insurance/faq"
-            >
-              Check FDIC coverage
-            </a>
-            .
+              href="https://www.fdic.gov/resources/deposit-insurance/faq" />])}
           </p>
         </section>
         <section className="space-y-3 leading-relaxed">
           <h2 className="text-2xl font-semibold">
-            In Canada, compare a HISA and a GIC
+            {t("in_canada_compare_a_hisa_and_a")}
           </h2>
           <p>
-            A high-interest savings account (HISA) is the flexible option. A
-            guaranteed investment certificate (GIC) can have a fixed term, with
-            access depending on whether it is redeemable. CDIC covers eligible
-            deposits at member institutions up to CAD $100,000 per insured
-            category, including principal and interest.{" "}
-            <a
+            {t.rich("a_high_interest_savings_account_hisa_is", [<a
               className="text-primary underline"
-              href="https://www.cdic.ca/depositors/whats-covered/"
-            >
-              Check CDIC coverage
-            </a>
-            .
+              href="https://www.cdic.ca/depositors/whats-covered/" />])}
           </p>
         </section>
         <p>
-          <a
+          <LocalizedAnchor
             className="text-primary underline"
             href="/calculators/saving-goals-calculator"
           >
-            Estimate how long it may take to reach a savings target
-          </a>
+            {t("estimate_how_long_it_may_take_to")}
+          </LocalizedAnchor>
           .
         </p>
       </main>

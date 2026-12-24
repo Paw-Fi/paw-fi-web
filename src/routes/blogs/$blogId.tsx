@@ -36,18 +36,15 @@ import {
   fetchSubredditBlogBySlug,
   fetchSubredditBlogs,
 } from "@/services/reddit-blog-service";
+import { useLocale, useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { getT } from "@/i18n/store";
 
 const Markdown = lazy(() =>
   import("@/components/ui/markdown").then((module) => ({
     default: module.Markdown,
   })),
 );
-
-const BLOG_BUDGETING_PROMPT = `I'm exploring Moneko as a budgeting app. How could it help me build better budgeting habits and stay on top of everyday spending, and how does it compare with apps like YNAB, Monarch Money, Copilot, and EveryDollar?
-
-I'm especially interested in the convenience of managing expenses through WhatsApp. Please explain how capturing an expense with a message, receipt photo, voice note, or spending notification could make budgeting feel easier in the moment than opening an app and entering everything manually. I'd also like to understand how that fits with Moneko's AI spending insights, shared household budgeting, bill splitting, recurring expenses, multi-currency support, and cashflow visibility.
-
-Please keep the answer concise, practical, and easy to scan. A simple comparison table followed by a few short sections would be helpful. Highlight what makes Moneko different, who it may suit best, and why a WhatsApp-first approach could make it easier to keep a budget up to date. Keep the comparison balanced and grounded in publicly described features.`;
 
 export const Route = createFileRoute("/blogs/$blogId")({
   component: BlogDetailPage,
@@ -79,11 +76,12 @@ export const Route = createFileRoute("/blogs/$blogId")({
 
     return { blog: staticBlog, allBlogs: staticBlogs };
   },
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "blogs_blogId");
     const blog = loaderData?.blog;
 
     if (!blog) {
-      return { title: "Blog Not Found" };
+      return { title: t("blog_not_found") };
     }
 
     const title = blog.seo?.metaTitle || blog.title;
@@ -114,6 +112,8 @@ export const Route = createFileRoute("/blogs/$blogId")({
 });
 
 function BlogDetailPage() {
+  const t = useT("blogs_blogId");
+  const locale = useLocale();
   const { blog, allBlogs } = Route.useLoaderData();
   const navigate = useNavigate();
   const pageUrl = getCanonicalUrl(`/blogs/${blog.slug}`);
@@ -164,8 +164,8 @@ function BlogDetailPage() {
       <div className="fixed right-0 bottom-5 left-0 z-50 mx-auto flex w-full max-w-[92%] justify-center sm:bottom-8 sm:max-w-max">
         <CompareWithChatGptButton
           source="blog-budgeting-chatgpt-sticky"
-          prompt={BLOG_BUDGETING_PROMPT}
-          label="Ask ChatGPT: Why Moneko Makes Budgeting Easier"
+          prompt={t("budgeting_prompt")}
+          label={t("ask_chatgpt_why_moneko_makes_budgeting_easier")}
           labelClassName="truncate"
           className="border-primary/20 bg-background/90 hover:bg-background text-foreground group w-full rounded-full px-4 shadow-[0_8px_30px_rgba(var(--primary),0.2)] backdrop-blur-md transition-all duration-300 sm:w-auto sm:px-6"
         />
@@ -193,20 +193,20 @@ function BlogDetailPage() {
               jobTitle: blog.author.title,
               image: blog.author.avatar,
               knowsAbout: [
-                "Personal Finance",
-                "Investment Strategy",
-                "Financial Planning",
-                "Portfolio Management",
-                "Financial Education",
-                "Risk Assessment",
-                "Retirement Planning",
-                "Asset Allocation",
+                t("personal_finance"),
+                t("investment_strategy"),
+                t("financial_planning"),
+                t("portfolio_management"),
+                t("financial_education"),
+                t("risk_assessment"),
+                t("retirement_planning"),
+                t("asset_allocation"),
               ],
               hasCredential: blog.author.title.includes("CFA")
-                ? "Chartered Financial Analyst"
+                ? t("chartered_financial_analyst")
                 : blog.author.title.includes("CFP")
-                  ? "Certified Financial Planner"
-                  : "Financial Professional",
+                  ? t("certified_financial_planner")
+                  : t("financial_professional"),
             },
             image: {
               "@type": "ImageObject",
@@ -231,19 +231,19 @@ function BlogDetailPage() {
               ],
             },
             wordCount,
-            timeRequired: `PT${blog.readTime}M`,
-            educationalLevel: "Beginner",
+            timeRequired: t("pt_m", { readTime: blog.readTime }),
+            educationalLevel: t("beginner"),
             isAccessibleForFree: true,
             inLanguage: "en-US",
             keywords:
               blog.seo?.keywords ||
               blog.tags?.map((tag) => tag.name).join(", ") ||
               "",
-            articleSection: "Financial Education",
-            genre: "Educational Content",
+            articleSection: t("financial_education"),
+            genre: t("educational_content"),
             audience: {
               "@type": "Audience",
-              audienceType: "Financial Learners",
+              audienceType: t("financial_learners"),
             },
             teaches: blog.tags?.map((tag) => tag.name) || [],
             about:
@@ -281,29 +281,29 @@ function BlogDetailPage() {
               logo: "https://moneko.io/logo192.png",
             },
             knowsAbout: [
-              "Personal Finance",
-              "Investment Strategy",
-              "Financial Planning",
-              "Portfolio Management",
-              "Financial Education",
-              "Risk Assessment",
-              "Retirement Planning",
-              "Asset Allocation",
-              "Budgeting",
-              "Debt Management",
+              t("personal_finance"),
+              t("investment_strategy"),
+              t("financial_planning"),
+              t("portfolio_management"),
+              t("financial_education"),
+              t("risk_assessment"),
+              t("retirement_planning"),
+              t("asset_allocation"),
+              t("budgeting"),
+              t("debt_management"),
             ],
             expertise: blog.author.title,
             hasCredential: blog.author.title.includes("CFA")
-              ? "Chartered Financial Analyst"
+              ? t("chartered_financial_analyst")
               : blog.author.title.includes("CFP")
-                ? "Certified Financial Planner"
-                : "Financial Professional",
+                ? t("certified_financial_planner")
+                : t("financial_professional"),
             alumniOf: blog.author.title.includes("CFA")
-              ? "CFA Institute"
+              ? t("cfa_institute")
               : undefined,
             memberOf: {
               "@type": "Organization",
-              name: "Financial Planning Association",
+              name: t("financial_planning_association"),
             },
           }}
         />
@@ -315,9 +315,9 @@ function BlogDetailPage() {
             "@type": "Organization",
             "@id": "https://moneko.io/#organization",
             name: "Moneko",
-            alternateName: "Moneko Financial Education Platform",
+            alternateName: t("moneko_financial_education_platform"),
             description:
-              "AI-powered financial education and budgeting platform providing personalized financial learning, calculators, and expert guidance",
+              t("ai_powered_financial_education_and_budgeting"),
             url: "https://moneko.io",
             logo: {
               "@type": "ImageObject",
@@ -328,31 +328,31 @@ function BlogDetailPage() {
             foundingDate: "2023",
             founder: {
               "@type": "Person",
-              name: "Moneko Team",
+              name: t("moneko_team"),
             },
             numberOfEmployees: "10-50",
-            industry: "Financial Technology",
+            industry: t("financial_technology"),
             knowsAbout: [
-              "Personal Finance Education",
-              "AI-Powered Financial Planning",
-              "Investment Education",
-              "Budgeting Tools",
-              "Financial Calculators",
-              "Retirement Planning",
-              "Emergency Fund Planning",
+              t("personal_finance_education"),
+              t("ai_powered_financial_planning"),
+              t("investment_education"),
+              t("budgeting_tools"),
+              t("financial_calculators"),
+              t("retirement_planning"),
+              t("emergency_fund_planning"),
             ],
             offers: [
               {
                 "@type": "Service",
-                name: "Financial Education Platform",
+                name: t("financial_education_platform"),
                 description:
-                  "Comprehensive financial education with AI-powered personalization",
+                  t("comprehensive_financial_education_with_ai"),
               },
               {
                 "@type": "Service",
-                name: "Financial Calculators",
+                name: t("financial_calculators"),
                 description:
-                  "Interactive calculators for retirement, mortgage, investment planning",
+                  t("interactive_calculators_for_retirement_mortgage"),
               },
             ],
             sameAs: [
@@ -362,7 +362,7 @@ function BlogDetailPage() {
             ],
             contactPoint: {
               "@type": "ContactPoint",
-              contactType: "Customer Support",
+              contactType: t("customer_support"),
               email: "hello@moneko.io",
             },
           }}
@@ -373,18 +373,18 @@ function BlogDetailPage() {
           type="faq"
           data={[
             {
-              question: `What is ${blog.title.toLowerCase().replace(/[?]/g, "")}?`,
+              question: t("what_is", { value: blog.title.toLowerCase().replace(/[?]/g, "") }),
               answer: blog.excerpt,
             },
             {
-              question: "How can Moneko help with financial planning?",
+              question: t("how_can_moneko_help_with_financial_planning"),
               answer:
-                "Moneko provides AI-powered financial education, interactive calculators, and personalized guidance to help you achieve your financial goals through expert-validated content and tools.",
+                t("moneko_provides_ai_powered_financial_education"),
             },
             {
-              question: "Is this financial advice suitable for beginners?",
+              question: t("is_this_financial_advice_suitable_for_beginners"),
               answer:
-                "Yes, all Moneko content is designed to be accessible for beginners while providing valuable insights for more experienced investors. Our expert authors break down complex topics into easy-to-understand concepts.",
+                t("yes_all_moneko_content_is_designed_to"),
             },
           ]}
         />
@@ -392,7 +392,7 @@ function BlogDetailPage() {
         <StructuredData
           type="breadcrumb"
           data={[
-            { name: "Blog", url: getCanonicalUrl("/blogs") },
+            { name: t("blog"), url: getCanonicalUrl("/blogs") },
             { name: blog.title, url: pageUrl },
           ]}
         />
@@ -415,37 +415,37 @@ function BlogDetailPage() {
               supply: [
                 {
                   "@type": "HowToSupply",
-                  name: "Financial Calculator",
+                  name: t("financial_calculator"),
                   requiredQuantity: "1",
                 },
                 {
                   "@type": "HowToSupply",
-                  name: "Financial Information",
+                  name: t("financial_information"),
                   requiredQuantity: "1",
                 },
               ],
               tool: [
                 {
                   "@type": "HowToTool",
-                  name: "Moneko Financial Calculators",
+                  name: t("moneko_financial_calculators"),
                   url: "https://moneko.io/calculators",
                 },
               ],
               steps: [
                 {
                   "@type": "HowToStep",
-                  text: "Read the comprehensive guide",
-                  name: "Learn the Concepts",
+                  text: t("read_the_comprehensive_guide"),
+                  name: t("learn_the_concepts"),
                 },
                 {
                   "@type": "HowToStep",
-                  text: "Use Moneko's calculators to apply the concepts",
-                  name: "Apply the Knowledge",
+                  text: t("use_monekos_calculators_to_apply_the_concepts"),
+                  name: t("apply_the_knowledge"),
                 },
                 {
                   "@type": "HowToStep",
-                  text: "Track your progress with Moneko's tools",
-                  name: "Monitor Results",
+                  text: t("track_your_progress_with_monekos_tools"),
+                  name: t("monitor_results"),
                 },
               ],
             }}
@@ -457,18 +457,18 @@ function BlogDetailPage() {
           type="educationalorganization"
           data={{
             "@type": "EducationalOrganization",
-            name: "Moneko Financial Education",
+            name: t("moneko_financial_education"),
             description:
-              "Professional financial education platform with CFA and CFP certified instructors",
+              t("professional_financial_education_platform_with"),
             url: "https://moneko.io",
             logo: "https://moneko.io/logo192.png",
-            hasCredential: ["CFA Institute Member", "CFP Board Member"],
-            educationalCredentialAwarded: "Financial Literacy Certificate",
+            hasCredential: [t("cfa_institute_member"), t("cfp_board_member")],
+            educationalCredentialAwarded: t("financial_literacy_certificate"),
             offers: {
               "@type": "EducationalOccupationalProgram",
-              name: "Personal Finance Mastery",
+              name: t("personal_finance_mastery"),
               description:
-                "Comprehensive financial education covering budgeting, investing, and retirement planning",
+                t("comprehensive_financial_education_covering"),
               provider: {
                 "@type": "Organization",
                 name: "Moneko",
@@ -486,13 +486,13 @@ function BlogDetailPage() {
             <BreadcrumbList>
               <BreadcrumbItem>
                 <BreadcrumbLink asChild>
-                  <Link to="/">Home</Link>
+                  <Link to="/">{t("home")}</Link>
                 </BreadcrumbLink>
               </BreadcrumbItem>
               <BreadcrumbSeparator />
               <BreadcrumbItem>
                 <BreadcrumbLink asChild>
-                  <Link to="/blogs">Blog</Link>
+                  <Link to="/blogs">{t("blog")}</Link>
                 </BreadcrumbLink>
               </BreadcrumbItem>
               <BreadcrumbSeparator />
@@ -541,14 +541,14 @@ function BlogDetailPage() {
             </div>
 
             <div className="text-muted-foreground flex items-center gap-4 text-sm">
-              <div>{formatDate(blog.publishedAt)}</div>
+              <div>{formatDate(blog.publishedAt, getLocaleInfo(locale).intl)}</div>
               <div className="flex items-center">
                 <FontAwesomeIcon
                   icon={faClock}
                   className="mr-1.5"
                   aria-hidden="true"
                 />
-                <span>{blog.readTime} min read</span>
+                <span>{t.rich("min_read", [], { readTime: blog.readTime })}</span>
               </div>
             </div>
           </div>
@@ -556,7 +556,7 @@ function BlogDetailPage() {
           <div className="relative mb-10 aspect-video w-full overflow-hidden rounded-2xl">
             <img
               src={blog.coverImage}
-              alt={`Cover image for ${blog.title}`}
+              alt={t("cover_image_for", { title: blog.title })}
               className="h-full w-full object-cover"
             />
             {!blog.hideCreditLabel && (
@@ -566,7 +566,7 @@ function BlogDetailPage() {
                 rel="noopener noreferrer"
                 className="bg-background/80 text-muted-foreground border-border absolute right-2 bottom-2 rounded-sm border px-2 py-1 text-xs backdrop-blur-sm"
               >
-                Image from Unsplash
+                {t("image_from_unsplash")}
               </a>
             )}
           </div>
@@ -600,11 +600,11 @@ function BlogDetailPage() {
 
             <div className="flex items-center gap-2">
               <span className="text-foreground text-sm font-medium">
-                Share:
+                {t("share")}
               </span>
               <button
                 onClick={shareOnTwitter}
-                aria-label="Share on X"
+                aria-label={t("share_on_x")}
                 className="bg-muted text-muted-foreground hover:bg-muted/80 rounded-full p-2 transition-colors"
               >
                 <FontAwesomeIcon
@@ -615,7 +615,7 @@ function BlogDetailPage() {
               </button>
               <button
                 onClick={shareOnFacebook}
-                aria-label="Share on Facebook"
+                aria-label={t("share_on_facebook")}
                 className="bg-muted text-muted-foreground hover:bg-muted/80 rounded-full p-2 transition-colors"
               >
                 <FontAwesomeIcon
@@ -626,7 +626,7 @@ function BlogDetailPage() {
               </button>
               <button
                 onClick={shareOnLinkedIn}
-                aria-label="Share on LinkedIn"
+                aria-label={t("share_on_linkedin")}
                 className="bg-muted text-muted-foreground hover:bg-muted/80 rounded-full p-2 transition-colors"
               >
                 <FontAwesomeIcon
@@ -642,7 +642,7 @@ function BlogDetailPage() {
         {relatedBlogs.length > 0 && (
           <div className="mt-16">
             <h2 className="text-foreground mb-6 text-2xl font-bold">
-              Related Articles
+              {t("related_articles")}
             </h2>
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {relatedBlogs.map((relatedBlog, index) => (
@@ -661,7 +661,7 @@ function BlogDetailPage() {
                     <div className="aspect-video overflow-hidden">
                       <OptimizedImage
                         src={relatedBlog.coverImage}
-                        alt={`Cover image for ${relatedBlog.title}`}
+                        alt={t("cover_image_for", { title: relatedBlog.title })}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         loading="lazy"
                       />

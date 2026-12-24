@@ -30,14 +30,18 @@ import { Helmet } from "@dr.pogodin/react-helmet";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
+import { useLocalized, useT } from "@/i18n/react";
 
-const META_TITLE = "Digital Envelope Budgeting App | The Moneko Pockets System";
-const META_DESCRIPTION =
-  "Use Moneko Pockets for digital envelope budgeting. Allocate income, track spending categories, move money between pockets, and plan goals from one app.";
-const META_KEYWORDS =
-  "envelope budgeting app, zero based budgeting system, digital envelope system, money allocation tool, visual budget tracker, financial goal setting app";
+const META_TITLE_MESSAGES = "t:pockets-system.digital_envelope_budgeting_app_the_moneko";
+const META_DESCRIPTION_MESSAGES =
+  "t:pockets-system.use_moneko_pockets_for_digital_envelope";
+const META_KEYWORDS_MESSAGES =
+  "t:pockets-system.envelope_budgeting_app_zero_based_budgeting";
 
 export function PocketsSystemRouteComponent() {
+  const t = useT("pockets-system");
+  const META_TITLE = useLocalized(META_TITLE_MESSAGES);
+  const META_DESCRIPTION = useLocalized(META_DESCRIPTION_MESSAGES);
   const navigate = useNavigate();
   const pageUrl = getCanonicalUrl("/features/pockets-system");
 
@@ -56,36 +60,36 @@ export function PocketsSystemRouteComponent() {
             {
               "@type": "ListItem",
               position: 1,
-              name: "Home",
+              name: t("home"),
               item: "https://moneko.io",
             },
             {
               "@type": "ListItem",
               position: 2,
-              name: "Features",
+              name: t("features"),
               item: "https://moneko.io/features",
             },
-            { "@type": "ListItem", position: 3, name: "Pockets System" },
+            { "@type": "ListItem", position: 3, name: t("pockets_system") },
           ],
         },
       },
       {
         "@type": "HowTo",
-        name: "How to Use the Digital Envelope System",
+        name: t("how_to_use_the_digital_envelope_system"),
         description:
-          "Learn how to use Moneko Pockets for Zero-Based Budgeting.",
+          t("learn_how_to_use_moneko_pockets_for"),
         step: [
           {
             "@type": "HowToStep",
-            text: "Create pockets for different spending categories like Rent, Groceries, or Travel.",
+            text: t("create_pockets_for_different_spending_categories"),
           },
           {
             "@type": "HowToStep",
-            text: "Allocate your monthly income into these pockets until every dollar has a job.",
+            text: t("allocate_your_monthly_income_into_these_pockets"),
           },
           {
             "@type": "HowToStep",
-            text: "Track spending in real-time and adjust allocations if priorities change.",
+            text: t("track_spending_in_real_time_and_adjust"),
           },
         ],
       },
@@ -118,19 +122,13 @@ export function PocketsSystemRouteComponent() {
             >
               <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
                 <Wallet className="h-3 w-3 fill-current" />
-                Zero-Based Budgeting Methodology
+                {t("zero_based_budgeting_methodology")}
               </span>
               <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
-                Master the Digital <br />
-                <span className="text-gray-400 dark:text-gray-600">
-                  Envelope System.
-                </span>
+                {t.rich("master_the_digital_envelope_system", [<br />, <span className="text-gray-400 dark:text-gray-600" />])}
               </h1>
               <p className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
-                Moneko Pockets bring the classic envelope budgeting method into
-                the modern era. Use a visual, low-friction way to{" "}
-                <strong>give every dollar a job</strong> and ensure you never
-                lose sight of category limits.
+                {t.rich("moneko_pockets_bring_the_classic_envelope", [<strong />])}
               </p>
             </motion.div>
 
@@ -152,11 +150,10 @@ export function PocketsSystemRouteComponent() {
           <BentoCard className="flex flex-col overflow-hidden border border-gray-200 bg-gray-50 md:col-span-2 md:flex-row dark:border-gray-800 dark:bg-gray-900">
             <div className="relative z-10 order-2 flex flex-1 flex-col justify-center p-8 md:order-1 md:p-12">
               <h3 className="mb-4 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Visual & Liquid.
+                {t("visual_liquid")}
               </h3>
               <p className="max-w-sm text-lg leading-relaxed text-slate-500 dark:text-slate-400">
-                Pockets fill up like liquid containers. Watch them drain as you
-                spend, giving you an intuitive sense of your financial health.
+                {t("pockets_fill_up_like_liquid_containers_watch")}
               </p>
             </div>
             <div className="relative order-1 flex min-h-[400px] flex-1 items-end justify-center bg-gradient-to-b from-transparent to-black/5 py-12 md:order-2 md:min-h-auto dark:to-white/5">
@@ -171,11 +168,10 @@ export function PocketsSystemRouteComponent() {
                 <RefreshCw className="h-5 w-5" />
               </div>
               <h3 className="mb-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Roll With Punches
+                {t("roll_with_punches")}
               </h3>
               <p className="text-base text-slate-500 dark:text-slate-400">
-                Overspent on groceries? Instantly move funds from 'Dining Out'
-                with a single tap.
+                {t("overspent_on_groceries_instantly_move_funds_from")}
               </p>
             </div>
             <div className="relative flex w-full flex-1 items-center justify-center overflow-hidden p-8">
@@ -190,12 +186,10 @@ export function PocketsSystemRouteComponent() {
                 <Target className="h-5 w-5" />
               </div>
               <h3 className="mb-4 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Goal Sinking Funds.
+                {t("goal_sinking_funds")}
               </h3>
               <p className="max-w-md text-lg leading-relaxed text-slate-500 dark:text-slate-400">
-                Whether it's an emergency fund or a dream vacation, Pockets
-                serve as dedicated sinking funds. Monitor progress and celebrate
-                milestones.
+                {t("whether_its_an_emergency_fund_or_a")}
               </p>
             </div>
             <div className="relative flex min-h-[300px] flex-1 items-center justify-center bg-gradient-to-t from-transparent to-white/50 p-8 dark:to-black/50">
@@ -209,11 +203,10 @@ export function PocketsSystemRouteComponent() {
           <div className="mx-auto max-w-3xl space-y-12">
             <div className="text-center">
               <h2 className="mb-4 text-3xl font-bold text-slate-900 dark:text-white">
-                Why Zero-Based Budgeting?
+                {t("why_zero_based_budgeting")}
               </h2>
               <p className="text-slate-600 dark:text-slate-400">
-                A practical way to reduce category creep before it becomes
-                month-end cleanup.
+                {t("a_practical_way_to_reduce_category_creep")}
               </p>
             </div>
             <div className="grid gap-8 md:grid-cols-2">
@@ -221,11 +214,10 @@ export function PocketsSystemRouteComponent() {
                 <CheckCircle2 className="h-6 w-6 shrink-0 text-slate-700 dark:text-slate-300" />
                 <div>
                   <h3 className="mb-1 font-bold text-slate-900 dark:text-white">
-                    Ends Decision Fatigue
+                    {t("ends_decision_fatigue")}
                   </h3>
                   <p className="text-sm text-slate-500">
-                    Decide where your money goes at the start of the month, not
-                    at the checkout counter.
+                    {t("decide_where_your_money_goes_at_the")}
                   </p>
                 </div>
               </div>
@@ -233,11 +225,10 @@ export function PocketsSystemRouteComponent() {
                 <CheckCircle2 className="h-6 w-6 shrink-0 text-slate-700 dark:text-slate-300" />
                 <div>
                   <h3 className="mb-1 font-bold text-slate-900 dark:text-white">
-                    Identifies Leakage
+                    {t("identifies_leakage")}
                   </h3>
                   <p className="text-sm text-slate-500">
-                    Uncover hidden subscription costs and impulsive spending
-                    habits instantly.
+                    {t("uncover_hidden_subscription_costs_and_impulsive")}
                   </p>
                 </div>
               </div>
@@ -248,10 +239,10 @@ export function PocketsSystemRouteComponent() {
         {/* Bottom CTA */}
         <section className="container mx-auto px-4 py-24 text-center">
           <h2 className="mb-6 text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Ready to organize your finances?
+            {t("ready_to_organize_your_finances")}
           </h2>
           <p className="mx-auto mb-10 max-w-xl text-lg text-slate-600 dark:text-slate-400">
-            Try the Moneko Pockets method to organize your cash flow.
+            {t("try_the_moneko_pockets_method_to_organize")}
           </p>
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
             <AppleDownloadButton />
@@ -259,10 +250,10 @@ export function PocketsSystemRouteComponent() {
           </div>
           <div className="mt-12 flex items-center justify-center gap-8 text-sm font-medium text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" /> Security-focused
+              <ShieldCheck className="h-4 w-4" />{" "}{t("security_focused")}
             </span>
             <span className="flex items-center gap-2">
-              <Zap className="h-4 w-4" /> Instant Sync
+              <Zap className="h-4 w-4" />{" "}{t("instant_sync")}
             </span>
           </div>
         </section>
@@ -274,6 +265,7 @@ export function PocketsSystemRouteComponent() {
 // --- Visual Components ---
 
 const PocketsLiquidVisual = () => {
+  const t = useT("pockets-system");
   const currencySymbol = getCurrencySymbolBasedOnTimeZone();
   const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -309,9 +301,9 @@ const PocketsLiquidVisual = () => {
   };
 
   const pockets = [
-    { name: "Rent", total: 1200, spent: 1200, color: "#ef4444" }, // red-500
-    { name: "Food", total: 500, spent: 320, color: "#f97316" }, // orange-500
-    { name: "Fun", total: 200, spent: 170, color: "#a855f7" }, // purple-500
+    { name: t("rent"), total: 1200, spent: 1200, color: "#ef4444" }, // red-500
+    { name: t("food"), total: 500, spent: 320, color: "#f97316" }, // orange-500
+    { name: t("fun"), total: 200, spent: 170, color: "#a855f7" }, // purple-500
   ];
 
   return (
@@ -391,6 +383,7 @@ const PocketsLiquidVisual = () => {
 };
 
 const FlexibleMovementVisual = () => {
+  const t = useT("pockets-system");
   return (
     <div className="relative z-10 flex w-full max-w-[320px] items-center gap-4">
       <div className="flex-1 scale-90 rounded-2xl border border-slate-200 bg-white p-4 opacity-60 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -405,7 +398,7 @@ const FlexibleMovementVisual = () => {
 
       <div className="flex flex-col items-center gap-2 text-slate-400">
         <div className="rounded bg-green-100 px-2 py-1 font-mono text-xs text-green-600 dark:bg-green-900/30 dark:text-green-400">
-          Moving $20
+          {t("moving_20")}
         </div>
         <Layers className="h-5 w-5 animate-pulse text-green-500" />
       </div>
@@ -415,7 +408,7 @@ const FlexibleMovementVisual = () => {
           <Wallet className="h-4 w-4" />
         </div>
         <div className="mb-1 text-sm font-medium text-slate-800 dark:text-slate-200">
-          Groceries
+          {t("groceries")}
         </div>
         <div className="text-xs font-bold text-orange-500">+ $20.00</div>
         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -436,6 +429,7 @@ const FlexibleMovementVisual = () => {
 };
 
 const GoalTrackingVisual = () => {
+  const t = useT("pockets-system");
   const currencySymbol = getCurrencySymbolBasedOnTimeZone();
   return (
     <div className="z-10 w-full max-w-[300px] space-y-4">
@@ -446,10 +440,10 @@ const GoalTrackingVisual = () => {
           </div>
           <div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">
-              Dream Trip
+              {t("dream_trip")}
             </div>
             <div className="text-xs text-slate-500">
-              Goal: {currencySymbol}3,000
+              {t.rich("goal_3_000", [], { currencySymbol })}
             </div>
           </div>
         </div>
@@ -476,10 +470,10 @@ const GoalTrackingVisual = () => {
         </div>
       </div>
       <div className="flex justify-between px-4 text-xs text-slate-400">
-        <span>Jan</span>
-        <span>Feb</span>
-        <span>Mar</span>
-        <span>Apr</span>
+        <span>{t("jan")}</span>
+        <span>{t("feb")}</span>
+        <span>{t("mar")}</span>
+        <span>{t("apr")}</span>
       </div>
     </div>
   );

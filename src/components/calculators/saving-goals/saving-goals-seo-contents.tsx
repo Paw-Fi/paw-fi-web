@@ -1,40 +1,44 @@
 import { FaqSection } from '@/components/ui/faq-section';
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
-const savingGoalsFaqData = [
+const savingGoalsFaqDataMessages = [
   {
-    question: "How much should I save each month?",
-    answer: "The amount you should save monthly depends on your goal, timeframe, and financial situation. Financial experts often recommend saving at least 20% of your income, but this can vary. Our saving goals calculator can help you determine the specific amount needed to reach your target."
+    question: "t:calc-saving-goals.how_much_should_i_save_each_month",
+    answer: "t:calc-saving-goals.the_amount_you_should_save_monthly_depends"
   },
   {
-    question: "Where should I keep my savings?",
-    answer: "The best place to keep your savings depends on your time horizon and risk tolerance. For short-term goals (under 3 years), consider high-yield savings accounts or certificates of deposit (CDs). For medium-term goals (3-10 years), you might consider a mix of CDs, bonds, and some conservative investments. For long-term goals (over 10 years), investment accounts may provide better growth potential."
+    question: "t:calc-saving-goals.where_should_i_keep_my_savings",
+    answer: "t:calc-saving-goals.the_best_place_to_keep_your_savings"
   },
   {
-    question: "What if I can't meet my saving target?",
-    answer: "If you're struggling to meet your saving target, you have several options: extend your timeframe, reduce your target amount, increase your income through side hustles or career advancement, or cut expenses more aggressively. The key is to adjust your plan rather than abandoning it entirely."
+    question: "t:calc-saving-goals.what_if_i_cant_meet_my_saving",
+    answer: "t:calc-saving-goals.if_youre_struggling_to_meet_your_saving"
   },
   {
-    question: "Should I save or pay off debt first?",
-    answer: "Generally, it's best to first build a small emergency fund (1-2 months of expenses), then focus on paying off high-interest debt (like credit cards), and then return to building your full savings. However, you might continue making minimum contributions to long-term goals like retirement even while paying down debt."
+    question: "t:calc-saving-goals.should_i_save_or_pay_off_debt",
+    answer: "t:calc-saving-goals.generally_its_best_to_first_build_a"
   }
 ];
 
 export const SavingGoalsSEOContent = () => {
+  const t = useT("calc-saving-goals");
+  const savingGoalsFaqData = useLocalized(savingGoalsFaqDataMessages);
   return (
     <section className="max-w-5xl mx-auto mt-16 mb-20 px-4 md:px-6 text-foreground dark:text-dark-foreground font-sans">
       <div className="mb-12 text-center">
-        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">Achieving Your Saving Goals</h2>
+        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("achieving_your_saving_goals")}</h2>
         <div className="w-20 h-1 bg-gradient-to-r from-teal-500 to-cyan-600 mx-auto mb-6 rounded-full"></div>
         <p className="text-lg md:text-xl max-w-3xl mx-auto text-muted-foreground dark:text-dark-muted-foreground">
-          Learn how to set, track, and achieve your financial saving goals with effective strategies
+          {t("learn_how_to_set_track_and_achieve")}
         </p>
       </div>
 
       {/* Introduction Card */}
       <div className="bg-card dark:bg-dark-card rounded-2xl shadow-sm p-6 md:p-8 mb-10 border border-subtle-border dark:border-dark-subtle-border">
-        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">How Do Saving Goals Work?</h3>
+        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("how_do_saving_goals_work")}</h3>
         <p className="text-muted-foreground dark:text-dark-muted-foreground leading-relaxed">
-          Saving goals are specific financial targets that you set to accumulate a certain amount of money by a particular date. Whether you're saving for a down payment on a house, a dream vacation, education expenses, or an emergency fund, having clear goals helps you stay motivated and on track. A saving goals calculator helps you determine how much you need to save regularly to reach your target amount within your desired timeframe, taking into account your initial savings, regular contributions, and potential interest earnings.
+          {t("saving_goals_are_specific_financial_targets_that")}
         </p>
       </div>
 
@@ -47,15 +51,15 @@ export const SavingGoalsSEOContent = () => {
                 <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Key Saving Terms</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("key_saving_terms")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { term: 'Target Amount', def: 'The total sum of money you aim to accumulate for your specific goal.' },
-              { term: 'Time Horizon', def: 'The period over which you plan to save to reach your target amount.' },
-              { term: 'Initial Deposit', def: 'The amount you already have saved toward your goal when you begin your saving plan.' },
-              { term: 'Regular Contribution', def: 'The amount you plan to add to your savings on a recurring basis (weekly, monthly, etc.).' },
-              { term: 'Interest Rate', def: 'The percentage at which your savings grow over time through interest earnings.' }
+              { term: t("target_amount_3"), def: t("the_total_sum_of_money_you_aim") },
+              { term: t("time_horizon_2"), def: t("the_period_over_which_you_plan_to") },
+              { term: t("initial_deposit"), def: t("the_amount_you_already_have_saved_toward") },
+              { term: t("regular_contribution"), def: t("the_amount_you_plan_to_add_to") },
+              { term: t("interest_rate"), def: t("the_percentage_at_which_your_savings_grow") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-primary dark:text-dark-primary min-w-[120px] md:min-w-[140px]">{item.term}:</span>
@@ -73,15 +77,15 @@ export const SavingGoalsSEOContent = () => {
                 <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Benefits of Setting Saving Goals</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("benefits_of_setting_saving_goals")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { benefit: 'Clarity', desc: 'Provides a clear target and timeline, making your financial planning more concrete and actionable.' },
-              { benefit: 'Motivation', desc: 'Helps maintain focus and discipline by giving you a specific purpose for saving money.' },
-              { benefit: 'Progress Tracking', desc: 'Allows you to measure your progress and make adjustments to your saving strategy as needed.' },
-              { benefit: 'Financial Security', desc: 'Builds a financial safety net for expected expenses and unexpected emergencies.' },
-              { benefit: 'Reduced Stress', desc: 'Alleviates financial anxiety by preparing in advance for major expenses.' }
+              { benefit: t("clarity"), desc: t("provides_a_clear_target_and_timeline_making") },
+              { benefit: t("motivation"), desc: t("helps_maintain_focus_and_discipline_by_giving") },
+              { benefit: t("progress_tracking"), desc: t("allows_you_to_measure_your_progress_and") },
+              { benefit: t("financial_security"), desc: t("builds_a_financial_safety_net_for_expected") },
+              { benefit: t("reduced_stress"), desc: t("alleviates_financial_anxiety_by_preparing_in") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-secondary dark:text-dark-secondary min-w-[120px] md:min-w-[140px]">{item.benefit}:</span>
@@ -100,14 +104,14 @@ export const SavingGoalsSEOContent = () => {
               <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Smart Saving Strategies</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("smart_saving_strategies")}</h3>
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[
             {
-              tip: "Automate Your Savings",
-              desc: "Set up automatic transfers to your savings account on payday to ensure consistent contributions before you have a chance to spend the money.",
+              tip: t("automate_your_savings"),
+              desc: t("set_up_automatic_transfers_to_your_savings"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
@@ -115,8 +119,8 @@ export const SavingGoalsSEOContent = () => {
               )
             },
             {
-              tip: "Use the 50/30/20 Rule",
-              desc: "Allocate 50% of your income to needs, 30% to wants, and 20% to savings and debt repayment to maintain a balanced financial approach.",
+              tip: t("use_the_50_30_20_rule"),
+              desc: t("allocate_50_of_your_income_to_needs"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" />
@@ -125,8 +129,8 @@ export const SavingGoalsSEOContent = () => {
               )
             },
             {
-              tip: "Create Multiple Saving Buckets",
-              desc: "Separate your savings into different accounts or categories for specific goals to better track progress and reduce the temptation to use funds for other purposes.",
+              tip: t("create_multiple_saving_buckets"),
+              desc: t("separate_your_savings_into_different_accounts_or"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 13a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
@@ -134,8 +138,8 @@ export const SavingGoalsSEOContent = () => {
               )
             },
             {
-              tip: "Cut Unnecessary Expenses",
-              desc: "Regularly review your spending to identify and eliminate non-essential expenses, redirecting those funds toward your saving goals.",
+              tip: t("cut_unnecessary_expenses"),
+              desc: t("regularly_review_your_spending_to_identify_and"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M5 2a2 2 0 00-2 2v14l3.5-2 3.5 2 3.5-2 3.5 2V4a2 2 0 00-2-2H5zm4.707 3.707a1 1 0 00-1.414-1.414l-3 3a1 1 0 000 1.414l3 3a1 1 0 001.414-1.414L8.414 9H10a3 3 0 013 3v1a1 1 0 102 0v-1a5 5 0 00-5-5H8.414l1.293-1.293z" clipRule="evenodd" />
@@ -164,49 +168,49 @@ export const SavingGoalsSEOContent = () => {
               <path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Setting SMART Saving Goals</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("setting_smart_saving_goals")}</h3>
         </div>
         
         <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6 leading-relaxed">
-          SMART is an acronym that stands for Specific, Measurable, Achievable, Relevant, and Time-bound. Using the SMART framework can help you create effective saving goals that you're more likely to achieve.
+          {t("smart_is_an_acronym_that_stands_for")}
         </p>
         
         <div className="bg-card dark:bg-dark-card rounded-xl p-5 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-          <h4 className="font-semibold text-foreground dark:text-dark-foreground mb-3">The SMART Framework:</h4>
+          <h4 className="font-semibold text-foreground dark:text-dark-foreground mb-3">{t("the_smart_framework")}</h4>
           <ul className="space-y-3">
             <li className="flex items-start">
-              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">S</span>
+              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">{t("s")}</span>
               <div>
-                <span className="font-semibold text-foreground dark:text-dark-foreground">Specific:</span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">Define your goal clearly. Instead of "save money for a car," specify "save $10,000 for a down payment on a Toyota Camry."</span>
+                <span className="font-semibold text-foreground dark:text-dark-foreground">{t("specific")}</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">{t("define_your_goal_clearly_instead_of_save")}</span>
               </div>
             </li>
             <li className="flex items-start">
-              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">M</span>
+              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">{t("m")}</span>
               <div>
-                <span className="font-semibold text-foreground dark:text-dark-foreground">Measurable:</span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">Establish concrete criteria for measuring progress. Track how much you've saved and how close you are to your target amount.</span>
+                <span className="font-semibold text-foreground dark:text-dark-foreground">{t("measurable")}</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">{t("establish_concrete_criteria_for_measuring")}</span>
               </div>
             </li>
             <li className="flex items-start">
-              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">A</span>
+              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">{t("a")}</span>
               <div>
-                <span className="font-semibold text-foreground dark:text-dark-foreground">Achievable:</span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">Set goals that are realistic given your income and expenses. Saving 80% of your income might not be achievable, but 15-20% could be.</span>
+                <span className="font-semibold text-foreground dark:text-dark-foreground">{t("achievable")}</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">{t("set_goals_that_are_realistic_given_your")}</span>
               </div>
             </li>
             <li className="flex items-start">
-              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">R</span>
+              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">{t("r")}</span>
               <div>
-                <span className="font-semibold text-foreground dark:text-dark-foreground">Relevant:</span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">Ensure your goal aligns with your broader financial plans and life objectives. The goal should matter to you personally.</span>
+                <span className="font-semibold text-foreground dark:text-dark-foreground">{t("relevant")}</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">{t("ensure_your_goal_aligns_with_your_broader")}</span>
               </div>
             </li>
             <li className="flex items-start">
-              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">T</span>
+              <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 flex items-center justify-center mr-3 text-xs font-bold mt-0.5">{t("t")}</span>
               <div>
-                <span className="font-semibold text-foreground dark:text-dark-foreground">Time-bound:</span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">Set a deadline for your goal. "Save $10,000 for a car down payment by December 31, 2026" gives you a clear timeframe.</span>
+                <span className="font-semibold text-foreground dark:text-dark-foreground">{t("time_bound")}</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground ml-1">{t("set_a_deadline_for_your_goal_save")}</span>
               </div>
             </li>
           </ul>
@@ -218,13 +222,13 @@ export const SavingGoalsSEOContent = () => {
 
       {/* CTA Section */}
       <div className="mt-12 text-center">
-        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">Ready to explore other calculators?</p>
-        <a href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-purple-600 text-white font-medium rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors duration-200">
-          Try Our Calculators
+        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">{t("ready_to_explore_other_calculators")}</p>
+        <LocalizedAnchor href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-purple-600 text-white font-medium rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors duration-200">
+          {t("try_our_calculators")}
           <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor">
             <path fillRule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clipRule="evenodd" />
           </svg>
-        </a>
+        </LocalizedAnchor>
       </div>
     </section>
   );

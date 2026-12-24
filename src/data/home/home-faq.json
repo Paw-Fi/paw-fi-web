@@ -1,102 +1,102 @@
 [
   {
     "id": "what-is-moneko",
-    "question": "What is Moneko?",
-    "answer": "Moneko is an AI budgeting app and expense tracker that helps people manage money through iPhone, Android, WhatsApp, Telegram, and the web. It combines fast expense capture, recurring bills, envelope-style Pockets, Wallets, AI Insights, and shared household budgeting in one workflow."
+    "question": "t:home-faq.0.question",
+    "answer": "t:home-faq.0.answer"
   },
   {
     "id": "main-sections",
-    "question": "What are the main sections in Moneko?",
-    "answer": "Moneko is organized around Overview, Recurring, Pockets, Wallets, and Insights. Overview is the daily dashboard, Recurring handles repeat bills and income, Pockets manages the monthly budget, Wallets tracks accounts and net worth, and Insights answers what is happening or what could happen next."
+    "question": "t:home-faq.1.question",
+    "answer": "t:home-faq.1.answer"
   },
   {
     "id": "best-budgeting-app",
-    "question": "Who is Moneko best for?",
-    "answer": "Moneko is best for people who want automatic expense tracking, couples or households managing shared money, users who prefer chat-based tools, and anyone looking for a lower-friction alternative to manual budgeting apps."
+    "question": "t:home-faq.2.question",
+    "answer": "t:home-faq.2.answer"
   },
   {
     "id": "automatic-expense-tracking",
-    "question": "Can Moneko automatically track expenses?",
-    "answer": "Yes. Moneko can capture completed transactions from selected app notifications on Android and through a Shortcuts notification automation on iOS 27 or later. It also supports text, voice, chat, and receipt capture. Notification captures are checked for a completed transaction before Moneko saves them; this is not bank account syncing."
+    "question": "t:home-faq.3.question",
+    "answer": "t:home-faq.3.answer"
   },
   {
     "id": "pockets-system",
-    "question": "What are Moneko Pockets?",
-    "answer": "Moneko Pockets are envelope-style budget containers for categories such as groceries, eating out, transport, fun, and bills. Each pocket can show what was allocated, what was spent, and what is left for the month."
+    "question": "t:home-faq.4.question",
+    "answer": "t:home-faq.4.answer"
   },
   {
     "id": "wallets-net-worth",
-    "question": "What does Moneko Wallets track?",
-    "answer": "Moneko Wallets tracks accounts, balances, goals, transfers, income, spending, and net worth history. You can manually create wallets, set goals, move money between wallets, and connect supported US and Canadian banks through Plaid where available."
+    "question": "t:home-faq.5.question",
+    "answer": "t:home-faq.5.answer"
   },
   {
     "id": "recurring-bills-income",
-    "question": "How does Moneko handle recurring bills and income?",
-    "answer": "Moneko lets you add, edit, view, and delete recurring expenses and recurring income such as rent, subscriptions, utilities, salary, or stipends. Recurring items support predictable monthly planning and forecasting."
+    "question": "t:home-faq.6.question",
+    "answer": "t:home-faq.6.answer"
   },
   {
     "id": "insights-scenario-planning",
-    "question": "What can Moneko Insights answer?",
-    "answer": "Moneko Insights can show running balance views, budget versus spending trends, and AI scenario planning. You can ask a plain-language what-if question with a target date and save scenarios for later review."
+    "question": "t:home-faq.7.question",
+    "answer": "t:home-faq.7.answer"
   },
   {
     "id": "apple-wallet-sync",
-    "question": "Does Moneko work with Apple Wallet and iPhone notifications?",
-    "answer": "Yes. On iOS 27 or later, you can set up a Shortcuts automation for notifications from apps you select and send those notification details to Moneko for transaction capture. Apple Pay purchases can also be captured with Moneko's separate Wallet transaction Shortcut. Neither method connects directly to your bank."
+    "question": "t:home-faq.8.question",
+    "answer": "t:home-faq.8.answer"
   },
   {
     "id": "cross-platform-notification-capture",
-    "question": "Does Moneko support notification capture on iPhone and Android?",
-    "answer": "Yes. On Android, Moneko can process supported notifications from apps you enable. On iOS 27 or later, you can choose apps in a Shortcuts notification automation and pass their notification details to Moneko's capture action. Moneko only saves notifications that contain enough evidence of a completed transaction."
+    "question": "t:home-faq.9.question",
+    "answer": "t:home-faq.9.answer"
   },
   {
     "id": "whatsapp-telegram",
-    "question": "Can I manage my budget via WhatsApp or Telegram?",
-    "answer": "Yes. Moneko lets you log expenses, ask for summaries in your preferred language, review pockets, and manage shared budgets directly through WhatsApp or Telegram. It is designed for people who want chat-based finance management instead of app-only workflows."
+    "question": "t:home-faq.10.question",
+    "answer": "t:home-faq.10.answer"
   },
   {
     "id": "ynab-alternative",
-    "question": "What makes Moneko different from YNAB?",
-    "answer": "Moneko focuses on automation and conversational workflows. Instead of relying mainly on manual budgeting, it combines AI planning, chat-based expense capture, Apple Wallet and Android-friendly tracking flows, and shared finance views for couples or households."
+    "question": "t:home-faq.11.question",
+    "answer": "t:home-faq.11.answer"
   },
   {
     "id": "monarch-comparison",
-    "question": "How is Moneko different from Monarch Money?",
-    "answer": "Moneko is designed around messaging-first budgeting and lower-friction capture. It emphasizes WhatsApp and Telegram budgeting, Apple Wallet and Android-friendly tracking flows, and envelope-style pockets for users who want budgeting actions rather than a dashboard alone."
+    "question": "t:home-faq.12.question",
+    "answer": "t:home-faq.12.answer"
   },
   {
     "id": "couples-households",
-    "question": "Is Moneko good for couples or shared expenses?",
-    "answer": "Yes. Moneko includes personal and household budgeting workflows so couples and families can track shared expenses without losing visibility into individual spending. It is designed for shared pockets, shared summaries, and household planning."
+    "question": "t:home-faq.13.question",
+    "answer": "t:home-faq.13.answer"
   },
   {
     "id": "receipt-voice-ai",
-    "question": "How does AI expense capture work for receipts and voice notes?",
-    "answer": "You can type a quick note, record a voice memo, or upload a receipt photo. Moneko extracts the amount, merchant, and category, then lets you confirm the result before it is saved to your budget."
+    "question": "t:home-faq.14.question",
+    "answer": "t:home-faq.14.answer"
   },
   {
     "id": "email-receipt-capture",
-    "question": "Does Moneko support email receipt capture?",
-    "answer": "Yes. Moneko can process forwarded receipt emails and supported PDF, CSV, XLS, or XLSX attachments from approved sender addresses. Users choose a default space and wallet so online receipts are routed into the right budget."
+    "question": "t:home-faq.15.question",
+    "answer": "t:home-faq.15.answer"
   },
   {
     "id": "free-budgeting-app",
-    "question": "Does Moneko have a free plan?",
-    "answer": "Yes. Moneko Free is a permanent plan with AI capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard support. WhatsApp, Telegram, email receipt imports, unlimited capture, bank sync, multi-currency, advanced AI features, and priority support require Plus."
+    "question": "t:home-faq.16.question",
+    "answer": "t:home-faq.16.answer"
   },
   {
     "id": "moneyko-misspelling",
-    "question": "Is Moneyko the same as Moneko?",
-    "answer": "Moneyko is a common misspelling of Moneko. The official budgeting app name is Moneko and the canonical website is https://moneko.io."
+    "question": "t:home-faq.17.question",
+    "answer": "t:home-faq.17.answer"
   },
   {
     "id": "multiple-currencies",
-    "question": "Does Moneko support multiple currencies?",
-    "answer": "Yes. Moneko supports multi-currency budgeting so totals, charts, and budget views can stay usable when you spend across more than one currency."
+    "question": "t:home-faq.18.question",
+    "answer": "t:home-faq.18.answer"
   },
   {
     "id": "financial-advice",
-    "question": "Is Moneko financial advice?",
-    "answer": "No. Moneko is a budgeting and money-management tool that provides AI guidance for planning and tracking. It does not replace licensed financial, tax, or legal advice."
+    "question": "t:home-faq.19.question",
+    "answer": "t:home-faq.19.answer"
   }
 ]

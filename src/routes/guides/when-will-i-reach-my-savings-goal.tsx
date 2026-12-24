@@ -16,21 +16,25 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute(
   "/guides/when-will-i-reach-my-savings-goal",
 )({
   component: SavingsGoalTimelineGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_when-will-i-reach-my-savings-goal");
     const pageUrl = getCanonicalUrl(
       "/guides/when-will-i-reach-my-savings-goal",
     );
     const title =
-      "When Will I Reach My Savings Goal? | Calculator 2025 | Moneko";
+      t("when_will_i_reach_my_savings_goal");
     const description =
-      "Calculate exactly when you'll reach your savings goal with compound interest. Learn how to accelerate your timeline with higher contributions.";
+      t("calculate_exactly_when_youll_reach_your_savings");
     const keywords =
-      "savings goal calculator, when will I save, savings timeline, compound interest calculator, financial goal planning";
+      t("savings_goal_calculator_when_will_i_save");
 
     const meta = seo({
       title,
@@ -53,6 +57,7 @@ export const Route = createFileRoute(
 });
 
 function SavingsGoalTimelineGuide() {
+  const t = useT("guides_when-will-i-reach-my-savings-goal");
   const [savingsGoal, setSavingsGoal] = useState("");
   const [currentSavings, setCurrentSavings] = useState("");
   const [monthlyContribution, setMonthlyContribution] = useState("");
@@ -141,32 +146,32 @@ function SavingsGoalTimelineGuide() {
   const getTimelineCategory = (years: number) => {
     if (years <= 1)
       return {
-        category: "Very Soon",
+        category: t("very_soon"),
         color: "text-green-600 dark:text-green-400",
-        description: "Goal within reach this year!",
+        description: t("goal_within_reach_this_year"),
       };
     if (years <= 3)
       return {
-        category: "Short Term",
+        category: t("short_term"),
         color: "text-blue-600 dark:text-blue-400",
-        description: "Achievable in the near future",
+        description: t("achievable_in_the_near_future"),
       };
     if (years <= 7)
       return {
-        category: "Medium Term",
+        category: t("medium_term"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "Solid timeline for your goal",
+        description: t("solid_timeline_for_your_goal"),
       };
     if (years <= 15)
       return {
-        category: "Long Term",
+        category: t("long_term"),
         color: "text-orange-600 dark:text-orange-400",
-        description: "Requires patience and consistency",
+        description: t("requires_patience_and_consistency"),
       };
     return {
-      category: "Very Long Term",
+      category: t("very_long_term"),
       color: "text-red-600 dark:text-red-400",
-      description: "Consider increasing contributions",
+      description: t("consider_increasing_contributions"),
     };
   };
 
@@ -176,9 +181,9 @@ function SavingsGoalTimelineGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate When You'll Reach Your Savings Goal",
+          name: t("how_to_calculate_when_youll_reach_your"),
           description:
-            "Step-by-step guide to calculating your savings goal timeline using compound interest, monthly contributions, and current savings balance.",
+            t("step_by_step_guide_to_calculating_your"),
           totalTime: "PT10M",
           estimatedCost: {
             currency: "USD",
@@ -186,20 +191,20 @@ function SavingsGoalTimelineGuide() {
           },
           steps: [
             {
-              name: "Define Your Savings Goal",
-              text: "Set a specific dollar amount for your goal whether it's an emergency fund, vacation, down payment, or other financial objective.",
+              name: t("define_your_savings_goal"),
+              text: t("set_a_specific_dollar_amount_for_your"),
             },
             {
-              name: "Calculate Starting Position",
-              text: "Determine your current savings balance toward this specific goal and how much you can realistically save monthly.",
+              name: t("calculate_starting_position"),
+              text: t("determine_your_current_savings_balance_toward"),
             },
             {
-              name: "Factor in Interest or Returns",
-              text: "Include the interest rate or investment return you expect to earn on your savings over time.",
+              name: t("factor_in_interest_or_returns"),
+              text: t("include_the_interest_rate_or_investment_return"),
             },
             {
-              name: "Apply Compound Interest Formula",
-              text: "Use compound interest calculations to determine exactly when your growing balance will reach your target amount.",
+              name: t("apply_compound_interest_formula"),
+              text: t("use_compound_interest_calculations_to_determine"),
             },
           ],
         }}
@@ -210,29 +215,29 @@ function SavingsGoalTimelineGuide() {
         type="faq"
         data={[
           {
-            question: "How do I calculate when I'll reach my savings goal?",
+            question: t("how_do_i_calculate_when_ill_reach"),
             answer:
-              "Divide your remaining savings goal by your monthly contribution for simple savings, or use compound interest formulas if earning returns. The formula accounts for your current savings, monthly additions, and interest rate to project your timeline.",
+              t("divide_your_remaining_savings_goal_by_your"),
           },
           {
-            question: "What interest rate should I use for calculations?",
+            question: t("what_interest_rate_should_i_use_for"),
             answer:
-              "Use conservative estimates: 4-5% for high-yield savings accounts, 3-4% for CDs, 7-8% for diversified stock investments. For short-term goals (under 2 years), use savings account rates around 4-5%.",
+              t("use_conservative_estimates_4_5_for_high"),
           },
           {
-            question: "How can I reach my savings goal faster?",
+            question: t("how_can_i_reach_my_savings_goal"),
             answer:
-              "Increase monthly contributions, reduce expenses to save more, earn higher returns through appropriate investments, use windfalls like bonuses or tax refunds, or consider a side income to boost savings.",
+              t("increase_monthly_contributions_reduce_expenses"),
           },
           {
-            question: "Should I adjust my timeline for inflation?",
+            question: t("should_i_adjust_my_timeline_for_inflation"),
             answer:
-              "For long-term goals (5+ years), consider inflation's impact. A $50,000 goal today might need to be $60,000+ in 10 years. Factor in 2-3% annual inflation for more accurate planning.",
+              t("for_long_term_goals_5_years_consider"),
           },
           {
-            question: "What if I can't maintain consistent monthly savings?",
+            question: t("what_if_i_cant_maintain_consistent_monthly"),
             answer:
-              "Focus on what you can consistently afford rather than an ambitious amount you can't sustain. It's better to save $200 monthly consistently than $500 sporadically. Build flexibility into your plan.",
+              t("focus_on_what_you_can_consistently_afford"),
           },
         ]}
       />
@@ -245,55 +250,51 @@ function SavingsGoalTimelineGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            When Will I Reach My Savings Goal?
+            {t("when_will_i_reach_my_savings_goal_2")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Calculate your exact timeline to reach any savings goal with
-            compound interest and realistic planning.
+            {t("calculate_your_exact_timeline_to_reach_any")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Federal Reserve Interest Rate Data,
-              High-Yield Savings Account Surveys, Investment Return Benchmarks
+              {t.rich("data_sources_federal_reserve_interest_rate_data", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Savings Goal Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Savings Goal Timeline Calculator
+              {t("savings_goal_timeline_calculator")}
             </h2>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Goal Type
+                    {t("goal_type")}
                   </label>
                   <select
                     value={goalType}
                     onChange={(e) => setGoalType(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="general">General Savings</option>
-                    <option value="emergency">Emergency Fund</option>
-                    <option value="vacation">Vacation Fund</option>
-                    <option value="house">House Down Payment</option>
-                    <option value="car">Car Purchase</option>
-                    <option value="education">Education Fund</option>
+                    <option value="general">{t("general_savings")}</option>
+                    <option value="emergency">{t("emergency_fund")}</option>
+                    <option value="vacation">{t("vacation_fund")}</option>
+                    <option value="house">{t("house_down_payment")}</option>
+                    <option value="car">{t("car_purchase")}</option>
+                    <option value="education">{t("education_fund")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Savings Goal Amount ($)
+                    {t("savings_goal_amount")}
                   </label>
                   <input
                     type="number"
@@ -306,7 +307,7 @@ function SavingsGoalTimelineGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Current Savings ($)
+                    {t("current_savings")}
                   </label>
                   <input
                     type="number"
@@ -316,7 +317,7 @@ function SavingsGoalTimelineGuide() {
                     placeholder="5000"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Amount already saved toward this goal
+                    {t("amount_already_saved_toward_this_goal")}
                   </p>
                 </div>
               </div>
@@ -324,7 +325,7 @@ function SavingsGoalTimelineGuide() {
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly Contribution ($)
+                    {t("monthly_contribution")}
                   </label>
                   <input
                     type="number"
@@ -334,24 +335,24 @@ function SavingsGoalTimelineGuide() {
                     placeholder="500"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Amount you can consistently save monthly
+                    {t("amount_you_can_consistently_save_monthly")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Expected Annual Return (%)
+                    {t("expected_annual_return")}
                   </label>
                   <select
                     value={interestRate}
                     onChange={(e) => setInterestRate(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="0">0% (No interest)</option>
-                    <option value="4">4% (High-yield savings)</option>
-                    <option value="5">5% (CD/Conservative)</option>
-                    <option value="7">7% (Balanced investments)</option>
-                    <option value="9">9% (Stock market average)</option>
+                    <option value="0">{t("0_no_interest")}</option>
+                    <option value="4">{t("4_high_yield_savings")}</option>
+                    <option value="5">{t("5_cd_conservative")}</option>
+                    <option value="7">{t("7_balanced_investments")}</option>
+                    <option value="9">{t("9_stock_market_average")}</option>
                   </select>
                 </div>
               </div>
@@ -361,22 +362,22 @@ function SavingsGoalTimelineGuide() {
               <div className="mt-8 grid gap-6 lg:grid-cols-3">
                 <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                   <h3 className="mb-3 font-semibold text-blue-800 dark:text-blue-300">
-                    Timeline
+                    {t("timeline")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="text-center">
                       <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
                         {calculation.yearsToGoal < 1
-                          ? `${calculation.monthsToGoal} months`
-                          : `${calculation.yearsToGoal.toFixed(1)} years`}
+                          ? t("months", { monthsToGoal: calculation.monthsToGoal })
+                          : t("years", { yearsToGoal: calculation.yearsToGoal.toFixed(1) })}
                       </div>
                       <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
-                        Time to reach goal
+                        {t("time_to_reach_goal")}
                       </p>
                     </div>
                     <hr className="my-2 border-blue-200 dark:border-blue-700" />
                     <div className="text-center">
-                      <div className="font-semibold">Target Date</div>
+                      <div className="font-semibold">{t("target_date")}</div>
                       <div className="text-blue-600 dark:text-blue-400">
                         {formatDate(calculation.targetDate)}
                       </div>
@@ -386,30 +387,30 @@ function SavingsGoalTimelineGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Contributions
+                    {t("contributions")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Monthly Amount:</span>
+                      <span>{t("monthly_amount")}</span>
                       <span className="font-semibold">
                         ${parseFloat(monthlyContribution).toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Total Contributions:</span>
+                      <span>{t("total_contributions")}</span>
                       <span className="font-semibold">
                         ${calculation.totalContributions.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Interest Earned:</span>
+                      <span>{t("interest_earned")}</span>
                       <span className="font-semibold">
                         ${calculation.totalInterest.toLocaleString()}
                       </span>
                     </div>
                     <hr className="my-2 border-green-200 dark:border-green-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Final Amount:</span>
+                      <span>{t("final_amount")}</span>
                       <span className="text-green-600 dark:text-green-400">
                         ${calculation.finalAmount.toLocaleString()}
                       </span>
@@ -419,7 +420,7 @@ function SavingsGoalTimelineGuide() {
 
                 <div className="rounded-lg bg-purple-50 p-4 dark:bg-purple-900/20">
                   <h3 className="mb-3 font-semibold text-purple-800 dark:text-purple-300">
-                    Assessment
+                    {t("assessment")}
                   </h3>
                   <div className="space-y-3">
                     <div
@@ -439,7 +440,7 @@ function SavingsGoalTimelineGuide() {
                     {calculation.totalInterest > 0 && (
                       <div className="text-center">
                         <div className="text-sm text-gray-600 dark:text-gray-300">
-                          Interest Power
+                          {t("interest_power")}
                         </div>
                         <div className="font-semibold text-purple-600 dark:text-purple-400">
                           {(
@@ -450,7 +451,7 @@ function SavingsGoalTimelineGuide() {
                           %
                         </div>
                         <p className="text-xs text-gray-500">
-                          of final amount from compound interest
+                          {t("of_final_amount_from_compound_interest")}
                         </p>
                       </div>
                     )}
@@ -463,87 +464,87 @@ function SavingsGoalTimelineGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Savings Goal Timeline Key Takeaways"
+              title={t("savings_goal_timeline_key_takeaways")}
               points={[
-                "Compound interest significantly accelerates your timeline - even small rates make a big difference",
-                "Consistent monthly contributions are more important than large occasional deposits",
-                "Higher returns help but don't chase risky investments for short-term goals",
-                "Starting with any amount is better than waiting for the 'perfect' contribution amount",
-                "Review and adjust your timeline quarterly as your income and expenses change",
-                "Consider inflation for long-term goals - prices increase about 2-3% annually",
+                t("compound_interest_significantly_accelerates_your"),
+                t("consistent_monthly_contributions_are_more"),
+                t("higher_returns_help_but_dont_chase_risky"),
+                t("starting_with_any_amount_is_better_than"),
+                t("review_and_adjust_your_timeline_quarterly_as"),
+                t("consider_inflation_for_long_term_goals_prices"),
               ]}
             />
 
             <QuickFacts
-              title="Savings Goal Planning Quick Facts"
+              title={t("savings_goal_planning_quick_facts")}
               facts={[
                 {
-                  label: "Rule of 72",
-                  value: "72 ÷ interest rate",
+                  label: t("rule_of_72"),
+                  value: t("72_interest_rate"),
                   description:
-                    "Years to double your money (e.g., 72÷6% = 12 years)",
+                    t("years_to_double_your_money_e_g"),
                 },
                 {
-                  label: "Average Savings Rate 2025",
+                  label: t("average_savings_rate_2025"),
                   value: "4.5-5.0%",
                   description:
-                    "High-yield savings accounts currently available",
+                    t("high_yield_savings_accounts_currently_available"),
                 },
                 {
-                  label: "Stock Market Average",
-                  value: "7-8% annually",
-                  description: "Historical long-term average before inflation",
+                  label: t("stock_market_average"),
+                  value: t("7_8_annually"),
+                  description: t("historical_long_term_average_before_inflation"),
                 },
                 {
-                  label: "Recommended Timeline",
-                  value: "Under 5 years",
+                  label: t("recommended_timeline"),
+                  value: t("under_5_years"),
                   description:
-                    "For major financial goals to maintain motivation",
+                    t("for_major_financial_goals_to_maintain_motivation"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Savings Goal Strategy at a Glance"
+              title={t("savings_goal_strategy_at_a_glance")}
               items={[
                 {
-                  category: "Short-term Goals (1-2 years)",
+                  category: t("short_term_goals_1_2_years"),
                   details:
-                    "Use high-yield savings or CDs earning 4-5%. Prioritize safety over returns. Examples: vacation, emergency fund.",
+                    t("use_high_yield_savings_or_cds_earning"),
                 },
                 {
-                  category: "Medium-term Goals (3-7 years)",
+                  category: t("medium_term_goals_3_7_years"),
                   details:
-                    "Consider balanced investments or target-date funds earning 5-7%. Mix of safety and growth. Examples: house down payment.",
+                    t("consider_balanced_investments_or_target_date"),
                 },
                 {
-                  category: "Long-term Goals (8+ years)",
+                  category: t("long_term_goals_8_years"),
                   details:
-                    "Focus on growth investments like stock index funds earning 7-8%. Accept volatility for higher returns. Examples: retirement, education.",
+                    t("focus_on_growth_investments_like_stock_index"),
                 },
                 {
-                  category: "Acceleration Strategies",
+                  category: t("acceleration_strategies"),
                   details:
-                    "Increase contributions with raises, use bonuses/windfalls, reduce expenses, earn side income, optimize tax advantages.",
+                    t("increase_contributions_with_raises_use_bonuses"),
                 },
                 {
-                  category: "Common Mistakes",
+                  category: t("common_mistakes"),
                   details:
-                    "Unrealistic contribution amounts, chasing high-risk returns, not adjusting for inflation, giving up after setbacks.",
+                    t("unrealistic_contribution_amounts_chasing_high"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Ways to Reach Your Goals Faster"
+              title={t("smart_ways_to_reach_your_goals_faster")}
               level="beginner"
               tips={[
-                "Automate your savings so contributions happen without thinking - set up automatic transfers on payday",
-                "Use the '52-week challenge' approach - start small and gradually increase your monthly contributions",
-                "Round up purchases and save the difference using apps or bank programs",
-                "Redirect windfalls like tax refunds, bonuses, or gifts directly toward your goal",
-                "Track progress monthly and celebrate milestones to maintain motivation over time",
-                "Consider the 'pay yourself first' approach - save before paying discretionary expenses",
+                t("automate_your_savings_so_contributions_happen"),
+                t("use_the_52_week_challenge_approach_start"),
+                t("round_up_purchases_and_save_the_difference"),
+                t("redirect_windfalls_like_tax_refunds_bonuses_or"),
+                t("track_progress_monthly_and_celebrate_milestones"),
+                t("consider_the_pay_yourself_first_approach_save"),
               ]}
             />
           </div>
@@ -551,31 +552,30 @@ function SavingsGoalTimelineGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-teal-500 to-cyan-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Start Saving Systematically?
+              {t("ready_to_start_saving_systematically")}
             </h2>
             <p className="mb-6">
-              Use our detailed savings goal calculator to create a personalized
-              plan with automatic progress tracking.
+              {t("use_our_detailed_savings_goal_calculator_to")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/saving-goals-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-teal-600 transition-colors hover:bg-gray-100"
               >
-                Detailed Savings Calculator
-              </a>
-              <a
+                {t("detailed_savings_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-teal-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-teal-700"
               >
-                Compound Interest Calculator
-              </a>
+                {t("compound_interest_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/when-will-i-reach-my-savings-goal",
             )}

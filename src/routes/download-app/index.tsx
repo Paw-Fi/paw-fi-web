@@ -1,23 +1,30 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { APP_STORE_URL, PLAY_STORE_URL } from "@/lib/external-links";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 const fallbackUrl = "/";
 
 export const Route = createFileRoute("/download-app/")({
   component: AppLinkPage,
-  head: () => ({
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "download-app");
+  return ({
     meta: [
-      { title: "Get Moneko" },
+      { title: t("get_moneko") },
       {
         name: "description",
-        content: "Download Moneko for iPhone or Android.",
+        content: t("download_moneko_for_iphone_or_android"),
       },
     ],
-  }),
+  });
+},
 });
 
 function AppLinkPage() {
+  const t = useT("download-app");
   const [destination, setDestination] = useState(fallbackUrl);
 
   useEffect(() => {
@@ -42,26 +49,22 @@ function AppLinkPage() {
           className="mx-auto rounded-2xl shadow-sm"
         />
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">
-          Opening Moneko
+          {t("opening_moneko")}
         </h1>
         <p className="mt-3 text-base leading-6 text-slate-600 dark:text-slate-300">
-          Taking you to the best place to download the app.
+          {t("taking_you_to_the_best_place_to")}
         </p>
         <div
           className="mx-auto mt-6 h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-violet-600 motion-reduce:animate-none dark:border-slate-700 dark:border-t-violet-400"
           aria-hidden="true"
         />
         <p className="mt-8 text-sm leading-6 text-slate-600 dark:text-slate-300">
-          Not redirected?{" "}
-          <a
+          {t.rich("not_redirected_click_here_to_continue", [<LocalizedAnchor
             href={destination}
-            className="font-semibold text-violet-700 underline decoration-violet-300 underline-offset-4 transition-colors hover:text-violet-900 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600 dark:text-violet-300 dark:hover:text-violet-100"
-          >
-            Click here to continue.
-          </a>
+            className="font-semibold text-violet-700 underline decoration-violet-300 underline-offset-4 transition-colors hover:text-violet-900 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600 dark:text-violet-300 dark:hover:text-violet-100" />])}
         </p>
         <p className="sr-only" aria-live="polite">
-          Redirecting to the download page.
+          {t("redirecting_to_the_download_page")}
         </p>
       </section>
     </main>

@@ -27,8 +27,11 @@ import { Footer } from "@/components/homepage/footer";
 const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
 
 export const Route = createFileRoute("/passive-income/high-interest-portfolios")({
-  loader: async () =>
-    getPassiveIncomePageOrFallback("high-interest-portfolios"),
+  loader: async ({ context }) =>
+    context.i18n.localize(
+      context.locale,
+      await getPassiveIncomePageOrFallback("high-interest-portfolios"),
+    ),
   component: HighInterestPortfoliosPage,
   staticData: () => ({}),
   head: ({ loaderData }) => {

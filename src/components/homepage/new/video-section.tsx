@@ -4,6 +4,7 @@ import { faPlay } from "@fortawesome/free-solid-svg-icons";
 import * as React from "react";
 import { motion, Variants } from "framer-motion";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { useT } from "@/i18n/react";
 
 const VIDEO_DEMO_URL = "/Moneko-onboard%20.webm";
 const VIDEO_POSTER_URL = "/video-poster.webp";
@@ -18,6 +19,7 @@ interface VideoSectionProps {
 }
 
 export default function VideoSection({ data }: VideoSectionProps) {
+  const t = useT("home");
   const { videoSection } = data;
   const prefersReducedMotion = usePrefersReducedMotion();
   const [isDialogOpen, setIsDialogOpen] = React.useState(false);
@@ -66,7 +68,7 @@ export default function VideoSection({ data }: VideoSectionProps) {
               </div>
               <div className="flex-1 mx-6">
                 <div className="rounded-lg px-4 py-2 text-sm text-muted-foreground border border-white/20">
-                  moneko.io/demo
+                  {t("moneko_io_demo")}
                 </div>
               </div>
              

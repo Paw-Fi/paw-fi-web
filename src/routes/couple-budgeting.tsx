@@ -29,16 +29,19 @@ import { cn } from "@/lib/utils";
 import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT, localizeSync } from "@/i18n/store";
 
 export const Route = createFileRoute("/couple-budgeting")({
   component: CoupleBudgetingPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "couple-budgeting");
     const pageUrl = getCanonicalUrl("/couple-budgeting");
-    const title = "Budgeting App for Couples | Moneko | Manage Money Together";
+    const title = t("budgeting_app_for_couples_moneko_manage_money");
     const description =
-      "Stop arguing about money and start achieving your financial goals together. Moneko is a budgeting app designed for couples in the US, Canada, and worldwide.";
+      t("stop_arguing_about_money_and_start_achieving");
     const keywords =
-      "couple budgeting app, budgeting app for couples, shared finances app, joint budget app, manage money with partner, shared expense tracker, financial planning for couples, money management for two, couples finance app, relationship budgeting";
+      t("couple_budgeting_app_budgeting_app_for_couples");
 
     const meta = seo({
       title: title,
@@ -77,13 +80,13 @@ export const Route = createFileRoute("/couple-budgeting")({
               {
                 "@type": "ListItem",
                 position: 1,
-                name: "Home",
+                name: t("home"),
                 item: "https://moneko.io",
               },
               {
                 "@type": "ListItem",
                 position: 2,
-                name: "Couple Budgeting App",
+                name: t("couple_budgeting_app"),
                 item: pageUrl,
               },
             ],
@@ -93,13 +96,13 @@ export const Route = createFileRoute("/couple-budgeting")({
         },
         {
           "@type": "SoftwareApplication",
-          name: "Moneko: Budgeting for Couples",
+          name: t("moneko_budgeting_for_couples"),
           applicationCategory: "FinanceApplication",
           operatingSystem: "iOS, Android",
           availableLanguage: monekoAvailableLanguages,
           offers: createMonekoFreeOffer(pageUrl),
           description:
-            "The AI-powered mobile app that helps couples budget, track shared expenses, and save for joint goals together.",
+            t("the_ai_powered_mobile_app_that_helps"),
         },
         {
           "@type": "FAQPage",
@@ -107,26 +110,26 @@ export const Route = createFileRoute("/couple-budgeting")({
           mainEntity: [
             {
               "@type": "Question",
-              name: "How does a shared budgeting app help couples?",
+              name: t("how_does_a_shared_budgeting_app_help"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "A shared budgeting app like Moneko provides transparency into spending, simplifies tracking joint expenses, and helps you work together towards common financial goals like saving for a house or paying off debt, reducing financial stress in your relationship.",
+                text: t("a_shared_budgeting_app_like_moneko_provides"),
               },
             },
             {
               "@type": "Question",
-              name: "Can we keep some expenses private?",
+              name: t("can_we_keep_some_expenses_private"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "Absolutely. Moneko is designed for real relationships. You can create shared budgets for joint expenses while maintaining separate, private budgets for your personal spending.",
+                text: t("absolutely_moneko_is_designed_for_real"),
               },
             },
             {
               "@type": "Question",
-              name: "Is this app suitable for unmarried couples?",
+              name: t("is_this_app_suitable_for_unmarried_couples"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "Yes! Moneko is perfect for any couple who shares finances, whether you're married, engaged, living together, or in a long-term partnership. It’s built for teamwork, no matter your legal status.",
+                text: t("yes_moneko_is_perfect_for_any_couple"),
               },
             },
           ],
@@ -145,7 +148,9 @@ export const Route = createFileRoute("/couple-budgeting")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(
+            localizeSync(match.context.locale, structuredData),
+          ),
         },
       ],
     };
@@ -154,53 +159,53 @@ export const Route = createFileRoute("/couple-budgeting")({
 
 // Apple-like easing curves following design system
 
-const features = [
+const featuresMessages = [
   {
-    title: "Shared Expense Tracking",
+    title: "t:couple-budgeting.shared_expense_tracking",
     description:
-      "See who paid for what, settle up easily, and get a clear picture of your joint spending habits.",
+      "t:couple-budgeting.see_who_paid_for_what_settle_up",
     icon: Bell,
     premium: true,
   },
   {
-    title: "Joint Savings Goals",
+    title: "t:couple-budgeting.joint_savings_goals",
     description:
-      "Saving for a house, vacation, or wedding? Set joint goals and track your combined progress in real-time.",
+      "t:couple-budgeting.saving_for_a_house_vacation_or_wedding",
     icon: Rocket,
     premium: true,
   },
   {
-    title: "Customizable Budgets",
+    title: "t:couple-budgeting.customizable_budgets",
     description:
-      "Create shared budgets for categories like groceries and date nights, while keeping your personal spending separate.",
+      "t:couple-budgeting.create_shared_budgets_for_categories_like",
     icon: Palette,
     premium: true,
   },
   {
-    title: "AI-Powered Insights",
+    title: "t:couple-budgeting.ai_powered_insights",
     description:
-      "Our smart AI analyzes your spending patterns and provides helpful insights to optimize your finances as a team.",
+      "t:couple-budgeting.our_smart_ai_analyzes_your_spending_patterns",
     icon: TestTube,
     premium: true,
   },
 ];
 
 // FAQ content (kept factual, non-promissory)
-const coupleBudgetingFaq = [
+const coupleBudgetingFaqMessages = [
   {
-    question: "How does a shared budgeting app help couples?",
+    question: "t:couple-budgeting.how_does_a_shared_budgeting_app_help",
     answer:
-      "A shared budgeting app like Moneko provides transparency into spending, simplifies tracking joint expenses, and helps you work together towards common financial goals like saving for a house or paying off debt, reducing financial stress in your relationship.",
+      "t:couple-budgeting.a_shared_budgeting_app_like_moneko_provides",
   },
   {
-    question: "Can we keep some expenses private?",
+    question: "t:couple-budgeting.can_we_keep_some_expenses_private",
     answer:
-      "Absolutely. Moneko is designed for real relationships. You can create shared budgets for joint expenses while maintaining separate, private budgets for your personal spending.",
+      "t:couple-budgeting.absolutely_moneko_is_designed_for_real",
   },
   {
-    question: "Is this app suitable for unmarried couples?",
+    question: "t:couple-budgeting.is_this_app_suitable_for_unmarried_couples",
     answer:
-      "Yes! Moneko is perfect for any couple who shares finances, whether you're married, engaged, living together, or in a long-term partnership. It’s built for teamwork, no matter your legal status.",
+      "t:couple-budgeting.yes_moneko_is_perfect_for_any_couple",
   },
 ];
 
@@ -229,6 +234,9 @@ const itemVariants = {
 };
 
 function CoupleBudgetingPage() {
+  const t = useT("couple-budgeting");
+  const features = useLocalized(featuresMessages);
+  const coupleBudgetingFaq = useLocalized(coupleBudgetingFaqMessages);
   const navigate = useNavigate();
 
   return (
@@ -261,7 +269,7 @@ function CoupleBudgetingPage() {
               whileHover={{ x: -2 }}
             >
               <ArrowLeft className="h-4 w-4" />
-              Back to Home
+              {t("back_to_home")}
             </motion.button>
           </div>
         </div>
@@ -280,9 +288,7 @@ function CoupleBudgetingPage() {
             <div className="text-center">
               <motion.div className="mb-8" variants={itemVariants}>
                 <h1 className="text-5xl leading-tight font-bold tracking-tight text-slate-800 sm:text-6xl lg:text-7xl dark:text-slate-200">
-                  Shared Finances
-                  <br />
-                  Simplified by AI{" "}
+                  {t.rich("shared_finances_simplified_by_ai", [<br />])}{" "}
                 </h1>
               </motion.div>
 
@@ -290,7 +296,7 @@ function CoupleBudgetingPage() {
                 className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl dark:text-slate-400"
                 variants={itemVariants}
               >
-                Your AI-powered couple budgeting assistant — anytime, anywhere.
+                {t("your_ai_powered_couple_budgeting_assistant")}
               </motion.p>
 
               <motion.div
@@ -302,7 +308,7 @@ function CoupleBudgetingPage() {
                   <AndroidDownloadButton />
                 </div>
                 <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-                  Prefer to learn more first? See how it works on the homepage.
+                  {t("prefer_to_learn_more_first_see_how")}
                 </p>
               </motion.div>
             </div>
@@ -311,8 +317,8 @@ function CoupleBudgetingPage() {
 
         <MobileAppPreviewCarousel
           className="px-6"
-          title="Smarter couple budgeting with AI"
-          description="Moneko gives you and your partner a crystal-clear view of your money, so you can make smarter decisions as a team."
+          title={t("smarter_couple_budgeting_with_ai")}
+          description={t("moneko_gives_you_and_your_partner_a")}
         />
 
         {/* Features Section - Exact Uninbox style */}
@@ -328,7 +334,7 @@ function CoupleBudgetingPage() {
               className="mb-16 text-center text-4xl font-bold tracking-tight text-slate-800 sm:text-5xl dark:text-slate-200"
               variants={itemVariants}
             >
-              Built for Financial Teamwork
+              {t("built_for_financial_teamwork")}
             </motion.h2>
 
             <div className="grid gap-6 md:grid-cols-2">
@@ -346,7 +352,7 @@ function CoupleBudgetingPage() {
                         <Icon className="h-5 w-5 text-slate-600 dark:text-slate-300" />
                       </div>
                       <div className="rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold tracking-wide text-white uppercase dark:bg-slate-200 dark:text-slate-800">
-                        PREMIUM
+                        {t("premium")}
                       </div>
                     </div>
                     <h3 className="mb-3 text-xl font-semibold text-slate-800 dark:text-slate-200">
@@ -366,7 +372,7 @@ function CoupleBudgetingPage() {
         <div id="faq">
           <FaqSection
             faqData={coupleBudgetingFaq}
-            title="Your Questions, Answered"
+            title={t("your_questions_answered")}
           />
         </div>
       </main>

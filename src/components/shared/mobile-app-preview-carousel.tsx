@@ -23,6 +23,7 @@ import mockupVideo7 from "@assets/videos/mockups/7.mp4";
 import mockupPoster7 from "@assets/videos/mockups/7.png";
 import mockupVideo8 from "@assets/videos/mockups/8.mp4";
 import mockupPoster8 from "@assets/videos/mockups/8.png";
+import { useLocalized, useT } from "@/i18n/react";
 
 export interface MobileAppPreviewSlide {
   src: string;
@@ -47,44 +48,44 @@ export const defaultMobileAppPreviewSlides: MobileAppPreviewSlide[] = [
   {
     src: mockupPoster8,
     videoSrc: mockupVideo8,
-    title: "Log Expenses on WhatsApp",
+    title: "t:shared.log_expenses_on_whatsapp",
   },
   {
     src: mockupPoster1,
     videoSrc: mockupVideo1,
-    title: "Track Spending in Chat",
+    title: "t:shared.track_spending_in_chat",
   },
   {
     src: mockupPoster7,
     videoSrc: mockupVideo7,
-    title: "Auto-Track Apple Pay",
+    title: "t:shared.auto_track_apple_pay",
   },
   {
     src: mockupPoster3,
     videoSrc: mockupVideo3,
-    title: "Split Expenses Instantly",
-    alt: "Moneko’s Settlement screen shows what members of a shared Space owe",
+    title: "t:shared.split_expenses_instantly",
+    alt: "t:shared.monekos_settlement_screen_shows_what_members_of",
   },
   {
     src: mockupPoster5,
     videoSrc: mockupVideo5,
-    title: "Envelope Budgeting",
-    alt: "Moneko’s Budget screen shows the monthly allocation and how much each Pocket has used",
+    title: "t:shared.envelope_budgeting",
+    alt: "t:shared.monekos_budget_screen_shows_the_monthly",
   },
     {
     src: mockupPoster6,
     videoSrc: mockupVideo6,
-    title: "Sync Bank Transactions",
+    title: "t:shared.sync_bank_transactions",
   },
     {
     src: mockupPoster2,
     videoSrc: mockupVideo2,
-    title: "Import Data in Seconds",
+    title: "t:shared.import_data_in_seconds",
   },
     {
     src: mockupPoster3,
     videoSrc: mockupVideo4,
-    title: "Multi-Currency Support",
+    title: "t:shared.multi_currency_support",
   },
 ];
 
@@ -113,9 +114,9 @@ const itemVariants: Variants = {
 };
 
 export function MobileAppPreviewCarousel({
-  title = "A smarter way to track every expense",
-  description = "Add expenses by chat, follow your spending in real time, and get a clearer view of where your money goes—without the friction of traditional budgeting apps.",
-  slides = defaultMobileAppPreviewSlides,
+  title: titleProp,
+  description: descriptionProp,
+  slides: slideData = defaultMobileAppPreviewSlides,
   className,
   contentClassName,
   carouselClassName,
@@ -123,6 +124,10 @@ export function MobileAppPreviewCarousel({
   headerSlot,
   footerSlot,
 }: MobileAppPreviewCarouselProps) {
+  const t = useT("shared");
+  const slides = useLocalized(slideData);
+  const title = titleProp ?? t("a_smarter_way_to_track_every_expense");
+  const description = descriptionProp ?? t("add_expenses_by_chat_follow_your_spending");
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [isDesktop, setIsDesktop] = useState(false);
   const activeIndices =
@@ -212,7 +217,7 @@ export function MobileAppPreviewCarousel({
                 showDynamicIsland={false}
                 role="img"
                 aria-label={
-                  slide.alt ?? `${slide.title} in the Moneko mobile app`
+                  slide.alt ?? t("in_the_moneko_mobile_app", { title: slide.title })
                 }
                 className="h-full w-auto"
               >

@@ -2,8 +2,10 @@ import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { useReducedVisualEffects } from "@/hooks/use-reduced-visual-effects";
 import { CompareWithChatGptButton } from "@/components/homepage/compare-with-chatgpt-button";
+import { useT } from "@/i18n/react";
 
 export function HeroV2() {
+  const t = useT("home");
   const reducedVisualEffects = useReducedVisualEffects();
 
   return (
@@ -12,7 +14,7 @@ export function HeroV2() {
         <div className="flex flex-col items-center gap-12 text-center lg:gap-16">
           <div className="mx-auto flex max-w-4xl flex-col items-center space-y-8">
             <div className="bg-background/50 text-muted-foreground hover:bg-background/80 inline-flex items-center justify-center gap-2 rounded-full border px-4 py-1.5 text-sm shadow-sm backdrop-blur-sm transition-colors">
-              <span>Join our community on</span>
+              <span>{t("join_our_community_on")}</span>
               <a
                 href="https://discord.gg/M2Dgujvtze"
                 target="_blank"
@@ -33,16 +35,11 @@ export function HeroV2() {
             </div>
 
             <h1 className="from-foreground to-foreground/80 bg-linear-to-br bg-clip-text text-4xl font-extrabold tracking-tight text-transparent sm:text-6xl xl:text-[4.5rem] xl:leading-[1.1]">
-              The AI budgeting app <br className="hidden sm:block" />
-              <span className="from-primary to-primary/80 bg-linear-to-r bg-clip-text text-transparent">
-                built for everyday spending.
-              </span>
+              {t.rich("the_ai_budgeting_app_built_for_everyday", [<br className="hidden sm:block" />, <span className="from-primary to-primary/80 bg-linear-to-r bg-clip-text text-transparent" />])}
             </h1>
 
             <p className="text-muted-foreground mx-auto max-w-[42rem] text-lg leading-relaxed sm:text-xl sm:leading-8">
-              Track expenses from WhatsApp, receipts, voice notes, and mobile
-              alerts. Organize money into Pockets, split shared costs, and ask
-              Moneko what changed before the month gets away from you.
+              {t("track_expenses_from_whatsapp_receipts_voice")}
             </p>
 
             <div className="flex w-full flex-col items-center justify-center gap-6">
@@ -235,7 +232,7 @@ export function HeroV2() {
                   ></path>
                 </svg>
               </div>
-              <p>Built for chat-based expense tracking</p>
+              <p>{t("built_for_chat_based_expense_tracking")}</p>
             </div>
           </div>
 

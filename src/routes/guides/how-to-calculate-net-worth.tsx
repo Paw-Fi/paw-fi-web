@@ -16,17 +16,21 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/how-to-calculate-net-worth")({
   component: NetWorthGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-to-calculate-net-worth");
     const pageUrl = getCanonicalUrl("/guides/how-to-calculate-net-worth");
     const title =
-      "How to Calculate Net Worth | Complete Guide with Examples | Moneko";
+      t("how_to_calculate_net_worth_complete_guide");
     const description =
-      "Learn how to calculate your net worth step-by-step. Understand what counts as assets and liabilities, and track your financial progress over time.";
+      t("learn_how_to_calculate_your_net_worth");
     const keywords =
-      "net worth calculator, how to calculate net worth, assets minus liabilities, personal finance net worth, wealth calculation";
+      t("net_worth_calculator_how_to_calculate_net");
 
     const meta = seo({
       title,
@@ -49,6 +53,7 @@ export const Route = createFileRoute("/guides/how-to-calculate-net-worth")({
 });
 
 function NetWorthGuide() {
+  const t = useT("guides_how-to-calculate-net-worth");
   const [assets, setAssets] = useState({
     cashSavings: "",
     checkingAccount: "",
@@ -89,26 +94,26 @@ function NetWorthGuide() {
   const getNetWorthCategory = (netWorth: number) => {
     if (netWorth >= 1000000)
       return {
-        category: "High Net Worth",
+        category: t("high_net_worth"),
         color: "text-green-600 dark:text-green-400",
-        description: "$1M+ - Excellent financial position",
+        description: t("1m_excellent_financial_position"),
       };
     if (netWorth >= 100000)
       return {
-        category: "Strong Position",
+        category: t("strong_position"),
         color: "text-blue-600 dark:text-blue-400",
-        description: "Building substantial wealth",
+        description: t("building_substantial_wealth"),
       };
     if (netWorth >= 0)
       return {
-        category: "Positive Net Worth",
+        category: t("positive_net_worth"),
         color: "text-purple-600 dark:text-purple-400",
-        description: "Assets exceed debts - good foundation",
+        description: t("assets_exceed_debts_good_foundation"),
       };
     return {
-      category: "Negative Net Worth",
+      category: t("negative_net_worth"),
       color: "text-red-600 dark:text-red-400",
-      description: "Focus on debt reduction and asset building",
+      description: t("focus_on_debt_reduction_and_asset_building"),
     };
   };
 
@@ -118,9 +123,9 @@ function NetWorthGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Your Personal Net Worth",
+          name: t("how_to_calculate_your_personal_net_worth"),
           description:
-            "Complete guide to calculating net worth by listing assets, liabilities, and understanding what counts in each category.",
+            t("complete_guide_to_calculating_net_worth_by"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -128,20 +133,20 @@ function NetWorthGuide() {
           },
           steps: [
             {
-              name: "List All Your Assets",
-              text: "Calculate the current value of everything you own including cash, investments, real estate, vehicles, and personal property.",
+              name: t("list_all_your_assets"),
+              text: t("calculate_the_current_value_of_everything_you"),
             },
             {
-              name: "List All Your Liabilities",
-              text: "Add up all your debts including mortgages, credit cards, student loans, auto loans, and personal loans.",
+              name: t("list_all_your_liabilities"),
+              text: t("add_up_all_your_debts_including_mortgages"),
             },
             {
-              name: "Apply the Net Worth Formula",
-              text: "Subtract total liabilities from total assets to get your net worth: Assets - Liabilities = Net Worth.",
+              name: t("apply_the_net_worth_formula"),
+              text: t("subtract_total_liabilities_from_total_assets_to"),
             },
             {
-              name: "Track Changes Over Time",
-              text: "Calculate your net worth regularly (monthly or quarterly) to monitor your financial progress and wealth building.",
+              name: t("track_changes_over_time"),
+              text: t("calculate_your_net_worth_regularly_monthly_or"),
             },
           ],
         }}
@@ -152,29 +157,29 @@ function NetWorthGuide() {
         type="faq"
         data={[
           {
-            question: "What is net worth and why does it matter?",
+            question: t("what_is_net_worth_and_why_does"),
             answer:
-              "Net worth is the difference between what you own (assets) and what you owe (liabilities). It's the best single measure of your overall financial health and wealth-building progress.",
+              t("net_worth_is_the_difference_between_what"),
           },
           {
-            question: "What counts as assets in net worth calculation?",
+            question: t("what_counts_as_assets_in_net_worth"),
             answer:
-              "Assets include cash, savings accounts, investments, retirement accounts, real estate, vehicles, jewelry, art, and other valuable items you could sell for money.",
+              t("assets_include_cash_savings_accounts_investments"),
           },
           {
-            question: "Should I include my home in net worth calculation?",
+            question: t("should_i_include_my_home_in_net"),
             answer:
-              "Yes, include your home's current market value as an asset, and include any remaining mortgage balance as a liability. Use recent comparable sales or online estimates for valuation.",
+              t("yes_include_your_homes_current_market_value"),
           },
           {
-            question: "What is a good net worth for my age?",
+            question: t("what_is_a_good_net_worth_for"),
             answer:
-              "A common rule of thumb is that your net worth should equal your age times your annual income divided by 10. For example, a 30-year-old earning $50,000 should aim for a net worth of $150,000.",
+              t("a_common_rule_of_thumb_is_that"),
           },
           {
-            question: "How often should I calculate my net worth?",
+            question: t("how_often_should_i_calculate_my_net"),
             answer:
-              "Calculate your net worth monthly or quarterly to track progress. Annual calculations are minimum for monitoring long-term wealth building and financial goal achievement.",
+              t("calculate_your_net_worth_monthly_or_quarterly"),
           },
         ]}
       />
@@ -187,42 +192,38 @@ function NetWorthGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How to Calculate Your Net Worth
+            {t("how_to_calculate_your_net_worth")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Master the fundamental calculation that shows your true financial
-            position and wealth-building progress.
+            {t("master_the_fundamental_calculation_that_shows")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-              Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Federal Reserve Survey of Consumer
-              Finances, FDIC National Survey, Financial Planning Standards
+              {t.rich("data_sources_federal_reserve_survey_of_consumer", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Net Worth Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Net Worth Calculator
+              {t("net_worth_calculator")}
             </h2>
 
             <div className="grid gap-8 lg:grid-cols-2">
               {/* Assets Section */}
               <div>
                 <h3 className="mb-4 text-xl font-semibold text-green-600 dark:text-green-400">
-                  Assets (What You Own)
+                  {t("assets_what_you_own")}
                 </h3>
                 <div className="space-y-3">
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Cash & Savings ($)
+                      {t("cash_savings")}
                     </label>
                     <input
                       type="number"
@@ -237,7 +238,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Checking Account ($)
+                      {t("checking_account")}
                     </label>
                     <input
                       type="number"
@@ -255,7 +256,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Investments ($)
+                      {t("investments")}
                     </label>
                     <input
                       type="number"
@@ -270,7 +271,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Retirement Accounts ($)
+                      {t("retirement_accounts")}
                     </label>
                     <input
                       type="number"
@@ -285,7 +286,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Real Estate Value ($)
+                      {t("real_estate_value")}
                     </label>
                     <input
                       type="number"
@@ -300,7 +301,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Vehicle Value ($)
+                      {t("vehicle_value")}
                     </label>
                     <input
                       type="number"
@@ -315,7 +316,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Other Assets ($)
+                      {t("other_assets")}
                     </label>
                     <input
                       type="number"
@@ -331,7 +332,7 @@ function NetWorthGuide() {
 
                 <div className="mt-4 rounded-lg bg-green-50 p-3 dark:bg-green-900/20">
                   <div className="text-lg font-semibold text-green-700 dark:text-green-400">
-                    Total Assets: ${totalAssets.toLocaleString()}
+                    {t.rich("total_assets", [], { totalAssets: totalAssets.toLocaleString() })}
                   </div>
                 </div>
               </div>
@@ -339,12 +340,12 @@ function NetWorthGuide() {
               {/* Liabilities Section */}
               <div>
                 <h3 className="mb-4 text-xl font-semibold text-red-600 dark:text-red-400">
-                  Liabilities (What You Owe)
+                  {t("liabilities_what_you_owe")}
                 </h3>
                 <div className="space-y-3">
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Mortgage Balance ($)
+                      {t("mortgage_balance")}
                     </label>
                     <input
                       type="number"
@@ -362,7 +363,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Credit Card Debt ($)
+                      {t("credit_card_debt")}
                     </label>
                     <input
                       type="number"
@@ -380,7 +381,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Student Loans ($)
+                      {t("student_loans")}
                     </label>
                     <input
                       type="number"
@@ -398,7 +399,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Auto Loans ($)
+                      {t("auto_loans")}
                     </label>
                     <input
                       type="number"
@@ -416,7 +417,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Personal Loans ($)
+                      {t("personal_loans")}
                     </label>
                     <input
                       type="number"
@@ -434,7 +435,7 @@ function NetWorthGuide() {
 
                   <div>
                     <label className="text-foreground dark:text-dark-foreground mb-1 block text-sm font-medium">
-                      Other Debts ($)
+                      {t("other_debts")}
                     </label>
                     <input
                       type="number"
@@ -453,7 +454,7 @@ function NetWorthGuide() {
 
                 <div className="mt-4 rounded-lg bg-red-50 p-3 dark:bg-red-900/20">
                   <div className="text-lg font-semibold text-red-700 dark:text-red-400">
-                    Total Liabilities: ${totalLiabilities.toLocaleString()}
+                    {t.rich("total_liabilities", [], { totalLiabilities: totalLiabilities.toLocaleString() })}
                   </div>
                 </div>
               </div>
@@ -466,7 +467,7 @@ function NetWorthGuide() {
                   ${netWorth.toLocaleString()}
                 </div>
                 <div className="text-foreground dark:text-dark-foreground mb-2 text-xl font-semibold">
-                  Your Net Worth
+                  {t("your_net_worth")}
                 </div>
                 {netWorth !== 0 && (
                   <div>
@@ -487,84 +488,84 @@ function NetWorthGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Net Worth Calculation Key Takeaways"
+              title={t("net_worth_calculation_key_takeaways")}
               points={[
-                "Net worth equals total assets minus total liabilities - it's your true financial position",
-                "Include all assets at current market value: cash, investments, real estate, vehicles, personal property",
-                "Count all debts as liabilities: mortgages, credit cards, loans, and other outstanding balances",
-                "A positive net worth means your assets exceed your debts - you're building wealth",
-                "Track net worth monthly or quarterly to monitor your financial progress over time",
-                "Focus on increasing assets and decreasing liabilities to grow your net worth",
+                t("net_worth_equals_total_assets_minus_total"),
+                t("include_all_assets_at_current_market_value"),
+                t("count_all_debts_as_liabilities_mortgages_credit"),
+                t("a_positive_net_worth_means_your_assets"),
+                t("track_net_worth_monthly_or_quarterly_to"),
+                t("focus_on_increasing_assets_and_decreasing"),
               ]}
             />
 
             <QuickFacts
-              title="Net Worth Benchmarks by Age"
+              title={t("net_worth_benchmarks_by_age")}
               facts={[
                 {
-                  label: "Age 25-34",
-                  value: "Median: $8,000",
-                  description: "Starting career, building foundation",
+                  label: t("age_25_34"),
+                  value: t("median_8_000"),
+                  description: t("starting_career_building_foundation"),
                 },
                 {
-                  label: "Age 35-44",
-                  value: "Median: $91,000",
-                  description: "Peak earning years, family building",
+                  label: t("age_35_44"),
+                  value: t("median_91_000"),
+                  description: t("peak_earning_years_family_building"),
                 },
                 {
-                  label: "Age 45-54",
-                  value: "Median: $168,000",
-                  description: "Pre-retirement wealth accumulation",
+                  label: t("age_45_54"),
+                  value: t("median_168_000"),
+                  description: t("pre_retirement_wealth_accumulation"),
                 },
                 {
-                  label: "Age 55-64",
-                  value: "Median: $212,000",
-                  description: "Final retirement preparation phase",
+                  label: t("age_55_64"),
+                  value: t("median_212_000"),
+                  description: t("final_retirement_preparation_phase"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Net Worth Building at a Glance"
+              title={t("net_worth_building_at_a_glance")}
               items={[
                 {
-                  category: "What It Measures",
+                  category: t("what_it_measures"),
                   details:
-                    "Your total wealth - the difference between what you own and what you owe",
+                    t("your_total_wealth_the_difference_between_what"),
                 },
                 {
-                  category: "Key Assets to Include",
+                  category: t("key_assets_to_include"),
                   details:
-                    "Cash, savings, investments, retirement accounts, real estate, vehicles, valuable items",
+                    t("cash_savings_investments_retirement_accounts"),
                 },
                 {
-                  category: "Key Liabilities to Include",
+                  category: t("key_liabilities_to_include"),
                   details:
-                    "All debts - mortgages, credit cards, student loans, auto loans, personal loans",
+                    t("all_debts_mortgages_credit_cards_student_loans"),
                 },
                 {
-                  category: "Improvement Strategy",
+                  category: t("improvement_strategy"),
                   details:
-                    "Increase savings and investments, pay down high-interest debt, build equity in assets",
+                    t("increase_savings_and_investments_pay_down_high"),
                 },
                 {
-                  category: "Tracking Frequency",
+                  category: t("tracking_frequency"),
                   details:
-                    "Monthly or quarterly monitoring to see progress and adjust financial strategy",
+                    t("monthly_or_quarterly_monitoring_to_see_progress"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Ways to Increase Your Net Worth"
+              title={t("smart_ways_to_increase_your_net_worth")}
               level="intermediate"
               tips={[
-                "Automate savings and investments to consistently build assets over time",
-                "Pay down high-interest debt first - it provides a guaranteed 'return' equal to the interest rate",
-                "Maximize employer 401(k) matching - it's free money that instantly boosts your net worth",
-                "Invest in appreciating assets like stocks, real estate, or your own education and skills",
-                "Track your net worth monthly to stay motivated and spot trends early",
-                "Avoid lifestyle inflation - as income grows, save the difference rather than spending it",
+                t("automate_savings_and_investments_to_consistently"),
+                t("pay_down_high_interest_debt_first_it"),
+                t("maximize_employer_401_k_matching_its_free"),
+                t("invest_in_appreciating_assets_like_stocks_real"),
+                t("track_your_net_worth_monthly_to_stay"),
+                t("avoid_lifestyle_inflation_as_income_grows_save"),
               ]}
             />
           </div>
@@ -572,31 +573,30 @@ function NetWorthGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-blue-500 to-purple-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Build Your Wealth?
+              {t("ready_to_build_your_wealth")}
             </h2>
             <p className="mb-6">
-              Use our financial calculators to create a plan for growing your
-              net worth over time.
+              {t("use_our_financial_calculators_to_create_a")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-blue-600 transition-colors hover:bg-gray-100"
               >
-                Compound Calculator
-              </a>
-              <a
+                {t("compound_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/retirement-calculator"
                 className="inline-block rounded-lg border border-white bg-blue-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-700"
               >
-                Retirement Calculator
-              </a>
+                {t("retirement_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-to-calculate-net-worth",
             )}

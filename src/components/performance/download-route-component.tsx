@@ -12,35 +12,41 @@ import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { RetroBeeperSection } from "@/components/download/retro-beeper-section";
 import FAQSection, { FAQItem } from "@/components/homepage/new/faq-section";
+import { useLocalized, useT } from "@/i18n/react";
 
-const META_TITLE = "Download Moneko - iOS & Android";
-const META_DESCRIPTION =
-  "Download Moneko for iPhone or Android to track expenses, scan receipts, organize Pockets, and manage shared budgets with AI-assisted workflows.";
-const META_KEYWORDS =
-  "download moneko, moneko app, budgeting app ios, budgeting app android, expense tracker app, digital envelope budgeting app, couples budgeting app, whatsapp expense tracker";
+const META_TITLE_MESSAGES = "t:download.download_moneko_ios_android";
+const META_DESCRIPTION_MESSAGES =
+  "t:download.download_moneko_for_iphone_or_android_to";
+const META_KEYWORDS_MESSAGES =
+  "t:download.download_moneko_moneko_app_budgeting_app_ios";
 
-const downloadFaqItems: FAQItem[] = [
+const downloadFaqItemsMessages: FAQItem[] = [
   {
     id: "download-platforms",
-    question: "Is Moneko available on iPhone and Android?",
+    question: "t:download.is_moneko_available_on_iphone_and_android",
     answer:
-      "Yes. You can download Moneko for iOS or Android from the links on this page.",
+      "t:download.yes_you_can_download_moneko_for_ios",
   },
   {
     id: "download-what-next",
-    question: "What can I do after I download Moneko?",
+    question: "t:download.what_can_i_do_after_i_download",
     answer:
-      "You can track expenses, organize budgets with the Pockets system, and manage shared spending with Household Mode.",
+      "t:download.you_can_track_expenses_organize_budgets_with",
   },
   {
     id: "download-household",
-    question: "Does Moneko support shared budgets for couples or households?",
+    question: "t:download.does_moneko_support_shared_budgets_for_couples",
     answer:
-      "Yes. Moneko includes Household Mode for shared bills and joint expense tracking.",
+      "t:download.yes_moneko_includes_household_mode_for_shared",
   },
 ];
 
 export function DownloadRouteComponent() {
+  const t = useT("download");
+  const META_TITLE = useLocalized(META_TITLE_MESSAGES);
+  const META_DESCRIPTION = useLocalized(META_DESCRIPTION_MESSAGES);
+  const META_KEYWORDS = useLocalized(META_KEYWORDS_MESSAGES);
+  const downloadFaqItems = useLocalized(downloadFaqItemsMessages);
   return (
     <div className="relative min-h-screen overflow-hidden bg-white font-sans selection:bg-gray-100 dark:bg-[#050505] dark:selection:bg-gray-800">
       <Helmet>
@@ -65,13 +71,10 @@ export function DownloadRouteComponent() {
           <div className="mx-auto max-w-4xl space-y-12 text-center">
             <div className="space-y-4">
               <h2 className="mb-4 text-3xl font-bold text-slate-900 dark:text-white">
-                Download the Moneko budgeting app
+                {t("download_the_moneko_budgeting_app")}
               </h2>
               <p className="mx-auto max-w-2xl text-lg leading-relaxed text-slate-600 dark:text-slate-400">
-                Moneko is a modern expense tracker and budgeting app designed
-                for everyday use on iPhone and Android. Use it to organize
-                spending into purposeful categories, stay on top of bills, and
-                make smarter decisions with AI-powered insights.
+                {t("moneko_is_a_modern_expense_tracker_and")}
               </p>
             </div>
 
@@ -95,17 +98,16 @@ export function DownloadRouteComponent() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-xl font-semibold text-slate-900 dark:text-white">
-                  Pockets System
+                  {t("pockets_system")}
                 </h3>
                 <p className="mb-6 flex-1 text-slate-500 dark:text-slate-400">
-                  Plan and allocate money using a digital envelope system that
-                  makes spending limits easy to see.
+                  {t("plan_and_allocate_money_using_a_digital")}
                 </p>
                 <Link
                   to="/features/pockets-system"
                   className="hover:text-primary group inline-flex cursor-pointer items-center text-sm font-medium text-slate-900 transition-colors dark:text-white"
                 >
-                  Learn more{" "}
+                  {t("learn_more")}{" "}
                   <svg
                     className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1"
                     viewBox="0 0 24 24"
@@ -138,17 +140,16 @@ export function DownloadRouteComponent() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-xl font-semibold text-slate-900 dark:text-white">
-                  Household Mode
+                  {t("household_mode")}
                 </h3>
                 <p className="mb-6 flex-1 text-slate-500 dark:text-slate-400">
-                  A joint expense tracker for couples and households—track
-                  shared bills without losing personal privacy.
+                  {t("a_joint_expense_tracker_for_couples_and")}
                 </p>
                 <Link
                   to="/features/household-mode"
                   className="hover:text-primary group inline-flex cursor-pointer items-center text-sm font-medium text-slate-900 transition-colors dark:text-white"
                 >
-                  How it works{" "}
+                  {t("how_it_works")}{" "}
                   <svg
                     className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1"
                     viewBox="0 0 24 24"
@@ -179,17 +180,16 @@ export function DownloadRouteComponent() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-xl font-semibold text-slate-900 dark:text-white">
-                  AI Insights
+                  {t("ai_insights")}
                 </h3>
                 <p className="mb-6 flex-1 text-slate-500 dark:text-slate-400">
-                  Ask questions about your money, spot trends, and plan ahead
-                  with scenario-based insights.
+                  {t("ask_questions_about_your_money_spot_trends")}
                 </p>
                 <Link
                   to="/features/ai-insights"
                   className="hover:text-primary group inline-flex cursor-pointer items-center text-sm font-medium text-slate-900 transition-colors dark:text-white"
                 >
-                  Explore Insights{" "}
+                  {t("explore_insights")}{" "}
                   <svg
                     className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1"
                     viewBox="0 0 24 24"
@@ -206,9 +206,9 @@ export function DownloadRouteComponent() {
             <div className="mt-14 border-t border-slate-100 pt-10 dark:border-slate-800">
               <FAQSection
                 items={downloadFaqItems}
-                eyebrowText="Download FAQ"
-                title="Common questions before you install"
-                subtitle="Quick answers about downloading Moneko for iOS and Android."
+                eyebrowText={t("download_faq")}
+                title={t("common_questions_before_you_install")}
+                subtitle={t("quick_answers_about_downloading_moneko_for_ios")}
                 sectionClassName="min-h-0 px-0 py-0"
               />
             </div>
@@ -218,11 +218,10 @@ export function DownloadRouteComponent() {
         {/* Final CTA (Centered bottom section) */}
         <section className="container mx-auto mb-12 px-4 py-24 text-center">
           <h2 className="mb-6 text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Ready to budget from your phone?
+            {t("ready_to_budget_from_your_phone")}
           </h2>
           <p className="mx-auto mb-10 max-w-xl text-lg text-slate-600 dark:text-slate-400">
-            Download Moneko to track expenses, review AI-captured entries, and
-            keep your Pockets current.
+            {t("download_moneko_to_track_expenses_review_ai")}
           </p>
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
             <AppleDownloadButton className="h-[52px]" />
@@ -244,7 +243,7 @@ export function DownloadRouteComponent() {
                 <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
               </svg>
-              Private by Default
+              {t("private_by_default")}
             </span>
             <span className="flex items-center gap-2">
               <svg
@@ -261,7 +260,7 @@ export function DownloadRouteComponent() {
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
                 <path d="m9 12 2 2 4-4" />
               </svg>
-              Secure Account Access
+              {t("secure_account_access")}
             </span>
           </div>
         </section>

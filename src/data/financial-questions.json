@@ -1,485 +1,485 @@
 {
   "debt_and_crisis": {
-    "category": "Debt & Crisis Management",
-    "description": "For users dealing with financial stress, debt problems, and urgent money issues",
+    "category": "t:questions.debt_and_crisis.category",
+    "description": "t:questions.debt_and_crisis.description",
     "questions": {
       "how-to-get-out-of-credit-card-debt-fast": {
-        "question": "How to get out of credit card debt fast",
-        "keywords": "credit card debt, debt payoff, debt avalanche, debt snowball, high interest debt, credit card help",
-        "title": "How to Get Out of Credit Card Debt Fast - Proven Strategies That Work | Moneko",
-        "description": "Escape credit card debt quickly with proven debt avalanche and snowball methods. Get personalized debt payoff plans and learn how to stop paying thousands in interest.",
+        "question": "t:questions.how-to-get-out-of-credit-card-debt-fast.question",
+        "keywords": "t:questions.how-to-get-out-of-credit-card-debt-fast.keywords",
+        "title": "t:questions.how-to-get-out-of-credit-card-debt-fast.title",
+        "description": "t:questions.how-to-get-out-of-credit-card-debt-fast.description",
         "urgency": "high",
         "content": {
-          "problem": "Drowning in high-interest credit card debt and need an immediate, actionable plan to become debt-free.",
-          "solution": "Learn the Debt Avalanche (pay highest interest first) vs. Debt Snowball (pay smallest balance first) methods with our free calculator.",
-          "call_to_action": "Get your personalized debt elimination plan and see exactly when you'll be debt-free.",
+          "problem": "t:question/how-to-get-out-of-credit-card-debt-fast.content.problem",
+          "solution": "t:question/how-to-get-out-of-credit-card-debt-fast.content.solution",
+          "call_to_action": "t:question/how-to-get-out-of-credit-card-debt-fast.content.call_to_action",
           "benefits": [
-            "Calculate exact payoff dates for each method",
-            "Save thousands in interest payments", 
-            "Get step-by-step debt elimination plan",
-            "Learn how to negotiate with creditors",
-            "Prevent future debt accumulation"
+            "t:question/how-to-get-out-of-credit-card-debt-fast.content.benefits.0",
+            "t:question/how-to-get-out-of-credit-card-debt-fast.content.benefits.1",
+            "t:question/how-to-get-out-of-credit-card-debt-fast.content.benefits.2",
+            "t:question/how-to-get-out-of-credit-card-debt-fast.content.benefits.3",
+            "t:question/how-to-get-out-of-credit-card-debt-fast.content.benefits.4"
           ]
         }
       },
       "student-loan-forgiveness-2025-update": {
-        "question": "Student loan forgiveness update 2025",
-        "keywords": "student loan forgiveness, SAVE plan, PSLF, student debt relief, Biden student loans, loan forgiveness programs",
-        "title": "Student Loan Forgiveness 2025 Update - Latest Programs & Requirements | Moneko",
-        "description": "Get the latest updates on federal student loan forgiveness programs including SAVE, PSLF, and new 2025 initiatives. Find out if you qualify and how to apply.",
+        "question": "t:questions.student-loan-forgiveness-2025-update.question",
+        "keywords": "t:questions.student-loan-forgiveness-2025-update.keywords",
+        "title": "t:questions.student-loan-forgiveness-2025-update.title",
+        "description": "t:questions.student-loan-forgiveness-2025-update.description",
         "urgency": "high",
         "content": {
-          "problem": "Confused about complex government student loan forgiveness programs and recent policy changes.",
-          "solution": "Up-to-date summary of current federal student loan forgiveness and repayment plans with qualification requirements.",
-          "call_to_action": "Check your eligibility for loan forgiveness programs and create a strategic repayment plan.",
+          "problem": "t:question/student-loan-forgiveness-2025-update.content.problem",
+          "solution": "t:question/student-loan-forgiveness-2025-update.content.solution",
+          "call_to_action": "t:question/student-loan-forgiveness-2025-update.content.call_to_action",
           "benefits": [
-            "Latest 2025 program updates",
-            "Qualification requirements explained",
-            "Application process guidance",
-            "Alternative repayment strategies",
-            "Tax implications of forgiveness"
+            "t:question/student-loan-forgiveness-2025-update.content.benefits.0",
+            "t:question/student-loan-forgiveness-2025-update.content.benefits.1",
+            "t:question/student-loan-forgiveness-2025-update.content.benefits.2",
+            "t:question/student-loan-forgiveness-2025-update.content.benefits.3",
+            "t:question/student-loan-forgiveness-2025-update.content.benefits.4"
           ]
         }
       },
       "good-credit-score-to-buy-car": {
-        "question": "What is a good credit score to buy a car",
-        "keywords": "credit score car loan, auto loan credit requirements, good credit score, car financing, credit score ranges",
-        "title": "What Credit Score Do You Need to Buy a Car in 2025? | Moneko",
-        "description": "Learn what credit score you need for car financing and how to get the best auto loan rates. Tips to boost your score before applying for car loans.",
+        "question": "t:questions.good-credit-score-to-buy-car.question",
+        "keywords": "t:questions.good-credit-score-to-buy-car.keywords",
+        "title": "t:questions.good-credit-score-to-buy-car.title",
+        "description": "t:questions.good-credit-score-to-buy-car.description",
         "urgency": "medium",
         "content": {
-          "problem": "Need to know specific credit score targets for car purchases to avoid high interest rates.",
-          "solution": "Understand FICO score ranges and what lenders look for, plus tips to quickly boost your score.",
-          "call_to_action": "Get personalized credit improvement strategies and prepare for your car purchase.",
+          "problem": "t:question/good-credit-score-to-buy-car.content.problem",
+          "solution": "t:question/good-credit-score-to-buy-car.content.solution",
+          "call_to_action": "t:question/good-credit-score-to-buy-car.content.call_to_action",
           "benefits": [
-            "Know exact credit score requirements",
-            "Get tips to boost score quickly",
-            "Understand auto loan terms",
-            "Compare lender requirements",
-            "Save money on interest rates"
+            "t:question/good-credit-score-to-buy-car.content.benefits.0",
+            "t:question/good-credit-score-to-buy-car.content.benefits.1",
+            "t:question/good-credit-score-to-buy-car.content.benefits.2",
+            "t:question/good-credit-score-to-buy-car.content.benefits.3",
+            "t:question/good-credit-score-to-buy-car.content.benefits.4"
           ]
         }
       },
       "stop-living-paycheck-to-paycheck": {
-        "question": "How to stop living paycheck to paycheck",
-        "keywords": "paycheck to paycheck, financial stress, budgeting help, money management, break the cycle, financial stability",
-        "title": "How to Stop Living Paycheck to Paycheck - 5 Steps to Financial Freedom | Moneko",
-        "description": "Break the paycheck-to-paycheck cycle with proven strategies. Learn budgeting, saving, and income optimization techniques to build financial stability.",
+        "question": "t:questions.stop-living-paycheck-to-paycheck.question",
+        "keywords": "t:questions.stop-living-paycheck-to-paycheck.keywords",
+        "title": "t:questions.stop-living-paycheck-to-paycheck.title",
+        "description": "t:questions.stop-living-paycheck-to-paycheck.description",
         "urgency": "high",
         "content": {
-          "problem": "Frustrated and trapped in the cycle of having no money left before the next payday.",
-          "solution": "Step-by-step guide: track expenses, create bare-bones budget, find cost cuts, automate small savings.",
-          "call_to_action": "Start building your financial safety net with a personalized action plan.",
+          "problem": "t:question/stop-living-paycheck-to-paycheck.content.problem",
+          "solution": "t:question/stop-living-paycheck-to-paycheck.content.solution",
+          "call_to_action": "t:question/stop-living-paycheck-to-paycheck.content.call_to_action",
           "benefits": [
-            "Break the paycheck cycle permanently",
-            "Build emergency fund gradually",
-            "Reduce financial stress",
-            "Create automated savings",
-            "Develop better money habits"
+            "t:question/stop-living-paycheck-to-paycheck.content.benefits.0",
+            "t:question/stop-living-paycheck-to-paycheck.content.benefits.1",
+            "t:question/stop-living-paycheck-to-paycheck.content.benefits.2",
+            "t:question/stop-living-paycheck-to-paycheck.content.benefits.3",
+            "t:question/stop-living-paycheck-to-paycheck.content.benefits.4"
           ]
         }
       },
       "medical-debt-collections-help": {
-        "question": "Medical debt collections help",
-        "keywords": "medical debt, debt collections, medical bills, hospital debt, debt collector rights, medical bankruptcy",
-        "title": "Medical Debt Collections Help - Know Your Rights & Get Relief | Moneko",
-        "description": "Learn your rights against medical debt collectors and strategies to negotiate medical bills. Get help dealing with unexpected healthcare costs.",
+        "question": "t:questions.medical-debt-collections-help.question",
+        "keywords": "t:questions.medical-debt-collections-help.keywords",
+        "title": "t:questions.medical-debt-collections-help.title",
+        "description": "t:questions.medical-debt-collections-help.description",
         "urgency": "high",
         "content": {
-          "problem": "Dealing with aggressive collectors for unexpected medical bills and need to know your rights.",
-          "solution": "Understand consumer protections and strategies for negotiating with hospitals and collectors.",
-          "call_to_action": "Get help managing medical debt and build protection against future medical expenses.",
+          "problem": "t:question/medical-debt-collections-help.content.problem",
+          "solution": "t:question/medical-debt-collections-help.content.solution",
+          "call_to_action": "t:question/medical-debt-collections-help.content.call_to_action",
           "benefits": [
-            "Know your legal rights",
-            "Negotiate medical bills effectively", 
-            "Stop aggressive collection calls",
-            "Prevent credit damage",
-            "Build medical emergency fund"
+            "t:question/medical-debt-collections-help.content.benefits.0",
+            "t:question/medical-debt-collections-help.content.benefits.1",
+            "t:question/medical-debt-collections-help.content.benefits.2",
+            "t:question/medical-debt-collections-help.content.benefits.3",
+            "t:question/medical-debt-collections-help.content.benefits.4"
           ]
         }
       }
     }
   },
   "budgeting_and_saving": {
-    "category": "Budgeting & Saving Foundations", 
-    "description": "For cautious planners wanting to build solid financial foundations",
+    "category": "t:questions.budgeting_and_saving.category",
+    "description": "t:questions.budgeting_and_saving.description",
     "questions": {
       "high-yield-savings-vs-cd": {
-        "question": "High-yield savings account vs. CD",
-        "keywords": "high yield savings account, certificate of deposit, CD vs savings, savings account vs GIC",
-        "title": "High-Yield Savings Account vs. CD: Access and Rates | Moneko",
-        "description": "Compare when you can access your money, how rates work, and what deposit insurance covers in a high-yield savings account or certificate of deposit.",
+        "question": "t:questions.high-yield-savings-vs-cd.question",
+        "keywords": "t:questions.high-yield-savings-vs-cd.keywords",
+        "title": "t:questions.high-yield-savings-vs-cd.title",
+        "description": "t:questions.high-yield-savings-vs-cd.description",
         "urgency": "medium",
         "content": {
-          "problem": "Want to maximize returns on cash savings but confused about the best options available.",
-          "solution": "Clear comparison of HYSA liquidity vs CD fixed rates, with pros and cons of each option.",
-          "call_to_action": "Find the perfect savings strategy for your financial goals and timeline.",
+          "problem": "t:question/high-yield-savings-vs-cd.content.problem",
+          "solution": "t:question/high-yield-savings-vs-cd.content.solution",
+          "call_to_action": "t:question/high-yield-savings-vs-cd.content.call_to_action",
           "benefits": [
-            "Compare current rates and terms",
-            "Understand liquidity trade-offs",
-            "Maximize earnings on cash",
-            "Build foundation for investing",
-            "Protect against inflation"
+            "t:question/high-yield-savings-vs-cd.content.benefits.0",
+            "t:question/high-yield-savings-vs-cd.content.benefits.1",
+            "t:question/high-yield-savings-vs-cd.content.benefits.2",
+            "t:question/high-yield-savings-vs-cd.content.benefits.3",
+            "t:question/high-yield-savings-vs-cd.content.benefits.4"
           ]
         }
       },
       "50-30-20-budget-rule": {
-        "question": "50/30/20 budget rule explained",
-        "keywords": "50 30 20 budget, budgeting rules, budget template, money management, budgeting for beginners, simple budget",
-        "title": "50/30/20 Budget Rule: Simple Money Management That Works | Moneko",
-        "description": "Master the popular 50/30/20 budgeting rule. Get free templates and learn how to allocate your income for needs, wants, and savings effectively.",
+        "question": "t:questions.50-30-20-budget-rule.question",
+        "keywords": "t:questions.50-30-20-budget-rule.keywords",
+        "title": "t:questions.50-30-20-budget-rule.title",
+        "description": "t:questions.50-30-20-budget-rule.description",
         "urgency": "low",
         "content": {
-          "problem": "Need a simple, popular framework for managing money without complex budgeting systems.",
-          "solution": "Easy-to-follow 50% needs, 30% wants, 20% savings framework with free templates.",
-          "call_to_action": "Start your personalized 50/30/20 budget and see your savings grow automatically.",
+          "problem": "t:question/50-30-20-budget-rule.content.problem",
+          "solution": "t:question/50-30-20-budget-rule.content.solution",
+          "call_to_action": "t:question/50-30-20-budget-rule.content.call_to_action",
           "benefits": [
-            "Simple budgeting framework",
-            "Free budget templates included",
-            "Automated savings suggestions",
-            "Flexible spending guidelines", 
-            "Foundation for wealth building"
+            "t:question/50-30-20-budget-rule.content.benefits.0",
+            "t:question/50-30-20-budget-rule.content.benefits.1",
+            "t:question/50-30-20-budget-rule.content.benefits.2",
+            "t:question/50-30-20-budget-rule.content.benefits.3",
+            "t:question/50-30-20-budget-rule.content.benefits.4"
           ]
         }
       },
       "emergency-fund-amount": {
-        "question": "How much should I have in my emergency fund",
-        "keywords": "emergency fund, emergency savings, how much emergency fund, financial safety net, rainy day fund",
-        "title": "How Much Should Your Emergency Fund Be? Calculator & Guide | Moneko", 
-        "description": "Calculate the right emergency fund amount for your situation. Learn the 3-6 month rule and strategies to build your financial safety net faster.",
+        "question": "t:questions.emergency-fund-amount.question",
+        "keywords": "t:questions.emergency-fund-amount.keywords",
+        "title": "t:questions.emergency-fund-amount.title",
+        "description": "t:questions.emergency-fund-amount.description",
         "urgency": "medium",
         "content": {
-          "problem": "Want a concrete financial goal to protect against job loss or unexpected events.",
-          "solution": "Learn the 3-6 months rule and use our calculator to find your specific emergency fund target.",
-          "call_to_action": "Calculate your emergency fund goal and get a personalized savings plan.",
+          "problem": "t:question/emergency-fund-amount.content.problem",
+          "solution": "t:question/emergency-fund-amount.content.solution",
+          "call_to_action": "t:question/emergency-fund-amount.content.call_to_action",
           "benefits": [
-            "Calculate exact fund amount needed",
-            "Build financial peace of mind",
-            "Protect against emergencies",
-            "Create automated savings plan",
-            "Foundation for investing goals"
+            "t:question/emergency-fund-amount.content.benefits.0",
+            "t:question/emergency-fund-amount.content.benefits.1",
+            "t:question/emergency-fund-amount.content.benefits.2",
+            "t:question/emergency-fund-amount.content.benefits.3",
+            "t:question/emergency-fund-amount.content.benefits.4"
           ]
         }
       },
       "sinking-funds-for-beginners": {
-        "question": "Sinking funds for beginners",
-        "keywords": "sinking funds, targeted savings, savings goals, budget categories, vacation fund, car fund, savings strategy",
-        "title": "Sinking Funds for Beginners - Smart Way to Save for Goals | Moneko",
-        "description": "Learn how sinking funds help you save for specific goals without derailing your budget. Get templates for vacation, car, and home funds.",
+        "question": "t:questions.sinking-funds-for-beginners.question",
+        "keywords": "t:questions.sinking-funds-for-beginners.keywords",
+        "title": "t:questions.sinking-funds-for-beginners.title",
+        "description": "t:questions.sinking-funds-for-beginners.description",
         "urgency": "low",
         "content": {
-          "problem": "Want to save for specific expenses without derailing monthly budget or going into debt.",
-          "solution": "Create multiple small savings pots for different goals like car maintenance or vacations.",
-          "call_to_action": "Set up your sinking funds and make saving for goals automatic.",
+          "problem": "t:question/sinking-funds-for-beginners.content.problem",
+          "solution": "t:question/sinking-funds-for-beginners.content.solution",
+          "call_to_action": "t:question/sinking-funds-for-beginners.content.call_to_action",
           "benefits": [
-            "Save for goals systematically",
-            "Avoid debt for known expenses",
-            "Reduce financial stress",
-            "Build multiple savings pots",
-            "Improve budget consistency"
+            "t:question/sinking-funds-for-beginners.content.benefits.0",
+            "t:question/sinking-funds-for-beginners.content.benefits.1",
+            "t:question/sinking-funds-for-beginners.content.benefits.2",
+            "t:question/sinking-funds-for-beginners.content.benefits.3",
+            "t:question/sinking-funds-for-beginners.content.benefits.4"
           ]
         }
       }
     }
   },
   "investing_and_wealth": {
-    "category": "Investing & Wealth Building",
-    "description": "For aspiring investors wanting to grow wealth and create passive income",
+    "category": "t:questions.investing_and_wealth.category",
+    "description": "t:questions.investing_and_wealth.description",
     "questions": {
       "how-to-start-investing-100-dollars": {
-        "question": "How to start investing with $100",
-        "keywords": "start investing, invest 100 dollars, beginner investing, fractional shares, small investment, micro investing",
-        "title": "How to Start Investing with Just $100 - Beginner's Guide 2025 | Moneko",
-        "description": "Start investing with only $100. Learn about fractional shares, ETFs, and low-cost index funds perfect for beginning investors.",
+        "question": "t:questions.how-to-start-investing-100-dollars.question",
+        "keywords": "t:questions.how-to-start-investing-100-dollars.keywords",
+        "title": "t:questions.how-to-start-investing-100-dollars.title",
+        "description": "t:questions.how-to-start-investing-100-dollars.description",
         "urgency": "medium",
         "content": {
-          "problem": "Want to start investing but think you need a lot of money to begin building wealth.",
-          "solution": "Learn about fractional shares, ETFs, and low-cost index funds that make investing accessible.",
-          "call_to_action": "Start your investment journey with a personalized beginner portfolio.",
+          "problem": "t:question/how-to-start-investing-100-dollars.content.problem",
+          "solution": "t:question/how-to-start-investing-100-dollars.content.solution",
+          "call_to_action": "t:question/how-to-start-investing-100-dollars.content.call_to_action",
           "benefits": [
-            "Start with any amount",
-            "Learn investing fundamentals",
-            "Build diversified portfolio",
-            "Automate investments",
-            "Grow wealth over time"
+            "t:question/how-to-start-investing-100-dollars.content.benefits.0",
+            "t:question/how-to-start-investing-100-dollars.content.benefits.1",
+            "t:question/how-to-start-investing-100-dollars.content.benefits.2",
+            "t:question/how-to-start-investing-100-dollars.content.benefits.3",
+            "t:question/how-to-start-investing-100-dollars.content.benefits.4"
           ]
         }
       },
       "roth-ira-vs-traditional-ira": {
-        "question": "Roth IRA vs Traditional IRA comparison",
-        "keywords": "Roth IRA, traditional IRA, IRA comparison, retirement accounts, tax-free growth, IRA rules 2025",
-        "title": "Roth IRA vs Traditional IRA: Complete 2025 Comparison | Moneko",
-        "description": "Compare Roth and Traditional IRAs to choose the best retirement account. Understand tax implications, income limits, and withdrawal rules.",
+        "question": "t:questions.roth-ira-vs-traditional-ira.question",
+        "keywords": "t:questions.roth-ira-vs-traditional-ira.keywords",
+        "title": "t:questions.roth-ira-vs-traditional-ira.title",
+        "description": "t:questions.roth-ira-vs-traditional-ira.description",
         "urgency": "medium",
         "content": {
-          "problem": "Confused about tax implications of different retirement accounts and which one to choose.",
-          "solution": "Simple comparison of 'pay taxes now' (Roth) vs 'pay taxes later' (Traditional) with income limits.",
-          "call_to_action": "Choose the right IRA for your situation and maximize your retirement savings.",
+          "problem": "t:question/roth-ira-vs-traditional-ira.content.problem",
+          "solution": "t:question/roth-ira-vs-traditional-ira.content.solution",
+          "call_to_action": "t:question/roth-ira-vs-traditional-ira.content.call_to_action",
           "benefits": [
-            "Understand tax implications",
-            "Choose optimal account type",
-            "Maximize retirement savings",
-            "Plan for tax-free income",
-            "Optimize investment strategy"
+            "t:question/roth-ira-vs-traditional-ira.content.benefits.0",
+            "t:question/roth-ira-vs-traditional-ira.content.benefits.1",
+            "t:question/roth-ira-vs-traditional-ira.content.benefits.2",
+            "t:question/roth-ira-vs-traditional-ira.content.benefits.3",
+            "t:question/roth-ira-vs-traditional-ira.content.benefits.4"
           ]
         }
       },
       "best-investments-for-passive-income": {
-        "question": "Best investments for passive income",
-        "keywords": "passive income, dividend investing, REITs, passive income investments, income investing, dividend stocks",
-        "title": "Best Passive Income Investments 2025 - Build Income Streams | Moneko", 
-        "description": "Discover the best passive income investments including dividend stocks, REITs, and bonds. Start building income streams that work while you sleep.",
+        "question": "t:questions.best-investments-for-passive-income.question",
+        "keywords": "t:questions.best-investments-for-passive-income.keywords",
+        "title": "t:questions.best-investments-for-passive-income.title",
+        "description": "t:questions.best-investments-for-passive-income.description",
         "urgency": "high",
         "content": {
-          "problem": "Want to create regular cash flow from investments without active trading or management.",
-          "solution": "Learn about dividend stocks, REITs, bonds and how to build a passive income portfolio.",
-          "call_to_action": "Start building your passive income portfolio with expert-selected investments.",
+          "problem": "t:question/best-investments-for-passive-income.content.problem",
+          "solution": "t:question/best-investments-for-passive-income.content.solution",
+          "call_to_action": "t:question/best-investments-for-passive-income.content.call_to_action",
           "benefits": [
-            "Generate monthly income",
-            "Build wealth automatically",
-            "Diversified income sources",
-            "No active management needed",
-            "Path to financial independence"
+            "t:question/best-investments-for-passive-income.content.benefits.0",
+            "t:question/best-investments-for-passive-income.content.benefits.1",
+            "t:question/best-investments-for-passive-income.content.benefits.2",
+            "t:question/best-investments-for-passive-income.content.benefits.3",
+            "t:question/best-investments-for-passive-income.content.benefits.4"
           ]
         }
       },
       "401k-rollover-when-leaving-job": {
-        "question": "What to do with 401k when you leave a job",
-        "keywords": "401k rollover, job change 401k, rollover IRA, 401k options, retirement account transfer, old 401k",
-        "title": "401k Rollover Guide: What to Do When You Leave Your Job | Moneko",
-        "description": "Learn your 401k options when changing jobs. Understand rollovers, transfers, and why cashing out early costs you thousands.",
+        "question": "t:questions.401k-rollover-when-leaving-job.question",
+        "keywords": "t:questions.401k-rollover-when-leaving-job.keywords",
+        "title": "t:questions.401k-rollover-when-leaving-job.title",
+        "description": "t:questions.401k-rollover-when-leaving-job.description",
         "urgency": "high",
         "content": {
-          "problem": "Left employer and unsure what to do with old retirement account to avoid penalties.",
-          "solution": "Understand options: leave it, roll to new employer, roll to IRA, or cash out (and why not to).",
-          "call_to_action": "Get guidance on the best 401k rollover strategy for your situation.",
+          "problem": "t:question/401k-rollover-when-leaving-job.content.problem",
+          "solution": "t:question/401k-rollover-when-leaving-job.content.solution",
+          "call_to_action": "t:question/401k-rollover-when-leaving-job.content.call_to_action",
           "benefits": [
-            "Avoid costly mistakes",
-            "Minimize taxes and penalties",
-            "Consolidate retirement accounts",
-            "Continue tax-deferred growth",
-            "Optimize investment options"
+            "t:question/401k-rollover-when-leaving-job.content.benefits.0",
+            "t:question/401k-rollover-when-leaving-job.content.benefits.1",
+            "t:question/401k-rollover-when-leaving-job.content.benefits.2",
+            "t:question/401k-rollover-when-leaving-job.content.benefits.3",
+            "t:question/401k-rollover-when-leaving-job.content.benefits.4"
           ]
         }
       },
       "investing-during-recession": {
-        "question": "Should I invest during a recession",
-        "keywords": "recession investing, market downturn, dollar cost averaging, recession strategy, bear market investing, economic uncertainty",
-        "title": "Investing During a Recession: Smart Strategies for Market Downturns | Moneko",
-        "description": "Learn how to invest during economic uncertainty. Discover why recessions can create the best investment opportunities for long-term wealth building.",
+        "question": "t:questions.investing-during-recession.question",
+        "keywords": "t:questions.investing-during-recession.keywords",
+        "title": "t:questions.investing-during-recession.title",
+        "description": "t:questions.investing-during-recession.description",
         "urgency": "high",
         "content": {
-          "problem": "Worried about market volatility and unsure whether to invest, pause, or sell during economic uncertainty.",
-          "solution": "Learn about dollar-cost averaging and historical data showing downturns are often best investment times.",
-          "call_to_action": "Create a recession-proof investment strategy that builds wealth in any market.",
+          "problem": "t:question/investing-during-recession.content.problem",
+          "solution": "t:question/investing-during-recession.content.solution",
+          "call_to_action": "t:question/investing-during-recession.content.call_to_action",
           "benefits": [
-            "Buy assets at lower prices",
-            "Use dollar-cost averaging",
-            "Build long-term wealth",
-            "Stay calm during volatility",
-            "Benefit from market recovery"
+            "t:question/investing-during-recession.content.benefits.0",
+            "t:question/investing-during-recession.content.benefits.1",
+            "t:question/investing-during-recession.content.benefits.2",
+            "t:question/investing-during-recession.content.benefits.3",
+            "t:question/investing-during-recession.content.benefits.4"
           ]
         }
       }
     }
   },
   "advanced_planning": {
-    "category": "Advanced Financial Planning",
-    "description": "For experienced planners optimizing finances and pursuing major goals",
+    "category": "t:questions.advanced_planning.category",
+    "description": "t:questions.advanced_planning.description",
     "questions": {
       "how-to-retire-early-fire": {
-        "question": "How to retire early FIRE movement",
-        "keywords": "FIRE, financial independence retire early, early retirement, FIRE calculator, lean FIRE, fat FIRE, retire early",
-        "title": "How to Retire Early: Complete FIRE Movement Guide 2025 | Moneko",
-        "description": "Master the FIRE movement principles. Calculate your FIRE number, optimize savings rates, and create the investment strategy for early retirement.",
+        "question": "t:questions.how-to-retire-early-fire.question",
+        "keywords": "t:questions.how-to-retire-early-fire.keywords",
+        "title": "t:questions.how-to-retire-early-fire.title",
+        "description": "t:questions.how-to-retire-early-fire.description",
         "urgency": "medium",
         "content": {
-          "problem": "Want to achieve financial independence and retire early but need a concrete plan and strategy.",
-          "solution": "Learn FIRE principles: calculate FIRE number (25x expenses), high savings rates, optimal investing.",
-          "call_to_action": "Calculate your FIRE number and get a personalized early retirement plan.",
+          "problem": "t:question/how-to-retire-early-fire.content.problem",
+          "solution": "t:question/how-to-retire-early-fire.content.solution",
+          "call_to_action": "t:question/how-to-retire-early-fire.content.call_to_action",
           "benefits": [
-            "Calculate exact FIRE number",
-            "Optimize savings rate",
-            "Build passive income streams",
-            "Retire decades early",
-            "Achieve financial independence"
+            "t:question/how-to-retire-early-fire.content.benefits.0",
+            "t:question/how-to-retire-early-fire.content.benefits.1",
+            "t:question/how-to-retire-early-fire.content.benefits.2",
+            "t:question/how-to-retire-early-fire.content.benefits.3",
+            "t:question/how-to-retire-early-fire.content.benefits.4"
           ]
         }
       },
       "what-is-hsa-account": {
-        "question": "What is an HSA account and how does it work",
-        "keywords": "HSA account, health savings account, triple tax advantage, HSA rules, HSA investing, medical expenses",
-        "title": "HSA Account Guide: Triple Tax Advantage for Health & Retirement | Moneko",
-        "description": "Understand Health Savings Accounts and their unique triple tax advantage. Learn eligibility, contribution limits, and investment strategies.",
+        "question": "t:questions.what-is-hsa-account.question",
+        "keywords": "t:questions.what-is-hsa-account.keywords",
+        "title": "t:questions.what-is-hsa-account.title",
+        "description": "t:questions.what-is-hsa-account.description",
         "urgency": "medium",
         "content": {
-          "problem": "Want to understand the unique tax advantages of Health Savings Accounts for health and retirement.",
-          "solution": "Learn HSA eligibility, benefits as both health and retirement savings tool with triple tax advantage.",
-          "call_to_action": "Maximize your HSA benefits and create a comprehensive tax-advantaged strategy.",
+          "problem": "t:question/what-is-hsa-account.content.problem",
+          "solution": "t:question/what-is-hsa-account.content.solution",
+          "call_to_action": "t:question/what-is-hsa-account.content.call_to_action",
           "benefits": [
-            "Triple tax advantage explained",
-            "Health and retirement benefits",
-            "Contribution strategies",
-            "Investment growth potential",
-            "Long-term wealth building"
+            "t:question/what-is-hsa-account.content.benefits.0",
+            "t:question/what-is-hsa-account.content.benefits.1",
+            "t:question/what-is-hsa-account.content.benefits.2",
+            "t:question/what-is-hsa-account.content.benefits.3",
+            "t:question/what-is-hsa-account.content.benefits.4"
           ]
         }
       },
       "house-down-payment-savings": {
-        "question": "How to save for a house down payment",
-        "keywords": "down payment, save for house, home buying, first time buyer, house fund, mortgage down payment",
-        "title": "How to Save for a House Down Payment Fast - Smart Strategies | Moneko",
-        "description": "Save for your dream home down payment faster. Learn the best savings vehicles based on your timeline and get a personalized savings plan.",
+        "question": "t:questions.house-down-payment-savings.question",
+        "keywords": "t:questions.house-down-payment-savings.keywords",
+        "title": "t:questions.house-down-payment-savings.title",
+        "description": "t:questions.house-down-payment-savings.description",
         "urgency": "high",
         "content": {
-          "problem": "Actively saving for first home and need strategy for down payment fund based on timeline.",
-          "solution": "Analyze pros and cons of different savings options based on timeline (HYSA short-term, investments long-term).",
-          "call_to_action": "Create your personalized down payment savings strategy and reach your goal faster.",
+          "problem": "t:question/house-down-payment-savings.content.problem",
+          "solution": "t:question/house-down-payment-savings.content.solution",
+          "call_to_action": "t:question/house-down-payment-savings.content.call_to_action",
           "benefits": [
-            "Reach down payment goal faster",
-            "Choose optimal savings vehicle",
-            "Build wealth while saving",
-            "Prepare for homeownership",
-            "Maximize purchasing power"
+            "t:question/house-down-payment-savings.content.benefits.0",
+            "t:question/house-down-payment-savings.content.benefits.1",
+            "t:question/house-down-payment-savings.content.benefits.2",
+            "t:question/house-down-payment-savings.content.benefits.3",
+            "t:question/house-down-payment-savings.content.benefits.4"
           ]
         }
       },
       "calculate-net-worth": {
-        "question": "How to calculate my net worth",
-        "keywords": "net worth calculator, net worth formula, assets vs liabilities, financial net worth, wealth tracking",
-        "title": "How to Calculate Net Worth: Free Calculator & Tracking Guide | Moneko",
-        "description": "Calculate your net worth with our free tool. Learn the assets minus liabilities formula and track your wealth building progress over time.",
+        "question": "t:questions.calculate-net-worth.question",
+        "keywords": "t:questions.calculate-net-worth.keywords",
+        "title": "t:questions.calculate-net-worth.title",
+        "description": "t:questions.calculate-net-worth.description",
         "urgency": "low",
         "content": {
-          "problem": "Want to track overall financial progress by calculating assets minus liabilities accurately.",
-          "solution": "Simple net worth formula with free calculator and tracking templates for monitoring progress.",
-          "call_to_action": "Calculate your net worth and create a wealth building tracking system.",
+          "problem": "t:question/calculate-net-worth.content.problem",
+          "solution": "t:question/calculate-net-worth.content.solution",
+          "call_to_action": "t:question/calculate-net-worth.content.call_to_action",
           "benefits": [
-            "Track financial progress",
-            "Free calculation tools",
-            "Monitor wealth growth",
-            "Set financial goals",
-            "Make informed decisions"
+            "t:question/calculate-net-worth.content.benefits.0",
+            "t:question/calculate-net-worth.content.benefits.1",
+            "t:question/calculate-net-worth.content.benefits.2",
+            "t:question/calculate-net-worth.content.benefits.3",
+            "t:question/calculate-net-worth.content.benefits.4"
           ]
         }
       }
     }
   },
   "trending_2025": {
-    "category": "Trending Financial Topics 2025",
-    "description": "Latest financial trends and questions people are searching for in 2025",
+    "category": "t:questions.trending_2025.category",
+    "description": "t:questions.trending_2025.description",
     "questions": {
       "ai-investing-robo-advisors": {
-        "question": "AI investing and robo advisors worth it",
-        "keywords": "AI investing, robo advisors, automated investing, AI portfolio management, algorithmic trading, fintech investing",
-        "title": "AI Investing & Robo Advisors 2025: Are They Worth It? | Moneko",
-        "description": "Discover how AI and robo advisors are changing investing. Compare costs, benefits, and performance of automated investment platforms.",
+        "question": "t:questions.ai-investing-robo-advisors.question",
+        "keywords": "t:questions.ai-investing-robo-advisors.keywords",
+        "title": "t:questions.ai-investing-robo-advisors.title",
+        "description": "t:questions.ai-investing-robo-advisors.description",
         "urgency": "medium",
         "content": {
-          "problem": "Curious about AI-powered investing but unsure if automated platforms deliver better returns than traditional methods.",
-          "solution": "Compare AI investing platforms, costs, and performance vs traditional investing approaches.",
-          "call_to_action": "Discover how AI can optimize your investment strategy and portfolio management.",
+          "problem": "t:question/ai-investing-robo-advisors.content.problem",
+          "solution": "t:question/ai-investing-robo-advisors.content.solution",
+          "call_to_action": "t:question/ai-investing-robo-advisors.content.call_to_action",
           "benefits": [
-            "AI-optimized portfolios",
-            "Lower investment fees",
-            "Automated rebalancing",
-            "Tax-loss harvesting",
-            "24/7 portfolio monitoring"
+            "t:question/ai-investing-robo-advisors.content.benefits.0",
+            "t:question/ai-investing-robo-advisors.content.benefits.1",
+            "t:question/ai-investing-robo-advisors.content.benefits.2",
+            "t:question/ai-investing-robo-advisors.content.benefits.3",
+            "t:question/ai-investing-robo-advisors.content.benefits.4"
           ]
         }
       },
       "cryptocurrency-investing-2025": {
-        "question": "Should I invest in cryptocurrency in 2025",
-        "keywords": "cryptocurrency investing, Bitcoin 2025, crypto portfolio, digital assets, blockchain investing, crypto allocation",
-        "title": "Cryptocurrency Investing 2025: Smart Strategies & Portfolio Allocation | Moneko",
-        "description": "Learn how to safely invest in cryptocurrency as part of a diversified portfolio. Understand risks, allocation strategies, and tax implications.",
+        "question": "t:questions.cryptocurrency-investing-2025.question",
+        "keywords": "t:questions.cryptocurrency-investing-2025.keywords",
+        "title": "t:questions.cryptocurrency-investing-2025.title",
+        "description": "t:questions.cryptocurrency-investing-2025.description",
         "urgency": "high",
         "content": {
-          "problem": "Interested in cryptocurrency but need guidance on safe allocation and risk management strategies.",
-          "solution": "Learn proper crypto portfolio allocation, risk management, and how to integrate digital assets safely.",
-          "call_to_action": "Create a balanced investment strategy that includes cryptocurrency exposure.",
+          "problem": "t:question/cryptocurrency-investing-2025.content.problem",
+          "solution": "t:question/cryptocurrency-investing-2025.content.solution",
+          "call_to_action": "t:question/cryptocurrency-investing-2025.content.call_to_action",
           "benefits": [
-            "Safe crypto allocation strategies",
-            "Risk management techniques",
-            "Tax-efficient crypto investing",
-            "Portfolio diversification",
-            "Long-term wealth potential"
+            "t:question/cryptocurrency-investing-2025.content.benefits.0",
+            "t:question/cryptocurrency-investing-2025.content.benefits.1",
+            "t:question/cryptocurrency-investing-2025.content.benefits.2",
+            "t:question/cryptocurrency-investing-2025.content.benefits.3",
+            "t:question/cryptocurrency-investing-2025.content.benefits.4"
           ]
         }
       },
       "inflation-hedge-investments": {
-        "question": "Best investments to hedge against inflation",
-        "keywords": "inflation hedge, inflation protection, TIPS, I bonds, real estate inflation, commodity investing, inflation-proof investments",
-        "title": "Best Inflation Hedge Investments 2025 - Protect Your Purchasing Power | Moneko",
-        "description": "Protect your wealth from inflation with proven hedge strategies. Learn about TIPS, I Bonds, real estate, and commodities for inflation protection.",
+        "question": "t:questions.inflation-hedge-investments.question",
+        "keywords": "t:questions.inflation-hedge-investments.keywords",
+        "title": "t:questions.inflation-hedge-investments.title",
+        "description": "t:questions.inflation-hedge-investments.description",
         "urgency": "high",
         "content": {
-          "problem": "Worried about inflation eroding purchasing power and need investments that maintain real value.",
-          "solution": "Learn about TIPS, I Bonds, real estate, commodities and other inflation-hedging strategies.",
-          "call_to_action": "Build an inflation-resistant portfolio that protects and grows your wealth.",
+          "problem": "t:question/inflation-hedge-investments.content.problem",
+          "solution": "t:question/inflation-hedge-investments.content.solution",
+          "call_to_action": "t:question/inflation-hedge-investments.content.call_to_action",
           "benefits": [
-            "Protect against inflation",
-            "Maintain purchasing power",
-            "Diversified hedge strategies",
-            "Real asset exposure",
-            "Long-term wealth preservation"
+            "t:question/inflation-hedge-investments.content.benefits.0",
+            "t:question/inflation-hedge-investments.content.benefits.1",
+            "t:question/inflation-hedge-investments.content.benefits.2",
+            "t:question/inflation-hedge-investments.content.benefits.3",
+            "t:question/inflation-hedge-investments.content.benefits.4"
           ]
         }
       },
       "remote-work-financial-planning": {
-        "question": "Financial planning for remote workers",
-        "keywords": "remote work finances, work from home taxes, freelancer finances, digital nomad money, remote worker savings",
-        "title": "Remote Work Financial Planning 2025 - Taxes, Savings & Benefits | Moneko", 
-        "description": "Navigate remote work finances including tax deductions, retirement savings without employer plans, and location-independent wealth building.",
+        "question": "t:questions.remote-work-financial-planning.question",
+        "keywords": "t:questions.remote-work-financial-planning.keywords",
+        "title": "t:questions.remote-work-financial-planning.title",
+        "description": "t:questions.remote-work-financial-planning.description",
         "urgency": "medium",
         "content": {
-          "problem": "Working remotely presents unique financial challenges including taxes, benefits, and retirement planning.",
-          "solution": "Learn home office deductions, self-employment taxes, and retirement savings strategies for remote workers.",
-          "call_to_action": "Optimize your remote work financial strategy and maximize your earning potential.",
+          "problem": "t:question/remote-work-financial-planning.content.problem",
+          "solution": "t:question/remote-work-financial-planning.content.solution",
+          "call_to_action": "t:question/remote-work-financial-planning.content.call_to_action",
           "benefits": [
-            "Home office tax deductions",
-            "Self-employment planning", 
-            "Location independence",
-            "Retirement without employer plans",
-            "Optimized remote work finances"
+            "t:question/remote-work-financial-planning.content.benefits.0",
+            "t:question/remote-work-financial-planning.content.benefits.1",
+            "t:question/remote-work-financial-planning.content.benefits.2",
+            "t:question/remote-work-financial-planning.content.benefits.3",
+            "t:question/remote-work-financial-planning.content.benefits.4"
           ]
         }
       },
       "side-hustle-tax-strategies": {
-        "question": "Side hustle taxes and financial planning",
-        "keywords": "side hustle taxes, gig economy, freelance taxes, 1099 income, side business, extra income taxes",
-        "title": "Side Hustle Tax Strategies & Financial Planning 2025 | Moneko",
-        "description": "Maximize your side hustle profits with smart tax strategies. Learn about deductions, quarterly payments, and retirement contributions for extra income.",
+        "question": "t:questions.side-hustle-tax-strategies.question",
+        "keywords": "t:questions.side-hustle-tax-strategies.keywords",
+        "title": "t:questions.side-hustle-tax-strategies.title",
+        "description": "t:questions.side-hustle-tax-strategies.description",
         "urgency": "medium",
         "content": {
-          "problem": "Earning side income but need guidance on taxes, deductions, and optimal financial strategies.",
-          "solution": "Learn side hustle tax strategies, business deductions, and how to optimize additional income streams.",
-          "call_to_action": "Maximize your side hustle profits with personalized tax and investment strategies.",
+          "problem": "t:question/side-hustle-tax-strategies.content.problem",
+          "solution": "t:question/side-hustle-tax-strategies.content.solution",
+          "call_to_action": "t:question/side-hustle-tax-strategies.content.call_to_action",
           "benefits": [
-            "Minimize side hustle taxes",
-            "Business deduction strategies",
-            "Quarterly payment planning",
-            "SEP-IRA contributions",
-            "Scale side income efficiently"
+            "t:question/side-hustle-tax-strategies.content.benefits.0",
+            "t:question/side-hustle-tax-strategies.content.benefits.1",
+            "t:question/side-hustle-tax-strategies.content.benefits.2",
+            "t:question/side-hustle-tax-strategies.content.benefits.3",
+            "t:question/side-hustle-tax-strategies.content.benefits.4"
           ]
         }
       },
       "housing-market-rent-vs-buy": {
-        "question": "Rent vs buy calculator 2025 housing market",
-        "keywords": "rent vs buy, housing market 2025, rent vs own, housing calculator, mortgage vs rent, real estate 2025",
-        "title": "Rent vs Buy Calculator 2025: Housing Market Analysis & Decision Tool | Moneko",
-        "description": "Make the right housing decision with our rent vs buy calculator. Analyze the 2025 housing market and determine your best financial option.",
+        "question": "t:questions.housing-market-rent-vs-buy.question",
+        "keywords": "t:questions.housing-market-rent-vs-buy.keywords",
+        "title": "t:questions.housing-market-rent-vs-buy.title",
+        "description": "t:questions.housing-market-rent-vs-buy.description",
         "urgency": "high",
         "content": {
-          "problem": "Trying to decide between renting and buying in the current housing market with high prices and rates.",
-          "solution": "Use comprehensive rent vs buy analysis including opportunity cost, market conditions, and personal factors.",
-          "call_to_action": "Get a personalized rent vs buy analysis for your situation and location.",
+          "problem": "t:question/housing-market-rent-vs-buy.content.problem",
+          "solution": "t:question/housing-market-rent-vs-buy.content.solution",
+          "call_to_action": "t:question/housing-market-rent-vs-buy.content.call_to_action",
           "benefits": [
-            "Data-driven housing decision",
-            "Market condition analysis",
-            "Opportunity cost calculation",
-            "Location-specific insights",
-            "Long-term wealth optimization"
+            "t:question/housing-market-rent-vs-buy.content.benefits.0",
+            "t:question/housing-market-rent-vs-buy.content.benefits.1",
+            "t:question/housing-market-rent-vs-buy.content.benefits.2",
+            "t:question/housing-market-rent-vs-buy.content.benefits.3",
+            "t:question/housing-market-rent-vs-buy.content.benefits.4"
           ]
         }
       }

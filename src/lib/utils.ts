@@ -8,8 +8,8 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
-export const formatDate = (date: Date): string => {
-  return date.toLocaleDateString("en-US", {
+export const formatDate = (date: Date, intlLocale = "en-US"): string => {
+  return date.toLocaleDateString(intlLocale, {
     year: "numeric",
     month: "long",
     day: "numeric",

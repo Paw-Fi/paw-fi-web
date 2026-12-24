@@ -12,6 +12,7 @@ import {
   GetReferralCodeResponse,
 } from "@/types/referral.types";
 import { useQuery } from "@tanstack/react-query";
+import { useT } from "@/i18n/react";
 
 /**
  * Hook to fetch and manage user's referral code
@@ -23,6 +24,7 @@ import { useQuery } from "@tanstack/react-query";
 export function useReferralCode(options?: {
   enabled?: boolean;
 }): UseReferralCodeState {
+  const t = useT("app");
   const {
     data,
     isLoading,
@@ -32,7 +34,7 @@ export function useReferralCode(options?: {
     queryKey: ["referral-code"],
     queryFn: async (): Promise<GetReferralCodeResponse> => {
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Request timeout")), 30000),
+        setTimeout(() => reject(new Error(t("request_timeout"))), 30000),
       );
 
       const {
@@ -40,7 +42,7 @@ export function useReferralCode(options?: {
       } = await supabase.auth.getSession();
 
       if (!session) {
-        throw new Error("Not authenticated");
+        throw new Error(t("not_authenticated"));
       }
 
       const invokePromise: Promise<GetReferralCodeInvokeResult> =
@@ -57,11 +59,11 @@ export function useReferralCode(options?: {
       ]);
 
       if (invokeError) {
-        throw new Error(invokeError.message || "Failed to fetch referral code");
+        throw new Error(invokeError.message || t("failed_to_fetch_referral_code"));
       }
 
       if (!data) {
-        throw new Error("Failed to fetch referral code");
+        throw new Error(t("failed_to_fetch_referral_code"));
       }
 
       return data;

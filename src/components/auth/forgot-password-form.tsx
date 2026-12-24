@@ -5,12 +5,14 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
 import { CheckCircle2 } from "lucide-react";
+import { useT } from "@/i18n/react";
 
 interface ForgotPasswordFormProps {
   initialEmail?: string;
 }
 
 export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
+  const t = useT("auth");
   const { user } = useAuth();
   const [resetEmail, setResetEmail] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -38,7 +40,7 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
     setResetSent(false);
     setCountdown(0);
     if (!resetEmail) {
-      setResetError("Please enter your email address");
+      setResetError(t("please_enter_your_email_address"));
       return;
     }
     setIsSending(true);
@@ -50,7 +52,7 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
       setResetSent(true);
       setCountdown(60);
     } catch (err: any) {
-      setResetError(err.message || "Failed to send reset email");
+      setResetError(err.message || t("failed_to_send_reset_email"));
     } finally {
       setIsSending(false);
     }
@@ -63,12 +65,12 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
     <div className="space-y-4">
       <div className="space-y-2">
         <h2 className="text-moneko-foreground text-lg font-semibold">
-          Reset your password
+          {t("reset_your_password")}
         </h2>
         <p className="text-muted-foreground text-sm">
           {resetSent
-            ? "We've sent a password reset link to your email."
-            : "Enter your email and we will send you a password reset link."}
+            ? t("weve_sent_a_password_reset_link_to")
+            : t("enter_your_email_and_we_will_send")}
         </p>
       </div>
 
@@ -83,10 +85,10 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
           <CheckCircle2 className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-600 dark:text-green-400" />
           <div className="flex-1">
             <p className="text-sm font-medium text-green-900 dark:text-green-100">
-              Reset link sent
+              {t("reset_link_sent")}
             </p>
             <p className="text-sm text-green-700 dark:text-green-300">
-              Check your inbox for the password reset link.
+              {t("check_your_inbox_for_the_password_reset")}
             </p>
           </div>
         </div>
@@ -97,7 +99,7 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
           htmlFor="resetEmail"
           className="text-moneko-foreground text-sm font-medium"
         >
-          Email
+          {t("email")}
         </label>
         <Input
           id="resetEmail"
@@ -116,12 +118,11 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
         {resetSent && (
           <div className="mb-4 flex flex-col items-center gap-2">
             <div className="text-muted-foreground flex items-center gap-2">
-              <p className="text-xs">Check your spam or junk folder.</p>
+              <p className="text-xs">{t("check_your_spam_or_junk_folder")}</p>
             </div>
             {countdown > 0 && (
               <p className="text-muted-foreground text-xs">
-                Resend available in{" "}
-                <span className="font-mono font-semibold">{countdown}s</span>
+                {t.rich("resend_available_in_s", [<span className="font-mono font-semibold" />], { countdown })}
               </p>
             )}
           </div>
@@ -131,12 +132,12 @@ export function ForgotPasswordForm({ initialEmail }: ForgotPasswordFormProps) {
           disabled={isSending || !resetEmail || !canResend}
         >
           {isSending
-            ? "Sending…"
+            ? t("sending")
             : resetSent && !canResend
-              ? `Resend in ${countdown}s`
+              ? t("resend_in_s", { countdown })
               : resetSent
-                ? "Send new link"
-                : "Send reset link"}
+                ? t("send_new_link")
+                : t("send_reset_link")}
         </Button>
       </div>
     </div>

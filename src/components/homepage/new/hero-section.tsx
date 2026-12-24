@@ -6,6 +6,7 @@ import { faArrowRight, faChevronDown } from "@fortawesome/free-solid-svg-icons";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { Highlighter } from "@/components/ui/highlighter";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/react";
 
 interface HeroSectionProps {
   data: {
@@ -20,6 +21,7 @@ interface HeroSectionProps {
 }
 
 export default function HeroSection({ data }: HeroSectionProps) {
+  const t = useT("home");
   const { isMobile } = useDeviceType();
   const { hero } = data;
 
@@ -41,7 +43,7 @@ export default function HeroSection({ data }: HeroSectionProps) {
           <Link to="/download">
             <div className="group relative">
               <button className="relative inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-purple-600 to-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-200 hover:scale-105 hover:from-purple-700 hover:to-indigo-700 hover:shadow-xl">
-                Download the App
+                {t("download_the_app")}
                 <FontAwesomeIcon
                   icon={faArrowRight}
                   className="h-3 w-3 transition-transform group-hover:translate-x-1"
@@ -89,7 +91,7 @@ export default function HeroSection({ data }: HeroSectionProps) {
             )}
           >
             <AISearchInput
-              placeholder={`Ask Moneko to build your monthly budget or suggest ways to save...`}
+              placeholder={t("ask_moneko_to_build_your_monthly_budget")}
               suggestions={hero.chatSuggestions}
               variant="default"
             />
@@ -107,9 +109,9 @@ export default function HeroSection({ data }: HeroSectionProps) {
           <button
             onClick={scrollToExplore}
             className="group text-muted-foreground hover:text-primary flex cursor-pointer flex-col items-center gap-2 transition-colors duration-300"
-            aria-label="Scroll to explore more"
+            aria-label={t("scroll_to_explore_more")}
           >
-            <span className="text-sm font-medium">Scroll to explore</span>
+            <span className="text-sm font-medium">{t("scroll_to_explore")}</span>
             <div className="group-hover:border-primary">
               <FontAwesomeIcon icon={faChevronDown} className="text-3xl" />
             </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { useAvatar } from "@/hooks/use-avatar";
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/auth/confirm/")({
   component: AuthConfirm,
@@ -13,6 +14,7 @@ export const Route = createFileRoute("/auth/confirm/")({
 });
 
 function AuthConfirm() {
+  const t = useT("auth_confirm");
   const navigate = useNavigate();
   const { next } = Route.useSearch();
   const { shouldPromptForAvatar } = useAvatar();
@@ -38,7 +40,7 @@ function AuthConfirm() {
             to: "/login",
             search: {
               redirect: next,
-              error: errorDescription || "Email confirmation failed",
+              error: errorDescription || t("email_confirmation_failed"),
             },
           });
           return;
@@ -58,7 +60,7 @@ function AuthConfirm() {
             to: "/login",
             search: {
               redirect: next,
-              error: "Email confirmation session could not be established",
+              error: t("email_confirmation_session_could_not_be"),
             },
           });
         }
@@ -68,7 +70,7 @@ function AuthConfirm() {
           to: "/login",
           search: {
             redirect: next,
-            error: "An unexpected error occurred during email confirmation",
+            error: t("an_unexpected_error_occurred_during_email"),
           },
         });
       }
@@ -82,7 +84,7 @@ function AuthConfirm() {
     <div className="flex min-h-screen items-center justify-center">
       <div className="text-center">
         <div className="border-primary mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-b-2"></div>
-        <p className="text-muted-foreground">Confirming your email...</p>
+        <p className="text-muted-foreground">{t("confirming_your_email")}</p>
       </div>
     </div>
   );

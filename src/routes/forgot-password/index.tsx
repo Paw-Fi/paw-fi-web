@@ -9,6 +9,8 @@ import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { StructuredData } from "@/components/seo/structured-data";
 import { OptimizedImage } from "@/components/seo/optimized-image";
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/forgot-password/")({
   component: ForgotPassword,
@@ -17,13 +19,14 @@ export const Route = createFileRoute("/forgot-password/")({
       email: (search.email as string) || undefined,
     };
   },
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "forgot-password");
     const pageUrl = getCanonicalUrl("/forgot-password");
     const meta = seo({
-      title: "Forgot Password | Reset Your Moneko Account",
+      title: t("forgot_password_reset_your_moneko_account"),
       description:
-        "Request a password reset link to regain access to your Moneko account.",
-      keywords: "forgot password, reset password, account recovery, Moneko",
+        t("request_a_password_reset_link_to_regain"),
+      keywords: t("forgot_password_reset_password_account_recovery"),
       url: pageUrl,
     });
 
@@ -40,6 +43,7 @@ export const Route = createFileRoute("/forgot-password/")({
 });
 
 function ForgotPassword() {
+  const t = useT("forgot-password");
   const { email } = Route.useSearch();
   return (
     <>
@@ -47,19 +51,19 @@ function ForgotPassword() {
         type="faq"
         data={[
           {
-            question: "How do I reset my Moneko password?",
+            question: t("how_do_i_reset_my_moneko_password"),
             answer:
-              "Enter your email address and we will send you a secure password reset link to regain access to your account.",
+              t("enter_your_email_address_and_we_will"),
           },
           {
-            question: "How long does the reset link take to arrive?",
+            question: t("how_long_does_the_reset_link_take"),
             answer:
-              "Reset emails typically arrive within a few minutes. If you don’t see it, check your spam or promotions folder.",
+              t("reset_emails_typically_arrive_within_a_few"),
           },
           {
-            question: "Is the password reset process secure?",
+            question: t("is_the_password_reset_process_secure"),
             answer:
-              "Yes. Moneko uses secure, time-limited reset links to protect your account and personal data.",
+              t("yes_moneko_uses_secure_time_limited_reset"),
           },
         ]}
       />

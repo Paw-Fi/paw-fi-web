@@ -22,19 +22,22 @@ import {
   RelatedResources,
   getRelatedResourcesForCalculator,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/calculators/saving-goals-calculator")({
   component: SavingGoalsCalculatorPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators_saving-goals-calculator");
     // Use the canonical helper to ensure consistent URLs
     const routePath = "/calculators/saving-goals-calculator";
     const pageUrl = getCanonicalUrl(routePath);
     const meta = seo({
-      title: "Savings Goal Calculator - Monthly Planner | Moneko",
+      title: t("savings_goal_calculator_monthly_planner_moneko"),
       description:
-        "Calculate monthly savings needed for financial goals. Plan emergency funds, vacations, down payments, and major purchases with interest calculations.",
+        t("calculate_monthly_savings_needed_for_financial"),
       keywords:
-        "savings goal calculator, savings planner, monthly savings calculator, emergency fund calculator, financial goals calculator, savings tracker, goal planner",
+        t("savings_goal_calculator_savings_planner_monthly"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -52,6 +55,7 @@ export const Route = createFileRoute("/calculators/saving-goals-calculator")({
 });
 
 function SavingGoalsCalculatorPage() {
+  const t = useT("calculators_saving-goals-calculator");
   const screenshotData = getCalculatorScreenshotData("saving-goals-calculator");
 
   return (
@@ -60,9 +64,9 @@ function SavingGoalsCalculatorPage() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Savings Goals and Create an Effective Saving Plan",
+          name: t("how_to_calculate_savings_goals_and_create"),
           description:
-            "Step-by-step guide to set realistic savings goals, calculate required monthly savings, and create a sustainable saving strategy for any financial objective.",
+            t("step_by_step_guide_to_set_realistic"),
           totalTime: "PT6M",
           estimatedCost: {
             currency: "USD",
@@ -71,43 +75,43 @@ function SavingGoalsCalculatorPage() {
           image: screenshotData.screenshot,
           steps: [
             {
-              name: "Define Your Specific Financial Goal",
-              text: "Clearly identify what you're saving for - emergency fund, vacation, home down payment, car purchase, or other specific objective with a target amount.",
+              name: t("define_your_specific_financial_goal"),
+              text: t("clearly_identify_what_youre_saving_for_emergency"),
               url: "https://moneko.io/calculators/saving-goals-calculator#define-goal",
             },
             {
-              name: "Set a Realistic Target Amount",
-              text: "Research the actual cost of your goal. For emergency funds, aim for 3-6 months of expenses. For purchases, get accurate pricing including taxes and fees.",
+              name: t("set_a_realistic_target_amount"),
+              text: t("research_the_actual_cost_of_your_goal"),
               url: "https://moneko.io/calculators/saving-goals-calculator#target-amount",
             },
             {
-              name: "Choose Your Timeline",
-              text: "Decide when you want to achieve your goal. Consider urgency, other financial priorities, and what monthly savings amount is realistic for your budget.",
+              name: t("choose_your_timeline"),
+              text: t("decide_when_you_want_to_achieve_your"),
               url: "https://moneko.io/calculators/saving-goals-calculator#timeline",
             },
             {
-              name: "Account for Your Starting Balance",
-              text: "Enter how much you already have saved toward this goal. This reduces the total amount you need to save going forward.",
+              name: t("account_for_your_starting_balance"),
+              text: t("enter_how_much_you_already_have_saved"),
               url: "https://moneko.io/calculators/saving-goals-calculator#starting-balance",
             },
             {
-              name: "Factor in Interest Earnings",
-              text: "Include expected interest rate from your savings account or investment. High-yield savings accounts typically earn 4-5% annually.",
+              name: t("factor_in_interest_earnings"),
+              text: t("include_expected_interest_rate_from_your_savings"),
               url: "https://moneko.io/calculators/saving-goals-calculator#interest-rate",
             },
             {
-              name: "Calculate Required Monthly Savings",
-              text: "Use the calculator to determine exactly how much you need to save each month to reach your goal within your chosen timeline.",
+              name: t("calculate_required_monthly_savings"),
+              text: t("use_the_calculator_to_determine_exactly_how"),
               url: "https://moneko.io/calculators/saving-goals-calculator#calculate",
             },
             {
-              name: "Set Up Automatic Savings",
-              text: "Arrange automatic transfers from checking to savings on payday to ensure consistent progress toward your goal without relying on willpower.",
+              name: t("set_up_automatic_savings"),
+              text: t("arrange_automatic_transfers_from_checking_to"),
               url: "https://moneko.io/calculators/saving-goals-calculator#automate",
             },
             {
-              name: "Monitor and Adjust Your Progress",
-              text: "Review your progress monthly and adjust your savings amount if your income changes or if you want to reach your goal faster.",
+              name: t("monitor_and_adjust_your_progress"),
+              text: t("review_your_progress_monthly_and_adjust_your"),
               url: "https://moneko.io/calculators/saving-goals-calculator#monitor",
             },
           ],
@@ -118,13 +122,13 @@ function SavingGoalsCalculatorPage() {
       <StructuredData
         type="software"
         data={{
-          name: "Savings Goal Calculator",
+          name: t("savings_goal_calculator"),
           description:
-            "Comprehensive savings planning tool to calculate monthly savings requirements, track progress toward financial goals, and optimize saving strategies with compound interest calculations.",
+            t("comprehensive_savings_planning_tool_to_calculate"),
           url: "https://moneko.io/calculators/saving-goals-calculator",
           applicationCategory: "FinanceApplication",
           operatingSystem: "Any",
-          requirements: "Web Browser, JavaScript enabled",
+          requirements: t("web_browser_javascript_enabled"),
           softwareVersion: "2.1",
           screenshot: screenshotData.screenshot,
           publisher: {
@@ -141,99 +145,97 @@ function SavingGoalsCalculatorPage() {
           <BreadCrumbsHeader />
         </div>
         <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-          Savings Goal Calculator
+          {t("savings_goal_calculator")}
         </h1>
         <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-          Calculate how much to save monthly to reach your financial goals. Plan
-          for emergencies, vacations, major purchases, and build your financial
-          future.
+          {t("calculate_how_much_to_save_monthly_to")}
         </p>
         <SavingGoalsCalculator />
 
         {/* AI-Optimized Content Blocks */}
         <div className="mt-12 space-y-8">
           <KeyTakeaways
-            title="Savings Goal Key Takeaways"
+            title={t("savings_goal_key_takeaways")}
             points={[
-              "Automate your savings to ensure consistency and remove the temptation to skip months",
-              "Emergency funds should cover 3-6 months of expenses before focusing on other goals",
-              "High-yield savings accounts can significantly boost your progress with compound interest",
-              "Break large goals into smaller milestones to maintain motivation and track progress",
-              "Review and adjust your savings rate when income increases to reach goals faster",
-              "Consider separate savings accounts for different goals to avoid mixing funds",
+              t("automate_your_savings_to_ensure_consistency_and"),
+              t("emergency_funds_should_cover_3_6_months"),
+              t("high_yield_savings_accounts_can_significantly"),
+              t("break_large_goals_into_smaller_milestones_to"),
+              t("review_and_adjust_your_savings_rate_when"),
+              t("consider_separate_savings_accounts_for_different"),
             ]}
           />
 
           <QuickFacts
-            title="Savings Planning Quick Facts"
+            title={t("savings_planning_quick_facts")}
             facts={[
               {
-                label: "Recommended Emergency Fund",
-                value: "3-6 months expenses",
+                label: t("recommended_emergency_fund"),
+                value: t("3_6_months_expenses"),
                 description:
-                  "Higher end for irregular income or single-income households",
+                  t("higher_end_for_irregular_income_or_single"),
               },
               {
-                label: "High-Yield Savings Rate",
-                value: "4.5-5.5% APY",
-                description: "Current rates at top online banks for 2024",
+                label: t("high_yield_savings_rate"),
+                value: t("4_5_5_5_apy"),
+                description: t("current_rates_at_top_online_banks_for"),
               },
               {
-                label: "Recommended Savings Rate",
-                value: "20% of income",
+                label: t("recommended_savings_rate"),
+                value: t("20_of_income"),
                 description:
-                  "Total savings rate including retirement, emergency fund, and goals",
+                  t("total_savings_rate_including_retirement"),
               },
               {
-                label: "Compound Interest Impact",
-                value: "10-30% boost",
+                label: t("compound_interest_impact"),
+                value: t("10_30_boost"),
                 description:
-                  "How much interest earnings can reduce required monthly savings",
+                  t("how_much_interest_earnings_can_reduce_required"),
               },
             ]}
           />
 
           <AtAGlance
-            title="Savings Goal Planning at a Glance"
+            title={t("savings_goal_planning_at_a_glance")}
             items={[
               {
-                category: "Priority Order",
+                category: t("priority_order"),
                 details:
-                  "Emergency fund first, then employer 401(k) match, then other goals like vacations or purchases",
+                  t("emergency_fund_first_then_employer_401_k"),
               },
               {
-                category: "Account Types",
+                category: t("account_types"),
                 details:
-                  "High-yield savings for short-term goals, CDs for medium-term, investments for long-term (5+ years)",
+                  t("high_yield_savings_for_short_term_goals"),
               },
               {
-                category: "Timeline Guidelines",
+                category: t("timeline_guidelines"),
                 details:
-                  "Emergency fund: 6-12 months, vacation: 6-24 months, home down payment: 2-5 years",
+                  t("emergency_fund_6_12_months_vacation_6"),
               },
               {
-                category: "Automation Strategy",
+                category: t("automation_strategy"),
                 details:
-                  "Set up automatic transfers on payday, start small and increase over time",
+                  t("set_up_automatic_transfers_on_payday_start"),
               },
               {
-                category: "Progress Tracking",
+                category: t("progress_tracking"),
                 details:
-                  "Review monthly, celebrate milestones, adjust for income changes or goal modifications",
+                  t("review_monthly_celebrate_milestones_adjust_for"),
               },
             ]}
           />
 
           <FinancialTips
-            title="Effective Savings Strategies"
+            title={t("effective_savings_strategies")}
             level="beginner"
             tips={[
-              "Pay yourself first by automating savings transfers immediately after payday",
-              "Use the 1% rule: increase savings rate by 1% whenever you get a raise",
-              "Open separate savings accounts for each major goal to track progress clearly",
-              "Take advantage of high-yield savings accounts to maximize interest earnings",
-              "Consider the 50/30/20 budget rule: 50% needs, 30% wants, 20% savings and debt payoff",
-              "Review and recalculate your goals quarterly to stay on track with changing circumstances",
+              t("pay_yourself_first_by_automating_savings"),
+              t("use_the_1_rule_increase_savings_rate"),
+              t("open_separate_savings_accounts_for_each_major"),
+              t("take_advantage_of_high_yield_savings_accounts"),
+              t("consider_the_50_30_20_budget_rule"),
+              t("review_and_recalculate_your_goals_quarterly_to"),
             ]}
           />
         </div>
@@ -241,7 +243,7 @@ function SavingGoalsCalculatorPage() {
         {/* Current Market Data Tables */}
         <div className="mt-12 space-y-8">
           <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-            Current Savings Rates (September 2025)
+            {t("current_savings_rates_september_2025")}
           </h2>
 
           <HighYieldSavingsRates />
@@ -253,35 +255,35 @@ function SavingGoalsCalculatorPage() {
           type="faq"
           data={[
             {
-              question: "How much should I save in my emergency fund?",
+              question: t("how_much_should_i_save_in_my"),
               answer:
-                "Financial experts recommend saving 3-6 months of essential expenses for your emergency fund. If you have irregular income, are self-employed, or are the sole earner in your household, aim for 6 months or more. Start with a smaller goal like $1,000 and build from there.",
+                t("financial_experts_recommend_saving_3_6_months"),
             },
             {
-              question: "What's the best account type for my savings goals?",
+              question: t("whats_the_best_account_type_for_my"),
               answer:
-                "For goals within 2 years, use high-yield savings accounts (4-5% APY). For 2-5 year goals, consider CDs or money market accounts. For goals beyond 5 years, low-risk investments like index funds may offer better returns, though with some market risk.",
+                t("for_goals_within_2_years_use_high"),
             },
             {
-              question: "Should I save for multiple goals simultaneously?",
+              question: t("should_i_save_for_multiple_goals_simultaneously"),
               answer:
-                "Focus on your emergency fund first, then employer 401(k) match if available. After these priorities, you can save for multiple goals simultaneously by dividing your available savings amount between them. Use separate accounts to track progress clearly.",
+                t("focus_on_your_emergency_fund_first_then"),
             },
             {
-              question: "How do I stay motivated to save for long-term goals?",
+              question: t("how_do_i_stay_motivated_to_save"),
               answer:
-                "Break large goals into smaller milestones, celebrate achievements along the way, and automate your savings to remove daily decisions. Visualize your goal with pictures or reminders, and regularly review your progress to see how compound interest is helping you.",
+                t("break_large_goals_into_smaller_milestones"),
             },
             {
-              question: "What if I can't save the calculated monthly amount?",
+              question: t("what_if_i_cant_save_the_calculated"),
               answer:
-                "Start with what you can afford, even if it's less than the calculated amount. You can extend your timeline, increase your savings rate later when income grows, or look for ways to reduce expenses. Any consistent saving is better than waiting for the 'perfect' amount.",
+                t("start_with_what_you_can_afford_even"),
             },
             {
               question:
-                "How often should I review and adjust my savings goals?",
+                t("how_often_should_i_review_and_adjust"),
               answer:
-                "Review your savings goals quarterly or when major life changes occur (new job, raise, marriage, etc.). This ensures your goals remain realistic and aligned with your current financial situation. Adjust timelines or amounts as needed to stay motivated and on track.",
+                t("review_your_savings_goals_quarterly_or_when"),
             },
           ]}
         />
@@ -290,7 +292,7 @@ function SavingGoalsCalculatorPage() {
 
         <RelatedResources
           className="mt-12"
-          title="Related guides and calculators"
+          title={t("related_guides_and_calculators")}
           resources={getRelatedResourcesForCalculator(
             "/calculators/saving-goals-calculator",
           )}

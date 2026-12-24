@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import { stripLocale } from "@/i18n/locales";
 
 interface AttributionPayload {
   sessionId: string;
@@ -91,7 +92,7 @@ export const trackAttributionPageView = (
   options: TrackAttributionPageViewOptions = {},
 ) => {
   if (typeof window === "undefined") return Promise.resolve();
-  if (!shouldTrackAttributionPath(window.location.pathname)) {
+  if (!shouldTrackAttributionPath(stripLocale(window.location.pathname))) {
     return Promise.resolve();
   }
 
@@ -170,7 +171,8 @@ const buildAttributionPayload = (
     platform,
     source: deriveSource(queryParams, referrerDomain),
     url: window.location.href,
-    path: window.location.pathname,
+    // Reports group a page across languages; `url` keeps the language.
+    path: stripLocale(window.location.pathname),
     referrer: document.referrer,
     referrerDomain,
     queryParams,

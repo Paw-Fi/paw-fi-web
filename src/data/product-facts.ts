@@ -7,39 +7,39 @@ interface ProductFact {
 export const productFacts = {
   ordinaryAiCapture: {
     statement:
-      "Ordinary AI capture saves parsed transactions immediately. Users can open the saved entry to edit or delete it.",
+      "t:help.fact_ordinary_ai_capture",
     source:
       "moneko-mobile/lib/features/home/presentation/widgets/home_ai_fab.dart",
     verifiedAt: "2026-09-03",
   },
   recurringItems: {
     statement:
-      "A scheduled recurring item is a forecast until its occurrence is confirmed; it is not completed spending automatically.",
+      "t:help.fact_recurring_items",
     source:
       "moneko-obsidian-vault/moneko-app-file-relationship-architecture.md",
     verifiedAt: "2026-09-03",
   },
   walletCurrencies: {
     statement:
-      "Wallet and transaction rows keep their native currency. Aggregate totals can convert included values into the selected display currency.",
+      "t:help.fact_wallet_currencies",
     source: "AGENTS.md: Moneko Multi-Currency Behavior",
     verifiedAt: "2026-09-03",
   },
   walletTransfers: {
     statement:
-      "Transfers are available only between Wallets with the same native currency.",
+      "t:help.fact_wallet_transfers",
     source: "AGENTS.md: Moneko Multi-Currency Behavior",
     verifiedAt: "2026-09-03",
   },
   pricing: {
     statement:
-      "Current prices, eligibility, trial offers, limits, and purchase terms are shown on Moneko's pricing page and at checkout.",
+      "t:help.fact_pricing",
     source: "https://www.moneko.io/pricing",
     verifiedAt: "2026-09-03",
   },
   privacy: {
     statement:
-      "Current privacy, processor, security, retention, and deletion terms are defined by Moneko's Privacy Policy.",
+      "t:help.fact_privacy",
     source: "https://www.moneko.io/privacy-policy",
     verifiedAt: "2026-09-03",
   },

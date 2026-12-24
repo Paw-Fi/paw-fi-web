@@ -1,6 +1,7 @@
 import React from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faLightbulb, faInfoCircle, faCheckCircle, faChartLine, faBolt, faGraduationCap } from '@fortawesome/free-solid-svg-icons'
+import { useT } from "@/i18n/react";
 
 interface KeyTakeawayProps {
   title?: string
@@ -37,11 +38,13 @@ interface FinancialTipProps {
 
 // Key Takeaways Component - AI-optimized bullet points
 export function KeyTakeaways({ 
-  title = "Key Takeaways", 
+  title: titleProp, 
   points, 
   icon = faLightbulb,
   className = "" 
 }: KeyTakeawayProps) {
+  const t = useT("seo");
+  const title = titleProp ?? t("key_takeaways");
   return (
     <div className={`bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-900/20 dark:to-purple-900/20 p-6 rounded-xl border border-blue-200 dark:border-blue-800 ${className}`}>
       <div className="flex items-center gap-3 mb-4">
@@ -69,10 +72,12 @@ export function KeyTakeaways({
 
 // Quick Facts Component - AI-friendly data points
 export function QuickFacts({ 
-  title = "Quick Facts", 
+  title: titleProp, 
   facts, 
   className = "" 
 }: QuickFactProps) {
+  const t = useT("seo");
+  const title = titleProp ?? t("quick_facts");
   return (
     <div className={`bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 p-6 rounded-xl border border-green-200 dark:border-green-800 ${className}`}>
       <div className="flex items-center gap-3 mb-4">
@@ -106,10 +111,12 @@ export function QuickFacts({
 
 // At a Glance Component - Summary information
 export function AtAGlance({ 
-  title = "At a Glance", 
+  title: titleProp, 
   items, 
   className = "" 
 }: AtAGlanceProps) {
+  const t = useT("seo");
+  const title = titleProp ?? t("at_a_glance");
   return (
     <div className={`bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 p-6 rounded-xl border border-purple-200 dark:border-purple-800 ${className}`}>
       <div className="flex items-center gap-3 mb-4">
@@ -136,11 +143,13 @@ export function AtAGlance({
 
 // Financial Tips Component - Educational content
 export function FinancialTips({ 
-  title = "Pro Tips", 
+  title: titleProp, 
   tips, 
   level = 'beginner',
   className = "" 
 }: FinancialTipProps) {
+  const t = useT("seo");
+  const title = titleProp ?? t("pro_tips");
   const levelColors = {
     beginner: 'from-amber-50 to-yellow-50 dark:from-amber-900/20 dark:to-yellow-900/20 border-amber-200 dark:border-amber-800',
     intermediate: 'from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 border-orange-200 dark:border-orange-800',
@@ -162,7 +171,13 @@ export function FinancialTips({
         <div>
           <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{title}</h3>
           <span className="text-sm text-gray-500 dark:text-gray-400 capitalize">
-            {level} Level
+            {t.rich("level", [], {
+              level: {
+                beginner: t("level_beginner"),
+                intermediate: t("level_intermediate"),
+                advanced: t("level_advanced"),
+              }[level],
+            })}
           </span>
         </div>
       </div>
@@ -184,7 +199,7 @@ export function FinancialTips({
 
 // Comparison Block Component - Side-by-side comparisons
 export function ComparisonBlock({ 
-  title = "Comparison", 
+  title: titleProp, 
   leftTitle, 
   rightTitle, 
   comparisons, 
@@ -200,13 +215,15 @@ export function ComparisonBlock({
   }>
   className?: string
 }) {
+  const t = useT("seo");
+  const title = titleProp ?? t("comparison_2");
   return (
     <div className={`bg-gradient-to-r from-slate-50 to-gray-50 dark:from-slate-900/20 dark:to-gray-900/20 p-6 rounded-xl border border-slate-200 dark:border-slate-800 ${className}`}>
       <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground mb-6 text-center">{title}</h3>
       
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Header */}
-        <div className="font-semibold text-center text-gray-600 dark:text-gray-400">Category</div>
+        <div className="font-semibold text-center text-gray-600 dark:text-gray-400">{t("category")}</div>
         <div className="font-semibold text-center text-blue-600 dark:text-blue-400">{leftTitle}</div>
         <div className="font-semibold text-center text-green-600 dark:text-green-400">{rightTitle}</div>
         

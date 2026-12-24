@@ -21,6 +21,8 @@ import {
   faStar,
   faShield,
 } from "@fortawesome/free-solid-svg-icons";
+import { lowerInSentence } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 
 interface FinancialQuestionData {
   question: string;
@@ -41,6 +43,8 @@ interface FinancialQuestionPageProps {
   category: string;
   canonicalUrl: string;
   questionSlug: string;
+  /** English wording used to pick related guides. */
+  matchText: { keywords: string; category: string };
 }
 
 export function FinancialQuestionPage({
@@ -48,7 +52,16 @@ export function FinancialQuestionPage({
   category,
   canonicalUrl,
   questionSlug,
+  matchText,
 }: FinancialQuestionPageProps) {
+  const t = useT("financial-questions");
+  const locale = useLocale();
+  // Translations without a "." keep the whole text instead of gaining one.
+  const problemStart = questionData.content.problem.split(".")[0];
+  const summary =
+    problemStart === questionData.content.problem
+      ? problemStart
+      : `${problemStart}.`;
   const getUrgencyColor = (urgency: string) => {
     switch (urgency) {
       case "high":
@@ -139,7 +152,7 @@ export function FinancialQuestionPage({
               className="inline-flex items-center gap-3 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
             >
               <FontAwesomeIcon icon={faRocket} className="h-5 w-5" />
-              Get Personalized Help Now
+              {t("get_personalized_help_now")}
               <FontAwesomeIcon icon={faArrowRight} className="h-4 w-4" />
             </Link>
           </motion.div>
@@ -167,16 +180,16 @@ export function FinancialQuestionPage({
                   />
                 </div>
                 <h2 className="text-foreground text-2xl font-bold">
-                  The Challenge
+                  {t("the_challenge")}
                 </h2>
               </div>
               {/* TL;DR Summary for AI parsing */}
               <div className="bg-muted/50 mb-4 rounded-lg border-l-4 border-orange-500 p-4">
                 <p className="text-muted-foreground mb-2 text-sm font-semibold">
-                  TL;DR:
+                  {t("tl_dr")}
                 </p>
                 <p className="text-foreground font-medium">
-                  {questionData.content.problem.split(".")[0]}.
+                  {summary}
                 </p>
               </div>
               <p className="text-muted-foreground text-lg leading-relaxed">
@@ -199,13 +212,13 @@ export function FinancialQuestionPage({
                   />
                 </div>
                 <h2 className="text-foreground text-2xl font-bold">
-                  Our Solution
+                  {t("our_solution")}
                 </h2>
               </div>
               {/* AI-friendly summary */}
               <div className="mb-4 rounded-lg border-l-4 border-green-500 bg-green-50 p-4 dark:bg-green-900/30">
                 <p className="mb-2 text-sm font-semibold text-green-700 dark:text-green-400">
-                  In Summary:
+                  {t("in_summary")}
                 </p>
                 <p className="font-medium text-green-800 dark:text-green-300">
                   {questionData.content.call_to_action}
@@ -220,7 +233,7 @@ export function FinancialQuestionPage({
                   search={{ q: questionData.question }}
                   className="inline-flex items-center gap-2 font-semibold text-green-600 hover:underline dark:text-green-400"
                 >
-                  Start solving this now
+                  {t("start_solving_this_now")}
                   <FontAwesomeIcon icon={faArrowRight} className="h-4 w-4" />
                 </Link>
               </div>
@@ -239,7 +252,7 @@ export function FinancialQuestionPage({
             transition={{ delay: 0.8 }}
           >
             <h2 className="text-foreground mb-4 text-3xl font-bold md:text-4xl">
-              What You'll Get
+              {t("what_youll_get")}
             </h2>
             <p className="text-muted-foreground text-xl">
               {questionData.content.call_to_action}
@@ -248,14 +261,13 @@ export function FinancialQuestionPage({
             {/* Key Benefits Summary for AI parsing */}
             <div className="bg-moneko-background/80 border-border/50 mx-auto mt-6 max-w-3xl rounded-lg border p-4">
               <p className="text-muted-foreground mb-2 text-sm font-semibold">
-                Key Benefits:
+                {t("key_benefits")}
               </p>
               <p className="text-foreground text-base">
-                {questionData.content.benefits
+                {t.rich("and_more_personalized_solutions", [], { value: questionData.content.benefits
                   .slice(0, 3)
-                  .join(", ")
-                  .toLowerCase()}
-                , and more personalized solutions.
+                  .map((benefit) => lowerInSentence(benefit, locale))
+                  .join(", ") })}
               </p>
             </div>
           </motion.div>
@@ -286,16 +298,20 @@ export function FinancialQuestionPage({
           <div className="mx-auto mt-12 max-w-4xl text-center">
             <div className="rounded-lg border border-blue-200/50 bg-gradient-to-r from-blue-50 to-indigo-50 p-6 dark:border-blue-800/50 dark:from-blue-900/20 dark:to-indigo-900/20">
               <h3 className="text-foreground mb-3 text-lg font-bold">
-                Complete Solution Package
+                {t("complete_solution_package")}
               </h3>
               <p className="text-muted-foreground">
-                Get {questionData.content.benefits.length} specific benefits
-                including {questionData.content.benefits[0].toLowerCase()},
-                {questionData.content.benefits[1]
-                  ? ` ${questionData.content.benefits[1].toLowerCase()},`
-                  : ""}
-                and comprehensive support for{" "}
-                {questionData.question.toLowerCase()}.
+                {t(
+                  questionData.content.benefits[1]
+                    ? "benefits_summary_two"
+                    : "benefits_summary_one",
+                  {
+                    count: questionData.content.benefits.length,
+                    first: lowerInSentence(questionData.content.benefits[0], locale),
+                    second: lowerInSentence(questionData.content.benefits[1] ?? "", locale),
+                    topic: lowerInSentence(questionData.question, locale),
+                  },
+                )}
               </p>
             </div>
           </div>
@@ -319,10 +335,10 @@ export function FinancialQuestionPage({
                   />
                 </div>
                 <h3 className="text-foreground mb-2 font-bold">
-                  Privacy-focused
+                  {t("privacy_focused")}
                 </h3>
                 <p className="text-muted-foreground text-sm">
-                  We use modern security practices to protect your data.
+                  {t("we_use_modern_security_practices_to_protect")}
                 </p>
               </div>
 
@@ -334,10 +350,10 @@ export function FinancialQuestionPage({
                   />
                 </div>
                 <h3 className="text-foreground mb-2 font-bold">
-                  Loved by users
+                  {t("loved_by_users")}
                 </h3>
                 <p className="text-muted-foreground text-sm">
-                  Built for people working toward their financial goals
+                  {t("built_for_people_working_toward_their_financial")}
                 </p>
               </div>
 
@@ -348,20 +364,20 @@ export function FinancialQuestionPage({
                     className="h-8 w-8 text-white"
                   />
                 </div>
-                <h3 className="text-foreground mb-2 font-bold">Expert-Led</h3>
+                <h3 className="text-foreground mb-2 font-bold">{t("expert_led")}</h3>
                 <p className="text-muted-foreground text-sm">
-                  Built to help you make clearer money decisions.
+                  {t("built_to_help_you_make_clearer_money")}
                 </p>
               </div>
             </div>
 
             <div className="mt-10 text-left">
               <RelatedResources
-                title="Related guides and calculators"
+                title={t("related_guides_and_calculators")}
                 resources={getRelatedResourcesForQuestion({
                   questionSlug,
-                  keywords: questionData.keywords,
-                  category,
+                  keywords: matchText.keywords,
+                  category: matchText.category,
                 })}
               />
             </div>
@@ -369,11 +385,10 @@ export function FinancialQuestionPage({
             {/* Final CTA */}
             <div className="rounded-2xl bg-gradient-to-r from-violet-600 to-purple-600 p-8 text-white">
               <h3 className="mb-4 text-2xl font-bold md:text-3xl">
-                Ready to Solve This Financial Challenge?
+                {t("ready_to_solve_this_financial_challenge")}
               </h3>
               <p className="mb-6 text-xl opacity-90">
-                Get personalized guidance from our AI financial coach in under 2
-                minutes.
+                {t("get_personalized_guidance_from_our_ai_financial")}
               </p>
               <Link
                 to="/download"
@@ -381,11 +396,11 @@ export function FinancialQuestionPage({
                 className="inline-flex items-center gap-3 rounded-xl bg-white px-8 py-4 text-lg font-semibold text-purple-600 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
               >
                 <FontAwesomeIcon icon={faRocket} className="h-5 w-5" />
-                Start Your Financial Journey
+                {t("start_your_financial_journey")}
                 <FontAwesomeIcon icon={faArrowRight} className="h-4 w-4" />
               </Link>
               <p className="mt-4 text-sm opacity-75">
-                Free to start • No credit card required • Get results in minutes
+                {t("free_to_start_no_credit_card_required")}
               </p>
             </div>
           </motion.div>

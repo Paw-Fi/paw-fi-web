@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/verify-whatsapp")({
   component: VerifyWhatsappPage,
@@ -11,6 +12,7 @@ export const Route = createFileRoute("/verify-whatsapp")({
 });
 
 function VerifyWhatsappPage() {
+  const t = useT("verify-whatsapp");
   const { otp } = Route.useSearch();
 
   useEffect(() => {
@@ -26,7 +28,7 @@ function VerifyWhatsappPage() {
       <div className="flex flex-col items-center gap-4">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
         <p className="text-sm text-muted-foreground">
-          Opening mobile app...
+          {t("opening_mobile_app")}
         </p>
       </div>
     </div>

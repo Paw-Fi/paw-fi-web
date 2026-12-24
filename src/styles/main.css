@@ -28,3 +28,15 @@ body {
 button{
   cursor: pointer;
 }
+
+/* Korean breaks between words, not inside them; Japanese between phrases where the browser can. */
+:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+:lang(ja) {
+  word-break: auto-phrase;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}

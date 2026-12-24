@@ -26,6 +26,11 @@ import { FaqSection } from "@/components/ui/faq-section";
 import { MobileAppPreviewCarousel } from "@/components/shared/mobile-app-preview-carousel";
 import faqData from "@/data/home/home-faq.json";
 import type { HomePageVariant } from "@/components/index/reusable-home-page";
+import { useLocalized, useT } from "@/i18n/react";
+import {
+  LanguageLinks,
+  LanguageSwitcher,
+} from "@/components/language-switcher";
 
 function LazyLottieAnimation({
   path,
@@ -121,6 +126,7 @@ function FeatureCard({
   icon: string;
   route: string;
 }) {
+  const t = useT("home");
   return (
     <Card className="group border-border bg-card hover:bg-accent/50 h-full touch-manipulation transition-all duration-200 ease-out active:scale-[0.98]">
       <Link to={route} className="flex h-full flex-col">
@@ -139,7 +145,7 @@ function FeatureCard({
         </CardHeader>
         <CardFooter className="p-4 pt-0 sm:p-6 md:p-8">
           <div className="text-primary flex items-center text-sm font-medium transition-transform duration-200 group-hover:translate-x-1 sm:text-base">
-            Get Started
+            {t("get_started")}
             <FontAwesomeIcon
               icon={faArrowRight}
               className="ml-1.5 text-xs sm:ml-2 sm:text-sm"
@@ -185,6 +191,8 @@ export function ReusableHomePageDeferredContent({
 }: {
   variant: HomePageVariant;
 }) {
+  const t = useT("home");
+  const faqItems = useLocalized(faqData);
   const [isVideoOpen, setIsVideoOpen] = React.useState(false);
 
   return (
@@ -235,19 +243,17 @@ export function ReusableHomePageDeferredContent({
                   <div className="absolute inset-0 flex items-center bg-linear-to-r from-black/60 via-black/30 to-transparent">
                     <div className="max-w-2xl p-4 text-white sm:p-6 md:p-8 lg:p-12">
                       <h3 className="mb-3 text-lg leading-tight font-bold sm:mb-4 sm:text-xl md:text-2xl lg:text-3xl">
-                        Personalized Financial Education & Planning
+                        {t("personalized_financial_education_planning")}
                       </h3>
                       <p className="mb-4 text-sm leading-relaxed text-white/90 sm:mb-6 sm:text-base md:text-lg lg:text-xl">
-                        Watch how our AI analyzes your financial situation and
-                        creates personalized budgeting strategies and investment
-                        recommendations.
+                        {t("watch_how_our_ai_analyzes_your_financial")}
                       </p>
                       <div className="inline-flex items-center gap-1.5 text-sm font-medium text-white/80 sm:gap-2 sm:text-base">
                         <FontAwesomeIcon
                           icon={faPlay}
                           className="text-xs sm:text-sm"
                         />
-                        <span>Watch Demo</span>
+                        <span>{t("watch_demo")}</span>
                       </div>
                     </div>
                   </div>
@@ -294,7 +300,7 @@ export function ReusableHomePageDeferredContent({
               transition={{ duration: 0.6 }}
               viewport={{ once: true }}
             >
-              AI-Powered Financial Tools & Learning Platform
+              {t("ai_powered_financial_tools_learning_platform")}
             </motion.h2>
             <motion.p
               className="text-muted-foreground dark:text-moneko-foreground mx-auto max-w-3xl text-base leading-relaxed sm:text-lg md:text-xl"
@@ -303,9 +309,7 @@ export function ReusableHomePageDeferredContent({
               transition={{ duration: 0.6, delay: 0.2 }}
               viewport={{ once: true }}
             >
-              Access comprehensive budgeting calculators, investment planning
-              tools, and personalized financial education designed to accelerate
-              your journey to financial independence.
+              {t("access_comprehensive_budgeting_calculators")}
             </motion.p>
           </div>
 
@@ -326,11 +330,10 @@ export function ReusableHomePageDeferredContent({
                   </div>
                   <div className="p-4 sm:p-6">
                     <CardTitle className="text-card-foreground mb-2 text-lg leading-tight font-semibold sm:mb-3 sm:text-xl">
-                      24/7 Moneko AI Finance Coach
+                      {t("24_7_moneko_ai_finance_coach")}
                     </CardTitle>
                     <CardDescription className="text-muted-foreground feature-summary text-sm leading-relaxed sm:text-base">
-                      Ask budget questions, review spending patterns, and get
-                      practical next steps from Moneko's AI finance coach.
+                      {t("ask_budget_questions_review_spending_patterns")}
                     </CardDescription>
                   </div>
                 </CardContent>
@@ -353,13 +356,10 @@ export function ReusableHomePageDeferredContent({
                   </div>
                   <div className="p-4 sm:p-6">
                     <CardTitle className="text-card-foreground mb-2 text-lg leading-tight font-semibold sm:mb-3 sm:text-xl">
-                      Smart Goal Tracking & Gamified Learning
+                      {t("smart_goal_tracking_gamified_learning")}
                     </CardTitle>
                     <CardDescription className="text-muted-foreground feature-summary text-sm leading-relaxed sm:text-base">
-                      Stay motivated with Moneko's achievement system, visual
-                      goal tracking, and XP rewards as you build wealth and
-                      achieve financial milestones through personalized learning
-                      paths.
+                      {t("stay_motivated_with_monekos_achievement_system")}
                     </CardDescription>
                   </div>
                 </CardContent>
@@ -379,7 +379,7 @@ export function ReusableHomePageDeferredContent({
               transition={{ duration: 0.6 }}
               viewport={{ once: true }}
             >
-              Professional Financial Education Courses
+              {t("professional_financial_education_courses")}
             </motion.h2>
             <motion.p
               className="text-muted-foreground dark:text-moneko-foreground mx-auto max-w-3xl text-base leading-relaxed sm:text-lg md:text-xl"
@@ -388,9 +388,7 @@ export function ReusableHomePageDeferredContent({
               transition={{ duration: 0.6, delay: 0.2 }}
               viewport={{ once: true }}
             >
-              Master the essential concepts and strategies for building
-              sustainable passive income without complex trading or market
-              timing.
+              {t("master_the_essential_concepts_and_strategies_for")}
             </motion.p>
           </div>
 
@@ -426,11 +424,10 @@ export function ReusableHomePageDeferredContent({
                       />
                     </div>
                     <CardTitle className="text-card-foreground mb-2 text-base leading-tight font-semibold sm:mb-3 sm:text-lg md:text-xl">
-                      Explore All Lessons
+                      {t("explore_all_lessons")}
                     </CardTitle>
                     <CardDescription className="text-muted-foreground text-sm leading-relaxed sm:text-base">
-                      Browse practical guides and lessons to build your
-                      financial fundamentals.
+                      {t("browse_practical_guides_and_lessons_to_build")}
                     </CardDescription>
                   </Link>
                 </Card>
@@ -449,7 +446,7 @@ export function ReusableHomePageDeferredContent({
             transition={{ duration: 0.6 }}
             viewport={{ once: true }}
           >
-            Why Choose Our Approach?
+            {t("why_choose_our_approach")}
           </motion.h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -471,13 +468,13 @@ export function ReusableHomePageDeferredContent({
 
       <div className="bg-muted/30 relative z-10">
         <MobileAppPreviewCarousel
-          title="Use Moneko while you build your money plan"
-          description="Move from reading about passive income to tracking the spending, goals, and decisions that make the plan real."
+          title={t("use_moneko_while_you_build_your_money")}
+          description={t("move_from_reading_about_passive_income_to")}
         />
       </div>
 
       <div className="bg-muted/30 relative z-10">
-        <FaqSection faqData={faqData} />
+        <FaqSection faqData={faqItems} />
       </div>
 
       <footer className="border-border bg-card relative z-10 border-t px-4 py-12 sm:px-6 sm:py-14 md:py-16 lg:px-8">
@@ -487,7 +484,7 @@ export function ReusableHomePageDeferredContent({
               <div className="flex items-center">
                 <OptimizedImage
                   src={catCoin}
-                  alt="Moneko Logo"
+                  alt={t("moneko_logo")}
                   className="h-6 w-6 sm:h-8 sm:w-8"
                   width={32}
                   height={32}
@@ -499,14 +496,13 @@ export function ReusableHomePageDeferredContent({
                 </span>
               </div>
               <p className="text-muted-foreground max-w-xs text-sm leading-relaxed sm:text-base">
-                <strong>Moneko</strong> helps you budget, track goals, and learn
-                personal finance with guided tools.
+                {t.rich("moneko_helps_you_budget_track_goals_and", [<strong />])}
               </p>
             </div>
 
             <div>
               <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-                Quick Links
+                {t("quick_links")}
               </h3>
               <ul className="space-y-2 sm:space-y-3">
                 <li>
@@ -514,7 +510,7 @@ export function ReusableHomePageDeferredContent({
                     to="/guides/how-to-calculate-net-worth"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    AI Financial Education
+                    {t("ai_financial_education")}
                   </Link>
                 </li>
                 <li>
@@ -522,7 +518,7 @@ export function ReusableHomePageDeferredContent({
                     to="/guides/how-to-calculate-net-worth"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Financial Planning Courses
+                    {t("financial_planning_courses")}
                   </Link>
                 </li>
                 <li>
@@ -530,7 +526,7 @@ export function ReusableHomePageDeferredContent({
                     to="/calculators"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Budgeting & Investment Calculators
+                    {t("budgeting_investment_calculators")}
                   </Link>
                 </li>
                 <li>
@@ -538,7 +534,7 @@ export function ReusableHomePageDeferredContent({
                     to="/questions"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Ask a question
+                    {t("ask_a_question")}
                   </Link>
                 </li>
                 <li>
@@ -547,7 +543,7 @@ export function ReusableHomePageDeferredContent({
                     hash="team"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Meet the Team
+                    {t("meet_the_team")}
                   </Link>
                 </li>
               </ul>
@@ -555,7 +551,7 @@ export function ReusableHomePageDeferredContent({
 
             <div>
               <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-                Legal
+                {t("legal")}
               </h3>
               <ul className="space-y-2 sm:space-y-3">
                 <li>
@@ -563,7 +559,7 @@ export function ReusableHomePageDeferredContent({
                     to="/privacy-policy"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Privacy Policy
+                    {t("privacy_policy")}
                   </Link>
                 </li>
                 <li>
@@ -571,7 +567,7 @@ export function ReusableHomePageDeferredContent({
                     to="/terms-of-service"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Terms of Service
+                    {t("terms_of_service")}
                   </Link>
                 </li>
                 <li>
@@ -579,7 +575,7 @@ export function ReusableHomePageDeferredContent({
                     to="/cookie-policy"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Cookie Policy
+                    {t("cookie_policy")}
                   </Link>
                 </li>
               </ul>
@@ -587,7 +583,7 @@ export function ReusableHomePageDeferredContent({
 
             <div>
               <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-                Connect
+                {t("connect")}
               </h3>
               <ul className="space-y-2 sm:space-y-3">
                 <li>
@@ -615,7 +611,7 @@ export function ReusableHomePageDeferredContent({
                     href="mailto:hello@moneko.io"
                     className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                   >
-                    Contact Us
+                    {t("contact_us")}
                   </a>
                 </li>
               </ul>
@@ -624,15 +620,17 @@ export function ReusableHomePageDeferredContent({
 
           <div className="border-border mt-12 flex flex-col border-t pt-6 sm:mt-14 sm:pt-8 md:mt-16 md:flex-row md:items-center md:justify-between">
             <p className="text-muted-foreground mb-3 text-xs sm:mb-4 sm:text-sm md:mb-0">
-              © 2026 Moneko. All rights reserved.
+              {t("2026_moneko_all_rights_reserved")}
             </p>
+
+            <LanguageSwitcher />
 
             <div className="flex space-x-4 sm:space-x-6">
               <a
                 href="https://www.facebook.com/monekoai/"
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Moneko on Facebook"
+                aria-label={t("moneko_on_facebook")}
                 className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
               >
                 <FontAwesomeIcon
@@ -644,7 +642,7 @@ export function ReusableHomePageDeferredContent({
                 href="https://x.com/moneko_ai"
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Moneko on X"
+                aria-label={t("moneko_on_x")}
                 className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
               >
                 <FontAwesomeIcon icon={faX} className="h-4 w-4 sm:h-5 sm:w-5" />
@@ -653,7 +651,7 @@ export function ReusableHomePageDeferredContent({
                 href="https://www.instagram.com/moneko_ai"
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Moneko on Instagram"
+                aria-label={t("moneko_on_instagram")}
                 className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
               >
                 <FontAwesomeIcon
@@ -663,6 +661,7 @@ export function ReusableHomePageDeferredContent({
               </a>
             </div>
           </div>
+          <LanguageLinks className="mt-6 justify-center" />
         </div>
       </footer>
     </>

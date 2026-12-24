@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { LineChart } from '@/components/ui/line-chart';
+import { useT } from "@/i18n/react";
 
 // --- Projection Table ---
 interface RetirementProjectionTableProps {
@@ -56,6 +57,7 @@ function RetirementProjectionTable({
   retirementSavings,
   futureSavingsPct,
 }: RetirementProjectionTableProps) {
+  const t = useT("calc-retirement");
   const data = getRetirementProjection(
     currentAge,
     retirementAge,
@@ -67,17 +69,17 @@ function RetirementProjectionTable({
 
   return (
     <div>
-      <h3 className="text-lg font-semibold mb-2 text-foreground dark:text-dark-foreground">Year-by-Year Projection</h3>
+      <h3 className="text-lg font-semibold mb-2 text-foreground dark:text-dark-foreground">{t("year_by_year_projection")}</h3>
       <div className="overflow-x-auto rounded-lg border border-subtle-border dark:border-dark-subtle-border">
         <table className="min-w-full text-sm">
           <thead className="bg-table-header dark:bg-dark-table-header">
             <tr>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border">Year</th>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border">Age</th>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">Start Balance</th>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">Contribution</th>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">Growth</th>
-              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">End Balance</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border">{t("year")}</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border">{t("age")}</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">{t("start_balance")}</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">{t("contribution")}</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">{t("growth")}</th>
+              <th className="px-2 py-2 font-medium text-muted-foreground dark:text-dark-muted-foreground border-b border-subtle-border dark:border-dark-subtle-border text-right">{t("end_balance")}</th>
             </tr>
           </thead>
           <tbody className="bg-card dark:bg-dark-card">
@@ -124,6 +126,7 @@ function RetirementResults({
   retirementSavings,
   futureSavingsPct,
 }: RetirementResultsProps) {
+  const t = useT("calc-retirement");
   // Years to retirement and in retirement
   const yearsToRetirement = Math.max(0, retirementAge - currentAge);
   const yearsInRetirement = Math.max(0, lifeExpectancy - retirementAge);
@@ -142,38 +145,38 @@ function RetirementResults({
   const safeWithdrawal = projectedSavings * 0.04 / 12;
 
   // Status indicator
-  const status = safeWithdrawal * 12 + otherIncome * 12 >= retirementIncomeNeeded ? 'On Track' : 'Shortfall';
+  const onTrack = safeWithdrawal * 12 + otherIncome * 12 >= retirementIncomeNeeded;
 
   return (
     <div className="mt-8 bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-6 border border-primary/20 dark:border-dark-primary/20">
-      <h3 className="text-xl font-semibold mb-4 text-foreground dark:text-dark-foreground">Results Summary</h3>
+      <h3 className="text-xl font-semibold mb-4 text-foreground dark:text-dark-foreground">{t("results_summary")}</h3>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <div className="flex justify-between mb-2">
-            <span className="font-medium text-foreground dark:text-dark-foreground">Years to Retirement:</span>
+            <span className="font-medium text-foreground dark:text-dark-foreground">{t("years_to_retirement")}</span>
             <span className="text-foreground dark:text-dark-foreground">{yearsToRetirement}</span>
           </div>
           <div className="flex justify-between mb-2">
-            <span className="text-muted-foreground dark:text-dark-muted-foreground">Years in Retirement:</span>
+            <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("years_in_retirement")}</span>
             <span className="text-foreground dark:text-dark-foreground">{yearsInRetirement}</span>
           </div>
           <div className="flex justify-between mb-2">
-            <span className="text-muted-foreground dark:text-dark-muted-foreground">Annual Income Needed at Retirement:</span>
+            <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("annual_income_needed_at_retirement")}</span>
             <span className="text-foreground dark:text-dark-foreground">${retirementIncomeNeeded.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
           </div>
         </div>
         <div>
           <div className="flex justify-between mb-2">
-            <span className="text-muted-foreground dark:text-dark-muted-foreground">Projected Savings at Retirement:</span>
+            <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("projected_savings_at_retirement")}</span>
             <span className="text-foreground dark:text-dark-foreground">${projectedSavings.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
           </div>
           <div className="flex justify-between mb-2">
-            <span className="text-muted-foreground dark:text-dark-muted-foreground">Estimated Safe Monthly Withdrawal:</span>
+            <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("estimated_safe_monthly_withdrawal")}</span>
             <span className="text-foreground dark:text-dark-foreground">${safeWithdrawal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
           </div>
           <div className="flex justify-between mb-2">
-            <span className="text-muted-foreground dark:text-dark-muted-foreground">Status:</span>
-            <span className={status === 'On Track' ? 'text-success dark:text-dark-success font-semibold' : 'text-danger dark:text-dark-danger font-semibold'}>{status}</span>
+            <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("status")}</span>
+            <span className={onTrack ? 'text-success dark:text-dark-success font-semibold' : 'text-danger dark:text-dark-danger font-semibold'}>{onTrack ? t("on_track") : t("shortfall")}</span>
           </div>
         </div>
       </div>
@@ -182,6 +185,7 @@ function RetirementResults({
 }
 
 export function RetirementCalculator() {
+  const t = useT("calc-retirement");
   // State for main inputs
   const [currentAge, setCurrentAge] = useState<number | ''>(35);
   const [retirementAge, setRetirementAge] = useState<number | ''>(67);
@@ -209,7 +213,7 @@ export function RetirementCalculator() {
     labels: data.map((item) => item.age.toString()),
     datasets: [
       {
-        label: 'Projected Savings',
+        label: t("projected_savings"),
         data: data.map((item) => item.endBalance),
         borderColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? '#8B70FF' : '#7458FF',
         backgroundColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'rgba(139,112,255,0.1)' : 'rgba(116,88,255,0.1)',
@@ -220,55 +224,55 @@ export function RetirementCalculator() {
 
   return (
     <div className="max-w-4xl mx-auto p-6 bg-card dark:bg-dark-card rounded-lg shadow-md border border-subtle-border dark:border-dark-subtle-border">
-      <h2 className="text-2xl font-bold mb-6 text-center text-foreground dark:text-dark-foreground">Retirement Calculator</h2>
+      <h2 className="text-2xl font-bold mb-6 text-center text-foreground dark:text-dark-foreground">{t("retirement_calculator")}</h2>
       <form className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="currentAge">Your current age</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="currentAge">{t("your_current_age")}</label>
           <input id="currentAge" type="number" min={0} value={currentAge === '' ? '' : currentAge} onChange={e => setCurrentAge(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="retirementAge">Your planned retirement age</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="retirementAge">{t("your_planned_retirement_age")}</label>
           <input id="retirementAge" type="number" min={0} value={retirementAge === '' ? '' : retirementAge} onChange={e => setRetirementAge(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="lifeExpectancy">Your life expectancy</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="lifeExpectancy">{t("your_life_expectancy")}</label>
           <input id="lifeExpectancy" type="number" min={0} value={lifeExpectancy === '' ? '' : lifeExpectancy} onChange={e => setLifeExpectancy(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="currentIncome">Your current pre-tax income</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="currentIncome">{t("your_current_pre_tax_income")}</label>
           <input id="currentIncome" type="number" min={0} value={currentIncome === '' ? '' : currentIncome} onChange={e => setCurrentIncome(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">/year</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("year_2")}</span>
         </div>
         {/* Assumptions */}
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="incomeIncrease">Your current income increase</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="incomeIncrease">{t("your_current_income_increase")}</label>
           <input id="incomeIncrease" type="number" min={0} value={incomeIncrease === '' ? '' : incomeIncrease} onChange={e => setIncomeIncrease(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">%/year</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("year_3")}</span>
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="incomeNeededPct">Income needed after retirement</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="incomeNeededPct">{t("income_needed_after_retirement")}</label>
           <input id="incomeNeededPct" type="number" min={0} value={incomeNeededPct === '' ? '' : incomeNeededPct} onChange={e => setIncomeNeededPct(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">% of income</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("of_income")}</span>
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="investmentReturn">Average investment return</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="investmentReturn">{t("average_investment_return")}</label>
           <input id="investmentReturn" type="number" min={0} value={investmentReturn === '' ? '' : investmentReturn} onChange={e => setInvestmentReturn(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">%/year</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("year_3")}</span>
         </div>
         {/* Optional inputs */}
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="otherIncome">Other income sources</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="otherIncome">{t("other_income_sources")}</label>
           <input id="otherIncome" type="number" min={0} value={otherIncome === '' ? '' : otherIncome} onChange={e => setOtherIncome(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">/year</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("year_2")}</span>
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="retirementSavings">Current retirement savings</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="retirementSavings">{t("current_retirement_savings")}</label>
           <input id="retirementSavings" type="number" min={0} value={retirementSavings === '' ? '' : retirementSavings} onChange={e => setRetirementSavings(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="futureSavingsPct">Future savings percentage</label>
+          <label className="block text-sm font-medium mb-1 text-foreground dark:text-dark-foreground" htmlFor="futureSavingsPct">{t("future_savings_percentage")}</label>
           <input id="futureSavingsPct" type="number" min={0} value={futureSavingsPct === '' ? '' : futureSavingsPct} onChange={e => setFutureSavingsPct(e.target.value === '' ? '' : Number(e.target.value))} className="block w-full p-2 pl-10 text-sm text-foreground dark:text-dark-foreground bg-card dark:bg-dark-card rounded-lg border border-subtle-border dark:border-dark-subtle-border focus:ring-primary dark:focus:ring-dark-primary focus:border-primary dark:focus:border-dark-primary" />
-          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">% of income</span>
+          <span className="text-xs text-muted-foreground dark:text-dark-muted-foreground">{t("of_income")}</span>
         </div>
       </form>
 

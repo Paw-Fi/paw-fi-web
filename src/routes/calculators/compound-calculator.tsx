@@ -23,17 +23,20 @@ import {
   RelatedResources,
   getRelatedResourcesForCalculator,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/calculators/compound-calculator")({
   component: CompoundCalculatorPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators_compound-calculator");
     const pageUrl = "https://moneko.io/calculators/compound-calculator";
     const meta = seo({
-      title: "Compound Interest Calculator - Investment Growth | Moneko",
+      title: t("compound_interest_calculator_investment_growth"),
       description:
-        "Calculate compound interest on investments with free calculator. See money growth with compounding returns & contributions.",
+        t("calculate_compound_interest_on_investments_with"),
       keywords:
-        "compound interest calculator, investment growth calculator, compounding calculator, investment returns, financial planning calculator, retirement calculator, savings growth, investment projections",
+        t("compound_interest_calculator_investment_growth_2"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -51,6 +54,7 @@ export const Route = createFileRoute("/calculators/compound-calculator")({
 });
 
 function CompoundCalculatorPage() {
+  const t = useT("calculators_compound-calculator");
   const navigate = useNavigate();
   const screenshotData = getCalculatorScreenshotData("compound-calculator");
 
@@ -60,9 +64,9 @@ function CompoundCalculatorPage() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Compound Interest for Investment Growth",
+          name: t("how_to_calculate_compound_interest_for"),
           description:
-            "Learn how to calculate compound interest to understand how your investments can grow over time with compounding returns.",
+            t("learn_how_to_calculate_compound_interest_to"),
           totalTime: "PT5M",
           estimatedCost: {
             currency: "USD",
@@ -71,33 +75,33 @@ function CompoundCalculatorPage() {
           image: screenshotData.screenshot,
           steps: [
             {
-              name: "Enter Your Initial Investment Amount",
-              text: "Input the principal amount you plan to invest initially. This is your starting capital that will begin earning compound interest.",
+              name: t("enter_your_initial_investment_amount"),
+              text: t("input_the_principal_amount_you_plan_to"),
               url: "https://moneko.io/calculators/compound-calculator#principal",
             },
             {
-              name: "Set Your Expected Annual Interest Rate",
-              text: "Enter the annual interest rate you expect to earn on your investment. This can be based on historical market returns or expected portfolio performance.",
+              name: t("set_your_expected_annual_interest_rate"),
+              text: t("enter_the_annual_interest_rate_you_expect"),
               url: "https://moneko.io/calculators/compound-calculator#rate",
             },
             {
-              name: "Choose Your Investment Timeline",
-              text: "Select how many years you plan to keep your money invested. Longer timelines allow for more powerful compounding effects.",
+              name: t("choose_your_investment_timeline"),
+              text: t("select_how_many_years_you_plan_to"),
               url: "https://moneko.io/calculators/compound-calculator#time",
             },
             {
-              name: "Select Compounding Frequency",
-              text: "Choose how often interest is compounded - annually, semi-annually, quarterly, monthly, or daily. More frequent compounding increases your returns.",
+              name: t("select_compounding_frequency"),
+              text: t("choose_how_often_interest_is_compounded_annually"),
               url: "https://moneko.io/calculators/compound-calculator#frequency",
             },
             {
-              name: "Add Regular Contributions (Optional)",
-              text: "Enter any additional monthly or annual contributions you plan to make to maximize the growth potential of your investment.",
+              name: t("add_regular_contributions_optional"),
+              text: t("enter_any_additional_monthly_or_annual"),
               url: "https://moneko.io/calculators/compound-calculator#contributions",
             },
             {
-              name: "Review Your Growth Projection",
-              text: "Analyze the results showing your future value, total contributions, and compound interest earned. Use the visual chart to understand growth over time.",
+              name: t("review_your_growth_projection"),
+              text: t("analyze_the_results_showing_your_future_value"),
               url: "https://moneko.io/calculators/compound-calculator#results",
             },
           ],
@@ -108,13 +112,13 @@ function CompoundCalculatorPage() {
       <StructuredData
         type="software"
         data={{
-          name: "Compound Interest Calculator",
+          name: t("compound_interest_calculator"),
           description:
-            "Free online calculator to visualize how investments grow with compound interest over time. Features interactive charts and detailed projections.",
+            t("free_online_calculator_to_visualize_how"),
           url: "https://moneko.io/calculators/compound-calculator",
           applicationCategory: "FinanceApplication",
           operatingSystem: "Any",
-          requirements: "Web Browser, JavaScript enabled",
+          requirements: t("web_browser_javascript_enabled"),
           softwareVersion: "2.1",
           screenshot: [screenshotData.screenshot],
           publisher: {
@@ -131,23 +135,19 @@ function CompoundCalculatorPage() {
           <BreadCrumbsHeader />
         </div>
         <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-          Compound Interest Calculator
+          {t("compound_interest_calculator")}
         </h1>
         <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-          Discover the power of compound interest and see how your investments
-          can grow over time.
+          {t("discover_the_power_of_compound_interest_and")}
         </p>
 
         {/* Content Attribution & Credibility */}
         <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
           <p className="mb-1">
-            <strong>Last Updated:</strong> September 7, 2025 |{" "}
-            <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial Education
-            Expert
+            {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
           </p>
           <p>
-            <strong>Data Sources:</strong> Federal Reserve Economic Data (FRED),
-            S&P 500 Historical Returns, Bureau of Labor Statistics
+            {t.rich("data_sources_federal_reserve_economic_data_fred", [<strong />])}
           </p>
         </div>
 
@@ -156,86 +156,86 @@ function CompoundCalculatorPage() {
         {/* AI-Optimized Content Blocks */}
         <div className="mt-12 space-y-8">
           <KeyTakeaways
-            title="Compound Interest Key Takeaways"
+            title={t("compound_interest_key_takeaways")}
             points={[
-              "Compound interest earns returns on both your principal and accumulated interest, creating exponential growth over time",
-              "Starting early is crucial - even small amounts can grow significantly with decades of compounding",
-              "Higher contribution frequency and compounding frequency both increase your total returns",
-              "The 'Rule of 72' helps estimate doubling time: divide 72 by your interest rate",
-              "Tax-advantaged accounts like 401(k)s and IRAs maximize compound growth by deferring taxes",
+              t("compound_interest_earns_returns_on_both_your"),
+              t("starting_early_is_crucial_even_small_amounts"),
+              t("higher_contribution_frequency_and_compounding"),
+              t("the_rule_of_72_helps_estimate_doubling"),
+              t("tax_advantaged_accounts_like_401_k_s"),
             ]}
           />
 
           <QuickFacts
-            title="Compound Interest Quick Facts"
+            title={t("compound_interest_quick_facts")}
             facts={[
               {
-                label: "Historical Stock Market Return",
-                value: "7-10% annually",
+                label: t("historical_stock_market_return"),
+                value: t("7_10_annually"),
                 description:
-                  "S&P 500 average over the past century, adjusted for inflation",
+                  t("s_p_500_average_over_the_past"),
               },
               {
-                label: "Doubling Time at 7%",
-                value: "~10.3 years",
+                label: t("doubling_time_at_7"),
+                value: t("10_3_years"),
                 description:
-                  "Your money doubles approximately every 10 years at 7% compound interest",
+                  t("your_money_doubles_approximately_every_10_years"),
               },
               {
-                label: "Impact of Starting Early",
-                value: "2-3x more wealth",
+                label: t("impact_of_starting_early"),
+                value: t("2_3x_more_wealth"),
                 description:
-                  "Starting at 25 vs 35 can result in 2-3 times more retirement wealth",
+                  t("starting_at_25_vs_35_can_result"),
               },
               {
-                label: "Power of Monthly Contributions",
-                value: "$500/month → $1.37M",
+                label: t("power_of_monthly_contributions"),
+                value: t("500_month_1_37m"),
                 description:
-                  "At 7% annual return over 30 years with monthly compounding",
+                  t("at_7_annual_return_over_30_years"),
               },
             ]}
           />
 
           <AtAGlance
-            title="Compound Interest at a Glance"
+            title={t("compound_interest_at_a_glance")}
             items={[
               {
-                category: "Best For",
+                category: t("best_for"),
                 details:
-                  "Long-term investing, retirement planning, building wealth over time",
+                  t("long_term_investing_retirement_planning_building"),
               },
               {
-                category: "Time Horizon",
-                details: "Minimum 5-10 years, ideal for 20+ years of growth",
+                category: t("time_horizon"),
+                details: t("minimum_5_10_years_ideal_for_20"),
               },
               {
-                category: "Risk Level",
+                category: t("risk_level"),
                 details:
-                  "Varies by investment type - savings accounts (low) to stocks (higher)",
+                  t("varies_by_investment_type_savings_accounts_low"),
               },
               {
-                category: "Tax Considerations",
+                category: t("tax_considerations"),
                 details:
-                  "Use tax-advantaged accounts (401k, IRA) to maximize compounding",
+                  t("use_tax_advantaged_accounts_401k_ira_to"),
               },
               {
-                category: "Key Factors",
+                category: t("key_factors"),
                 details:
-                  "Principal amount, interest rate, time period, compounding frequency",
+                  t("principal_amount_interest_rate_time_period"),
               },
             ]}
           />
 
           <FinancialTips
-            title="Compound Interest Pro Tips"
+            title={t("compound_interest_pro_tips")}
             level="beginner"
             tips={[
-              "Start with any amount - even $25/month can grow to significant wealth over decades",
-              "Automate your investments to ensure consistent contributions without thinking about it",
-              "Reinvest all dividends and interest to maximize the compounding effect",
-              "Use the 'pay yourself first' strategy - invest before spending on non-essentials",
-              "Don't panic during market downturns - stay invested to benefit from long-term compounding",
-              "Consider increasing contributions by 1% annually or with each raise",
+              t("start_with_any_amount_even_25_month"),
+              t("automate_your_investments_to_ensure_consistent"),
+              t("reinvest_all_dividends_and_interest_to_maximize"),
+              t("use_the_pay_yourself_first_strategy_invest"),
+              t("dont_panic_during_market_downturns_stay_invested"),
+              t("consider_increasing_contributions_by_1_annually"),
             ]}
           />
         </div>
@@ -243,7 +243,7 @@ function CompoundCalculatorPage() {
         {/* Current Market Data Tables */}
         <div className="mt-12 space-y-8">
           <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-            Current Market Data (September 2025)
+            {t("current_market_data_september_2025")}
           </h2>
 
           <InvestmentReturnsBenchmarks />
@@ -255,33 +255,33 @@ function CompoundCalculatorPage() {
           type="faq"
           data={[
             {
-              question: "What is compound interest and how does it work?",
+              question: t("what_is_compound_interest_and_how_does"),
               answer:
-                "Compound interest is interest calculated on both the initial principal and the accumulated interest from previous periods. Unlike simple interest, compound interest allows your money to grow exponentially over time because you earn interest on your interest.",
+                t("compound_interest_is_interest_calculated_on_both"),
             },
             {
               question:
-                "How often should interest compound for maximum growth?",
+                t("how_often_should_interest_compound_for_maximum"),
               answer:
-                "The more frequently interest compounds, the more you earn. Daily compounding provides the highest returns, followed by monthly, quarterly, semi-annually, and annually. However, the difference between daily and monthly compounding is often minimal.",
+                t("the_more_frequently_interest_compounds_the_more"),
             },
             {
               question:
-                "What's the difference between compound interest and simple interest?",
+                t("whats_the_difference_between_compound_interest"),
               answer:
-                "Simple interest is calculated only on the principal amount, while compound interest is calculated on both the principal and accumulated interest. Compound interest grows exponentially, making it much more powerful for long-term investing.",
+                t("simple_interest_is_calculated_only_on_the"),
             },
             {
               question:
-                "How can I use compound interest for retirement planning?",
+                t("how_can_i_use_compound_interest_for"),
               answer:
-                "Start investing early and consistently to maximize compound interest benefits. Even small monthly contributions can grow significantly over decades. Use tax-advantaged accounts like 401(k)s and IRAs to compound your returns without immediate tax implications.",
+                t("start_investing_early_and_consistently_to"),
             },
             {
               question:
-                "What interest rate should I expect for compound interest calculations?",
+                t("what_interest_rate_should_i_expect_for"),
               answer:
-                "Interest rates vary by investment type. Savings accounts offer 1-5%, CDs offer 3-6%, stock market historical averages are 7-10%, and bonds typically provide 2-8%. Use conservative estimates for realistic projections.",
+                t("interest_rates_vary_by_investment_type_savings"),
             },
           ]}
         />
@@ -290,7 +290,7 @@ function CompoundCalculatorPage() {
 
         <RelatedResources
           className="mt-12"
-          title="Related guides and calculators"
+          title={t("related_guides_and_calculators")}
           resources={getRelatedResourcesForCalculator(
             "/calculators/compound-calculator",
           )}

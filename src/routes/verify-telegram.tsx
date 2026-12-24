@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/verify-telegram")({
   component: VerifyTelegramPage,
@@ -11,6 +12,7 @@ export const Route = createFileRoute("/verify-telegram")({
 });
 
 function VerifyTelegramPage() {
+  const t = useT("verify-telegram");
   const { otp } = Route.useSearch();
   const [showFallback, setShowFallback] = useState(false);
 
@@ -43,28 +45,27 @@ function VerifyTelegramPage() {
           <>
             <div className="border-primary h-12 w-12 animate-spin rounded-full border-b-2"></div>
             <p className="text-muted-foreground text-sm">
-              Opening mobile app...
+              {t("opening_mobile_app")}
             </p>
             {showFallback ? (
               <a
                 href={deepLink}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium"
               >
-                Open the app
+                {t("open_the_app")}
               </a>
             ) : null}
           </>
         ) : (
           <>
             <p className="text-muted-foreground text-center text-sm">
-              Missing verification code. Please open the verification link from
-              Telegram again.
+              {t("missing_verification_code_please_open_the")}
             </p>
             <a
               href={deepLink}
               className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium"
             >
-              Open the app
+              {t("open_the_app")}
             </a>
           </>
         )}

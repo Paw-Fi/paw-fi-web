@@ -12,8 +12,10 @@ import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { HomeHeader } from "@/components/index/header";
 import { Route } from "@/routes/blogs/index";
 import { fetchSubredditBlogs } from "@/services/reddit-blog-service";
+import { useT } from "@/i18n/react";
 
 export function BlogsIndexRouteComponent() {
+  const t = useT("blogs-index");
   const { blogs: initialBlogs } = Route.useLoaderData();
   const [blogs, setBlogs] = useState(initialBlogs);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -96,12 +98,10 @@ export function BlogsIndexRouteComponent() {
           className="mb-12 text-center"
         >
           <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
-            Moneko Financial Education Blog
+            {t("moneko_financial_education_blog")}
           </h1>
           <h2 className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
-            Expert insights and practical advice from Moneko to help you
-            navigate your financial journey with confidence and master your
-            money.
+            {t("expert_insights_and_practical_advice_from_moneko")}
           </h2>
         </motion.div>
 
@@ -121,11 +121,10 @@ export function BlogsIndexRouteComponent() {
             className="my-16 text-center"
           >
             <h3 className="text-foreground dark:text-dark-foreground mb-2 text-xl font-medium">
-              No articles found
+              {t("no_articles_found")}
             </h3>
             <p className="text-gray-600 dark:text-gray-400">
-              Try adjusting your search or filter to find what you&apos;re
-              looking for.
+              {t("try_adjusting_your_search_or_filter_to")}
             </p>
           </motion.div>
         )}

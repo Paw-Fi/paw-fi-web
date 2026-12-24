@@ -12,6 +12,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { Label } from "@/components/ui/label"
+import { useT } from "@/i18n/react";
 
 const Form = FormProvider
 
@@ -40,6 +41,7 @@ const FormField = <
 }
 
 const useFormField = () => {
+  const t = useT("common");
   const fieldContext = React.useContext(FormFieldContext)
   const itemContext = React.useContext(FormItemContext)
   const { getFieldState, formState } = useFormContext()
@@ -47,7 +49,7 @@ const useFormField = () => {
   const fieldState = getFieldState(fieldContext.name, formState)
 
   if (!fieldContext) {
-    throw new Error("useFormField should be used within <FormField>")
+    throw new Error(t("useformfield_should_be_used_within_formfield"))
   }
 
   const { id } = itemContext

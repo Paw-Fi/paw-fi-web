@@ -19,6 +19,7 @@ import {
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
+import { getT, localizeSync } from "@/i18n/store";
 
 const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
 
@@ -29,7 +30,13 @@ export const Route = createFileRoute("/")({
   // Revalidate the document so it references chunks from the current deployment.
   headers: () => ({ "Cache-Control": "no-cache" }),
   staticData: () => ({}),
-  head: () => {
+  head: ({ match }) => {
+  const locale = match.context.locale;
+  const landingPage = localizeSync(locale, mainLandingPage);
+  const productAreas = localizeSync(locale, monekoProductAreas);
+  const comparisonRows = localizeSync(locale, monekoComparisonRows);
+  const byline = localizeSync(locale, monekoContentByline);
+  const t = getT(match.context.locale, "home-page");
     const pageUrl = getCanonicalUrl("/");
     const structuredData = {
       "@context": "https://schema.org",
@@ -40,7 +47,7 @@ export const Route = createFileRoute("/")({
           name: "Moneko",
           url: "https://moneko.io",
           logo: "https://moneko.io/logo192.png",
-          description: mainLandingPage.organizationDescription,
+          description: landingPage.organizationDescription,
           alternateName: monekoAlternateNames,
           sameAs: monekoSameAs,
           knowsAbout: monekoKnowsAbout,
@@ -51,7 +58,7 @@ export const Route = createFileRoute("/")({
           name: "Moneko",
           url: "https://moneko.io",
           alternateName: monekoAlternateNames,
-          description: mainLandingPage.websiteDescription,
+          description: landingPage.websiteDescription,
           publisher: { "@id": "https://moneko.io/#organization" },
           about: { "@id": "https://moneko.io/#software" },
         },
@@ -59,8 +66,8 @@ export const Route = createFileRoute("/")({
           "@type": "WebPage",
           "@id": pageUrl,
           url: pageUrl,
-          name: mainLandingPage.title,
-          description: mainLandingPage.description,
+          name: landingPage.title,
+          description: landingPage.description,
           isPartOf: { "@id": "https://moneko.io/#website" },
           about: { "@id": "https://moneko.io/#software" },
           primaryImageOfPage: "https://moneko.io/og-img.png",
@@ -68,8 +75,8 @@ export const Route = createFileRoute("/")({
           dateModified: monekoContentDates.updated,
           author: {
             "@type": "Organization",
-            name: monekoContentByline.name,
-            description: monekoContentByline.credential,
+            name: byline.name,
+            description: byline.credential,
             url: "https://moneko.io",
           },
           inLanguage: "en-US",
@@ -79,17 +86,17 @@ export const Route = createFileRoute("/")({
           "@id": "https://moneko.io/#software",
           name: "Moneko",
           alternateName: [
-            ...(mainLandingPage.softwareAlternateNames ?? []),
+            ...(landingPage.softwareAlternateNames ?? []),
             ...monekoAlternateNames,
           ],
           operatingSystem: "Android, iOS, Web",
           applicationCategory: "FinanceApplication",
           applicationSubCategory: "BudgetingApplication",
-          description: mainLandingPage.softwareDescription,
+          description: landingPage.softwareDescription,
           url: "https://moneko.io",
           availableLanguage: monekoAvailableLanguages,
-          featureList: mainLandingPage.softwareFeatureList,
-          keywords: mainLandingPage.keywords,
+          featureList: landingPage.softwareFeatureList,
+          keywords: landingPage.keywords,
           knowsAbout: monekoKnowsAbout,
           screenshot: ["https://moneko.io/og-img.png"],
           dateModified: monekoContentDates.updated,
@@ -99,8 +106,8 @@ export const Route = createFileRoute("/")({
         {
           "@type": "ItemList",
           "@id": `${pageUrl}#product-areas`,
-          name: "Moneko product areas",
-          itemListElement: monekoProductAreas.map((area, index) => ({
+          name: t("moneko_product_areas"),
+          itemListElement: productAreas.map((area, index) => ({
             "@type": "ListItem",
             position: index + 1,
             name: area.question,
@@ -110,19 +117,19 @@ export const Route = createFileRoute("/")({
         {
           "@type": "Table",
           "@id": `${pageUrl}#budgeting-app-comparison`,
-          about: "Moneko compared with traditional budgeting apps",
-          name: "Moneko budgeting app comparison",
-          description: monekoComparisonRows
+          about: t("moneko_compared_with_traditional_budgeting_apps"),
+          name: t("moneko_budgeting_app_comparison"),
+          description: comparisonRows
             .map(
               (row) =>
-                `${row.label}: Moneko - ${row.moneko} Traditional apps - ${row.traditionalApps}`,
+                t("moneko_traditional_apps", { label: row.label, moneko: row.moneko, traditionalApps: row.traditionalApps }),
             )
             .join(" "),
         },
         {
           "@type": "FAQPage",
           "@id": `${pageUrl}#faq`,
-          mainEntity: mainLandingPage.faqItems.map((item) => ({
+          mainEntity: landingPage.faqItems.map((item) => ({
             "@type": "Question",
             name: item.question,
             acceptedAnswer: {
@@ -135,9 +142,9 @@ export const Route = createFileRoute("/")({
     };
 
     const meta = seo({
-      title: mainLandingPage.title,
-      description: mainLandingPage.description,
-      keywords: mainLandingPage.keywords,
+      title: landingPage.title,
+      description: landingPage.description,
+      keywords: landingPage.keywords,
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -158,7 +165,7 @@ export const Route = createFileRoute("/")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(localizeSync(locale, structuredData)),
         },
       ],
     };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createServer, runnerImport } from "vite";
 
 test("the financial profile and Essentials route modules load without contacting a backend", async (t) => {
   const testEnv = {
@@ -19,7 +19,12 @@ test("the financial profile and Essentials route modules load without contacting
   const network = t.mock.method(globalThis, "fetch", () => {
     throw new Error("Route modules must not contact a backend during import");
   });
+  // Components import the generated translation modules.
+  const { module: i18n } = await runnerImport(
+    fileURLToPath(new URL("../src/i18n/vite-plugin.ts", import.meta.url)),
+  );
   const server = await createServer({
+    plugins: [i18n.i18nPlugin()],
     configFile: false,
     envFile: false,
     resolve: {

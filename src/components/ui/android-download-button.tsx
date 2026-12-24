@@ -1,11 +1,13 @@
 import classNames from "classnames";
 import { trackDownloadClick } from "@/lib/download-attribution";
 import { PLAY_STORE_URL } from "@/lib/external-links";
+import { useT } from "@/i18n/react";
 
 export const AndroidDownloadButton = (props: {
   className?: string;
   onClick?: () => void;
 }) => {
+  const t = useT("common");
   return (
     <div className="flex shrink-0 items-center justify-center">
       <a
@@ -42,9 +44,9 @@ export const AndroidDownloadButton = (props: {
           </svg>
         </div>
         <div className="min-w-0 text-left leading-none">
-          <div className="text-xs leading-4 whitespace-nowrap">GET IT ON</div>
+          <div className="text-xs leading-4 whitespace-nowrap">{t("get_it_on")}</div>
           <div className="font-sans text-xl leading-6 font-semibold whitespace-nowrap">
-            Google Play
+            {t("google_play")}
           </div>
         </div>
       </a>

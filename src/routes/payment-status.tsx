@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
+import { useT } from "@/i18n/react";
 
 // Define the search params type for this route
 type PaymentStatusSearchParams = {
@@ -59,6 +60,7 @@ export const Route = createFileRoute("/payment-status")({
 });
 
 function PaymentStatusPage() {
+  const t = useT("payment-status");
   const search = useSearch({ from: "/payment-status" });
   const navigate = useNavigate();
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -99,12 +101,12 @@ function PaymentStatusPage() {
                 errorResponse?.details ||
                 errorResponse?.message ||
                 error.message ||
-                "Failed to verify payment status";
+                t("failed_to_verify_payment_status");
 
               if (attempt < 7) {
                 setPaymentStatus("pending");
                 setError(
-                  "Payment was received. Waiting for account activation…",
+                  t("payment_was_received_waiting_for_account"),
                 );
                 await new Promise((resolve) =>
                   setTimeout(
@@ -124,7 +126,7 @@ function PaymentStatusPage() {
             if (data?.error) {
               console.error("Error in response data:", data);
               const errorMessage = data.details || data.error ||
-                "Failed to verify payment status";
+                t("failed_to_verify_payment_status");
               setPaymentStatus("failed");
               setError(errorMessage);
               setIsLoading(false);
@@ -138,14 +140,14 @@ function PaymentStatusPage() {
               setPaymentStatus("success");
               setSubscriptionDetails(data.subscription);
               toast.success(
-                "Payment successful! Your subscription is now active.",
+                t("payment_successful_your_subscription_is_now"),
               );
               setIsLoading(false);
               return;
             }
 
             setPaymentStatus("pending");
-            setError(data?.message || "Payment is still processing");
+            setError(data?.message || t("payment_is_still_processing"));
             await new Promise((resolve) =>
               setTimeout(
                 resolve,
@@ -162,7 +164,7 @@ function PaymentStatusPage() {
           setError(
             err instanceof Error
               ? err.message
-              : "Failed to verify payment status",
+              : t("failed_to_verify_payment_status"),
           );
           setIsLoading(false);
         }
@@ -200,8 +202,8 @@ function PaymentStatusPage() {
     if (isLoading) {
       return {
         icon: <Loader2 className="h-12 w-12 animate-spin text-blue-500" />,
-        title: "Verifying Payment",
-        description: "Please wait while we confirm your transaction...",
+        title: t("verifying_payment"),
+        description: t("please_wait_while_we_confirm_your_transaction"),
         color:
           "bg-blue-50 text-blue-900 dark:bg-blue-900/20 dark:text-blue-200",
         borderColor: "border-blue-200 dark:border-blue-800",
@@ -212,8 +214,8 @@ function PaymentStatusPage() {
       case "success":
         return {
           icon: <CheckCircle2 className="h-12 w-12 text-emerald-500" />,
-          title: "Payment Successful",
-          description: "Thank you! Your subscription is now active.",
+          title: t("payment_successful"),
+          description: t("thank_you_your_subscription_is_now_active"),
           color:
             "bg-emerald-50 text-emerald-900 dark:bg-emerald-900/20 dark:text-emerald-200",
           borderColor: "border-emerald-200 dark:border-emerald-800",
@@ -221,16 +223,16 @@ function PaymentStatusPage() {
       case "failed":
         return {
           icon: <XCircle className="h-12 w-12 text-red-500" />,
-          title: "Payment Failed",
-          description: error || "We couldn't process your payment.",
+          title: t("payment_failed"),
+          description: error || t("we_couldnt_process_your_payment"),
           color: "bg-red-50 text-red-900 dark:bg-red-900/20 dark:text-red-200",
           borderColor: "border-red-200 dark:border-red-800",
         };
       case "canceled":
         return {
           icon: <AlertCircle className="h-12 w-12 text-gray-500" />,
-          title: "Payment Canceled",
-          description: "You've canceled the payment process.",
+          title: t("payment_canceled"),
+          description: t("youve_canceled_the_payment_process"),
           color:
             "bg-gray-50 text-gray-900 dark:bg-gray-800/50 dark:text-gray-200",
           borderColor: "border-gray-200 dark:border-gray-700",
@@ -239,9 +241,9 @@ function PaymentStatusPage() {
       default:
         return {
           icon: <Loader2 className="h-12 w-12 animate-spin text-amber-500" />,
-          title: "Payment Processing",
+          title: t("payment_processing"),
           description:
-            "Your payment is being processed. This may take a moment.",
+            t("your_payment_is_being_processed_this_may"),
           color:
             "bg-amber-50 text-amber-900 dark:bg-amber-900/20 dark:text-amber-200",
           borderColor: "border-amber-200 dark:border-amber-800",
@@ -308,11 +310,10 @@ function PaymentStatusPage() {
                           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
                           <div>
                             <p className="font-medium">
-                              Please do not close this page
+                              {t("please_do_not_close_this_page")}
                             </p>
                             <p className="mt-1 opacity-90">
-                              Closing this window might interrupt the
-                              verification process.
+                              {t("closing_this_window_might_interrupt_the")}
                             </p>
                           </div>
                         </div>
@@ -334,16 +335,13 @@ function PaymentStatusPage() {
                             <span className="font-bold text-sm">1</span>
                           </div>
                           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                            Plan Upgraded
+                            {t("plan_upgraded")}
                           </h3>
                           {subscriptionDetails && (
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                              Your account has been successfully upgraded to the
-                              {" "}
-                              <span className="font-medium text-emerald-600 dark:text-emerald-400 capitalize">
+                              {t.rich("your_account_has_been_successfully_upgraded_to", [<span className="font-medium text-emerald-600 dark:text-emerald-400 capitalize">
                                 {subscriptionDetails.plan}
-                              </span>{" "}
-                              plan.
+                              </span>])}
                             </p>
                           )}
                         </div>
@@ -354,11 +352,10 @@ function PaymentStatusPage() {
                             <span className="font-bold text-sm">2</span>
                           </div>
                           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                            Download Our App
+                            {t("download_our_app")}
                           </h3>
                           <p className="mt-1 mb-4 text-sm text-slate-600 dark:text-slate-400">
-                            Get the full Moneko experience on your mobile
-                            device.
+                            {t("get_the_full_moneko_experience_on_your")}
                           </p>
                           <div className="flex flex-wrap gap-2">
                             <AppleDownloadButton />
@@ -372,11 +369,10 @@ function PaymentStatusPage() {
                             <span className="font-bold text-sm">3</span>
                           </div>
                           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                            Login
+                            {t("login")}
                           </h3>
                           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                            Sign in with the same account you used for this
-                            subscription.
+                            {t("sign_in_with_the_same_account_you")}
                           </p>
                         </div>
 
@@ -386,11 +382,10 @@ function PaymentStatusPage() {
                             <span className="font-bold text-sm">4</span>
                           </div>
                           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                            Log an Expense
+                            {t("log_an_expense")}
                           </h3>
                           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                            Start tracking your spending immediately to reach
-                            your financial goals.
+                            {t("start_tracking_your_spending_immediately_to")}
                           </p>
                         </div>
                       </div>
@@ -411,7 +406,7 @@ function PaymentStatusPage() {
                         className="w-full"
                         onClick={() => navigate({ to: "/pricing" })}
                       >
-                        Return to Pricing
+                        {t("return_to_pricing")}
                       </Button>
                       <Button
                         variant="outline"
@@ -420,7 +415,7 @@ function PaymentStatusPage() {
                         onClick={() => (window.location.href =
                           "mailto:hello@moneko.io?subject=Payment%20Issue")}
                       >
-                        <Mail className="mr-2 h-4 w-4" /> Contact Support
+                        <Mail className="mr-2 h-4 w-4" />{" "}{t("contact_support")}
                       </Button>
                     </motion.div>
                   )
@@ -438,14 +433,14 @@ function PaymentStatusPage() {
                         size="lg"
                         className="w-full"
                       >
-                        <RefreshCw className="mr-2 h-4 w-4" /> Check Again
+                        <RefreshCw className="mr-2 h-4 w-4" />{" "}{t("check_again")}
                       </Button>
                       <Button
                         variant="default"
                         onClick={() => navigate({ to: "/dashboard" })}
                         className="opacity-80"
                       >
-                        Go to Dashboard
+                        {t("go_to_dashboard")}
                       </Button>
                     </motion.div>
                   )
@@ -458,13 +453,9 @@ function PaymentStatusPage() {
               <p className="flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                 <HelpCircle className="h-4 w-4" />
                 <span>
-                  Need help?{" "}
-                  <a
+                  {t.rich("need_help_email_us", [<a
                     href="mailto:hello@moneko.io"
-                    className="font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-                  >
-                    Email us
-                  </a>
+                    className="font-medium text-emerald-600 hover:underline dark:text-emerald-400" />])}
                 </span>
               </p>
             </div>

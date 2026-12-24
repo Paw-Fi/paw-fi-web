@@ -17,16 +17,20 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/what-will-my-house-payment-be")({
   component: HousePaymentGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_what-will-my-house-payment-be");
     const pageUrl = getCanonicalUrl("/guides/what-will-my-house-payment-be");
-    const title = "What Will My House Payment Be? | PITI Calculator | Moneko";
+    const title = t("what_will_my_house_payment_be_piti");
     const description =
-      "Find out what your house payment will be with our complete guide. Calculate PITI payments with principal, interest, taxes, and insurance for 2025.";
+      t("find_out_what_your_house_payment_will");
     const keywords =
-      "what will my house payment be, monthly mortgage payment, PITI calculator, house payment calculator, mortgage payment estimate";
+      t("what_will_my_house_payment_be_monthly");
 
     const meta = seo({
       title,
@@ -49,6 +53,7 @@ export const Route = createFileRoute("/guides/what-will-my-house-payment-be")({
 });
 
 function HousePaymentGuide() {
+  const t = useT("guides_what-will-my-house-payment-be");
   const [homePrice, setHomePrice] = useState("");
   const [downPayment, setDownPayment] = useState("");
   const [interestRate, setInterestRate] = useState("6.5");
@@ -98,9 +103,9 @@ function HousePaymentGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate What Your House Payment Will Be",
+          name: t("how_to_calculate_what_your_house_payment"),
           description:
-            "Step-by-step guide to calculating your complete monthly house payment including principal, interest, taxes, insurance, and PMI.",
+            t("step_by_step_guide_to_calculating_your"),
           totalTime: "PT10M",
           estimatedCost: {
             currency: "USD",
@@ -108,20 +113,20 @@ function HousePaymentGuide() {
           },
           steps: [
             {
-              name: "Determine Your Loan Amount",
-              text: "Subtract your down payment from the home purchase price to get your loan amount.",
+              name: t("determine_your_loan_amount"),
+              text: t("subtract_your_down_payment_from_the_home"),
             },
             {
-              name: "Calculate Principal and Interest",
-              text: "Use the mortgage payment formula with your loan amount, interest rate, and loan term to calculate monthly P&I.",
+              name: t("calculate_principal_and_interest"),
+              text: t("use_the_mortgage_payment_formula_with_your"),
             },
             {
-              name: "Add Property Taxes",
-              text: "Divide annual property taxes by 12 to get your monthly property tax payment.",
+              name: t("add_property_taxes"),
+              text: t("divide_annual_property_taxes_by_12_to"),
             },
             {
-              name: "Include Insurance and PMI",
-              text: "Add monthly homeowners insurance and private mortgage insurance (if less than 20% down) to get your total PITI payment.",
+              name: t("include_insurance_and_pmi"),
+              text: t("add_monthly_homeowners_insurance_and_private"),
             },
           ],
         }}
@@ -133,29 +138,29 @@ function HousePaymentGuide() {
         data={[
           {
             question:
-              "What will my house payment be with current interest rates?",
+              t("what_will_my_house_payment_be_with"),
             answer:
-              "Your house payment depends on the home price, down payment, interest rate, and additional costs. As of September 2025, 30-year mortgage rates are around 6.50%. A $300,000 home with 20% down would have a monthly payment of approximately $1,517 for principal and interest alone.",
+              t("your_house_payment_depends_on_the_home"),
           },
           {
-            question: "What is included in my total house payment?",
+            question: t("what_is_included_in_my_total_house"),
             answer:
-              "Your total house payment (PITI) includes: Principal and Interest, Property Taxes, Homeowners Insurance, and Private Mortgage Insurance (PMI) if you put less than 20% down. HOA fees may also apply.",
+              t("your_total_house_payment_piti_includes_principal"),
           },
           {
-            question: "How much down payment do I need for a house?",
+            question: t("how_much_down_payment_do_i_need"),
             answer:
-              "Down payments typically range from 3% to 20%. Conventional loans often require 5-20%, FHA loans allow 3.5%, and VA loans may allow 0% down for qualified veterans. Higher down payments reduce your monthly payment and eliminate PMI.",
+              t("down_payments_typically_range_from_3_to"),
           },
           {
-            question: "What interest rate will I qualify for?",
+            question: t("what_interest_rate_will_i_qualify_for"),
             answer:
-              "Interest rates depend on your credit score, down payment, debt-to-income ratio, and market conditions. With excellent credit (740+), you'll qualify for the best rates. Current rates in September 2025 range from 6.25% to 7.00% for most borrowers.",
+              t("interest_rates_depend_on_your_credit_score"),
           },
           {
-            question: "How can I lower my monthly house payment?",
+            question: t("how_can_i_lower_my_monthly_house"),
             answer:
-              "You can lower payments by: increasing your down payment, getting a lower interest rate, choosing a longer loan term, buying a less expensive home, or buying in an area with lower property taxes.",
+              t("you_can_lower_payments_by_increasing_your"),
           },
         ]}
       />
@@ -168,37 +173,33 @@ function HousePaymentGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            What Will My House Payment Be?
+            {t("what_will_my_house_payment_be")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Calculate your complete monthly house payment including principal,
-            interest, taxes, and insurance (PITI).
+            {t("calculate_your_complete_monthly_house_payment")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Freddie Mac Primary Mortgage Market
-              Survey, National Association of Realtors, Current Market Rates
+              {t.rich("data_sources_freddie_mac_primary_mortgage_market", [<strong />])}
             </p>
           </div>
 
           {/* Interactive House Payment Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              House Payment Calculator
+              {t("house_payment_calculator")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Home Price ($)
+                    {t("home_price")}
                   </label>
                   <input
                     type="number"
@@ -211,7 +212,7 @@ function HousePaymentGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Down Payment ($)
+                    {t("down_payment")}
                   </label>
                   <input
                     type="number"
@@ -224,7 +225,7 @@ function HousePaymentGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Interest Rate (%)
+                    {t("interest_rate")}
                   </label>
                   <input
                     type="number"
@@ -238,17 +239,17 @@ function HousePaymentGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Loan Term (years)
+                    {t("loan_term_years")}
                   </label>
                   <select
                     value={loanTerm}
                     onChange={(e) => setLoanTerm(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="15">15 years</option>
-                    <option value="20">20 years</option>
-                    <option value="25">25 years</option>
-                    <option value="30">30 years</option>
+                    <option value="15">{t("15_years")}</option>
+                    <option value="20">{t("20_years")}</option>
+                    <option value="25">{t("25_years")}</option>
+                    <option value="30">{t("30_years")}</option>
                   </select>
                 </div>
               </div>
@@ -256,7 +257,7 @@ function HousePaymentGuide() {
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly Property Tax ($)
+                    {t("monthly_property_tax")}
                   </label>
                   <input
                     type="number"
@@ -269,7 +270,7 @@ function HousePaymentGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly Home Insurance ($)
+                    {t("monthly_home_insurance")}
                   </label>
                   <input
                     type="number"
@@ -282,7 +283,7 @@ function HousePaymentGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly PMI ($)
+                    {t("monthly_pmi")}
                   </label>
                   <input
                     type="number"
@@ -292,7 +293,7 @@ function HousePaymentGuide() {
                     placeholder="200"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Required if down payment is less than 20%
+                    {t("required_if_down_payment_is_less_than")}
                   </p>
                 </div>
               </div>
@@ -302,36 +303,36 @@ function HousePaymentGuide() {
               <div className="mt-8 grid gap-6 md:grid-cols-2">
                 <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                   <h3 className="mb-3 font-semibold text-blue-800 dark:text-blue-300">
-                    Payment Breakdown
+                    {t("payment_breakdown")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Principal & Interest:</span>
+                      <span>{t("principal_interest")}</span>
                       <span className="font-semibold">
                         ${payment.principalInterest.toFixed(0)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Property Tax:</span>
+                      <span>{t("property_tax")}</span>
                       <span className="font-semibold">
                         ${payment.propertyTax.toFixed(0)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Insurance:</span>
+                      <span>{t("insurance")}</span>
                       <span className="font-semibold">
                         ${payment.insurance.toFixed(0)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>PMI:</span>
+                      <span>{t("pmi")}</span>
                       <span className="font-semibold">
                         ${payment.pmi.toFixed(0)}
                       </span>
                     </div>
                     <hr className="my-2 border-blue-200 dark:border-blue-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Total Monthly Payment:</span>
+                      <span>{t("total_monthly_payment")}</span>
                       <span className="text-blue-600 dark:text-blue-400">
                         ${payment.total.toFixed(0)}
                       </span>
@@ -341,38 +342,38 @@ function HousePaymentGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Loan Details
+                    {t("loan_details")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Home Price:</span>
+                      <span>{t("home_price_2")}</span>
                       <span className="font-semibold">
                         ${parseFloat(homePrice).toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Down Payment:</span>
+                      <span>{t("down_payment_2")}</span>
                       <span className="font-semibold">
                         ${parseFloat(downPayment || "0").toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Loan Amount:</span>
+                      <span>{t("loan_amount")}</span>
                       <span className="font-semibold">
                         ${payment.loanAmount.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Interest Rate:</span>
+                      <span>{t("interest_rate_2")}</span>
                       <span className="font-semibold">{interestRate}%</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Loan Term:</span>
-                      <span className="font-semibold">{loanTerm} years</span>
+                      <span>{t("loan_term")}</span>
+                      <span className="font-semibold">{t.rich("years", [], { loanTerm })}</span>
                     </div>
                     <hr className="my-2 border-green-200 dark:border-green-700" />
                     <div className="flex justify-between text-base">
-                      <span>Down Payment %:</span>
+                      <span>{t("down_payment_3")}</span>
                       <span className="font-bold text-green-600 dark:text-green-400">
                         {(
                           (parseFloat(downPayment || "0") /
@@ -391,7 +392,7 @@ function HousePaymentGuide() {
           {/* Current Mortgage Rates */}
           <div className="mb-12">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Current Mortgage Rates (September 2025)
+              {t("current_mortgage_rates_september_2025")}
             </h2>
             <CurrentMortgageRates />
           </div>
@@ -399,86 +400,86 @@ function HousePaymentGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="House Payment Calculation Key Takeaways"
+              title={t("house_payment_calculation_key_takeaways")}
               points={[
-                "Your total house payment (PITI) includes principal, interest, taxes, and insurance",
-                "Principal and interest make up the largest portion of most house payments",
-                "Property taxes and insurance vary significantly by location and home value",
-                "PMI is required if you put less than 20% down and adds $100-300+ monthly",
-                "A larger down payment reduces your monthly payment and may eliminate PMI",
-                "Current mortgage rates in September 2025 are around 6.25-6.75% for most borrowers",
+                t("your_total_house_payment_piti_includes_principal_2"),
+                t("principal_and_interest_make_up_the_largest"),
+                t("property_taxes_and_insurance_vary_significantly"),
+                t("pmi_is_required_if_you_put_less"),
+                t("a_larger_down_payment_reduces_your_monthly"),
+                t("current_mortgage_rates_in_september_2025_are"),
               ]}
             />
 
             <QuickFacts
-              title="House Payment Quick Facts"
+              title={t("house_payment_quick_facts")}
               facts={[
                 {
-                  label: "Rule of Thumb",
-                  value: "28% of gross income",
-                  description: "Maximum housing payment most lenders recommend",
+                  label: t("rule_of_thumb"),
+                  value: t("28_of_gross_income"),
+                  description: t("maximum_housing_payment_most_lenders_recommend"),
                 },
                 {
-                  label: "Average US Home Price",
+                  label: t("average_us_home_price"),
                   value: "$420,000",
-                  description: "National median as of September 2025",
+                  description: t("national_median_as_of_september_2025"),
                 },
                 {
-                  label: "PMI Cost",
-                  value: "0.3-1.5% annually",
+                  label: t("pmi_cost"),
+                  value: t("0_3_1_5_annually"),
                   description:
-                    "Of loan amount, paid monthly until 20% equity reached",
+                    t("of_loan_amount_paid_monthly_until_20"),
                 },
                 {
-                  label: "Property Tax Average",
-                  value: "1.1% annually",
+                  label: t("property_tax_average"),
+                  value: t("1_1_annually"),
                   description:
-                    "National average, varies significantly by state",
+                    t("national_average_varies_significantly_by_state"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="House Payment Components at a Glance"
+              title={t("house_payment_components_at_a_glance")}
               items={[
                 {
-                  category: "Principal & Interest (P&I)",
+                  category: t("principal_interest_p_i"),
                   details:
-                    "Loan payment that builds equity - calculated using home price, down payment, rate, and term",
+                    t("loan_payment_that_builds_equity_calculated_using"),
                 },
                 {
-                  category: "Property Tax (T)",
+                  category: t("property_tax_t"),
                   details:
-                    "Local government tax based on assessed home value - varies by location from 0.3% to 2.5% annually",
+                    t("local_government_tax_based_on_assessed_home"),
                 },
                 {
-                  category: "Insurance (I)",
+                  category: t("insurance_i"),
                   details:
-                    "Homeowners insurance protecting against damage - typically $50-300+ monthly depending on coverage",
+                    t("homeowners_insurance_protecting_against_damage"),
                 },
                 {
-                  category: "PMI (if applicable)",
+                  category: t("pmi_if_applicable"),
                   details:
-                    "Private mortgage insurance required with less than 20% down - usually 0.3-1.5% of loan amount annually",
+                    t("private_mortgage_insurance_required_with_less"),
                 },
                 {
-                  category: "Additional Costs",
+                  category: t("additional_costs"),
                   details:
-                    "HOA fees, utilities, maintenance not included in PITI but important for budgeting",
+                    t("hoa_fees_utilities_maintenance_not_included_in"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Strategies to Lower Your House Payment"
+              title={t("smart_strategies_to_lower_your_house_payment")}
               level="beginner"
               tips={[
-                "Save for a larger down payment to reduce loan amount and potentially eliminate PMI",
-                "Shop around with multiple lenders to find the best interest rate for your situation",
-                "Consider a 15-year loan if you can afford higher payments - you'll pay less total interest",
-                "Buy in areas with lower property taxes to reduce your monthly payment long-term",
-                "Improve your credit score before applying to qualify for better interest rates",
-                "Consider buying points to reduce your interest rate if you plan to stay long-term",
+                t("save_for_a_larger_down_payment_to"),
+                t("shop_around_with_multiple_lenders_to_find"),
+                t("consider_a_15_year_loan_if_you"),
+                t("buy_in_areas_with_lower_property_taxes"),
+                t("improve_your_credit_score_before_applying_to"),
+                t("consider_buying_points_to_reduce_your_interest"),
               ]}
             />
           </div>
@@ -486,31 +487,30 @@ function HousePaymentGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-green-500 to-blue-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Calculate Your Mortgage?
+              {t("ready_to_calculate_your_mortgage")}
             </h2>
             <p className="mb-6">
-              Get a detailed breakdown of your potential house payment with our
-              comprehensive mortgage calculator.
+              {t("get_a_detailed_breakdown_of_your_potential")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/mortgage-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-green-600 transition-colors hover:bg-gray-100"
               >
-                Detailed Mortgage Calculator
-              </a>
-              <a
+                {t("detailed_mortgage_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/guides/how-to-calculate-debt-to-income-ratio"
                 className="inline-block rounded-lg border border-white bg-green-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-green-700"
               >
-                Check DTI Ratio
-              </a>
+                {t("check_dti_ratio")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/what-will-my-house-payment-be",
             )}

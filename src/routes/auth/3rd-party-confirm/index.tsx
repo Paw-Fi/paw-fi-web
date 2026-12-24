@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useNavigate, createFileRoute } from '@tanstack/react-router'
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute('/auth/3rd-party-confirm/')({
   component: AuthConfirm,
@@ -11,6 +12,7 @@ export const Route = createFileRoute('/auth/3rd-party-confirm/')({
 })
 
 function AuthConfirm() {
+  const t = useT("auth_3rd-party-confirm");
   const navigate = useNavigate()
   const { next } = Route.useSearch()
 
@@ -27,7 +29,7 @@ function AuthConfirm() {
     <div className="min-h-screen flex items-center justify-center">
       <div className="text-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-        <p className="text-muted-foreground">Redirecting...</p>
+        <p className="text-muted-foreground">{t("redirecting")}</p>
       </div>
     </div>
   )

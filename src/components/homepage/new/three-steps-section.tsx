@@ -5,6 +5,7 @@ import {  faDiscord } from "@fortawesome/free-brands-svg-icons";
 import { DISCORD_URL } from "@/lib/external-links";
 import { motion, Variants } from "framer-motion";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { useLocalized, useT } from "@/i18n/react";
 
 interface ThreeStepsSectionProps {
   data: {
@@ -28,22 +29,24 @@ interface ThreeStepsSectionProps {
 }
 
 // Default steps data from the mockup
-const stepsData = [
+const stepsDataMessages = [
   {
-    title: "Set your goals",
-    description: "Tell us what you want to achieve with your money. Whether it's saving for emergencies, buying a house, or planning for retirement, we'll help you set specific, achievable goals and create a roadmap to reach them."
+    title: "t:home.set_your_goals",
+    description: "t:home.tell_us_what_you_want_to_achieve"
   },
   {
-    title: "Get your portfolios",
-    description: "Our AI analyzes your goals and risk tolerance to build customized investment portfolios just for you. We handle all the research and selection, so you get expertly crafted portfolios without the complexity."
+    title: "t:home.get_your_portfolios",
+    description: "t:home.our_ai_analyzes_your_goals_and_risk"
   },
   {
-    title: "Grow on Autopilot",
-    description: "Once your portfolios are set up, they work automatically to grow your wealth. Our system continuously monitors and rebalances your investments, so your money keeps working even when you're not thinking about it."
+    title: "t:home.grow_on_autopilot",
+    description: "t:home.once_your_portfolios_are_set_up_they"
   }
 ];
 
 export default function ThreeStepsSection({ data }: ThreeStepsSectionProps) {
+  const t = useT("home");
+  const stepsData = useLocalized(stepsDataMessages);
   // Use dynamic steps if available, otherwise fall back to default
   const steps = data.howItWorks?.steps || stepsData;
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -82,7 +85,7 @@ export default function ThreeStepsSection({ data }: ThreeStepsSectionProps) {
         {/* Section Header */}
         <motion.div className="mb-16 text-center" variants={itemVariants}>
           <h2 className="text-foreground mb-6 text-3xl leading-tight font-bold sm:text-4xl md:text-5xl font-lato">
-            3 Steps to Build Your Budget
+            {t("3_steps_to_build_your_budget")}
           </h2>
         </motion.div>
 
@@ -119,7 +122,7 @@ export default function ThreeStepsSection({ data }: ThreeStepsSectionProps) {
             >
               <a href={DISCORD_URL} target="_blank">
                 <FontAwesomeIcon icon={faDiscord} className="mr-2" />
-                Join Discord
+                {t("join_discord")}
               </a>
             </Button>
           </div>
@@ -131,7 +134,7 @@ export default function ThreeStepsSection({ data }: ThreeStepsSectionProps) {
               className="px-8 py-3 text-lg font-semibold dark:text-white"
             >
               <Link to="/couple-budgeting" search={{ q: undefined }}>
-                Try Moneko for free
+                {t("try_moneko_for_free")}
               </Link>
             </Button>
           </div>
@@ -142,7 +145,7 @@ export default function ThreeStepsSection({ data }: ThreeStepsSectionProps) {
           className="text-center text-sm text-muted-foreground mt-6"
           variants={itemVariants}
         >
-          Join the movement of never settling
+          {t("join_the_movement_of_never_settling")}
         </motion.p>
       </div>
     </motion.section>

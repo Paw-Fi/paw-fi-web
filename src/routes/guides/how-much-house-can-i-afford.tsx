@@ -17,16 +17,20 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/how-much-house-can-i-afford")({
   component: HouseAffordabilityGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-much-house-can-i-afford");
     const pageUrl = getCanonicalUrl("/guides/how-much-house-can-i-afford");
-    const title = "How Much House Can I Afford? | Calculator 2025 | Moneko";
+    const title = t("how_much_house_can_i_afford_calculator");
     const description =
-      "Calculate exactly how much house you can afford with your salary. Use the 28/36 rule, debt-to-income ratios, and current market rates.";
+      t("calculate_exactly_how_much_house_you_can");
     const keywords =
-      "how much house can I afford, home affordability calculator, house affordability, mortgage affordability, home buying budget";
+      t("how_much_house_can_i_afford_home");
 
     const meta = seo({
       title,
@@ -49,6 +53,7 @@ export const Route = createFileRoute("/guides/how-much-house-can-i-afford")({
 });
 
 function HouseAffordabilityGuide() {
+  const t = useT("guides_how-much-house-can-i-afford");
   const [annualIncome, setAnnualIncome] = useState("");
   const [monthlyDebts, setMonthlyDebts] = useState("");
   const [downPaymentPercent, setDownPaymentPercent] = useState("20");
@@ -124,26 +129,26 @@ function HouseAffordabilityGuide() {
     const ratio = homePrice / income;
     if (ratio <= 3)
       return {
-        category: "Conservative Range",
+        category: t("conservative_range"),
         color: "text-green-600 dark:text-green-400",
-        description: "Very affordable with room for other goals",
+        description: t("very_affordable_with_room_for_other_goals"),
       };
     if (ratio <= 4)
       return {
-        category: "Moderate Range",
+        category: t("moderate_range"),
         color: "text-blue-600 dark:text-blue-400",
-        description: "Comfortable affordability",
+        description: t("comfortable_affordability"),
       };
     if (ratio <= 5)
       return {
-        category: "Aggressive Range",
+        category: t("aggressive_range"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "At upper limit of affordability",
+        description: t("at_upper_limit_of_affordability"),
       };
     return {
-      category: "Overextended",
+      category: t("overextended"),
       color: "text-red-600 dark:text-red-400",
-      description: "Consider a lower price range",
+      description: t("consider_a_lower_price_range"),
     };
   };
 
@@ -153,9 +158,9 @@ function HouseAffordabilityGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate How Much House You Can Afford",
+          name: t("how_to_calculate_how_much_house_you"),
           description:
-            "Complete guide to determining your home buying budget using the 28/36 rule, debt-to-income ratios, and down payment considerations.",
+            t("complete_guide_to_determining_your_home_buying"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -163,24 +168,24 @@ function HouseAffordabilityGuide() {
           },
           steps: [
             {
-              name: "Calculate Your Gross Monthly Income",
-              text: "Add up all sources of monthly income before taxes including salary, bonuses, rental income, and other regular income sources.",
+              name: t("calculate_your_gross_monthly_income"),
+              text: t("add_up_all_sources_of_monthly_income"),
             },
             {
-              name: "Apply the 28/36 Rule",
-              text: "Housing costs shouldn't exceed 28% of gross monthly income, and total debt payments shouldn't exceed 36% of gross income.",
+              name: t("apply_the_28_36_rule"),
+              text: t("housing_costs_shouldnt_exceed_28_of_gross"),
             },
             {
-              name: "Factor in Existing Debts",
-              text: "Subtract current monthly debt payments (credit cards, loans, etc.) from your total available debt capacity.",
+              name: t("factor_in_existing_debts"),
+              text: t("subtract_current_monthly_debt_payments_credit"),
             },
             {
-              name: "Account for Down Payment and Closing Costs",
-              text: "Determine how much you can put down (typically 3-20%) and budget for closing costs (2-5% of home price).",
+              name: t("account_for_down_payment_and_closing_costs"),
+              text: t("determine_how_much_you_can_put_down"),
             },
             {
-              name: "Consider Your Complete Financial Picture",
-              text: "Include property taxes, insurance, maintenance costs, and emergency fund to ensure true affordability.",
+              name: t("consider_your_complete_financial_picture"),
+              text: t("include_property_taxes_insurance_maintenance"),
             },
           ],
         }}
@@ -191,45 +196,45 @@ function HouseAffordabilityGuide() {
         type="faq"
         data={[
           {
-            question: "How much house can I afford with my salary?",
+            question: t("how_much_house_can_i_afford_with"),
             answer:
-              "Generally, you can afford a house that costs 3-5 times your annual salary, depending on your debts and down payment. Use the 28/36 rule: spend no more than 28% of gross monthly income on housing and 36% on total debt payments.",
+              t("generally_you_can_afford_a_house_that"),
           },
           {
-            question: "What is the 28/36 rule for home affordability?",
+            question: t("what_is_the_28_36_rule_for"),
             answer:
-              "The 28/36 rule says housing costs shouldn't exceed 28% of gross monthly income, and total debt payments shouldn't exceed 36%. For example, with $75,000 annual income ($6,250 monthly), housing should be under $1,750 and total debts under $2,250.",
+              t("the_28_36_rule_says_housing_costs"),
           },
           {
-            question: "How much down payment do I need to afford a house?",
+            question: t("how_much_down_payment_do_i_need"),
             answer:
-              "Down payments range from 0% (VA loans) to 20% (conventional without PMI). FHA loans require 3.5%, conventional loans start at 3%. Higher down payments reduce monthly costs but require more upfront cash.",
+              t("down_payments_range_from_0_va_loans"),
           },
           {
             question:
-              "Should I use 3x or 5x my income to determine affordability?",
+              t("should_i_use_3x_or_5x_my"),
             answer:
-              "Use 3x income for conservative affordability with room for other financial goals. Use up to 5x income if you have minimal debt, excellent credit, and stable income. Consider your complete financial picture, not just income multiples.",
+              t("use_3x_income_for_conservative_affordability"),
           },
           {
-            question: "What if I have student loans or credit card debt?",
+            question: t("what_if_i_have_student_loans_or"),
             answer:
-              "Existing debt reduces how much house you can afford. Lenders count minimum monthly debt payments against your 36% total debt ratio. Pay down high-interest debt before buying to increase your home buying power.",
+              t("existing_debt_reduces_how_much_house_you"),
           },
           {
-            question: "How much should I save for closing costs?",
+            question: t("how_much_should_i_save_for_closing"),
             answer:
-              "Budget 2-5% of home price for closing costs. On a $300,000 home, expect $6,000-15,000 in closing costs including loan origination, title insurance, appraisal, inspection, and prepaid taxes and insurance.",
+              t("budget_2_5_of_home_price_for"),
           },
           {
-            question: "Can I afford a house if I'm self-employed?",
+            question: t("can_i_afford_a_house_if_im"),
             answer:
-              "Self-employed buyers can qualify but need 2 years of tax returns and consistent income documentation. Lenders may average your income over 2 years, so stable earnings history is crucial for determining affordability.",
+              t("self_employed_buyers_can_qualify_but_need"),
           },
           {
-            question: "What other costs should I consider beyond the mortgage?",
+            question: t("what_other_costs_should_i_consider_beyond"),
             answer:
-              "Budget for property taxes (1-2% annually), homeowner's insurance ($1,200+ annually), maintenance (1-3% of home value annually), utilities, and potential HOA fees. These add $300-800+ monthly to your housing costs.",
+              t("budget_for_property_taxes_1_2_annually"),
           },
         ]}
       />
@@ -242,38 +247,33 @@ function HouseAffordabilityGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How Much House Can I Afford?
+            {t("how_much_house_can_i_afford")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Calculate your true home buying budget using proven affordability
-            rules and current market conditions.
+            {t("calculate_your_true_home_buying_budget_using")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Federal Housing Administration
-              Guidelines, Consumer Financial Protection Bureau, National
-              Association of Realtors
+              {t.rich("data_sources_federal_housing_administration", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Home Affordability Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Home Affordability Calculator
+              {t("home_affordability_calculator")}
             </h2>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Annual Gross Income ($)
+                    {t("annual_gross_income")}
                   </label>
                   <input
                     type="number"
@@ -283,13 +283,13 @@ function HouseAffordabilityGuide() {
                     placeholder="75000"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Before taxes - all income sources
+                    {t("before_taxes_all_income_sources")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly Debt Payments ($)
+                    {t("monthly_debt_payments")}
                   </label>
                   <input
                     type="number"
@@ -299,13 +299,13 @@ function HouseAffordabilityGuide() {
                     placeholder="500"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Credit cards, loans, minimum payments only
+                    {t("credit_cards_loans_minimum_payments_only")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Other Monthly Expenses ($)
+                    {t("other_monthly_expenses")}
                   </label>
                   <input
                     type="number"
@@ -315,7 +315,7 @@ function HouseAffordabilityGuide() {
                     placeholder="1200"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Food, utilities, transportation, etc.
+                    {t("food_utilities_transportation_etc")}
                   </p>
                 </div>
               </div>
@@ -323,24 +323,24 @@ function HouseAffordabilityGuide() {
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Down Payment (%)
+                    {t("down_payment")}
                   </label>
                   <select
                     value={downPaymentPercent}
                     onChange={(e) => setDownPaymentPercent(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="3">3% (Minimum conventional)</option>
-                    <option value="3.5">3.5% (FHA loan)</option>
-                    <option value="5">5% (Good option)</option>
-                    <option value="10">10% (Strong position)</option>
-                    <option value="20">20% (No PMI)</option>
+                    <option value="3">{t("3_minimum_conventional")}</option>
+                    <option value="3.5">{t("3_5_fha_loan")}</option>
+                    <option value="5">{t("5_good_option")}</option>
+                    <option value="10">{t("10_strong_position")}</option>
+                    <option value="20">{t("20_no_pmi")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Interest Rate (%)
+                    {t("interest_rate")}
                   </label>
                   <input
                     type="number"
@@ -351,23 +351,23 @@ function HouseAffordabilityGuide() {
                     placeholder="6.75"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Current 30-year fixed rates
+                    {t("current_30_year_fixed_rates")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Credit Score Range
+                    {t("credit_score_range")}
                   </label>
                   <select
                     value={creditScore}
                     onChange={(e) => setCreditScore(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="740+">740+ (Excellent)</option>
-                    <option value="680-739">680-739 (Good)</option>
-                    <option value="620-679">620-679 (Fair)</option>
-                    <option value="580-619">580-619 (Poor)</option>
+                    <option value="740+">{t("740_excellent")}</option>
+                    <option value="680-739">{t("680_739_good")}</option>
+                    <option value="620-679">{t("620_679_fair")}</option>
+                    <option value="580-619">{t("580_619_poor")}</option>
                   </select>
                 </div>
               </div>
@@ -377,25 +377,25 @@ function HouseAffordabilityGuide() {
               <div className="mt-8 grid gap-6 lg:grid-cols-3">
                 <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                   <h3 className="mb-3 font-semibold text-blue-800 dark:text-blue-300">
-                    Affordability Analysis
+                    {t("affordability_analysis")}
                   </h3>
                   <div className="mb-3 text-center">
                     <div className="text-3xl font-bold text-blue-600 dark:text-blue-400">
                       ${calculation.maxHomePrice.toLocaleString()}
                     </div>
                     <p className="text-sm text-gray-600 dark:text-gray-400">
-                      Maximum home price
+                      {t("maximum_home_price")}
                     </p>
                   </div>
                   <div className="space-y-1 text-sm">
                     <div className="flex justify-between">
-                      <span>Monthly housing budget:</span>
+                      <span>{t("monthly_housing_budget")}</span>
                       <span className="font-semibold">
                         ${calculation.maxHousingPayment.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Home price to income:</span>
+                      <span>{t("home_price_to_income")}</span>
                       <span className="font-semibold">
                         {(
                           calculation.maxHomePrice / parseFloat(annualIncome)
@@ -408,24 +408,24 @@ function HouseAffordabilityGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Upfront Costs
+                    {t("upfront_costs")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Down payment needed:</span>
+                      <span>{t("down_payment_needed")}</span>
                       <span className="font-semibold">
                         ${calculation.downPaymentNeeded.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Closing costs (est.):</span>
+                      <span>{t("closing_costs_est")}</span>
                       <span className="font-semibold">
                         ${calculation.closingCosts.toLocaleString()}
                       </span>
                     </div>
                     <hr className="my-2 border-green-200 dark:border-green-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Total upfront needed:</span>
+                      <span>{t("total_upfront_needed")}</span>
                       <span className="text-green-600 dark:text-green-400">
                         ${calculation.totalUpfrontCosts.toLocaleString()}
                       </span>
@@ -435,7 +435,7 @@ function HouseAffordabilityGuide() {
 
                 <div className="rounded-lg bg-purple-50 p-4 dark:bg-purple-900/20">
                   <h3 className="mb-3 font-semibold text-purple-800 dark:text-purple-300">
-                    Budget Assessment
+                    {t("budget_assessment")}
                   </h3>
                   <div className="space-y-3">
                     <div
@@ -461,13 +461,13 @@ function HouseAffordabilityGuide() {
 
                     <div className="text-center">
                       <div className="text-sm text-gray-600 dark:text-gray-300">
-                        Remaining monthly budget
+                        {t("remaining_monthly_budget")}
                       </div>
                       <div className="font-semibold text-purple-600 dark:text-purple-400">
                         ${calculation.remainingMonthlyBudget.toLocaleString()}
                       </div>
                       <p className="text-xs text-gray-500">
-                        For savings, emergencies, and lifestyle
+                        {t("for_savings_emergencies_and_lifestyle")}
                       </p>
                     </div>
                   </div>
@@ -479,7 +479,7 @@ function HouseAffordabilityGuide() {
           {/* Current Mortgage Rates */}
           <div className="mb-12">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Current Mortgage Rates (September 2025)
+              {t("current_mortgage_rates_september_2025")}
             </h2>
             <CurrentMortgageRates />
           </div>
@@ -487,84 +487,84 @@ function HouseAffordabilityGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Home Affordability Key Takeaways"
+              title={t("home_affordability_key_takeaways")}
               points={[
-                "The 28/36 rule: housing costs ≤28% of gross income, total debt ≤36% of gross income",
-                "Home price should typically be 3-5 times your annual salary depending on debt and down payment",
-                "Higher down payments reduce monthly costs but require more upfront cash - find your balance",
-                "Don't forget closing costs (2-5% of home price) and ongoing expenses like maintenance and taxes",
-                "Pre-approval gives you exact buying power and strengthens your offers in competitive markets",
-                "Consider your complete financial picture, not just what lenders approve - leave room for other goals",
+                t("the_28_36_rule_housing_costs_28"),
+                t("home_price_should_typically_be_3_5"),
+                t("higher_down_payments_reduce_monthly_costs_but"),
+                t("dont_forget_closing_costs_2_5_of"),
+                t("pre_approval_gives_you_exact_buying_power"),
+                t("consider_your_complete_financial_picture_not"),
               ]}
             />
 
             <QuickFacts
-              title="Home Affordability Quick Facts"
+              title={t("home_affordability_quick_facts")}
               facts={[
                 {
-                  label: "Average Home Price 2025",
+                  label: t("average_home_price_2025"),
                   value: "$420,000",
-                  description: "National median home price",
+                  description: t("national_median_home_price"),
                 },
                 {
-                  label: "Minimum Down Payment",
+                  label: t("minimum_down_payment"),
                   value: "3-3.5%",
-                  description: "Conventional (3%) or FHA (3.5%) loans",
+                  description: t("conventional_3_or_fha_3_5_loans"),
                 },
                 {
-                  label: "Closing Cost Range",
+                  label: t("closing_cost_range"),
                   value: "2-5%",
-                  description: "Of home purchase price",
+                  description: t("of_home_purchase_price"),
                 },
                 {
-                  label: "Good Debt-to-Income",
+                  label: t("good_debt_to_income"),
                   value: "≤36%",
-                  description: "Total monthly debt payments to gross income",
+                  description: t("total_monthly_debt_payments_to_gross_income"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Home Affordability at a Glance"
+              title={t("home_affordability_at_a_glance")}
               items={[
                 {
-                  category: "Income Requirements",
+                  category: t("income_requirements"),
                   details:
-                    "Generally need 25-33% of home price as annual income. Higher for expensive areas, lower with minimal debt.",
+                    t("generally_need_25_33_of_home_price"),
                 },
                 {
-                  category: "Down Payment Options",
+                  category: t("down_payment_options"),
                   details:
-                    "VA: 0%, USDA: 0%, FHA: 3.5%, Conventional: 3-20%. Higher down = lower monthly payment.",
+                    t("va_0_usda_0_fha_3_5"),
                 },
                 {
-                  category: "Monthly Budget Breakdown",
+                  category: t("monthly_budget_breakdown"),
                   details:
-                    "Principal & Interest (~75%), Property Taxes (~15%), Insurance (~7%), PMI if <20% down (~3%)",
+                    t("principal_interest_75_property_taxes_15"),
                 },
                 {
-                  category: "Additional Costs",
+                  category: t("additional_costs"),
                   details:
-                    "Moving expenses, immediate repairs, furniture, utility setup, maintenance fund (1% of home value annually)",
+                    t("moving_expenses_immediate_repairs_furniture"),
                 },
                 {
-                  category: "Timing Considerations",
+                  category: t("timing_considerations"),
                   details:
-                    "Buy when: stable job, 5+ year timeline, emergency fund intact, debt manageable, down payment saved",
+                    t("buy_when_stable_job_5_year_timeline"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Home Affordability Strategies"
+              title={t("smart_home_affordability_strategies")}
               level="intermediate"
               tips={[
-                "Get pre-approved early to know your exact budget and strengthen offers - it's free and helps you shop confidently",
-                "Save 25% above your target budget for unexpected costs, repairs, or better opportunities",
-                "Consider total commuting costs when comparing home prices - a cheaper home far from work may cost more overall",
-                "Factor in property taxes and insurance early - they can add $300-800+ monthly and vary significantly by location",
-                "Don't max out your approval amount - leave room for rate increases, job changes, and other financial goals",
-                "Consider the 1% rule for maintenance: budget 1% of home value annually for upkeep and repairs",
+                t("get_pre_approved_early_to_know_your"),
+                t("save_25_above_your_target_budget_for"),
+                t("consider_total_commuting_costs_when_comparing"),
+                t("factor_in_property_taxes_and_insurance_early"),
+                t("dont_max_out_your_approval_amount_leave"),
+                t("consider_the_1_rule_for_maintenance_budget"),
               ]}
             />
           </div>
@@ -572,31 +572,30 @@ function HouseAffordabilityGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-blue-500 to-green-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Calculate Your Exact Mortgage Payment?
+              {t("ready_to_calculate_your_exact_mortgage_payment")}
             </h2>
             <p className="mb-6">
-              Now that you know how much house you can afford, calculate your
-              exact monthly payments and compare loan options.
+              {t("now_that_you_know_how_much_house")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/mortgage-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-blue-600 transition-colors hover:bg-gray-100"
               >
-                Mortgage Calculator
-              </a>
-              <a
+                {t("mortgage_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/guides/how-to-calculate-debt-to-income-ratio"
                 className="inline-block rounded-lg border border-white bg-blue-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-700"
               >
-                Check Your DTI Ratio
-              </a>
+                {t("check_your_dti_ratio")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-much-house-can-i-afford",
             )}

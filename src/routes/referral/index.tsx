@@ -39,6 +39,8 @@ import { faDiscord } from "@fortawesome/free-brands-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { APP_STORE_URL, DISCORD_URL } from "@/lib/external-links";
 import { HomeHeader } from "@/components/index/header";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 // Route search params type
 type ReferralSearch = {
@@ -54,11 +56,12 @@ export const Route = createFileRoute("/referral/")({
     session_id: search.session_id as string | undefined,
     flow: search.flow as string | undefined,
   }),
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "referral");
     const pageUrl = getCanonicalUrl("/referral");
-    const title = "Invite Friends to Moneko | 50% Off Lifetime";
+    const title = t("invite_friends_to_moneko_50_off_lifetime");
     const description =
-      "Invite a friend to Moneko and give them 50% off the lifetime plan. The referral code is auto-applied at checkout so they can pay with card and unlock lifetime access.";
+      t("invite_a_friend_to_moneko_and_give");
 
     const meta = seo({
       title,
@@ -74,50 +77,52 @@ export const Route = createFileRoute("/referral/")({
 });
 
 // FAQ data for referral system
-const referralFaq = [
+const referralFaqMessages = [
   {
-    question: "How does the Moneko referral program work?",
+    question: "t:referral.how_does_the_moneko_referral_program_work",
     answer:
-      "Share your unique referral link with a friend. When they sign up with your link, they can buy the lifetime plan at 50% off, with the discount applied automatically at checkout.",
+      "t:referral.share_your_unique_referral_link_with_a",
   },
   {
-    question: "Who can use the referral offer?",
+    question: "t:referral.who_can_use_the_referral_offer",
     answer:
-      "New users who join Moneko through your referral link are eligible for the 50% off lifetime offer. Existing premium or lifetime members are not eligible for the referral discount.",
+      "t:referral.new_users_who_join_moneko_through_your",
   },
   {
-    question: "Does my friend need to pay or add a card?",
+    question: "t:referral.does_my_friend_need_to_pay_or",
     answer:
-      "Yes. The referral offer is now a paid lifetime plan at 50% off, so checkout requires card details to complete the purchase.",
+      "t:referral.yes_the_referral_offer_is_now_a",
   },
   {
-    question: "How do I find and share my referral link?",
+    question: "t:referral.how_do_i_find_and_share_my",
     answer:
-      "Sign in and visit this page to copy your referral link. Share it via text, WhatsApp, email, or social—whatever your friend prefers.",
+      "t:referral.sign_in_and_visit_this_page_to",
   },
   {
-    question: "When is the discount applied?",
+    question: "t:referral.when_is_the_discount_applied",
     answer:
-      "The 50% discount is applied automatically when your friend opens checkout from your referral flow. Lifetime access starts right after successful payment.",
+      "t:referral.the_50_discount_is_applied_automatically_when",
   },
   {
-    question: "Is there a limit to how many friends I can invite?",
+    question: "t:referral.is_there_a_limit_to_how_many",
     answer:
-      "There is no limit. Share your link with as many friends as you like so more people can claim the 50% off lifetime offer.",
+      "t:referral.there_is_no_limit_share_your_link",
   },
   {
-    question: "What if my friend forgot to use my link?",
+    question: "t:referral.what_if_my_friend_forgot_to_use",
     answer:
-      "Ask them to sign up again using your referral link. If they already created an account, contact support and we’ll help if eligible.",
+      "t:referral.ask_them_to_sign_up_again_using",
   },
   {
-    question: "Can I track who joined with my link?",
+    question: "t:referral.can_i_track_who_joined_with_my",
     answer:
-      "Yes. This page shows who accepted your invite and who completed checkout, so you can track referral activity in one place.",
+      "t:referral.yes_this_page_shows_who_accepted_your",
   },
 ];
 
 function ReferralPage() {
+  const t = useT("referral");
+  const referralFaq = useLocalized(referralFaqMessages);
   const { user, isLoading: userLoading } = useAuth();
   const navigate = useNavigate();
 
@@ -188,13 +193,10 @@ function ReferralPage() {
           {/* Header */}
           <motion.div className="mb-12 text-center">
             <h1 className="text-foreground mb-4 text-5xl leading-tight font-bold tracking-tight sm:text-6xl lg:text-7xl">
-              Share Moneko,
-              <br /> Give 50% Off Lifetime
+              {t.rich("share_moneko_give_50_off_lifetime", [<br />])}
             </h1>
             <p className="text-muted-foreground mx-auto mb-6 max-w-2xl text-lg leading-relaxed">
-              Share your referral link so friends can claim 50% off the lifetime
-              plan. The discount is applied automatically at checkout, and
-              they'll add card details to complete the purchase.
+              {t("share_your_referral_link_so_friends_can")}
             </p>
             <Button asChild variant="link" className="text-primary">
               <a
@@ -202,7 +204,7 @@ function ReferralPage() {
                 className="inline-flex items-center gap-2"
               >
                 <HelpCircle className="h-4 w-4" />
-                How it works
+                {t("how_it_works")}
               </a>
             </Button>
           </motion.div>
@@ -227,8 +229,8 @@ function ReferralPage() {
             <div className="space-y-6">
               <ReferralAuthPrompt
                 redirectTo="/referral"
-                title="Create your account to get your referral link"
-                description="Sign up to generate your unique referral link and share a 50% off lifetime offer with friends."
+                title={t("create_your_account_to_get_your_referral")}
+                description={t("sign_up_to_generate_your_unique_referral")}
               />
             </div>
           )}
@@ -247,12 +249,12 @@ function ReferralPage() {
                     <AlertCircle className="h-6 w-6 shrink-0 text-red-600 dark:text-red-400" />
                     <div>
                       <h3 className="mb-2 text-xl font-medium text-red-900 dark:text-red-100">
-                        We couldn’t load your referral code
+                        {t("we_couldnt_load_your_referral_code")}
                       </h3>
                       <p className="text-red-700 dark:text-red-300">
                         {referralError instanceof Error
                           ? referralError.message
-                          : "Please refresh and try again"}
+                          : t("please_refresh_and_try_again")}
                       </p>
                     </div>
                   </div>
@@ -294,8 +296,8 @@ function ReferralPage() {
           className="z-10 px-4 sm:px-8 lg:px-8"
           contentClassName="max-w-none"
           carouselClassName="h-[560px] w-screen md:h-[640px] lg:h-[640px] xl:h-[680px] 2xl:h-[720px]"
-          title="Try the Moneko App Today"
-          description="Explore Moneko while your friend joins. They can redeem 50% off the lifetime plan right from your referral flow."
+          title={t("try_the_moneko_app_today")}
+          description={t("explore_moneko_while_your_friend_joins_they")}
           footerSlot={
             <motion.a
               href={DISCORD_URL}
@@ -303,14 +305,14 @@ function ReferralPage() {
               rel="noopener noreferrer"
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              aria-label="Connect on Discord"
+              aria-label={t("connect_on_discord")}
               className="text-dark-foreground inline-flex items-center justify-center gap-1.5 sm:gap-2"
             >
               <FontAwesomeIcon
                 icon={faDiscord}
                 className="h-3 w-3 sm:h-4 sm:w-4"
               />
-              Join Discord for instant support
+              {t("join_discord_for_instant_support")}
             </motion.a>
           }
         />
@@ -321,11 +323,10 @@ function ReferralPage() {
             <div className="mx-auto max-w-5xl">
               <div className="mb-12 text-center">
                 <h2 className="text-foreground mb-3 text-4xl font-bold tracking-tight sm:text-5xl">
-                  How the referral works
+                  {t("how_the_referral_works")}
                 </h2>
                 <p className="text-muted-foreground mx-auto max-w-2xl">
-                  Share your link, invite a friend, and help them redeem 50% off
-                  the lifetime plan.
+                  {t("share_your_link_invite_a_friend_and")}
                 </p>
               </div>
 
@@ -339,23 +340,23 @@ function ReferralPage() {
                         </div>
                         <div className="flex-1">
                           <span className="text-muted-foreground text-xs font-medium">
-                            Step {num}
+                            {t.rich("step", [], { num })}
                           </span>
                           <h3 className="text-foreground mt-1 mb-1 text-lg font-medium">
-                            {num === 1 && "Share your referral link"}
-                            {num === 2 && "Friend creates an account"}
-                            {num === 3 && "Discount applies at checkout"}
-                            {num === 4 && "They pay and unlock lifetime"}
+                            {num === 1 && t("share_your_referral_link")}
+                            {num === 2 && t("friend_creates_an_account")}
+                            {num === 3 && t("discount_applies_at_checkout")}
+                            {num === 4 && t("they_pay_and_unlock_lifetime")}
                           </h3>
                           <p className="text-muted-foreground">
                             {num === 1 &&
-                              "Copy your referral link and share it by text, WhatsApp, email, or anywhere your friend prefers."}
+                              t("copy_your_referral_link_and_share_it")}
                             {num === 2 &&
-                              "Your friend signs up with your link so the referral offer is attached to their account."}
+                              t("your_friend_signs_up_with_your_link")}
                             {num === 3 &&
-                              "We send them straight to checkout with the 50% lifetime discount already applied."}
+                              t("we_send_them_straight_to_checkout_with")}
                             {num === 4 &&
-                              "They enter card details, complete payment, and instantly unlock lifetime access at 50% off."}
+                              t("they_enter_card_details_complete_payment_and")}
                           </p>
                         </div>
                       </div>
@@ -368,30 +369,23 @@ function ReferralPage() {
               <Card className="border-subtle-border mt-8 rounded-3xl">
                 <CardContent className="p-6">
                   <h4 className="text-foreground mb-3 font-medium">
-                    Good to know
+                    {t("good_to_know")}
                   </h4>
                   <ul className="text-muted-foreground space-y-2 text-sm">
                     <li className="flex items-start gap-2">
-                      <span className="text-primary mt-0.5">•</span> The
-                      referral discount is for the lifetime plan only
+                      <span className="text-primary mt-0.5">•</span>{" "}{t("the_referral_discount_is_for_the_lifetime")}
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="text-primary mt-0.5">•</span> Your link
-                      is unique and you can share it with unlimited friends
+                      <span className="text-primary mt-0.5">•</span>{" "}{t("your_link_is_unique_and_you_can")}
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="text-primary mt-0.5">•</span> The 50%
-                      discount is applied automatically in the referral checkout
-                      flow
+                      <span className="text-primary mt-0.5">•</span>{" "}{t("the_50_discount_is_applied_automatically_in")}
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="text-primary mt-0.5">•</span> Card
-                      details are required because this is a paid discounted
-                      purchase, not a free unlock
+                      <span className="text-primary mt-0.5">•</span>{" "}{t("card_details_are_required_because_this_is")}
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="text-primary mt-0.5">•</span> Track
-                      invite accepts and completed checkouts on this page
+                      <span className="text-primary mt-0.5">•</span>{" "}{t("track_invite_accepts_and_completed_checkouts_on")}
                     </li>
                   </ul>
                 </CardContent>
@@ -407,7 +401,7 @@ function ReferralPage() {
           <section id="faq" className="pb-20">
             <div className="mx-auto max-w-5xl">
               <h2 className="text-foreground mb-12 text-center text-4xl font-bold tracking-tight sm:mb-16 sm:text-5xl">
-                Referral FAQs
+                {t("referral_faqs")}
               </h2>
               <Accordion
                 type="single"
@@ -434,7 +428,7 @@ function ReferralPage() {
         <section id="faq" className="relative z-10 pb-20">
           <div className="mx-auto max-w-5xl px-0 sm:px-8 lg:px-8">
             <h2 className="text-foreground mb-12 text-center text-4xl font-bold tracking-tight sm:mb-16 sm:text-5xl">
-              Referral FAQs
+              {t("referral_faqs")}
             </h2>
             <Accordion
               type="single"
@@ -460,7 +454,7 @@ function ReferralPage() {
         <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-4 bg-black/50 backdrop-blur-sm">
           <LoadingSpinner size="lg" />
           <p className="text-sm font-medium text-white/90">
-            Preparing your referral checkout...
+            {t("preparing_your_referral_checkout")}
           </p>
         </div>
       )}

@@ -7,10 +7,10 @@ export const migrateFromPocketguardArticle: HelpArticle = createMigrationArticle
   slug: "migrate-from-pocketguard-to-moneko",
   appName: "PocketGuard",
   keywords: [
-    "migrate from pocketguard",
-    "pocketguard to moneko",
-    "pocketguard migration",
-    "switch from pocketguard",
-    "import pocketguard transactions"
+    "t:help.migrate-from-pocketguard-to-moneko.keywords.0",
+    "t:help.migrate-from-pocketguard-to-moneko.keywords.1",
+    "t:help.migrate-from-pocketguard-to-moneko.keywords.2",
+    "t:help.migrate-from-pocketguard-to-moneko.keywords.3",
+    "t:help.migrate-from-pocketguard-to-moneko.keywords.4"
   ],
 });

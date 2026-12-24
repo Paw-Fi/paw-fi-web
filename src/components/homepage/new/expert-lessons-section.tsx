@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Link } from "@tanstack/react-router";
 import { motion, Variants } from "framer-motion";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { useLocalized, useT } from "@/i18n/react";
 // Import basic lessons data - handle potential large file
 const getBasicLessonsData = async () => {
   try {
@@ -26,23 +27,23 @@ interface ExpertLessonsSectionProps {
 }
 
 // Fallback lessons data
-const defaultLessons = [
+const defaultLessonsMessages = [
   {
-    title: "Beginner's Guide to Investing",
+    title: "t:home.beginners_guide_to_investing",
     description:
-      "From paying off debt to building your first portfolio, Moneko starts with your income and what you want to achieve.",
+      "t:home.from_paying_off_debt_to_building_your",
     icon: null,
   },
   {
-    title: "Behavioral Finance: Master Your Money Mindset",
+    title: "t:home.behavioral_finance_master_your_money_mindset",
     description:
-      "Spot common biases like loss aversion and overconfidence, and learn how to make smarter investment choices.",
+      "t:home.spot_common_biases_like_loss_aversion_and",
     icon: null,
   },
   {
-    title: "Explore All Lessons",
+    title: "t:home.explore_all_lessons",
     description:
-      "Unlock 10 foundational courses that make investing simple and actionable.",
+      "t:home.unlock_10_foundational_courses_that_make",
     icon: null,
   },
 ];
@@ -50,6 +51,8 @@ const defaultLessons = [
 export default function ExpertLessonsSection({
   data,
 }: ExpertLessonsSectionProps) {
+  const t = useT("home");
+  const defaultLessons = useLocalized(defaultLessonsMessages);
   const lessons = defaultLessons;
   const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -87,13 +90,11 @@ export default function ExpertLessonsSection({
         {/* Section Header */}
         <motion.div className="mb-16 text-center" variants={itemVariants}>
           <h2 className="text-foreground font-lato mb-6 text-3xl leading-tight font-bold sm:text-4xl md:text-5xl">
-            Level Up Your Budgeting Skills
+            {t("level_up_your_budgeting_skills")}
           </h2>
 
           <p className="text-muted-foreground font-lato mx-auto max-w-3xl text-lg">
-            Clear, bite-sized lessons that turn budgeting concepts into
-            practical steps. Start with the basics and build smart money habits
-            at your pace.
+            {t("clear_bite_sized_lessons_that_turn_budgeting")}
           </p>
         </motion.div>
 
@@ -143,7 +144,7 @@ export default function ExpertLessonsSection({
                     to="/guides/how-to-calculate-net-worth"
                     className="text-primary hover:text-primary/90 flex items-center gap-2 font-medium transition-colors"
                   >
-                    View Guide
+                    {t("view_guide")}
                     <svg
                       className="h-4 w-4"
                       fill="none"

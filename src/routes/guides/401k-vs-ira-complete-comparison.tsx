@@ -17,21 +17,25 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/401k-vs-ira-complete-comparison")(
   {
     // Enable Static Site Generation for this content-heavy guide page
     ssr: "static",
     component: Comparison401kVsIRA,
-    head: () => {
+    head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_401k-vs-ira-complete-comparison");
       const pageUrl = getCanonicalUrl(
         "/guides/401k-vs-ira-complete-comparison",
       );
-      const title = "401(k) vs IRA: Complete 2025 Comparison Guide | Moneko";
+      const title = t("401_k_vs_ira_complete_2025_comparison");
       const description =
-        "Comprehensive comparison of 401(k) vs IRA retirement accounts. Learn contribution limits, tax benefits, investment options, and which is better for your situation in 2025.";
+        t("comprehensive_comparison_of_401_k_vs_ira");
       const keywords =
-        "401k vs IRA, retirement account comparison, 401k contribution limits, IRA contribution limits, traditional vs roth, retirement planning 2025";
+        t("401k_vs_ira_retirement_account_comparison_401k");
 
       const meta = seo({
         title,
@@ -55,49 +59,50 @@ export const Route = createFileRoute("/guides/401k-vs-ira-complete-comparison")(
 );
 
 function Comparison401kVsIRA() {
+  const t = useT("guides_401k-vs-ira-complete-comparison");
   const [selectedScenario, setSelectedScenario] =
     useState("young-professional");
 
   const scenarios = {
     "young-professional": {
-      title: "Young Professional (22-35)",
-      recommendation: "Prioritize 401(k) for employer match, then max Roth IRA",
+      title: t("young_professional_22_35"),
+      recommendation: t("prioritize_401_k_for_employer_match_then"),
       strategy: [
-        "Contribute enough to 401(k) to get full employer match (typically 3-6%)",
-        "Max out Roth IRA ($7,000 annually for 2025)",
-        "Return to 401(k) with additional contributions up to limit ($23,500 for 2025)",
-        "Consider Roth 401(k) if available and you expect higher future tax rates",
+        t("contribute_enough_to_401_k_to_get"),
+        t("max_out_roth_ira_7_000_annually"),
+        t("return_to_401_k_with_additional_contributions"),
+        t("consider_roth_401_k_if_available_and"),
       ],
       reasoning:
-        "Long time horizon favors tax-free growth of Roth accounts, while employer match provides immediate 50-100% return.",
+        t("long_time_horizon_favors_tax_free_growth"),
     },
     "mid-career": {
-      title: "Mid-Career Professional (36-49)",
+      title: t("mid_career_professional_36_49"),
       recommendation:
-        "Balance traditional 401(k) with Roth IRA based on current tax bracket",
+        t("balance_traditional_401_k_with_roth_ira"),
       strategy: [
-        "Maximize employer 401(k) match first",
-        "If in 22%+ tax bracket, prioritize traditional 401(k) for tax deduction",
-        "Contribute to Roth IRA if income allows (phases out at $138,000-$153,000 for 2025)",
-        "Consider backdoor Roth IRA if income exceeds limits",
-        "Aim to max both accounts if financially feasible",
+        t("maximize_employer_401_k_match_first"),
+        t("if_in_22_tax_bracket_prioritize_traditional"),
+        t("contribute_to_roth_ira_if_income_allows"),
+        t("consider_backdoor_roth_ira_if_income_exceeds"),
+        t("aim_to_max_both_accounts_if_financially"),
       ],
       reasoning:
-        "Peak earning years benefit from traditional 401(k) tax deductions, while Roth IRA provides tax diversification.",
+        t("peak_earning_years_benefit_from_traditional_401"),
     },
     "pre-retirement": {
-      title: "Pre-Retirement (50+)",
+      title: t("pre_retirement_50"),
       recommendation:
-        "Maximize catch-up contributions and focus on tax-advantaged growth",
+        t("maximize_catch_up_contributions_and_focus_on"),
       strategy: [
-        "Max 401(k) including catch-up: $31,000 total for 2025 ($23,500 + $7,500 catch-up)",
-        "Max IRA including catch-up: $8,000 total for 2025 ($7,000 + $1,000 catch-up)",
-        "Prioritize traditional accounts if expecting lower retirement tax bracket",
-        "Consider Roth conversions during lower-income years before retirement",
-        "Focus on portfolio allocation and withdrawal strategy planning",
+        t("max_401_k_including_catch_up_31"),
+        t("max_ira_including_catch_up_8_000"),
+        t("prioritize_traditional_accounts_if_expecting"),
+        t("consider_roth_conversions_during_lower_income"),
+        t("focus_on_portfolio_allocation_and_withdrawal"),
       ],
       reasoning:
-        "Catch-up contributions provide maximum tax-advantaged savings, while shorter time horizon requires strategic tax planning.",
+        t("catch_up_contributions_provide_maximum_tax"),
     },
   };
 
@@ -107,13 +112,13 @@ function Comparison401kVsIRA() {
       <StructuredData
         type="article"
         data={{
-          headline: "401(k) vs IRA: Complete 2025 Comparison Guide",
+          headline: t("401_k_vs_ira_complete_2025_comparison_2"),
           description:
-            "Comprehensive analysis comparing 401(k) and IRA retirement accounts, including contribution limits, tax benefits, investment options, and strategic recommendations for 2025.",
+            t("comprehensive_analysis_comparing_401_k_and_ira"),
           author: {
             "@type": "Person",
-            name: "Yifan Lim",
-            jobTitle: "CTO & Financial Systems Expert",
+            name: t("yifan_lim"),
+            jobTitle: t("cto_financial_systems_expert"),
             url: "https://moneko.io/about#team",
           },
           publisher: {
@@ -126,7 +131,7 @@ function Comparison401kVsIRA() {
           ),
           wordCount: 2800,
           timeRequired: "PT12M",
-          educationalLevel: "Intermediate",
+          educationalLevel: t("intermediate"),
           isAccessibleForFree: true,
           speakable: {
             "@type": "SpeakableSpecification",
@@ -144,31 +149,31 @@ function Comparison401kVsIRA() {
         type="faq"
         data={[
           {
-            question: "What's the main difference between a 401(k) and IRA?",
+            question: t("whats_the_main_difference_between_a_401"),
             answer:
-              "A 401(k) is an employer-sponsored retirement plan with higher contribution limits ($23,500 for 2025) and potential employer matching. An IRA is an individual retirement account you open independently with lower limits ($7,000 for 2025) but more investment flexibility.",
+              t("a_401_k_is_an_employer_sponsored"),
           },
           {
-            question: "Should I contribute to 401(k) or IRA first?",
+            question: t("should_i_contribute_to_401_k_or"),
             answer:
-              "Always contribute enough to your 401(k) to get the full employer match first - it's free money with immediate 50-100% returns. Then max out your IRA for better investment options, then return to 401(k) for additional contributions.",
+              t("always_contribute_enough_to_your_401_k"),
           },
           {
-            question: "Can I have both a 401(k) and IRA?",
+            question: t("can_i_have_both_a_401_k"),
             answer:
-              "Yes, you can contribute to both a 401(k) and IRA in the same year. The contribution limits are separate, allowing you to save up to $30,500 total in 2025 ($23,500 in 401k + $7,000 in IRA), plus catch-up contributions if you're 50 or older.",
-          },
-          {
-            question:
-              "What are the 2025 contribution limits for 401(k) and IRA?",
-            answer:
-              "For 2025: 401(k) limit is $23,500 ($31,000 with $7,500 catch-up if 50+). IRA limit is $7,000 ($8,000 with $1,000 catch-up if 50+). These limits are set annually by the IRS based on inflation adjustments.",
+              t("yes_you_can_contribute_to_both_a"),
           },
           {
             question:
-              "Should I choose traditional or Roth for my retirement accounts?",
+              t("what_are_the_2025_contribution_limits_for"),
             answer:
-              "Choose traditional if you're in a high tax bracket now and expect lower taxes in retirement. Choose Roth if you're in a lower bracket now or expect higher future tax rates. Many experts recommend a mix of both for tax diversification.",
+              t("for_2025_401_k_limit_is_23"),
+          },
+          {
+            question:
+              t("should_i_choose_traditional_or_roth_for"),
+            answer:
+              t("choose_traditional_if_youre_in_a_high"),
           },
         ]}
       />
@@ -181,29 +186,26 @@ function Comparison401kVsIRA() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            401(k) vs IRA: Complete 2025 Comparison Guide
+            {t("401_k_vs_ira_complete_2025_comparison_2")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Understand the key differences, contribution limits, and strategic
-            decisions to maximize your retirement savings.
+            {t("understand_the_key_differences_contribution")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> January 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-              Expert
+              {t.rich("last_updated_january_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong>{" "}
+              <strong>{t("data_sources")}</strong>{" "}
               <a
                 href="https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-contributions"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                IRS Publication 560
+                {t("irs_publication_560")}
               </a>
               ,{" "}
               <a
@@ -212,7 +214,7 @@ function Comparison401kVsIRA() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Investopedia Retirement Analysis
+                {t("investopedia_retirement_analysis")}
               </a>
               ,{" "}
               <a
@@ -221,7 +223,7 @@ function Comparison401kVsIRA() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Fidelity Retirement Research
+                {t("fidelity_retirement_research")}
               </a>
             </p>
           </div>
@@ -229,30 +231,30 @@ function Comparison401kVsIRA() {
           {/* 2025 Contribution Limits Quick Reference */}
           <div className="mb-12 rounded-xl border border-blue-200 bg-blue-50/50 p-6 backdrop-blur-sm dark:border-blue-700 dark:bg-blue-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-blue-800 dark:text-blue-300">
-              2025 Retirement Account Limits
+              {t("2025_retirement_account_limits")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-3 text-lg font-bold text-gray-800 dark:text-gray-200">
-                  401(k) Contributions
+                  {t("401_k_contributions")}
                 </h3>
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
-                    <span>Standard Limit:</span>
+                    <span>{t("standard_limit")}</span>
                     <span className="font-semibold text-green-600 dark:text-green-400">
                       $23,500
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Age 50+ Catch-up:</span>
+                    <span>{t("age_50_catch_up")}</span>
                     <span className="font-semibold text-green-600 dark:text-green-400">
                       +$7,500
                     </span>
                   </div>
                   <div className="flex justify-between border-t pt-2">
                     <span>
-                      <strong>Total 50+:</strong>
+                      <strong>{t("total_50")}</strong>
                     </span>
                     <span className="font-bold text-green-600 dark:text-green-400">
                       $31,000
@@ -263,24 +265,24 @@ function Comparison401kVsIRA() {
 
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-3 text-lg font-bold text-gray-800 dark:text-gray-200">
-                  IRA Contributions
+                  {t("ira_contributions")}
                 </h3>
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
-                    <span>Standard Limit:</span>
+                    <span>{t("standard_limit")}</span>
                     <span className="font-semibold text-purple-600 dark:text-purple-400">
                       $7,000
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Age 50+ Catch-up:</span>
+                    <span>{t("age_50_catch_up")}</span>
                     <span className="font-semibold text-purple-600 dark:text-purple-400">
                       +$1,000
                     </span>
                   </div>
                   <div className="flex justify-between border-t pt-2">
                     <span>
-                      <strong>Total 50+:</strong>
+                      <strong>{t("total_50")}</strong>
                     </span>
                     <span className="font-bold text-purple-600 dark:text-purple-400">
                       $8,000
@@ -291,22 +293,18 @@ function Comparison401kVsIRA() {
             </div>
 
             <p className="mt-4 text-center text-xs text-gray-500 dark:text-gray-400">
-              Source:{" "}
-              <a
+              {t.rich("source_irs_2025_contribution_limit_updates", [<a
                 href="https://www.irs.gov/newsroom/401k-limit-increases-to-23500-for-2024-ira-limit-remains-7000"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:underline dark:text-blue-400"
-              >
-                IRS 2025 Contribution Limit Updates
-              </a>
+                className="text-blue-600 hover:underline dark:text-blue-400" />])}
             </p>
           </div>
 
           {/* Interactive Scenario Selector */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Strategic Recommendations by Life Stage
+              {t("strategic_recommendations_by_life_stage")}
             </h2>
 
             <div className="mb-6 flex flex-wrap justify-center gap-2">
@@ -333,7 +331,7 @@ function Comparison401kVsIRA() {
 
               <div className="mb-4">
                 <h4 className="mb-2 font-semibold text-gray-700 dark:text-gray-300">
-                  Strategic Action Plan:
+                  {t("strategic_action_plan")}
                 </h4>
                 <ol className="list-inside list-decimal space-y-2 text-gray-700 dark:text-gray-300">
                   {scenarios[selectedScenario].strategy.map((step, index) => (
@@ -346,7 +344,7 @@ function Comparison401kVsIRA() {
 
               <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                 <p className="text-sm text-blue-800 dark:text-blue-300">
-                  <strong>Why this strategy?</strong>{" "}
+                  <strong>{t("why_this_strategy")}</strong>{" "}
                   {scenarios[selectedScenario].reasoning}
                 </p>
               </div>
@@ -356,91 +354,91 @@ function Comparison401kVsIRA() {
           {/* Comprehensive Comparison Tables */}
           <div className="mb-12 space-y-8">
             <ComparisonBlock
-              title="401(k) vs IRA: Complete Feature Comparison"
+              title={t("401_k_vs_ira_complete_feature_comparison")}
               leftTitle="401(k)"
-              rightTitle="IRA (Traditional & Roth)"
+              rightTitle={t("ira_traditional_roth")}
               comparisons={[
                 {
-                  category: "2025 Contribution Limits",
-                  left: "$23,500 annually ($31,000 if 50+)",
-                  right: "$7,000 annually ($8,000 if 50+)",
+                  category: t("2025_contribution_limits"),
+                  left: t("23_500_annually_31_000_if_50"),
+                  right: t("7_000_annually_8_000_if_50"),
                 },
                 {
-                  category: "Employer Benefits",
-                  left: "Employer matching (typically 3-6% of salary)",
-                  right: "No employer contributions available",
+                  category: t("employer_benefits"),
+                  left: t("employer_matching_typically_3_6_of_salary"),
+                  right: t("no_employer_contributions_available"),
                 },
                 {
-                  category: "Investment Options",
-                  left: "Limited to employer-selected funds (typically 10-30 options)",
-                  right: "Unlimited - stocks, bonds, ETFs, mutual funds, REITs",
+                  category: t("investment_options"),
+                  left: t("limited_to_employer_selected_funds_typically_10"),
+                  right: t("unlimited_stocks_bonds_etfs_mutual_funds_reits"),
                 },
                 {
-                  category: "Fees & Expenses",
-                  left: "Administrative fees + fund expense ratios (often 0.5-2%)",
-                  right: "Account fees + fund expenses (can be 0.03-1%+)",
+                  category: t("fees_expenses"),
+                  left: t("administrative_fees_fund_expense_ratios_often_0"),
+                  right: t("account_fees_fund_expenses_can_be_0"),
                 },
                 {
-                  category: "Income Restrictions",
-                  left: "No income limits for participation",
+                  category: t("income_restrictions"),
+                  left: t("no_income_limits_for_participation"),
                   right:
-                    "Traditional: none, Roth: phases out $138K-$153K (2025)",
+                    t("traditional_none_roth_phases_out_138k_153k"),
                 },
                 {
-                  category: "Early Withdrawal",
-                  left: "10% penalty + taxes before 59½ (some hardship exceptions)",
+                  category: t("early_withdrawal"),
+                  left: t("10_penalty_taxes_before_59½_some_hardship"),
                   right:
-                    "Traditional: 10% penalty + taxes, Roth: contributions penalty-free",
+                    t("traditional_10_penalty_taxes_roth_contributions"),
                 },
                 {
-                  category: "Required Distributions",
-                  left: "RMDs start at age 73",
+                  category: t("required_distributions"),
+                  left: t("rmds_start_at_age_73"),
                   right:
-                    "Traditional: RMDs at 73, Roth: No RMDs during lifetime",
+                    t("traditional_rmds_at_73_roth_no_rmds"),
                 },
                 {
-                  category: "Job Changes",
-                  left: "Can roll over to new employer or IRA",
-                  right: "Remains with you regardless of job changes",
+                  category: t("job_changes"),
+                  left: t("can_roll_over_to_new_employer_or"),
+                  right: t("remains_with_you_regardless_of_job_changes"),
                 },
               ]}
             />
 
             <ComparisonBlock
-              title="Traditional vs Roth: Tax Treatment Comparison"
-              leftTitle="Traditional (401k/IRA)"
-              rightTitle="Roth (401k/IRA)"
+              title={t("traditional_vs_roth_tax_treatment_comparison")}
+              leftTitle={t("traditional_401k_ira")}
+              rightTitle={t("roth_401k_ira")}
               comparisons={[
                 {
-                  category: "Tax Deduction",
-                  left: "Immediate tax deduction on contributions",
-                  right: "No immediate tax deduction",
+                  category: t("tax_deduction"),
+                  left: t("immediate_tax_deduction_on_contributions"),
+                  right: t("no_immediate_tax_deduction"),
                 },
                 {
-                  category: "Tax on Growth",
-                  left: "Tax-deferred growth until withdrawal",
-                  right: "Tax-free growth forever",
+                  category: t("tax_on_growth"),
+                  left: t("tax_deferred_growth_until_withdrawal"),
+                  right: t("tax_free_growth_forever"),
                 },
                 {
-                  category: "Withdrawal Taxation",
-                  left: "All withdrawals taxed as ordinary income",
-                  right: "Qualified withdrawals completely tax-free",
+                  category: t("withdrawal_taxation"),
+                  left: t("all_withdrawals_taxed_as_ordinary_income"),
+                  right: t("qualified_withdrawals_completely_tax_free"),
                 },
                 {
-                  category: "Required Distributions",
-                  left: "Must take RMDs starting at age 73",
-                  right: "No RMDs during your lifetime",
+                  category: t("required_distributions"),
+                  left: t("must_take_rmds_starting_at_age_73"),
+                  right: t("no_rmds_during_your_lifetime"),
                 },
                 {
-                  category: "Best For",
-                  left: "High earners expecting lower retirement tax rates",
+                  category: t("best_for"),
+                  left: t("high_earners_expecting_lower_retirement_tax"),
                   right:
-                    "Younger savers or those expecting higher future tax rates",
+                    t("younger_savers_or_those_expecting_higher_future"),
                 },
                 {
-                  category: "Estate Planning",
-                  left: "Heirs pay income tax on inherited funds",
-                  right: "Heirs receive tax-free inheritance",
+                  category: t("estate_planning"),
+                  left: t("heirs_pay_income_tax_on_inherited_funds"),
+                  right: t("heirs_receive_tax_free_inheritance"),
                 },
               ]}
             />
@@ -449,71 +447,62 @@ function Comparison401kVsIRA() {
           {/* Decision Framework */}
           <div className="mb-12 rounded-xl border border-green-200 bg-green-50/50 p-6 backdrop-blur-sm dark:border-green-700 dark:bg-green-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-green-800 dark:text-green-300">
-              The Ultimate Decision Framework
+              {t("the_ultimate_decision_framework")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="space-y-4">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Step 1: Secure the Match
+                  {t("step_1_secure_the_match")}
                 </h3>
                 <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                   <p className="mb-2 text-sm text-gray-700 dark:text-gray-300">
-                    <strong>Priority #1:</strong> Always contribute enough to
-                    your 401(k) to get the full employer match.
+                    {t.rich("priority_1_always_contribute_enough_to_your", [<strong />])}
                   </p>
                   <div className="rounded bg-green-100 p-2 text-xs text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                    <strong>Example:</strong> If employer matches 50% of
-                    contributions up to 6% of salary, contribute at least 6% to
-                    get the full match - that's an immediate 50% return.
+                    {t.rich("example_if_employer_matches_50_of_contributions", [<strong />])}
                   </div>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Step 2: Max the IRA
+                  {t("step_2_max_the_ira")}
                 </h3>
                 <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                   <p className="mb-2 text-sm text-gray-700 dark:text-gray-300">
-                    <strong>Priority #2:</strong> Max out your IRA ($7,000 for
-                    2025) for better investment options.
+                    {t.rich("priority_2_max_out_your_ira_7", [<strong />])}
                   </p>
                   <div className="rounded bg-blue-100 p-2 text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
-                    <strong>Choose Roth if:</strong> You're young, in lower tax
-                    bracket, or expect higher future taxes.
+                    {t.rich("choose_roth_if_youre_young_in_lower", [<strong />])}
                   </div>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Step 3: Return to 401(k)
+                  {t("step_3_return_to_401_k")}
                 </h3>
                 <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                   <p className="mb-2 text-sm text-gray-700 dark:text-gray-300">
-                    <strong>Priority #3:</strong> Additional 401(k)
-                    contributions up to the $23,500 limit.
+                    {t.rich("priority_3_additional_401_k_contributions_up", [<strong />])}
                   </p>
                   <div className="rounded bg-purple-100 p-2 text-xs text-purple-700 dark:bg-purple-900/30 dark:text-purple-400">
-                    <strong>Optimization:</strong> Consider Roth 401(k) if
-                    available and you prefer tax-free withdrawals.
+                    {t.rich("optimization_consider_roth_401_k_if_available", [<strong />])}
                   </div>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Step 4: Advanced Strategies
+                  {t("step_4_advanced_strategies")}
                 </h3>
                 <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                   <p className="mb-2 text-sm text-gray-700 dark:text-gray-300">
-                    <strong>High earners:</strong> Backdoor Roth IRA, mega
-                    backdoor Roth, HSA maximization.
+                    {t.rich("high_earners_backdoor_roth_ira_mega_backdoor", [<strong />])}
                   </p>
                   <div className="rounded bg-orange-100 p-2 text-xs text-orange-700 dark:bg-orange-900/30 dark:text-orange-400">
-                    <strong>Note:</strong> Consult a financial advisor for
-                    complex strategies above IRA income limits.
+                    {t.rich("note_consult_a_financial_advisor_for_complex", [<strong />])}
                   </div>
                 </div>
               </div>
@@ -523,88 +512,88 @@ function Comparison401kVsIRA() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="401(k) vs IRA: Essential Takeaways"
+              title={t("401_k_vs_ira_essential_takeaways")}
               points={[
-                "Always get full employer 401(k) match first - it's guaranteed 50-100% immediate return on investment",
-                "401(k) has higher limits ($23,500 vs $7,000 in 2025) but IRA offers unlimited investment flexibility",
-                "IRA contributions can be made until tax filing deadline, 401(k) contributions must be made by December 31st",
-                "You can have both accounts - contribution limits are separate, allowing up to $30,500 total savings annually",
-                "Roth options provide tax-free withdrawals in retirement but no immediate tax deduction",
-                "Traditional options give immediate tax deductions but all withdrawals are taxed as ordinary income",
+                t("always_get_full_employer_401_k_match"),
+                t("401_k_has_higher_limits_23_500"),
+                t("ira_contributions_can_be_made_until_tax"),
+                t("you_can_have_both_accounts_contribution_limits"),
+                t("roth_options_provide_tax_free_withdrawals_in"),
+                t("traditional_options_give_immediate_tax"),
               ]}
             />
 
             <QuickFacts
-              title="401(k) vs IRA Quick Facts"
+              title={t("401_k_vs_ira_quick_facts")}
               facts={[
                 {
-                  label: "Maximum Annual Savings (2025)",
+                  label: t("maximum_annual_savings_2025"),
                   value: "$30,500",
                   description:
-                    "Combined 401(k) and IRA limits ($23,500 + $7,000)",
+                    t("combined_401_k_and_ira_limits_23"),
                 },
                 {
-                  label: "Age 50+ Catch-up Total",
+                  label: t("age_50_catch_up_total"),
                   value: "$39,000",
                   description:
-                    "Total with catch-up contributions ($31,000 + $8,000)",
+                    t("total_with_catch_up_contributions_31_000"),
                 },
                 {
-                  label: "Employer Match Average",
+                  label: t("employer_match_average"),
                   value: "4.7%",
                   description:
-                    "Average employer 401(k) match as percentage of salary",
+                    t("average_employer_401_k_match_as_percentage"),
                 },
                 {
-                  label: "Early Withdrawal Penalty",
+                  label: t("early_withdrawal_penalty"),
                   value: "10%",
                   description:
-                    "IRS penalty for withdrawals before age 59½ (plus taxes)",
+                    t("irs_penalty_for_withdrawals_before_age_59½"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="401(k) vs IRA Decision Matrix"
+              title={t("401_k_vs_ira_decision_matrix")}
               items={[
                 {
-                  category: "Best for High Savers",
+                  category: t("best_for_high_savers"),
                   details:
-                    "401(k) - Higher contribution limits allow tax-advantaged savings up to $23,500 annually",
+                    t("401_k_higher_contribution_limits_allow_tax"),
                 },
                 {
-                  category: "Best for Investment Control",
+                  category: t("best_for_investment_control"),
                   details:
-                    "IRA - Choose any investments: individual stocks, bonds, ETFs, REITs, mutual funds",
+                    t("ira_choose_any_investments_individual_stocks"),
                 },
                 {
-                  category: "Best for Employer Benefits",
+                  category: t("best_for_employer_benefits"),
                   details:
-                    "401(k) - Employer matching provides immediate guaranteed returns of 50-100%",
+                    t("401_k_employer_matching_provides_immediate"),
                 },
                 {
-                  category: "Best for Tax Flexibility",
+                  category: t("best_for_tax_flexibility"),
                   details:
-                    "IRA - Both traditional and Roth options with no income limits for traditional",
+                    t("ira_both_traditional_and_roth_options_with"),
                 },
                 {
-                  category: "Best for Job Mobility",
+                  category: t("best_for_job_mobility"),
                   details:
-                    "IRA - Account stays with you regardless of employment changes",
+                    t("ira_account_stays_with_you_regardless_of"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Advanced 401(k) vs IRA Optimization Strategies"
+              title={t("advanced_401_k_vs_ira_optimization_strategies")}
               level="advanced"
               tips={[
-                "Use the 'bucket strategy': Traditional accounts for current tax savings, Roth accounts for tax-free retirement income, creating tax diversification",
-                "Consider Roth conversions during low-income years to move traditional IRA funds to Roth at lower tax rates",
-                "If income exceeds Roth IRA limits, use backdoor Roth IRA strategy through non-deductible traditional IRA contributions",
-                "Optimize asset location: Hold tax-inefficient investments in tax-advantaged accounts, tax-efficient funds in taxable accounts",
-                "Plan withdrawal strategies: Use traditional accounts first in low tax bracket years, preserve Roth for high-expense years",
-                "Track cost basis carefully for non-deductible IRA contributions to avoid double taxation on withdrawals",
+                t("use_the_bucket_strategy_traditional_accounts_for"),
+                t("consider_roth_conversions_during_low_income"),
+                t("if_income_exceeds_roth_ira_limits_use"),
+                t("optimize_asset_location_hold_tax_inefficient"),
+                t("plan_withdrawal_strategies_use_traditional"),
+                t("track_cost_basis_carefully_for_non_deductible"),
               ]}
             />
           </div>
@@ -612,31 +601,30 @@ function Comparison401kVsIRA() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-green-500 to-blue-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Optimize Your Retirement Strategy?
+              {t("ready_to_optimize_your_retirement_strategy")}
             </h2>
             <p className="mb-6">
-              Use our retirement calculator to model different 401(k) and IRA
-              contribution scenarios based on your specific situation.
+              {t("use_our_retirement_calculator_to_model_different")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/retirement-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-blue-600 transition-colors hover:bg-gray-100"
               >
-                Retirement Calculator
-              </a>
-              <a
+                {t("retirement_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-blue-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-700"
               >
-                Compound Interest Calculator
-              </a>
+                {t("compound_interest_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/401k-vs-ira-complete-comparison",
             )}

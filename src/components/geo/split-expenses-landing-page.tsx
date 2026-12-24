@@ -3,8 +3,11 @@ import { Footer } from "@/components/homepage/footer";
 import { HomeHeader } from "@/components/index/header";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
+import { useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export function SplitExpensesLandingPage() {
+  const t = useT("geo");
   return (
     <div className="bg-background text-foreground min-h-screen">
       <HomeHeader />
@@ -12,12 +15,10 @@ export function SplitExpensesLandingPage() {
         <section className="grid items-center gap-8 pb-16 md:grid-cols-[1fr_auto] md:gap-16">
           <div className="max-w-2xl">
             <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">
-              Split bills and see who owes what
+              {t("split_bills_and_see_who_owes_what")}
             </h1>
             <p className="text-muted-foreground mt-5 text-lg leading-relaxed">
-              Use a shared Space in Moneko to split rent, groceries, or a trip
-              with your partner, roommates, or friends. Record who paid, choose
-              how to divide the cost, and see what each person needs to repay.
+              {t("use_a_shared_space_in_moneko_to")}
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <AppleDownloadButton className="w-auto" />
@@ -26,7 +27,7 @@ export function SplitExpensesLandingPage() {
           </div>
           <img
             src={settlementScreenshot}
-            alt="Moneko’s Settlement screen with balances and suggested repayments in a shared Space"
+            alt={t("monekos_settlement_screen_with_balances_and")}
             width={1206}
             height={2622}
             className="border-border mx-auto h-auto w-48 rounded-2xl border shadow-sm sm:w-56"
@@ -35,51 +36,46 @@ export function SplitExpensesLandingPage() {
 
         <section className="border-border border-t py-12">
           <h2 className="text-3xl font-semibold tracking-tight">
-            How a shared grocery bill works
+            {t("how_a_shared_grocery_bill_works")}
           </h2>
           <ol className="text-muted-foreground mt-5 ml-5 max-w-3xl list-decimal space-y-3 leading-relaxed">
             <li>
-              Alex pays $72 for groceries and records the expense in a shared
-              Space.
+              {t("alex_pays_72_for_groceries_and_records")}
             </li>
             <li>
-              Alex and Sam split it equally. Each share is $36, so Sam owes Alex
-              $36.
+              {t("alex_and_sam_split_it_equally_each")}
             </li>
             <li>
-              After Sam pays Alex separately, record a $36 settlement in Moneko
-              to clear that balance.
+              {t("after_sam_pays_alex_separately_record_a")}
             </li>
           </ol>
           <p className="text-muted-foreground mt-5 max-w-3xl leading-relaxed">
-            Use equal splits for routine expenses or enter custom amounts when
-            people owe different shares. The Space keeps track of balances as
-            you add more bills and record repayments.
+            {t("use_equal_splits_for_routine_expenses_or")}
           </p>
           <ul className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-6">
             <li>
-              <a
+              <LocalizedAnchor
                 className="text-primary underline underline-offset-4"
                 href="/help/how-to-split-expenses-moneko"
               >
-                How to split an expense
-              </a>
+                {t("how_to_split_an_expense")}
+              </LocalizedAnchor>
             </li>
             <li>
-              <a
+              <LocalizedAnchor
                 className="text-primary underline underline-offset-4"
                 href="/help/how-settlements-work-in-moneko"
               >
-                How to record a settlement
-              </a>
+                {t("how_to_record_a_settlement")}
+              </LocalizedAnchor>
             </li>
             <li>
-              <a
+              <LocalizedAnchor
                 className="text-primary underline underline-offset-4"
                 href="/shared-expense-tracker"
               >
-                Track household spending over time
-              </a>
+                {t("track_household_spending_over_time")}
+              </LocalizedAnchor>
             </li>
           </ul>
         </section>

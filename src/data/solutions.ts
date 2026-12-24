@@ -2,39 +2,6 @@ import individualBudgetingIntro from "../../Documentation/solutions/Budgeting fo
 import couplesBudgetingIntro from "../../Documentation/solutions/Budgeting for Couples/0.0 intro_ Budgeting for Couples.md?raw";
 import familyBudgetingIntro from "../../Documentation/solutions/Budgeting for Family/0.0 Budgeting for Families.md?raw";
 import freelancersBudgetingIntro from "../../Documentation/solutions/Budgeting for Freelancers/0.0 Budgeting for Freelancers.md?raw";
-import buildingEmergencyFundIndividuals from "../../Documentation/solutions/Budgeting for Individuals/Building an Emergency Fund_ A Step-by-Step Guide for 2026.md?raw";
-import financialGoalsIndividuals from "../../Documentation/solutions/Budgeting for Individuals/Financial Goals for Individuals_ A Step-by-Step Guide (2026).md?raw";
-import monthlyBudgetIndividuals from "../../Documentation/solutions/Budgeting for Individuals/How to Create a Monthly Budget_ A Step-by-Step Guide for 2026.md?raw";
-import startBudgetingIndividuals from "../../Documentation/solutions/Budgeting for Individuals/How to Start Budgeting_ A Beginner's Guide That Actually Works (2026).md?raw";
-import stopOverspendingIndividuals from "../../Documentation/solutions/Budgeting for Individuals/How to Stop Overspending_ Build Better Spending Habits That Last.md?raw";
-import trackExpensesIndividuals from "../../Documentation/solutions/Budgeting for Individuals/How to Track Expenses_ Know Where Your Money Goes.md?raw";
-import budgetRuleIndividuals from "../../Documentation/solutions/Budgeting for Individuals/The 50_30_20 Budget Rule_ How It Works and Whether It's Right for You.md?raw";
-import zeroBasedIndividuals from "../../Documentation/solutions/Budgeting for Individuals/Zero-Based Budgeting_ A Step-by-Step Guide for 2026.md?raw";
-import budgetingAfterBaby from "../../Documentation/solutions/Budgeting for Couples/Budgeting After Having a Baby_ A Step-by-Step Guide for New Parents.md?raw";
-import buildingEmergencyFundCouples from "../../Documentation/solutions/Budgeting for Couples/Building an Emergency Fund_ A Step-by-Step Guide for 2026.md?raw";
-import financialGoalsCouples from "../../Documentation/solutions/Budgeting for Couples/Financial Goals for Couples_ How to Build a Future You Both Want.md?raw";
-import householdExpenses from "../../Documentation/solutions/Budgeting for Couples/Household Expenses_ A Complete Guide to Budgeting Your Monthly Bills.md?raw";
-import splitBillsFairly from "../../Documentation/solutions/Budgeting for Couples/How to Split Bills Fairly_ A Practical Guide for Couples, Roommates, and Friends (2026).md?raw";
-import jointVsSeparateAccounts from "../../Documentation/solutions/Budgeting for Couples/Joint vs Separate Bank Accounts_ Which Option Is Right for Your Relationship.md?raw";
-import movingInTogether from "../../Documentation/solutions/Budgeting for Couples/Moving in Together_ Your Guide to Managing Money as a Couple.md?raw";
-import savingChildrenEducation from "../../Documentation/solutions/Budgeting for Couples/Saving for Your Children's Education_ A Step-by-Step Guide.md?raw";
-import sharedCreditCards from "../../Documentation/solutions/Budgeting for Couples/Shared Credit Cards_ Should Couples Share a Credit Card.md?raw";
-import weddingBudgetGuide from "../../Documentation/solutions/Budgeting for Couples/Wedding Budget Guide_ How to Plan Your Wedding Without Financial Stress (2026).md?raw";
-import backToSchoolBudgetGuide from "../../Documentation/solutions/Budgeting for Family/Back-to-School Budget Guide_ How to Save Money on School Expenses (2026).md?raw";
-import budgetingForFamilyOf4 from "../../Documentation/solutions/Budgeting for Family/Budgeting for a Family of 4_ A Practical Guide (2026).md?raw";
-import familyEmergencyFundGuide from "../../Documentation/solutions/Budgeting for Family/Family Emergency Fund Guide_ How Much Should You Save.md?raw";
-import familyFinancialGoals from "../../Documentation/solutions/Budgeting for Family/Family Financial Goals_ How to Plan Your Future Together (2026).md?raw";
-import groceryBudgetForFamilies from "../../Documentation/solutions/Budgeting for Family/Grocery Budget for Families_ How to Spend Less Without Sacrificing Meals (2026).md?raw";
-import howToCreateFamilyBudget from "../../Documentation/solutions/Budgeting for Family/How to Create a Family Budget_ A Practical Step-by-Step Guide (2026).md?raw";
-import howToReduceHouseholdExpenses from "../../Documentation/solutions/Budgeting for Family/How to Reduce Household Expenses_ A Practical Guide (2026).md?raw";
-import monthlyFamilyBudgetChecklist from "../../Documentation/solutions/Budgeting for Family/Monthly Family Budget Checklist_ A Practical Guide (2026).md?raw";
-import budgetingWithIrregularIncome from "../../Documentation/solutions/Budgeting for Freelancers/Budgeting with Irregular Income_ A Practical Guide (2026).md?raw";
-import cashFlowManagementForFreelancers from "../../Documentation/solutions/Budgeting for Freelancers/Cash Flow Management for Freelancers_ A Practical Guide (2026).md?raw";
-import emergencyFundForFreelancers from "../../Documentation/solutions/Budgeting for Freelancers/Emergency Fund for Freelancers_ A Practical Guide (2026).md?raw";
-import howToBudgetAsFreelancer from "../../Documentation/solutions/Budgeting for Freelancers/How to Budget as a Freelancer_ A Practical Guide (2026).md?raw";
-import howToTrackBusinessExpenses from "../../Documentation/solutions/Budgeting for Freelancers/How to Track Business Expenses_ A Practical Guide (2026).md?raw";
-import monthlyBudgetChecklistForFreelancers from "../../Documentation/solutions/Budgeting for Freelancers/Monthly Budget Checklist for Freelancers_ A Practical Guide (2026).md?raw";
-import separatingBusinessAndPersonalExpenses from "../../Documentation/solutions/Budgeting for Freelancers/Separating Business and Personal Expenses_ A Practical Guide (2026).md?raw";
 
 export interface SolutionFaqItem {
   question: string;
@@ -64,10 +31,10 @@ export interface SolutionGuide {
 export const solutionCategories: SolutionCategory[] = [
   {
     slug: "budgeting-for-individuals",
-    title: "Budgeting for Individuals",
+    title: "t:solutions.budgeting-for-individuals.title",
     description:
-      "Learn how to build a budget, track expenses, cut overspending, and reach personal financial goals with confidence.",
-    hero: "Learn how to create a budget, track your expenses, reduce overspending, and reach your financial goals with practical guides built for everyday money management.",
+      "t:solutions.budgeting-for-individuals.description",
+    hero: "t:solutions.budgeting-for-individuals.hero",
     sourceMarkdown: individualBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-start-budgeting",
@@ -80,47 +47,47 @@ export const solutionCategories: SolutionCategory[] = [
       "how-to-create-a-monthly-budget",
     ],
     features: [
-      "Personal Budget Space",
-      "AI Expense Tracking",
-      "Receipt Scanner",
-      "Voice Expense Logging",
-      "Budget Pockets",
-      "Monthly Insights",
+      "t:solutions.budgeting-for-individuals.features.0",
+      "t:solutions.budgeting-for-individuals.features.1",
+      "t:solutions.budgeting-for-individuals.features.2",
+      "t:solutions.budgeting-for-individuals.features.3",
+      "t:solutions.budgeting-for-individuals.features.4",
+      "t:solutions.budgeting-for-individuals.features.5",
     ],
     faqs: [
       {
-        question: "How do I start budgeting for the first time?",
+        question: "t:solution/budgeting-for-individuals.faqs.0.question",
         answer:
-          "Start with your take-home income, list your fixed bills, estimate your everyday spending, and give savings a place in the plan. Keep the first version simple, then refine it after a month of tracking.",
+          "t:solution/budgeting-for-individuals.faqs.0.answer",
       },
       {
-        question: "How much should I save every month?",
+        question: "t:solution/budgeting-for-individuals.faqs.1.question",
         answer:
-          "A strong target is to start with something sustainable and increase it over time. Even a small automatic transfer each month is enough to build momentum and create the habit.",
+          "t:solution/budgeting-for-individuals.faqs.1.answer",
       },
       {
-        question: "What's the best budgeting app for individuals?",
+        question: "t:solution/budgeting-for-individuals.faqs.2.question",
         answer:
-          "The best app is the one you will actually use consistently. Look for fast expense logging, clear category tracking, and a way to separate bills, savings, and everyday spending.",
+          "t:solution/budgeting-for-individuals.faqs.2.answer",
       },
       {
-        question: "How do I stop overspending?",
+        question: "t:solution/budgeting-for-individuals.faqs.3.question",
         answer:
-          "Track spending regularly, set simple category limits, and review where the money went before the month gets away from you. Small visibility improvements usually create the biggest change.",
+          "t:solution/budgeting-for-individuals.faqs.3.answer",
       },
       {
-        question: "Should I track every expense?",
+        question: "t:solution/budgeting-for-individuals.faqs.4.question",
         answer:
-          "Yes, especially when you are learning your habits. Tracking every expense makes it easier to spot leaks, understand your cash flow, and adjust your budget with confidence.",
+          "t:solution/budgeting-for-individuals.faqs.4.answer",
       },
     ],
   },
   {
     slug: "budgeting-for-couples",
-    title: "Budgeting for Couples",
+    title: "t:solutions.budgeting-for-couples.title",
     description:
-      "Manage shared bills, split expenses fairly, and build a household plan that supports both partners.",
-    hero: "Managing money together does not have to be complicated. Learn how to split expenses, organize household bills, create shared budgets, and save for goals with practical guides for every stage of life.",
+      "t:solutions.budgeting-for-couples.description",
+    hero: "t:solutions.budgeting-for-couples.hero",
     sourceMarkdown: couplesBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-split-bills-fairly",
@@ -135,47 +102,47 @@ export const solutionCategories: SolutionCategory[] = [
       "household-expenses",
     ],
     features: [
-      "Shared Budget Space",
-      "Bill Splitting",
-      "AI Expense Tracking",
-      "Shared Pockets",
-      "Receipt Scanner",
-      "Settlements",
+      "t:solutions.budgeting-for-couples.features.0",
+      "t:solutions.budgeting-for-couples.features.1",
+      "t:solutions.budgeting-for-couples.features.2",
+      "t:solutions.budgeting-for-couples.features.3",
+      "t:solutions.budgeting-for-couples.features.4",
+      "t:solutions.budgeting-for-couples.features.5",
     ],
     faqs: [
       {
-        question: "How should couples split bills?",
+        question: "t:solution/budgeting-for-couples.faqs.0.question",
         answer:
-          "Choose a system you both understand. Equal splits work well for many households, income-based splits can feel fairer when earnings differ, and responsibility-based splits reduce the number of transfers.",
+          "t:solution/budgeting-for-couples.faqs.0.answer",
       },
       {
-        question: "Should couples combine finances?",
+        question: "t:solution/budgeting-for-couples.faqs.1.question",
         answer:
-          "There is no single right answer. Many couples use a hybrid setup with shared money for household needs and separate money for personal spending.",
+          "t:solution/budgeting-for-couples.faqs.1.answer",
       },
       {
-        question: "What's the best budgeting app for couples?",
+        question: "t:solution/budgeting-for-couples.faqs.2.question",
         answer:
-          "Look for a tool that supports shared expenses, clear settlements, and one source of truth for the household budget. Shared visibility matters more than the exact feature list.",
+          "t:solution/budgeting-for-couples.faqs.2.answer",
       },
       {
-        question: "Should couples share a credit card?",
+        question: "t:solution/budgeting-for-couples.faqs.3.question",
         answer:
-          "A shared card can simplify some recurring spending, but it works best when both partners agree on usage rules, payment responsibility, and how the balance is reviewed.",
+          "t:solution/budgeting-for-couples.faqs.3.answer",
       },
       {
-        question: "How do we save for goals together?",
+        question: "t:solution/budgeting-for-couples.faqs.4.question",
         answer:
-          "Pick shared goals, assign monthly contributions, and review progress together. Automating the savings habit makes it much easier to stay aligned.",
+          "t:solution/budgeting-for-couples.faqs.4.answer",
       },
     ],
   },
   {
     slug: "budgeting-for-families",
-    title: "Budgeting for Families",
+    title: "t:solutions.budgeting-for-families.title",
     description:
-      "Build a family budget that works for everyone. Manage household expenses, plan for groceries, save for your children's future, and reach your family's financial goals together.",
-    hero: "Build a family budget that works for everyone. Learn how to manage household expenses, plan for groceries, save for your children's future, and reach your family's financial goals together with practical, step-by-step budgeting guides.",
+      "t:solutions.budgeting-for-families.description",
+    hero: "t:solutions.budgeting-for-families.hero",
     sourceMarkdown: familyBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-create-a-family-budget",
@@ -188,47 +155,47 @@ export const solutionCategories: SolutionCategory[] = [
       "back-to-school-budget-guide",
     ],
     features: [
-      "Family Budget Spaces",
-      "Shared Expense Tracking",
-      "AI Receipt Scanner",
-      "AI Expense Categorization",
-      "Bill & Subscription Tracking",
-      "Monthly Family Insights",
+      "t:solutions.budgeting-for-families.features.0",
+      "t:solutions.budgeting-for-families.features.1",
+      "t:solutions.budgeting-for-families.features.2",
+      "t:solutions.budgeting-for-families.features.3",
+      "t:solutions.budgeting-for-families.features.4",
+      "t:solutions.budgeting-for-families.features.5",
     ],
     faqs: [
       {
-        question: "How do I create a family budget?",
+        question: "t:solution/budgeting-for-families.faqs.0.question",
         answer:
-          "Start by calculating your household income, listing your essential expenses, setting shared financial goals, and tracking your spending each month.",
+          "t:solution/budgeting-for-families.faqs.0.answer",
       },
       {
-        question: "How much should a family save each month?",
+        question: "t:solution/budgeting-for-families.faqs.1.question",
         answer:
-          "A strong target is to start with something sustainable and increase it over time. Even a small automatic transfer each month is enough to build momentum and create the habit.",
+          "t:solution/budgeting-for-families.faqs.1.answer",
       },
       {
-        question: "What's the best budgeting app for families?",
+        question: "t:solution/budgeting-for-families.faqs.2.question",
         answer:
-          "The best app is the one you will actually use consistently. Look for shared budget spaces, clear category tracking, and a way to organize household bills and everyday spending.",
+          "t:solution/budgeting-for-families.faqs.2.answer",
       },
       {
-        question: "How do couples manage a shared budget?",
+        question: "t:solution/budgeting-for-families.faqs.3.question",
         answer:
-          "Choose a system you both understand. Shared spaces work well for many households, and regular reviews keep everyone informed and aligned on spending decisions.",
+          "t:solution/budgeting-for-families.faqs.3.answer",
       },
       {
-        question: "How can I reduce my household expenses?",
+        question: "t:solution/budgeting-for-families.faqs.4.question",
         answer:
-          "Track spending regularly, review where the money went, and look for opportunities to reduce recurring costs. Small visibility improvements usually create the biggest change.",
+          "t:solution/budgeting-for-families.faqs.4.answer",
       },
     ],
   },
   {
     slug: "budgeting-for-freelancers",
-    title: "Budgeting for Freelancers",
+    title: "t:solutions.budgeting-for-freelancers.title",
     description:
-      "Learn how to budget as a freelancer, manage irregular income, track business expenses, improve cash flow, and prepare for taxes with practical budgeting guides.",
-    hero: "Learn how to budget as a freelancer, manage irregular income, track business expenses, improve cash flow, and prepare for taxes with practical budgeting guides.",
+      "t:solutions.budgeting-for-freelancers.description",
+    hero: "t:solutions.budgeting-for-freelancers.hero",
     sourceMarkdown: freelancersBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-budget-as-a-freelancer",
@@ -240,47 +207,47 @@ export const solutionCategories: SolutionCategory[] = [
       "cash-flow-management-for-freelancers",
     ],
     features: [
-      "Personal Budget Space",
-      "Business Budget Space",
-      "AI Expense Tracking",
-      "Receipt Scanner",
-      "Email Receipt Forwarding",
-      "Voice Expense Logging",
-      "Bank Sync",
-      "Budget Pockets",
-      "Recurring Expenses",
-      "Monthly Insights",
+      "t:solutions.budgeting-for-freelancers.features.0",
+      "t:solutions.budgeting-for-freelancers.features.1",
+      "t:solutions.budgeting-for-freelancers.features.2",
+      "t:solutions.budgeting-for-freelancers.features.3",
+      "t:solutions.budgeting-for-freelancers.features.4",
+      "t:solutions.budgeting-for-freelancers.features.5",
+      "t:solutions.budgeting-for-freelancers.features.6",
+      "t:solutions.budgeting-for-freelancers.features.7",
+      "t:solutions.budgeting-for-freelancers.features.8",
+      "t:solutions.budgeting-for-freelancers.features.9",
     ],
     faqs: [
       {
-        question: "How do I budget with irregular income?",
+        question: "t:solution/budgeting-for-freelancers.faqs.0.question",
         answer:
-          "Budget using your average monthly income and save extra income during busy months to cover slower periods.",
+          "t:solution/budgeting-for-freelancers.faqs.0.answer",
       },
       {
-        question: "Should I separate personal and business expenses?",
+        question: "t:solution/budgeting-for-freelancers.faqs.1.question",
         answer:
-          "Yes. Separating your finances makes budgeting, expense tracking, and tax preparation much easier.",
+          "t:solution/budgeting-for-freelancers.faqs.1.answer",
       },
       {
-        question: "How much should freelancers save for taxes?",
+        question: "t:solution/budgeting-for-freelancers.faqs.2.question",
         answer:
-          "Save a percentage of every payment you receive in a separate account based on your expected tax obligations.",
+          "t:solution/budgeting-for-freelancers.faqs.2.answer",
       },
       {
-        question: "What's the best budgeting app for freelancers?",
+        question: "t:solution/budgeting-for-freelancers.faqs.3.question",
         answer:
-          "Look for a tool that supports both personal and business budgeting, expense tracking, and tax preparation. Clear visibility into cash flow matters most.",
+          "t:solution/budgeting-for-freelancers.faqs.3.answer",
       },
       {
-        question: "How do I track business expenses?",
+        question: "t:solution/budgeting-for-freelancers.faqs.4.question",
         answer:
-          "Record expenses as they happen using a consistent system. Track software, equipment, travel, meals, and other business costs for tax deductions.",
+          "t:solution/budgeting-for-freelancers.faqs.4.answer",
       },
       {
-        question: "How much emergency savings should freelancers have?",
+        question: "t:solution/budgeting-for-freelancers.faqs.5.question",
         answer:
-          "Many freelancers work toward three to six months of essential expenses, but building your first $500 or $1,000 is a great place to start.",
+          "t:solution/budgeting-for-freelancers.faqs.5.answer",
       },
     ],
   },
@@ -290,370 +257,370 @@ export const solutionGuides: SolutionGuide[] = [
   {
     categorySlug: "budgeting-for-individuals",
     slug: "how-to-start-budgeting",
-    title: "How to Start Budgeting",
+    title: "t:solutions.budgeting-for-individuals--how-to-start-budgeting.title",
     excerpt:
-      "A beginner-friendly guide to building a first budget, choosing simple categories, and starting with a system that lasts.",
-    content: startBudgetingIndividuals,
+      "t:solutions.budgeting-for-individuals--how-to-start-budgeting.excerpt",
+    content: "t:solution/budgeting-for-individuals--how-to-start-budgeting.content",
     keywords: [
-      "budgeting for beginners",
-      "how to start budgeting",
-      "personal budget",
+      "t:solutions.budgeting-for-individuals--how-to-start-budgeting.keywords.0",
+      "t:solutions.budgeting-for-individuals--how-to-start-budgeting.keywords.1",
+      "t:solutions.budgeting-for-individuals--how-to-start-budgeting.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "financial-goals-for-individuals",
-    title: "Financial Goals for Individuals",
+    title: "t:solutions.budgeting-for-individuals--financial-goals-for-individuals.title",
     excerpt:
-      "Learn how to turn savings targets into a monthly plan that is realistic, flexible, and easy to track.",
-    content: financialGoalsIndividuals,
-    keywords: ["financial goals", "personal savings plan", "money goals"],
+      "t:solutions.budgeting-for-individuals--financial-goals-for-individuals.excerpt",
+    content: "t:solution/budgeting-for-individuals--financial-goals-for-individuals.content",
+    keywords: ["t:solutions.budgeting-for-individuals--financial-goals-for-individuals.keywords.0", "t:solutions.budgeting-for-individuals--financial-goals-for-individuals.keywords.1", "t:solutions.budgeting-for-individuals--financial-goals-for-individuals.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "the-50-30-20-budget-rule",
-    title: "The 50/30/20 Budget Rule",
+    title: "t:solutions.budgeting-for-individuals--the-50-30-20-budget-rule.title",
     excerpt:
-      "Understand the 50/30/20 framework, when it works well, and when a custom budget split makes more sense.",
-    content: budgetRuleIndividuals,
-    keywords: ["50/30/20 budget rule", "budget split", "simple budgeting"],
+      "t:solutions.budgeting-for-individuals--the-50-30-20-budget-rule.excerpt",
+    content: "t:solution/budgeting-for-individuals--the-50-30-20-budget-rule.content",
+    keywords: ["t:solutions.budgeting-for-individuals--the-50-30-20-budget-rule.keywords.0", "t:solutions.budgeting-for-individuals--the-50-30-20-budget-rule.keywords.1", "t:solutions.budgeting-for-individuals--the-50-30-20-budget-rule.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "zero-based-budgeting",
-    title: "Zero-Based Budgeting",
+    title: "t:solutions.budgeting-for-individuals--zero-based-budgeting.title",
     excerpt:
-      "See how zero-based budgeting gives every dollar a job and helps you make more intentional money decisions.",
-    content: zeroBasedIndividuals,
+      "t:solutions.budgeting-for-individuals--zero-based-budgeting.excerpt",
+    content: "t:solution/budgeting-for-individuals--zero-based-budgeting.content",
     keywords: [
-      "zero based budgeting",
-      "intentional spending",
-      "budgeting method",
+      "t:solutions.budgeting-for-individuals--zero-based-budgeting.keywords.0",
+      "t:solutions.budgeting-for-individuals--zero-based-budgeting.keywords.1",
+      "t:solutions.budgeting-for-individuals--zero-based-budgeting.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "how-to-track-expenses",
-    title: "How to Track Expenses",
+    title: "t:solutions.budgeting-for-individuals--how-to-track-expenses.title",
     excerpt:
-      "Choose a tracking system that fits your routine and makes your spending visible without becoming a chore.",
-    content: trackExpensesIndividuals,
-    keywords: ["track expenses", "spending tracker", "expense tracking"],
+      "t:solutions.budgeting-for-individuals--how-to-track-expenses.excerpt",
+    content: "t:solution/budgeting-for-individuals--how-to-track-expenses.content",
+    keywords: ["t:solutions.budgeting-for-individuals--how-to-track-expenses.keywords.0", "t:solutions.budgeting-for-individuals--how-to-track-expenses.keywords.1", "t:solutions.budgeting-for-individuals--how-to-track-expenses.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "how-to-stop-overspending",
-    title: "How to Stop Overspending",
+    title: "t:solutions.budgeting-for-individuals--how-to-stop-overspending.title",
     excerpt:
-      "Practical habits and guardrails that help you break overspending patterns and stay on budget longer.",
-    content: stopOverspendingIndividuals,
-    keywords: ["stop overspending", "spending habits", "budget control"],
+      "t:solutions.budgeting-for-individuals--how-to-stop-overspending.excerpt",
+    content: "t:solution/budgeting-for-individuals--how-to-stop-overspending.content",
+    keywords: ["t:solutions.budgeting-for-individuals--how-to-stop-overspending.keywords.0", "t:solutions.budgeting-for-individuals--how-to-stop-overspending.keywords.1", "t:solutions.budgeting-for-individuals--how-to-stop-overspending.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "building-an-emergency-fund",
-    title: "Building an Emergency Fund",
+    title: "t:solutions.budgeting-for-individuals--building-an-emergency-fund.title",
     excerpt:
-      "Set a realistic emergency fund target, choose a timeline, and make progress with consistent contributions.",
-    content: buildingEmergencyFundIndividuals,
-    keywords: ["emergency fund", "savings buffer", "financial safety net"],
+      "t:solutions.budgeting-for-individuals--building-an-emergency-fund.excerpt",
+    content: "t:solution/budgeting-for-individuals--building-an-emergency-fund.content",
+    keywords: ["t:solutions.budgeting-for-individuals--building-an-emergency-fund.keywords.0", "t:solutions.budgeting-for-individuals--building-an-emergency-fund.keywords.1", "t:solutions.budgeting-for-individuals--building-an-emergency-fund.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-individuals",
     slug: "how-to-create-a-monthly-budget",
-    title: "How to Create a Monthly Budget",
+    title: "t:solutions.budgeting-for-individuals--how-to-create-a-monthly-budget.title",
     excerpt:
-      "A step-by-step guide to planning income, bills, spending, savings, and review for the month ahead.",
-    content: monthlyBudgetIndividuals,
-    keywords: ["monthly budget", "budget planning", "budget template"],
+      "t:solutions.budgeting-for-individuals--how-to-create-a-monthly-budget.excerpt",
+    content: "t:solution/budgeting-for-individuals--how-to-create-a-monthly-budget.content",
+    keywords: ["t:solutions.budgeting-for-individuals--how-to-create-a-monthly-budget.keywords.0", "t:solutions.budgeting-for-individuals--how-to-create-a-monthly-budget.keywords.1", "t:solutions.budgeting-for-individuals--how-to-create-a-monthly-budget.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "how-to-split-bills-fairly",
-    title: "How to Split Bills Fairly",
+    title: "t:solutions.budgeting-for-couples--how-to-split-bills-fairly.title",
     excerpt:
-      "A practical guide to choosing a bill-splitting method that feels fair and stays simple to maintain.",
-    content: splitBillsFairly,
-    keywords: ["split bills fairly", "couples budgeting", "shared expenses"],
+      "t:solutions.budgeting-for-couples--how-to-split-bills-fairly.excerpt",
+    content: "t:solution/budgeting-for-couples--how-to-split-bills-fairly.content",
+    keywords: ["t:solutions.budgeting-for-couples--how-to-split-bills-fairly.keywords.0", "t:solutions.budgeting-for-couples--how-to-split-bills-fairly.keywords.1", "t:solutions.budgeting-for-couples--how-to-split-bills-fairly.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "joint-vs-separate-bank-accounts",
-    title: "Joint vs Separate Bank Accounts",
+    title: "t:solutions.budgeting-for-couples--joint-vs-separate-bank-accounts.title",
     excerpt:
-      "Compare shared, separate, and hybrid setups so you can pick the account structure that fits your relationship.",
-    content: jointVsSeparateAccounts,
-    keywords: ["joint account", "separate accounts", "couples finances"],
+      "t:solutions.budgeting-for-couples--joint-vs-separate-bank-accounts.excerpt",
+    content: "t:solution/budgeting-for-couples--joint-vs-separate-bank-accounts.content",
+    keywords: ["t:solutions.budgeting-for-couples--joint-vs-separate-bank-accounts.keywords.0", "t:solutions.budgeting-for-couples--joint-vs-separate-bank-accounts.keywords.1", "t:solutions.budgeting-for-couples--joint-vs-separate-bank-accounts.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "financial-goals-for-couples",
-    title: "Financial Goals for Couples",
+    title: "t:solutions.budgeting-for-couples--financial-goals-for-couples.title",
     excerpt:
-      "Create shared money goals that both partners understand and can work toward together.",
-    content: financialGoalsCouples,
-    keywords: ["couples financial goals", "shared goals", "household planning"],
+      "t:solutions.budgeting-for-couples--financial-goals-for-couples.excerpt",
+    content: "t:solution/budgeting-for-couples--financial-goals-for-couples.content",
+    keywords: ["t:solutions.budgeting-for-couples--financial-goals-for-couples.keywords.0", "t:solutions.budgeting-for-couples--financial-goals-for-couples.keywords.1", "t:solutions.budgeting-for-couples--financial-goals-for-couples.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "wedding-budget-guide",
-    title: "Wedding Budget Guide",
+    title: "t:solutions.budgeting-for-couples--wedding-budget-guide.title",
     excerpt:
-      "Plan a wedding budget without losing sight of the financial life you are building after the ceremony.",
-    content: weddingBudgetGuide,
-    keywords: ["wedding budget", "wedding planning", "marriage finances"],
+      "t:solutions.budgeting-for-couples--wedding-budget-guide.excerpt",
+    content: "t:solution/budgeting-for-couples--wedding-budget-guide.content",
+    keywords: ["t:solutions.budgeting-for-couples--wedding-budget-guide.keywords.0", "t:solutions.budgeting-for-couples--wedding-budget-guide.keywords.1", "t:solutions.budgeting-for-couples--wedding-budget-guide.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "shared-credit-cards",
-    title: "Shared Credit Cards",
+    title: "t:solutions.budgeting-for-couples--shared-credit-cards.title",
     excerpt:
-      "Weigh the pros and cons of shared credit cards and decide whether they fit your household.",
-    content: sharedCreditCards,
-    keywords: ["shared credit card", "couples credit cards", "shared spending"],
+      "t:solutions.budgeting-for-couples--shared-credit-cards.excerpt",
+    content: "t:solution/budgeting-for-couples--shared-credit-cards.content",
+    keywords: ["t:solutions.budgeting-for-couples--shared-credit-cards.keywords.0", "t:solutions.budgeting-for-couples--shared-credit-cards.keywords.1", "t:solutions.budgeting-for-couples--shared-credit-cards.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "moving-in-together",
-    title: "Moving in Together",
+    title: "t:solutions.budgeting-for-couples--moving-in-together.title",
     excerpt:
-      "A simple guide to organizing money, bills, and expectations before sharing a home.",
-    content: movingInTogether,
+      "t:solutions.budgeting-for-couples--moving-in-together.excerpt",
+    content: "t:solution/budgeting-for-couples--moving-in-together.content",
     keywords: [
-      "moving in together",
-      "shared household budget",
-      "couples money",
+      "t:solutions.budgeting-for-couples--moving-in-together.keywords.0",
+      "t:solutions.budgeting-for-couples--moving-in-together.keywords.1",
+      "t:solutions.budgeting-for-couples--moving-in-together.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "budgeting-after-having-a-baby",
-    title: "Budgeting After Having a Baby",
+    title: "t:solutions.budgeting-for-couples--budgeting-after-having-a-baby.title",
     excerpt:
-      "Adjust your budget for new recurring costs, childcare planning, and changing family priorities.",
-    content: budgetingAfterBaby,
-    keywords: ["new parents budget", "baby expenses", "family budgeting"],
+      "t:solutions.budgeting-for-couples--budgeting-after-having-a-baby.excerpt",
+    content: "t:solution/budgeting-for-couples--budgeting-after-having-a-baby.content",
+    keywords: ["t:solutions.budgeting-for-couples--budgeting-after-having-a-baby.keywords.0", "t:solutions.budgeting-for-couples--budgeting-after-having-a-baby.keywords.1", "t:solutions.budgeting-for-couples--budgeting-after-having-a-baby.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "saving-for-your-childrens-education",
-    title: "Saving for Your Children's Education",
+    title: "t:solutions.budgeting-for-couples--saving-for-your-childrens-education.title",
     excerpt:
-      "Build a long-term plan for education costs with regular contributions and clear priorities.",
-    content: savingChildrenEducation,
-    keywords: ["education savings", "college fund", "family goals"],
+      "t:solutions.budgeting-for-couples--saving-for-your-childrens-education.excerpt",
+    content: "t:solution/budgeting-for-couples--saving-for-your-childrens-education.content",
+    keywords: ["t:solutions.budgeting-for-couples--saving-for-your-childrens-education.keywords.0", "t:solutions.budgeting-for-couples--saving-for-your-childrens-education.keywords.1", "t:solutions.budgeting-for-couples--saving-for-your-childrens-education.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "building-an-emergency-fund",
-    title: "Building an Emergency Fund",
+    title: "t:solutions.budgeting-for-couples--building-an-emergency-fund.title",
     excerpt:
-      "Set a couple-friendly emergency fund target and make steady progress toward household security.",
-    content: buildingEmergencyFundCouples,
-    keywords: ["couples emergency fund", "shared savings", "household buffer"],
+      "t:solutions.budgeting-for-couples--building-an-emergency-fund.excerpt",
+    content: "t:solution/budgeting-for-couples--building-an-emergency-fund.content",
+    keywords: ["t:solutions.budgeting-for-couples--building-an-emergency-fund.keywords.0", "t:solutions.budgeting-for-couples--building-an-emergency-fund.keywords.1", "t:solutions.budgeting-for-couples--building-an-emergency-fund.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-couples",
     slug: "household-expenses",
-    title: "Household Expenses",
+    title: "t:solutions.budgeting-for-couples--household-expenses.title",
     excerpt:
-      "Organize monthly bills and household costs so shared spending stays visible and manageable.",
-    content: householdExpenses,
-    keywords: ["household expenses", "monthly bills", "shared budgeting"],
+      "t:solutions.budgeting-for-couples--household-expenses.excerpt",
+    content: "t:solution/budgeting-for-couples--household-expenses.content",
+    keywords: ["t:solutions.budgeting-for-couples--household-expenses.keywords.0", "t:solutions.budgeting-for-couples--household-expenses.keywords.1", "t:solutions.budgeting-for-couples--household-expenses.keywords.2"],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "how-to-create-a-family-budget",
-    title: "How to Create a Family Budget",
+    title: "t:solutions.budgeting-for-families--how-to-create-a-family-budget.title",
     excerpt:
-      "A step-by-step guide to building a family budget that works for everyone, from setting shared goals to tracking household spending together.",
-    content: howToCreateFamilyBudget,
+      "t:solutions.budgeting-for-families--how-to-create-a-family-budget.excerpt",
+    content: "t:solution/budgeting-for-families--how-to-create-a-family-budget.content",
     keywords: [
-      "family budget",
-      "household budgeting",
-      "shared family finances",
+      "t:solutions.budgeting-for-families--how-to-create-a-family-budget.keywords.0",
+      "t:solutions.budgeting-for-families--how-to-create-a-family-budget.keywords.1",
+      "t:solutions.budgeting-for-families--how-to-create-a-family-budget.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "monthly-family-budget-checklist",
-    title: "Monthly Family Budget Checklist",
+    title: "t:solutions.budgeting-for-families--monthly-family-budget-checklist.title",
     excerpt:
-      "A practical checklist to help your family review income, expenses, and savings progress every month.",
-    content: monthlyFamilyBudgetChecklist,
+      "t:solutions.budgeting-for-families--monthly-family-budget-checklist.excerpt",
+    content: "t:solution/budgeting-for-families--monthly-family-budget-checklist.content",
     keywords: [
-      "family budget checklist",
-      "monthly budget review",
-      "household budget template",
+      "t:solutions.budgeting-for-families--monthly-family-budget-checklist.keywords.0",
+      "t:solutions.budgeting-for-families--monthly-family-budget-checklist.keywords.1",
+      "t:solutions.budgeting-for-families--monthly-family-budget-checklist.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "budgeting-for-a-family-of-4",
-    title: "Budgeting for a Family of 4",
+    title: "t:solutions.budgeting-for-families--budgeting-for-a-family-of-4.title",
     excerpt:
-      "Practical budgeting strategies and expense planning for households with four family members.",
-    content: budgetingForFamilyOf4,
+      "t:solutions.budgeting-for-families--budgeting-for-a-family-of-4.excerpt",
+    content: "t:solution/budgeting-for-families--budgeting-for-a-family-of-4.content",
     keywords: [
-      "family of 4 budget",
-      "household of 4",
-      "family budget planning",
+      "t:solutions.budgeting-for-families--budgeting-for-a-family-of-4.keywords.0",
+      "t:solutions.budgeting-for-families--budgeting-for-a-family-of-4.keywords.1",
+      "t:solutions.budgeting-for-families--budgeting-for-a-family-of-4.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "family-emergency-fund-guide",
-    title: "Family Emergency Fund Guide",
+    title: "t:solutions.budgeting-for-families--family-emergency-fund-guide.title",
     excerpt:
-      "How much your family should save for emergencies and practical steps to build your household safety net.",
-    content: familyEmergencyFundGuide,
+      "t:solutions.budgeting-for-families--family-emergency-fund-guide.excerpt",
+    content: "t:solution/budgeting-for-families--family-emergency-fund-guide.content",
     keywords: [
-      "family emergency fund",
-      "household savings",
-      "family financial safety",
+      "t:solutions.budgeting-for-families--family-emergency-fund-guide.keywords.0",
+      "t:solutions.budgeting-for-families--family-emergency-fund-guide.keywords.1",
+      "t:solutions.budgeting-for-families--family-emergency-fund-guide.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "grocery-budget-for-families",
-    title: "Grocery Budget for Families",
+    title: "t:solutions.budgeting-for-families--grocery-budget-for-families.title",
     excerpt:
-      "How to spend less on groceries without sacrificing meals, with practical tips for family meal planning.",
-    content: groceryBudgetForFamilies,
+      "t:solutions.budgeting-for-families--grocery-budget-for-families.excerpt",
+    content: "t:solution/budgeting-for-families--grocery-budget-for-families.content",
     keywords: [
-      "grocery budget",
-      "family food budget",
-      "meal planning savings",
+      "t:solutions.budgeting-for-families--grocery-budget-for-families.keywords.0",
+      "t:solutions.budgeting-for-families--grocery-budget-for-families.keywords.1",
+      "t:solutions.budgeting-for-families--grocery-budget-for-families.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "how-to-reduce-household-expenses",
-    title: "How to Reduce Household Expenses",
+    title: "t:solutions.budgeting-for-families--how-to-reduce-household-expenses.title",
     excerpt:
-      "Practical strategies to lower your monthly bills and household costs without sacrificing quality of life.",
-    content: howToReduceHouseholdExpenses,
+      "t:solutions.budgeting-for-families--how-to-reduce-household-expenses.excerpt",
+    content: "t:solution/budgeting-for-families--how-to-reduce-household-expenses.content",
     keywords: [
-      "reduce household expenses",
-      "lower monthly bills",
-      "household cost cutting",
+      "t:solutions.budgeting-for-families--how-to-reduce-household-expenses.keywords.0",
+      "t:solutions.budgeting-for-families--how-to-reduce-household-expenses.keywords.1",
+      "t:solutions.budgeting-for-families--how-to-reduce-household-expenses.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "family-financial-goals",
-    title: "Family Financial Goals",
+    title: "t:solutions.budgeting-for-families--family-financial-goals.title",
     excerpt:
-      "How to plan your family's financial future together, from short-term savings to long-term dreams.",
-    content: familyFinancialGoals,
+      "t:solutions.budgeting-for-families--family-financial-goals.excerpt",
+    content: "t:solution/budgeting-for-families--family-financial-goals.content",
     keywords: [
-      "family financial goals",
-      "shared family goals",
-      "household financial planning",
+      "t:solutions.budgeting-for-families--family-financial-goals.keywords.0",
+      "t:solutions.budgeting-for-families--family-financial-goals.keywords.1",
+      "t:solutions.budgeting-for-families--family-financial-goals.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-families",
     slug: "back-to-school-budget-guide",
-    title: "Back-to-School Budget Guide",
+    title: "t:solutions.budgeting-for-families--back-to-school-budget-guide.title",
     excerpt:
-      "How to save money on school expenses and plan your back-to-school budget without overspending.",
-    content: backToSchoolBudgetGuide,
+      "t:solutions.budgeting-for-families--back-to-school-budget-guide.excerpt",
+    content: "t:solution/budgeting-for-families--back-to-school-budget-guide.content",
     keywords: [
-      "back to school budget",
-      "school expenses",
-      "family education costs",
+      "t:solutions.budgeting-for-families--back-to-school-budget-guide.keywords.0",
+      "t:solutions.budgeting-for-families--back-to-school-budget-guide.keywords.1",
+      "t:solutions.budgeting-for-families--back-to-school-budget-guide.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "how-to-budget-as-a-freelancer",
-    title: "How to Budget as a Freelancer",
+    title: "t:solutions.budgeting-for-freelancers--how-to-budget-as-a-freelancer.title",
     excerpt:
-      "A practical guide to budgeting with irregular income, covering essential expenses, tax savings, and cash flow management.",
-    content: howToBudgetAsFreelancer,
+      "t:solutions.budgeting-for-freelancers--how-to-budget-as-a-freelancer.excerpt",
+    content: "t:solution/budgeting-for-freelancers--how-to-budget-as-a-freelancer.content",
     keywords: [
-      "freelancer budget",
-      "irregular income budgeting",
-      "self-employed budget",
+      "t:solutions.budgeting-for-freelancers--how-to-budget-as-a-freelancer.keywords.0",
+      "t:solutions.budgeting-for-freelancers--how-to-budget-as-a-freelancer.keywords.1",
+      "t:solutions.budgeting-for-freelancers--how-to-budget-as-a-freelancer.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "budgeting-with-irregular-income",
-    title: "Budgeting with Irregular Income",
+    title: "t:solutions.budgeting-for-freelancers--budgeting-with-irregular-income.title",
     excerpt:
-      "Strategies for managing variable income, building buffers, and staying financially stable as a freelancer.",
-    content: budgetingWithIrregularIncome,
+      "t:solutions.budgeting-for-freelancers--budgeting-with-irregular-income.excerpt",
+    content: "t:solution/budgeting-for-freelancers--budgeting-with-irregular-income.content",
     keywords: [
-      "irregular income",
-      "variable income budgeting",
-      "freelance cash flow",
+      "t:solutions.budgeting-for-freelancers--budgeting-with-irregular-income.keywords.0",
+      "t:solutions.budgeting-for-freelancers--budgeting-with-irregular-income.keywords.1",
+      "t:solutions.budgeting-for-freelancers--budgeting-with-irregular-income.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "how-to-track-business-expenses",
-    title: "How to Track Business Expenses",
+    title: "t:solutions.budgeting-for-freelancers--how-to-track-business-expenses.title",
     excerpt:
-      "A practical guide to recording and organizing business expenses for tax deductions and financial clarity.",
-    content: howToTrackBusinessExpenses,
+      "t:solutions.budgeting-for-freelancers--how-to-track-business-expenses.excerpt",
+    content: "t:solution/budgeting-for-freelancers--how-to-track-business-expenses.content",
     keywords: [
-      "business expenses",
-      "freelance expense tracking",
-      "tax deductions",
+      "t:solutions.budgeting-for-freelancers--how-to-track-business-expenses.keywords.0",
+      "t:solutions.budgeting-for-freelancers--how-to-track-business-expenses.keywords.1",
+      "t:solutions.budgeting-for-freelancers--how-to-track-business-expenses.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "separating-business-and-personal-expenses",
-    title: "Separating Business and Personal Expenses",
+    title: "t:solutions.budgeting-for-freelancers--separating-business-and-personal-expenses.title",
     excerpt:
-      "Why and how to keep your business and personal finances separate for better budgeting and tax preparation.",
-    content: separatingBusinessAndPersonalExpenses,
+      "t:solutions.budgeting-for-freelancers--separating-business-and-personal-expenses.excerpt",
+    content: "t:solution/budgeting-for-freelancers--separating-business-and-personal-expenses.content",
     keywords: [
-      "separate business finances",
-      "business vs personal expenses",
-      "freelance accounting",
+      "t:solutions.budgeting-for-freelancers--separating-business-and-personal-expenses.keywords.0",
+      "t:solutions.budgeting-for-freelancers--separating-business-and-personal-expenses.keywords.1",
+      "t:solutions.budgeting-for-freelancers--separating-business-and-personal-expenses.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "emergency-fund-for-freelancers",
-    title: "Emergency Fund for Freelancers",
+    title: "t:solutions.budgeting-for-freelancers--emergency-fund-for-freelancers.title",
     excerpt:
-      "How much freelancers should save for emergencies and practical steps to build a safety net for slow months.",
-    content: emergencyFundForFreelancers,
+      "t:solutions.budgeting-for-freelancers--emergency-fund-for-freelancers.excerpt",
+    content: "t:solution/budgeting-for-freelancers--emergency-fund-for-freelancers.content",
     keywords: [
-      "freelancer emergency fund",
-      "self-employed savings",
-      "freelance financial safety",
+      "t:solutions.budgeting-for-freelancers--emergency-fund-for-freelancers.keywords.0",
+      "t:solutions.budgeting-for-freelancers--emergency-fund-for-freelancers.keywords.1",
+      "t:solutions.budgeting-for-freelancers--emergency-fund-for-freelancers.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "monthly-budget-checklist-for-freelancers",
-    title: "Monthly Budget Checklist for Freelancers",
+    title: "t:solutions.budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.title",
     excerpt:
-      "A practical checklist to help freelancers review income, expenses, tax savings, and cash flow every month.",
-    content: monthlyBudgetChecklistForFreelancers,
+      "t:solutions.budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.excerpt",
+    content: "t:solution/budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.content",
     keywords: [
-      "freelancer budget checklist",
-      "monthly freelance review",
-      "self-employed budget template",
+      "t:solutions.budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.keywords.0",
+      "t:solutions.budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.keywords.1",
+      "t:solutions.budgeting-for-freelancers--monthly-budget-checklist-for-freelancers.keywords.2",
     ],
   },
   {
     categorySlug: "budgeting-for-freelancers",
     slug: "cash-flow-management-for-freelancers",
-    title: "Cash Flow Management for Freelancers",
+    title: "t:solutions.budgeting-for-freelancers--cash-flow-management-for-freelancers.title",
     excerpt:
-      "Strategies for managing cash flow, timing payments, and maintaining financial stability with variable income.",
-    content: cashFlowManagementForFreelancers,
+      "t:solutions.budgeting-for-freelancers--cash-flow-management-for-freelancers.excerpt",
+    content: "t:solution/budgeting-for-freelancers--cash-flow-management-for-freelancers.content",
     keywords: [
-      "freelance cash flow",
-      "cash flow management",
-      "self-employed income timing",
+      "t:solutions.budgeting-for-freelancers--cash-flow-management-for-freelancers.keywords.0",
+      "t:solutions.budgeting-for-freelancers--cash-flow-management-for-freelancers.keywords.1",
+      "t:solutions.budgeting-for-freelancers--cash-flow-management-for-freelancers.keywords.2",
     ],
   },
 ];
@@ -679,3 +646,27 @@ export function getSolutionCategoryOverview() {
     guideCount: getSolutionGuidesByCategory(category.slug).length,
   }));
 }
+
+// Listings translate these; FAQs and article bodies load on their own page.
+export function summarizeSolutionCategory({
+  faqs,
+  sourceMarkdown,
+  ...summary
+}: SolutionCategory) {
+  return {
+    ...summary,
+    guideCount: getSolutionGuidesByCategory(summary.slug).length,
+  };
+}
+
+export function summarizeSolutionGuide({ content, ...summary }: SolutionGuide) {
+  return summary;
+}
+
+export const solutionCategorySummaries = solutionCategories.map(
+  summarizeSolutionCategory,
+);
+
+export const solutionGuideSummaries = solutionGuides.map(
+  summarizeSolutionGuide,
+);

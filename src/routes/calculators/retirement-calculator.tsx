@@ -21,103 +21,106 @@ import {
   ComparisonBlock,
 } from "@/components/seo/content-blocks";
 import { useState } from "react";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 // Age-based retirement scenarios component
 function AgeBasedScenarios() {
+  const t = useT("calculators_retirement-calculator");
   const [selectedAge, setSelectedAge] = useState("30s");
 
   const ageScenarios = {
     "20s": {
-      title: "Starting in Your 20s",
+      title: t("starting_in_your_20s"),
       advantages: [
-        "Maximum time for compound growth (40+ years)",
-        "Can take higher investment risks for higher returns",
-        "Lower savings rate needed due to long timeline",
-        "Time to recover from market downturns",
+        t("maximum_time_for_compound_growth_40_years"),
+        t("can_take_higher_investment_risks_for_higher"),
+        t("lower_savings_rate_needed_due_to_long"),
+        t("time_to_recover_from_market_downturns"),
       ],
       challenges: [
-        "Lower starting salaries and competing priorities",
-        "Student loans and debt management",
-        "Building emergency fund simultaneously",
+        t("lower_starting_salaries_and_competing_priorities"),
+        t("student_loans_and_debt_management"),
+        t("building_emergency_fund_simultaneously"),
       ],
       actionItems: [
-        "Start with employer 401(k) match if available",
-        "Open and max out Roth IRA ($7,000 annually for 2025)",
-        "Aim for 10-15% savings rate including employer match",
-        "Choose low-cost index funds for growth",
+        t("start_with_employer_401_k_match_if"),
+        t("open_and_max_out_roth_ira_7"),
+        t("aim_for_10_15_savings_rate_including"),
+        t("choose_low_cost_index_funds_for_growth"),
       ],
-      catchUpInfo: "No catch-up contributions needed - regular limits apply",
+      catchUpInfo: t("no_catch_up_contributions_needed_regular_limits"),
     },
     "30s": {
-      title: "Building in Your 30s",
+      title: t("building_in_your_30s"),
       advantages: [
-        "Higher income to increase savings rate",
-        "30+ years of growth potential remaining",
-        "Career stabilization and earning growth",
-        "Still time to recover from setbacks",
+        t("higher_income_to_increase_savings_rate"),
+        t("30_years_of_growth_potential_remaining"),
+        t("career_stabilization_and_earning_growth"),
+        t("still_time_to_recover_from_setbacks"),
       ],
       challenges: [
-        "Home buying and family expenses",
-        "Childcare costs and education planning",
-        "Balancing multiple financial goals",
+        t("home_buying_and_family_expenses"),
+        t("childcare_costs_and_education_planning"),
+        t("balancing_multiple_financial_goals"),
       ],
       actionItems: [
-        "Increase savings rate to 15-20% of income",
-        "Maximize both 401(k) and IRA contributions",
-        "Consider increasing risk tolerance for growth",
-        "Review and optimize investment allocations annually",
+        t("increase_savings_rate_to_15_20_of"),
+        t("maximize_both_401_k_and_ira_contributions"),
+        t("consider_increasing_risk_tolerance_for_growth"),
+        t("review_and_optimize_investment_allocations"),
       ],
-      catchUpInfo: "No catch-up contributions needed - regular limits apply",
+      catchUpInfo: t("no_catch_up_contributions_needed_regular_limits"),
     },
     "40s": {
-      title: "Accelerating in Your 40s",
+      title: t("accelerating_in_your_40s"),
       advantages: [
-        "Peak earning years beginning",
-        "Children becoming more financially independent",
-        "Clearer picture of retirement needs",
-        "20+ years of growth time remaining",
+        t("peak_earning_years_beginning"),
+        t("children_becoming_more_financially_independent"),
+        t("clearer_picture_of_retirement_needs"),
+        t("20_years_of_growth_time_remaining"),
       ],
       challenges: [
-        "College expenses for children",
-        "Caring for aging parents",
-        "Higher lifestyle inflation",
+        t("college_expenses_for_children"),
+        t("caring_for_aging_parents"),
+        t("higher_lifestyle_inflation"),
       ],
       actionItems: [
-        "Aim for 20-25% savings rate if possible",
-        "Focus on debt elimination before retirement",
-        "Consider Roth IRA conversions during lower income years",
-        "Reassess risk tolerance and time horizon",
+        t("aim_for_20_25_savings_rate_if"),
+        t("focus_on_debt_elimination_before_retirement"),
+        t("consider_roth_ira_conversions_during_lower"),
+        t("reassess_risk_tolerance_and_time_horizon"),
       ],
-      catchUpInfo: "No catch-up contributions needed until age 50",
+      catchUpInfo: t("no_catch_up_contributions_needed_until_age"),
     },
     "50s": {
-      title: "Catch-Up Phase: 50s and Beyond",
+      title: t("catch_up_phase_50s_and_beyond"),
       advantages: [
-        "Catch-up contribution eligibility at age 50",
-        "Potentially highest earning years",
-        "Children likely financially independent",
-        "Clear retirement timeline emerging",
+        t("catch_up_contribution_eligibility_at_age_50"),
+        t("potentially_highest_earning_years"),
+        t("children_likely_financially_independent"),
+        t("clear_retirement_timeline_emerging"),
       ],
       challenges: [
-        "Limited time for market recovery",
-        "Health care planning becomes critical",
-        "Potential for job market discrimination",
+        t("limited_time_for_market_recovery"),
+        t("health_care_planning_becomes_critical"),
+        t("potential_for_job_market_discrimination"),
       ],
       actionItems: [
-        "Maximize all catch-up contributions immediately",
-        "Shift to more conservative investment allocation",
-        "Create detailed retirement income plan",
-        "Consider Social Security timing strategies",
+        t("maximize_all_catch_up_contributions_immediately"),
+        t("shift_to_more_conservative_investment_allocation"),
+        t("create_detailed_retirement_income_plan"),
+        t("consider_social_security_timing_strategies"),
       ],
       catchUpInfo:
-        "2025 Catch-up Contribution Limits (Age 50+): 401(k) additional $7,500, IRA additional $1,000",
+        t("2025_catch_up_contribution_limits_age_50"),
     },
   };
 
   return (
     <div className="mb-12">
       <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-        Age-Based Retirement Planning Strategies
+        {t("age_based_retirement_planning_strategies")}
       </h2>
 
       <div className="mb-6 flex flex-wrap justify-center gap-2">
@@ -132,12 +135,12 @@ function AgeBasedScenarios() {
             }`}
           >
             {age === "20s"
-              ? "In Your 20s"
+              ? t("in_your_20s")
               : age === "30s"
-                ? "In Your 30s"
+                ? t("in_your_30s")
                 : age === "40s"
-                  ? "In Your 40s"
-                  : "50+ (Catch-Up)"}
+                  ? t("in_your_40s")
+                  : t("50_catch_up")}
           </button>
         ))}
       </div>
@@ -150,7 +153,7 @@ function AgeBasedScenarios() {
         <div className="grid gap-6 lg:grid-cols-2">
           <div>
             <h4 className="mb-3 font-semibold text-green-700 dark:text-green-400">
-              ✅ Advantages
+              {t("advantages")}
             </h4>
             <ul className="mb-4 space-y-2">
               {ageScenarios[selectedAge].advantages.map((advantage, index) => (
@@ -164,7 +167,7 @@ function AgeBasedScenarios() {
             </ul>
 
             <h4 className="mb-3 font-semibold text-red-700 dark:text-red-400">
-              ⚠️ Challenges
+              {t("challenges")}
             </h4>
             <ul className="space-y-2">
               {ageScenarios[selectedAge].challenges.map((challenge, index) => (
@@ -180,7 +183,7 @@ function AgeBasedScenarios() {
 
           <div>
             <h4 className="mb-3 font-semibold text-blue-700 dark:text-blue-400">
-              📋 Action Items
+              {t("action_items")}
             </h4>
             <ul className="mb-4 space-y-2">
               {ageScenarios[selectedAge].actionItems.map((action, index) => (
@@ -194,7 +197,7 @@ function AgeBasedScenarios() {
             </ul>
 
             <h4 className="mb-3 font-semibold text-purple-700 dark:text-purple-400">
-              💰 Catch-Up Contributions
+              {t("catch_up_contributions")}
             </h4>
             <p className="rounded-lg bg-purple-50 p-3 text-sm text-gray-700 dark:bg-purple-900/20 dark:text-gray-300">
               {ageScenarios[selectedAge].catchUpInfo}
@@ -207,6 +210,7 @@ function AgeBasedScenarios() {
 }
 
 function RetirementCalculatorPage() {
+  const t = useT("calculators_retirement-calculator");
   const navigate = useNavigate();
   const screenshotData = getCalculatorScreenshotData("retirement-calculator");
 
@@ -216,9 +220,9 @@ function RetirementCalculatorPage() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Plan for Retirement and Calculate Your Savings Needs",
+          name: t("how_to_plan_for_retirement_and_calculate"),
           description:
-            "Comprehensive guide to retirement planning including calculating retirement needs, setting savings goals, and developing withdrawal strategies for financial independence.",
+            t("comprehensive_guide_to_retirement_planning"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -227,43 +231,43 @@ function RetirementCalculatorPage() {
           image: screenshotData.screenshot,
           steps: [
             {
-              name: "Determine Your Current Age and Retirement Age",
-              text: "Enter your current age and target retirement age. This establishes your investment timeline and helps calculate how long you have to save.",
+              name: t("determine_your_current_age_and_retirement_age"),
+              text: t("enter_your_current_age_and_target_retirement"),
               url: "https://moneko.io/calculators/retirement-calculator#age-inputs",
             },
             {
-              name: "Estimate Your Annual Retirement Income Needs",
-              text: "Calculate how much annual income you'll need in retirement. Use the 70-80% rule (70-80% of pre-retirement income) as a starting point.",
+              name: t("estimate_your_annual_retirement_income_needs"),
+              text: t("calculate_how_much_annual_income_youll_need"),
               url: "https://moneko.io/calculators/retirement-calculator#income-needs",
             },
             {
-              name: "Input Your Current Retirement Savings",
-              text: "Enter your existing retirement savings from 401k, IRA, and other retirement accounts. This is your starting point for growth projections.",
+              name: t("input_your_current_retirement_savings"),
+              text: t("enter_your_existing_retirement_savings_from_401k"),
               url: "https://moneko.io/calculators/retirement-calculator#current-savings",
             },
             {
-              name: "Set Your Monthly Retirement Contributions",
-              text: "Plan your ongoing monthly contributions to retirement accounts. Aim to save at least 10-15% of your income for retirement.",
+              name: t("set_your_monthly_retirement_contributions"),
+              text: t("plan_your_ongoing_monthly_contributions_to"),
               url: "https://moneko.io/calculators/retirement-calculator#monthly-contributions",
             },
             {
-              name: "Choose Your Expected Investment Return Rate",
-              text: "Set a realistic annual return rate (typically 6-8% for diversified portfolios). Conservative estimates help ensure adequate savings.",
+              name: t("choose_your_expected_investment_return_rate"),
+              text: t("set_a_realistic_annual_return_rate_typically"),
               url: "https://moneko.io/calculators/retirement-calculator#return-rate",
             },
             {
-              name: "Factor in Social Security Benefits",
-              text: "Include estimated Social Security benefits in your retirement income planning. Use the SSA benefits calculator for accurate estimates.",
+              name: t("factor_in_social_security_benefits"),
+              text: t("include_estimated_social_security_benefits_in"),
               url: "https://moneko.io/calculators/retirement-calculator#social-security",
             },
             {
-              name: "Plan Your Retirement Withdrawal Strategy",
-              text: "Determine your annual withdrawal rate in retirement. The 4% rule suggests withdrawing 4% annually to preserve capital long-term.",
+              name: t("plan_your_retirement_withdrawal_strategy"),
+              text: t("determine_your_annual_withdrawal_rate_in"),
               url: "https://moneko.io/calculators/retirement-calculator#withdrawal-strategy",
             },
             {
-              name: "Review and Adjust Your Retirement Plan",
-              text: "Analyze the results and adjust contributions, retirement age, or lifestyle expectations to meet your retirement goals. Review annually.",
+              name: t("review_and_adjust_your_retirement_plan"),
+              text: t("analyze_the_results_and_adjust_contributions"),
               url: "https://moneko.io/calculators/retirement-calculator#plan-review",
             },
           ],
@@ -274,13 +278,13 @@ function RetirementCalculatorPage() {
       <StructuredData
         type="software"
         data={{
-          name: "Retirement Planning Calculator",
+          name: t("retirement_planning_calculator"),
           description:
-            "Comprehensive retirement calculator to plan savings needs, estimate retirement income, and develop withdrawal strategies for financial independence.",
+            t("comprehensive_retirement_calculator_to_plan"),
           url: "https://moneko.io/calculators/retirement-calculator",
           applicationCategory: "FinanceApplication",
           operatingSystem: "Any",
-          requirements: "Web Browser, JavaScript enabled",
+          requirements: t("web_browser_javascript_enabled"),
           softwareVersion: "2.1",
           screenshot: screenshotData.screenshot,
           publisher: {
@@ -297,29 +301,26 @@ function RetirementCalculatorPage() {
           <BreadCrumbsHeader />
         </div>
         <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-          Retirement Calculator
+          {t("retirement_calculator")}
         </h1>
         <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-          Calculate your retirement savings needs with age-based strategies and
-          catch-up contribution planning for financial independence.
+          {t("calculate_your_retirement_savings_needs_with_age")}
         </p>
 
         {/* Content Attribution & Credibility */}
         <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
           <p className="mb-1">
-            <strong>Last Updated:</strong> September 7, 2025 |{" "}
-            <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-            Expert
+            {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
           </p>
           <p>
-            <strong>Data Sources:</strong>{" "}
+            <strong>{t("data_sources")}</strong>{" "}
             <a
               href="https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-contributions"
               target="_blank"
               rel="noopener noreferrer"
               className="text-blue-600 hover:underline dark:text-blue-400"
             >
-              IRS Retirement Plan Limits
+              {t("irs_retirement_plan_limits")}
             </a>
             ,{" "}
             <a
@@ -328,7 +329,7 @@ function RetirementCalculatorPage() {
               rel="noopener noreferrer"
               className="text-blue-600 hover:underline dark:text-blue-400"
             >
-              Social Security Administration
+              {t("social_security_administration")}
             </a>
             ,{" "}
             <a
@@ -337,7 +338,7 @@ function RetirementCalculatorPage() {
               rel="noopener noreferrer"
               className="text-blue-600 hover:underline dark:text-blue-400"
             >
-              Department of Labor
+              {t("department_of_labor")}
             </a>
           </p>
         </div>
@@ -349,180 +350,176 @@ function RetirementCalculatorPage() {
         {/* 2025 IRS Retirement Contribution Limits */}
         <div className="mb-12 rounded-xl border border-blue-200 bg-blue-50/50 p-6 backdrop-blur-sm dark:border-blue-700 dark:bg-blue-900/20">
           <h2 className="mb-6 text-center text-2xl font-bold text-blue-800 dark:text-blue-300">
-            2025 IRS Retirement Contribution Limits
+            {t("2025_irs_retirement_contribution_limits")}
           </h2>
           <div className="grid gap-6 md:grid-cols-2">
             <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
               <h3 className="mb-3 text-lg font-bold text-blue-700 dark:text-blue-400">
-                Standard Contributions
+                {t("standard_contributions")}
               </h3>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
-                  <span>401(k), 403(b), 457(b):</span>
+                  <span>{t("401_k_403_b_457_b")}</span>
                   <span className="font-semibold">$23,500</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Traditional/Roth IRA:</span>
+                  <span>{t("traditional_roth_ira")}</span>
                   <span className="font-semibold">$7,000</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>SIMPLE IRA:</span>
+                  <span>{t("simple_ira")}</span>
                   <span className="font-semibold">$16,000</span>
                 </div>
               </div>
             </div>
             <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
               <h3 className="mb-3 text-lg font-bold text-purple-700 dark:text-purple-400">
-                Catch-Up (Age 50+)
+                {t("catch_up_age_50")}
               </h3>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
-                  <span>401(k) additional:</span>
+                  <span>{t("401_k_additional")}</span>
                   <span className="font-semibold">+$7,500</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>IRA additional:</span>
+                  <span>{t("ira_additional")}</span>
                   <span className="font-semibold">+$1,000</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>SIMPLE IRA additional:</span>
+                  <span>{t("simple_ira_additional")}</span>
                   <span className="font-semibold">+$3,500</span>
                 </div>
               </div>
             </div>
           </div>
           <p className="mt-4 text-center text-xs text-gray-600 dark:text-gray-400">
-            Source:{" "}
-            <a
+            {t.rich("source_irs_publication_560_retirement_plans_for", [<a
               href="https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-contributions"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-600 hover:underline dark:text-blue-400"
-            >
-              IRS Publication 560 - Retirement Plans for Small Business
-            </a>
+              className="text-blue-600 hover:underline dark:text-blue-400" />])}
           </p>
         </div>
 
         {/* AI-Optimized Content Blocks */}
         <div className="mt-12 space-y-8">
           <KeyTakeaways
-            title="Retirement Planning Key Takeaways"
+            title={t("retirement_planning_key_takeaways")}
             points={[
-              "Start saving as early as possible - a 25-year-old needs to save half as much monthly as a 35-year-old for the same retirement goal",
-              "Maximize employer 401(k) matching first - it's an immediate 50-100% return on your contribution",
-              "Use catch-up contributions at age 50+ to save an extra $8,500 annually ($7,500 in 401k + $1,000 in IRA)",
-              "The 4% withdrawal rule requires 25x your annual expenses - needing $40K/year means saving $1 million",
-              "Diversify across Traditional and Roth accounts to manage future tax liability in retirement",
-              "Plan for healthcare costs averaging $300,000+ per couple in retirement according to Fidelity estimates",
+              t("start_saving_as_early_as_possible_a"),
+              t("maximize_employer_401_k_matching_first_its"),
+              t("use_catch_up_contributions_at_age_50"),
+              t("the_4_withdrawal_rule_requires_25x_your"),
+              t("diversify_across_traditional_and_roth_accounts"),
+              t("plan_for_healthcare_costs_averaging_300_000"),
             ]}
           />
 
           <ComparisonBlock
-            title="Traditional vs Roth Retirement Accounts"
-            leftTitle="Traditional 401(k)/IRA"
-            rightTitle="Roth 401(k)/IRA"
+            title={t("traditional_vs_roth_retirement_accounts")}
+            leftTitle={t("traditional_401_k_ira")}
+            rightTitle={t("roth_401_k_ira")}
             comparisons={[
               {
-                category: "Tax Treatment",
-                left: "Tax deduction now, taxed in retirement",
-                right: "No deduction now, tax-free in retirement",
+                category: t("tax_treatment"),
+                left: t("tax_deduction_now_taxed_in_retirement"),
+                right: t("no_deduction_now_tax_free_in_retirement"),
               },
               {
-                category: "Best For",
-                left: "Higher tax bracket now than in retirement",
-                right: "Lower tax bracket now or young savers",
+                category: t("best_for"),
+                left: t("higher_tax_bracket_now_than_in_retirement"),
+                right: t("lower_tax_bracket_now_or_young_savers"),
               },
               {
-                category: "Required Distributions",
-                left: "Must start at age 73",
-                right: "No RMDs for Roth IRA (401k has RMDs)",
+                category: t("required_distributions"),
+                left: t("must_start_at_age_73"),
+                right: t("no_rmds_for_roth_ira_401k_has"),
               },
               {
-                category: "Income Limits",
-                left: "401(k): None, IRA: Phases out at higher incomes",
-                right: "401(k): None, IRA: Phases out $138K-$153K (single)",
+                category: t("income_limits"),
+                left: t("401_k_none_ira_phases_out_at"),
+                right: t("401_k_none_ira_phases_out_138k"),
               },
               {
-                category: "Strategy",
-                left: "Reduce current tax bill, defer taxes",
+                category: t("strategy"),
+                left: t("reduce_current_tax_bill_defer_taxes"),
                 right:
-                  "Lock in current tax rate, hedge against future increases",
+                  t("lock_in_current_tax_rate_hedge_against"),
               },
             ]}
           />
 
           <QuickFacts
-            title="Retirement Planning Quick Facts (2025)"
+            title={t("retirement_planning_quick_facts_2025")}
             facts={[
               {
-                label: "Full Retirement Age",
-                value: "67 (born 1960+)",
+                label: t("full_retirement_age"),
+                value: t("67_born_1960"),
                 description:
-                  "Age for full Social Security benefits - check ssa.gov for your specific age",
+                  t("age_for_full_social_security_benefits_check"),
               },
               {
-                label: "Social Security Max Benefit",
-                value: "$3,822/month",
+                label: t("social_security_max_benefit"),
+                value: t("3_822_month"),
                 description:
-                  "Maximum monthly benefit at full retirement age in 2025",
+                  t("maximum_monthly_benefit_at_full_retirement_age"),
               },
               {
-                label: "Medicare Eligibility",
-                value: "Age 65",
+                label: t("medicare_eligibility"),
+                value: t("age_65"),
                 description:
-                  "Sign up during initial enrollment period to avoid penalties",
+                  t("sign_up_during_initial_enrollment_period_to"),
               },
               {
-                label: "Life Expectancy Planning",
-                value: "85-90 years",
+                label: t("life_expectancy_planning"),
+                value: t("85_90_years"),
                 description:
-                  "Plan for 20-25 years in retirement, with potential longevity risk",
+                  t("plan_for_20_25_years_in_retirement"),
               },
             ]}
           />
 
           <AtAGlance
-            title="Retirement Planning at a Glance"
+            title={t("retirement_planning_at_a_glance")}
             items={[
               {
-                category: "Savings Priority Order",
+                category: t("savings_priority_order"),
                 details:
-                  "Emergency fund → Employer match → High-interest debt → Max IRA → Max 401(k) → Taxable investments",
+                  t("emergency_fund_employer_match_high_interest_debt"),
               },
               {
-                category: "Asset Allocation by Age",
+                category: t("asset_allocation_by_age"),
                 details:
-                  "20s-30s: 80-90% stocks, 40s: 70-80% stocks, 50s: 60-70% stocks, 60s+: 50-60% stocks",
+                  t("stock_allocation_by_decade"),
               },
               {
-                category: "Social Security Strategy",
+                category: t("social_security_strategy"),
                 details:
-                  "Can claim at 62 (reduced), full benefits 67, delayed until 70 (132% of full benefit)",
+                  t("can_claim_at_62_reduced_full_benefits"),
               },
               {
-                category: "Healthcare Costs",
+                category: t("healthcare_costs"),
                 details:
-                  "Plan $300K+ per couple lifetime, consider HSA for triple tax advantage if eligible",
+                  t("plan_300k_per_couple_lifetime_consider_hsa"),
               },
               {
-                category: "Withdrawal Strategy",
+                category: t("withdrawal_strategy"),
                 details:
-                  "4% rule as starting point, adjust for inflation, market conditions, and spending flexibility",
+                  t("4_rule_as_starting_point_adjust_for"),
               },
             ]}
           />
 
           <FinancialTips
-            title="Advanced Retirement Strategies"
+            title={t("advanced_retirement_strategies")}
             level="advanced"
             tips={[
-              "Use the 'mega backdoor Roth' if your 401(k) allows after-tax contributions - potential for $69,000 total annual contributions",
-              "Consider Roth IRA conversions during market downturns or low-income years to minimize taxes on conversions",
-              "Implement tax-location strategies - hold tax-inefficient investments in tax-advantaged accounts",
-              "Plan Social Security claiming strategy with spousal benefits - higher earner may delay to age 70 for maximum family benefit",
-              "Use HSA as stealth retirement account - triple tax advantage and no RMDs if used for qualified medical expenses",
-              "Create a retirement income 'bucket' strategy - short-term safety, medium-term growth, long-term aggressive growth",
+              t("use_the_mega_backdoor_roth_if_your"),
+              t("consider_roth_ira_conversions_during_market"),
+              t("implement_tax_location_strategies_hold_tax"),
+              t("plan_social_security_claiming_strategy_with"),
+              t("use_hsa_as_stealth_retirement_account_triple"),
+              t("create_a_retirement_income_bucket_strategy_short"),
             ]}
           />
         </div>
@@ -530,17 +527,16 @@ function RetirementCalculatorPage() {
         {/* Real-Time Market Data Sources */}
         <div className="mt-12 rounded-xl border border-gray-200 bg-gray-50/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-gray-800/50">
           <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-            Current Market Data & Research Sources
+            {t("current_market_data_research_sources")}
           </h2>
           <p className="mb-6 text-center text-gray-600 dark:text-gray-400">
-            Access current market data and retirement planning research from
-            official government and financial industry sources:
+            {t("access_current_market_data_and_retirement")}
           </p>
 
           <div className="grid gap-6 md:grid-cols-2">
             <div className="space-y-4">
               <h3 className="text-lg font-bold text-blue-700 dark:text-blue-400">
-                Government Sources
+                {t("government_sources")}
               </h3>
               <ul className="space-y-2 text-sm">
                 <li>
@@ -550,7 +546,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Social Security Trustees Report - Economic Assumptions
+                    {t("social_security_trustees_report_economic")}
                   </a>
                 </li>
                 <li>
@@ -560,7 +556,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Bureau of Labor Statistics - Current Inflation Data
+                    {t("bureau_of_labor_statistics_current_inflation")}
                   </a>
                 </li>
                 <li>
@@ -570,7 +566,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • U.S. Treasury - Daily Yield Curve Rates
+                    {t("u_s_treasury_daily_yield_curve_rates")}
                   </a>
                 </li>
                 <li>
@@ -580,7 +576,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Federal Reserve - Current Interest Rates
+                    {t("federal_reserve_current_interest_rates")}
                   </a>
                 </li>
               </ul>
@@ -588,7 +584,7 @@ function RetirementCalculatorPage() {
 
             <div className="space-y-4">
               <h3 className="text-lg font-bold text-blue-700 dark:text-blue-400">
-                Investment Research
+                {t("investment_research")}
               </h3>
               <ul className="space-y-2 text-sm">
                 <li>
@@ -598,7 +594,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Morningstar - Market Data & Fund Analysis
+                    {t("morningstar_market_data_fund_analysis")}
                   </a>
                 </li>
                 <li>
@@ -608,7 +604,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • S&P 500 Historical Performance Data
+                    {t("s_p_500_historical_performance_data")}
                   </a>
                 </li>
                 <li>
@@ -618,7 +614,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Vanguard - Model Portfolio Allocations
+                    {t("vanguard_model_portfolio_allocations")}
                   </a>
                 </li>
                 <li>
@@ -628,7 +624,7 @@ function RetirementCalculatorPage() {
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:underline dark:text-blue-400"
                   >
-                    • Fidelity - Retirement Planning Research
+                    {t("fidelity_retirement_planning_research")}
                   </a>
                 </li>
               </ul>
@@ -636,9 +632,7 @@ function RetirementCalculatorPage() {
           </div>
 
           <p className="mt-6 text-center text-xs text-gray-500 dark:text-gray-400">
-            These sources provide current, authoritative data for retirement
-            planning. Always consult multiple sources and consider professional
-            advice for your specific situation.
+            {t("these_sources_provide_current_authoritative_data")}
           </p>
         </div>
 
@@ -648,83 +642,83 @@ function RetirementCalculatorPage() {
           data={[
             // Age-Based Retirement Questions
             {
-              question: "How much should I save for retirement in my 20s?",
+              question: t("how_much_should_i_save_for_retirement"),
               answer:
-                "In your 20s, aim to save 10-15% of your income for retirement. Start with employer 401(k) match, then maximize IRA contributions ($7,000 limit in 2025). With 40+ years of compound growth, even $200-300 monthly can grow to over $1 million by retirement.",
+                t("in_your_20s_aim_to_save_10"),
             },
             {
               question:
-                "Is it too late to start saving for retirement in my 40s or 50s?",
+                t("is_it_too_late_to_start_saving"),
               answer:
-                "It's never too late to start saving for retirement. At age 50+, you can make catch-up contributions: extra $7,500 in 401(k) and $1,000 in IRA annually. Focus on maximizing savings rate (20-25% of income) and consider working a few years longer to dramatically improve your retirement security.",
+                t("its_never_too_late_to_start_saving"),
             },
             {
               question:
-                "What are catch-up contributions and when can I make them?",
+                t("what_are_catch_up_contributions_and_when"),
               answer:
-                "Catch-up contributions allow people age 50 and older to save beyond standard limits. In 2025, you can contribute an extra $7,500 to 401(k) ($31,000 total) and extra $1,000 to IRA ($8,000 total). These help make up for lost time if you started saving later.",
+                t("catch_up_contributions_allow_people_age_50"),
             },
 
             // 4% Rule and Withdrawal Strategy
             {
-              question: "What's the 4% rule and is it still valid?",
+              question: t("whats_the_4_rule_and_is_it"),
               answer:
-                "The 4% rule suggests withdrawing 4% of your retirement portfolio annually, adjusted for inflation. Based on historical data, this should make money last 30+ years. With $1 million saved, that's $40,000 first year. Some experts now suggest 3-3.5% for longer retirements.",
+                t("the_4_rule_suggests_withdrawing_4_of"),
             },
             {
-              question: "How much money do I need to retire comfortably?",
+              question: t("how_much_money_do_i_need_to"),
               answer:
-                "A common rule is 25 times your annual expenses (4% rule). If you need $60,000 annually, you'd need $1.5 million saved. However, this depends on Social Security benefits, healthcare costs, lifestyle, and other income sources. Many people retire comfortably on less with proper planning.",
+                t("a_common_rule_is_25_times_your"),
             },
 
             // Traditional vs Roth Questions
             {
-              question: "Should I choose Traditional or Roth 401(k) and IRA?",
+              question: t("should_i_choose_traditional_or_roth_401"),
               answer:
-                "Choose Traditional if you're in a higher tax bracket now than you expect in retirement - you get immediate tax deductions. Choose Roth if you're in a lower bracket now or young - you pay taxes now for tax-free growth and withdrawals later. Many experts recommend diversifying across both.",
+                t("choose_traditional_if_youre_in_a_higher"),
             },
             {
-              question: "Can I contribute to both Traditional and Roth IRA?",
+              question: t("can_i_contribute_to_both_traditional_and"),
               answer:
-                "Yes, but your total contributions across all IRAs cannot exceed $7,000 annually ($8,000 if 50+). However, Roth IRA contributions phase out at higher incomes: $138,000-$153,000 for singles, $218,000-$228,000 for married couples in 2025.",
+                t("yes_but_your_total_contributions_across_all"),
             },
 
             // Social Security Questions
             {
               question:
-                "When should I start claiming Social Security benefits?",
+                t("when_should_i_start_claiming_social_security"),
               answer:
-                "Full retirement age is 67 for people born 1960 or later. You can claim as early as 62 (reduced benefits) or delay until 70 (132% of full benefit). For many people, delaying until full retirement age or later maximizes lifetime benefits, especially if you have longevity in your family.",
+                t("full_retirement_age_is_67_for_people"),
             },
             {
-              question: "How much will Social Security replace of my income?",
+              question: t("how_much_will_social_security_replace_of"),
               answer:
-                "Social Security replaces about 40% of pre-retirement income for average earners, less for high earners. The maximum monthly benefit at full retirement age is $3,822 in 2025. Check your personalized estimate at ssa.gov by creating a my Social Security account.",
+                t("social_security_replaces_about_40_of_pre"),
             },
 
             // Healthcare and Advanced Planning
             {
               question:
-                "How much should I budget for healthcare in retirement?",
+                t("how_much_should_i_budget_for_healthcare"),
               answer:
-                "Fidelity estimates the average couple will spend over $300,000 on healthcare in retirement. Medicare covers many costs starting at 65, but not everything. Consider a Health Savings Account (HSA) for triple tax advantages if eligible - it's like a retirement account for medical expenses.",
+                t("fidelity_estimates_the_average_couple_will_spend"),
             },
             {
-              question: "What happens to my 401(k) when I retire?",
+              question: t("what_happens_to_my_401_k_when"),
               answer:
-                "You have several options: leave money in your employer's plan, roll it to an IRA for more investment choices, convert to a Roth IRA (taxable event), or take withdrawals. You must start required minimum distributions (RMDs) at age 73, except for Roth IRAs which have no RMDs.",
+                t("you_have_several_options_leave_money_in"),
             },
 
             // Investment Strategy Questions
             {
-              question: "How should I invest my retirement savings by age?",
+              question: t("how_should_i_invest_my_retirement_savings"),
               answer:
-                "A common rule is 100 minus your age in stocks (rest in bonds). So at 30, consider 70% stocks/30% bonds; at 60, consider 40% stocks/60% bonds. However, with longer lifespans, many experts suggest more aggressive allocations. Adjust based on risk tolerance and retirement timeline.",
+                t("a_common_rule_is_100_minus_your"),
             },
             {
-              question: "Should I pay off my mortgage before retiring?",
+              question: t("should_i_pay_off_my_mortgage_before"),
               answer:
-                "This depends on your mortgage rate, other debts, and investment returns. If your mortgage rate is below 4-5%, you might invest extra money instead. However, having a paid-off home reduces required retirement income and provides peace of mind. Consider your complete financial picture and risk tolerance.",
+                t("this_depends_on_your_mortgage_rate_other"),
             },
           ]}
         />
@@ -753,7 +747,7 @@ function RetirementCalculatorPage() {
 
         <RelatedResources
           className="mt-12"
-          title="Related guides and calculators"
+          title={t("related_guides_and_calculators")}
           resources={getRelatedResourcesForCalculator(
             "/calculators/retirement-calculator",
           )}
@@ -765,16 +759,17 @@ function RetirementCalculatorPage() {
 
 export const Route = createFileRoute("/calculators/retirement-calculator")({
   component: RetirementCalculatorPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators_retirement-calculator");
     // Use the canonical helper to ensure consistent URLs
     const routePath = "/calculators/retirement-calculator";
     const pageUrl = getCanonicalUrl(routePath);
     const meta = seo({
-      title: "Retirement Calculator - 401k & IRA Planner | Moneko",
+      title: t("retirement_calculator_401k_ira_planner_moneko"),
       description:
-        "Calculate retirement savings needs, 401k contributions, IRA limits, and catch-up contributions. Get personalized strategies by age for financial independence.",
+        t("calculate_retirement_savings_needs_401k"),
       keywords:
-        "retirement calculator, 401k calculator, IRA calculator, retirement planning calculator, catch-up contributions, retirement savings calculator, 401k contribution limits, retirement planner",
+        t("retirement_calculator_401k_calculator_ira"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });

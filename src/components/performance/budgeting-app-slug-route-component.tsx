@@ -30,6 +30,8 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { StructuredData } from "@/components/seo/structured-data";
 import { Route } from "@/routes/budgeting-app/$slug";
+import { useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 interface CompetitorArticleSectionProps {
   article?: {
@@ -40,6 +42,7 @@ interface CompetitorArticleSectionProps {
 }
 
 export function BudgetingAppSlugRouteComponent() {
+  const t = useT("budgeting-app-slug");
   const pageData = Route.useLoaderData() as any;
   if (pageData.slug === "split-expenses-app") {
     return <SplitExpensesLandingPage />;
@@ -63,7 +66,7 @@ export function BudgetingAppSlugRouteComponent() {
             to="/budgeting-app"
             className="text-primary hover:text-primary/80 text-sm font-medium transition-colors"
           >
-            Explore more budgeting guides
+            {t("explore_more_budgeting_guides")}
           </Link>
         </div>
       </section>
@@ -72,6 +75,7 @@ export function BudgetingAppSlugRouteComponent() {
 }
 
 function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
+  const t = useT("budgeting-app-slug");
   const { landing } = pageData;
   const steps = landing.steps as Array<{ title: string; description: string }>;
   const useCases = landing.useCases as Array<{
@@ -87,29 +91,27 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
         <div className="grid items-center gap-8 lg:grid-cols-[1.05fr_0.95fr]">
           <div className="space-y-6">
             <Badge variant="secondary" className="w-fit">
-              Email-based budgeting
+              {t("email_based_budgeting")}
             </Badge>
             <div className="space-y-4">
               <h2 className="text-foreground text-3xl leading-tight font-bold sm:text-4xl">
-                Forward a receipt. Moneko logs the expense.
+                {t("forward_a_receipt_moneko_logs_the_expense")}
               </h2>
               <p className="text-muted-foreground max-w-2xl text-lg leading-relaxed">
-                Email receipt capture turns online receipts, invoices, and
-                supported attachments into budget entries without retyping the
-                merchant, date, amount, category, or wallet.
+                {t("email_receipt_capture_turns_online_receipts")}
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
               <Button asChild size="lg">
                 <Link to="/download">
-                  Download Moneko
+                  {t("download_moneko")}
                   <ArrowRight aria-hidden="true" />
                 </Link>
               </Button>
               <Button asChild variant="outline" size="lg">
-                <a href="/budgeting-app-2026">
-                  Compare budgeting features
-                </a>
+                <LocalizedAnchor href="/budgeting-app-2026">
+                  {t("compare_budgeting_features")}
+                </LocalizedAnchor>
               </Button>
             </div>
           </div>
@@ -118,11 +120,10 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
             <CardHeader>
               <CardTitle className="flex items-center gap-3 text-2xl">
                 <Mail className="text-primary h-6 w-6" aria-hidden="true" />
-                files@inbound.moneko.io
+                {t("files_inbound_moneko_io")}
               </CardTitle>
               <CardDescription>
-                Save this as Moneko Receipts in Gmail, Outlook, Apple Mail, or
-                any inbox you use for purchases.
+                {t("save_this_as_moneko_receipts_in_gmail")}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
@@ -142,9 +143,21 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
               </div>
               <Separator />
               <div className="grid gap-4 sm:grid-cols-3">
-                <Metric label="Setup time" value="Minutes" />
-                <Metric label="Sender control" value="Approved only" />
-                <Metric label="Default routing" value="Space + wallet" />
+                <Metric
+                  icon={BellRing}
+                  label={t("setup_time")}
+                  value={t("metric_minutes")}
+                />
+                <Metric
+                  icon={ShieldCheck}
+                  label={t("sender_control")}
+                  value={t("metric_approved_only")}
+                />
+                <Metric
+                  icon={WalletCards}
+                  label={t("default_routing")}
+                  value={t("metric_space_and_wallet")}
+                />
               </div>
             </CardContent>
           </Card>
@@ -155,7 +168,7 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
             <Card key={step.title}>
               <CardHeader>
                 <Badge variant="outline" className="mb-3 w-fit">
-                  Step {index + 1}
+                  {t.rich("step", [], { value: index + 1 })}
                 </Badge>
                 <CardTitle>{step.title}</CardTitle>
               </CardHeader>
@@ -176,10 +189,10 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
                   className="text-primary h-6 w-6"
                   aria-hidden="true"
                 />
-                Built for controlled capture
+                {t("built_for_controlled_capture")}
               </CardTitle>
               <CardDescription>
-                Email forwarding only works from sender addresses you approve.
+                {t("email_forwarding_only_works_from_sender")}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -213,38 +226,33 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
 
         <Card>
           <CardHeader>
-            <CardTitle>What happens after forwarding?</CardTitle>
+            <CardTitle>{t("what_happens_after_forwarding")}</CardTitle>
             <CardDescription>
-              Moneko processes the receipt, saves the expense, and tells you
-              when it is ready to review.
+              {t("moneko_processes_the_receipt_saves_the_expense")}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Accordion type="single" collapsible defaultValue="routing">
               <AccordionItem value="routing">
                 <AccordionTrigger>
-                  Where does the captured expense go?
+                  {t("where_does_the_captured_expense_go")}
                 </AccordionTrigger>
                 <AccordionContent>
-                  It is saved to the default space and wallet you choose during
-                  setup. You can change the transaction later if a receipt
-                  belongs somewhere else.
+                  {t("it_is_saved_to_the_default_space")}
                 </AccordionContent>
               </AccordionItem>
               <AccordionItem value="notification">
-                <AccordionTrigger>How do I know it worked?</AccordionTrigger>
+                <AccordionTrigger>{t("how_do_i_know_it_worked")}</AccordionTrigger>
                 <AccordionContent>
-                  Moneko sends a confirmation email and a phone notification
-                  after the receipt is processed and added to your account.
+                  {t("moneko_sends_a_confirmation_email_and_a")}
                 </AccordionContent>
               </AccordionItem>
               <AccordionItem value="best-results">
                 <AccordionTrigger>
-                  What gives the best results?
+                  {t("what_gives_the_best_results")}
                 </AccordionTrigger>
                 <AccordionContent>
-                  Forward receipts from an approved sender and make sure the
-                  email or attachment includes the merchant, date, and amount.
+                  {t("forward_receipts_from_an_approved_sender_and")}
                 </AccordionContent>
               </AccordionItem>
             </Accordion>
@@ -255,14 +263,15 @@ function EmailReceiptCaptureLanding({ pageData }: { pageData: any }) {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  const Icon =
-    label === "Default routing"
-      ? WalletCards
-      : label === "Sender control"
-        ? ShieldCheck
-        : BellRing;
-
+function Metric({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: typeof BellRing;
+  label: string;
+  value: string;
+}) {
   return (
     <div className="space-y-2">
       <Icon className="text-primary h-5 w-5" aria-hidden="true" />
@@ -275,6 +284,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 
 function EmailReceiptCaptureStructuredData({ pageData }: { pageData: any }) {
+  const t = useT("budgeting-app-slug");
   const pageUrl = `https://moneko.io/budgeting-app/${pageData.slug}`;
   const faq = pageData.landing.faq as Array<{
     question: string;
@@ -287,14 +297,14 @@ function EmailReceiptCaptureStructuredData({ pageData }: { pageData: any }) {
         type="breadcrumb"
         data={[
           { name: "Moneko", url: "https://moneko.io" },
-          { name: "Budgeting App", url: "https://moneko.io/budgeting-app/" },
-          { name: "Email-Based Budgeting", url: pageUrl },
+          { name: t("budgeting_app"), url: "https://moneko.io/budgeting-app/" },
+          { name: t("email_based_budgeting_2"), url: pageUrl },
         ]}
       />
       <StructuredData
         type="software"
         data={{
-          name: "Moneko Email Receipt Capture",
+          name: t("moneko_email_receipt_capture"),
           description: pageData.meta.description,
           url: pageUrl,
           applicationCategory: "FinanceApplication",
@@ -310,9 +320,9 @@ function EmailReceiptCaptureStructuredData({ pageData }: { pageData: any }) {
       <StructuredData
         type="howto"
         data={{
-          name: "How to set up email receipt capture in Moneko",
+          name: t("how_to_set_up_email_receipt_capture"),
           description:
-            "Enable email receipt capture, choose a default space and wallet, approve senders, and forward receipts to Moneko.",
+            t("enable_email_receipt_capture_choose_a_default"),
           totalTime: "PT5M",
           estimatedCost: { currency: "USD", value: "0" },
           steps: pageData.landing.steps.map(

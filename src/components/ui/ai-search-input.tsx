@@ -9,6 +9,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n/react";
 
 interface AISearchInputProps {
   placeholder?: string;
@@ -19,19 +20,22 @@ interface AISearchInputProps {
 }
 
 export function AISearchInput({
-  placeholder = "Ask Moneko to create personalized financial journey for my...",
-  suggestions = [
-    "Help me set up a budget",
-    "How do I start investing?",
-    "Tell me about retirement planning",
-    "What's an emergency fund?",
-    "Explain compound interest",
-    "Tips for saving money",
-  ],
+  placeholder: placeholderProp,
+  suggestions: suggestionsProp,
   className = "",
   showSuggestions = true,
   variant = "default",
 }: AISearchInputProps) {
+  const t = useT("common");
+  const placeholder = placeholderProp ?? t("ask_moneko_to_create_personalized_financial");
+  const suggestions = suggestionsProp ?? [
+    t("suggestion_budget"),
+    t("suggestion_investing"),
+    t("suggestion_retirement"),
+    t("suggestion_emergency_fund"),
+    t("suggestion_compound_interest"),
+    t("suggestion_saving_tips"),
+  ];
   const navigate = useNavigate();
   const [chatQuery, setChatQuery] = useState("");
   const [isAnimating, setIsAnimating] = useState(false);
@@ -151,7 +155,7 @@ export function AISearchInput({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className="text-foreground placeholder:text-muted-foreground h-16 w-full touch-manipulation border-0 !border-none bg-transparent px-4 py-6 text-sm !shadow-none focus:ring-0 focus:outline-none focus-visible:ring-0 focus-visible:outline-none sm:px-6 sm:py-4 sm:text-base"
-            aria-label="Ask a financial question"
+            aria-label={t("ask_a_financial_question")}
             ref={inputRef}
             disabled={isTransitioning}
           />
@@ -161,7 +165,7 @@ export function AISearchInput({
             <div className="pointer-events-none absolute inset-0 flex items-center px-4 sm:px-6">
               <div className="text-primary flex items-center">
                 <span className="mr-1.5 text-sm font-medium sm:mr-2 sm:text-base">
-                  Creating your plan
+                  {t("creating_your_plan")}
                 </span>
                 <div>
                   <FontAwesomeIcon
@@ -182,7 +186,7 @@ export function AISearchInput({
               className="text-muted-foreground mr-1 h-2.5 w-2.5 sm:mr-2 sm:h-3 sm:w-3"
             />
             <span className="text-muted-foreground hidden text-xs font-medium sm:inline">
-              Private
+              {t("private")}
             </span>
           </div>
         </div>
@@ -198,7 +202,7 @@ export function AISearchInput({
             }
           }}
           className="mr-1.5 h-9 w-9 flex-shrink-0 touch-manipulation rounded-lg active:scale-95 sm:mr-2 sm:h-10 sm:w-10 sm:rounded-xl"
-          aria-label="Send message"
+          aria-label={t("send_message")}
           ref={sendButtonRef}
           asChild
         >
@@ -220,7 +224,7 @@ export function AISearchInput({
               className="text-warning h-3 w-3 sm:h-4 sm:w-4"
             />
             <span className="text-muted-foreground dark:text-moneko-foreground text-xs font-medium sm:text-sm">
-              Popular questions to get started
+              {t("popular_questions_to_get_started")}
             </span>
           </div>
           <div className="flex flex-wrap gap-2 sm:gap-3">
@@ -230,7 +234,7 @@ export function AISearchInput({
                 variant="outline"
                 size="sm"
                 onClick={() => handleSuggestionClick(suggestion)}
-                className="hover:border-primary/30 hover:bg-primary/5 touch-manipulation rounded-full text-xs transition-colors duration-200 active:scale-95 sm:text-sm"
+                className="hover:border-primary/30 hover:bg-primary/5 h-auto min-h-8 max-w-full touch-manipulation rounded-full py-1.5 text-xs whitespace-normal transition-colors duration-200 active:scale-95 sm:text-sm"
                 disabled={isTransitioning}
                 asChild
               >

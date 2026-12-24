@@ -7,6 +7,8 @@ import { useAuth } from "@/contexts/auth-context";
 import { toast } from "react-toastify";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { useT } from "@/i18n/react";
+import { translateClient } from "@/i18n/client";
 
 export const Route = createFileRoute("/invites/$token")({
   component: InvitePage,
@@ -97,7 +99,7 @@ function mapInviteData(data: any): InviteData | null {
           ? data.inviter.full_name
           : typeof data.inviter?.email === "string" && data.inviter.email
             ? data.inviter.email
-            : "Someone",
+            : translateClient("invites_token.someone"),
       avatar_url:
         typeof data.inviter?.avatar_url === "string"
           ? data.inviter.avatar_url
@@ -123,6 +125,7 @@ function InviteContent({
   userId: string | null;
   authLoading: boolean;
 }) {
+  const t = useT("invites_token");
   const navigate = useNavigate();
   const [inviteData, setInviteData] = useState<InviteData | null>(null);
   const [isValidating, setIsValidating] = useState(true);
@@ -248,7 +251,7 @@ function InviteContent({
       if (!mountedRef.current) return;
       const session = sessionData.session;
       if (sessionError || !session || session.user.id !== userId) {
-        throw new Error("Your session changed. Please log in again.");
+        throw new Error(t("your_session_changed_please_log_in_again"));
       }
       // Add timeout to prevent infinite loading
       const timeoutPromise = new Promise(
@@ -276,7 +279,7 @@ function InviteContent({
 
       if (data?.error_code === "ALREADY_MEMBER") {
         const mappedData = mapInviteData(data);
-        if (!mappedData) throw new Error("Invalid response from server");
+        if (!mappedData) throw new Error(t("invalid_response_from_server"));
         setInviteData(mappedData);
         acceptedRef.current = true;
         setIsAccepted(true);
@@ -285,12 +288,12 @@ function InviteContent({
 
       if (response.error || data?.valid !== true) {
         throw new Error(
-          data?.error || response.error?.message || "Invalid invitation",
+          data?.error || response.error?.message || t("invalid_invitation"),
         );
       }
 
       const mappedData = mapInviteData(data);
-      if (!mappedData) throw new Error("Invalid response from server");
+      if (!mappedData) throw new Error(t("invalid_response_from_server"));
       setInviteData(mappedData);
       setShowTimeout(false);
       setIsValidating(false);
@@ -302,8 +305,8 @@ function InviteContent({
       if (mountedRef.current) {
         setError(
           err.message === "Request timeout"
-            ? "Request timed out. Check your connection and try again."
-            : err.message || "Failed to validate invitation. Please try again.",
+            ? t("request_timed_out_check_your_connection_and")
+            : err.message || t("failed_to_validate_invitation_please_try_again"),
         );
       }
     } finally {
@@ -335,7 +338,7 @@ function InviteContent({
         timeoutId = setTimeout(() => {
           reject(
             new Error(
-              "Joining timed out. Your membership may already have been saved. Try again to confirm.",
+              t("joining_timed_out_your_membership_may_already"),
             ),
           );
           abortController.abort();
@@ -348,7 +351,7 @@ function InviteContent({
         if (!mountedRef.current || abortController.signal.aborted) return null;
         const session = sessionData.session;
         if (sessionError || !session || session.user.id !== userId) {
-          throw new Error("Your session changed. Please log in again.");
+          throw new Error(t("your_session_changed_please_log_in_again"));
         }
         const response = await supabase.functions.invoke(
           "households-accept-invite",
@@ -371,7 +374,7 @@ function InviteContent({
         throw new Error(
           data?.error ||
             response.error?.message ||
-            "Failed to accept invitation",
+            t("failed_to_accept_invitation"),
         );
       }
       if (
@@ -381,18 +384,18 @@ function InviteContent({
           typeof data.member_id !== "string" ||
           !data.member_id)
       ) {
-        throw new Error("Invalid response from server. Please try again.");
+        throw new Error(t("invalid_response_from_server_please_try_again"));
       }
 
       acceptedRef.current = true;
       setIsAccepted(true);
-      toast.success(`Welcome to ${validatedInvite.household.name}!`);
+      toast.success(t("welcome_to", { name: validatedInvite.household.name }));
     } catch (err: any) {
       if (mountedRef.current) {
         setError(
-          err.message || "Failed to accept invitation. Please try again.",
+          err.message || t("failed_to_accept_invitation_please_try_again"),
         );
-        toast.error("Failed to accept invitation");
+        toast.error(t("failed_to_accept_invitation"));
       }
     } finally {
       clearTimeout(timeoutId);
@@ -474,10 +477,10 @@ function InviteContent({
               <div className="border-primary mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-2 border-t-transparent"></div>
               <p className="text-muted-foreground">
                 {isAccepting
-                  ? "Joining..."
+                  ? t("joining")
                   : isValidating
-                    ? "Validating invitation..."
-                    : "Loading..."}
+                    ? t("validating_invitation")
+                    : t("loading")}
               </p>
             </>
           ) : (
@@ -496,11 +499,10 @@ function InviteContent({
                 </div>
               </div>
               <h2 className="text-foreground mb-3 text-2xl font-light">
-                Taking longer than expected
+                {t("taking_longer_than_expected")}
               </h2>
               <p className="text-muted-foreground mb-8">
-                The invitation validation is taking longer than usual. Please
-                refresh the page to try again.
+                {t("the_invitation_validation_is_taking_longer_than")}
               </p>
               <motion.button
                 onClick={() => window.location.reload()}
@@ -508,7 +510,7 @@ function InviteContent({
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.99 }}
               >
-                Refresh Page
+                {t("refresh_page")}
               </motion.button>
             </motion.div>
           )}
@@ -545,7 +547,7 @@ function InviteContent({
             </div>
           </div>
           <h1 className="text-foreground mb-3 text-2xl font-light">
-            {inviteData ? "Couldn't Join" : "Invalid Invitation"}
+            {inviteData ? t("couldnt_join") : t("invalid_invitation_2")}
           </h1>
           <p className="text-muted-foreground mb-8">{error}</p>
           <motion.button
@@ -557,7 +559,7 @@ function InviteContent({
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
           >
-            Try Again
+            {t("try_again")}
           </motion.button>
           <motion.button
             onClick={() => navigate({ to: "/" })}
@@ -565,7 +567,7 @@ function InviteContent({
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
           >
-            Go to Homepage
+            {t("go_to_homepage")}
           </motion.button>
         </motion.div>
       </div>
@@ -605,13 +607,12 @@ function InviteContent({
             </div>
           </motion.div>
           <h1 className="text-foreground mb-3 text-3xl font-light">
-            You're In! 🎉
+            {t("youre_in")}
           </h1>
           <p className="text-muted-foreground mb-8">
-            You've successfully joined{" "}
-            <span className="text-foreground font-medium">
+            {t.rich("youve_successfully_joined", [<span className="text-foreground font-medium">
               {inviteData.household.name}
-            </span>
+            </span>])}
           </p>
 
           <div className="mb-8 space-y-3">
@@ -634,7 +635,7 @@ function InviteContent({
                   d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
                 />
               </svg>
-              Open in Moneko App
+              {t("open_in_moneko_app")}
             </motion.button>
 
             <motion.button
@@ -643,12 +644,12 @@ function InviteContent({
               whileHover={{ scale: 1.01 }}
               whileTap={{ scale: 0.99 }}
             >
-              Go to Dashboard
+              {t("go_to_dashboard")}
             </motion.button>
           </div>
 
           <div className="text-muted-foreground text-sm">
-            <p className="mb-3">Don't have the app yet?</p>
+            <p className="mb-3">{t("dont_have_the_app_yet")}</p>
             <div className="flex flex-col items-center gap-3">
               <AppleDownloadButton />
               <AndroidDownloadButton />
@@ -676,10 +677,10 @@ function InviteContent({
             <div className="border-primary mx-auto h-12 w-12 animate-spin rounded-full border-2 border-t-transparent"></div>
           </div>
           <h2 className="text-foreground mb-3 text-2xl font-light">
-            Opening Moneko App...
+            {t("opening_moneko_app")}
           </h2>
           <p className="text-muted-foreground mb-6">
-            If the app doesn't open automatically, you can continue on the web.
+            {t("if_the_app_doesnt_open_automatically_you")}
           </p>
           <motion.button
             onClick={() => setAttemptedAppOpen(false)}
@@ -687,7 +688,7 @@ function InviteContent({
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
           >
-            Continue on Web
+            {t("continue_on_web")}
           </motion.button>
         </motion.div>
       </div>
@@ -727,17 +728,15 @@ function InviteContent({
               transition={{ delay: 0.1, duration: 0.4 }}
             >
               <h1 className="text-foreground mb-2 text-3xl font-light">
-                Join {inviteData.household.name}
+                {t.rich("join", [], { name: inviteData.household.name })}
               </h1>
               <p className="text-muted-foreground">
-                You've been invited to collaborate on household finances
+                {t("youve_been_invited_to_collaborate_on_household")}
               </p>
               <p className="text-muted-foreground mt-2 text-sm">
-                You'll join as{" "}
                 {inviteData.invite.invited_role === "admin"
-                  ? "an admin"
-                  : "a member"}
-                .
+                  ? t("join_as_admin")
+                  : t("join_as_member")}
               </p>
             </motion.div>
 
@@ -764,7 +763,7 @@ function InviteContent({
                 )}
                 <div className="flex-1">
                   <p className="text-muted-foreground mb-1 text-sm">
-                    Invited by
+                    {t("invited_by")}
                   </p>
                   <p className="text-foreground text-lg font-medium">
                     {inviteData.inviter.full_name}
@@ -789,18 +788,18 @@ function InviteContent({
               transition={{ delay: 0.3, duration: 0.4 }}
             >
               <h3 className="text-foreground mb-6 text-lg font-medium">
-                What you can do together
+                {t("what_you_can_do_together")}
               </h3>
               <div className="space-y-4">
                 {[
                   {
-                    text: "Track shared budgets and spending goals",
+                    text: t("track_shared_budgets_and_spending_goals"),
                     delay: 0.35,
                   },
-                  { text: "Split expenses fairly and easily", delay: 0.4 },
-                  { text: "Collaborate on financial decisions", delay: 0.45 },
+                  { text: t("split_expenses_fairly_and_easily"), delay: 0.4 },
+                  { text: t("collaborate_on_financial_decisions"), delay: 0.45 },
                   {
-                    text: "Keep your privacy with fine-grained sharing controls",
+                    text: t("keep_your_privacy_with_fine_grained_sharing"),
                     delay: 0.5,
                   },
                 ].map((item, index) => (
@@ -849,7 +848,7 @@ function InviteContent({
                 {isAccepting ? (
                   <>
                     <div className="border-primary-foreground h-5 w-5 animate-spin rounded-full border-2 border-t-transparent"></div>
-                    <span>Joining...</span>
+                    <span>{t("joining")}</span>
                   </>
                 ) : (
                   <>
@@ -866,7 +865,7 @@ function InviteContent({
                         d="M5 13l4 4L19 7"
                       />
                     </svg>
-                    <span>Accept Invitation</span>
+                    <span>{t("accept_invitation")}</span>
                   </>
                 )}
               </motion.button>
@@ -877,7 +876,7 @@ function InviteContent({
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.99 }}
               >
-                Decline
+                {t("decline")}
               </motion.button>
             </motion.div>
 
@@ -888,8 +887,7 @@ function InviteContent({
               animate={{ opacity: 1 }}
               transition={{ delay: 0.6, duration: 0.4 }}
             >
-              By joining this household, you agree to share financial
-              information according to your privacy settings.
+              {t("by_joining_this_household_you_agree_to")}
             </motion.p>
           </div>
         </div>

@@ -7,6 +7,7 @@ import { useSubscription } from '@/hooks/use-subscription';
 import * as m from 'framer-motion/m';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
+import { useT } from "@/i18n/react";
 
 interface UserAvatarProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -47,6 +48,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   onClick,
   className = ''
 }) => {
+  const t = useT("common");
   const { user } = useAuth();
   const { avatarUrl, isAvatarLoading } = useAvatar();
   const { isActive } = useSubscription(user?.id);
@@ -80,7 +82,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
             <>
               <AvatarImage 
                 src={avatarUrl && avatarUrl !== 'SKIPPED' && !imgError ? avatarUrl : undefined}
-                alt={user.user_metadata?.full_name || 'User Avatar'}
+                alt={user.user_metadata?.full_name || t("user_avatar")}
                 onError={() => setImgError(true)}
               />
               <AvatarFallback className="bg-gradient-to-br from-moneko-primary to-moneko-secondary text-white font-semibold">

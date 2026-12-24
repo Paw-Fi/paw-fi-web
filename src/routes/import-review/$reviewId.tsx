@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AlertCircle, ArrowRight, Check, FileText, X } from "lucide-react";
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/import-review/$reviewId")({
   component: ImportReviewPage,
@@ -94,6 +95,7 @@ function openDesktopApp(reviewId: string, secret: string) {
 }
 
 function ImportReviewPage() {
+  const t = useT("import-review_reviewId");
   const { reviewId } = Route.useParams();
   const [review, setReview] = useState<Review | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -161,7 +163,7 @@ function ImportReviewPage() {
     if (!isCurrentReview()) return;
     if (error || !data) {
       setIsSubmitting(false);
-      setRequestError("This review link is unavailable or has expired.");
+      setRequestError(t("this_review_link_is_unavailable_or_has"));
       return;
     }
     if (data.status === "processing") {
@@ -213,7 +215,7 @@ function ImportReviewPage() {
       if (!isCurrentReview()) return;
       if (error || !data) {
         setRequestError(
-          "We could not confirm this import. Your choices are unchanged; please try again.",
+          t("we_could_not_confirm_this_import_your"),
         );
         return;
       }
@@ -282,11 +284,11 @@ function ImportReviewPage() {
             <AlertCircle className="h-10 w-10 text-slate-500" strokeWidth={2} />
           </div>
           <h1 className="mb-4 text-4xl font-medium tracking-tight text-slate-900 dark:text-slate-50">
-            {requestError ? "Link Unavailable" : "Invalid Link"}
+            {requestError ? t("link_unavailable") : t("invalid_link")}
           </h1>
           <p className="max-w-md text-lg leading-relaxed text-slate-500 dark:text-slate-400">
             {requestError ??
-              "This secure link is invalid or has already been removed from this browser."}
+              t("this_secure_link_is_invalid_or_has")}
           </p>
         </div>
       </ReviewShell>
@@ -332,11 +334,10 @@ function ImportReviewPage() {
     <ReviewShell>
       <div className="mt-8 mb-16 md:mb-24">
         <h1 className="text-4xl font-medium tracking-tight text-slate-900 md:text-5xl dark:text-slate-50">
-          Review Required
+          {t("review_required")}
         </h1>
         <p className="mt-4 max-w-xl text-lg leading-relaxed text-slate-500 dark:text-slate-400">
-          We need a few clarifications before we can save these transactions to
-          your account.
+          {t("we_need_a_few_clarifications_before_we")}
         </p>
       </div>
 
@@ -344,13 +345,12 @@ function ImportReviewPage() {
 
       {destinations.length > 0 && (
         <fieldset className="mb-16 rounded-2xl bg-amber-50/60 p-6 dark:bg-amber-500/10">
-          <legend className="sr-only">Choose where to save</legend>
+          <legend className="sr-only">{t("choose_where_to_save")}</legend>
           <h2 className="text-lg font-medium text-slate-900 dark:text-white">
-            Choose where to save
+            {t("choose_where_to_save")}
           </h2>
           <p className="mt-2 mb-6 text-base leading-relaxed text-slate-600 dark:text-slate-300">
-            The Space this import was for is no longer available to you. Choose
-            where to save these transactions, or discard them.
+            {t("the_space_this_import_was_for_is")}
           </p>
           <div className="flex flex-col gap-3">
             {destinations.map((destination) => {
@@ -381,8 +381,8 @@ function ImportReviewPage() {
                     )}
                   >
                     {destination.kind === "personal"
-                      ? "Personal"
-                      : (destination.name ?? "Space")}
+                      ? t("personal")
+                      : (destination.name ?? t("space"))}
                   </span>
                   {isSelected ? (
                     <Check
@@ -433,14 +433,20 @@ function ImportReviewPage() {
                       ) : (
                         <AlertCircle className="h-5 w-5" />
                       )}
-                      {finalItemLabel(item.saveStatus)}
+                      {t(finalItemLabel(item.saveStatus))}
                     </p>
                   ) : (
                   <div className="flex flex-col gap-10">
                     {item.issues.map((issue) => (
                       <div key={issue.field}>
                         <h4 className="mb-4 text-xs font-semibold tracking-widest text-slate-400 uppercase dark:text-slate-500">
-                          Confirm {issue.field}
+                          {{
+                            amount: t("confirm_amount"),
+                            currency: t("confirm_currency"),
+                            type: t("confirm_type"),
+                            date: t("confirm_date"),
+                          }[issue.field] ??
+                            t("confirm", { field: issue.field })}
                         </h4>
                         <div className="flex flex-col gap-3">
                           {issue.choices.map((choice) => {
@@ -545,7 +551,7 @@ function ImportReviewPage() {
                           <X className="h-4 w-4" strokeWidth={2.5} />
                         </div>
                         <span className="text-sm font-medium">
-                          Discard this transaction
+                          {t("discard_this_transaction")}
                         </span>
                       </label>
                     </div>
@@ -582,7 +588,7 @@ function ImportReviewPage() {
             disabled={!complete || isSubmitting}
             onClick={submit}
           >
-            {isSubmitting ? "Importing..." : "Complete Import"}
+            {isSubmitting ? t("importing") : t("complete_import")}
             {!isSubmitting && <ArrowRight className="ml-2 h-5 w-5" />}
           </Button>
           {!MOBILE_USER_AGENT_PATTERN.test(navigator.userAgent) && (
@@ -593,7 +599,7 @@ function ImportReviewPage() {
               disabled={isSubmitting}
               onClick={() => openDesktopApp(reviewId, token)}
             >
-              Open in Moneko Desktop
+              {t("open_in_moneko_desktop")}
             </Button>
           )}
         </div>
@@ -614,9 +620,9 @@ function isSavedItem(item: ReviewItem) {
 }
 
 function finalItemLabel(status: string | undefined) {
-  if (status === "saved" || status === "duplicate") return "Already saved";
-  if (status === "declined") return "Discarded";
-  return "Could not be saved";
+  if (status === "saved" || status === "duplicate") return "already_saved";
+  if (status === "declined") return "discarded";
+  return "could_not_be_saved";
 }
 
 function ReviewResult({
@@ -628,15 +634,16 @@ function ReviewResult({
   onOpenApp: () => void;
   onOpenDesktop: () => void;
 }) {
+  const t = useT("import-review_reviewId");
   const isCompleted = review.status === "completed";
   const isExpired = review.status === "expired";
   const title = isCompleted
-    ? "Import Completed"
+    ? t("import_completed")
     : review.status === "declined"
-      ? "Import Declined"
+      ? t("import_declined")
       : isExpired
-        ? "Link Expired"
-        : "Import Failed";
+        ? t("link_expired")
+        : t("import_failed");
 
   return (
     <ReviewShell>
@@ -662,7 +669,7 @@ function ReviewResult({
           {title}
         </h1>
         <p className="mx-auto max-w-md text-lg leading-relaxed text-slate-500">
-          {resultCopy(review.status)}
+          {t(resultCopy(review.status))}
         </p>
 
         {isCompleted && (
@@ -672,7 +679,7 @@ function ReviewResult({
               className="rounded-full px-8 py-6 text-base font-medium"
               onClick={onOpenApp}
             >
-              Open Moneko
+              {t("open_moneko")}
               <ArrowRight className="ml-2 h-5 w-5" />
             </Button>
             {!MOBILE_USER_AGENT_PATTERN.test(navigator.userAgent) && (
@@ -682,7 +689,7 @@ function ReviewResult({
                 className="rounded-full px-8 py-6 text-base font-medium"
                 onClick={onOpenDesktop}
               >
-                Open in Moneko Desktop
+                {t("open_in_moneko_desktop")}
                 <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
             )}
@@ -695,7 +702,7 @@ function ReviewResult({
       {review.items.length > 0 && (
         <div className="mt-20">
           <h2 className="mb-8 text-xl font-medium tracking-tight text-slate-900 dark:text-white">
-            Import Summary
+            {t("import_summary")}
           </h2>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {review.items.map((item) => (
@@ -709,14 +716,14 @@ function ReviewResult({
                     <>
                       <div className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
                       <span className="text-slate-900 dark:text-slate-100">
-                        Logged successfully
+                        {t("logged_successfully")}
                       </span>
                     </>
                   ) : (
                     <>
                       <div className="h-2.5 w-2.5 rounded-full bg-slate-400" />
                       <span className="text-slate-500 dark:text-slate-400">
-                        {resultItemLabel(item.saveStatus)}
+                        {t(resultItemLabel(item.saveStatus))}
                       </span>
                     </>
                   )}
@@ -731,6 +738,7 @@ function ReviewResult({
 }
 
 function ReviewSourceCard({ source }: { source: ReviewSource }) {
+  const t = useT("import-review_reviewId");
   const hasDetails =
     source?.senderEmail ||
     source?.subjectLine ||
@@ -742,23 +750,23 @@ function ReviewSourceCard({ source }: { source: ReviewSource }) {
     <div className="mb-20 grid grid-cols-1 gap-8 border-y border-slate-100 py-8 md:grid-cols-3 dark:border-slate-800/60">
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold tracking-widest text-slate-400 uppercase">
-          Source
+          {t("source")}
         </span>
         <span className="text-base text-slate-900 dark:text-slate-100">
-          {source.senderEmail || "Unknown Sender"}
+          {source.senderEmail || t("unknown_sender")}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold tracking-widest text-slate-400 uppercase">
-          Date
+          {t("date")}
         </span>
         <span className="text-base text-slate-900 dark:text-slate-100">
-          {source.receivedAt ? formatReviewDate(source.receivedAt) : "Unknown"}
+          {source.receivedAt ? formatReviewDate(source.receivedAt) : t("unknown")}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold tracking-widest text-slate-400 uppercase">
-          Documents
+          {t("documents")}
         </span>
         <div className="mt-1 flex flex-col gap-2">
           {source.files?.map((file) => (
@@ -780,11 +788,12 @@ function TransactionContextCard({
 }: {
   transaction: ReviewTransaction;
 }) {
+  const t = useT("import-review_reviewId");
   if (!transaction || Object.keys(transaction).length === 0) return null;
   const title =
     transaction.merchant ||
     transaction.description ||
-    "Transaction awaiting review";
+    t("transaction_awaiting_review");
   const details = [
     transaction.type && titleCase(transaction.type),
     transaction.category && titleCase(transaction.category),
@@ -836,23 +845,23 @@ function ReviewShell({ children }: { children: ReactNode }) {
 
 function resultCopy(status: string) {
   if (status === "completed") {
-    return "The transactions below were securely added to your account.";
+    return "the_transactions_below_were_securely_added_to";
   }
   if (status === "declined") {
-    return "This transaction was discarded and will not be imported.";
+    return "this_transaction_was_discarded_and_will_not";
   }
   if (status === "expired") {
-    return "For your security, this review link has expired. Please initiate a new import.";
+    return "for_your_security_this_review_link_has";
   }
-  if (status === "failed") return "This transaction could not be imported.";
-  return "This review link is currently unavailable.";
+  if (status === "failed") return "this_transaction_could_not_be_imported";
+  return "this_review_link_is_currently_unavailable";
 }
 
 function resultItemLabel(status?: string) {
-  if (status === "duplicate") return "Already logged";
-  if (status === "declined") return "Not imported";
-  if (status === "failed") return "Could not log";
-  return "Processed";
+  if (status === "duplicate") return "already_logged";
+  if (status === "declined") return "not_imported";
+  if (status === "failed") return "could_not_log";
+  return "processed";
 }
 
 function formatReviewAmount(amount: number, currency?: string) {

@@ -1,5 +1,6 @@
 import { Chart as ChartJS, ArcElement, LineElement, BarElement, PointElement, LinearScale, CategoryScale, RadialLinearScale, LogarithmicScale, TimeScale, TimeSeriesScale, Decimation, Filler, Legend, Title, Tooltip, SubTitle } from 'chart.js';
 import { Line } from 'react-chartjs-2';
+import { useT } from "@/i18n/react";
 
 ChartJS.register(
   ArcElement,
@@ -35,6 +36,7 @@ export interface LineChartProps {
 }
 
 export function LineChart({ labels, datasets, title }: LineChartProps) {
+  const t = useT("common");
   const chartData = {
     labels,
     datasets: datasets.map((ds) => ({
@@ -113,10 +115,10 @@ export function LineChart({ labels, datasets, title }: LineChartProps) {
   };
 
   return (
-    <div className="w-full flex flex-col items-center" aria-label={title || 'Line chart'} role="img">
+    <div className="w-full flex flex-col items-center" aria-label={title || t("line_chart")} role="img">
       <span className="sr-only">
         {title ? `${title}. ` : ''}
-        This chart shows trends over time: {datasets.map((ds) => `${ds.label}`).join(', ')}.
+        {t("this_chart_shows_trends_over_time")}{" "}{datasets.map((ds) => `${ds.label}`).join(', ')}.
       </span>
       <div className="w-full max-w-2xl">
         <Line data={chartData} options={options} />

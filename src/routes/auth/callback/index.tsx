@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 
 import { useAvatar } from "@/hooks/use-avatar";
 import { supabase } from "@/lib/supabase";
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/auth/callback/")({
   component: AuthCallback,
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/auth/callback/")({
 });
 
 function AuthCallback() {
+  const t = useT("auth_callback");
   const navigate = useNavigate();
   const { next } = Route.useSearch();
   const { shouldPromptForAvatar } = useAvatar();
@@ -77,7 +79,7 @@ function AuthCallback() {
             to: "/login",
             search: {
               redirect: next,
-              error: "Authentication failed. Please try again.",
+              error: t("authentication_failed_please_try_again"),
             },
           });
           return;
@@ -90,7 +92,7 @@ function AuthCallback() {
             to: "/login",
             search: {
               redirect: next,
-              error: "Authentication session could not be established",
+              error: t("authentication_session_could_not_be_established"),
             },
           });
           return;
@@ -102,7 +104,7 @@ function AuthCallback() {
           to: "/login",
           search: {
             redirect: next,
-            error: "An unexpected error occurred during authentication",
+            error: t("an_unexpected_error_occurred_during"),
           },
         });
       }
@@ -115,7 +117,7 @@ function AuthCallback() {
     <div className="flex min-h-screen items-center justify-center">
       <div className="text-center">
         <div className="border-primary mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-b-2"></div>
-        <p className="text-muted-foreground">Completing authentication...</p>
+        <p className="text-muted-foreground">{t("completing_authentication")}</p>
       </div>
     </div>
   );

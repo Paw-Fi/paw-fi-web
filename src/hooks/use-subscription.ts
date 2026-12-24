@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
+import { translateClient } from "@/i18n/client";
 
 // Define types for subscription data
 interface Subscription {
@@ -126,7 +127,7 @@ const getDaysUntil = (dateIso: string | null) => {
 const fetchSubscription = async (
   userId: string | undefined,
 ): Promise<SubscriptionData> => {
-  if (!userId) throw new Error("User ID is required");
+  if (!userId) throw new Error(translateClient("app.user_id_is_required"));
 
   console.log("Fetching subscription for user ID:", userId);
 
@@ -139,7 +140,7 @@ const fetchSubscription = async (
 
   if (error) {
     console.error("Error fetching subscription:", error);
-    throw new Error(`Failed to fetch subscription data: ${error.message}`);
+    throw new Error(translateClient("app.failed_to_fetch_subscription_data", { message: error.message }));
   }
 
   console.log("Subscription data received:", data);
@@ -171,7 +172,7 @@ const previewSubscriptionChange = async ({
     if (error) {
       // Try to get the error message from context or data
       let errorMessage =
-        "Failed to preview subscription change. Please try again.";
+        translateClient("app.failed_to_preview_subscription_change_please_try");
 
       // The actual error message might be in the data even when there's an error
       if (data && typeof data === "object" && "error" in data) {
@@ -197,7 +198,7 @@ const previewSubscriptionChange = async ({
     if (err instanceof Error) {
       throw err;
     }
-    throw new Error("Failed to preview subscription change. Please try again.");
+    throw new Error(translateClient("app.failed_to_preview_subscription_change_please_try"));
   }
 };
 
@@ -219,7 +220,7 @@ const updateSubscription = async ({
     // If there's a network/request error
     if (error) {
       // Try to get the error message from context or data
-      let errorMessage = "Failed to update subscription. Please try again.";
+      let errorMessage = translateClient("app.failed_to_update_subscription_please_try_again");
 
       // The actual error message might be in the data even when there's an error
       if (data && typeof data === "object" && "error" in data) {
@@ -245,7 +246,7 @@ const updateSubscription = async ({
     if (err instanceof Error) {
       throw err;
     }
-    throw new Error("Failed to update subscription. Please try again.");
+    throw new Error(translateClient("app.failed_to_update_subscription_please_try_again"));
   }
 };
 

@@ -26,19 +26,22 @@ import {
   RelatedResources,
   getRelatedResourcesForCalculator,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/calculators/investment-calculator")({
   component: InvestmentCalculatorPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators_investment-calculator");
     // Use the canonical helper to ensure consistent URLs
     const routePath = "/calculators/investment-calculator";
     const pageUrl = getCanonicalUrl(routePath);
     const meta = seo({
-      title: "Investment Calculator - Portfolio Growth Projections | Moneko",
+      title: t("investment_calculator_portfolio_growth"),
       description:
-        "Calculate investment returns and portfolio growth over time. Project your wealth building with different contribution amounts, rates of return, and time horizons.",
+        t("calculate_investment_returns_and_portfolio"),
       keywords:
-        "investment calculator, investment return calculator, portfolio calculator, investment growth calculator, stock market calculator, wealth building calculator, investment projections",
+        t("investment_calculator_investment_return"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -56,6 +59,7 @@ export const Route = createFileRoute("/calculators/investment-calculator")({
 });
 
 function InvestmentCalculatorPage() {
+  const t = useT("calculators_investment-calculator");
   const navigate = useNavigate();
   const screenshotData = getCalculatorScreenshotData("investment-calculator");
 
@@ -65,9 +69,9 @@ function InvestmentCalculatorPage() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Investment Growth and Plan Your Portfolio",
+          name: t("how_to_calculate_investment_growth_and_plan"),
           description:
-            "Step-by-step guide to calculate investment growth, project portfolio performance, and plan your wealth-building strategy with different investment scenarios.",
+            t("step_by_step_guide_to_calculate_investment"),
           totalTime: "PT8M",
           estimatedCost: {
             currency: "USD",
@@ -76,43 +80,43 @@ function InvestmentCalculatorPage() {
           image: screenshotData.screenshot,
           steps: [
             {
-              name: "Set Your Initial Investment Amount",
-              text: "Enter the amount you plan to invest initially. This is your starting principal that will begin generating returns immediately.",
+              name: t("set_your_initial_investment_amount"),
+              text: t("enter_the_amount_you_plan_to_invest"),
               url: "https://moneko.io/calculators/investment-calculator#initial-amount",
             },
             {
-              name: "Plan Your Regular Contributions",
-              text: "Decide how much you'll add monthly or annually to your investment. Consistent contributions maximize compound growth over time.",
+              name: t("plan_your_regular_contributions"),
+              text: t("decide_how_much_youll_add_monthly_or"),
               url: "https://moneko.io/calculators/investment-calculator#contributions",
             },
             {
-              name: "Estimate Your Expected Return Rate",
-              text: "Input a realistic annual return rate based on your investment strategy. Use historical averages: 7-10% for stocks, 4-6% for bonds.",
+              name: t("estimate_your_expected_return_rate"),
+              text: t("input_a_realistic_annual_return_rate_based"),
               url: "https://moneko.io/calculators/investment-calculator#return-rate",
             },
             {
-              name: "Choose Your Investment Timeline",
-              text: "Select how long you plan to invest. Longer timelines allow for more growth and can weather short-term market volatility.",
+              name: t("choose_your_investment_timeline"),
+              text: t("select_how_long_you_plan_to_invest"),
               url: "https://moneko.io/calculators/investment-calculator#timeline",
             },
             {
-              name: "Consider Tax Implications",
-              text: "Factor in whether investments are in taxable accounts or tax-advantaged accounts like 401(k)s or IRAs for accurate projections.",
+              name: t("consider_tax_implications"),
+              text: t("factor_in_whether_investments_are_in_taxable"),
               url: "https://moneko.io/calculators/investment-calculator#taxes",
             },
             {
-              name: "Analyze Your Growth Projection",
-              text: "Review the calculator results showing future value, total contributions, and investment gains. Use charts to visualize growth over time.",
+              name: t("analyze_your_growth_projection"),
+              text: t("review_the_calculator_results_showing_future"),
               url: "https://moneko.io/calculators/investment-calculator#results",
             },
             {
-              name: "Compare Different Scenarios",
-              text: "Test various contribution amounts, timelines, and return rates to find the optimal investment strategy for your goals.",
+              name: t("compare_different_scenarios"),
+              text: t("test_various_contribution_amounts_timelines_and"),
               url: "https://moneko.io/calculators/investment-calculator#scenarios",
             },
             {
-              name: "Create Your Investment Action Plan",
-              text: "Use the results to choose investment accounts, set up automatic contributions, and select appropriate investment vehicles.",
+              name: t("create_your_investment_action_plan"),
+              text: t("use_the_results_to_choose_investment_accounts"),
               url: "https://moneko.io/calculators/investment-calculator#action-plan",
             },
           ],
@@ -123,13 +127,13 @@ function InvestmentCalculatorPage() {
       <StructuredData
         type="software"
         data={{
-          name: "Investment Growth Calculator",
+          name: t("investment_growth_calculator"),
           description:
-            "Comprehensive investment calculator for projecting portfolio growth, comparing investment scenarios, and planning wealth-building strategies with compound returns.",
+            t("comprehensive_investment_calculator_for"),
           url: "https://moneko.io/calculators/investment-calculator",
           applicationCategory: "FinanceApplication",
           operatingSystem: "Any",
-          requirements: "Web Browser, JavaScript enabled",
+          requirements: t("web_browser_javascript_enabled"),
           softwareVersion: "2.1",
           screenshot: screenshotData.screenshot,
           publisher: {
@@ -146,99 +150,98 @@ function InvestmentCalculatorPage() {
           <BreadCrumbsHeader />
         </div>
         <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-          Investment Growth Calculator
+          {t("investment_growth_calculator")}
         </h1>
         <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-          Project your investment growth over time and compare different
-          scenarios to optimize your wealth-building strategy.
+          {t("project_your_investment_growth_over_time_and")}
         </p>
         <InvestmentCalculator />
 
         {/* AI-Optimized Content Blocks */}
         <div className="mt-12 space-y-8">
           <KeyTakeaways
-            title="Investment Growth Key Takeaways"
+            title={t("investment_growth_key_takeaways")}
             points={[
-              "Time in the market beats timing the market - longer investment periods typically yield better results",
-              "Regular contributions through dollar-cost averaging reduce the impact of market volatility",
-              "Compound interest is most powerful when you start early and remain consistent",
-              "Diversified portfolios typically provide better risk-adjusted returns than individual stocks",
-              "Tax-advantaged accounts like 401(k)s and IRAs significantly boost long-term investment growth",
-              "Higher potential returns usually come with higher risk - balance growth with your risk tolerance",
+              t("time_in_the_market_beats_timing_the"),
+              t("regular_contributions_through_dollar_cost"),
+              t("compound_interest_is_most_powerful_when_you"),
+              t("diversified_portfolios_typically_provide_better"),
+              t("tax_advantaged_accounts_like_401_k_s"),
+              t("higher_potential_returns_usually_come_with"),
             ]}
           />
 
           <QuickFacts
-            title="Investment Quick Facts"
+            title={t("investment_quick_facts")}
             facts={[
               {
-                label: "Historical Stock Market Return",
-                value: "10% annually",
+                label: t("historical_stock_market_return"),
+                value: t("10_annually"),
                 description:
-                  "S&P 500 average annual return since 1957 (including dividends)",
+                  t("s_p_500_average_annual_return_since"),
               },
               {
-                label: "Inflation Impact",
-                value: "3% annually",
+                label: t("inflation_impact"),
+                value: t("3_annually"),
                 description:
-                  "Long-term inflation rate that reduces purchasing power over time",
+                  t("long_term_inflation_rate_that_reduces_purchasing"),
               },
               {
-                label: "Dollar-Cost Averaging Benefit",
-                value: "2-4% improvement",
+                label: t("dollar_cost_averaging_benefit"),
+                value: t("2_4_improvement"),
                 description:
-                  "Potential return improvement from consistent monthly investing",
+                  t("potential_return_improvement_from_consistent"),
               },
               {
-                label: "Early Start Advantage",
-                value: "2-3x more wealth",
+                label: t("early_start_advantage"),
+                value: t("2_3x_more_wealth"),
                 description:
-                  "Starting at 25 vs 35 can result in 2-3 times more retirement wealth",
+                  t("starting_at_25_vs_35_can_result"),
               },
             ]}
           />
 
           <AtAGlance
-            title="Investment Planning at a Glance"
+            title={t("investment_planning_at_a_glance")}
             items={[
               {
-                category: "Best Investment Timeline",
+                category: t("best_investment_timeline"),
                 details:
-                  "5+ years minimum, 10+ years ideal for stocks, 20+ years optimal for wealth building",
+                  t("5_years_minimum_10_years_ideal_for"),
               },
               {
-                category: "Recommended Asset Allocation",
+                category: t("recommended_asset_allocation"),
                 details:
-                  "Age-based rule: 100 minus your age in stocks, remainder in bonds",
+                  t("age_based_rule_100_minus_your_age"),
               },
               {
-                category: "Tax-Advantaged Options",
+                category: t("tax_advantaged_options"),
                 details:
-                  "401(k), IRA, Roth IRA, HSA - prioritize these for maximum growth",
+                  t("401_k_ira_roth_ira_hsa_prioritize"),
               },
               {
-                category: "Risk vs Return",
+                category: t("risk_vs_return"),
                 details:
-                  "Conservative (3-5%), Moderate (6-8%), Aggressive (8-12%) annual returns",
+                  t("conservative_3_5_moderate_6_8_aggressive"),
               },
               {
-                category: "Portfolio Rebalancing",
+                category: t("portfolio_rebalancing"),
                 details:
-                  "Review annually, rebalance when allocations drift 5-10% from targets",
+                  t("review_annually_rebalance_when_allocations_drift"),
               },
             ]}
           />
 
           <FinancialTips
-            title="Smart Investment Strategies"
+            title={t("smart_investment_strategies")}
             level="intermediate"
             tips={[
-              "Start with index funds for instant diversification and low fees",
-              "Maximize employer 401(k) match before investing elsewhere - it's free money",
-              "Use target-date funds if you prefer hands-off investment management",
-              "Keep 3-6 months expenses in high-yield savings before aggressive investing",
-              "Don't panic during market downturns - historically, patience has been rewarded",
-              "Consider Roth accounts when young and in lower tax brackets",
+              t("start_with_index_funds_for_instant"),
+              t("maximize_employer_401_k_match_before_investing"),
+              t("use_target_date_funds_if_you_prefer"),
+              t("keep_3_6_months_expenses_in_high"),
+              t("dont_panic_during_market_downturns_historically"),
+              t("consider_roth_accounts_when_young_and_in"),
             ]}
           />
         </div>
@@ -246,7 +249,7 @@ function InvestmentCalculatorPage() {
         {/* Current Market Data Tables */}
         <div className="mt-12 space-y-8">
           <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-            Current Investment Returns & Market Data (September 2025)
+            {t("current_investment_returns_market_data_september")}
           </h2>
 
           <InvestmentReturnsBenchmarks />
@@ -259,35 +262,35 @@ function InvestmentCalculatorPage() {
           data={[
             {
               question:
-                "What's a realistic return rate to use for investment calculations?",
+                t("whats_a_realistic_return_rate_to_use"),
               answer:
-                "For long-term planning, use 7-10% for stock-heavy portfolios, 4-6% for conservative bond portfolios, and 6-8% for balanced portfolios. The S&P 500 has averaged about 10% annually since 1957, but individual results vary based on timing and market conditions.",
+                t("for_long_term_planning_use_7_10"),
             },
             {
-              question: "How much should I invest each month?",
+              question: t("how_much_should_i_invest_each_month"),
               answer:
-                "Financial experts recommend investing 10-20% of your gross income. Start with what you can afford consistently - even $50-100 monthly can build significant wealth over decades through compound growth. Increase contributions gradually as your income grows.",
+                t("financial_experts_recommend_investing_10_20_of"),
             },
             {
-              question: "Should I invest in a 401(k) or IRA first?",
+              question: t("should_i_invest_in_a_401_k"),
               answer:
-                "First, contribute enough to your 401(k) to get the full employer match. Then consider maxing out a Roth IRA ($6,500 for 2024) for tax-free growth. Finally, return to your 401(k) to reach the annual limit ($22,500 for 2024, $30,000 if 50+).",
+                t("first_contribute_enough_to_your_401_k"),
             },
             {
               question:
-                "What's the difference between Roth and traditional retirement accounts?",
+                t("whats_the_difference_between_roth_and"),
               answer:
-                "Traditional accounts offer tax deductions now but taxable withdrawals in retirement. Roth accounts use after-tax dollars but provide tax-free growth and withdrawals. Choose Roth if you're in a lower tax bracket now than you expect in retirement.",
+                t("traditional_accounts_offer_tax_deductions_now"),
             },
             {
-              question: "How do I start investing with little money?",
+              question: t("how_do_i_start_investing_with_little"),
               answer:
-                "Many brokerages now offer no minimum investments and fractional shares. Start with broad market index funds or ETFs, which provide instant diversification. Even $25-50 monthly can grow significantly over time through dollar-cost averaging and compound interest.",
+                t("many_brokerages_now_offer_no_minimum_investments"),
             },
             {
-              question: "Should I pay off debt before investing?",
+              question: t("should_i_pay_off_debt_before_investing"),
               answer:
-                "Pay off high-interest debt (credit cards, personal loans) before investing. For moderate-rate debt like student loans (4-6%), you can invest simultaneously since potential investment returns may exceed the debt interest rate. Always maintain an emergency fund first.",
+                t("pay_off_high_interest_debt_credit_cards"),
             },
           ]}
         />
@@ -296,7 +299,7 @@ function InvestmentCalculatorPage() {
 
         <RelatedResources
           className="mt-12"
-          title="Related guides and calculators"
+          title={t("related_guides_and_calculators")}
           resources={getRelatedResourcesForCalculator(
             "/calculators/investment-calculator",
           )}

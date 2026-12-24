@@ -33,20 +33,27 @@ import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import { localizeSync } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 // SEO Constants
-const META_TITLE =
-  "WhatsApp Expense Tracker & AI Receipt Scanner | Moneko Assistant";
-const META_DESCRIPTION =
-  "Log expenses from WhatsApp with Moneko's AI assistant. Send text, voice notes, receipts, and shared spending updates, then review the details before saving.";
-const META_KEYWORDS =
-  "whatsapp expense tracker, whatsapp budget bot, ai receipt scanner, track spending via whatsapp, shared household budget whatsapp, automated expense logging";
+const META_TITLE_MESSAGES =
+  "t:whatsapp-assistant.whatsapp_expense_tracker_ai_receipt_scanner";
+const META_DESCRIPTION_MESSAGES =
+  "t:whatsapp-assistant.log_expenses_from_whatsapp_with_monekos_ai";
+const META_KEYWORDS_MESSAGES =
+  "t:whatsapp-assistant.whatsapp_expense_tracker_whatsapp_budget_bot_ai";
 
 export function WhatsAppAssistantRouteComponent() {
+  const t = useT("whatsapp-assistant");
+  const META_TITLE = useLocalized(META_TITLE_MESSAGES);
+  const META_DESCRIPTION = useLocalized(META_DESCRIPTION_MESSAGES);
   const navigate = useNavigate();
   const pageUrl = getCanonicalUrl("/features/whatsapp-assistant");
 
   // Structured Data
+  const locale = useLocale();
   const structuredData = {
     "@context": "https://schema.org",
     "@graph": [
@@ -62,26 +69,26 @@ export function WhatsAppAssistantRouteComponent() {
             {
               "@type": "ListItem",
               position: 1,
-              name: "Home",
+              name: t("home"),
               item: "https://moneko.io",
             },
             {
               "@type": "ListItem",
               position: 2,
-              name: "Features",
+              name: t("features"),
               item: "https://moneko.io/features",
             },
-            { "@type": "ListItem", position: 3, name: "WhatsApp Assistant" },
+            { "@type": "ListItem", position: 3, name: t("whatsapp_assistant") },
           ],
         },
       },
       {
         "@type": "SoftwareApplication",
-        name: "Moneko WhatsApp AI Assistant",
+        name: t("moneko_whatsapp_ai_assistant"),
         applicationCategory: "FinanceApplication",
         operatingSystem: "WhatsApp, iOS, Android",
         description:
-          "An AI-powered financial assistant that allows users to track expenses and scan receipts directly within WhatsApp.",
+          t("an_ai_powered_financial_assistant_that_allows"),
         availableLanguage: monekoAvailableLanguages,
         offers: createMonekoFreeOffer(pageUrl),
       },
@@ -92,7 +99,7 @@ export function WhatsAppAssistantRouteComponent() {
     <div className="min-h-screen bg-white pb-20 font-sans text-slate-900 selection:bg-gray-100 dark:bg-[#050505] dark:text-white dark:selection:bg-gray-800">
       <Helmet>
         <script type="application/ld+json">
-          {JSON.stringify(structuredData)}
+          {JSON.stringify(localizeSync(locale, structuredData))}
         </script>
       </Helmet>
 
@@ -114,22 +121,13 @@ export function WhatsAppAssistantRouteComponent() {
             >
               <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
                 <Zap className="h-3 w-3 fill-current" />
-                WhatsApp expense tracking with AI review
+                {t("whatsapp_expense_tracking_with_ai_review")}
               </span>
               <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
-                Track expenses from WhatsApp <br />
-                <span className="text-gray-400 dark:text-gray-600">
-                  without rebuilding your budget later.
-                </span>
+                {t.rich("track_expenses_from_whatsapp_without_rebuilding", [<br />, <span className="text-gray-400 dark:text-gray-600" />])}
               </h1>
               <p className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
-                Stop letting receipts pile up. Track spending, scan bills, and
-                manage shared budgets directly inside WhatsApp using Moneko's AI
-                assistant.
-                <strong>
-                  {" "}
-                  Review each entry before it updates your budget.
-                </strong>
+                {t.rich("stop_letting_receipts_pile_up_track_spending", [<strong />])}
               </p>
             </motion.div>
 
@@ -151,11 +149,10 @@ export function WhatsAppAssistantRouteComponent() {
           <BentoCard className="flex flex-col overflow-hidden border border-gray-200 bg-gray-50 md:col-span-2 md:flex-row dark:border-gray-800 dark:bg-gray-900">
             <div className="relative z-10 order-2 flex flex-1 flex-col justify-center p-8 md:order-1 md:p-12">
               <h3 className="mb-4 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Just Say It.
+                {t("just_say_it")}
               </h3>
               <p className="max-w-sm text-lg leading-relaxed text-slate-500 dark:text-slate-400">
-                Send a voice note or snap a photo. Moneko suggests the merchant,
-                amount, and category so you can confirm the budget entry.
+                {t("send_a_voice_note_or_snap_a")}
               </p>
             </div>
             <div className="relative order-1 flex min-h-[400px] flex-1 items-end justify-center bg-gradient-to-b from-transparent to-black/5 py-8 md:order-2 md:min-h-auto dark:to-white/5">
@@ -172,12 +169,10 @@ export function WhatsAppAssistantRouteComponent() {
                 <Sparkles className="h-5 w-5" />
               </div>
               <h3 className="mb-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Instant Answers
+                {t("instant_answers")}
               </h3>
               <p className="text-base text-slate-500 dark:text-slate-400">
-                "How much is left for groceries?"
-                <br />
-                Get budget-aware answers.
+                {t.rich("how_much_is_left_for_groceries_get", [<br />])}
               </p>
             </div>
             <div className="relative flex w-full flex-1 items-start justify-center overflow-hidden pt-8">
@@ -194,10 +189,10 @@ export function WhatsAppAssistantRouteComponent() {
                 <Users className="h-5 w-5" />
               </div>
               <h3 className="mb-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                Couple Finance
+                {t("couple_finance")}
               </h3>
               <p className="text-base text-slate-500 dark:text-slate-400">
-                Add your partner to track expenses together.
+                {t("add_your_partner_to_track_expenses_together")}
               </p>
             </div>
             <div className="relative flex w-full flex-1 items-start justify-center overflow-hidden pt-8">
@@ -212,13 +207,13 @@ export function WhatsAppAssistantRouteComponent() {
             <div className="flex flex-1 flex-col justify-center space-y-6 p-8 md:p-12">
               <div className="flex items-center gap-2 text-sm font-medium text-white/80">
                 <ShieldCheck className="h-4 w-4" />
-                <span>Privacy-focused</span>
+                <span>{t("privacy_focused")}</span>
               </div>
               <h3 className="text-3xl font-semibold tracking-tight md:text-4xl">
-                Your Data is Private.
+                {t("your_data_is_private")}
               </h3>
               <p className="max-w-md text-lg leading-relaxed text-gray-400">
-                We use modern security practices to protect your financial data.
+                {t("we_use_modern_security_practices_to_protect")}
               </p>
               {/* <div className="pt-2 flex gap-12 border-t border-white/10 mt-4">
                         <div>
@@ -248,28 +243,18 @@ export function WhatsAppAssistantRouteComponent() {
         {/* Simple CTA */}
         <section className="border-t border-slate-200 py-24 text-center dark:border-slate-800">
           <h2 className="mb-6 text-3xl font-semibold tracking-tighter text-slate-900 md:text-5xl dark:text-white">
-            Ready to chat with your money?
+            {t("ready_to_chat_with_your_money")}
           </h2>
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
             <AppleDownloadButton />
             <AndroidDownloadButton />
           </div>
           <p className="mt-6 text-sm text-slate-500 dark:text-slate-400">
-            Explore more:{" "}
-            <a
+            {t.rich("explore_more_budgeting_via_whatsapp_or_track", [<LocalizedAnchor
               href="/budgeting-via-whatsapp"
-              className="text-primary underline underline-offset-4"
-            >
-              budgeting via WhatsApp
-            </a>{" "}
-            or{" "}
-            <a
+              className="text-primary underline underline-offset-4" />, <LocalizedAnchor
               href="/track-expenses-automatically"
-              className="text-primary underline underline-offset-4"
-            >
-              track expenses automatically
-            </a>
-            .
+              className="text-primary underline underline-offset-4" />])}
           </p>
         </section>
       </main>
@@ -280,6 +265,7 @@ export function WhatsAppAssistantRouteComponent() {
 
 // Reuse existing PhoneMockup logic but styled for the new grid
 const PhoneMockup = ({ mode }: { mode: "capture" | "insights" | "sync" }) => {
+  const t = useT("whatsapp-assistant");
   const currency = getCurrencySymbolBasedOnTimeZone();
   const ref = useRef(null);
   const isInView = useInView(ref, { margin: "-100px", once: true });
@@ -296,11 +282,11 @@ const PhoneMockup = ({ mode }: { mode: "capture" | "insights" | "sync" }) => {
             <div className="relative z-10 flex h-[50px] shrink-0 items-center gap-2 bg-[#008069] px-3 shadow-sm dark:bg-[#1f2c34]">
               <Avatar className="h-8 w-8">
                 <AvatarImage src={monekoIcon} />
-                <AvatarFallback>MK</AvatarFallback>
+                <AvatarFallback>{t("mk")}</AvatarFallback>
               </Avatar>
               <div className="flex-1 leading-tight text-white">
                 <div className="text-sm font-semibold">Moneko AI</div>
-                <div className="text-[10px] opacity-80">Business Account</div>
+                <div className="text-[10px] opacity-80">{t("business_account")}</div>
               </div>
             </div>
 
@@ -327,7 +313,7 @@ const PhoneMockup = ({ mode }: { mode: "capture" | "insights" | "sync" }) => {
                 <div className="pb-1 text-2xl">+</div>
               </div>
               <div className="flex h-9 flex-1 items-center rounded-full border border-gray-100 bg-white px-3 text-sm text-gray-400 dark:border-transparent dark:bg-[#2a3942]">
-                Message...
+                {t("message")}
               </div>
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#008069] text-white shadow-sm">
                 <Mic className="h-4 w-4" />
@@ -362,7 +348,9 @@ const ChatBubble = ({ type, children, time, delay = 0 }: any) => (
   </motion.div>
 );
 
-const CaptureFlow = ({ currency }: { currency: string }) => (
+const CaptureFlow = ({ currency }: { currency: string }) => {
+  const t = useT("whatsapp-assistant");
+  return (
   <>
     <ChatBubble type="sent" time="12:30">
       <div className="flex items-center gap-2.5">
@@ -382,81 +370,86 @@ const CaptureFlow = ({ currency }: { currency: string }) => (
       </div>
     </ChatBubble>
     <ChatBubble type="recv" time="12:30" delay={0.6}>
-      Got it! 🚙 <span className="font-bold">Gas Station</span> logged.
+      {t.rich("got_it_logged", [<span className="font-bold" />])}
       <div className="mt-1 border-t border-black/10 pt-1 text-xs opacity-80 dark:border-white/10">
-        Category: Transport • {currency}45.00
+        {t.rich("category_transport_45_00", [], { currency })}
       </div>
     </ChatBubble>
     <ChatBubble type="sent" time="12:45" delay={2.0}>
       <div className="relative mb-1.5 flex h-32 w-full items-center justify-center overflow-hidden rounded-lg bg-slate-200 dark:bg-slate-700">
         <img
           src={lunchReceipt}
-          alt="Receipt"
+          alt={t("receipt")}
           className="h-full w-full object-cover"
         />
       </div>
-      Client lunch receipt
+      {t("client_lunch_receipt")}
     </ChatBubble>
     <ChatBubble type="recv" time="12:46" delay={3.0}>
-      Processing receipt... 🧾
-      <div className="mt-2 text-[15px] font-semibold">Bistro Carette</div>
-      <div className="mb-1 text-xs opacity-80">12:30 PM • Card • Dining</div>
+      {t("processing_receipt")}
+      <div className="mt-2 text-[15px] font-semibold">{t("bistro_carette")}</div>
+      <div className="mb-1 text-xs opacity-80">{t("12_30_pm_card_dining")}</div>
       <div className="text-lg font-bold">{currency}33.50</div>
     </ChatBubble>
   </>
 );
+};
 
-const InsightsFlow = ({ currency }: { currency: string }) => (
+const InsightsFlow = ({ currency }: { currency: string }) => {
+  const t = useT("whatsapp-assistant");
+  return (
   <>
     <ChatBubble type="sent" time="14:15">
-      How much left for groceries?
+      {t("how_much_left_for_groceries")}
     </ChatBubble>
     <ChatBubble type="recv" time="14:15" delay={0.6}>
-      You have{" "}
-      <span className="font-bold text-green-600 dark:text-green-400">
+      {t.rich("you_have_remaining_in_groceries", [<span className="font-bold text-green-600 dark:text-green-400">
         {currency}320.00
-      </span>{" "}
-      remaining in <span className="font-medium">Groceries</span>. 🥬
+      </span>, <span className="font-medium" />])}
     </ChatBubble>
     <ChatBubble type="sent" time="14:16" delay={2.0}>
-      Can I afford a new iPad?
+      {t("can_i_afford_a_new_ipad")}
     </ChatBubble>
     <ChatBubble type="recv" time="14:16" delay={3.0}>
       <span className="font-medium text-orange-600 dark:text-orange-400">
-        Warning:
+        {t("warning")}
       </span>{" "}
-      You're currently {currency}150 short for your "Tech Upgrade" goal.
+      {t("short_for_goal", { currency })}
       <div className="mt-2 mb-1 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-black/20">
         <div className="h-full w-[70%] rounded-full bg-orange-500" />
       </div>
       <div className="flex justify-between text-[10px] opacity-70">
-        <span>Saved: {currency}650</span>
-        <span>Goal: {currency}800</span>
+        <span>{t.rich("saved_650", [], { currency })}</span>
+        <span>{t.rich("goal_800", [], { currency })}</span>
       </div>
     </ChatBubble>
   </>
 );
+};
 
-const SyncFlow = ({ currency }: { currency: string }) => (
+const SyncFlow = ({ currency }: { currency: string }) => {
+  const t = useT("whatsapp-assistant");
+  return (
   <>
     <ChatBubble type="sent" time="09:10">
-      Paid electric bill {currency}140
+      {t.rich("paid_electric_bill_140", [], { currency })}
     </ChatBubble>
     <ChatBubble type="recv" time="09:10" delay={0.8}>
       <div className="mb-1 flex items-center gap-1.5 text-xs font-bold tracking-wide text-purple-600 uppercase dark:text-purple-400">
-        <Sparkles className="h-3 w-3" /> Household Mode
+        <Sparkles className="h-3 w-3" />{" "}{t("household_mode")}
       </div>
-      <div className="mb-2">Logged! 💡 I've split this 50/50 with Sarah.</div>
+      <div className="mb-2">{t("logged_ive_split_this_50_50_with")}</div>
       <div className="space-y-1 rounded bg-black/5 p-2 text-xs dark:bg-white/10">
         <div className="flex justify-between">
-          <span>You paid:</span>{" "}
+          <span>{t("you_paid")}</span>{" "}
           <span className="font-medium">{currency}140</span>
         </div>
         <div className="flex justify-between text-purple-600 dark:text-purple-300">
-          <span>Sarah owes:</span>{" "}
+          <span>{t("sarah_owes")}</span>{" "}
           <span className="font-bold">{currency}70</span>
         </div>
       </div>
     </ChatBubble>
   </>
 );
+};

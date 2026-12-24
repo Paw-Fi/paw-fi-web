@@ -1,20 +1,22 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/calculators/")({
   component: lazyRouteComponent(
     () => import("@/components/performance/calculators-index-route-component"),
     "CalculatorsIndexRouteComponent",
   ),
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators");
     const pageUrl = getCanonicalUrl("/calculators");
     const meta = seo({
-      title: "Financial Calculators - Investment & Planning Tools | Moneko",
+      title: t("financial_calculators_investment_planning_tools"),
       description:
-        "Calculate compound interest, mortgage payments, investment returns, retirement savings, and more with our comprehensive suite of free financial planning calculators.",
+        t("calculate_compound_interest_mortgage_payments"),
       keywords:
-        "financial calculators, compound interest calculator, mortgage calculator, retirement calculator, investment calculator, auto loan calculator, savings goal calculator, budgeting tools, financial planning",
+        t("financial_calculators_compound_interest"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -22,44 +24,44 @@ export const Route = createFileRoute("/calculators/")({
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "ItemList",
-      name: "Financial Calculators",
+      name: t("financial_calculators"),
       description:
-        "Interactive financial calculators to help with money management and financial planning",
+        t("interactive_financial_calculators_to_help_with"),
       itemListElement: [
         {
           "@type": "ListItem",
           position: 1,
-          name: "Compound Interest Calculator",
+          name: t("compound_interest_calculator"),
           url: getCanonicalUrl("/calculators/compound-calculator"),
         },
         {
           "@type": "ListItem",
           position: 2,
-          name: "Mortgage Calculator",
+          name: t("mortgage_calculator"),
           url: getCanonicalUrl("/calculators/mortgage-calculator"),
         },
         {
           "@type": "ListItem",
           position: 3,
-          name: "Investment Calculator",
+          name: t("investment_calculator"),
           url: getCanonicalUrl("/calculators/investment-calculator"),
         },
         {
           "@type": "ListItem",
           position: 4,
-          name: "Auto Loan Calculator",
+          name: t("auto_loan_calculator"),
           url: getCanonicalUrl("/calculators/auto-loan-calculator"),
         },
         {
           "@type": "ListItem",
           position: 5,
-          name: "Retirement Calculator",
+          name: t("retirement_calculator"),
           url: getCanonicalUrl("/calculators/retirement-calculator"),
         },
         {
           "@type": "ListItem",
           position: 6,
-          name: "Savings Goal Calculator",
+          name: t("savings_goal_calculator"),
           url: getCanonicalUrl("/calculators/saving-goals-calculator"),
         },
       ],

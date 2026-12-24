@@ -5,7 +5,10 @@ import BreadCrumbsHeader from "@/components/ui/breadcrumbs";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { StructuredData } from "@/components/seo/structured-data";
-import { FINANCIAL_GLOSSARY } from "@/components/ui/financial-tooltip";
+import {
+  FINANCIAL_GLOSSARY,
+  glossaryTermKey,
+} from "@/components/ui/financial-tooltip";
 import { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faSearch, faBookOpen } from "@fortawesome/free-solid-svg-icons";
@@ -13,17 +16,21 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/financial-terms-glossary")({
   component: FinancialGlossary,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_financial-terms-glossary");
     const pageUrl = getCanonicalUrl("/guides/financial-terms-glossary");
     const title =
-      "Complete Financial Terms Glossary | 50+ Definitions | Moneko";
+      t("complete_financial_terms_glossary_50_definitions");
     const description =
-      "Comprehensive glossary of financial terms with real-world examples and expert sources. Learn investing, retirement, mortgage, and debt terminology.";
+      t("comprehensive_glossary_of_financial_terms_with");
     const keywords =
-      "financial terms glossary, investment definitions, finance dictionary, financial literacy, money terms explained";
+      t("financial_terms_glossary_investment_definitions");
 
     const meta = seo({
       title,
@@ -46,18 +53,20 @@ export const Route = createFileRoute("/guides/financial-terms-glossary")({
 });
 
 function FinancialGlossary() {
+  const t = useT("guides_financial-terms-glossary");
+  const tCommon = useT("common");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
 
   // Categorize terms
   const categories = {
-    all: "All Terms",
-    investment: "Investment & Trading",
-    retirement: "Retirement Planning",
-    mortgage: "Home & Mortgage",
-    debt: "Debt & Credit",
-    insurance: "Insurance",
-    tax: "Tax Planning",
+    all: t("all_terms"),
+    investment: t("investment_trading"),
+    retirement: t("retirement_planning"),
+    mortgage: t("home_mortgage"),
+    debt: t("debt_credit"),
+    insurance: t("insurance"),
+    tax: t("tax_planning"),
   };
 
   const termCategories: Record<string, string> = {
@@ -91,16 +100,23 @@ function FinancialGlossary() {
     "high yield savings": "investment",
   };
 
+  const glossary = useLocalized(FINANCIAL_GLOSSARY);
+  const termName = (term: string) => tCommon(glossaryTermKey(term));
+
   // Filter terms based on search and category
-  const filteredTerms = Object.entries(FINANCIAL_GLOSSARY).filter(([term]) => {
-    const matchesSearch = term.toLowerCase().includes(searchTerm.toLowerCase());
+  const filteredTerms = Object.entries(glossary).filter(([term]) => {
+    const matchesSearch = termName(term)
+      .toLowerCase()
+      .includes(searchTerm.toLowerCase());
     const matchesCategory =
       selectedCategory === "all" || termCategories[term] === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
   // Sort alphabetically
-  const sortedTerms = filteredTerms.sort(([a], [b]) => a.localeCompare(b));
+  const sortedTerms = filteredTerms.sort(([a], [b]) =>
+    termName(a).localeCompare(termName(b)),
+  );
 
   return (
     <AmbientHaloLayout>
@@ -108,13 +124,13 @@ function FinancialGlossary() {
       <StructuredData
         type="article"
         data={{
-          headline: "Complete Financial Terms Glossary",
+          headline: t("complete_financial_terms_glossary"),
           description:
-            "Comprehensive dictionary of financial terms covering investment, retirement, mortgage, debt, insurance, and tax terminology with expert sources and real-world examples.",
+            t("comprehensive_dictionary_of_financial_terms"),
           author: {
             "@type": "Person",
-            name: "Moneko Education Team",
-            jobTitle: "Financial Education Specialists",
+            name: t("moneko_education_team"),
+            jobTitle: t("financial_education_specialists"),
             url: "https://moneko.io/about#team",
           },
           publisher: {
@@ -125,7 +141,7 @@ function FinancialGlossary() {
           mainEntityOfPage: getCanonicalUrl("/guides/financial-terms-glossary"),
           wordCount: 4000,
           timeRequired: "PT20M",
-          educationalLevel: "Beginner to Advanced",
+          educationalLevel: t("beginner_to_advanced"),
           isAccessibleForFree: true,
           speakable: {
             "@type": "SpeakableSpecification",
@@ -139,24 +155,24 @@ function FinancialGlossary() {
         type="faq"
         data={[
           {
-            question: "What is compound interest?",
+            question: t("what_is_compound_interest"),
             answer:
-              "Compound interest is interest calculated on the initial principal and accumulated interest from previous periods. Einstein allegedly called it 'the eighth wonder of the world.' For example, if you invest $1,000 at 7% annually, you earn $70 in year 1. In year 2, you earn 7% on $1,070 = $74.90.",
+              t("compound_interest_is_interest_calculated_on_the"),
           },
           {
-            question: "What's the difference between a 401(k) and IRA?",
+            question: t("whats_the_difference_between_a_401_k"),
             answer:
-              "A 401(k) is an employer-sponsored retirement plan with higher contribution limits ($23,500 for 2025) and potential employer matching. An IRA is an individual retirement account you open independently with lower limits ($7,000 for 2025) but more investment flexibility.",
+              t("a_401_k_is_an_employer_sponsored"),
           },
           {
-            question: "What does APR mean on a loan?",
+            question: t("what_does_apr_mean_on_a_loan"),
             answer:
-              "Annual Percentage Rate (APR) includes not just the interest rate but also loan fees, providing the true cost of borrowing money annually. For example, a 6.5% interest rate might have a 6.8% APR when fees for origination, points, and insurance are included.",
+              t("annual_percentage_rate_apr_includes_not_just"),
           },
           {
-            question: "How is debt-to-income ratio calculated?",
+            question: t("how_is_debt_to_income_ratio_calculated"),
             answer:
-              "Debt-to-income ratio is your monthly debt payments divided by gross monthly income. For example, with $5,000 monthly income and $1,500 debt payments, your DTI is 30% (1,500 ÷ 5,000 = 0.30). Lenders prefer DTI ratios of 43% or lower.",
+              t("debt_to_income_ratio_is_your_monthly"),
           },
         ]}
       />
@@ -169,22 +185,19 @@ function FinancialGlossary() {
 
         <div className="mx-auto max-w-6xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            Financial Terms Glossary
+            {t("financial_terms_glossary")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Master financial terminology with definitions, examples, and expert
-            sources for 50+ essential terms.
+            {t("master_financial_terminology_with_definitions")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> January 7, 2025 |{" "}
-              <strong>Compiled by:</strong> Moneko Financial Education Team
+              {t.rich("last_updated_january_7_2025_compiled_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Expert Sources:</strong> SEC, CFPB, IRS, Federal Reserve,
-              Morningstar, CFA Institute, and leading financial institutions
+              {t.rich("expert_sources_sec_cfpb_irs_federal_reserve", [<strong />])}
             </p>
           </div>
 
@@ -198,7 +211,7 @@ function FinancialGlossary() {
                 />
                 <input
                   type="text"
-                  placeholder="Search financial terms..."
+                  placeholder={t("search_financial_terms")}
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="text-foreground dark:text-dark-foreground focus:ring-primary w-full rounded-lg border border-gray-300 bg-white py-3 pr-4 pl-10 focus:ring-2 dark:border-gray-600 dark:bg-gray-700"
@@ -221,8 +234,7 @@ function FinancialGlossary() {
 
             {/* Search Results Count */}
             <div className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
-              Showing {sortedTerms.length} of{" "}
-              {Object.keys(FINANCIAL_GLOSSARY).length} terms
+              {t.rich("showing_of_terms", [], { count: sortedTerms.length, count2: Object.keys(glossary).length })}
             </div>
           </div>
 
@@ -235,12 +247,12 @@ function FinancialGlossary() {
               >
                 <div className="mb-3 flex items-start justify-between">
                   <h3 className="text-primary dark:text-primary text-xl font-bold capitalize">
-                    {term}
+                    {termName(term)}
                   </h3>
                   <span className="bg-primary/10 dark:bg-primary/20 text-primary rounded-full px-2 py-1 text-xs">
                     {categories[
                       termCategories[term] as keyof typeof categories
-                    ] || "General"}
+                    ] || t("general")}
                   </span>
                 </div>
 
@@ -254,7 +266,7 @@ function FinancialGlossary() {
                   <div className="term-examples mb-4 rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
                     <h4 className="mb-1 text-sm font-semibold text-blue-800 dark:text-blue-300">
                       <FontAwesomeIcon icon={faBookOpen} className="mr-1" />
-                      Example
+                      {t("example")}
                     </h4>
                     <p className="text-sm text-blue-700 dark:text-blue-400">
                       {definition.example}
@@ -264,7 +276,7 @@ function FinancialGlossary() {
 
                 {definition.sources && (
                   <div className="border-t border-gray-200 pt-2 text-xs text-gray-500 dark:border-gray-600 dark:text-gray-400">
-                    <span className="font-medium">Sources: </span>
+                    <span className="font-medium">{t("sources")}{" "}</span>
                     {definition.sources.join(", ")}
                   </div>
                 )}
@@ -280,10 +292,10 @@ function FinancialGlossary() {
                 className="mb-4 text-4xl text-gray-400"
               />
               <h3 className="mb-2 text-xl font-semibold text-gray-600 dark:text-gray-400">
-                No terms found
+                {t("no_terms_found")}
               </h3>
               <p className="text-gray-500 dark:text-gray-500">
-                Try adjusting your search or filter criteria.
+                {t("try_adjusting_your_search_or_filter_criteria")}
               </p>
             </div>
           )}
@@ -291,7 +303,7 @@ function FinancialGlossary() {
           {/* Educational Section */}
           <div className="mt-16 rounded-xl bg-gradient-to-r from-purple-50 to-blue-50 p-8 dark:from-purple-900/20 dark:to-blue-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-gray-800 dark:text-gray-200">
-              Why Financial Literacy Matters
+              {t("why_financial_literacy_matters")}
             </h2>
 
             <div className="grid gap-6 text-center md:grid-cols-3">
@@ -300,19 +312,14 @@ function FinancialGlossary() {
                   85%
                 </div>
                 <div className="text-sm text-gray-600 dark:text-gray-400">
-                  of financially literate individuals feel confident about
-                  retirement planning
+                  {t("of_financially_literate_individuals_feel")}
                 </div>
                 <div className="mt-1 text-xs text-gray-500 dark:text-gray-500">
-                  Source:{" "}
-                  <a
+                  {t.rich("source_national_financial_educators_council", [<a
                     href="https://www.nfec.org/financial-literacy-research/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    National Financial Educators Council
-                  </a>
+                    className="text-blue-600 hover:underline dark:text-blue-400" />])}
                 </div>
               </div>
 
@@ -321,18 +328,14 @@ function FinancialGlossary() {
                   $1,230
                 </div>
                 <div className="text-sm text-gray-600 dark:text-gray-400">
-                  average annual cost of financial illiteracy per person
+                  {t("average_annual_cost_of_financial_illiteracy_per")}
                 </div>
                 <div className="mt-1 text-xs text-gray-500 dark:text-gray-500">
-                  Source:{" "}
-                  <a
+                  {t.rich("source_nfec_research_study", [<a
                     href="https://www.nfec.org/financial-literacy-research/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    NFEC Research Study
-                  </a>
+                    className="text-blue-600 hover:underline dark:text-blue-400" />])}
                 </div>
               </div>
 
@@ -341,27 +344,21 @@ function FinancialGlossary() {
                   57%
                 </div>
                 <div className="text-sm text-gray-600 dark:text-gray-400">
-                  of US adults are considered financially literate
+                  {t("of_us_adults_are_considered_financially_literate")}
                 </div>
                 <div className="mt-1 text-xs text-gray-500 dark:text-gray-500">
-                  Source:{" "}
-                  <a
+                  {t.rich("source_global_financial_literacy_excellence", [<a
                     href="https://gflec.org/initiatives/fit/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    Global Financial Literacy Excellence Center
-                  </a>
+                    className="text-blue-600 hover:underline dark:text-blue-400" />])}
                 </div>
               </div>
             </div>
 
             <div className="mt-6 text-center">
               <p className="mx-auto max-w-2xl text-gray-700 dark:text-gray-300">
-                Understanding financial terminology is the first step toward
-                making informed money decisions. Each term you learn builds your
-                confidence and ability to navigate complex financial choices.
+                {t("understanding_financial_terminology_is_the_first")}
               </p>
             </div>
           </div>
@@ -369,7 +366,7 @@ function FinancialGlossary() {
           {/* Categories Quick Reference */}
           <div className="mt-12 rounded-xl bg-white p-6 shadow-lg dark:bg-gray-800">
             <h2 className="mb-4 text-center text-xl font-bold text-gray-800 dark:text-gray-200">
-              Quick Category Reference
+              {t("quick_category_reference")}
             </h2>
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
               {Object.entries(categories)
@@ -390,7 +387,7 @@ function FinancialGlossary() {
                     >
                       <div className="font-medium">{label}</div>
                       <div className="text-sm opacity-80">
-                        {termCount} terms
+                        {t.rich("terms", [], { termCount })}
                       </div>
                     </button>
                   );
@@ -401,31 +398,30 @@ function FinancialGlossary() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-green-500 to-teal-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Put Your Knowledge to Work
+              {t("put_your_knowledge_to_work")}
             </h2>
             <p className="mb-6">
-              Now that you understand the terminology, use our calculators to
-              apply these concepts to your financial planning.
+              {t("now_that_you_understand_the_terminology_use")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-green-600 transition-colors hover:bg-gray-100"
               >
-                Compound Calculator
-              </a>
-              <a
+                {t("compound_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/retirement-calculator"
                 className="inline-block rounded-lg border border-white bg-green-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-green-700"
               >
-                Retirement Calculator
-              </a>
+                {t("retirement_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/financial-terms-glossary",
             )}

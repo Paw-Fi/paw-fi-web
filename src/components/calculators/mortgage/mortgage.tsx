@@ -3,6 +3,8 @@
 import { useState, useMemo } from 'react';
 import { PieChart } from '../../ui/pie-chart';
 import { MortgageInsights } from '@/components/seo/calculator-insights';
+import { useLocale, useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
 
 interface AmortizationRow {
   paymentNumber: number;
@@ -14,6 +16,8 @@ interface AmortizationRow {
 }
 
 export const MortgageCalculator = () => {
+  const t = useT("calc-mortgage");
+  const locale = useLocale();
   // Form state
   const [homePrice, setHomePrice] = useState<number | ''>(300000);
   const [downPayment, setDownPayment] = useState<number | ''>(60000);
@@ -190,7 +194,7 @@ export const MortgageCalculator = () => {
     const date = new Date(year, month - 1);
     date.setMonth(date.getMonth() + monthsToAdd);
     
-    return date.toLocaleDateString('en-US', {
+    return date.toLocaleDateString(getLocaleInfo(locale).intl, {
       year: 'numeric',
       month: 'short'
     });
@@ -202,7 +206,7 @@ export const MortgageCalculator = () => {
         {/* Input Form */}
         <div className="space-y-4">
           <div>
-            <label htmlFor="homePrice" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Home Price</label>
+            <label htmlFor="homePrice" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("home_price")}</label>
             <div className="mt-1 relative rounded-md shadow-sm">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                 <span className="text-gray-500 dark:text-gray-400 sm:text-sm">$</span>
@@ -221,7 +225,7 @@ export const MortgageCalculator = () => {
           
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="downPayment" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Down Payment</label>
+              <label htmlFor="downPayment" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("down_payment")}</label>
               <div className="mt-1 relative rounded-md shadow-sm">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <span className="text-gray-500 dark:text-gray-400 sm:text-sm">$</span>
@@ -236,12 +240,12 @@ export const MortgageCalculator = () => {
                   onChange={(e) => handleDownPaymentChange(e.target.value === '' ? '' : Number(e.target.value))}
                 />
                 <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-                  <span className="text-gray-500 dark:text-gray-400 sm:text-sm">or</span>
+                  <span className="text-gray-500 dark:text-gray-400 sm:text-sm">{t("or")}</span>
                 </div>
               </div>
             </div>
             <div>
-              <label htmlFor="downPaymentPercent" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Down Payment %</label>
+              <label htmlFor="downPaymentPercent" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("down_payment_2")}</label>
               <div className="mt-1 relative rounded-md shadow-sm">
                 <input
                   type="number"
@@ -260,7 +264,7 @@ export const MortgageCalculator = () => {
           </div>
           
           <div>
-            <label htmlFor="loanAmount" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Loan Amount</label>
+            <label htmlFor="loanAmount" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("loan_amount")}</label>
             <div className="mt-1 relative rounded-md shadow-sm">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                 <span className="text-gray-500 dark:text-gray-400 sm:text-sm">$</span>
@@ -278,7 +282,7 @@ export const MortgageCalculator = () => {
           </div>
           
           <div>
-            <label htmlFor="interestRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Interest Rate</label>
+            <label htmlFor="interestRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("interest_rate")}</label>
             <div className="mt-1 relative rounded-md shadow-sm">
               <input
                 type="number"
@@ -296,7 +300,7 @@ export const MortgageCalculator = () => {
           </div>
           
           <div>
-            <label htmlFor="loanTerm" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Loan Term</label>
+            <label htmlFor="loanTerm" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("loan_term")}</label>
             <div className="mt-1 relative rounded-md shadow-sm">
               <input
                 type="number"
@@ -308,13 +312,13 @@ export const MortgageCalculator = () => {
                 onChange={(e) => setLoanTerm(Number(e.target.value))}
               />
               <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-                <span className="text-gray-500 dark:text-gray-400 sm:text-sm">years</span>
+                <span className="text-gray-500 dark:text-gray-400 sm:text-sm">{t("years")}</span>
               </div>
             </div>
           </div>
           
           <div>
-            <label htmlFor="startDate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Start Date</label>
+            <label htmlFor="startDate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("start_date")}</label>
             <div className="mt-1 relative rounded-md shadow-sm">
               <input
                 type="month"
@@ -329,7 +333,7 @@ export const MortgageCalculator = () => {
           
           {/* Additional Options */}
           <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
-            <h3 className="text-lg font-semibold mb-3 text-foreground dark:text-dark-foreground">Additional Costs</h3>
+            <h3 className="text-lg font-semibold mb-3 text-foreground dark:text-dark-foreground">{t("additional_costs")}</h3>
             
             <label className="flex items-center space-x-2">
               <input
@@ -338,12 +342,12 @@ export const MortgageCalculator = () => {
                 checked={includePropertyTax}
                 onChange={() => setIncludePropertyTax(!includePropertyTax)}
               />
-              <span className="text-foreground dark:text-dark-foreground">Include Property Tax</span>
+              <span className="text-foreground dark:text-dark-foreground">{t("include_property_tax")}</span>
             </label>
             
             {includePropertyTax && (
               <div className="ml-6 mb-3">
-                <label htmlFor="propertyTaxRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Property Tax Rate</label>
+                <label htmlFor="propertyTaxRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("property_tax_rate")}</label>
                 <div className="mt-1 relative rounded-md shadow-sm">
                   <input
                     type="number"
@@ -368,12 +372,12 @@ export const MortgageCalculator = () => {
                 checked={includeHomeInsurance}
                 onChange={() => setIncludeHomeInsurance(!includeHomeInsurance)}
               />
-              <span className="text-foreground dark:text-dark-foreground">Include Home Insurance</span>
+              <span className="text-foreground dark:text-dark-foreground">{t("include_home_insurance")}</span>
             </label>
             
             {includeHomeInsurance && (
               <div className="ml-6 mb-3">
-                <label htmlFor="homeInsurance" className="block text-sm font-medium text-foreground dark:text-dark-foreground">Annual Home Insurance</label>
+                <label htmlFor="homeInsurance" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("annual_home_insurance")}</label>
                 <div className="mt-1 relative rounded-md shadow-sm">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                     <span className="text-gray-500 dark:text-gray-400 sm:text-sm">$</span>
@@ -398,12 +402,12 @@ export const MortgageCalculator = () => {
                 checked={includePMI}
                 onChange={() => setIncludePMI(!includePMI)}
               />
-              <span className="text-foreground dark:text-dark-foreground">Include PMI (Private Mortgage Insurance)</span>
+              <span className="text-foreground dark:text-dark-foreground">{t("include_pmi_private_mortgage_insurance")}</span>
             </label>
             
             {includePMI && (
               <div className="ml-6 mt-3">
-                <label htmlFor="pmiRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">PMI Rate</label>
+                <label htmlFor="pmiRate" className="block text-sm font-medium text-foreground dark:text-dark-foreground">{t("pmi_rate")}</label>
                 <div className="mt-1 relative rounded-md shadow-sm">
                   <input
                     type="number"
@@ -426,63 +430,63 @@ export const MortgageCalculator = () => {
         {/* Results & Visualization */}
         <div>
           <div className="bg-primary/10 dark:bg-dark-primary/10 p-4 rounded-lg">
-            <h3 className="text-lg font-semibold text-primary dark:text-dark-primary mb-4">Monthly Payment Breakdown</h3>
+            <h3 className="text-lg font-semibold text-primary dark:text-dark-primary mb-4">{t("monthly_payment_breakdown")}</h3>
             
             <div className="space-y-3">
               <div className="flex justify-between">
-                <span className="text-gray-600 dark:text-gray-400">Principal & Interest</span>
+                <span className="text-gray-600 dark:text-gray-400">{t("principal_interest")}</span>
                 <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(mortgageDetails.monthlyPrincipalAndInterest)}</span>
               </div>
               
               {includePropertyTax && (
                 <div className="flex justify-between">
-                  <span className="text-gray-600 dark:text-gray-400">Property Tax</span>
+                  <span className="text-gray-600 dark:text-gray-400">{t("property_tax")}</span>
                   <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(mortgageDetails.monthlyPropertyTax)}</span>
                 </div>
               )}
               
               {includeHomeInsurance && (
                 <div className="flex justify-between">
-                  <span className="text-gray-600 dark:text-gray-400">Home Insurance</span>
+                  <span className="text-gray-600 dark:text-gray-400">{t("home_insurance")}</span>
                   <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(mortgageDetails.monthlyHomeInsurance)}</span>
                 </div>
               )}
               
               {includePMI && (typeof downPaymentPercent === 'number' ? downPaymentPercent : 0) < 20 && (
                 <div className="flex justify-between">
-                  <span className="text-gray-600 dark:text-gray-400">PMI</span>
+                  <span className="text-gray-600 dark:text-gray-400">{t("pmi")}</span>
                   <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(mortgageDetails.monthlyPMI)}</span>
                 </div>
               )}
               
               <div className="pt-2 border-t border-primary/20 dark:border-dark-primary/20 flex justify-between">
-                <span className="text-foreground dark:text-dark-foreground font-medium">Total Monthly Payment</span>
+                <span className="text-foreground dark:text-dark-foreground font-medium">{t("total_monthly_payment")}</span>
                 <span className="text-xl font-bold text-primary dark:text-dark-primary">{formatCurrency(mortgageDetails.totalMonthlyPayment)}</span>
               </div>
             </div>
           </div>
           
           <div className="mt-6 bg-subtle-background dark:bg-dark-subtle-background p-4 rounded-lg border border-subtle-border dark:border-dark-subtle-border">
-            <h3 className="text-lg font-semibold text-foreground dark:text-dark-foreground mb-4">Loan Summary</h3>
+            <h3 className="text-lg font-semibold text-foreground dark:text-dark-foreground mb-4">{t("loan_summary")}</h3>
             
             <div className="space-y-3">
               <div className="flex justify-between">
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Total Loan Amount</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("total_loan_amount")}</span>
                 <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(typeof loanAmount === 'number' ? loanAmount : 0)}</span>
               </div>
               
               <div className="flex justify-between">
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Total Interest Paid</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("total_interest_paid")}</span>
                 <span className="font-semibold text-danger dark:text-dark-danger">{formatCurrency(mortgageDetails.totalInterestPaid)}</span>
               </div>
               
               <div className="flex justify-between">
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Total Cost of Loan</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("total_cost_of_loan")}</span>
                 <span className="font-semibold text-foreground dark:text-dark-foreground">{formatCurrency(mortgageDetails.totalCostOfLoan)}</span>
               </div>
               
               <div className="flex justify-between">
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Loan Payoff Date</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("loan_payoff_date")}</span>
                 <span className="font-semibold text-foreground dark:text-dark-foreground">{formatDate(startDate, (typeof loanTerm === 'number' ? loanTerm : 0) * 12)}</span>
               </div>
             </div>
@@ -490,20 +494,20 @@ export const MortgageCalculator = () => {
           
           {/* Total Payment Distribution Pie Chart */}
           <div className="mt-6">
-            <h3 className="text-lg font-semibold mb-3 text-foreground dark:text-dark-foreground">Total Payment Distribution</h3>
+            <h3 className="text-lg font-semibold mb-3 text-foreground dark:text-dark-foreground">{t("total_payment_distribution")}</h3>
             <PieChart
-              labels={["Principal", "Interest"]}
+              labels={[t("principal"), t("interest")]}
               data={[typeof loanAmount === 'number' ? loanAmount : 0, mortgageDetails.totalInterestPaid]}
-              title="Principal vs. Interest Paid"
+              title={t("principal_vs_interest_paid")}
             />
             <div className="flex justify-between mt-2 text-sm">
               <div className="flex items-center">
                 <span className="w-3 h-3 bg-chart-primary dark:bg-dark-chart-primary rounded-full mr-2"></span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Principal</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("principal")}</span>
               </div>
               <div className="flex items-center">
                 <span className="w-3 h-3 bg-chart-danger dark:bg-dark-chart-danger rounded-full mr-2"></span>
-                <span className="text-muted-foreground dark:text-dark-muted-foreground">Interest</span>
+                <span className="text-muted-foreground dark:text-dark-muted-foreground">{t("interest")}</span>
               </div>
             </div>
           </div>
@@ -516,7 +520,7 @@ export const MortgageCalculator = () => {
           className="px-4 py-2 rounded-lg bg-primary/10 dark:bg-dark-primary/10 text-primary dark:text-dark-primary hover:bg-primary/20 dark:hover:bg-dark-primary/20 font-semibold mr-2 focus:outline-none focus:ring-2 focus:ring-primary/50 dark:focus:ring-dark-primary/50 transition-colors duration-200"
           onClick={() => setShowAmortizationTable((v) => !v)}
         >
-          {showAmortizationTable ? 'Hide' : 'Show'} Amortization Schedule
+          {showAmortizationTable ? t("hide_amortization_schedule") : t("show_amortization_schedule")}
         </button>
         
         {showAmortizationTable && (
@@ -528,19 +532,19 @@ export const MortgageCalculator = () => {
                     #
                   </th>
                   <th scope="col" className="px-3 py-2 text-left text-xs font-medium text-muted-foreground dark:text-dark-muted-foreground uppercase tracking-wider">
-                    Date
+                    {t("date")}
                   </th>
                   <th scope="col" className="px-3 py-2 text-left text-xs font-medium text-muted-foreground dark:text-dark-muted-foreground uppercase tracking-wider">
-                    Payment
+                    {t("payment")}
                   </th>
                   <th scope="col" className="px-3 py-2 text-left text-xs font-medium text-muted-foreground dark:text-dark-muted-foreground uppercase tracking-wider">
-                    Principal
+                    {t("principal")}
                   </th>
                   <th scope="col" className="px-3 py-2 text-left text-xs font-medium text-muted-foreground dark:text-dark-muted-foreground uppercase tracking-wider">
-                    Interest
+                    {t("interest")}
                   </th>
                   <th scope="col" className="px-3 py-2 text-left text-xs font-medium text-muted-foreground dark:text-dark-muted-foreground uppercase tracking-wider">
-                    Balance
+                    {t("balance")}
                   </th>
                 </tr>
               </thead>

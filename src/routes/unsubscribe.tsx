@@ -3,6 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { supabase } from "@/lib/supabase";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 type UnsubscribeStatus =
   | "idle"
@@ -16,11 +18,12 @@ export const Route = createFileRoute("/unsubscribe")({
     email: typeof search.email === "string" ? search.email.trim() : "",
   }),
   component: Unsubscribe,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "unsubscribe");
     const pageUrl = getCanonicalUrl("/unsubscribe");
-    const title = "Unsubscribe | Moneko";
-    const description = "You have successfully unsubscribed from Moneko's newsletter.";
-    const keywords = "unsubscribe, newsletter, Moneko";
+    const title = t("unsubscribe_moneko");
+    const description = t("you_have_successfully_unsubscribed_from_monekos");
+    const keywords = t("unsubscribe_newsletter_moneko");
     const imageUrl = "https://moneko.io/og-img.png"; // Generic OG image
 
     return {
@@ -42,6 +45,7 @@ export const Route = createFileRoute("/unsubscribe")({
 });
 
 function Unsubscribe() {
+  const t = useT("unsubscribe");
   const { email } = Route.useSearch();
   const [status, setStatus] = useState<UnsubscribeStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
@@ -67,7 +71,7 @@ function Unsubscribe() {
       });
 
       if (error) {
-        setErrorMessage(error.message ?? "Unknown error");
+        setErrorMessage(error.message ?? t("unknown_error"));
         setStatus("error");
         return;
       }
@@ -79,17 +83,17 @@ function Unsubscribe() {
   }, [normalizedEmail]);
 
   const titleByStatus: Record<Exclude<UnsubscribeStatus, "idle">, string> = {
-    missingEmail: "Missing email",
-    working: "Unsubscribing...",
-    success: "You have been unsubscribed",
-    error: "Something went wrong",
+    missingEmail: t("missing_email"),
+    working: t("unsubscribing"),
+    success: t("you_have_been_unsubscribed"),
+    error: t("something_went_wrong"),
   };
 
   const descriptionByStatus: Record<Exclude<UnsubscribeStatus, "idle">, string> = {
-    missingEmail: "Please use the unsubscribe link from your email so we can identify your address.",
-    working: "We are processing your request...",
-    success: "We have marked your email as opted out. You will no longer receive marketing emails.",
-    error: errorMessage || "Unexpected error while processing your request.",
+    missingEmail: t("please_use_the_unsubscribe_link_from_your"),
+    working: t("we_are_processing_your_request"),
+    success: t("we_have_marked_your_email_as_opted"),
+    error: errorMessage || t("unexpected_error_while_processing_your_request"),
   };
 
   const renderContent = () => {
@@ -107,7 +111,7 @@ function Unsubscribe() {
             <h1 className="text-2xl font-semibold text-neutral-900">{title}</h1>
             <p className="mt-2 text-sm text-neutral-600">{description}</p>
             {normalizedEmail && (
-              <p className="mt-1 text-xs text-neutral-500">Email: {normalizedEmail}</p>
+              <p className="mt-1 text-xs text-neutral-500">{t.rich("email", [], { normalizedEmail })}</p>
             )}
           </div>
         </div>

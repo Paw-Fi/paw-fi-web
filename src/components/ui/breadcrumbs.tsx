@@ -11,12 +11,36 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "./breadcrumb";
+import { useT } from "@/i18n/react";
 
 // Pages that should not show breadcrumbs
 const NO_BREADCRUMB_PATHNAMES = ["/", "/intro", "/sign-in", "/sign-up"];
 
 // Segments that should be combined with the previous segment in the breadcrumb
 const COMBINED_PATHNAMES = ["lesson"];
+
+// Messages for the URL segments of public pages; others are derived from the slug.
+const SEGMENT_MESSAGES: Record<string, string> = {
+  "guides": "crumb_guides",
+  "auto-loan-calculator": "crumb_auto_loan_calculator",
+  "compound-calculator": "crumb_compound_calculator",
+  "investment-calculator": "crumb_investment_calculator",
+  "mortgage-calculator": "crumb_mortgage_calculator",
+  "retirement-calculator": "crumb_retirement_calculator",
+  "saving-goals-calculator": "crumb_saving_goals_calculator",
+  "401k-vs-ira-complete-comparison": "crumb_401k_vs_ira_complete_comparison",
+  "complete-beginner-guide-to-investing": "crumb_complete_beginner_guide_to_investing",
+  "financial-terms-glossary": "crumb_financial_terms_glossary",
+  "how-much-do-i-need-to-retire": "crumb_how_much_do_i_need_to_retire",
+  "how-much-house-can-i-afford": "crumb_how_much_house_can_i_afford",
+  "how-to-calculate-debt-to-income-ratio": "crumb_how_to_calculate_debt_to_income_ratio",
+  "how-to-calculate-emergency-fund": "crumb_how_to_calculate_emergency_fund",
+  "how-to-calculate-net-worth": "crumb_how_to_calculate_net_worth",
+  "how-to-calculate-take-home-pay": "crumb_how_to_calculate_take_home_pay",
+  "should-i-pay-off-debt-or-save-first": "crumb_should_i_pay_off_debt_or_save_first",
+  "what-will-my-house-payment-be": "crumb_what_will_my_house_payment_be",
+  "when-will-i-reach-my-savings-goal": "crumb_when_will_i_reach_my_savings_goal",
+};
 
 // Interface for breadcrumb items
 interface BreadcrumbItemData {
@@ -26,6 +50,7 @@ interface BreadcrumbItemData {
 }
 
 export function BreadCrumbsHeader() {
+  const t = useT("common");
   const location = useLocation();
 
   const showBreadcrumb = useMemo(
@@ -38,15 +63,15 @@ export function BreadCrumbsHeader() {
     if (!showBreadcrumb) return [];
 
     const pathSegments = location.pathname.split("/").filter(Boolean);
-    const items: BreadcrumbItemData[] = [{ label: "Home", href: "/" }];
+    const items: BreadcrumbItemData[] = [{ label: t("home"), href: "/" }];
 
     let currentPath = "";
 
     // Special case handling for common sections
     if (pathSegments[0] === "calculators") {
-      items.push({ label: "Calculators", href: "/calculators" });
+      items.push({ label: t("calculators"), href: "/calculators" });
     } else if (pathSegments[0] === "learning") {
-      items.push({ label: "Learning", href: "/learning" });
+      items.push({ label: t("learning"), href: "/learning" });
 
       // If this is a learning path with a course and lesson
       if (pathSegments.length > 1 && pathSegments.includes("lesson")) {
@@ -65,7 +90,7 @@ export function BreadCrumbsHeader() {
         }
       }
     } else if (pathSegments[0] === "author") {
-      items.push({ label: "Author Dashboard", href: "/author" });
+      items.push({ label: t("author_dashboard"), href: "/author" });
     }
 
     // Skip segments we've already handled specially
@@ -109,11 +134,14 @@ export function BreadCrumbsHeader() {
       }
 
       // Get a user-friendly label for the segment
-      let label = segment
-        // Replace hyphens with spaces
-        .replace(/-/g, " ")
-        // Capitalize first letter of each word
-        .replace(/\b\w/g, (char: string) => char.toUpperCase());
+      const message = SEGMENT_MESSAGES[segment];
+      let label = message
+        ? t(message)
+        : segment
+            // Replace hyphens with spaces
+            .replace(/-/g, " ")
+            // Capitalize first letter of each word
+            .replace(/\b\w/g, (char: string) => char.toUpperCase());
 
       // Special handling for lesson IDs (typically have format like "invest-L1")
       if (i > 0 && COMBINED_PATHNAMES.includes(pathSegments[i - 1])) {
@@ -123,9 +151,9 @@ export function BreadCrumbsHeader() {
           // Format as "Lesson 1: Something" instead of "Something L1"
           const [_, topicName, lessonNumber] = lessonMatch;
           const lessonNum = lessonNumber.substring(1); // Remove the 'L' prefix
-          label = `Lesson ${lessonNum}: ${topicName
+          label = t("lesson", { lessonNum, value: topicName
             .replace(/-/g, " ")
-            .replace(/\b\w/g, (char: string) => char.toUpperCase())}`;
+            .replace(/\b\w/g, (char: string) => char.toUpperCase()) });
         }
       }
 
@@ -136,11 +164,11 @@ export function BreadCrumbsHeader() {
 
         // Handle specific dynamic segments
         if (paramName === "courseId") {
-          label = "Course";
+          label = t("course");
         } else if (paramName === "lessonId") {
-          label = "Lesson";
+          label = t("lesson_2");
         } else if (paramName === "calculatorId") {
-          label = "Calculator";
+          label = t("calculator");
         } else {
           // Default handling for other dynamic segments
           label = paramName
@@ -157,7 +185,7 @@ export function BreadCrumbsHeader() {
     }
 
     return items;
-  }, [location.pathname, showBreadcrumb]);
+  }, [location.pathname, showBreadcrumb, t]);
   
   if (!showBreadcrumb || breadcrumbItems.length === 0) return <></>;
 

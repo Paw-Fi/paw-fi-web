@@ -7,13 +7,18 @@ import {
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { getPassiveIncomePage } from "@/lib/passive-income-pages";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/budgeting-app/$slug")({
   // Use Streaming SSR for dynamic personalized content
   ssr: true,
-  loader: async ({ params }) => {
+  loader: async ({ params, context }) => {
     if (params.slug === "best-budgeting-app-2026") {
-      throw redirect({ href: "/budgeting-app-2026", statusCode: 301 });
+      throw redirect({
+        to: "/$slug",
+        params: { slug: "budgeting-app-2026" },
+        statusCode: 301,
+      });
     }
 
     const pageData = await getPassiveIncomePage(params.slug);
@@ -23,7 +28,7 @@ export const Route = createFileRoute("/budgeting-app/$slug")({
     }
 
     return {
-      ...pageData,
+      ...(await context.i18n.localize(context.locale, pageData)),
       slug: params.slug,
     } as any;
   },
@@ -32,17 +37,18 @@ export const Route = createFileRoute("/budgeting-app/$slug")({
     "BudgetingAppSlugRouteComponent",
   ),
 
-  head: ({ params, loaderData }) => {
+  head: ({ match, params, loaderData }) => {
+  const t = getT(match.context.locale, "budgeting-app_slug");
     const pageUrl = getCanonicalUrl(`/budgeting-app/${params.slug}`);
     const pageTitle =
       loaderData?.meta?.title ??
-      "Moneko | AI-Powered Budgeting App for Smart Financial Planning";
+      t("moneko_ai_powered_budgeting_app_for_smart");
     const pageDescription =
       loaderData?.meta?.description ??
-      "Discover how Moneko's AI-powered budgeting app delivers personalized financial education, smart budgeting tools, and investing courses tailored to your specific needs.";
+      t("discover_how_monekos_ai_powered_budgeting_app");
     const pageKeywords =
       loaderData?.meta?.keywords ??
-      "AI budgeting app, financial learning, personalized budget, investing courses, financial planning tools";
+      t("ai_budgeting_app_financial_learning_personalized");
 
     // Create SEO metadata
     const meta = seo({

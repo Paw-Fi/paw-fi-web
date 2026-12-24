@@ -23,168 +23,168 @@ export const monekoContentDates = {
 };
 
 export const monekoContentByline = {
-  name: "Moneko Product Team",
+  name: "t:product-summary.moneko_product_team",
   credential:
-    "Builders of Moneko's budgeting, wallet, household, and WhatsApp assistant workflows.",
+    "t:product-summary.builders_of_monekos_budgeting_wallet_household",
 };
 
 export const monekoProductAreas: MonekoProductArea[] = [
   {
     id: "overview",
-    question: "What does the Moneko Overview show?",
+    question: "t:product-summary.what_does_the_moneko_overview_show",
     directAnswer:
-      "The Moneko Overview shows spending, cashflow, charts, recent activity, currency controls, and fast AI transaction capture in one home hub.",
+      "t:product-summary.the_moneko_overview_shows_spending_cashflow",
     details:
-      "Overview is designed for the daily check-in: see what changed, switch between Personal and Household mode, change currency, and start quick-add when you need to log something.",
+      "t:product-summary.overview_is_designed_for_the_daily_check",
     examples: [
-      "Spending summary and net cashflow cards",
-      "Recent activity and chart previews",
-      "Personal or Household mode switching",
+      "t:product-summary.spending_summary_and_net_cashflow_cards",
+      "t:product-summary.recent_activity_and_chart_previews",
+      "t:product-summary.personal_or_household_mode_switching",
     ],
   },
   {
     id: "recurring",
-    question: "How does Moneko handle recurring bills and income?",
+    question: "t:product-summary.how_does_moneko_handle_recurring_bills_and",
     directAnswer:
-      "Moneko tracks recurring expenses and income so predictable rent, subscriptions, utilities, salary, and stipends do not need to be re-entered every month.",
+      "t:product-summary.moneko_tracks_recurring_expenses_and_income_so",
     details:
-      "Recurring items support monthly planning, calendar views, and forecasting because fixed bills and income become part of the budget baseline.",
-    examples: ["Rent", "Subscriptions", "Utilities", "Salary"],
+      "t:product-summary.recurring_items_support_monthly_planning",
+    examples: ["t:product-summary.rent", "t:product-summary.subscriptions", "t:product-summary.utilities", "t:product-summary.salary"],
   },
   {
     id: "pockets",
-    question: "What are Moneko Pockets?",
+    question: "t:product-summary.what_are_moneko_pockets",
     directAnswer:
-      "Moneko Pockets are envelope-style budget containers that show how much is allocated, spent, and left for categories like groceries, eating out, transport, fun, and bills.",
+      "t:product-summary.moneko_pockets_are_envelope_style_budget",
     details:
-      "A monthly budget can be split into pockets, copied from last month, adjusted during the month, and connected to category mapping for uncategorized spending.",
-    examples: ["Groceries", "Transport", "Eating out", "Bills"],
+      "t:product-summary.a_monthly_budget_can_be_split_into",
+    examples: ["t:product-summary.groceries", "t:product-summary.transport", "t:product-summary.eating_out", "t:product-summary.bills"],
   },
   {
     id: "wallets",
-    question: "What does Moneko Wallets track?",
+    question: "t:product-summary.what_does_moneko_wallets_track",
     directAnswer:
-      "Moneko Wallets tracks accounts, balances, goals, transfers, income, spending, and net worth history across manual wallets and Plaid-connected US or Canadian bank accounts where supported.",
+      "t:product-summary.moneko_wallets_tracks_accounts_balances_goals",
     details:
-      "Wallets is the net worth view. It can show assets minus liabilities, account stacks, wallet goals, month-by-month history, and transfers between accounts.",
-    examples: ["Checking", "Savings", "Credit cards", "Joint accounts"],
+      "t:product-summary.wallets_is_the_net_worth_view_it",
+    examples: ["t:product-summary.checking", "t:product-summary.savings", "t:product-summary.credit_cards", "t:product-summary.joint_accounts"],
   },
   {
     id: "insights",
-    question: "What does Moneko Insights answer?",
+    question: "t:product-summary.what_does_moneko_insights_answer",
     directAnswer:
-      "Moneko Insights answers what is happening now and what could happen next through running balance views, spending trends, and AI scenario planning.",
+      "t:product-summary.moneko_insights_answers_what_is_happening_now",
     details:
-      "Scenario planning lets you ask plain-language questions with a target date, then save useful answers for later review.",
+      "t:product-summary.scenario_planning_lets_you_ask_plain_language",
     examples: [
-      "Can I buy this by a date?",
-      "What changed this month?",
-      "Am I over budget?",
+      "t:product-summary.can_i_buy_this_by_a_date",
+      "t:product-summary.what_changed_this_month",
+      "t:product-summary.am_i_over_budget",
     ],
   },
   {
     id: "whatsapp",
-    question: "What can the Moneko WhatsApp assistant do?",
+    question: "t:product-summary.what_can_the_moneko_whatsapp_assistant_do",
     directAnswer:
-      "The Moneko WhatsApp assistant can add transactions, read receipt photos, process voice notes, answer spending summaries, manage pockets, and send chart links or quick-reply buttons.",
+      "t:product-summary.the_moneko_whatsapp_assistant_can_add",
     details:
-      "WhatsApp support mirrors the core app workflow for people who want to budget from chat instead of opening the app for every update.",
+      "t:product-summary.whatsapp_support_mirrors_the_core_app_workflow",
     examples: [
-      "Spent 12 on lunch",
-      "Show today's spending",
-      "How are my pockets doing?",
+      "t:product-summary.spent_12_on_lunch",
+      "t:product-summary.show_todays_spending",
+      "t:product-summary.how_are_my_pockets_doing",
     ],
   },
   {
     id: "email-receipts",
-    question: "Does Moneko support email receipt capture?",
+    question: "t:product-summary.does_moneko_support_email_receipt_capture",
     directAnswer:
-      "Moneko supports email receipt capture so users can forward receipts or supported PDF, CSV, XLS, and XLSX attachments to files@inbound.moneko.io from approved sender addresses.",
+      "t:product-summary.moneko_supports_email_receipt_capture_so_users",
     details:
-      "In Profile Settings, users can enable email receipt capture, choose a default personal or household space, choose a wallet, approve sender addresses, and receive confirmation when processing is complete.",
+      "t:product-summary.in_profile_settings_users_can_enable_email",
     examples: [
-      "Online shopping receipts",
-      "Subscription invoices",
-      "Travel bookings",
-      "PDF, CSV, XLS, and XLSX attachments",
+      "t:product-summary.online_shopping_receipts",
+      "t:product-summary.subscription_invoices",
+      "t:product-summary.travel_bookings",
+      "t:product-summary.pdf_csv_xls_and_xlsx_attachments",
     ],
   },
 ];
 
 export const monekoCaptureMethods: MonekoCaptureMethod[] = [
   {
-    label: "Typed message",
+    label: "t:product-summary.typed_message",
     answer:
-      'Type a short note such as "Coffee 4.50" and Moneko extracts amount, merchant, category, date, and expense or income direction.',
+      "t:product-summary.type_a_short_note_such_as_coffee",
   },
   {
-    label: "Receipt photo",
+    label: "t:product-summary.receipt_photo",
     answer:
-      "Snap or send a receipt image and Moneko extracts the usable transaction details before you confirm what should be saved.",
+      "t:product-summary.snap_or_send_a_receipt_image_and",
   },
   {
-    label: "Voice note",
+    label: "t:product-summary.voice_note",
     answer:
-      "Record a spoken expense or income update and Moneko turns it into a reviewable transaction draft.",
+      "t:product-summary.record_a_spoken_expense_or_income_update",
   },
   {
-    label: "Payment notifications",
+    label: "t:product-summary.payment_notifications",
     answer:
-      "On Android, Moneko can process supported notifications from apps you enable. On iOS 27 or later, a Shortcuts notification automation can pass notifications from apps you select to Moneko's capture action. Moneko checks for a completed transaction before saving it; this is not bank syncing.",
+      "t:product-summary.on_android_moneko_can_process_supported",
   },
   {
-    label: "Files and chat",
+    label: "t:product-summary.files_and_chat",
     answer:
-      "Attach supported files, forward receipt emails, or use WhatsApp to log spending, request summaries, update pockets, and keep shared budgets current.",
+      "t:product-summary.attach_supported_files_forward_receipt_emails_or",
   },
   {
-    label: "Email receipt forwarding",
+    label: "t:product-summary.email_receipt_forwarding",
     answer:
-      "Forward receipts or PDF, CSV, XLS, and XLSX attachments from approved senders to files@inbound.moneko.io so Moneko can extract the transaction and notify you when it is ready.",
+      "t:product-summary.forward_receipts_or_pdf_csv_xls_and",
   },
 ];
 
 export const monekoComparisonRows: MonekoComparisonRow[] = [
   {
-    label: "Getting transactions in",
+    label: "t:product-summary.getting_transactions_in",
     moneko:
-      "Fast capture through text, receipt photos, voice notes, files, selected Android and iOS 27 notifications, and WhatsApp.",
+      "t:product-summary.fast_capture_through_text_receipt_photos_voice",
     traditionalApps:
-      "Often depends on manual entry, delayed bank import, or dashboard-first review.",
+      "t:product-summary.often_depends_on_manual_entry_delayed_bank",
   },
   {
-    label: "Budget structure",
+    label: "t:product-summary.budget_structure",
     moneko:
-      "Envelope-style Pockets connect daily spending to the monthly plan.",
+      "t:product-summary.envelope_style_pockets_connect_daily_spending_to",
     traditionalApps:
-      "Envelope budgeting may be strong, but the setup and maintenance can feel heavier.",
+      "t:product-summary.envelope_budgeting_may_be_strong_but_the",
   },
   {
-    label: "Personal and household money",
+    label: "t:product-summary.personal_and_household_money",
     moneko:
-      "Personal and Household modes keep solo spending separate from shared budgets and costs.",
+      "t:product-summary.personal_and_household_modes_keep_solo_spending",
     traditionalApps:
-      "Shared access varies and often works as one shared workspace rather than mode-based context.",
+      "t:product-summary.shared_access_varies_and_often_works_as",
   },
   {
-    label: "Scenario planning",
+    label: "t:product-summary.scenario_planning",
     moneko:
-      "AI Insights answer plain-language what-if questions and can save scenarios.",
+      "t:product-summary.ai_insights_answer_plain_language_what_if",
     traditionalApps:
-      "Planning is usually calculator-based, report-based, or manually modeled.",
+      "t:product-summary.planning_is_usually_calculator_based_report",
   },
   {
-    label: "Chat channel",
+    label: "t:product-summary.chat_channel",
     moneko:
-      "WhatsApp can log expenses, answer totals, update pockets, and send quick-reply choices.",
+      "t:product-summary.whatsapp_can_log_expenses_answer_totals_update",
     traditionalApps:
-      "Messaging-app budgeting is usually not part of the main product workflow.",
+      "t:product-summary.messaging_app_budgeting_is_usually_not_part",
   },
   {
-    label: "Email receipt capture",
+    label: "t:product-summary.email_receipt_capture",
     moneko:
-      "Forward receipt emails and supported attachments from approved senders so online purchases can become budget entries.",
+      "t:product-summary.forward_receipt_emails_and_supported_attachments",
     traditionalApps:
-      "Email-based capture is often missing, requires third-party workflows, or only works after manual import.",
+      "t:product-summary.email_based_capture_is_often_missing_requires",
   },
 ];

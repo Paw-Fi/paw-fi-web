@@ -4,8 +4,15 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { OptimizedImage } from "../seo/optimized-image";
 import catCoin from "@/assets/images/icon.svg";
 import { Link } from "@tanstack/react-router";
+import { useT } from "@/i18n/react";
+import {
+  LanguageLinks,
+  LanguageSwitcher,
+} from "@/components/language-switcher";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Footer = () => {
+  const t = useT("common");
   return (
     <footer className="border-border bg-card relative z-10 border-t px-4 py-12 sm:px-6 sm:py-14 md:py-16 lg:px-8">
       <div className="mx-auto max-w-7xl">
@@ -16,7 +23,7 @@ export const Footer = () => {
               <div className="dark:bg-primary/90 flex items-center justify-center rounded-xl dark:size-10">
                 <OptimizedImage
                   src={catCoin}
-                  alt="Moneko Logo"
+                  alt={t("moneko_logo")}
                   className="h-6 w-6 sm:h-8 sm:w-8"
                   width={32}
                   height={32}
@@ -29,50 +36,49 @@ export const Footer = () => {
               </span>
             </div>
             <p className="text-muted-foreground max-w-xs text-sm leading-relaxed sm:text-base">
-              <strong>Moneko</strong> helps you budget, track goals, and learn
-              personal finance with calculators, guides, and app features.
+              {t.rich("moneko_helps_you_budget_track_goals_and", [<strong />])}
             </p>
             <p className="text-muted-foreground text-sm leading-relaxed">
-              Moneko is operated by Twilight AI Inc.
+              {t("moneko_is_operated_by_twilight_ai_inc")}
             </p>
           </div>
 
           {/* Quick Links */}
           <div>
             <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-              Quick Links
+              {t("quick_links")}
             </h3>
             <ul className="space-y-2 sm:space-y-3">
               <li>
-                <a
+                <LocalizedAnchor
                   href="/budgeting-app-2026"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Best Budgeting Apps 2026
-                </a>
+                  {t("best_budgeting_apps_2026")}
+                </LocalizedAnchor>
               </li>
               <li>
-                <a
+                <LocalizedAnchor
                   href="/free-budgeting-app"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Best Free Budgeting Apps
-                </a>
+                  {t("best_free_budgeting_apps")}
+                </LocalizedAnchor>
               </li>
               <li>
-                <a
+                <LocalizedAnchor
                   href="/splitwise-alternative"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Moneko vs Splitwise
-                </a>
+                  {t("moneko_vs_splitwise")}
+                </LocalizedAnchor>
               </li>
               <li>
                 <Link
                   to="/help"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Help Center
+                  {t("help_center")}
                 </Link>
               </li>
               <li>
@@ -80,7 +86,7 @@ export const Footer = () => {
                   to="/questions"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Questions Hub
+                  {t("questions_hub")}
                 </Link>
               </li>
               <li>
@@ -88,7 +94,7 @@ export const Footer = () => {
                   to="/calculators"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Calculators
+                  {t("calculators")}
                 </Link>
               </li>
               <li>
@@ -96,7 +102,7 @@ export const Footer = () => {
                   to="/guides/how-to-calculate-net-worth"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Guides
+                  {t("guides")}
                 </Link>
               </li>
               <li>
@@ -104,7 +110,7 @@ export const Footer = () => {
                   to="/resources"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Resources
+                  {t("resources")}
                 </Link>
               </li>
               <li>
@@ -112,7 +118,7 @@ export const Footer = () => {
                   to="/blogs"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Blog
+                  {t("blog")}
                 </Link>
               </li>
               <li>
@@ -120,7 +126,7 @@ export const Footer = () => {
                   to="/about"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  About
+                  {t("about")}
                 </Link>
               </li>
               <li>
@@ -129,7 +135,7 @@ export const Footer = () => {
                   hash="team"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Meet the Team
+                  {t("meet_the_team")}
                 </Link>
               </li>
             </ul>
@@ -138,7 +144,7 @@ export const Footer = () => {
           {/* Legal */}
           <div>
             <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-              Legal
+              {t("legal")}
             </h3>
             <ul className="space-y-2 sm:space-y-3">
               <li>
@@ -148,7 +154,7 @@ export const Footer = () => {
                   rel="noopener noreferrer"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Privacy Policy
+                  {t("privacy_policy")}
                 </Link>
               </li>
               <li>
@@ -158,7 +164,7 @@ export const Footer = () => {
                   rel="noopener noreferrer"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Terms of Service
+                  {t("terms_of_service")}
                 </Link>
               </li>
               <li>
@@ -168,7 +174,7 @@ export const Footer = () => {
                   rel="noopener noreferrer"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Cookie Policy
+                  {t("cookie_policy")}
                 </Link>
               </li>
               <li>
@@ -178,7 +184,7 @@ export const Footer = () => {
                   rel="noopener noreferrer"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  EULA
+                  {t("eula")}
                 </Link>
               </li>
             </ul>
@@ -187,7 +193,7 @@ export const Footer = () => {
           {/* Connect */}
           <div>
             <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
-              Connect
+              {t("connect")}
             </h3>
             <ul className="space-y-2 sm:space-y-3">
               <li>
@@ -225,7 +231,7 @@ export const Footer = () => {
                   to="/support"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Support
+                  {t("support")}
                 </Link>
               </li>
               <li>
@@ -233,7 +239,7 @@ export const Footer = () => {
                   href="mailto:hello@moneko.io"
                   className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
                 >
-                  Email
+                  {t("email")}
                 </a>
               </li>
             </ul>
@@ -244,7 +250,7 @@ export const Footer = () => {
         <div className="border-border mt-12 flex flex-col border-t pt-6 sm:mt-14 sm:pt-8 md:mt-16 md:flex-row md:items-center md:justify-between">
           <div className="mb-3 flex flex-col gap-1 sm:mb-4 md:mb-0">
             <p className="text-muted-foreground text-xs sm:text-sm">
-              © 2026 Moneko. All rights reserved.
+              {t("2026_moneko_all_rights_reserved")}
             </p>
             <a
               href="https://logo.dev"
@@ -252,18 +258,18 @@ export const Footer = () => {
               rel="noopener"
               className="text-muted-foreground hover:text-primary touch-manipulation text-xs transition-colors sm:text-sm"
             >
-              Logos provided by Logo.dev
+              {t("logos_provided_by_logo_dev")}
             </a>
             <a
               href="https://launchbuff.com/products/moneko-t4wtq7"
               target="_blank"
               rel="noopener noreferrer"
-              title="Featured on LaunchBuff"
+              title={t("featured_on_launchbuff")}
               className="mt-3 inline-block touch-manipulation"
             >
               <img
                 src="https://launchbuff.com/badge-featured-light.svg"
-                alt="Featured on LaunchBuff"
+                alt={t("featured_on_launchbuff")}
                 width="256"
                 height="80"
                 loading="lazy"
@@ -271,7 +277,7 @@ export const Footer = () => {
               />
               <img
                 src="https://launchbuff.com/badge-featured-dark.svg"
-                alt="Featured on LaunchBuff"
+                alt={t("featured_on_launchbuff")}
                 width="256"
                 height="80"
                 loading="lazy"
@@ -280,13 +286,15 @@ export const Footer = () => {
             </a>
           </div>
 
+          <LanguageSwitcher />
+
           {/* Social Icons */}
           <div className="flex space-x-4 sm:space-x-6">
             <a
               href="https://www.facebook.com/monekoai/"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Moneko on Facebook"
+              aria-label={t("moneko_on_facebook")}
               className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
             >
               <FontAwesomeIcon
@@ -298,7 +306,7 @@ export const Footer = () => {
               href="https://x.com/moneko_ai"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Moneko on X"
+              aria-label={t("moneko_on_x")}
               className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
             >
               <FontAwesomeIcon icon={faX} className="h-4 w-4 sm:h-5 sm:w-5" />
@@ -307,7 +315,7 @@ export const Footer = () => {
               href="https://www.instagram.com/moneko_ai"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Moneko on Instagram"
+              aria-label={t("moneko_on_instagram")}
               className="text-muted-foreground hover:text-primary touch-manipulation transition-colors active:scale-95"
             >
               <FontAwesomeIcon
@@ -317,6 +325,7 @@ export const Footer = () => {
             </a>
           </div>
         </div>
+        <LanguageLinks className="mt-6 justify-center" />
       </div>
     </footer>
   );

@@ -10,37 +10,45 @@ import { getCanonicalUrl } from "@/utils/canonical";
 import {
   findSolutionCategory,
   getSolutionGuidesByCategory,
+  summarizeSolutionGuide,
 } from "@/data/solutions";
+import { lowerInSentence } from "@/i18n/locales";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/solutions/$categorySlug/")({
-  loader: async ({ params }) => {
+  loader: async ({ params, context }) => {
     const category = findSolutionCategory(params.categorySlug);
 
     if (!category) {
       throw new Response("Not Found", { status: 404 });
     }
 
-    return {
-      category,
-      guides: getSolutionGuidesByCategory(category.slug),
-    };
+    const { sourceMarkdown, ...shown } = category;
+    return context.i18n.localize(context.locale, {
+      category: shown,
+      guides: getSolutionGuidesByCategory(category.slug).map(
+        summarizeSolutionGuide,
+      ),
+    });
   },
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "solutions_categorySlug");
     const category = loaderData?.category;
     const guides = loaderData?.guides ?? [];
 
     if (!category) {
-      return { title: "Solutions" };
+      return { title: t("solutions") };
     }
 
     const pageUrl = getCanonicalUrl(`/solutions/${category.slug}`);
-    const title = `${category.title} | Moneko Solutions`;
+    const title = t("moneko_solutions", { title: category.title });
     const description = category.description;
 
     const meta = seo({
       title,
       description,
-      keywords: `${category.title.toLowerCase()}, budgeting solutions, Moneko, money guides`,
+      keywords: t("budgeting_solutions_moneko_money_guides", { title: lowerInSentence(category.title, match.context.locale) }),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -94,6 +102,7 @@ export const Route = createFileRoute("/solutions/$categorySlug/")({
 });
 
 function SolutionCategoryIndexRoute() {
+  const t = useT("solutions_categorySlug");
   const { category, guides } = Route.useLoaderData();
   const featuredGuides = category.featuredGuideSlugs
     .map((slug) => guides.find((guide) => guide.slug === slug))
@@ -108,7 +117,7 @@ function SolutionCategoryIndexRoute() {
             to="/solutions"
             className="hover:text-primary transition-colors"
           >
-            Solutions
+            {t("solutions")}
           </Link>
           <span>/</span>
           <span>{category.title}</span>
@@ -117,7 +126,7 @@ function SolutionCategoryIndexRoute() {
         <section className="border-border bg-card/80 mt-6 rounded-3xl border p-8 shadow-sm sm:p-10">
           <div className="text-primary flex items-center gap-2 text-sm font-semibold tracking-[0.18em] uppercase">
             <Star className="h-4 w-4" />
-            Intro page
+            {t("intro_page")}
           </div>
           <h1 className="text-foreground mt-4 text-4xl font-bold tracking-tight sm:text-5xl">
             {category.title}
@@ -131,13 +140,13 @@ function SolutionCategoryIndexRoute() {
               to="/download"
               className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center rounded-full px-5 py-3 text-sm font-semibold transition-colors"
             >
-              Download Moneko
+              {t("download_moneko")}
             </Link>
             <Link
               to="/solutions"
               className="border-border text-foreground hover:border-primary/40 hover:text-primary inline-flex items-center rounded-full border px-5 py-3 text-sm font-semibold transition-colors"
             >
-              Browse all solutions
+              {t("browse_all_solutions")}
             </Link>
           </div>
         </section>
@@ -146,7 +155,7 @@ function SolutionCategoryIndexRoute() {
           <div>
             <div className="mb-5 flex items-center gap-2">
               <h2 className="text-foreground text-2xl font-semibold">
-                Popular guides
+                {t("popular_guides")}
               </h2>
             </div>
 
@@ -168,7 +177,7 @@ function SolutionCategoryIndexRoute() {
                     {guide.excerpt}
                   </p>
                   <span className="text-primary mt-4 inline-flex items-center gap-1 text-sm font-semibold">
-                    Read guide
+                    {t("read_guide")}
                     <ArrowRight className="h-4 w-4" />
                   </span>
                 </Link>
@@ -179,7 +188,7 @@ function SolutionCategoryIndexRoute() {
           <aside className="space-y-8">
             <section className="border-border bg-card/70 rounded-3xl border p-6">
               <h2 className="text-foreground text-xl font-semibold">
-                Recommended features
+                {t("recommended_features")}
               </h2>
               <ul className="mt-4 space-y-3">
                 {category.features.map((feature) => (
@@ -193,12 +202,10 @@ function SolutionCategoryIndexRoute() {
 
             <section className="border-border bg-card/70 rounded-3xl border p-6">
               <h2 className="text-foreground text-xl font-semibold">
-                What this page covers
+                {t("what_this_page_covers")}
               </h2>
               <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
-                This intro page is the hub for the category. It links to every
-                solution article and gives search engines a clear path into the
-                related budgeting content.
+                {t("this_intro_page_is_the_hub_for")}
               </p>
             </section>
           </aside>
@@ -206,14 +213,14 @@ function SolutionCategoryIndexRoute() {
 
         <FaqSection
           faqData={category.faqs}
-          title="Frequently Asked Questions"
+          title={t("frequently_asked_questions")}
         />
       </main>
 
       <StructuredData
         type="breadcrumb"
         data={[
-          { name: "Solutions", url: getCanonicalUrl("/solutions") },
+          { name: t("solutions"), url: getCanonicalUrl("/solutions") },
           {
             name: category.title,
             url: getCanonicalUrl(`/solutions/${category.slug}`),

@@ -5,6 +5,7 @@ import { faClock, faTag } from "@fortawesome/free-solid-svg-icons";
 import { Blog } from "@/components/blogs/blogs.typing";
 import { formatDate } from "@/utils/date-utils";
 import { OptimizedImage } from "@/components/seo/optimized-image";
+import { useT } from "@/i18n/react";
 
 interface BlogCardProps {
   blog: Blog & {
@@ -14,6 +15,7 @@ interface BlogCardProps {
 }
 
 export function BlogCard({ blog, index }: BlogCardProps) {
+  const t = useT("blogs");
   // Determine if this is an extra featured blog
   const isExtraFeatured = blog.isExtraFeatured;
   
@@ -33,13 +35,13 @@ export function BlogCard({ blog, index }: BlogCardProps) {
         <div className="relative overflow-hidden" style={{ aspectRatio: blog.isExtraFeatured ? '21/9' : blog.featured ? '16/9' : '4/3' }}>
           <OptimizedImage
             src={blog.coverImage}
-            alt={`Cover image for ${blog.title}`}
+            alt={t("cover_image_for", { title: blog.title })}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
             loading="lazy"
           />
           {blog.featured && (
             <div className="absolute left-0 top-0 bg-primary dark:bg-dark-primary px-3 py-1 text-sm font-semibold text-white">
-              Featured
+              {t("featured")}
             </div>
           )}
         </div>
@@ -79,7 +81,7 @@ export function BlogCard({ blog, index }: BlogCardProps) {
             </div>
             <div className="flex items-center text-xs text-gray-500 dark:text-gray-400">
               <FontAwesomeIcon icon={faClock} className="mr-1" aria-hidden="true" />
-              <span>{blog.readTime} min read</span>
+              <span>{t.rich("min_read", [], { readTime: blog.readTime })}</span>
             </div>
           </div>
         </div>

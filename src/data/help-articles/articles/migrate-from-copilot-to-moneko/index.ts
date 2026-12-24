@@ -7,11 +7,11 @@ export const migrateFromCopilotArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-copilot-to-moneko",
   appName: "Copilot",
   keywords: [
-    "migrate from copilot",
-    "copilot to moneko",
-    "copilot migration",
-    "switch from copilot",
-    "import copilot transactions",
-    "copilot money to moneko"
+    "t:help.migrate-from-copilot-to-moneko.keywords.0",
+    "t:help.migrate-from-copilot-to-moneko.keywords.1",
+    "t:help.migrate-from-copilot-to-moneko.keywords.2",
+    "t:help.migrate-from-copilot-to-moneko.keywords.3",
+    "t:help.migrate-from-copilot-to-moneko.keywords.4",
+    "t:help.migrate-from-copilot-to-moneko.keywords.5"
   ],
 });

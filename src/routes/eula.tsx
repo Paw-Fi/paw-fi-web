@@ -1,17 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/eula")({
   component: EULA,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "eula");
     const pageUrl = getCanonicalUrl("/eula");
     const meta = seo({
-      title: "End User License Agreement (EULA) | Moneko",
+      title: t("end_user_license_agreement_eula_moneko"),
       description:
-        "Moneko's End User License Agreement for mobile app subscriptions. Learn about the terms and conditions for using Moneko on iOS and Android.",
+        t("monekos_end_user_license_agreement_for_mobile"),
       keywords:
-        "EULA, end user license agreement, app license, Moneko license, subscription terms",
+        t("eula_end_user_license_agreement_app_license"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -20,8 +23,8 @@ export const Route = createFileRoute("/eula")({
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "WebPage",
-      name: "End User License Agreement",
-      description: "Moneko's End User License Agreement for mobile app usage",
+      name: t("end_user_license_agreement"),
+      description: t("monekos_end_user_license_agreement_for_mobile_2"),
       url: pageUrl,
       publisher: {
         "@type": "Organization",
@@ -49,6 +52,7 @@ export const Route = createFileRoute("/eula")({
 });
 
 function EULA() {
+  const t = useT("eula");
   return (
     <div className="flex-1 bg-white px-6 py-12 md:px-12 lg:px-24">
       <div className="mx-auto max-w-4xl">
@@ -56,26 +60,24 @@ function EULA() {
           to="/"
           className="mb-8 inline-flex items-center text-purple-600 hover:text-purple-800"
         >
-          &larr; Back to Home
+          {t("back_to_home")}
         </Link>
 
         <h1 className="mb-8 text-4xl font-bold">
-          End User License Agreement (EULA)
+          {t("end_user_license_agreement_eula")}
         </h1>
 
         <div className="prose max-w-none">
           <p className="text-lg text-gray-700">
-            Last updated: January 27, 2025
+            {t("last_updated_january_27_2025")}
           </p>
 
           <div className="my-8 rounded-lg border border-purple-200 bg-purple-50 p-6">
             <h2 className="mb-3 text-lg font-semibold text-purple-900">
-              Apple Standard EULA
+              {t("apple_standard_eula")}
             </h2>
             <p className="mb-4 text-gray-700">
-              Moneko's mobile application uses the Apple Standard End User
-              License Agreement (EULA) for all iOS App Store purchases and
-              subscriptions.
+              {t("monekos_mobile_application_uses_the_apple")}
             </p>
             <a
               href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
@@ -83,168 +85,120 @@ function EULA() {
               rel="noopener noreferrer"
               className="inline-flex items-center font-semibold text-purple-600 hover:text-purple-800"
             >
-              View Apple's Standard EULA →
+              {t("view_apples_standard_eula")}
             </a>
           </div>
 
-          <h2 className="mt-8 text-2xl font-semibold">1. License Grant</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("1_license_grant")}</h2>
           <p>
-            Subject to your compliance with these terms, Moneko grants you a
-            limited, non-exclusive, non-transferable, revocable license to
-            download, install, and use the Moneko mobile application for your
-            personal, non-commercial use on your mobile device.
+            {t("subject_to_your_compliance_with_these_terms")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">2. Subscription Terms</h2>
-          <p>Moneko offers auto-renewing subscription plans:</p>
+          <h2 className="mt-8 text-2xl font-semibold">{t("2_subscription_terms")}</h2>
+          <p>{t("moneko_offers_auto_renewing_subscription_plans")}</p>
           <ul className="list-disc pl-8">
             <li>
-              <strong>Monthly Subscription:</strong> Renews automatically every
-              month
+              {t.rich("monthly_subscription_renews_automatically_every", [<strong />])}
             </li>
             <li>
-              <strong>Yearly Subscription:</strong> Renews automatically every
-              year
+              {t.rich("yearly_subscription_renews_automatically_every", [<strong />])}
             </li>
             <li>
-              <strong>Lifetime Purchase:</strong> One-time payment for permanent
-              access
+              {t.rich("lifetime_purchase_one_time_payment_for_permanent", [<strong />])}
             </li>
           </ul>
 
           <h3 className="mt-6 text-xl font-semibold">
-            Auto-Renewal and Cancellation
+            {t("auto_renewal_and_cancellation")}
           </h3>
           <p>
-            Payment will be charged to your iTunes Account at confirmation of
-            purchase. Subscriptions automatically renew unless auto-renew is
-            turned off at least 24 hours before the end of the current period.
-            Your account will be charged for renewal within 24 hours prior to
-            the end of the current period.
+            {t("payment_will_be_charged_to_your_itunes")}
           </p>
           <p className="mt-4">
-            You can manage and cancel your subscriptions by going to your
-            account settings on the App Store after purchase. Cancellation takes
-            effect at the end of the current billing period.
+            {t("you_can_manage_and_cancel_your_subscriptions")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">3. Acceptable Use</h2>
-          <p>You agree not to:</p>
+          <h2 className="mt-8 text-2xl font-semibold">{t("3_acceptable_use")}</h2>
+          <p>{t("you_agree_not_to")}</p>
           <ul className="list-disc pl-8">
-            <li>Reverse engineer, decompile, or disassemble the application</li>
+            <li>{t("reverse_engineer_decompile_or_disassemble_the")}</li>
             <li>
-              Remove any copyright, trademark, or other proprietary notices
+              {t("remove_any_copyright_trademark_or_other")}
             </li>
-            <li>Use the application for any unlawful purpose</li>
+            <li>{t("use_the_application_for_any_unlawful_purpose")}</li>
             <li>
-              Attempt to gain unauthorized access to any portion of the
-              application
+              {t("attempt_to_gain_unauthorized_access_to_any")}
             </li>
-            <li>Share your account credentials with others</li>
+            <li>{t("share_your_account_credentials_with_others")}</li>
           </ul>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            4. Intellectual Property Rights
+            {t("4_intellectual_property_rights")}
           </h2>
           <p>
-            The Moneko application and all content, features, and functionality
-            are owned by Moneko and are protected by international copyright,
-            trademark, patent, trade secret, and other intellectual property
-            laws.
+            {t("the_moneko_application_and_all_content_features")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">5. Privacy</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("5_privacy")}</h2>
           <p>
-            Your use of the Moneko application is also governed by our Privacy
-            Policy. Please review our{" "}
-            <Link
+            {t.rich("your_use_of_the_moneko_application_is", [<Link
               to="/privacy-policy"
-              className="text-purple-600 hover:text-purple-800"
-            >
-              Privacy Policy
-            </Link>{" "}
-            to understand our practices.
+              className="text-purple-600 hover:text-purple-800" />])}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            6. Disclaimer of Warranties
+            {t("6_disclaimer_of_warranties")}
           </h2>
           <p>
-            THE APPLICATION IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT
-            WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT
-            LIMITED TO IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-            PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+            {t("the_application_is_provided_as_is_and")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            7. Limitation of Liability
+            {t("7_limitation_of_liability")}
           </h2>
           <p>
-            TO THE MAXIMUM EXTENT PERMITTED BY LAW, MONEKO SHALL NOT BE LIABLE
-            FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE
-            DAMAGES, OR ANY LOSS OF PROFITS OR REVENUES, WHETHER INCURRED
-            DIRECTLY OR INDIRECTLY, OR ANY LOSS OF DATA, USE, GOODWILL, OR OTHER
-            INTANGIBLE LOSSES.
+            {t("to_the_maximum_extent_permitted_by_law")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">8. Refund Policy</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("8_refund_policy")}</h2>
           <p>
-            All purchases made through the Apple App Store are subject to
-            Apple's refund policies. To request a refund, please contact Apple
-            Support directly through the App Store or visit
-            <a
+            {t.rich("all_purchases_made_through_the_apple_app", [<a
               href="https://support.apple.com/billing"
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-1 text-purple-600 hover:text-purple-800"
-            >
-              Apple Billing Support
-            </a>
-            .
+              className="ml-1 text-purple-600 hover:text-purple-800" />])}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            9. Termination and Data Rights
+            {t("9_termination_and_data_rights")}
           </h2>
           <p>
-            We may terminate or suspend your access to the application
-            immediately, without prior notice or liability, for any reason,
-            including if you breach these terms. Upon termination, your right to
-            use the application will immediately cease.
+            {t("we_may_terminate_or_suspend_your_access")}
           </p>
           <p className="mt-4">
-            You retain the right to export all your data at any time and can
-            permanently delete your account and all associated data with one
-            click. We do not keep backup copies of deleted user data, ensuring
-            complete privacy even after you stop using our service.
+            {t("you_retain_the_right_to_export_all")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            10. Changes to This EULA
+            {t("10_changes_to_this_eula")}
           </h2>
           <p>
-            We reserve the right to modify this EULA at any time. We will notify
-            users of any material changes through the application or by email.
-            Your continued use of the application after such modifications
-            constitutes your acceptance of the updated terms.
+            {t("we_reserve_the_right_to_modify_this")}
           </p>
 
-          <h2 className="mt-8 text-2xl font-semibold">11. Governing Law</h2>
+          <h2 className="mt-8 text-2xl font-semibold">{t("11_governing_law")}</h2>
           <p>
-            This EULA shall be governed by and construed in accordance with the
-            laws of the jurisdiction in which Moneko operates, without regard to
-            its conflict of law provisions. For purchases made through the Apple
-            App Store, Apple's terms and conditions also apply.
+            {t("this_eula_shall_be_governed_by_and")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            12. Contact Information
+            {t("12_contact_information")}
           </h2>
           <p>
-            If you have any questions about this EULA, please contact us at:
+            {t("if_you_have_any_questions_about_this")}
           </p>
           <p className="mt-2">
-            <strong>Email:</strong> hello@moneko.io
+            {t.rich("email_hello_moneko_io", [<strong />])}
           </p>
         </div>
 
@@ -254,13 +208,13 @@ function EULA() {
               to="/privacy-policy"
               className="text-purple-600 hover:text-purple-800"
             >
-              Privacy Policy
+              {t("privacy_policy")}
             </Link>
             <Link
               to="/terms-of-service"
               className="text-purple-600 hover:text-purple-800"
             >
-              Terms of Service
+              {t("terms_of_service")}
             </Link>
           </div>
         </div>

@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { LineChart } from '@/components/ui/line-chart';
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 // --- Types ---
 interface InvestmentCalculatorTab {
@@ -8,27 +10,29 @@ interface InvestmentCalculatorTab {
   icon?: string;
 }
 
-const TABS: InvestmentCalculatorTab[] = [
-  { key: "end-amount", label: "End Amount", icon: "📈" },
-  { key: "additional-contribution", label: "Contribution", icon: "💰" },
-  { key: "return-rate", label: "Return Rate", icon: "📊" },
-  { key: "starting-amount", label: "Starting Amount", icon: "🏦" },
-  { key: "investment-length", label: "Time Period", icon: "⏱️" },
+const TABS_MESSAGES: InvestmentCalculatorTab[] = [
+  { key: "end-amount", label: "t:calc-investment.end_amount", icon: "📈" },
+  { key: "additional-contribution", label: "t:calc-investment.contribution", icon: "💰" },
+  { key: "return-rate", label: "t:calc-investment.return_rate", icon: "📊" },
+  { key: "starting-amount", label: "t:calc-investment.starting_amount", icon: "🏦" },
+  { key: "investment-length", label: "t:calc-investment.time_period", icon: "⏱️" },
 ];
 
 export function InvestmentCalculator() {
+  const tr = useT("calc-investment");
+  const TABS = useLocalized(TABS_MESSAGES);
   const [activeTab, setActiveTab] = useState<string>(TABS[0].key);
 
   return (
     <section className="w-full max-w-4xl mx-auto bg-card dark:bg-dark-card rounded-2xl shadow-lg p-5 md:p-8 mt-8 transition-all duration-300 border border-subtle-border dark:border-dark-subtle-border">
       <header className="mb-8">
-        <h1 className="text-3xl font-bold mb-3 text-foreground dark:text-dark-foreground">Investment Calculator</h1>
+        <h1 className="text-3xl font-bold mb-3 text-foreground dark:text-dark-foreground">{tr("investment_calculator")}</h1>
         <p className="text-muted-foreground dark:text-dark-muted-foreground max-w-2xl">
-          Plan your financial future by calculating investment growth, required contributions, rates of return, and more.
+          {tr("plan_your_financial_future_by_calculating")}
         </p>
       </header>
       
-      <nav className="flex overflow-x-auto pb-2 mb-8 scrollbar-thin scrollbar-thumb-muted-foreground dark:scrollbar-thumb-dark-muted-foreground" aria-label="Calculator modes">
+      <nav className="flex overflow-x-auto pb-2 mb-8 scrollbar-thin scrollbar-thumb-muted-foreground dark:scrollbar-thumb-dark-muted-foreground" aria-label={tr("calculator_modes")}>
         <div className="flex gap-2 md:gap-3 w-full">
           {TABS.map((tab) => (
             <button
@@ -57,6 +61,8 @@ export function InvestmentCalculator() {
 }
 
 function InvestmentTabContent({ tab }: { tab: string }) {
+  const tr = useT("calc-investment");
+  const TABS = useLocalized(TABS_MESSAGES);
   return (
     <div className="animate-fadeIn">
       {tab === "end-amount" && <EndAmountTab />}
@@ -66,7 +72,7 @@ function InvestmentTabContent({ tab }: { tab: string }) {
       {tab === "investment-length" && <InvestmentLengthTab />}
       {!TABS.some(t => t.key === tab) && (
         <div className="text-center text-muted-foreground dark:text-dark-muted-foreground py-12 rounded-xl bg-subtle-background dark:bg-dark-subtle-background">
-          <span className="italic">{tab.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())} mode coming soon...</span>
+          <span className="italic">{tab.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}{" "}{tr("mode_coming_soon")}</span>
         </div>
       )}
     </div>
@@ -75,6 +81,7 @@ function InvestmentTabContent({ tab }: { tab: string }) {
 
 // --- Return Rate Tab ---
 function ReturnRateTab() {
+  const tr = useT("calc-investment");
   const [inputs, setInputs] = React.useState({
     startingAmount: 10000,
     targetAmount: 50000,
@@ -136,33 +143,33 @@ function ReturnRateTab() {
   const schedule = React.useMemo(() => buildSchedule(requiredRate), [inputs, requiredRate]);
   return (
     <div className="bg-card dark:bg-dark-card rounded-lg shadow-md p-6 border border-subtle-border dark:border-dark-subtle-border">
-      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">Required Return Rate</h2>
+      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">{tr("required_return_rate")}</h2>
       <div className="grid md:grid-cols-2 gap-4">
         <div className="space-y-3">
-          <InputField label="Starting Amount" type="number" value={inputs.startingAmount} min={0} onChange={v => handleChange('startingAmount', Number(v))} prefix="$" />
-          <InputField label="Target Amount" type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
-          <InputField label="Years" type="number" value={inputs.years} min={1} max={100} onChange={v => handleChange('years', Number(v))} />
-          <InputField label="Contribution" type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
-          <SelectField label="Contribution Frequency" value={inputs.contributionFrequency} options={[{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]} onChange={v => handleChange('contributionFrequency', v)} />
-          <SelectField label="Compounding" value={inputs.compound} options={[{ value: 'monthly', label: 'Monthly' }, { value: 'annually', label: 'Annually' }]} onChange={v => handleChange('compound', v)} />
+          <InputField label={tr("starting_amount")} type="number" value={inputs.startingAmount} min={0} onChange={v => handleChange('startingAmount', Number(v))} prefix="$" />
+          <InputField label={tr("target_amount")} type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
+          <InputField label={tr("years")} type="number" value={inputs.years} min={1} max={100} onChange={v => handleChange('years', Number(v))} />
+          <InputField label={tr("contribution")} type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
+          <SelectField label={tr("contribution_frequency")} value={inputs.contributionFrequency} options={[{ value: 'month', label: tr("monthly") }, { value: 'year', label: tr("yearly") }]} onChange={v => handleChange('contributionFrequency', v)} />
+          <SelectField label={tr("compounding")} value={inputs.compound} options={[{ value: 'monthly', label: tr("monthly") }, { value: 'annually', label: tr("annually") }]} onChange={v => handleChange('compound', v)} />
         </div>
         <div className="flex flex-col items-center justify-center">
           <div className="bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-4 w-full text-center mb-4">
-            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">Required Return Rate</div>
+            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">{tr("required_return_rate")}</div>
             <div className="text-2xl font-bold text-primary dark:text-dark-primary">{requiredRate.toFixed(2)}%</div>
-            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">per year to reach your goal</div>
+            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("per_year_to_reach_your_goal")}</div>
           </div>
           <div className="w-full mt-2">
             <LineChart
               labels={schedule.map((s) => s.year.toString())}
               datasets={[{
-                label: 'Projected Balance',
+                label: tr("projected_balance"),
                 data: schedule.map((s) => s.balance),
                 borderColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? '#8B70FF' : '#7458FF',
                 backgroundColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'rgba(139,112,255,0.1)' : 'rgba(116,88,255,0.1)',
                 fill: true,
               }]}
-              title="Balance Growth Over Time"
+              title={tr("balance_growth_over_time")}
             />
           </div>
         </div>
@@ -173,6 +180,7 @@ function ReturnRateTab() {
 
 // --- Starting Amount Tab ---
 function StartingAmountTab() {
+  const tr = useT("calc-investment");
   const [inputs, setInputs] = React.useState({
     targetAmount: 50000,
     years: 10,
@@ -215,33 +223,33 @@ function StartingAmountTab() {
   const schedule = React.useMemo(() => buildSchedule(requiredStart), [inputs, requiredStart]);
   return (
     <div className="bg-card dark:bg-dark-card rounded-lg shadow-md p-6 border border-subtle-border dark:border-dark-subtle-border">
-      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">Required Starting Amount</h2>
+      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">{tr("required_starting_amount")}</h2>
       <div className="grid md:grid-cols-2 gap-4">
         <div className="space-y-3">
-          <InputField label="Target Amount" type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
-          <InputField label="Years" type="number" value={inputs.years} min={1} max={100} onChange={v => handleChange('years', Number(v))} />
-          <InputField label="Return Rate (%)" type="number" value={inputs.rate} min={0} max={100} step={0.01} onChange={v => handleChange('rate', Number(v))} suffix="%" />
-          <InputField label="Contribution" type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
-          <SelectField label="Contribution Frequency" value={inputs.contributionFrequency} options={[{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]} onChange={v => handleChange('contributionFrequency', v)} />
-          <SelectField label="Compounding" value={inputs.compound} options={[{ value: 'monthly', label: 'Monthly' }, { value: 'annually', label: 'Annually' }]} onChange={v => handleChange('compound', v)} />
+          <InputField label={tr("target_amount")} type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
+          <InputField label={tr("years")} type="number" value={inputs.years} min={1} max={100} onChange={v => handleChange('years', Number(v))} />
+          <InputField label={tr("return_rate_2")} type="number" value={inputs.rate} min={0} max={100} step={0.01} onChange={v => handleChange('rate', Number(v))} suffix="%" />
+          <InputField label={tr("contribution")} type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
+          <SelectField label={tr("contribution_frequency")} value={inputs.contributionFrequency} options={[{ value: 'month', label: tr("monthly") }, { value: 'year', label: tr("yearly") }]} onChange={v => handleChange('contributionFrequency', v)} />
+          <SelectField label={tr("compounding")} value={inputs.compound} options={[{ value: 'monthly', label: tr("monthly") }, { value: 'annually', label: tr("annually") }]} onChange={v => handleChange('compound', v)} />
         </div>
         <div className="flex flex-col items-center justify-center">
           <div className="bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-4 w-full text-center mb-4">
-            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">Required Starting Amount</div>
+            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">{tr("required_starting_amount")}</div>
             <div className="text-2xl font-bold text-primary dark:text-dark-primary">${requiredStart.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
-            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">needed to reach your goal</div>
+            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("needed_to_reach_your_goal")}</div>
           </div>
           <div className="w-full mt-2">
             <LineChart
               labels={schedule.map((s) => s.year.toString())}
               datasets={[{
-                label: 'Projected Balance',
+                label: tr("projected_balance"),
                 data: schedule.map((s) => s.balance),
                 borderColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? '#8B70FF' : '#7458FF',
                 backgroundColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'rgba(139,112,255,0.1)' : 'rgba(116,88,255,0.1)',
                 fill: true,
               }]}
-              title="Balance Growth Over Time"
+              title={tr("balance_growth_over_time")}
             />
           </div>
         </div>
@@ -252,6 +260,7 @@ function StartingAmountTab() {
 
 // --- Investment Length Tab ---
 function InvestmentLengthTab() {
+  const tr = useT("calc-investment");
   const [inputs, setInputs] = React.useState({
     startingAmount: 10000,
     targetAmount: 50000,
@@ -296,33 +305,33 @@ function InvestmentLengthTab() {
   const schedule = React.useMemo(() => buildSchedule(requiredYears), [inputs, requiredYears]);
   return (
     <div className="bg-card dark:bg-dark-card rounded-lg shadow-md p-6 border border-subtle-border dark:border-dark-subtle-border">
-      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">Required Investment Length</h2>
+      <h2 className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">{tr("required_investment_length")}</h2>
       <div className="grid md:grid-cols-2 gap-4">
         <div className="space-y-3">
-          <InputField label="Starting Amount" type="number" value={inputs.startingAmount} min={0} onChange={v => handleChange('startingAmount', Number(v))} prefix="$" />
-          <InputField label="Target Amount" type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
-          <InputField label="Return Rate (%)" type="number" value={inputs.rate} min={0} max={100} step={0.01} onChange={v => handleChange('rate', Number(v))} suffix="%" />
-          <InputField label="Contribution" type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
-          <SelectField label="Contribution Frequency" value={inputs.contributionFrequency} options={[{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]} onChange={v => handleChange('contributionFrequency', v)} />
-          <SelectField label="Compounding" value={inputs.compound} options={[{ value: 'monthly', label: 'Monthly' }, { value: 'annually', label: 'Annually' }]} onChange={v => handleChange('compound', v)} />
+          <InputField label={tr("starting_amount")} type="number" value={inputs.startingAmount} min={0} onChange={v => handleChange('startingAmount', Number(v))} prefix="$" />
+          <InputField label={tr("target_amount")} type="number" value={inputs.targetAmount} min={0} onChange={v => handleChange('targetAmount', Number(v))} prefix="$" />
+          <InputField label={tr("return_rate_2")} type="number" value={inputs.rate} min={0} max={100} step={0.01} onChange={v => handleChange('rate', Number(v))} suffix="%" />
+          <InputField label={tr("contribution")} type="number" value={inputs.contribution} min={0} onChange={v => handleChange('contribution', Number(v))} prefix="$" />
+          <SelectField label={tr("contribution_frequency")} value={inputs.contributionFrequency} options={[{ value: 'month', label: tr("monthly") }, { value: 'year', label: tr("yearly") }]} onChange={v => handleChange('contributionFrequency', v)} />
+          <SelectField label={tr("compounding")} value={inputs.compound} options={[{ value: 'monthly', label: tr("monthly") }, { value: 'annually', label: tr("annually") }]} onChange={v => handleChange('compound', v)} />
         </div>
         <div className="flex flex-col items-center justify-center">
           <div className="bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-4 w-full text-center mb-4">
-            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">Required Investment Length</div>
-            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{requiredYears.toFixed(2)} years</div>
-            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">needed to reach your goal</div>
+            <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">{tr("required_investment_length")}</div>
+            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{tr.rich("years_2", [], { requiredYears: requiredYears.toFixed(2) })}</div>
+            <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("needed_to_reach_your_goal")}</div>
           </div>
           <div className="w-full mt-2">
             <LineChart
               labels={schedule.map((s) => s.year.toString())}
               datasets={[{
-                label: 'Projected Balance',
+                label: tr("projected_balance"),
                 data: schedule.map((s) => s.balance),
                 borderColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? '#8B70FF' : '#7458FF',
                 backgroundColor: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'rgba(139,112,255,0.1)' : 'rgba(116,88,255,0.1)',
                 fill: true,
               }]}
-              title="Balance Growth Over Time"
+              title={tr("balance_growth_over_time")}
             />
           </div>
         </div>
@@ -334,40 +343,41 @@ function InvestmentLengthTab() {
 
 // --- SEO/Educational Section ---
 export function InvestmentCalculatorSEOContent() {
+  const tr = useT("calc-investment");
   return (
     <section className="max-w-4xl mx-auto mt-12 px-4 md:px-0 text-foreground dark:text-dark-foreground" aria-labelledby="investment-education-title">
-      <h2 id="investment-education-title" className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">Investment Calculator Guide &amp; FAQs</h2>
+      <h2 id="investment-education-title" className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">{tr("investment_calculator_guide_faqs")}</h2>
       <article className="prose prose-blue max-w-none">
-        <h3>How Do Investment Calculators Work?</h3>
-        <p>Investment calculators use compound interest formulas to project how your money can grow over time. You can solve for the ending amount, required contribution, return rate, starting amount, or investment length—each mode helps answer a different financial question.</p>
+        <h3>{tr("how_do_investment_calculators_work")}</h3>
+        <p>{tr("investment_calculators_use_compound_interest")}</p>
 
-        <h3>Modes Explained</h3>
+        <h3>{tr("modes_explained")}</h3>
         <ul>
-          <li><strong>End Amount:</strong> See how much your investments will grow based on your inputs.</li>
-          <li><strong>Additional Contribution:</strong> Find out how much you need to contribute to reach a target.</li>
-          <li><strong>Return Rate:</strong> Calculate the annual return rate required to hit your goal.</li>
-          <li><strong>Starting Amount:</strong> Determine the lump sum needed to reach your target.</li>
-          <li><strong>Investment Length:</strong> See how long it will take to reach your goal.</li>
+          <li>{tr.rich("end_amount_see_how_much_your_investments", [<strong />])}</li>
+          <li>{tr.rich("additional_contribution_find_out_how_much_you", [<strong />])}</li>
+          <li>{tr.rich("return_rate_calculate_the_annual_return_rate", [<strong />])}</li>
+          <li>{tr.rich("starting_amount_determine_the_lump_sum_needed", [<strong />])}</li>
+          <li>{tr.rich("investment_length_see_how_long_it_will", [<strong />])}</li>
         </ul>
 
-        <h3>Common Questions</h3>
+        <h3>{tr("common_questions")}</h3>
         <dl>
-          <dt><strong>What is compound interest?</strong></dt>
-          <dd>Compound interest is interest calculated on both the initial principal and the accumulated interest from previous periods.</dd>
-          <dt><strong>How often should I contribute?</strong></dt>
-          <dd>Monthly contributions are common, but the calculator supports both monthly and yearly options for flexibility.</dd>
-          <dt><strong>What is a realistic return rate?</strong></dt>
-          <dd>Historical stock market returns average 6-8% after inflation, but actual returns can vary. Adjust the rate to match your risk tolerance and investment type.</dd>
-          <dt><strong>How accurate are the results?</strong></dt>
-          <dd>Calculations are based on mathematical formulas and your inputs. Actual investment performance may differ due to market fluctuations, fees, and taxes.</dd>
+          <dt><strong>{tr("what_is_compound_interest")}</strong></dt>
+          <dd>{tr("compound_interest_is_interest_calculated_on_both")}</dd>
+          <dt><strong>{tr("how_often_should_i_contribute")}</strong></dt>
+          <dd>{tr("monthly_contributions_are_common_but_the")}</dd>
+          <dt><strong>{tr("what_is_a_realistic_return_rate")}</strong></dt>
+          <dd>{tr("historical_stock_market_returns_average_6_8")}</dd>
+          <dt><strong>{tr("how_accurate_are_the_results")}</strong></dt>
+          <dd>{tr("calculations_are_based_on_mathematical_formulas")}</dd>
         </dl>
 
-        <h3>Related Calculators</h3>
+        <h3>{tr("related_calculators")}</h3>
         <ul>
-          <li><a href="/calculators/compound-calculator">Compound Interest Calculator</a></li>
-          <li><a href="/calculators/auto-loan-calculator">Auto Loan Calculator</a></li>
-          <li><a href="/calculators/mortgage-calculator">Mortgage Calculator</a></li>
-          <li><a href="/calculators/retirement-calculator">Retirement Calculator</a></li>
+          <li><LocalizedAnchor href="/calculators/compound-calculator">{tr("compound_interest_calculator")}</LocalizedAnchor></li>
+          <li><LocalizedAnchor href="/calculators/auto-loan-calculator">{tr("auto_loan_calculator")}</LocalizedAnchor></li>
+          <li><LocalizedAnchor href="/calculators/mortgage-calculator">{tr("mortgage_calculator")}</LocalizedAnchor></li>
+          <li><LocalizedAnchor href="/calculators/retirement-calculator">{tr("retirement_calculator")}</LocalizedAnchor></li>
         </ul>
       </article>
     </section>
@@ -387,6 +397,7 @@ interface AdditionalContributionInputs {
 }
 
 function AdditionalContributionTab() {
+  const tr = useT("calc-investment");
   const [inputs, setInputs] = useState<AdditionalContributionInputs>({
     targetAmount: 1000000,
     startingAmount: 20000,
@@ -415,10 +426,10 @@ function AdditionalContributionTab() {
       }}
       aria-labelledby="additional-contribution-form-title"
     >
-      <h2 id="additional-contribution-form-title" className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">Required Contribution Calculator</h2>
+      <h2 id="additional-contribution-form-title" className="text-xl font-semibold mb-2 text-foreground dark:text-dark-foreground">{tr("required_contribution_calculator")}</h2>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <InputField
-          label="Your Target"
+          label={tr("your_target")}
           type="number"
           value={inputs.targetAmount}
           min={0}
@@ -427,7 +438,7 @@ function AdditionalContributionTab() {
           prefix="$"
         />
         <InputField
-          label="Starting Amount"
+          label={tr("starting_amount")}
           type="number"
           value={inputs.startingAmount}
           min={0}
@@ -436,7 +447,7 @@ function AdditionalContributionTab() {
           prefix="$"
         />
         <InputField
-          label="Years"
+          label={tr("years")}
           type="number"
           value={inputs.years}
           min={1}
@@ -445,7 +456,7 @@ function AdditionalContributionTab() {
           onChange={v => handleChange("years", Number(v))}
         />
         <InputField
-          label="Return Rate"
+          label={tr("return_rate")}
           type="number"
           value={inputs.returnRate}
           min={0}
@@ -455,30 +466,30 @@ function AdditionalContributionTab() {
           suffix="%"
         />
         <SelectField
-          label="Compound"
+          label={tr("compound")}
           value={inputs.compound}
           options={[
-            { value: "annually", label: "Annually" },
-            { value: "quarterly", label: "Quarterly" },
-            { value: "monthly", label: "Monthly" },
-            { value: "daily", label: "Daily" },
+            { value: "annually", label: tr("annually") },
+            { value: "quarterly", label: tr("quarterly") },
+            { value: "monthly", label: tr("monthly") },
+            { value: "daily", label: tr("daily") },
           ]}
           onChange={v => handleChange("compound", v as AdditionalContributionInputs["compound"])}
         />
         <SelectField
-          label="Contribution Frequency"
+          label={tr("contribution_frequency")}
           value={inputs.contributionFrequency}
           options={[
-            { value: "month", label: "Monthly" },
-            { value: "year", label: "Yearly" },
+            { value: "month", label: tr("monthly") },
+            { value: "year", label: tr("yearly") },
           ]}
           onChange={v => handleChange("contributionFrequency", v as AdditionalContributionInputs["contributionFrequency"])}
         />
         <RadioGroup
-          label="Contribute at the"
+          label={tr("contribute_at_the")}
           options={[
-            { value: "beginning", label: "Beginning" },
-            { value: "end", label: "End" },
+            { value: "beginning", label: tr("beginning") },
+            { value: "end", label: tr("end") },
           ]}
           value={inputs.contributionTiming}
           onChange={v => handleChange("contributionTiming", v as AdditionalContributionInputs["contributionTiming"])}
@@ -488,7 +499,7 @@ function AdditionalContributionTab() {
         type="submit"
         className="mt-2 px-6 py-2 bg-primary dark:bg-dark-primary text-white rounded font-semibold shadow hover:bg-secondary dark:hover:bg-dark-secondary transition-colors"
       >
-        Calculate
+        {tr("calculate")}
       </button>
       {submitted && result && (
         <div className="mt-8 space-y-8">
@@ -565,16 +576,17 @@ function calculateAdditionalContribution(inputs: AdditionalContributionInputs): 
 
 // --- Results Summary ---
 function AdditionalContributionResults({ requiredContribution, endBalance, startingAmount, totalContributions, totalInterest }: AdditionalContributionResult) {
+  const tr = useT("calc-investment");
   return (
     <div className="bg-success/10 dark:bg-dark-success/10 rounded-lg p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
       <div>
-        <h3 className="font-semibold text-lg mb-2 text-foreground dark:text-dark-foreground">Results</h3>
+        <h3 className="font-semibold text-lg mb-2 text-foreground dark:text-dark-foreground">{tr("results")}</h3>
         <div className="flex flex-col gap-1">
-          <div><span className="font-medium text-foreground dark:text-dark-foreground">Required Contribution:</span> <span className="text-success dark:text-dark-success font-bold">${requiredContribution.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
-          <div><span className="font-medium text-foreground dark:text-dark-foreground">End Balance:</span> <span className="text-foreground dark:text-dark-foreground">${endBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
-          <div><span className="font-medium text-foreground dark:text-dark-foreground">Starting Amount:</span> <span className="text-foreground dark:text-dark-foreground">${startingAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
-          <div><span className="font-medium text-foreground dark:text-dark-foreground">Total Contributions:</span> <span className="text-foreground dark:text-dark-foreground">${totalContributions.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
-          <div><span className="font-medium text-foreground dark:text-dark-foreground">Total Interest:</span> <span className="text-foreground dark:text-dark-foreground">${totalInterest.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+          <div><span className="font-medium text-foreground dark:text-dark-foreground">{tr("required_contribution")}</span> <span className="text-success dark:text-dark-success font-bold">${requiredContribution.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+          <div><span className="font-medium text-foreground dark:text-dark-foreground">{tr("end_balance")}</span> <span className="text-foreground dark:text-dark-foreground">${endBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+          <div><span className="font-medium text-foreground dark:text-dark-foreground">{tr("starting_amount_2")}</span> <span className="text-foreground dark:text-dark-foreground">${startingAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+          <div><span className="font-medium text-foreground dark:text-dark-foreground">{tr("total_contributions")}</span> <span className="text-foreground dark:text-dark-foreground">${totalContributions.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+          <div><span className="font-medium text-foreground dark:text-dark-foreground">{tr("total_interest")}</span> <span className="text-foreground dark:text-dark-foreground">${totalInterest.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
         </div>
       </div>
     </div>
@@ -594,6 +606,7 @@ interface EndAmountInputs {
 }
 
 function EndAmountTab() {
+  const tr = useT("calc-investment");
   const [inputs, setInputs] = useState<EndAmountInputs>({
     startingAmount: 20000,
     years: 10,
@@ -624,35 +637,35 @@ function EndAmountTab() {
   return (
     <div className="animate-fadeIn">
       <div className="bg-gradient-to-br from-primary/5 to-primary/10 dark:from-dark-primary/5 dark:to-dark-primary/10 rounded-xl p-6 mb-8 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-        <h2 id="end-amount-form-title" className="text-xl font-semibold mb-4 text-foreground dark:text-dark-foreground">Investment Growth Calculator</h2>
-        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">See how your investments will grow over time with compound interest and regular contributions.</p>
+        <h2 id="end-amount-form-title" className="text-xl font-semibold mb-4 text-foreground dark:text-dark-foreground">{tr("investment_growth_calculator")}</h2>
+        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">{tr("see_how_your_investments_will_grow_over")}</p>
         
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left column - Basic inputs */}
           <div className="space-y-5 lg:col-span-1">
             <div className="bg-card dark:bg-dark-card rounded-lg p-5 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">Initial Investment</h3>
+              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">{tr("initial_investment")}</h3>
               <div className="space-y-4">
                 <InputField
-                  label="Starting Amount"
+                  label={tr("starting_amount")}
                   type="number"
                   value={inputs.startingAmount === '' ? '' : inputs.startingAmount}
                   min={0}
                   step={1000}
                   onChange={v => handleChange("startingAmount", v === '' ? '' : Number(v))}
                   prefix="$"
-                  description="Your initial investment amount"
+                  description={tr("your_initial_investment_amount")}
                 />
                 <InputField
-                  label="Investment Period"
+                  label={tr("investment_period")}
                   type="number"
                   value={inputs.years === '' ? '' : inputs.years}
                   min={1}
                   max={100}
                   step={1}
                   onChange={v => handleChange("years", v === '' ? '' : Number(v))}
-                  suffix="years"
-                  description="How long you plan to invest"
+                  suffix={tr("years_3")}
+                  description={tr("how_long_you_plan_to_invest")}
                 />
               </div>
             </div>
@@ -661,10 +674,10 @@ function EndAmountTab() {
           {/* Middle column - Return details */}
           <div className="space-y-5 lg:col-span-1">
             <div className="bg-card dark:bg-dark-card rounded-lg p-5 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">Return Details</h3>
+              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">{tr("return_details")}</h3>
               <div className="space-y-4">
                 <InputField
-                  label="Annual Return Rate"
+                  label={tr("annual_return_rate")}
                   type="number"
                   value={inputs.returnRate === '' ? '' : inputs.returnRate}
                   min={0}
@@ -672,19 +685,19 @@ function EndAmountTab() {
                   step={0.1}
                   onChange={v => handleChange("returnRate", v === '' ? '' : Number(v))}
                   suffix="%"
-                  description="Expected annual return percentage"
+                  description={tr("expected_annual_return_percentage")}
                 />
                 <SelectField
-                  label="Compounding Frequency"
+                  label={tr("compounding_frequency")}
                   value={inputs.compound}
                   options={[
-                    { value: "annually", label: "Annually" },
-                    { value: "quarterly", label: "Quarterly" },
-                    { value: "monthly", label: "Monthly" },
-                    { value: "daily", label: "Daily" },
+                    { value: "annually", label: tr("annually") },
+                    { value: "quarterly", label: tr("quarterly") },
+                    { value: "monthly", label: tr("monthly") },
+                    { value: "daily", label: tr("daily") },
                   ]}
                   onChange={v => handleChange("compound", v as EndAmountInputs["compound"])}
-                  description="How often interest is calculated"
+                  description={tr("how_often_interest_is_calculated")}
                 />
               </div>
             </div>
@@ -693,37 +706,37 @@ function EndAmountTab() {
           {/* Right column - Contribution details */}
           <div className="space-y-5 lg:col-span-1">
             <div className="bg-card dark:bg-dark-card rounded-lg p-5 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">Regular Contributions</h3>
+              <h3 className="text-md font-medium mb-4 text-foreground dark:text-dark-foreground">{tr("regular_contributions")}</h3>
               <div className="space-y-4">
                 <InputField
-                  label="Contribution Amount"
+                  label={tr("contribution_amount")}
                   type="number"
                   value={inputs.additionalContribution === '' ? '' : inputs.additionalContribution}
                   min={0}
                   step={100}
                   onChange={v => handleChange("additionalContribution", v === '' ? '' : Number(v))}
                   prefix="$"
-                  description="Amount added regularly"
+                  description={tr("amount_added_regularly")}
                 />
                 <div className="grid grid-cols-2 gap-4">
                   <SelectField
-                    label="Frequency"
+                    label={tr("frequency")}
                     value={inputs.contributionFrequency}
                     options={[
-                      { value: "month", label: "Monthly" },
-                      { value: "year", label: "Yearly" },
+                      { value: "month", label: tr("monthly") },
+                      { value: "year", label: tr("yearly") },
                     ]}
                     onChange={v => handleChange("contributionFrequency", v as EndAmountInputs["contributionFrequency"])}
                   />
                   <RadioGroup
-                    label="Timing"
+                    label={tr("timing")}
                     options={[
-                      { value: "beginning", label: "Beginning" },
-                      { value: "end", label: "End" },
+                      { value: "beginning", label: tr("beginning") },
+                      { value: "end", label: tr("end") },
                     ]}
                     value={inputs.contributionTiming}
                     onChange={v => handleChange("contributionTiming", v as EndAmountInputs["contributionTiming"])}
-                    description="When contributions are made"
+                    description={tr("when_contributions_are_made")}
                   />
                 </div>
               </div>
@@ -935,58 +948,59 @@ function calculateEndAmount(inputs: EndAmountInputs): EndAmountResult {
 
 // --- Results Summary ---
 function EndAmountResults({ endBalance, startingAmount, totalContributions, totalInterest }: EndAmountResult) {
+  const tr = useT("calc-investment");
   const totalInvested = startingAmount + totalContributions;
   const roi = ((endBalance - totalInvested) / totalInvested) * 100;
   
   return (
     <div className="bg-gradient-to-r from-primary/5 to-primary/10 dark:from-dark-primary/5 dark:to-dark-primary/10 rounded-xl p-6 shadow-sm border border-subtle-border dark:border-dark-subtle-border">
-      <h3 className="font-semibold text-xl mb-4 text-foreground dark:text-dark-foreground">Investment Summary</h3>
+      <h3 className="font-semibold text-xl mb-4 text-foreground dark:text-dark-foreground">{tr("investment_summary")}</h3>
       
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-card dark:bg-dark-card rounded-lg p-4 shadow-sm transition-all hover:shadow-md border border-subtle-border dark:border-dark-subtle-border">
-          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">Final Balance</div>
+          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">{tr("final_balance")}</div>
           <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
             ${endBalance.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </div>
-          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">After {Math.round(totalContributions / startingAmount * 10) / 10}x your initial investment</div>
+          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr.rich("after_x_your_initial_investment", [], { value: Math.round(totalContributions / startingAmount * 10) / 10 })}</div>
         </div>
         
         <div className="bg-card dark:bg-dark-card rounded-lg p-4 shadow-sm transition-all hover:shadow-md border border-subtle-border dark:border-dark-subtle-border">
-          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">Total Invested</div>
+          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">{tr("total_invested")}</div>
           <div className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
             ${totalInvested.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </div>
-          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">Principal + Contributions</div>
+          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("principal_contributions")}</div>
         </div>
         
         <div className="bg-card dark:bg-dark-card rounded-lg p-4 shadow-sm transition-all hover:shadow-md border border-subtle-border dark:border-dark-subtle-border">
-          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">Interest Earned</div>
+          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">{tr("interest_earned")}</div>
           <div className="text-2xl font-bold text-green-600 dark:text-green-400">
             ${totalInterest.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </div>
-          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">From compound growth</div>
+          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("from_compound_growth")}</div>
         </div>
         
         <div className="bg-card dark:bg-dark-card rounded-lg p-4 shadow-sm transition-all hover:shadow-md border border-subtle-border dark:border-dark-subtle-border">
-          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">Return on Investment</div>
+          <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mb-1">{tr("return_on_investment")}</div>
           <div className="text-2xl font-bold text-purple-600 dark:text-purple-400">
             {roi.toFixed(1)}%
           </div>
-          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">Total ROI over period</div>
+          <div className="text-xs text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("total_roi_over_period")}</div>
         </div>
       </div>
       
       <div className="mt-4 pt-4 border-t border-subtle-border dark:border-dark-subtle-border grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
         <div>
-          <span className="text-muted-foreground dark:text-dark-muted-foreground">Starting Amount:</span> 
+          <span className="text-muted-foreground dark:text-dark-muted-foreground">{tr("starting_amount_2")}</span> 
           <span className="ml-2 font-medium text-foreground dark:text-dark-foreground">${startingAmount.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
         </div>
         <div>
-          <span className="text-gray-500 dark:text-gray-400">Total Contributions:</span> 
+          <span className="text-gray-500 dark:text-gray-400">{tr("total_contributions")}</span> 
           <span className="ml-2 font-medium text-gray-900 dark:text-gray-100">${totalContributions.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
         </div>
         <div>
-          <span className="text-gray-500 dark:text-gray-400">Growth Multiplier:</span> 
+          <span className="text-gray-500 dark:text-gray-400">{tr("growth_multiplier")}</span> 
           <span className="ml-2 font-medium text-gray-900 dark:text-gray-100">{(endBalance / totalInvested).toFixed(2)}x</span>
         </div>
       </div>
@@ -996,6 +1010,7 @@ function EndAmountResults({ endBalance, startingAmount, totalContributions, tota
 
 // --- Donut Chart ---
 function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest }: EndAmountResult) {
+  const tr = useT("calc-investment");
   const total = startingAmount + totalContributions + totalInterest;
   const principalPct = (startingAmount / total) * 100;
   const contribPct = (totalContributions / total) * 100;
@@ -1015,7 +1030,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
   
   return (
     <div className="flex flex-col items-center">
-      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200 text-center">Investment Breakdown</h4>
+      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200 text-center">{tr("investment_breakdown")}</h4>
       
       <div className="relative">
         <svg width={180} height={180} viewBox="0 0 180 180" className="transform transition-transform duration-500 hover:scale-105">
@@ -1053,7 +1068,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
             ${total.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </text>
           <text x={90} y={105} textAnchor="middle" fontSize="0.8rem" fill="#6b7280" className="dark:fill-gray-300">
-            Total Value
+            {tr("total_value")}
           </text>
         </svg>
       </div>
@@ -1062,7 +1077,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
         <div className="flex flex-col items-center p-2 rounded-lg bg-indigo-50 dark:bg-indigo-900/20">
           <div className="flex items-center gap-2 mb-1">
             <span className="inline-block w-3 h-3 rounded-full bg-indigo-600 dark:bg-indigo-400"></span>
-            <span className="text-sm text-gray-600 dark:text-gray-300">Principal</span>
+            <span className="text-sm text-gray-600 dark:text-gray-300">{tr("principal")}</span>
           </div>
           <div className="font-semibold text-indigo-700 dark:text-indigo-300">${startingAmount.toLocaleString()}</div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{principalDisplay}%</div>
@@ -1071,7 +1086,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
         <div className="flex flex-col items-center p-2 rounded-lg bg-blue-50 dark:bg-blue-900/20">
           <div className="flex items-center gap-2 mb-1">
             <span className="inline-block w-3 h-3 rounded-full bg-blue-600 dark:bg-blue-400"></span>
-            <span className="text-sm text-gray-600 dark:text-gray-300">Contributions</span>
+            <span className="text-sm text-gray-600 dark:text-gray-300">{tr("contributions")}</span>
           </div>
           <div className="font-semibold text-blue-700 dark:text-blue-300">${totalContributions.toLocaleString()}</div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{contribDisplay}%</div>
@@ -1080,7 +1095,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
         <div className="flex flex-col items-center p-2 rounded-lg bg-green-50 dark:bg-green-900/20">
           <div className="flex items-center gap-2 mb-1">
             <span className="inline-block w-3 h-3 rounded-full bg-green-600 dark:bg-green-400"></span>
-            <span className="text-sm text-gray-600 dark:text-gray-300">Interest</span>
+            <span className="text-sm text-gray-600 dark:text-gray-300">{tr("interest")}</span>
           </div>
           <div className="font-semibold text-green-700 dark:text-green-300">${totalInterest.toLocaleString()}</div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{interestDisplay}%</div>
@@ -1092,6 +1107,7 @@ function EndAmountDonutChart({ startingAmount, totalContributions, totalInterest
 
 // --- Bar Chart ---
 function EndAmountBarChart({ schedule }: { schedule: EndAmountResult["schedule"] }) {
+  const tr = useT("calc-investment");
   const width = 500;
   const height = 240;
   const padding = { top: 30, right: 30, bottom: 40, left: 60 };
@@ -1215,7 +1231,7 @@ function EndAmountBarChart({ schedule }: { schedule: EndAmountResult["schedule"]
             fill="#9ca3af" 
             textAnchor="middle"
           >
-            Year {row.year}
+            {tr.rich("year", [], { year: row.year })}
           </text>
         </g>
       </g>
@@ -1224,9 +1240,9 @@ function EndAmountBarChart({ schedule }: { schedule: EndAmountResult["schedule"]
 
   return (
     <div className="w-full mx-auto">
-      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200">Growth Over Time</h4>
+      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200">{tr("growth_over_time")}</h4>
       <div className="overflow-x-auto pb-2">
-        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-label="Investment growth chart" role="img" className="mx-auto">
+        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-label={tr("investment_growth_chart")} role="img" className="mx-auto">
           {/* Gradients */}
           <defs>
             <linearGradient id="depositGradient" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -1273,10 +1289,10 @@ function EndAmountBarChart({ schedule }: { schedule: EndAmountResult["schedule"]
           {/* Legend */}
           <g transform={`translate(${width - padding.right - 100}, ${padding.top})`}>
             <rect x="0" y="0" width="12" height="12" fill="url(#depositGradient)" rx="2" />
-            <text x="20" y="10" fontSize="0.75rem" fill="#6b7280" className="dark:fill-gray-400">Deposits</text>
+            <text x="20" y="10" fontSize="0.75rem" fill="#6b7280" className="dark:fill-gray-400">{tr("deposits")}</text>
             
             <rect x="0" y="20" width="12" height="12" fill="url(#interestGradient)" rx="2" />
-            <text x="20" y="30" fontSize="0.75rem" fill="#6b7280" className="dark:fill-gray-400">Interest</text>
+            <text x="20" y="30" fontSize="0.75rem" fill="#6b7280" className="dark:fill-gray-400">{tr("interest")}</text>
           </g>
         </svg>
       </div>
@@ -1286,6 +1302,7 @@ function EndAmountBarChart({ schedule }: { schedule: EndAmountResult["schedule"]
 
 // --- Schedule Table ---
 function EndAmountScheduleTable({ schedule }: { schedule: EndAmountResult["schedule"] }) {
+  const tr = useT("calc-investment");
   // Calculate growth rates between years
   const growthRates = schedule.map((row, index) => {
     if (index === 0) return null;
@@ -1296,16 +1313,16 @@ function EndAmountScheduleTable({ schedule }: { schedule: EndAmountResult["sched
   
   return (
     <div>
-      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200">Year-by-Year Breakdown</h4>
+      <h4 className="font-semibold mb-4 text-gray-800 dark:text-gray-200">{tr("year_by_year_breakdown")}</h4>
       <div className="overflow-x-auto rounded-lg shadow">
         <table className="min-w-full text-sm divide-y divide-gray-200 dark:divide-gray-700">
           <thead className="bg-gray-50 dark:bg-gray-800">
             <tr>
-              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-left">Year</th>
-              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">Deposits</th>
-              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">Interest</th>
-              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">Balance</th>
-              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">Growth</th>
+              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-left">{tr("year_2")}</th>
+              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">{tr("deposits")}</th>
+              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">{tr("interest")}</th>
+              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">{tr("balance")}</th>
+              <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300 text-right">{tr("growth")}</th>
             </tr>
           </thead>
           <tbody className="bg-white dark:bg-gray-750 divide-y divide-gray-200 dark:divide-gray-700">
@@ -1339,7 +1356,7 @@ function EndAmountScheduleTable({ schedule }: { schedule: EndAmountResult["sched
         </table>
       </div>
       <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 italic">
-        Tip: The table shows your investment growth year by year, including deposits made and interest earned.
+        {tr("tip_the_table_shows_your_investment_growth")}
       </p>
     </div>
   );

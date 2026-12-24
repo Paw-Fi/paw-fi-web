@@ -7,11 +7,11 @@ export const migrateFromCashewArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-cashew-to-moneko",
   appName: "Cashew",
   keywords: [
-    "migrate from cashew",
-    "cashew to moneko",
-    "cashew migration",
-    "switch from cashew",
-    "import cashew transactions",
-    "cashew backup to moneko"
+    "t:help.migrate-from-cashew-to-moneko.keywords.0",
+    "t:help.migrate-from-cashew-to-moneko.keywords.1",
+    "t:help.migrate-from-cashew-to-moneko.keywords.2",
+    "t:help.migrate-from-cashew-to-moneko.keywords.3",
+    "t:help.migrate-from-cashew-to-moneko.keywords.4",
+    "t:help.migrate-from-cashew-to-moneko.keywords.5"
   ],
 });

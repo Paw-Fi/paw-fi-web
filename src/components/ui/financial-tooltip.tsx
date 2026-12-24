@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faQuestionCircle, faInfoCircle } from '@fortawesome/free-solid-svg-icons';
+import { useLocalized, useT } from "@/i18n/react";
 
 interface FinancialTooltipProps {
   term: string;
@@ -14,158 +15,163 @@ interface FinancialTooltipProps {
 export const FINANCIAL_GLOSSARY = {
   // Investment Terms
   'initial investment': {
-    definition: 'The starting amount of money you invest, also called principal. This is the base amount that will grow through compound interest over time.',
-    example: 'Starting with $1,000 initial investment at 7% annual return grows to $1,070 after one year, then compounds on the larger amount.',
-    sources: ['SEC Investor.gov', 'Investopedia']
+    definition: "t:common.the_starting_amount_of_money_you_invest",
+    example: "t:common.starting_with_1_000_initial_investment_at",
+    sources: ["t:common.sec_investor_gov", "t:common.investopedia"]
   },
   'annual contribution': {
-    definition: 'Additional money added to your investment account each year beyond the initial investment. Regular contributions significantly boost long-term growth.',
-    example: 'Adding $1,200 annually ($100 monthly) to your initial $1,000 investment dramatically increases your final balance through dollar-cost averaging.',
-    sources: ['Bogleheads Investment Guide', 'Vanguard Research']
+    definition: "t:common.additional_money_added_to_your_investment",
+    example: "t:common.adding_1_200_annually_100_monthly_to",
+    sources: ["t:common.bogleheads_investment_guide", "t:common.vanguard_research"]
   },
   'annual return': {
-    definition: 'The percentage gain or loss on an investment over a 12-month period, including dividends and capital appreciation. Used to project future growth.',
-    example: 'The S&P 500 has averaged about 10.5% annual return since 1957, though individual years vary widely from -37% to +54%.',
-    sources: ['Morningstar Direct', 'S&P Dow Jones Indices']
+    definition: "t:common.the_percentage_gain_or_loss_on_an",
+    example: "t:common.the_s_p_500_has_averaged_about",
+    sources: ["t:common.morningstar_direct", "t:common.s_p_dow_jones_indices"]
   },
   'compounding frequency': {
-    definition: 'How often interest is calculated and added to your account balance. More frequent compounding results in slightly higher returns over time.',
-    example: 'Daily compounding at 7% annually yields 7.25% effective rate, while annual compounding yields exactly 7%.',
-    sources: ['Federal Reserve Education', 'Mathematics of Finance Textbooks']
+    definition: "t:common.how_often_interest_is_calculated_and_added",
+    example: "t:common.daily_compounding_at_7_annually_yields_7",
+    sources: ["t:common.federal_reserve_education", "t:common.mathematics_of_finance_textbooks"]
   },
   'compound interest': {
-    definition: 'Interest calculated on the initial principal and accumulated interest from previous periods. Einstein allegedly called it "the eighth wonder of the world."',
-    example: 'If you invest $1,000 at 7% annually, you earn $70 in year 1. In year 2, you earn 7% on $1,070 = $74.90.',
-    sources: ['Federal Reserve Education', 'SEC Investor.gov']
+    definition: "t:common.interest_calculated_on_the_initial_principal_and",
+    example: "t:common.if_you_invest_1_000_at_7",
+    sources: ["t:common.federal_reserve_education", "t:common.sec_investor_gov"]
   },
   'asset allocation': {
-    definition: 'The strategic distribution of investments across different asset classes (stocks, bonds, real estate) to balance risk and return based on goals and timeline.',
-    example: 'A 30-year-old might use 80% stocks, 20% bonds, while a 60-year-old might use 50% stocks, 50% bonds.',
-    sources: ['Morningstar', 'Vanguard Research']
+    definition: "t:common.the_strategic_distribution_of_investments_across",
+    example: "t:common.a_30_year_old_might_use_80",
+    sources: ["t:common.morningstar", "t:common.vanguard_research"]
   },
   'expense ratio': {
-    definition: 'The annual fee charged by mutual funds or ETFs, expressed as a percentage of your investment. Lower is better for long-term returns.',
-    example: 'A 0.05% expense ratio means you pay $5 annually for every $10,000 invested, vs. $200 for a 2% ratio.',
-    sources: ['SEC Investment Company Fact Sheet', 'Morningstar Direct']
+    definition: "t:common.the_annual_fee_charged_by_mutual_funds",
+    example: "t:common.a_0_05_expense_ratio_means_you",
+    sources: ["t:common.sec_investment_company_fact_sheet", "t:common.morningstar_direct"]
   },
   'diversification': {
-    definition: 'Spreading investments across different assets, sectors, and geographies to reduce overall portfolio risk without sacrificing expected returns.',
-    example: 'Instead of buying one stock, buy an S&P 500 index fund that owns 500+ companies across industries.',
-    sources: ['SEC Investor Publications', 'CFA Institute']
+    definition: "t:common.spreading_investments_across_different_assets",
+    example: "t:common.instead_of_buying_one_stock_buy_an",
+    sources: ["t:common.sec_investor_publications", "t:common.cfa_institute"]
   },
   'dollar cost averaging': {
-    definition: 'Investing a fixed amount regularly regardless of market conditions, reducing the impact of market volatility on your average cost per share.',
-    example: 'Investing $500 monthly buys more shares when prices are low, fewer when high, averaging out cost over time.',
-    sources: ['Bogleheads Investment Guide', 'Vanguard Research']
+    definition: "t:common.investing_a_fixed_amount_regularly_regardless_of",
+    example: "t:common.investing_500_monthly_buys_more_shares_when",
+    sources: ["t:common.bogleheads_investment_guide", "t:common.vanguard_research"]
   },
 
   // Retirement Terms
   '401k': {
-    definition: 'Employer-sponsored retirement plan allowing pre-tax contributions up to $23,500 (2025), often with employer matching. Named after IRS tax code section.',
-    example: 'If employer matches 50% up to 6% of salary, contributing 6% of $60,000 salary gets you $1,800 in free matching.',
-    sources: ['IRS Publication 560', 'Department of Labor']
+    definition: "t:common.employer_sponsored_retirement_plan_allowing_pre",
+    example: "t:common.if_employer_matches_50_up_to_6",
+    sources: ["t:common.irs_publication_560", "t:common.department_of_labor"]
   },
   'roth ira': {
-    definition: 'Individual retirement account funded with after-tax dollars, allowing tax-free growth and withdrawals in retirement. No required distributions.',
-    example: 'Contribute $7,000 after-tax in 2025. If it grows to $70,000 by retirement, all withdrawals are tax-free.',
-    sources: ['IRS Publication 590-A', 'Social Security Administration']
+    definition: "t:common.individual_retirement_account_funded_with_after",
+    example: "t:common.contribute_7_000_after_tax_in_2025",
+    sources: ["t:common.irs_publication_590_a", "t:common.social_security_administration"]
   },
   'vesting': {
-    definition: 'The process by which employees earn the right to employer retirement contributions over time, preventing job-hopping to collect benefits.',
-    example: '25% vested per year for 4 years means you keep 25% after 1 year, 50% after 2 years, 100% after 4 years.',
-    sources: ['Department of Labor ERISA', 'IRS Regulations']
+    definition: "t:common.the_process_by_which_employees_earn_the",
+    example: "t:common.25_vested_per_year_for_4_years",
+    sources: ["t:common.department_of_labor_erisa", "t:common.irs_regulations"]
   },
   'required minimum distribution': {
-    definition: 'IRS-mandated withdrawals from traditional retirement accounts starting at age 73 to ensure taxes are eventually paid on deferred income.',
-    example: 'At age 73 with $500,000 in traditional IRA, you must withdraw about $18,500 (3.65%) and pay taxes on it.',
-    sources: ['IRS Publication 590-B', 'Social Security Administration']
+    definition: "t:common.irs_mandated_withdrawals_from_traditional",
+    example: "t:common.at_age_73_with_500_000_in",
+    sources: ["t:common.irs_publication_590_b", "t:common.social_security_administration"]
   },
 
   // Mortgage Terms
   'amortization': {
-    definition: 'The process of paying off debt through regular payments that cover both principal and interest, with more going to interest early in the loan.',
-    example: 'On a $300,000 30-year mortgage at 7%, your first payment of $1,996 includes $1,750 interest and $246 principal.',
-    sources: ['CFPB Mortgage Guide', 'Federal Housing Finance Agency']
+    definition: "t:common.the_process_of_paying_off_debt_through",
+    example: "t:common.on_a_300_000_30_year_mortgage",
+    sources: ["t:common.cfpb_mortgage_guide", "t:common.federal_housing_finance_agency"]
   },
   'apr': {
-    definition: 'Annual Percentage Rate includes not just interest rate but also loan fees, providing the true cost of borrowing money annually.',
-    example: 'A 6.5% interest rate might have a 6.8% APR when fees for origination, points, and insurance are included.',
-    sources: ['Truth in Lending Act', 'CFPB Regulations']
+    definition: "t:common.annual_percentage_rate_includes_not_just",
+    example: "t:common.a_6_5_interest_rate_might_have",
+    sources: ["t:common.truth_in_lending_act", "t:common.cfpb_regulations"]
   },
   'loan to value': {
-    definition: 'The ratio of loan amount to property value, used by lenders to assess risk. Higher LTV ratios typically require mortgage insurance.',
-    example: 'Borrowing $240,000 on a $300,000 home = 80% LTV. Above 80% usually requires PMI costing 0.5-1% annually.',
-    sources: ['Fannie Mae Guidelines', 'Freddie Mac Standards']
+    definition: "t:common.the_ratio_of_loan_amount_to_property",
+    example: "t:common.borrowing_240_000_on_a_300_000",
+    sources: ["t:common.fannie_mae_guidelines", "t:common.freddie_mac_standards"]
   },
   'points': {
-    definition: 'Prepaid interest paid at closing to reduce the mortgage rate. One point equals 1% of loan amount and typically reduces rate by 0.25%.',
-    example: 'Paying $3,000 (1 point) on $300,000 loan might reduce rate from 7% to 6.75%, saving $45/month.',
-    sources: ['CFPB Points and Credits', 'Mortgage Bankers Association']
+    definition: "t:common.prepaid_interest_paid_at_closing_to_reduce",
+    example: "t:common.paying_3_000_1_point_on_300",
+    sources: ["t:common.cfpb_points_and_credits", "t:common.mortgage_bankers_association"]
   },
   'pmi': {
-    definition: 'Private Mortgage Insurance required on conventional loans with less than 20% down payment, protecting lenders against default risk.',
-    example: 'PMI costs 0.5-1% of loan amount annually. On $250,000 loan, expect $1,250-$2,500 per year until 20% equity.',
-    sources: ['Homeowners Protection Act', 'CFPB PMI Guide']
+    definition: "t:common.private_mortgage_insurance_required_on",
+    example: "t:common.pmi_costs_0_5_1_of_loan",
+    sources: ["t:common.homeowners_protection_act", "t:common.cfpb_pmi_guide"]
   },
 
   // Debt Terms
   'debt to income ratio': {
-    definition: 'Monthly debt payments divided by gross monthly income, used by lenders to evaluate borrowing capacity and financial stability.',
-    example: 'With $5,000 monthly income and $1,500 debt payments, your DTI is 30% (1,500 ÷ 5,000 = 0.30).',
-    sources: ['CFPB Debt-to-Income Guidelines', 'Qualified Mortgage Standards']
+    definition: "t:common.monthly_debt_payments_divided_by_gross_monthly",
+    example: "t:common.with_5_000_monthly_income_and_1",
+    sources: ["t:common.cfpb_debt_to_income_guidelines", "t:common.qualified_mortgage_standards"]
   },
   'credit utilization': {
-    definition: 'The percentage of available credit you\'re using, significantly impacting credit scores. Keep below 30%, ideally under 10%.',
-    example: 'With $10,000 credit limit, keeping balances under $1,000 (10%) helps maintain excellent credit scores.',
-    sources: ['Fair Credit Reporting Act', 'myFICO Educational Materials']
+    definition: "t:common.the_percentage_of_available_credit_youre_using",
+    example: "t:common.with_10_000_credit_limit_keeping_balances",
+    sources: ["t:common.fair_credit_reporting_act", "t:common.myfico_educational_materials"]
   },
   'debt avalanche': {
-    definition: 'Debt repayment strategy prioritizing highest interest rate debts first to minimize total interest paid over time.',
-    example: 'Pay minimums on all debts, then extra payments on 22% credit card before 6% student loan for maximum savings.',
-    sources: ['Harvard Business School Research', 'National Endowment for Financial Education']
+    definition: "t:common.debt_repayment_strategy_prioritizing_highest",
+    example: "t:common.pay_minimums_on_all_debts_then_extra",
+    sources: ["t:common.harvard_business_school_research", "t:common.national_endowment_for_financial_education"]
   },
   'debt snowball': {
-    definition: 'Debt repayment method focusing on smallest balances first for psychological momentum, potentially costing more but increasing success rates.',
-    example: 'Pay off $500 store card before $5,000 car loan, building confidence and motivation to continue.',
-    sources: ['Ramsey Solutions Research', 'Behavioral Economics Studies']
+    definition: "t:common.debt_repayment_method_focusing_on_smallest",
+    example: "t:common.pay_off_500_store_card_before_5",
+    sources: ["t:common.ramsey_solutions_research", "t:common.behavioral_economics_studies"]
   },
 
   // Insurance Terms
   'deductible': {
-    definition: 'The amount you pay out-of-pocket before insurance coverage begins. Higher deductibles typically mean lower monthly premiums.',
-    example: 'With $1,000 deductible, you pay first $1,000 of covered expenses, then insurance pays remaining covered costs.',
-    sources: ['National Association of Insurance Commissioners', 'Department of Health and Human Services']
+    definition: "t:common.the_amount_you_pay_out_of_pocket",
+    example: "t:common.with_1_000_deductible_you_pay_first",
+    sources: ["t:common.national_association_of_insurance_commissioners", "t:common.department_of_health_and_human_services"]
   },
   'term life insurance': {
-    definition: 'Temporary life insurance providing death benefit for specific period (10-30 years). Much cheaper than permanent life insurance.',
-    example: '35-year-old non-smoker might pay $30/month for $500,000 20-year term vs. $400/month for whole life.',
-    sources: ['Society of Actuaries', 'Insurance Information Institute']
+    definition: "t:common.temporary_life_insurance_providing_death_benefit",
+    example: "t:common.35_year_old_non_smoker_might_pay",
+    sources: ["t:common.society_of_actuaries", "t:common.insurance_information_institute"]
   },
 
   // Tax Terms
   'tax bracket': {
-    definition: 'The percentage rate at which your last dollar of income is taxed. The US uses progressive taxation with marginal brackets.',
-    example: 'In 22% bracket, only income above $44,725 (2025) is taxed at 22%, not your entire income.',
-    sources: ['IRS Publication 15', 'Tax Foundation Analysis']
+    definition: "t:common.the_percentage_rate_at_which_your_last",
+    example: "t:common.in_22_bracket_only_income_above_44",
+    sources: ["t:common.irs_publication_15", "t:common.tax_foundation_analysis"]
   },
   'standard deduction': {
-    definition: 'Fixed dollar amount that reduces taxable income, claimed by taxpayers who don\'t itemize deductions. Adjusted annually for inflation.',
-    example: 'For 2025, single filers get $15,000 standard deduction, reducing taxable income without tracking expenses.',
-    sources: ['IRS Revenue Procedures', 'Treasury Department']
+    definition: "t:common.fixed_dollar_amount_that_reduces_taxable_income",
+    example: "t:common.for_2025_single_filers_get_15_000",
+    sources: ["t:common.irs_revenue_procedures", "t:common.treasury_department"]
   },
 
   // Emergency Fund Terms
   'emergency fund': {
-    definition: 'Liquid savings covering 3-6 months of essential expenses, providing financial stability during job loss, medical emergencies, or major repairs.',
-    example: 'With $4,000 monthly expenses, aim for $12,000-$24,000 in high-yield savings earning 4.5-5% annually.',
-    sources: ['Federal Reserve Survey of Consumer Finances', 'CFPB Emergency Savings Guidelines']
+    definition: "t:common.liquid_savings_covering_3_6_months_of",
+    example: "t:common.with_4_000_monthly_expenses_aim_for",
+    sources: ["t:common.federal_reserve_survey_of_consumer_finances", "t:common.cfpb_emergency_savings_guidelines"]
   },
   'high yield savings': {
-    definition: 'Savings accounts offering significantly higher interest rates than traditional banks, typically through online banks with lower overhead costs.',
-    example: 'Online banks offer 4.5-5% vs. 0.01% at traditional banks, earning $450 vs. $1 annually on $10,000.',
-    sources: ['FDIC Interest Rate Statistics', 'Bankrate Market Analysis']
+    definition: "t:common.savings_accounts_offering_significantly_higher",
+    example: "t:common.online_banks_offer_4_5_5_vs",
+    sources: ["t:common.fdic_interest_rate_statistics", "t:common.bankrate_market_analysis"]
   }
 };
+
+/** Message key of a glossary term's display name (namespace `common`). */
+export function glossaryTermKey(term: string): string {
+  return `term_${term.replace(/[^a-z0-9]+/g, "_")}`;
+}
 
 export function FinancialTooltip({ 
   term, 
@@ -174,9 +180,10 @@ export function FinancialTooltip({
   variant = 'question',
   className = '' 
 }: FinancialTooltipProps) {
+  const t = useT("common");
   const [isVisible, setIsVisible] = useState(false);
   const termLower = term.toLowerCase();
-  const glossaryEntry = FINANCIAL_GLOSSARY[termLower];
+  const glossaryEntry = useLocalized(FINANCIAL_GLOSSARY[termLower]);
 
   if (!glossaryEntry) {
     // If term not found in glossary, return children without tooltip
@@ -211,7 +218,7 @@ export function FinancialTooltip({
         <FontAwesomeIcon 
           icon={icon}
           className="ml-1 text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 text-xs opacity-70 hover:opacity-100 transition-opacity"
-          aria-label={`Definition of ${term}`}
+          aria-label={t("definition_of", { term: t(glossaryTermKey(termLower)) })}
         />
       </span>
 
@@ -223,7 +230,7 @@ export function FinancialTooltip({
             
             {/* Term Title */}
             <div className="font-semibold text-blue-300 dark:text-blue-600 mb-2 capitalize">
-              {term}
+              {t(glossaryTermKey(termLower))}
             </div>
 
             {/* Definition */}
@@ -234,7 +241,7 @@ export function FinancialTooltip({
             {/* Example */}
             {glossaryEntry.example && (
               <div className="mb-3 text-gray-300 dark:text-gray-700">
-                <span className="font-medium text-green-300 dark:text-green-600">Example: </span>
+                <span className="font-medium text-green-300 dark:text-green-600">{t("example")}{" "}</span>
                 {glossaryEntry.example}
               </div>
             )}
@@ -242,7 +249,7 @@ export function FinancialTooltip({
             {/* Sources */}
             {glossaryEntry.sources && (
               <div className="text-xs text-gray-400 dark:text-gray-600 border-t border-gray-600 dark:border-gray-400 pt-2">
-                <span className="font-medium">Sources: </span>
+                <span className="font-medium">{t("sources")}{" "}</span>
                 {glossaryEntry.sources.join(', ')}
               </div>
             )}

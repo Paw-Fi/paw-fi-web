@@ -5,6 +5,7 @@ import { SavingsAccountComparison } from "@/components/financial-questions/savin
 import financialQuestionsData from "@/data/financial-questions.json";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useT } from "@/i18n/react";
 
 // Type definitions
 interface FinancialQuestionData {
@@ -48,17 +49,23 @@ function findQuestionData(
 export const Route = createFileRoute("/questions/$questionSlug")({
   component: QuestionPageComponent,
   beforeLoad: ({ params }) => {
-    const result = findQuestionData(params.questionSlug);
-    if (!result) {
+    // Returning the data would also serialize its message keys into the page.
+    if (!findQuestionData(params.questionSlug)) {
       throw notFound();
     }
-    return result;
   },
-  loader: ({ params }) => {
-    return findQuestionData(params.questionSlug);
+  loader: async ({ params, context }) => {
+    const found = findQuestionData(params.questionSlug);
+    if (!found) return null;
+    // Related guides are matched on the English wording, so every language
+    // links to the same ones.
+    const matchText = await context.i18n.localize("en", {
+      keywords: found.questionData.keywords,
+      category: found.categoryName,
+    });
+    return context.i18n.localize(context.locale, { ...found, matchText });
   },
-  head: ({ params }) => {
-    const result = findQuestionData(params.questionSlug);
+  head: ({ params, loaderData: result }) => {
     if (!result) return {};
 
     const { questionData, categoryName } = result;
@@ -85,6 +92,7 @@ export const Route = createFileRoute("/questions/$questionSlug")({
 });
 
 function QuestionPageComponent() {
+  const t = useT("questions_questionSlug");
   const { questionSlug } = Route.useParams();
   const result = Route.useLoaderData();
 
@@ -93,17 +101,17 @@ function QuestionPageComponent() {
       <div className="bg-moneko-background flex min-h-screen items-center justify-center">
         <div className="text-center">
           <h1 className="text-foreground mb-4 text-2xl font-bold">
-            Question Not Found
+            {t("question_not_found")}
           </h1>
           <p className="text-muted-foreground">
-            The financial question you're looking for doesn't exist.
+            {t("the_financial_question_youre_looking_for_doesnt")}
           </p>
         </div>
       </div>
     );
   }
 
-  const { questionData, categoryName } = result;
+  const { questionData, categoryName, matchText } = result;
   const canonicalUrl = getCanonicalUrl(`/questions/${questionSlug}`);
 
   if (questionSlug === "high-yield-savings-vs-cd") {
@@ -116,6 +124,7 @@ function QuestionPageComponent() {
       category={categoryName}
       canonicalUrl={canonicalUrl}
       questionSlug={questionSlug}
+      matchText={matchText}
     />
   );
 }

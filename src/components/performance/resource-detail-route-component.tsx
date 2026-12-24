@@ -10,8 +10,10 @@ import { Link } from "@tanstack/react-router";
 import { Footer } from "@/components/homepage/footer";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowLeft, faExternalLinkAlt } from "@fortawesome/free-solid-svg-icons";
+import { useT } from "@/i18n/react";
 
 export function ResourceDetailRouteComponent() {
+  const t = useT("resource-detail");
   const { resource } = Route.useLoaderData();
 
   return (
@@ -27,7 +29,7 @@ export function ResourceDetailRouteComponent() {
           <Button variant="ghost" asChild className="mb-4">
             <Link to="/resources">
               <FontAwesomeIcon icon={faArrowLeft} className="mr-2" />
-              Back to Resources
+              {t("back_to_resources")}
             </Link>
           </Button>
         </motion.div>
@@ -61,7 +63,7 @@ export function ResourceDetailRouteComponent() {
           <div className="mt-12 flex flex-col sm:flex-row gap-4">
             <Button asChild size="lg" className="text-lg font-bold px-8">
               <a href={resource.link} target="_blank" rel="noopener noreferrer">
-                Visit {resource.name}
+                {t.rich("visit", [], { name: resource.name })}
                 <FontAwesomeIcon icon={faExternalLinkAlt} className="ml-2 h-4 w-4" />
               </a>
             </Button>

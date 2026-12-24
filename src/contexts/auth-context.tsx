@@ -3,6 +3,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { useT } from "@/i18n/react";
+import { localizeClientPath } from "@/i18n/client";
+import { stripLocale } from "@/i18n/locales";
 
 // Extend the Supabase User type to include uid property
 export interface User extends SupabaseUser {
@@ -39,6 +42,7 @@ export type AuthContextType = {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const t = useT("app");
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -139,7 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           if (event === "PASSWORD_RECOVERY") {
             if (!window.location.pathname.includes("/reset-password")) {
-              window.location.href = "/reset-password";
+              window.location.href = localizeClientPath("/reset-password");
             }
             return;
           }
@@ -161,7 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const currentPath = window.location.pathname;
+    const currentPath = stripLocale(window.location.pathname);
     const shouldDeferSessionBootstrap = ![
       /^\/dashboard/,
       /^\/creator/,
@@ -308,7 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const deleteAccount = async () => {
     if (!user) {
-      throw new Error("No user is currently logged in");
+      throw new Error(t("no_user_is_currently_logged_in"));
     }
 
     try {
@@ -320,7 +324,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Check if the function returned success
       if (data && !data.success) {
-        throw new Error(data.message || "Failed to delete account");
+        throw new Error(data.message || t("failed_to_delete_account"));
       }
 
       return { success: true };
@@ -353,6 +357,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export const useAuth = () => {
+  const t = useT("app");
   const context = useContext(AuthContext);
 
   // During SSR/hydration, context might be temporarily undefined
@@ -375,7 +380,7 @@ export const useAuth = () => {
   }
 
   if (context === undefined) {
-    throw new Error("useAuth must be used within an AuthProvider");
+    throw new Error(t("useauth_must_be_used_within_an_authprovider"));
   }
 
   return context;

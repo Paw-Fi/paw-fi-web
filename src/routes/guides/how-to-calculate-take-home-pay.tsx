@@ -16,16 +16,20 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/how-to-calculate-take-home-pay")({
   component: TakeHomePayGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-to-calculate-take-home-pay");
     const pageUrl = getCanonicalUrl("/guides/how-to-calculate-take-home-pay");
-    const title = "How to Calculate Take-Home Pay | Calculator 2025 | Moneko";
+    const title = t("how_to_calculate_take_home_pay_calculator");
     const description =
-      "Calculate your exact take-home pay after taxes, deductions, and benefits. Understand federal taxes, state taxes, Social Security, and Medicare.";
+      t("calculate_your_exact_take_home_pay_after");
     const keywords =
-      "take home pay calculator, net pay calculator, after tax income, paycheck calculator, salary after deductions";
+      t("take_home_pay_calculator_net_pay_calculator");
 
     const meta = seo({
       title,
@@ -48,6 +52,7 @@ export const Route = createFileRoute("/guides/how-to-calculate-take-home-pay")({
 });
 
 function TakeHomePayGuide() {
+  const t = useT("guides_how-to-calculate-take-home-pay");
   const [grossSalary, setGrossSalary] = useState("");
   const [payFrequency, setPayFrequency] = useState("monthly");
   const [filingStatus, setFilingStatus] = useState("single");
@@ -236,26 +241,26 @@ function TakeHomePayGuide() {
   const getEffectiveRateCategory = (rate: number) => {
     if (rate <= 15)
       return {
-        category: "Low Tax Burden",
+        category: t("low_tax_burden"),
         color: "text-green-600 dark:text-green-400",
-        description: "Favorable tax situation",
+        description: t("favorable_tax_situation"),
       };
     if (rate <= 22)
       return {
-        category: "Moderate Tax Burden",
+        category: t("moderate_tax_burden"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "Typical tax rate",
+        description: t("typical_tax_rate"),
       };
     if (rate <= 30)
       return {
-        category: "High Tax Burden",
+        category: t("high_tax_burden"),
         color: "text-orange-600 dark:text-orange-400",
-        description: "Consider tax optimization strategies",
+        description: t("consider_tax_optimization_strategies"),
       };
     return {
-      category: "Very High Tax Burden",
+      category: t("very_high_tax_burden"),
       color: "text-red-600 dark:text-red-400",
-      description: "Tax planning recommended",
+      description: t("tax_planning_recommended"),
     };
   };
 
@@ -265,9 +270,9 @@ function TakeHomePayGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Your Take-Home Pay",
+          name: t("how_to_calculate_your_take_home_pay"),
           description:
-            "Step-by-step guide to calculating net pay after federal taxes, state taxes, Social Security, Medicare, and pre-tax deductions.",
+            t("step_by_step_guide_to_calculating_net"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -275,24 +280,24 @@ function TakeHomePayGuide() {
           },
           steps: [
             {
-              name: "Start with Gross Pay",
-              text: "Begin with your gross salary before any taxes or deductions - this is your base amount for calculations.",
+              name: t("start_with_gross_pay"),
+              text: t("begin_with_your_gross_salary_before_any"),
             },
             {
-              name: "Subtract Pre-Tax Deductions",
-              text: "Deduct 401k contributions, health insurance premiums, and other pre-tax benefits to get your taxable income.",
+              name: t("subtract_pre_tax_deductions"),
+              text: t("deduct_401k_contributions_health_insurance"),
             },
             {
-              name: "Calculate Federal Income Tax",
-              text: "Apply federal tax brackets based on your filing status and taxable income using current IRS tax tables.",
+              name: t("calculate_federal_income_tax"),
+              text: t("apply_federal_tax_brackets_based_on_your"),
             },
             {
-              name: "Add FICA and State Taxes",
-              text: "Calculate Social Security (6.2%), Medicare (1.45%), additional Medicare if applicable, and state income taxes.",
+              name: t("add_fica_and_state_taxes"),
+              text: t("calculate_social_security_6_2_medicare_1"),
             },
             {
-              name: "Calculate Net Pay",
-              text: "Subtract all taxes and deductions from gross pay to determine your actual take-home amount.",
+              name: t("calculate_net_pay"),
+              text: t("subtract_all_taxes_and_deductions_from_gross"),
             },
           ],
         }}
@@ -303,29 +308,29 @@ function TakeHomePayGuide() {
         type="faq"
         data={[
           {
-            question: "How do I calculate my take-home pay from salary?",
+            question: t("how_do_i_calculate_my_take_home"),
             answer:
-              "Start with gross salary, subtract pre-tax deductions (401k, health insurance), then subtract taxes: federal income tax (varies by bracket), Social Security (6.2%), Medicare (1.45%), and state taxes. The remainder is your net take-home pay.",
+              t("start_with_gross_salary_subtract_pre_tax"),
           },
           {
-            question: "What percentage of my salary will I take home?",
+            question: t("what_percentage_of_my_salary_will_i"),
             answer:
-              "Most people take home 70-80% of gross salary. This varies by income level, state, deductions, and filing status. Higher earners typically keep a smaller percentage due to progressive tax brackets.",
+              t("most_people_take_home_70_80_of"),
           },
           {
-            question: "What deductions reduce my taxable income?",
+            question: t("what_deductions_reduce_my_taxable_income"),
             answer:
-              "Pre-tax deductions include 401k contributions, health insurance premiums, dental/vision insurance, FSA/HSA contributions, life insurance premiums, and commuter benefits. These reduce taxable income before calculating taxes.",
+              t("pre_tax_deductions_include_401k_contributions"),
           },
           {
-            question: "How much Social Security and Medicare tax do I pay?",
+            question: t("how_much_social_security_and_medicare_tax"),
             answer:
-              "You pay 6.2% for Social Security (up to $176,400 in 2025) and 1.45% for Medicare on all income. High earners pay additional 0.9% Medicare tax on income over $200,000 (single) or $250,000 (married).",
+              t("you_pay_6_2_for_social_security"),
           },
           {
-            question: "Do I pay the same tax rate on all my income?",
+            question: t("do_i_pay_the_same_tax_rate"),
             answer:
-              "No, the US uses progressive tax brackets. You pay 10% on the first portion, 12% on the next portion, and so on. Only income above each bracket threshold is taxed at the higher rate.",
+              t("no_the_us_uses_progressive_tax_brackets"),
           },
         ]}
       />
@@ -338,37 +343,33 @@ function TakeHomePayGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How to Calculate Take-Home Pay
+            {t("how_to_calculate_take_home_pay")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Understand exactly how much you'll actually receive after all taxes
-            and deductions in 2025.
+            {t("understand_exactly_how_much_youll_actually")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> IRS Tax Tables 2025, Social
-              Security Administration, State Tax Authorities
+              {t.rich("data_sources_irs_tax_tables_2025_social", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Take-Home Pay Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Take-Home Pay Calculator
+              {t("take_home_pay_calculator")}
             </h2>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Gross Salary/Wage
+                    {t("gross_salary_wage")}
                   </label>
                   <input
                     type="number"
@@ -381,60 +382,60 @@ function TakeHomePayGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Pay Frequency
+                    {t("pay_frequency")}
                   </label>
                   <select
                     value={payFrequency}
                     onChange={(e) => setPayFrequency(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="annual">Annual</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="biweekly">Bi-weekly</option>
-                    <option value="weekly">Weekly</option>
+                    <option value="annual">{t("annual")}</option>
+                    <option value="monthly">{t("monthly")}</option>
+                    <option value="biweekly">{t("bi_weekly")}</option>
+                    <option value="weekly">{t("weekly")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Filing Status
+                    {t("filing_status")}
                   </label>
                   <select
                     value={filingStatus}
                     onChange={(e) => setFilingStatus(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="single">Single</option>
-                    <option value="married">Married Filing Jointly</option>
-                    <option value="head">Head of Household</option>
+                    <option value="single">{t("single")}</option>
+                    <option value="married">{t("married_filing_jointly")}</option>
+                    <option value="head">{t("head_of_household")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    State Tax Level
+                    {t("state_tax_level")}
                   </label>
                   <select
                     value={state}
                     onChange={(e) => setState(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="no-tax">No state income tax</option>
-                    <option value="low-tax">Low tax state (3%)</option>
-                    <option value="medium-tax">Medium tax state (6%)</option>
-                    <option value="high-tax">High tax state (10%)</option>
+                    <option value="no-tax">{t("no_state_income_tax")}</option>
+                    <option value="low-tax">{t("low_tax_state_3")}</option>
+                    <option value="medium-tax">{t("medium_tax_state_6")}</option>
+                    <option value="high-tax">{t("high_tax_state_10")}</option>
                   </select>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <h3 className="text-foreground dark:text-dark-foreground text-lg font-semibold">
-                  Pre-Tax Deductions
+                  {t("pre_tax_deductions")}
                 </h3>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    401k Contribution
+                    {t("401k_contribution")}
                   </label>
                   <input
                     type="number"
@@ -443,12 +444,12 @@ function TakeHomePayGuide() {
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                     placeholder="500"
                   />
-                  <p className="mt-1 text-xs text-gray-500">Per pay period</p>
+                  <p className="mt-1 text-xs text-gray-500">{t("per_pay_period")}</p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Health Insurance Premium
+                    {t("health_insurance_premium")}
                   </label>
                   <input
                     type="number"
@@ -457,12 +458,12 @@ function TakeHomePayGuide() {
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                     placeholder="200"
                   />
-                  <p className="mt-1 text-xs text-gray-500">Per pay period</p>
+                  <p className="mt-1 text-xs text-gray-500">{t("per_pay_period")}</p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Other Pre-Tax Deductions
+                    {t("other_pre_tax_deductions")}
                   </label>
                   <input
                     type="number"
@@ -472,7 +473,7 @@ function TakeHomePayGuide() {
                     placeholder="100"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Dental, vision, FSA, etc. per pay period
+                    {t("dental_vision_fsa_etc_per_pay_period")}
                   </p>
                 </div>
               </div>
@@ -482,41 +483,41 @@ function TakeHomePayGuide() {
               <div className="mt-8 grid gap-6 lg:grid-cols-2">
                 <div className="rounded-lg bg-red-50 p-4 dark:bg-red-900/20">
                   <h3 className="mb-3 font-semibold text-red-800 dark:text-red-300">
-                    Deductions Breakdown
+                    {t("deductions_breakdown")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Gross Pay:</span>
+                      <span>{t("gross_pay")}</span>
                       <span className="font-semibold">
                         ${calculation.grossPay.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Pre-tax Deductions:</span>
+                      <span>{t("pre_tax_deductions_2")}</span>
                       <span className="font-semibold">
                         -${calculation.pretaxDeductions.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Federal Income Tax:</span>
+                      <span>{t("federal_income_tax")}</span>
                       <span className="font-semibold">
                         -${calculation.federalTax.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>State Tax:</span>
+                      <span>{t("state_tax")}</span>
                       <span className="font-semibold">
                         -${calculation.stateTax.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Social Security (6.2%):</span>
+                      <span>{t("social_security_6_2")}</span>
                       <span className="font-semibold">
                         -${calculation.socialSecurityTax.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Medicare (1.45%+):</span>
+                      <span>{t("medicare_1_45")}</span>
                       <span className="font-semibold">
                         -${calculation.medicareTax.toLocaleString()}
                       </span>
@@ -526,7 +527,7 @@ function TakeHomePayGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Net Pay Results
+                    {t("net_pay_results")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="mb-4 text-center">
@@ -534,27 +535,24 @@ function TakeHomePayGuide() {
                         ${calculation.takeHomePay.toLocaleString()}
                       </div>
                       <p className="text-xs text-gray-600 dark:text-gray-400">
-                        Take-home pay per{" "}
-                        {payFrequency === "biweekly"
-                          ? "bi-weekly period"
-                          : payFrequency}
+                        {t("take_home_pay_per_frequency", { frequency: t(`per_${payFrequency}`) })}
                       </p>
                     </div>
 
                     <div className="flex justify-between">
-                      <span>Annual Take-Home:</span>
+                      <span>{t("annual_take_home")}</span>
                       <span className="font-semibold">
                         ${calculation.annualTakeHome.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Total Deductions:</span>
+                      <span>{t("total_deductions")}</span>
                       <span className="font-semibold">
                         ${calculation.totalDeductions.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Net Pay Percentage:</span>
+                      <span>{t("net_pay_percentage")}</span>
                       <span className="font-semibold">
                         {(
                           (calculation.takeHomePay / calculation.grossPay) *
@@ -568,8 +566,7 @@ function TakeHomePayGuide() {
                       className={`text-center ${getEffectiveRateCategory(calculation.effectiveTaxRate).color}`}
                     >
                       <div className="font-semibold">
-                        {calculation.effectiveTaxRate.toFixed(1)}% Effective Tax
-                        Rate
+                        {t.rich("effective_tax_rate", [], { effectiveTaxRate: calculation.effectiveTaxRate.toFixed(1) })}
                       </div>
                       <p className="mt-1 text-xs">
                         {
@@ -587,85 +584,85 @@ function TakeHomePayGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Take-Home Pay Calculation Key Takeaways"
+              title={t("take_home_pay_calculation_key_takeaways")}
               points={[
-                "Take-home pay is gross income minus all taxes and pre-tax deductions",
-                "Pre-tax deductions like 401k and health insurance reduce your taxable income",
-                "FICA taxes (Social Security 6.2% + Medicare 1.45%) apply to almost all income",
-                "Federal income tax uses progressive brackets - higher income pays higher rates",
-                "Most people keep 70-80% of gross salary after all deductions and taxes",
-                "State tax rates vary significantly - some states have no income tax",
+                t("take_home_pay_is_gross_income_minus"),
+                t("pre_tax_deductions_like_401k_and_health"),
+                t("fica_taxes_social_security_6_2_medicare"),
+                t("federal_income_tax_uses_progressive_brackets"),
+                t("most_people_keep_70_80_of_gross"),
+                t("state_tax_rates_vary_significantly_some_states"),
               ]}
             />
 
             <QuickFacts
-              title="Take-Home Pay Quick Facts"
+              title={t("take_home_pay_quick_facts")}
               facts={[
                 {
-                  label: "Average Take-Home %",
+                  label: t("average_take_home"),
                   value: "75-78%",
-                  description: "Percentage of gross salary most people keep",
+                  description: t("percentage_of_gross_salary_most_people_keep"),
                 },
                 {
-                  label: "FICA Tax Rate",
+                  label: t("fica_tax_rate"),
                   value: "7.65%",
-                  description: "Social Security (6.2%) + Medicare (1.45%)",
+                  description: t("social_security_6_2_medicare_1_45"),
                 },
                 {
-                  label: "Top Federal Rate 2025",
+                  label: t("top_federal_rate_2025"),
                   value: "37%",
-                  description: "Highest marginal tax bracket for high earners",
+                  description: t("highest_marginal_tax_bracket_for_high_earners"),
                 },
                 {
-                  label: "States with No Income Tax",
-                  value: "9 states",
+                  label: t("states_with_no_income_tax"),
+                  value: t("9_states"),
                   description:
-                    "Alaska, Florida, Nevada, New Hampshire, South Dakota, Tennessee, Texas, Washington, Wyoming",
+                    t("alaska_florida_nevada_new_hampshire_south_dakota"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Payroll Deductions at a Glance"
+              title={t("payroll_deductions_at_a_glance")}
               items={[
                 {
-                  category: "Pre-Tax Deductions",
+                  category: t("pre_tax_deductions"),
                   details:
-                    "401k contributions, health/dental/vision insurance, FSA/HSA, life insurance, commuter benefits - reduce taxable income",
+                    t("401k_contributions_health_dental_vision"),
                 },
                 {
-                  category: "Federal Taxes",
+                  category: t("federal_taxes"),
                   details:
-                    "Income tax (progressive brackets 10%-37%), Social Security (6.2% up to $176,400), Medicare (1.45% all income + 0.9% high earners)",
+                    t("income_tax_progressive_brackets_10_37_social"),
                 },
                 {
-                  category: "State & Local Taxes",
+                  category: t("state_local_taxes"),
                   details:
-                    "State income tax (0%-13.3% varies by state), local taxes, State Disability Insurance in some states",
+                    t("state_income_tax_0_13_3_varies"),
                 },
                 {
-                  category: "Post-Tax Deductions",
+                  category: t("post_tax_deductions"),
                   details:
-                    "Roth 401k contributions, union dues, garnishments, voluntary life insurance - taken from net pay",
+                    t("roth_401k_contributions_union_dues_garnishments"),
                 },
                 {
-                  category: "Optimization Strategies",
+                  category: t("optimization_strategies"),
                   details:
-                    "Maximize pre-tax deductions, understand tax brackets, consider state tax implications when relocating",
+                    t("maximize_pre_tax_deductions_understand_tax"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Strategies to Optimize Take-Home Pay"
+              title={t("smart_strategies_to_optimize_take_home_pay")}
               level="intermediate"
               tips={[
-                "Maximize pre-tax deductions like 401k contributions and health insurance to reduce taxable income",
-                "Use FSA or HSA accounts for medical expenses to save on taxes - these reduce both income and FICA taxes",
-                "Consider Roth vs traditional 401k based on current vs expected future tax brackets",
-                "If you're getting large tax refunds, adjust withholdings to increase monthly take-home pay",
-                "Understand how bonuses are taxed - they're often withheld at higher rates but reconciled at year-end",
-                "Factor in take-home pay changes when evaluating job offers or salary increases",
+                t("maximize_pre_tax_deductions_like_401k"),
+                t("use_fsa_or_hsa_accounts_for_medical"),
+                t("consider_roth_vs_traditional_401k_based_on"),
+                t("if_youre_getting_large_tax_refunds_adjust"),
+                t("understand_how_bonuses_are_taxed_theyre_often"),
+                t("factor_in_take_home_pay_changes_when"),
               ]}
             />
           </div>
@@ -673,31 +670,30 @@ function TakeHomePayGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Plan Your Budget with Accurate Take-Home Pay
+              {t("plan_your_budget_with_accurate_take_home")}
             </h2>
             <p className="mb-6">
-              Now that you know your take-home pay, create a budget and savings
-              plan based on your actual income.
+              {t("now_that_you_know_your_take_home")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/budgeting-app"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-indigo-600 transition-colors hover:bg-gray-100"
               >
-                Budget Planning Tool
-              </a>
-              <a
+                {t("budget_planning_tool")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/guides/how-to-calculate-debt-to-income-ratio"
                 className="inline-block rounded-lg border border-white bg-indigo-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-indigo-700"
               >
-                DTI Calculator
-              </a>
+                {t("dti_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-to-calculate-take-home-pay",
             )}

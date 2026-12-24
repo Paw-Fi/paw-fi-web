@@ -8,6 +8,7 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { createMonekoFreeOffer } from "@/utils/app-schema";
 import { seo } from "@/utils/seo";
+import { getT, localizeSync } from "@/i18n/store";
 
 // Added new pro-max components
 
@@ -18,15 +19,16 @@ export const Route = createFileRoute("/pricing")({
     () => import("@/components/performance/pricing-route-component"),
     "PricingRouteComponent",
   ),
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "pricing");
     const pageUrl = "https://moneko.io/pricing";
     const meta = seo({
       title:
-        "Moneko Plus Pricing | AI Budgeting App for Individuals & Households",
+        t("moneko_plus_pricing_ai_budgeting_app_for"),
       description:
-        "Moneko Plus includes flexible monthly billing, a discounted yearly plan paid upfront, and lifetime access options for AI expense capture, reports, scenarios, wallets, Spaces, bank sync, and multi-currency tools.",
+        t("moneko_plus_includes_flexible_monthly_billing_a"),
       keywords:
-        "moneko pricing, moneko plus, AI budgeting app pricing, budgeting app subscription, envelope budgeting app, household budgeting app, WhatsApp expense tracker, personal finance app subscription",
+        t("moneko_pricing_moneko_plus_ai_budgeting_app"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -37,7 +39,7 @@ export const Route = createFileRoute("/pricing")({
       "@id": "https://moneko.io/#software",
       name: "Moneko",
       description:
-        "Moneko is an AI-assisted budgeting app that helps you capture spending, organize pockets (envelopes), manage recurring items, and plan scenarios across personal and household finances.",
+        t("moneko_is_an_ai_assisted_budgeting_app"),
       image: "https://moneko.io/og-img.png",
       applicationCategory: "FinanceApplication",
       operatingSystem: "iOS, Android, Web",
@@ -56,7 +58,9 @@ export const Route = createFileRoute("/pricing")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(
+            localizeSync(match.context.locale, structuredData),
+          ),
         },
       ],
     };

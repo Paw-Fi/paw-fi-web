@@ -7,11 +7,11 @@ export const migrateFromEverydollarArticle: HelpArticle = createMigrationArticle
   slug: "migrate-from-everydollar-to-moneko",
   appName: "EveryDollar",
   keywords: [
-    "migrate from everydollar",
-    "everydollar to moneko",
-    "everydollar migration",
-    "switch from everydollar",
-    "import everydollar transactions",
-    "ramsey everydollar to moneko"
+    "t:help.migrate-from-everydollar-to-moneko.keywords.0",
+    "t:help.migrate-from-everydollar-to-moneko.keywords.1",
+    "t:help.migrate-from-everydollar-to-moneko.keywords.2",
+    "t:help.migrate-from-everydollar-to-moneko.keywords.3",
+    "t:help.migrate-from-everydollar-to-moneko.keywords.4",
+    "t:help.migrate-from-everydollar-to-moneko.keywords.5"
   ],
 });

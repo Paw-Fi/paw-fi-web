@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useT } from "@/i18n/react";
+import { localizeClientPath } from "@/i18n/client";
 
 type SuccessSearchParams = {
   status?: string;
@@ -12,6 +14,7 @@ export const Route = createFileRoute("/checkout/success")({
 });
 
 function CheckoutSuccessRedirect() {
+  const t = useT("checkout_success");
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -33,14 +36,16 @@ function CheckoutSuccessRedirect() {
     checkoutParams.set("status", "success");
     if (sessionId) checkoutParams.set("session_id", sessionId);
 
-    window.location.href = `/checkout?${checkoutParams.toString()}`;
+    window.location.href = localizeClientPath(
+        `/checkout?${checkoutParams.toString()}`,
+      );
   }, []);
 
   return (
     <div className="flex min-h-screen items-center justify-center">
       <div className="text-center">
         <div className="border-primary mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2"></div>
-        <p className="text-muted-foreground-color">Redirecting...</p>
+        <p className="text-muted-foreground-color">{t("redirecting")}</p>
       </div>
     </div>
   );

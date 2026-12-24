@@ -38,75 +38,77 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { solutionCategories } from "@/data/solutions";
+import { useLocalized, useT } from "@/i18n/react";
+import { LanguageSwitcher } from "@/components/language-switcher";
 
-const features = [
+const featuresMessages = [
   {
-    title: "WhatsApp Assistant",
+    title: "t:common.whatsapp_assistant",
     href: "/features/whatsapp-assistant",
     description:
-      "Track spending naturally via text, voice, or photo directly in WhatsApp.",
+      "t:common.track_spending_naturally_via_text_voice_or",
     icon: Zap,
   },
   {
-    title: "Pockets System",
+    title: "t:common.pockets_system",
     href: "/features/pockets-system",
     description:
-      "Modern envelope budgeting. Give every dollar a job and stick to it.",
+      "t:common.modern_envelope_budgeting_give_every_dollar_a",
     icon: Wallet,
   },
   {
-    title: "Household Mode",
+    title: "t:common.household_mode",
     href: "/features/household-mode",
-    description: "Manage joint finances and shared bills without the headache.",
+    description: "t:common.manage_joint_finances_and_shared_bills_without",
     icon: Users,
   },
   {
-    title: "AI Insights",
+    title: "t:common.ai_insights",
     href: "/features/ai-insights",
     description:
-      'Ask "Can I afford this?" and get instant, data-backed answers.',
+      "t:common.ask_can_i_afford_this_and_get",
     icon: BrainCircuit,
   },
 ];
 
-const resources = [
+const resourcesMessages = [
   {
-    title: "How it Works",
+    title: "t:common.how_it_works",
     href: "/how-it-works",
-    description: "See the Moneko workflow in action.",
+    description: "t:common.see_the_moneko_workflow_in_action",
     icon: LayoutGrid,
   },
   {
-    title: "Calculators",
+    title: "t:common.calculators",
     href: "/calculators",
-    description: "Free tools for mortgage, loans, and more.",
+    description: "t:common.free_tools_for_mortgage_loans_and_more",
     icon: Calculator,
   },
   {
-    title: "Pricing",
+    title: "t:common.pricing",
     href: "/pricing",
-    description: "Simple plans for powerful tools.",
+    description: "t:common.simple_plans_for_powerful_tools",
     icon: DollarSign,
   },
   {
-    title: "Help Center",
+    title: "t:common.help_center",
     href: "/help",
-    description: "Guides, tutorials, and support resources.",
+    description: "t:common.guides_tutorials_and_support_resources",
     icon: LifeBuoy,
   },
   {
-    title: "Changelog",
+    title: "t:common.changelog",
     href: "/changelog",
-    description: "See the latest product updates and releases.",
+    description: "t:common.see_the_latest_product_updates_and_releases",
     icon: History,
   },
 ];
 
-const solutions = [
+const solutionsMessages = [
   {
-    title: "Solutions Hub",
+    title: "t:common.solutions_hub",
     href: "/solutions",
-    description: "Browse all budgeting solution guides.",
+    description: "t:common.browse_all_budgeting_solution_guides",
     icon: BookOpen,
   },
   ...solutionCategories.map((category) => ({
@@ -180,6 +182,10 @@ const parseSearchString = (searchStr: string): PreservedSearchParams => {
 };
 
 export const HomeHeader = () => {
+  const t = useT("common");
+  const features = useLocalized(featuresMessages);
+  const resources = useLocalized(resourcesMessages);
+  const solutions = useLocalized(solutionsMessages);
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = React.useState(false);
@@ -225,7 +231,10 @@ export const HomeHeader = () => {
           <MonekoIcon href={buildPreservedPath("/")} />
 
           {/* Desktop Navigation */}
-          <NavigationMenu className="hidden md:flex">
+          <NavigationMenu
+            className="hidden md:flex"
+            aria-label={t("main_navigation")}
+          >
             <NavigationMenuList>
               <NavigationMenuItem>
                 <NavigationMenuTrigger
@@ -236,7 +245,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Features
+                  {t("features")}
                 </NavigationMenuTrigger>
                 <NavigationMenuContent>
                   <ul className="bg-background/95 border-border grid w-[400px] gap-3 rounded-xl border p-4 shadow-2xl md:w-[500px] md:grid-cols-2 lg:w-[600px] lg:backdrop-blur-3xl">
@@ -264,7 +273,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Solutions
+                  {t("solutions")}
                 </NavigationMenuTrigger>
                 <NavigationMenuContent>
                   <ul className="bg-background/95 border-border grid w-[400px] gap-3 rounded-xl border p-4 shadow-2xl md:w-[500px] md:grid-cols-2 lg:w-[600px] lg:backdrop-blur-3xl">
@@ -295,7 +304,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  How it Works
+                  {t("how_it_works")}
                 </Link>
               </NavigationMenuItem>
 
@@ -311,7 +320,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Pricing
+                  {t("pricing")}
                 </Link>
               </NavigationMenuItem>
 
@@ -324,7 +333,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Resources
+                  {t("resources")}
                 </NavigationMenuTrigger>
                 <NavigationMenuContent>
                   <ul className="bg-background/95 border-border grid w-[400px] gap-3 rounded-xl border p-4 shadow-2xl md:w-[500px] md:grid-cols-2 lg:w-[600px] lg:backdrop-blur-3xl">
@@ -349,10 +358,10 @@ export const HomeHeader = () => {
                         >
                           <LayoutGrid className="h-6 w-6" />
                           <div className="mt-4 mb-2 text-lg font-medium">
-                            Join Community
+                            {t("join_community")}
                           </div>
                           <p className="text-muted-foreground text-sm leading-tight">
-                            Connect with other Moneko users on Discord.
+                            {t("connect_with_other_moneko_users_on_discord")}
                           </p>
                         </a>
                       </NavigationMenuLink>
@@ -373,7 +382,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Blogs
+                  {t("blogs")}
                 </Link>
               </NavigationMenuItem>
 
@@ -389,7 +398,7 @@ export const HomeHeader = () => {
                       : "text-muted-foreground",
                   )}
                 >
-                  Download
+                  {t("download")}
                 </Link>
               </NavigationMenuItem>
             </NavigationMenuList>
@@ -401,7 +410,7 @@ export const HomeHeader = () => {
           <SheetTrigger asChild className="md:hidden">
             <Button variant="ghost" size="icon" className="mr-2">
               <Menu className="h-5 w-5" />
-              <span className="sr-only">Toggle menu</span>
+              <span className="sr-only">{t("toggle_menu")}</span>
             </Button>
           </SheetTrigger>
           <SheetContent
@@ -420,7 +429,7 @@ export const HomeHeader = () => {
                       isFeaturesActive && "text-primary",
                     )}
                   >
-                    Features
+                    {t("features")}
                   </AccordionTrigger>
                   <AccordionContent>
                     <div className="flex flex-col space-y-1 pl-2">
@@ -454,7 +463,7 @@ export const HomeHeader = () => {
                       isSolutionsActive && "text-primary",
                     )}
                   >
-                    Solutions
+                    {t("solutions")}
                   </AccordionTrigger>
                   <AccordionContent>
                     <div className="flex flex-col space-y-1 pl-2">
@@ -491,7 +500,7 @@ export const HomeHeader = () => {
                   isPathActive("/how-it-works") && "bg-accent text-primary",
                 )}
               >
-                How it Works
+                {t("how_it_works")}
               </MobileLink>
               <MobileLink
                 href={buildPreservedPath("/pricing")}
@@ -501,7 +510,7 @@ export const HomeHeader = () => {
                   isPathActive("/pricing") && "bg-accent text-primary",
                 )}
               >
-                Pricing
+                {t("pricing")}
               </MobileLink>
 
               <Accordion type="single" collapsible className="w-full">
@@ -512,7 +521,7 @@ export const HomeHeader = () => {
                       isResourcesActive && "text-primary",
                     )}
                   >
-                    Resources
+                    {t("resources")}
                   </AccordionTrigger>
                   <AccordionContent>
                     <div className="flex flex-col space-y-1 pl-2">
@@ -543,7 +552,7 @@ export const HomeHeader = () => {
                         className="text-muted-foreground hover:text-primary hover:bg-accent flex w-full items-center rounded-md p-2 text-sm font-medium transition-colors"
                       >
                         <LayoutGrid className="text-muted-foreground mr-2 h-4 w-4" />
-                        Community
+                        {t("community")}
                       </a>
                     </div>
                   </AccordionContent>
@@ -558,7 +567,7 @@ export const HomeHeader = () => {
                   isPathActive("/blogs") && "bg-accent text-primary",
                 )}
               >
-                Blogs
+                {t("blogs")}
               </MobileLink>
 
               <Link
@@ -570,13 +579,14 @@ export const HomeHeader = () => {
                   isPathActive("/download") && "bg-primary/20",
                 )}
               >
-                Get Moneko
+                {t("get_moneko")}
               </Link>
 
               <div className="mt-6 space-y-3 px-2">
+                <LanguageSwitcher />
                 {isLoading ? (
                   <Button className="w-full rounded-xl" size="lg" disabled>
-                    Loading...
+                    {t("loading")}
                   </Button>
                 ) : user ? (
                   <Button
@@ -587,7 +597,7 @@ export const HomeHeader = () => {
                     className="w-full rounded-xl"
                     size="lg"
                   >
-                    Go to Dashboard
+                    {t("go_to_dashboard")}
                   </Button>
                 ) : (
                   <Button
@@ -598,7 +608,7 @@ export const HomeHeader = () => {
                     className="w-full rounded-xl dark:text-white"
                     size="lg"
                   >
-                    Try it Free — No Credit Card
+                    {t("try_it_free_no_credit_card")}
                   </Button>
                 )}
               </div>
@@ -608,16 +618,19 @@ export const HomeHeader = () => {
 
         {/* Desktop Actions */}
         <div className="hidden items-center gap-4 md:flex">
+          <div className="hidden xl:block">
+            <LanguageSwitcher iconOnly />
+          </div>
           {isLoading ? (
             <div className="flex items-center gap-3">
               <Button variant="ghost" className="font-medium" disabled>
-                Loading...
+                {t("loading")}
               </Button>
               <Button
                 className="rounded-full px-5 font-medium dark:text-white"
                 disabled
               >
-                Please wait
+                {t("please_wait")}
               </Button>
             </div>
           ) : user ? (
@@ -636,7 +649,7 @@ export const HomeHeader = () => {
                 onClick={() => navigate({ href: registerTrialPath })}
                 className="rounded-full px-5 font-medium dark:text-white"
               >
-                Try it Free — No Credit Card
+                {t("try_it_free_no_credit_card")}
               </Button>
             </div>
           )}

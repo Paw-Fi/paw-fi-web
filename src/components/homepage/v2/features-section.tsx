@@ -13,6 +13,7 @@ import monekoIcon from "@/assets/images/logo/moneko.png";
 import lunchReceipt from "@/assets/images/index/lunch-receipt.jpeg";
 import { useClientCurrencySymbol } from "@/hooks/use-client-currency-symbol";
 import { useReducedVisualEffects } from "@/hooks/use-reduced-visual-effects";
+import { useLocalized, useT } from "@/i18n/react";
 
 // --- Component 1: WhatsApp Assistant Visual ---
 interface Message {
@@ -25,6 +26,7 @@ interface Message {
 }
 
 const WhatsAppVisual = () => {
+  const t = useT("home");
   const { ref, inView } = useInView({ threshold: 0.3, triggerOnce: true });
   const [messages, setMessages] = useState<Message[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -38,17 +40,17 @@ const WhatsAppVisual = () => {
       msg: {
         role: "user",
         content: "",
-        timestamp: "10:42 AM",
+        timestamp: t("10_42_am"),
         imageSrc: lunchReceipt,
-        imageAlt: "Lunch receipt",
+        imageAlt: t("lunch_receipt"),
       },
     },
     {
       delay: 1000,
       msg: {
         role: "assistant",
-        content: `Got it! 🍽️ Logged to Food.`,
-        timestamp: "10:42 AM",
+        content: t("got_it_logged_to_food"),
+        timestamp: t("10_42_am"),
         showTyping: true,
       },
     },
@@ -56,21 +58,21 @@ const WhatsAppVisual = () => {
       delay: 1700,
       msg: {
         role: "assistant",
-        content: "Do you want to see your total spending today?",
-        timestamp: "10:42 AM",
+        content: t("do_you_want_to_see_your_total"),
+        timestamp: t("10_42_am"),
         showTyping: true,
       },
     },
     {
       delay: 2700,
-      msg: { role: "user", content: "Yes please", timestamp: "10:43 AM" },
+      msg: { role: "user", content: t("yes_please"), timestamp: t("10_43_am") },
     },
     {
       delay: 3200,
       msg: {
         role: "assistant",
-        content: `You've spent ${currencySymbol}82.50 today across 3 transactions. 📉`,
-        timestamp: "10:43 AM",
+        content: t("youve_spent_82_50_today_across_3", { currencySymbol }),
+        timestamp: t("10_43_am"),
         showTyping: true,
       },
     },
@@ -131,7 +133,7 @@ const WhatsAppVisual = () => {
             {msg.role === "assistant" && (
               <Avatar className="mt-1 size-8 flex-shrink-0">
                 <AvatarImage src={monekoIcon} alt="Moneko AI" />
-                <AvatarFallback>AI</AvatarFallback>
+                <AvatarFallback>{t("ai")}</AvatarFallback>
               </Avatar>
             )}
 
@@ -145,7 +147,7 @@ const WhatsAppVisual = () => {
               {msg.imageSrc && (
                 <img
                   src={msg.imageSrc}
-                  alt={msg.imageAlt ?? "Receipt"}
+                  alt={msg.imageAlt ?? t("receipt")}
                   className="mb-1 w-full max-w-[220px] rounded-md border border-black/5 object-cover"
                   width={220}
                   height={140}
@@ -174,9 +176,9 @@ const WhatsAppVisual = () => {
               <Avatar className="mt-1 size-8 flex-shrink-0">
                 <AvatarImage
                   src="https://randomuser.me/api/portraits/men/32.jpg"
-                  alt="User"
+                  alt={t("user")}
                 />
-                <AvatarFallback>Me</AvatarFallback>
+                <AvatarFallback>{t("me_2")}</AvatarFallback>
               </Avatar>
             )}
           </div>
@@ -206,6 +208,7 @@ const FeatureTag = ({ label }: { label: string }) => (
 );
 
 const HouseholdOrbitVisual = () => {
+  const t = useT("home");
   const reducedVisualEffects = useReducedVisualEffects();
   const motionSpeed = reducedVisualEffects ? 0 : 1;
 
@@ -239,10 +242,10 @@ const HouseholdOrbitVisual = () => {
               path
               speed={motionSpeed}
             >
-              <FeatureTag label="Rent Split" />
-              <FeatureTag label="Joint Savings" />
-              <FeatureTag label="Shared Bills" />
-              <FeatureTag label="Joint Expenses" />
+              <FeatureTag label={t("rent_split")} />
+              <FeatureTag label={t("joint_savings")} />
+              <FeatureTag label={t("shared_bills")} />
+              <FeatureTag label={t("joint_expenses")} />
             </OrbitingCircles>
           </>
         )}
@@ -253,16 +256,17 @@ const HouseholdOrbitVisual = () => {
 
 // --- Component 3: Pockets Liquid Visual (Enhanced Double Wave) ---
 const PocketsLiquidVisual = () => {
+  const t = useT("home");
   const currencySymbol = useClientCurrencySymbol();
   const reducedVisualEffects = useReducedVisualEffects();
 
   // Mock Pocket Data
   const pockets = [
-    { name: "Food", total: 500, spent: 320, color: "#f97316" }, // Orange
-    { name: "Travel", total: 200, spent: 150, color: "#3b82f6" }, // Blue
-    { name: "Fun", total: 100, spent: 40, color: "#a855f7" }, // Purple
-    { name: "Bills", total: 400, spent: 380, color: "#ef4444" }, // Red
-    { name: "Health", total: 150, spent: 20, color: "#10b981" }, // Green
+    { name: t("food"), total: 500, spent: 320, color: "#f97316" }, // Orange
+    { name: t("travel"), total: 200, spent: 150, color: "#3b82f6" }, // Blue
+    { name: t("fun"), total: 100, spent: 40, color: "#a855f7" }, // Purple
+    { name: t("bills"), total: 400, spent: 380, color: "#ef4444" }, // Red
+    { name: t("health"), total: 150, spent: 20, color: "#10b981" }, // Green
   ];
 
   return (
@@ -318,6 +322,7 @@ const PocketsLiquidVisual = () => {
 
 // --- Component 4: Insights Chat (Corrected Query) ---
 const InsightsVisual = () => {
+  const t = useT("home");
   const { ref, inView } = useInView({ threshold: 0.3, triggerOnce: true });
   const [step, setStep] = useState(0);
   const currencySymbol = useClientCurrencySymbol();
@@ -347,7 +352,7 @@ const InsightsVisual = () => {
         <div className="flex items-start justify-end gap-3">
           <div className="bg-card max-w-[85%] rounded-2xl rounded-tr-sm p-3 shadow-sm">
             <p className="text-foreground text-sm">
-              Can I buy a {currencySymbol}2,000 laptop before Jan 2, 2026?
+              {t.rich("can_i_buy_a_2_000_laptop", [], { currencySymbol })}
             </p>
           </div>
         </div>
@@ -358,7 +363,7 @@ const InsightsVisual = () => {
             <img
               src={monekoIcon}
               className="size-8 rounded-full"
-              alt="AI"
+              alt={t("ai")}
               width={32}
               height={32}
               loading="lazy"
@@ -366,9 +371,7 @@ const InsightsVisual = () => {
             />
             <div className="bg-primary text-primary-foreground max-w-[90%] rounded-2xl rounded-tl-sm p-3 shadow-sm dark:text-white">
               <p className="text-sm">
-                Yes! Based on your current savings rate of {currencySymbol}
-                400/mo, you'll reach {currencySymbol}2,000 by{" "}
-                <span className="font-bold underline">December 15th</span>.
+                {t.rich("yes_based_on_your_current_savings_rate", [<span className="font-bold underline" />], { currencySymbol })}
               </p>
             </div>
           </div>
@@ -379,7 +382,7 @@ const InsightsVisual = () => {
           <div className="bg-card/80 border-border/50 animate-in fade-in slide-in-from-bottom-2 ml-11 rounded-xl border p-4 shadow-sm backdrop-blur-sm">
             <div className="mb-2 flex items-end justify-between">
               <span className="text-muted-foreground text-xs">
-                Projected Savings
+                {t("projected_savings")}
               </span>
               <span className="text-primary text-sm font-bold">
                 {currencySymbol}2,400
@@ -392,15 +395,15 @@ const InsightsVisual = () => {
               <div className="bg-primary/60 h-[80%] w-1/4 rounded-t-sm"></div>
               <div className="bg-primary relative h-full w-1/4 rounded-t-sm">
                 <div className="bg-foreground text-background absolute -top-6 left-1/2 -translate-x-1/2 rounded px-1.5 py-0.5 text-[10px]">
-                  Goal
+                  {t("goal")}
                 </div>
               </div>
             </div>
             <div className="text-muted-foreground mt-1 flex justify-between text-[10px]">
-              <span>Oct</span>
-              <span>Nov</span>
-              <span>Dec</span>
-              <span>Jan</span>
+              <span>{t("oct")}</span>
+              <span>{t("nov")}</span>
+              <span>{t("dec")}</span>
+              <span>{t("jan")}</span>
             </div>
           </div>
         )}
@@ -409,61 +412,62 @@ const InsightsVisual = () => {
   );
 };
 
-const features = [
+const featuresMessages = [
   {
     Icon: Zap,
-    name: "WhatsApp Assistant",
+    name: "t:home.whatsapp_assistant",
     description:
-      "Log expenses from WhatsApp with text, voice notes, receipt photos, PDFs, or spreadsheets.",
+      "t:home.log_expenses_from_whatsapp_with_text_voice",
     href: "/features/whatsapp-assistant",
-    cta: "Chat on WhatsApp",
+    cta: "t:home.chat_on_whatsapp",
     className:
       "col-span-1 lg:col-span-1 lg:row-span-2 min-h-[500px] lg:min-h-[300px]",
     component: <WhatsAppVisual />,
   },
   {
     Icon: Wallet,
-    name: "Pockets System",
+    name: "t:home.pockets_system",
     description:
-      "Use envelope-style Pockets to plan spending before money leaves your account.",
+      "t:home.use_envelope_style_pockets_to_plan_spending",
     href: "/features/pockets-system",
-    cta: "Learn about pockets",
+    cta: "t:home.learn_about_pockets",
     className: "col-span-1 lg:col-span-1 min-h-[300px] lg:min-h-[200px]",
     component: <PocketsLiquidVisual />,
   },
   {
     Icon: Users,
-    name: "Household Mode",
+    name: "t:home.household_mode",
     description:
-      "Separate personal spending from shared bills, rent, groceries, and partner reimbursements.",
+      "t:home.separate_personal_spending_from_shared_bills",
     href: "/features/household-mode",
-    cta: "Explore households",
+    cta: "t:home.explore_households",
     className: "col-span-1 lg:col-span-1 min-h-[300px] lg:min-h-[200px]",
     component: <HouseholdOrbitVisual />,
   },
   {
     Icon: BrainCircuit,
-    name: "AI Insights",
+    name: "t:home.ai_insights",
     description:
-      'Ask "Can I buy this?" and get answers based on your budget, pockets, and goals.',
+      "t:home.ask_can_i_buy_this_and_get",
     href: "/features/ai-insights",
-    cta: "Ask Moneko",
+    cta: "t:home.ask_moneko",
     className: "col-span-1 lg:col-span-2 min-h-[400px] lg:min-h-[250px]",
     component: <InsightsVisual />,
   },
 ];
 
 export function FeaturesSection() {
+  const t = useT("home");
+  const features = useLocalized(featuresMessages);
   return (
     <section className="py-20">
       <div className="container mx-auto px-4 md:px-6">
         <div className="mb-12 text-center">
           <h2 className="text-foreground mb-4 text-3xl font-bold tracking-tighter sm:text-4xl md:text-5xl">
-            Budget daily spending and shared money with AI
+            {t("budget_daily_spending_and_shared_money_with")}
           </h2>
           <p className="text-muted-foreground mx-auto max-w-[800px] text-lg">
-            Moneko combines chat-based expense capture, envelope budgeting, and
-            household workflows in one personal finance app.
+            {t("moneko_combines_chat_based_expense_capture")}
           </p>
         </div>
         <BentoGrid className="mx-auto max-w-5xl auto-rows-auto lg:auto-rows-[20rem]">

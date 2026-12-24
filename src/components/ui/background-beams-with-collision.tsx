@@ -2,6 +2,7 @@
 import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "motion/react";
 import React, { useRef, useState, useEffect } from "react";
+import { useT } from "@/i18n/react";
 
 export const BackgroundBeamsWithCollision = ({
   children,
@@ -114,6 +115,7 @@ const CollisionMechanism = React.forwardRef<
     };
   }
 >(({ parentRef, containerRef, beamOptions = {} }, ref) => {
+  const t = useT("common");
   const beamRef = useRef<HTMLDivElement>(null);
   const [collision, setCollision] = useState<{
     detected: boolean;
@@ -209,8 +211,8 @@ const CollisionMechanism = React.forwardRef<
             key={`${collision.coordinates.x}-${collision.coordinates.y}`}
             className=""
             style={{
-              left: `${collision.coordinates.x}px`,
-              top: `${collision.coordinates.y}px`,
+              left: t("px", { x: collision.coordinates.x }),
+              top: t("px_2", { y: collision.coordinates.y }),
               transform: "translate(-50%, -50%)",
             }}
           />

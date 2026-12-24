@@ -3,22 +3,26 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
+import { localizeSync } from "@/i18n/store";
 
 // SEO & Meta Imports
 
-const META_TITLE =
-  "Joint Expense Tracker & Budgeting for Couples | Moneko Household";
-const META_DESCRIPTION =
-  "Use Moneko Household Mode to track shared bills, split expenses fairly, manage joint savings, and keep personal spending separate from shared budgets.";
-const META_KEYWORDS =
-  "joint expense tracker, couples budgeting app, shared household finances, bill splitter for partners, joint budget planner, finance app for couples, split rent and utilities";
+const META_TITLE_MESSAGES =
+  "t:features_household-mode.joint_expense_tracker_budgeting_for_couples";
+const META_DESCRIPTION_MESSAGES =
+  "t:features_household-mode.use_moneko_household_mode_to_track_shared";
+const META_KEYWORDS_MESSAGES =
+  "t:features_household-mode.joint_expense_tracker_couples_budgeting_app";
 
 export const Route = createFileRoute("/features/household-mode")({
   component: lazyRouteComponent(
     () => import("@/components/performance/household-mode-route-component"),
     "HouseholdModeRouteComponent",
   ),
-  head: () => {
+  head: ({ match }) => {
+  const META_TITLE = localizeSync(match.context.locale, META_TITLE_MESSAGES);
+  const META_DESCRIPTION = localizeSync(match.context.locale, META_DESCRIPTION_MESSAGES);
+  const META_KEYWORDS = localizeSync(match.context.locale, META_KEYWORDS_MESSAGES);
     const pageUrl = getCanonicalUrl("/features/household-mode");
     const meta = seo({
       title: META_TITLE,

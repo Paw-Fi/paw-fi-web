@@ -13,15 +13,19 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faSpinner } from "@fortawesome/free-solid-svg-icons";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { localizeClientPath } from "@/i18n/client";
 
 export const Route = createFileRoute("/get-started/")({
   component: GetStarted,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "get-started");
     const pageUrl = getCanonicalUrl("/get-started");
     const meta = seo({
-      title: "Download Moneko App - Start Your Free Trial",
+      title: t("download_moneko_app_start_your_free_trial"),
       description:
-        "Your 7-day free trial is ready! Download the Moneko app on iOS or Android to start tracking expenses and managing your budget.",
+        t("your_7_day_free_trial_is_ready"),
       url: pageUrl,
     });
 
@@ -33,6 +37,7 @@ export const Route = createFileRoute("/get-started/")({
 });
 
 function GetStarted() {
+  const t = useT("get-started");
   const navigate = useNavigate();
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [hasTrial, setHasTrial] = useState(false);
@@ -43,7 +48,7 @@ function GetStarted() {
         const { data: sessionData } = await supabase.auth.getSession();
         if (!sessionData.session) {
           // Not logged in, redirect to login
-          window.location.href = "/login";
+          window.location.href = localizeClientPath("/login");
           return;
         }
 
@@ -96,13 +101,13 @@ function GetStarted() {
         {/* Hero Section */}
         <section className="mb-16 text-center">
           <h1 className="mb-4 text-5xl font-bold tracking-tight text-slate-900 md:text-6xl dark:text-white">
-            Your Free Trial is Ready!
+            {t("your_free_trial_is_ready")}
           </h1>
 
           <p className="mx-auto mb-6 max-w-2xl text-lg text-slate-600 dark:text-slate-400">
             {hasTrial
-              ? "You now have 7 days of full access to Moneko Plus. Download the app to start tracking expenses and managing your budget."
-              : "Your account is ready. Download the app to start tracking expenses and managing your budget."}
+              ? t("you_now_have_7_days_of_full")
+              : t("your_account_is_ready_download_the_app")}
           </p>
 
           {/* Download Buttons */}
@@ -114,26 +119,26 @@ function GetStarted() {
           <div className="mt-8 flex items-center justify-center gap-6 text-sm font-medium text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-2">
               <Shield className="h-4 w-4" />
-              Private by Default
+              {t("private_by_default")}
             </span>
             <span className="flex items-center gap-2">
               <Zap className="h-4 w-4" />
-              Instant Sync
+              {t("instant_sync")}
             </span>
           </div>
         </section>
 
         <MobileAppPreviewCarousel
           className="px-0 py-12"
-          title="Open Moneko and start with the workflows people actually use"
-          description="Preview voice logging, AI review, shared budgets, and WhatsApp capture before you jump into the app."
+          title={t("open_moneko_and_start_with_the_workflows")}
+          description={t("preview_voice_logging_ai_review_shared_budgets")}
         />
 
         {/* Features Section */}
         <section className="py-12">
           <div className="mx-auto max-w-4xl">
             <h2 className="mb-8 text-center text-2xl font-bold text-slate-900 md:text-3xl dark:text-white">
-              Why use the mobile app?
+              {t("why_use_the_mobile_app")}
             </h2>
 
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -142,11 +147,10 @@ function GetStarted() {
                   <Smartphone className="h-5 w-5" />
                 </div>
                 <h3 className="mb-2 text-lg font-semibold text-slate-900 dark:text-white">
-                  Track Expenses on the Go
+                  {t("track_expenses_on_the_go")}
                 </h3>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Log spending instantly with voice notes, receipt scanning, and
-                  quick-add widgets.
+                  {t("log_spending_instantly_with_voice_notes_receipt")}
                 </p>
               </div>
 
@@ -168,11 +172,10 @@ function GetStarted() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-lg font-semibold text-slate-900 dark:text-white">
-                  WhatsApp & Telegram
+                  {t("whatsapp_telegram")}
                 </h3>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Chat with Moneko AI directly in your favorite messaging apps
-                  for effortless tracking.
+                  {t("chat_with_moneko_ai_directly_in_your")}
                 </p>
               </div>
 
@@ -195,11 +198,10 @@ function GetStarted() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-lg font-semibold text-slate-900 dark:text-white">
-                  Siri Shortcuts
+                  {t("siri_shortcuts")}
                 </h3>
                 <p className="text-slate-500 dark:text-slate-400">
-                  "Hey Siri, log my coffee expense" — hands-free expense
-                  tracking on iOS.
+                  {t("hey_siri_log_my_coffee_expense_hands")}
                 </p>
               </div>
 
@@ -221,11 +223,10 @@ function GetStarted() {
                   </svg>
                 </div>
                 <h3 className="mb-2 text-lg font-semibold text-slate-900 dark:text-white">
-                  Real-time Notifications
+                  {t("real_time_notifications")}
                 </h3>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Get instant alerts for budget limits, bill reminders, and
-                  spending insights.
+                  {t("get_instant_alerts_for_budget_limits_bill")}
                 </p>
               </div>
             </div>
@@ -235,11 +236,10 @@ function GetStarted() {
         {/* Final CTA */}
         <section className="container mx-auto px-4 py-16 text-center">
           <h2 className="mb-4 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Ready to start budgeting in Moneko?
+            {t("ready_to_start_budgeting_in_moneko")}
           </h2>
           <p className="mx-auto mb-8 max-w-xl text-lg text-slate-600 dark:text-slate-400">
-            Download Moneko to track expenses, review captured entries, and keep
-            your budget current.
+            {t("download_moneko_to_track_expenses_review")}
           </p>
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
             <AppleDownloadButton className="h-[52px]" />

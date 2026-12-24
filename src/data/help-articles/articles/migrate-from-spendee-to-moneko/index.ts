@@ -7,11 +7,11 @@ export const migrateFromSpendeeArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-spendee-to-moneko",
   appName: "Spendee",
   keywords: [
-    "migrate from spendee",
-    "spendee to moneko",
-    "spendee migration",
-    "switch from spendee",
-    "import spendee transactions",
-    "spendee to moneko"
+    "t:help.migrate-from-spendee-to-moneko.keywords.0",
+    "t:help.migrate-from-spendee-to-moneko.keywords.1",
+    "t:help.migrate-from-spendee-to-moneko.keywords.2",
+    "t:help.migrate-from-spendee-to-moneko.keywords.3",
+    "t:help.migrate-from-spendee-to-moneko.keywords.4",
+    "t:help.migrate-from-spendee-to-moneko.keywords.5"
   ],
 });

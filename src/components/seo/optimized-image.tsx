@@ -1,5 +1,6 @@
 import classNames from 'classnames'
 import React, { useState, useRef, useEffect } from 'react'
+import { useT } from "@/i18n/react";
 
 interface ResponsiveSource {
   src: string
@@ -48,6 +49,7 @@ export function OptimizedImage({
   onLoad,
   onError,
 }: OptimizedImageProps) {
+  const t = useT("seo");
   const [isLoaded, setIsLoaded] = useState(false)
   const [hasError, setHasError] = useState(false)
   const [isInView, setIsInView] = useState(priority)
@@ -185,7 +187,7 @@ export function OptimizedImage({
       {/* Error state */}
       {hasError && (
         <div className="absolute inset-0 flex items-center justify-center bg-muted text-muted-foreground">
-          <span className="text-sm">Failed to load image</span>
+          <span className="text-sm">{t("failed_to_load_image")}</span>
         </div>
       )}
     </div>

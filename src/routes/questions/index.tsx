@@ -17,6 +17,8 @@ import {
 import financialQuestionsData from "@/data/financial-questions.json";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useLocalized, useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 interface FinancialQuestionData {
   question: string;
@@ -38,16 +40,37 @@ interface CategoryData {
   questions: Record<string, FinancialQuestionData>;
 }
 
+// The index lists and searches questions; their bodies stay on the detail pages.
+const questionCategories = Object.fromEntries(
+  Object.entries(
+    financialQuestionsData as Record<string, CategoryData>,
+  ).map(([categoryKey, category]) => [
+    categoryKey,
+    {
+      ...category,
+      questions: Object.fromEntries(
+        Object.entries(category.questions).map(
+          ([slug, { content, ...summary }]) => [
+            slug,
+            { ...summary, benefitCount: content.benefits.length },
+          ],
+        ),
+      ),
+    },
+  ]),
+);
+
 export const Route = createFileRoute("/questions/")({
   component: QuestionsIndexComponent,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "questions");
     const canonicalUrl = getCanonicalUrl("/questions");
     const title =
-      "Financial Questions Hub - Get Answers to All Your Money Questions | Moneko";
+      t("financial_questions_hub_get_answers_to_all");
     const description =
-      "Find answers to your financial questions. Get expert guidance on debt, investing, budgeting, retirement planning, and more. Free AI-powered financial advice.";
+      t("find_answers_to_your_financial_questions_get");
     const keywords =
-      "financial questions, money advice, personal finance help, financial guidance, budgeting questions, investing questions, debt help, retirement planning";
+      t("financial_questions_money_advice_personal");
 
     const meta = seo({
       title,
@@ -70,8 +93,10 @@ export const Route = createFileRoute("/questions/")({
 });
 
 function QuestionsIndexComponent() {
+  const t = useT("questions");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const categories = useLocalized(questionCategories);
 
   const categoryIcons = {
     debt_and_crisis: faExclamationTriangle,
@@ -103,9 +128,7 @@ function QuestionsIndexComponent() {
   };
 
   // Filter questions based on search query
-  const filteredCategories = Object.entries(
-    financialQuestionsData as Record<string, CategoryData>,
-  ).filter(([categoryKey, categoryData]) => {
+  const filteredCategories = Object.entries(categories).filter(([categoryKey, categoryData]) => {
     if (!searchQuery) return true;
 
     const searchLower = searchQuery.toLowerCase();
@@ -146,7 +169,7 @@ function QuestionsIndexComponent() {
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.2 }}
           >
-            Financial Questions Hub
+            {t("financial_questions_hub")}
           </motion.h1>
 
           <motion.p
@@ -155,8 +178,7 @@ function QuestionsIndexComponent() {
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.3 }}
           >
-            Get expert answers to all your money questions. From debt management
-            to wealth building, find the guidance you need.
+            {t("get_expert_answers_to_all_your_money")}
           </motion.p>
 
           {/* Search Bar */}
@@ -173,7 +195,7 @@ function QuestionsIndexComponent() {
               />
               <input
                 type="text"
-                placeholder="Search financial questions..."
+                placeholder={t("search_financial_questions")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="bg-moneko-background/90 border-border/50 w-full rounded-2xl border py-4 pr-4 pl-12 text-lg backdrop-blur-sm focus:border-purple-500/50 focus:ring-2 focus:ring-purple-500/50 focus:outline-none"
@@ -279,7 +301,7 @@ function QuestionsIndexComponent() {
                                       <span
                                         className={`rounded-full px-3 py-1 text-xs font-semibold ${getUrgencyColor(questionData.urgency)}`}
                                       >
-                                        {questionData.urgency.toUpperCase()}
+                                        {t(`urgency_${questionData.urgency}`).toUpperCase()}
                                       </span>
                                       <FontAwesomeIcon
                                         icon={faChevronRight}
@@ -303,8 +325,7 @@ function QuestionsIndexComponent() {
                                     {/* Benefits Preview */}
                                     <div className="border-border/30 mt-4 border-t pt-4">
                                       <p className="text-muted-foreground text-xs">
-                                        {questionData.content.benefits.length}{" "}
-                                        solutions included
+                                        {t.rich("solutions_included", [], { count: questionData.benefitCount })}
                                       </p>
                                     </div>
                                   </div>
@@ -334,16 +355,16 @@ function QuestionsIndexComponent() {
                 />
               </div>
               <h3 className="text-foreground mb-3 text-xl font-bold">
-                No questions found
+                {t("no_questions_found")}
               </h3>
               <p className="text-muted-foreground mb-6">
-                Try adjusting your search terms or browse all categories.
+                {t("try_adjusting_your_search_terms_or_browse")}
               </p>
               <button
                 onClick={() => setSearchQuery("")}
                 className="rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-6 py-3 font-medium text-white shadow-lg transition-all duration-300 hover:shadow-xl"
               >
-                Show All Questions
+                {t("show_all_questions")}
               </button>
             </motion.div>
           )}
@@ -360,11 +381,10 @@ function QuestionsIndexComponent() {
           >
             <div className="rounded-2xl bg-gradient-to-r from-violet-600 to-purple-600 p-8 text-white">
               <h3 className="mb-4 text-2xl font-bold md:text-3xl">
-                Can't Find Your Question?
+                {t("cant_find_your_question")}
               </h3>
               <p className="mb-6 text-xl opacity-90">
-                Get personalized answers from our AI financial coach in under 2
-                minutes.
+                {t("get_personalized_answers_from_our_ai_financial")}
               </p>
               <Link
                 to="/download"
@@ -372,11 +392,11 @@ function QuestionsIndexComponent() {
                 className="inline-flex items-center gap-3 rounded-xl bg-white px-8 py-4 text-lg font-semibold text-purple-600 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
               >
                 <FontAwesomeIcon icon={faUsers} className="h-5 w-5" />
-                Ask Our AI Coach
+                {t("ask_our_ai_coach")}
                 <FontAwesomeIcon icon={faChevronRight} className="h-4 w-4" />
               </Link>
               <p className="mt-4 text-sm opacity-75">
-                Download the app to get personalized guidance
+                {t("download_the_app_to_get_personalized_guidance")}
               </p>
             </div>
           </motion.div>

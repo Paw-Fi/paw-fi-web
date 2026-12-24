@@ -16,21 +16,25 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute(
   "/guides/how-to-calculate-debt-to-income-ratio",
 )({
   component: DebtToIncomeGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-to-calculate-debt-to-income-ratio");
     const pageUrl = getCanonicalUrl(
       "/guides/how-to-calculate-debt-to-income-ratio",
     );
     const title =
-      "How to Calculate Debt-to-Income Ratio | Step-by-Step Guide | Moneko";
+      t("how_to_calculate_debt_to_income_ratio");
     const description =
-      "Learn how to calculate your debt-to-income ratio (DTI) with our step-by-step guide. Understand what lenders look for and how to improve your DTI for loan approval.";
+      t("learn_how_to_calculate_your_debt_to");
     const keywords =
-      "debt to income ratio, DTI calculator, how to calculate DTI, debt income ratio formula, loan approval requirements";
+      t("debt_to_income_ratio_dti_calculator_how");
 
     const meta = seo({
       title,
@@ -53,6 +57,7 @@ export const Route = createFileRoute(
 });
 
 function DebtToIncomeGuide() {
+  const t = useT("guides_how-to-calculate-debt-to-income-ratio");
   const [monthlyIncome, setMonthlyIncome] = useState("");
   const [totalMonthlyDebts, setTotalMonthlyDebts] = useState("");
 
@@ -70,26 +75,26 @@ function DebtToIncomeGuide() {
   const getDTICategory = (ratio: number) => {
     if (ratio <= 36)
       return {
-        category: "Excellent",
+        category: t("excellent"),
         color: "text-green-600 dark:text-green-400",
-        description: "Most lenders prefer this range",
+        description: t("most_lenders_prefer_this_range"),
       };
     if (ratio <= 43)
       return {
-        category: "Good",
+        category: t("good"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "Generally acceptable for most loans",
+        description: t("generally_acceptable_for_most_loans"),
       };
     if (ratio <= 50)
       return {
-        category: "Fair",
+        category: t("fair"),
         color: "text-orange-600 dark:text-orange-400",
-        description: "May limit loan options",
+        description: t("may_limit_loan_options"),
       };
     return {
-      category: "High Risk",
+      category: t("high_risk"),
       color: "text-red-600 dark:text-red-400",
-      description: "Difficult to qualify for new credit",
+      description: t("difficult_to_qualify_for_new_credit"),
     };
   };
 
@@ -99,9 +104,9 @@ function DebtToIncomeGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Your Debt-to-Income Ratio (DTI)",
+          name: t("how_to_calculate_your_debt_to_income"),
           description:
-            "Step-by-step guide to calculating your debt-to-income ratio to understand your financial health and loan eligibility.",
+            t("step_by_step_guide_to_calculating_your"),
           totalTime: "PT10M",
           estimatedCost: {
             currency: "USD",
@@ -109,20 +114,20 @@ function DebtToIncomeGuide() {
           },
           steps: [
             {
-              name: "Calculate Your Gross Monthly Income",
-              text: "Add up all sources of monthly income before taxes including salary, bonuses, rental income, and other regular income sources.",
+              name: t("calculate_your_gross_monthly_income"),
+              text: t("add_up_all_sources_of_monthly_income"),
             },
             {
-              name: "List All Monthly Debt Payments",
-              text: "Include minimum payments for credit cards, loans, mortgages, student loans, and other recurring debt obligations.",
+              name: t("list_all_monthly_debt_payments"),
+              text: t("include_minimum_payments_for_credit_cards_loans"),
             },
             {
-              name: "Apply the DTI Formula",
-              text: "Divide total monthly debt payments by gross monthly income, then multiply by 100 to get your percentage.",
+              name: t("apply_the_dti_formula"),
+              text: t("divide_total_monthly_debt_payments_by_gross"),
             },
             {
-              name: "Interpret Your Results",
-              text: "Compare your DTI ratio to lender requirements: 36% or lower is excellent, 37-43% is good, above 43% may limit options.",
+              name: t("interpret_your_results"),
+              text: t("compare_your_dti_ratio_to_lender_requirements"),
             },
           ],
         }}
@@ -133,29 +138,29 @@ function DebtToIncomeGuide() {
         type="faq"
         data={[
           {
-            question: "What is a good debt-to-income ratio?",
+            question: t("what_is_a_good_debt_to_income"),
             answer:
-              "Most lenders prefer a debt-to-income ratio of 36% or lower. A ratio between 37-43% is generally acceptable for most loans, while anything above 43% may limit your borrowing options and indicate financial strain.",
+              t("most_lenders_prefer_a_debt_to_income"),
           },
           {
-            question: "What counts as debt in DTI calculation?",
+            question: t("what_counts_as_debt_in_dti_calculation"),
             answer:
-              "Include all minimum monthly debt payments: credit cards, student loans, auto loans, mortgages, personal loans, and other recurring debt obligations. Do not include utilities, insurance, or groceries.",
+              t("include_all_minimum_monthly_debt_payments_credit"),
           },
           {
-            question: "Should I use gross or net income for DTI?",
+            question: t("should_i_use_gross_or_net_income"),
             answer:
-              "Always use gross monthly income (before taxes) when calculating debt-to-income ratio. This is what lenders use to assess your borrowing capacity.",
+              t("always_use_gross_monthly_income_before_taxes"),
           },
           {
-            question: "How can I improve my debt-to-income ratio?",
+            question: t("how_can_i_improve_my_debt_to"),
             answer:
-              "You can improve DTI by increasing income through raises or side jobs, paying down existing debts faster, or avoiding new debt. Focus on high-interest debt first for maximum impact.",
+              t("you_can_improve_dti_by_increasing_income"),
           },
           {
-            question: "What DTI ratio do I need for a mortgage?",
+            question: t("what_dti_ratio_do_i_need_for"),
             answer:
-              "For conventional mortgages, most lenders prefer DTI ratios of 43% or lower, though some may accept up to 45%. FHA loans may allow higher ratios with compensating factors.",
+              t("for_conventional_mortgages_most_lenders_prefer"),
           },
         ]}
       />
@@ -168,56 +173,52 @@ function DebtToIncomeGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How to Calculate Your Debt-to-Income Ratio
+            {t("how_to_calculate_your_debt_to_income_2")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Learn the step-by-step process to calculate your DTI ratio and
-            understand what lenders look for.
+            {t("learn_the_step_by_step_process_to")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Consumer Financial Protection
-              Bureau, Fannie Mae Guidelines, Freddie Mac Standards
+              {t.rich("data_sources_consumer_financial_protection", [<strong />])}
             </p>
           </div>
 
           {/* Interactive DTI Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Quick DTI Calculator
+              {t("quick_dti_calculator")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div>
                 <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                  Gross Monthly Income ($)
+                  {t("gross_monthly_income")}
                 </label>
                 <input
                   type="number"
                   value={monthlyIncome}
                   onChange={(e) => setMonthlyIncome(e.target.value)}
                   className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
-                  placeholder="e.g., 5000"
+                  placeholder={t("e_g_5000")}
                 />
               </div>
 
               <div>
                 <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                  Total Monthly Debt Payments ($)
+                  {t("total_monthly_debt_payments")}
                 </label>
                 <input
                   type="number"
                   value={totalMonthlyDebts}
                   onChange={(e) => setTotalMonthlyDebts(e.target.value)}
                   className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
-                  placeholder="e.g., 1500"
+                  placeholder={t("e_g_1500")}
                 />
               </div>
             </div>
@@ -244,7 +245,7 @@ function DebtToIncomeGuide() {
           {/* Step-by-step Guide */}
           <div className="mb-12">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-2xl font-bold">
-              Step-by-Step DTI Calculation
+              {t("step_by_step_dti_calculation")}
             </h2>
 
             <div className="space-y-6">
@@ -253,18 +254,18 @@ function DebtToIncomeGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     1
                   </span>
-                  Calculate Your Gross Monthly Income
+                  {t("calculate_your_gross_monthly_income")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Add up all your monthly income sources before taxes:
+                  {t("add_up_all_your_monthly_income_sources")}
                 </p>
                 <ul className="list-disc space-y-1 pl-6 text-gray-700 dark:text-gray-300">
-                  <li>Base salary or wages</li>
-                  <li>Bonuses and commissions</li>
-                  <li>Rental income</li>
-                  <li>Investment income</li>
-                  <li>Alimony or child support</li>
-                  <li>Other regular income sources</li>
+                  <li>{t("base_salary_or_wages")}</li>
+                  <li>{t("bonuses_and_commissions")}</li>
+                  <li>{t("rental_income")}</li>
+                  <li>{t("investment_income")}</li>
+                  <li>{t("alimony_or_child_support")}</li>
+                  <li>{t("other_regular_income_sources")}</li>
                 </ul>
               </div>
 
@@ -273,22 +274,21 @@ function DebtToIncomeGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     2
                   </span>
-                  List All Monthly Debt Payments
+                  {t("list_all_monthly_debt_payments")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Include minimum monthly payments for:
+                  {t("include_minimum_monthly_payments_for")}
                 </p>
                 <ul className="list-disc space-y-1 pl-6 text-gray-700 dark:text-gray-300">
-                  <li>Credit card minimum payments</li>
-                  <li>Student loan payments</li>
-                  <li>Auto loan payments</li>
-                  <li>Mortgage or rent payments</li>
-                  <li>Personal loan payments</li>
-                  <li>Home equity loan payments</li>
+                  <li>{t("credit_card_minimum_payments")}</li>
+                  <li>{t("student_loan_payments")}</li>
+                  <li>{t("auto_loan_payments")}</li>
+                  <li>{t("mortgage_or_rent_payments")}</li>
+                  <li>{t("personal_loan_payments")}</li>
+                  <li>{t("home_equity_loan_payments")}</li>
                 </ul>
                 <p className="mt-3 text-sm text-yellow-600 dark:text-yellow-400">
-                  <strong>Note:</strong> Don't include utilities, insurance,
-                  groceries, or other living expenses.
+                  {t.rich("note_dont_include_utilities_insurance_groceries", [<strong />])}
                 </p>
               </div>
 
@@ -297,19 +297,15 @@ function DebtToIncomeGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     3
                   </span>
-                  Apply the DTI Formula
+                  {t("apply_the_dti_formula")}
                 </h3>
                 <div className="mb-3 rounded-lg bg-gray-50 p-4 dark:bg-gray-800">
                   <p className="text-center font-mono text-lg">
-                    DTI = (Total Monthly Debt Payments ÷ Gross Monthly Income) ×
-                    100
+                    {t("dti_total_monthly_debt_payments_gross_monthly")}
                   </p>
                 </div>
                 <p className="text-gray-700 dark:text-gray-300">
-                  Example: If you earn $5,000/month and have $1,500 in debt
-                  payments:
-                  <br />
-                  DTI = ($1,500 ÷ $5,000) × 100 = 30%
+                  {t.rich("example_if_you_earn_5_000_month", [<br />])}
                 </p>
               </div>
             </div>
@@ -318,87 +314,87 @@ function DebtToIncomeGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Debt-to-Income Ratio Key Takeaways"
+              title={t("debt_to_income_ratio_key_takeaways")}
               points={[
-                "DTI ratio is calculated as total monthly debt payments divided by gross monthly income",
-                "Lenders prefer DTI ratios of 36% or lower for the best loan terms and approval odds",
-                "Include all minimum debt payments but exclude living expenses like utilities and groceries",
-                "You can improve DTI by increasing income, paying down debt, or avoiding new debt",
-                "Different loan types have different DTI requirements - mortgages typically allow up to 43%",
-                "A lower DTI ratio indicates better financial health and borrowing capacity",
+                t("dti_ratio_is_calculated_as_total_monthly"),
+                t("lenders_prefer_dti_ratios_of_36_or"),
+                t("include_all_minimum_debt_payments_but_exclude"),
+                t("you_can_improve_dti_by_increasing_income_2"),
+                t("different_loan_types_have_different_dti"),
+                t("a_lower_dti_ratio_indicates_better_financial"),
               ]}
             />
 
             <QuickFacts
-              title="DTI Ratio Quick Facts"
+              title={t("dti_ratio_quick_facts")}
               facts={[
                 {
-                  label: "Excellent DTI Range",
+                  label: t("excellent_dti_range"),
                   value: "0-36%",
                   description:
-                    "Preferred range for most lenders and best loan terms",
+                    t("preferred_range_for_most_lenders_and_best"),
                 },
                 {
-                  label: "Good DTI Range",
+                  label: t("good_dti_range"),
                   value: "37-43%",
-                  description: "Generally acceptable for most loan types",
+                  description: t("generally_acceptable_for_most_loan_types"),
                 },
                 {
-                  label: "Maximum for Mortgages",
+                  label: t("maximum_for_mortgages"),
                   value: "43-45%",
                   description:
-                    "Conventional mortgage limit, FHA may allow higher with compensating factors",
+                    t("conventional_mortgage_limit_fha_may_allow_higher"),
                 },
                 {
-                  label: "High Risk Threshold",
+                  label: t("high_risk_threshold"),
                   value: "50%+",
                   description:
-                    "Indicates potential financial stress and limited borrowing options",
+                    t("indicates_potential_financial_stress_and_limited"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="DTI Ratio at a Glance"
+              title={t("dti_ratio_at_a_glance")}
               items={[
                 {
-                  category: "What It Measures",
+                  category: t("what_it_measures"),
                   details:
-                    "Your monthly debt burden relative to income - a key indicator of financial health",
+                    t("your_monthly_debt_burden_relative_to_income"),
                 },
                 {
-                  category: "Income to Use",
+                  category: t("income_to_use"),
                   details:
-                    "Gross monthly income (before taxes) including all regular income sources",
+                    t("gross_monthly_income_before_taxes_including_all"),
                 },
                 {
-                  category: "Debts to Include",
+                  category: t("debts_to_include"),
                   details:
-                    "All minimum monthly debt payments - credit cards, loans, mortgages",
+                    t("all_minimum_monthly_debt_payments_credit_cards"),
                 },
                 {
-                  category: "Improvement Strategy",
+                  category: t("improvement_strategy"),
                   details:
-                    "Increase income, pay down high-interest debt, avoid new debt obligations",
+                    t("increase_income_pay_down_high_interest_debt"),
                 },
                 {
-                  category: "Lender Preferences",
+                  category: t("lender_preferences"),
                   details:
-                    "36% or lower preferred, up to 43% acceptable, above 43% limits options",
+                    t("36_or_lower_preferred_up_to_43"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Tips to Improve Your DTI Ratio"
+              title={t("tips_to_improve_your_dti_ratio")}
               level="intermediate"
               tips={[
-                "Focus on paying down high-interest debt first to reduce monthly payments most efficiently",
-                "Consider a debt consolidation loan to potentially lower monthly payments and interest rates",
-                "Avoid taking on new debt while working to improve your DTI ratio",
-                "Increase your income through side hustles, overtime, or asking for a raise",
-                "Make bi-weekly payments on loans to pay them off faster and reduce monthly averages",
-                "Consider the debt avalanche or debt snowball method for systematic debt reduction",
+                t("focus_on_paying_down_high_interest_debt"),
+                t("consider_a_debt_consolidation_loan_to"),
+                t("avoid_taking_on_new_debt_while_working"),
+                t("increase_your_income_through_side_hustles"),
+                t("make_bi_weekly_payments_on_loans_to"),
+                t("consider_the_debt_avalanche_or_debt_snowball"),
               ]}
             />
           </div>
@@ -406,31 +402,30 @@ function DebtToIncomeGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Improve Your Financial Health?
+              {t("ready_to_improve_your_financial_health")}
             </h2>
             <p className="mb-6">
-              Use our comprehensive calculators to create a debt payoff plan and
-              improve your DTI ratio.
+              {t("use_our_comprehensive_calculators_to_create_a")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-purple-600 transition-colors hover:bg-gray-100"
               >
-                Compound Calculator
-              </a>
-              <a
+                {t("compound_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/mortgage-calculator"
                 className="inline-block rounded-lg border border-white bg-purple-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-purple-700"
               >
-                Mortgage Calculator
-              </a>
+                {t("mortgage_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-to-calculate-debt-to-income-ratio",
             )}

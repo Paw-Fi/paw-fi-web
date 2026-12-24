@@ -17,20 +17,24 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute(
   "/guides/should-i-pay-off-debt-or-save-first",
 )({
   component: DebtVsSavingsGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_should-i-pay-off-debt-or-save-first");
     const pageUrl = getCanonicalUrl(
       "/guides/should-i-pay-off-debt-or-save-first",
     );
-    const title = "Pay Off Debt or Save First? | Decision Guide 2025 | Moneko";
+    const title = t("pay_off_debt_or_save_first_decision");
     const description =
-      "Use our interactive decision tree to determine whether to pay off debt or build savings first. Expert guidance for credit cards and emergency funds.";
+      t("use_our_interactive_decision_tree_to_determine");
     const keywords =
-      "pay off debt or save first, debt vs savings, emergency fund vs debt, financial priority decision tree, debt payoff strategy";
+      t("pay_off_debt_or_save_first_debt");
 
     const meta = seo({
       title,
@@ -53,56 +57,57 @@ export const Route = createFileRoute(
 });
 
 function DebtVsSavingsGuide() {
+  const t = useT("guides_should-i-pay-off-debt-or-save-first");
   const [currentStep, setCurrentStep] = useState("start");
   const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
 
   const decisionTree = {
     start: {
-      question: "Do you have any emergency fund saved (even $500)?",
+      question: t("do_you_have_any_emergency_fund_saved"),
       options: [
-        { answer: "No emergency fund at all", next: "no_emergency" },
-        { answer: "Have some emergency savings", next: "has_some_emergency" },
+        { answer: t("no_emergency_fund_at_all"), next: "no_emergency" },
+        { answer: t("have_some_emergency_savings"), next: "has_some_emergency" },
         {
-          answer: "Have 3+ months of expenses saved",
+          answer: t("have_3_months_of_expenses_saved"),
           next: "has_full_emergency",
         },
       ],
     },
     no_emergency: {
-      question: "What type of debt do you have?",
+      question: t("what_type_of_debt_do_you_have"),
       options: [
         {
-          answer: "High-interest debt (credit cards 20%+)",
+          answer: t("high_interest_debt_credit_cards_20"),
           next: "high_interest_no_emergency",
         },
         {
-          answer: "Medium-interest debt (10-19%)",
+          answer: t("medium_interest_debt_10_19"),
           next: "medium_interest_no_emergency",
         },
         {
-          answer: "Low-interest debt (under 10%)",
+          answer: t("low_interest_debt_under_10"),
           next: "low_interest_no_emergency",
         },
       ],
     },
     has_some_emergency: {
-      question: "How much emergency savings do you have?",
+      question: t("how_much_emergency_savings_do_you_have"),
       options: [
-        { answer: "Less than $1,000", next: "small_emergency" },
-        { answer: "$1,000 - 1 month expenses", next: "one_month_emergency" },
-        { answer: "1-2 months of expenses", next: "partial_emergency" },
+        { answer: t("less_than_1_000"), next: "small_emergency" },
+        { answer: t("1_000_1_month_expenses"), next: "one_month_emergency" },
+        { answer: t("1_2_months_of_expenses"), next: "partial_emergency" },
       ],
     },
     has_full_emergency: {
-      question: "What's your highest interest debt rate?",
+      question: t("whats_your_highest_interest_debt_rate"),
       options: [
-        { answer: "20%+ (credit cards)", next: "high_interest_good_emergency" },
+        { answer: t("20_credit_cards"), next: "high_interest_good_emergency" },
         {
-          answer: "10-19% (personal loans)",
+          answer: t("10_19_personal_loans"),
           next: "medium_interest_good_emergency",
         },
         {
-          answer: "Under 10% (student loans, mortgage)",
+          answer: t("under_10_student_loans_mortgage"),
           next: "low_interest_good_emergency",
         },
       ],
@@ -111,82 +116,82 @@ function DebtVsSavingsGuide() {
 
   const recommendations = {
     high_interest_no_emergency: {
-      priority: "Split Approach - Emergency First, Then Debt",
+      priority: t("split_approach_emergency_first_then_debt"),
       explanation:
-        "With no emergency fund and high-interest debt, you're in a precarious position. Build a small emergency fund ($500-1000) first, then attack the high-interest debt aggressively.",
+        t("with_no_emergency_fund_and_high_interest"),
       action_plan: [
-        "Save $500-1000 for mini emergency fund immediately",
-        "Pay minimums on all debts while building emergency fund",
-        "Once mini emergency fund is complete, throw everything at highest interest debt",
-        "Consider debt consolidation if it lowers interest rates",
+        t("save_500_1000_for_mini_emergency_fund"),
+        t("pay_minimums_on_all_debts_while_building"),
+        t("once_mini_emergency_fund_is_complete_throw"),
+        t("consider_debt_consolidation_if_it_lowers"),
       ],
       reasoning:
-        "High-interest debt costs you 20%+ annually, but having zero emergency savings forces you to create more debt when emergencies happen.",
+        t("high_interest_debt_costs_you_20_annually"),
     },
     medium_interest_no_emergency: {
-      priority: "Emergency Fund First",
+      priority: t("emergency_fund_first"),
       explanation:
-        "Build your emergency fund to $1,000 before focusing on medium-interest debt. This prevents you from going further into debt during emergencies.",
+        t("build_your_emergency_fund_to_1_000"),
       action_plan: [
-        "Build $1,000 emergency fund as fast as possible",
-        "Pay minimum payments on all debts during this phase",
-        "After emergency fund, focus extra money on highest interest debt",
-        "Continue building emergency fund to 3 months expenses gradually",
+        t("build_1_000_emergency_fund_as_fast"),
+        t("pay_minimum_payments_on_all_debts_during"),
+        t("after_emergency_fund_focus_extra_money_on"),
+        t("continue_building_emergency_fund_to_3_months"),
       ],
       reasoning:
-        "Medium-interest debt (10-19%) is costly but not as urgent as having zero financial safety net.",
+        t("medium_interest_debt_10_19_is_costly"),
     },
     low_interest_no_emergency: {
-      priority: "Emergency Fund Strongly Prioritized",
+      priority: t("emergency_fund_strongly_prioritized"),
       explanation:
-        "Low-interest debt can wait. With no emergency savings, you're one car repair away from high-interest debt. Build emergency fund first.",
+        t("low_interest_debt_can_wait_with_no"),
       action_plan: [
-        "Build full 3-6 month emergency fund before extra debt payments",
-        "Pay minimum payments on all debts",
-        "Consider if low-interest debt payments are tax-deductible (student loans)",
-        "After full emergency fund, evaluate investment vs. debt payoff",
+        t("build_full_3_6_month_emergency_fund"),
+        t("pay_minimum_payments_on_all_debts"),
+        t("consider_if_low_interest_debt_payments_are"),
+        t("after_full_emergency_fund_evaluate_investment_vs"),
       ],
       reasoning:
-        "Low-interest debt (under 10%) costs less than emergency situations typically create in new high-interest debt.",
+        t("low_interest_debt_under_10_costs_less"),
     },
     high_interest_good_emergency: {
-      priority: "Attack High-Interest Debt Aggressively",
+      priority: t("attack_high_interest_debt_aggressively"),
       explanation:
-        "With a solid emergency fund and high-interest debt, focus all extra money on debt elimination. The guaranteed 20%+ return from debt payoff beats most investments.",
+        t("with_a_solid_emergency_fund_and_high"),
       action_plan: [
-        "Pay minimums on everything except highest interest debt",
-        "Throw all extra money at highest interest debt first",
-        "Use debt avalanche method (highest interest first)",
-        "Don't add to emergency fund until high-interest debt is gone",
+        t("pay_minimums_on_everything_except_highest"),
+        t("throw_all_extra_money_at_highest_interest"),
+        t("use_debt_avalanche_method_highest_interest_first"),
+        t("dont_add_to_emergency_fund_until_high"),
       ],
       reasoning:
-        "You have financial security with your emergency fund, and 20%+ guaranteed returns from debt payoff exceed expected market returns.",
+        t("you_have_financial_security_with_your_emergency"),
     },
     medium_interest_good_emergency: {
-      priority: "Focus on Debt Payoff",
+      priority: t("focus_on_debt_payoff"),
       explanation:
-        "With good emergency savings, focus on eliminating medium-interest debt. The guaranteed return from debt payoff is attractive in current market conditions.",
+        t("with_good_emergency_savings_focus_on_eliminating"),
       action_plan: [
-        "Pay extra toward highest interest debt first",
-        "Consider debt consolidation to lower rates",
-        "Don't add to emergency fund until debt under 10% interest",
-        "Evaluate investment vs. debt payoff for rates under 10%",
+        t("pay_extra_toward_highest_interest_debt_first"),
+        t("consider_debt_consolidation_to_lower_rates"),
+        t("dont_add_to_emergency_fund_until_debt"),
+        t("evaluate_investment_vs_debt_payoff_for_rates"),
       ],
       reasoning:
-        "Medium-interest debt guaranteed return often beats volatile market returns, especially with emergency fund already established.",
+        t("medium_interest_debt_guaranteed_return_often"),
     },
     low_interest_good_emergency: {
-      priority: "Consider Investing Instead",
+      priority: t("consider_investing_instead"),
       explanation:
-        "With low-interest debt and solid emergency savings, investing extra money might provide better long-term returns than debt payoff.",
+        t("with_low_interest_debt_and_solid_emergency"),
       action_plan: [
-        "Compare debt interest rate to expected investment returns",
-        "If debt rate under 7%, consider investing instead of extra payments",
-        "Max out employer 401(k) match first (free money)",
-        "Consider tax implications (mortgage interest deduction, student loan interest deduction)",
+        t("compare_debt_interest_rate_to_expected"),
+        t("if_debt_rate_under_7_consider_investing"),
+        t("max_out_employer_401_k_match_first"),
+        t("consider_tax_implications_mortgage_interest"),
       ],
       reasoning:
-        "Low-interest debt (under 10%) combined with solid emergency fund puts you in position to optimize for growth rather than debt elimination.",
+        t("low_interest_debt_under_10_combined_with"),
     },
   };
 
@@ -209,9 +214,9 @@ function DebtVsSavingsGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Decide Whether to Pay Off Debt or Save Money First",
+          name: t("how_to_decide_whether_to_pay_off"),
           description:
-            "Step-by-step decision tree to determine your optimal financial strategy based on emergency fund status, debt interest rates, and risk tolerance.",
+            t("step_by_step_decision_tree_to_determine"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -219,24 +224,24 @@ function DebtVsSavingsGuide() {
           },
           steps: [
             {
-              name: "Assess Your Emergency Fund Status",
-              text: "Determine if you have 0, partial, or full emergency savings (3-6 months of expenses) as this impacts your risk level.",
+              name: t("assess_your_emergency_fund_status"),
+              text: t("determine_if_you_have_0_partial_or"),
             },
             {
-              name: "Identify Your Debt Interest Rates",
-              text: "List all debts by interest rate: high (20%+), medium (10-19%), or low (under 10%) to prioritize effectively.",
+              name: t("identify_your_debt_interest_rates"),
+              text: t("list_all_debts_by_interest_rate_high"),
             },
             {
-              name: "Apply the Decision Framework",
-              text: "Use emergency fund status and debt rates to determine optimal strategy: emergency first, debt first, or balanced approach.",
+              name: t("apply_the_decision_framework"),
+              text: t("use_emergency_fund_status_and_debt_rates"),
             },
             {
-              name: "Create Your Action Plan",
-              text: "Implement specific steps based on your situation: build emergency fund, attack highest interest debt, or consider investing.",
+              name: t("create_your_action_plan"),
+              text: t("implement_specific_steps_based_on_your_situation"),
             },
             {
-              name: "Monitor and Adjust Strategy",
-              text: "Review your strategy as circumstances change - emergency fund grows, debt decreases, or interest rates change.",
+              name: t("monitor_and_adjust_strategy"),
+              text: t("review_your_strategy_as_circumstances_change"),
             },
           ],
         }}
@@ -247,34 +252,34 @@ function DebtVsSavingsGuide() {
         type="faq"
         data={[
           {
-            question: "Should I pay off debt or save for emergencies first?",
+            question: t("should_i_pay_off_debt_or_save"),
             answer:
-              "It depends on your emergency fund status and debt interest rates. If you have no emergency fund and high-interest debt (20%+), build a $500-1000 mini emergency fund first, then attack the debt. If you have some emergency savings, focus on high-interest debt first.",
+              t("it_depends_on_your_emergency_fund_status"),
           },
           {
-            question: "What if I have credit card debt but no emergency fund?",
+            question: t("what_if_i_have_credit_card_debt"),
             answer:
-              "Build a small emergency fund ($500-1000) first to prevent creating more debt during emergencies, then aggressively pay off credit cards. Without an emergency fund, you'll likely end up in more debt when unexpected expenses arise.",
+              t("build_a_small_emergency_fund_500_1000"),
           },
           {
-            question: "Should I invest or pay off student loans?",
+            question: t("should_i_invest_or_pay_off_student"),
             answer:
-              "If student loan rates are under 7% and you have a solid emergency fund, investing may provide better returns. Consider tax implications - student loan interest may be tax-deductible. For rates above 7%, debt payoff typically provides better guaranteed returns.",
+              t("if_student_loan_rates_are_under_7"),
           },
           {
-            question: "How much should I save in my emergency fund?",
+            question: t("how_much_should_i_save_in_my"),
             answer:
-              "Aim for 3-6 months of essential expenses. Start with $500-1000 if you have high-interest debt, then build to one month, then gradually to 3-6 months. Self-employed individuals should target 6-12 months due to irregular income.",
+              t("aim_for_3_6_months_of_essential"),
           },
           {
-            question: "What counts as high-interest debt?",
+            question: t("what_counts_as_high_interest_debt"),
             answer:
-              "Debt with interest rates above 15-20% is typically considered high-interest, including most credit cards, payday loans, and some personal loans. These should be eliminated before focusing on investing or building large emergency funds.",
+              t("debt_with_interest_rates_above_15_20"),
           },
           {
-            question: "Should I stop 401k contributions to pay off debt?",
+            question: t("should_i_stop_401k_contributions_to_pay"),
             answer:
-              "Never stop contributing enough to get your full employer match - it's free money with immediate 50-100% returns. For high-interest debt (20%+), consider temporarily reducing contributions beyond the match to accelerate debt payoff.",
+              t("never_stop_contributing_enough_to_get_your"),
           },
         ]}
       />
@@ -287,29 +292,26 @@ function DebtVsSavingsGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            Should I Pay Off Debt or Save First?
+            {t("should_i_pay_off_debt_or_save_2")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Use our interactive decision tree to find your optimal financial
-            strategy based on your emergency fund and debt situation.
+            {t("use_our_interactive_decision_tree_to_find")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-              Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Expert Sources:</strong>{" "}
+              <strong>{t("expert_sources")}</strong>{" "}
               <a
                 href="https://www.consumerfinance.gov/about-us/blog/building-emergency-savings/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                CFPB Emergency Savings Guidelines
+                {t("cfpb_emergency_savings_guidelines")}
               </a>
               ,{" "}
               <a
@@ -318,7 +320,7 @@ function DebtVsSavingsGuide() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Ramsey Solutions Debt Strategies
+                {t("ramsey_solutions_debt_strategies")}
               </a>
               ,{" "}
               <a
@@ -327,7 +329,7 @@ function DebtVsSavingsGuide() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Investopedia Debt vs Investment Analysis
+                {t("investopedia_debt_vs_investment_analysis")}
               </a>
             </p>
           </div>
@@ -335,7 +337,7 @@ function DebtVsSavingsGuide() {
           {/* Interactive Decision Tree */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Interactive Financial Decision Tree
+              {t("interactive_financial_decision_tree")}
             </h2>
 
             {currentQuestion ? (
@@ -361,7 +363,7 @@ function DebtVsSavingsGuide() {
                 {Object.keys(userAnswers).length > 0 && (
                   <div className="rounded-lg bg-gray-50 p-4 dark:bg-gray-800">
                     <h4 className="mb-2 font-semibold text-gray-700 dark:text-gray-300">
-                      Your Path:
+                      {t("your_path")}
                     </h4>
                     <ul className="space-y-1 text-sm text-gray-600 dark:text-gray-400">
                       {Object.entries(userAnswers).map(
@@ -379,14 +381,14 @@ function DebtVsSavingsGuide() {
               <div className="space-y-6">
                 <div className="rounded-lg bg-green-50 p-6 dark:bg-green-900/20">
                   <h3 className="mb-3 text-2xl font-bold text-green-800 dark:text-green-300">
-                    Recommendation: {currentRecommendation.priority}
+                    {t.rich("recommendation", [], { priority: currentRecommendation.priority })}
                   </h3>
                   <p className="mb-4 text-gray-700 dark:text-gray-300">
                     {currentRecommendation.explanation}
                   </p>
                   <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                     <h4 className="mb-3 font-semibold text-gray-800 dark:text-gray-200">
-                      Your Action Plan:
+                      {t("your_action_plan")}
                     </h4>
                     <ol className="list-inside list-decimal space-y-2 text-gray-700 dark:text-gray-300">
                       {currentRecommendation.action_plan.map((step, index) => (
@@ -396,7 +398,7 @@ function DebtVsSavingsGuide() {
                   </div>
                   <div className="mt-4 rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
                     <p className="text-sm text-blue-800 dark:text-blue-300">
-                      <strong>Why this strategy?</strong>{" "}
+                      <strong>{t("why_this_strategy")}</strong>{" "}
                       {currentRecommendation.reasoning}
                     </p>
                   </div>
@@ -406,7 +408,7 @@ function DebtVsSavingsGuide() {
                   onClick={resetDecisionTree}
                   className="w-full rounded-lg bg-gray-600 p-3 text-white transition-colors hover:bg-gray-700"
                 >
-                  Start Over with Different Scenario
+                  {t("start_over_with_different_scenario")}
                 </button>
               </div>
             ) : null}
@@ -415,39 +417,37 @@ function DebtVsSavingsGuide() {
           {/* Expert Framework */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              The Financial Expert Framework
+              {t("the_financial_expert_framework")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="rounded-lg bg-yellow-50 p-4 dark:bg-yellow-900/20">
                 <h3 className="mb-3 text-lg font-bold text-yellow-800 dark:text-yellow-300">
-                  Emergency Fund Priority
+                  {t("emergency_fund_priority")}
                 </h3>
                 <p className="mb-3 text-sm text-gray-700 dark:text-gray-300">
-                  Financial experts agree: some emergency savings is crucial
-                  before aggressive debt payoff.
+                  {t("financial_experts_agree_some_emergency_savings")}
                 </p>
                 <ul className="space-y-1 text-sm text-gray-600 dark:text-gray-400">
-                  <li>• Prevents new debt during emergencies</li>
-                  <li>• Provides psychological financial security</li>
-                  <li>• Start with $500-1000 minimum</li>
-                  <li>• Build to 3-6 months expenses gradually</li>
+                  <li>{t("prevents_new_debt_during_emergencies")}</li>
+                  <li>{t("provides_psychological_financial_security")}</li>
+                  <li>{t("start_with_500_1000_minimum")}</li>
+                  <li>{t("build_to_3_6_months_expenses_gradually")}</li>
                 </ul>
               </div>
 
               <div className="rounded-lg bg-red-50 p-4 dark:bg-red-900/20">
                 <h3 className="mb-3 text-lg font-bold text-red-800 dark:text-red-300">
-                  High-Interest Debt Priority
+                  {t("high_interest_debt_priority")}
                 </h3>
                 <p className="mb-3 text-sm text-gray-700 dark:text-gray-300">
-                  Credit card debt averaging 22% APR in 2025 demands urgent
-                  attention after basic emergency fund.
+                  {t("credit_card_debt_averaging_22_apr_in")}
                 </p>
                 <ul className="space-y-1 text-sm text-gray-600 dark:text-gray-400">
-                  <li>• Guaranteed "return" of 20%+ by paying off</li>
-                  <li>• Compounds monthly, not annually</li>
-                  <li>• Limits borrowing capacity for opportunities</li>
-                  <li>• Creates stress affecting other decisions</li>
+                  <li>{t("guaranteed_return_of_20_by_paying_off")}</li>
+                  <li>{t("compounds_monthly_not_annually")}</li>
+                  <li>{t("limits_borrowing_capacity_for_opportunities")}</li>
+                  <li>{t("creates_stress_affecting_other_decisions")}</li>
                 </ul>
               </div>
             </div>
@@ -456,187 +456,178 @@ function DebtVsSavingsGuide() {
           {/* Current 2025 Market Context */}
           <div className="mb-12 rounded-xl border border-purple-200 bg-purple-50/50 p-6 backdrop-blur-sm dark:border-purple-700 dark:bg-purple-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-purple-800 dark:text-purple-300">
-              2025 Financial Context for Your Decision
+              {t("2025_financial_context_for_your_decision")}
             </h2>
 
             <div className="grid gap-4 md:grid-cols-3">
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-2 text-sm font-bold text-gray-800 dark:text-gray-200">
-                  High-Yield Savings
+                  {t("high_yield_savings")}
                 </h3>
                 <div className="mb-1 text-2xl font-bold text-green-600 dark:text-green-400">
                   4.8%
                 </div>
                 <p className="text-xs text-gray-500">
-                  Current top online bank rates
+                  {t("current_top_online_bank_rates")}
                 </p>
               </div>
 
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-2 text-sm font-bold text-gray-800 dark:text-gray-200">
-                  Credit Card Average
+                  {t("credit_card_average")}
                 </h3>
                 <div className="mb-1 text-2xl font-bold text-red-600 dark:text-red-400">
                   22.1%
                 </div>
                 <p className="text-xs text-gray-500">
-                  National average credit card APR
+                  {t("national_average_credit_card_apr")}
                 </p>
               </div>
 
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-2 text-sm font-bold text-gray-800 dark:text-gray-200">
-                  Student Loans
+                  {t("student_loans")}
                 </h3>
                 <div className="mb-1 text-2xl font-bold text-yellow-600 dark:text-yellow-400">
                   6.8%
                 </div>
                 <p className="text-xs text-gray-500">
-                  Federal undergrad rate 2024-25
+                  {t("federal_undergrad_rate_2024_25")}
                 </p>
               </div>
             </div>
 
             <p className="mt-4 text-center text-xs text-gray-500 dark:text-gray-400">
-              Source:{" "}
-              <a
+              {t.rich("source_federal_reserve_g_19_consumer_credit", [<a
                 href="https://www.federalreserve.gov/releases/g19/current/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:underline dark:text-blue-400"
-              >
-                Federal Reserve G.19 Consumer Credit Report
-              </a>
-              ,{" "}
-              <a
+                className="text-blue-600 hover:underline dark:text-blue-400" />, <a
                 href="https://studentaid.gov/understand-aid/types/loans/interest-rates"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:underline dark:text-blue-400"
-              >
-                Federal Student Aid Interest Rates
-              </a>
+                className="text-blue-600 hover:underline dark:text-blue-400" />])}
             </p>
           </div>
 
           {/* Comparison Blocks */}
           <div className="mt-12 space-y-8">
             <ComparisonBlock
-              title="Debt Payoff vs. Emergency Fund Priority"
-              leftTitle="Debt Payoff First"
-              rightTitle="Emergency Fund First"
+              title={t("debt_payoff_vs_emergency_fund_priority")}
+              leftTitle={t("debt_payoff_first")}
+              rightTitle={t("emergency_fund_first")}
               comparisons={[
                 {
-                  category: "Best For",
-                  left: "High-interest debt (20%+) with existing emergency savings",
-                  right: "No emergency fund or unstable income situation",
+                  category: t("best_for"),
+                  left: t("high_interest_debt_20_with_existing_emergency"),
+                  right: t("no_emergency_fund_or_unstable_income_situation"),
                 },
                 {
-                  category: "Financial Return",
-                  left: "Guaranteed return equal to debt interest rate",
-                  right: "Low return but prevents high-interest debt creation",
+                  category: t("financial_return"),
+                  left: t("guaranteed_return_equal_to_debt_interest_rate"),
+                  right: t("low_return_but_prevents_high_interest_debt"),
                 },
                 {
-                  category: "Risk Level",
-                  left: "Higher risk - vulnerable to emergencies creating new debt",
-                  right: "Lower risk - protected from unexpected expenses",
+                  category: t("risk_level"),
+                  left: t("higher_risk_vulnerable_to_emergencies_creating"),
+                  right: t("lower_risk_protected_from_unexpected_expenses"),
                 },
                 {
-                  category: "Psychological Impact",
-                  left: "Motivating to see debt balances decrease monthly",
-                  right: "Peace of mind from financial security buffer",
+                  category: t("psychological_impact"),
+                  left: t("motivating_to_see_debt_balances_decrease_monthly"),
+                  right: t("peace_of_mind_from_financial_security_buffer"),
                 },
                 {
-                  category: "Time Horizon",
-                  left: "Faster wealth building once debt eliminated",
-                  right: "Slower initial progress but steadier foundation",
+                  category: t("time_horizon"),
+                  left: t("faster_wealth_building_once_debt_eliminated"),
+                  right: t("slower_initial_progress_but_steadier_foundation"),
                 },
               ]}
             />
 
             <KeyTakeaways
-              title="Debt vs. Savings Decision Key Takeaways"
+              title={t("debt_vs_savings_decision_key_takeaways")}
               points={[
-                "Build $500-1000 emergency fund before attacking high-interest debt - prevents debt spiral during emergencies",
-                "After mini emergency fund, aggressively pay off debt above 15-20% interest rates for guaranteed returns",
-                "Low-interest debt (under 7%) can be paid minimally while building full 3-6 month emergency fund",
-                "Never stop employer 401(k) match contributions - it's immediate 50-100% return on investment",
-                "Your strategy should evolve - reassess as emergency fund grows and debt balances decrease",
-                "Consider your income stability - irregular income requires larger emergency funds before debt focus",
+                t("build_500_1000_emergency_fund_before_attacking"),
+                t("after_mini_emergency_fund_aggressively_pay_off"),
+                t("low_interest_debt_under_7_can_be"),
+                t("never_stop_employer_401_k_match_contributions"),
+                t("your_strategy_should_evolve_reassess_as"),
+                t("consider_your_income_stability_irregular_income"),
               ]}
             />
 
             <QuickFacts
-              title="Debt vs. Savings Quick Facts"
+              title={t("debt_vs_savings_quick_facts")}
               facts={[
                 {
-                  label: "Emergency Fund Priority",
+                  label: t("emergency_fund_priority"),
                   value: "$500-1000",
                   description:
-                    "Minimum emergency fund before aggressive debt payoff",
+                    t("minimum_emergency_fund_before_aggressive_debt"),
                 },
                 {
-                  label: "High-Interest Threshold",
+                  label: t("high_interest_threshold"),
                   value: "15-20%",
                   description:
-                    "Interest rates above this prioritize debt payoff over investing",
+                    t("interest_rates_above_this_prioritize_debt_payoff"),
                 },
                 {
-                  label: "Full Emergency Fund",
-                  value: "3-6 months",
+                  label: t("full_emergency_fund"),
+                  value: t("3_6_months"),
                   description:
-                    "Complete emergency fund covers 3-6 months essential expenses",
+                    t("complete_emergency_fund_covers_3_6_months"),
                 },
                 {
-                  label: "Investment vs. Debt Payoff",
-                  value: "7% break-even",
+                  label: t("investment_vs_debt_payoff"),
+                  value: t("7_break_even"),
                   description:
-                    "Debt rates under 7% may favor investing over extra payments",
+                    t("debt_rates_under_7_may_favor_investing"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Debt vs. Savings Strategy at a Glance"
+              title={t("debt_vs_savings_strategy_at_a_glance")}
               items={[
                 {
-                  category: "Step 1: Emergency Mini-Fund",
+                  category: t("step_1_emergency_mini_fund"),
                   details:
-                    "Build $500-1000 emergency fund regardless of debt situation to prevent debt spiral",
+                    t("build_500_1000_emergency_fund_regardless_of"),
                 },
                 {
-                  category: "Step 2: High-Interest Debt Attack",
+                  category: t("step_2_high_interest_debt_attack"),
                   details:
-                    "Pay minimum on everything, attack highest interest debt (usually credit cards) first",
+                    t("pay_minimum_on_everything_attack_highest"),
                 },
                 {
-                  category: "Step 3: Build Full Emergency Fund",
+                  category: t("step_3_build_full_emergency_fund"),
                   details:
-                    "Once high-interest debt eliminated, build 3-6 month emergency fund",
+                    t("once_high_interest_debt_eliminated_build_3"),
                 },
                 {
-                  category: "Step 4: Medium Interest Debt vs. Investing",
+                  category: t("step_4_medium_interest_debt_vs_investing"),
                   details:
-                    "Evaluate 7-15% debt payoff vs. investing based on risk tolerance and time horizon",
+                    t("evaluate_7_15_debt_payoff_vs_investing"),
                 },
                 {
-                  category: "Step 5: Low Interest Debt Strategy",
+                  category: t("step_5_low_interest_debt_strategy"),
                   details:
-                    "Pay minimums on sub-7% debt while maximizing investments and retirement contributions",
+                    t("pay_minimums_on_sub_7_debt_while"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Advanced Debt vs. Savings Strategies"
+              title={t("advanced_debt_vs_savings_strategies")}
               level="advanced"
               tips={[
-                "Use the debt avalanche method (highest interest first) for mathematically optimal payoff, or debt snowball (smallest balance first) for psychological motivation",
-                "Consider debt consolidation or balance transfer to 0% APR cards if you qualify and can pay off within promotional period",
-                "Automate your strategy - set up automatic transfers for both emergency fund building and debt payments to maintain consistency",
-                "Account for tax implications: mortgage interest and student loan interest may be tax-deductible, affecting your real cost of debt",
-                "Build your emergency fund in high-yield savings accounts earning 4.5%+ to maximize returns while maintaining liquidity",
-                "Review and adjust quarterly - as your emergency fund grows and debt decreases, your optimal strategy may shift toward investing",
+                t("use_the_debt_avalanche_method_highest_interest"),
+                t("consider_debt_consolidation_or_balance_transfer"),
+                t("automate_your_strategy_set_up_automatic"),
+                t("account_for_tax_implications_mortgage_interest"),
+                t("build_your_emergency_fund_in_high_yield"),
+                t("review_and_adjust_quarterly_as_your_emergency"),
               ]}
             />
           </div>
@@ -644,31 +635,30 @@ function DebtVsSavingsGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-blue-500 to-green-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Implement Your Strategy?
+              {t("ready_to_implement_your_strategy")}
             </h2>
             <p className="mb-6">
-              Use our financial calculators to create specific plans for debt
-              payoff and emergency fund building.
+              {t("use_our_financial_calculators_to_create_specific")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-blue-600 transition-colors hover:bg-gray-100"
               >
-                Emergency Fund Calculator
-              </a>
-              <a
+                {t("emergency_fund_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-blue-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-700"
               >
-                Debt Payoff Calculator
-              </a>
+                {t("debt_payoff_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/should-i-pay-off-debt-or-save-first",
             )}

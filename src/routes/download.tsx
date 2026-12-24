@@ -8,31 +8,32 @@ import {
 } from "@/utils/app-schema";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
+import { getT, localizeSync } from "@/i18n/store";
 
-const META_TITLE = "Download Moneko - iOS & Android";
-const META_DESCRIPTION =
-  "Download Moneko for iPhone or Android to track expenses, scan receipts, organize Pockets, and manage shared budgets with AI-assisted workflows.";
-const META_KEYWORDS =
-  "download moneko, moneko app, budgeting app ios, budgeting app android, expense tracker app, digital envelope budgeting app, couples budgeting app, whatsapp expense tracker";
+const META_TITLE_MESSAGES = "t:download.download_moneko_ios_android";
+const META_DESCRIPTION_MESSAGES =
+  "t:download.download_moneko_for_iphone_or_android_to";
+const META_KEYWORDS_MESSAGES =
+  "t:download.download_moneko_moneko_app_budgeting_app_ios";
 
-const downloadFaqItems: FAQItem[] = [
+const downloadFaqItemsMessages: FAQItem[] = [
   {
     id: "download-platforms",
-    question: "Is Moneko available on iPhone and Android?",
+    question: "t:download.is_moneko_available_on_iphone_and_android",
     answer:
-      "Yes. You can download Moneko for iOS or Android from the links on this page.",
+      "t:download.yes_you_can_download_moneko_for_ios",
   },
   {
     id: "download-what-next",
-    question: "What can I do after I download Moneko?",
+    question: "t:download.what_can_i_do_after_i_download",
     answer:
-      "You can track expenses, organize budgets with the Pockets system, and manage shared spending with Household Mode.",
+      "t:download.you_can_track_expenses_organize_budgets_with",
   },
   {
     id: "download-household",
-    question: "Does Moneko support shared budgets for couples or households?",
+    question: "t:download.does_moneko_support_shared_budgets_for_couples",
     answer:
-      "Yes. Moneko includes Household Mode for shared bills and joint expense tracking.",
+      "t:download.yes_moneko_includes_household_mode_for_shared",
   },
 ];
 
@@ -41,7 +42,11 @@ export const Route = createFileRoute("/download")({
     () => import("@/components/performance/download-route-component"),
     "DownloadRouteComponent",
   ),
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "download");
+  const META_TITLE = localizeSync(match.context.locale, META_TITLE_MESSAGES);
+  const META_DESCRIPTION = localizeSync(match.context.locale, META_DESCRIPTION_MESSAGES);
+  const META_KEYWORDS = localizeSync(match.context.locale, META_KEYWORDS_MESSAGES);
     const pageUrl = getCanonicalUrl("/download");
     const meta = seo({
       title: META_TITLE,
@@ -66,10 +71,10 @@ export const Route = createFileRoute("/download")({
               {
                 "@type": "ListItem",
                 position: 1,
-                name: "Home",
+                name: t("home"),
                 item: "https://moneko.io",
               },
-              { "@type": "ListItem", position: 2, name: "Download" },
+              { "@type": "ListItem", position: 2, name: t("download") },
             ],
           },
         },
@@ -87,26 +92,26 @@ export const Route = createFileRoute("/download")({
           mainEntity: [
             {
               "@type": "Question",
-              name: "Is Moneko available on iPhone and Android?",
+              name: t("is_moneko_available_on_iphone_and_android"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "Yes. You can download Moneko for iOS or Android from the links on this page.",
+                text: t("yes_you_can_download_moneko_for_ios"),
               },
             },
             {
               "@type": "Question",
-              name: "What can I do after I download Moneko?",
+              name: t("what_can_i_do_after_i_download"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "You can track expenses, organize budgets with the Pockets system, and manage shared spending with Household Mode.",
+                text: t("you_can_track_expenses_organize_budgets_with"),
               },
             },
             {
               "@type": "Question",
-              name: "Does Moneko support shared budgets for couples or households?",
+              name: t("does_moneko_support_shared_budgets_for_couples"),
               acceptedAnswer: {
                 "@type": "Answer",
-                text: "Yes. Moneko includes Household Mode for shared bills and joint expense tracking.",
+                text: t("yes_moneko_includes_household_mode_for_shared"),
               },
             },
           ],
@@ -120,7 +125,9 @@ export const Route = createFileRoute("/download")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(
+            localizeSync(match.context.locale, structuredData),
+          ),
         },
       ],
     };

@@ -8,15 +8,18 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/reset-password/")({
   component: ResetPassword,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "reset-password");
     const pageUrl = getCanonicalUrl("/reset-password");
     const meta = seo({
-      title: "Reset Password | Moneko",
-      description: "Reset your Moneko account password",
-      keywords: "reset password, account recovery, Moneko",
+      title: t("reset_password_moneko"),
+      description: t("reset_your_moneko_account_password"),
+      keywords: t("reset_password_account_recovery_moneko"),
       url: pageUrl,
     });
 
@@ -33,6 +36,7 @@ export const Route = createFileRoute("/reset-password/")({
 });
 
 function ResetPassword() {
+  const t = useT("reset-password");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -171,12 +175,12 @@ function ResetPassword() {
     setError(null);
 
     if (password !== confirmPassword) {
-      setError("Passwords do not match");
+      setError(t("passwords_do_not_match"));
       return;
     }
 
     if (password.length < 8) {
-      setError("Password must be at least 8 characters long");
+      setError(t("password_must_be_at_least_8_characters"));
       return;
     }
 
@@ -196,7 +200,7 @@ function ResetPassword() {
         navigate({ to: "/dashboard" });
       }, 2000);
     } catch (err: any) {
-      setError(err.message || "An error occurred while updating your password");
+      setError(err.message || t("an_error_occurred_while_updating_your_password"));
     } finally {
       setIsLoading(false);
     }
@@ -217,11 +221,10 @@ function ResetPassword() {
       <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="mx-auto w-full max-w-md rounded-lg bg-white p-6 text-center shadow-md">
           <h2 className="mb-4 text-2xl font-bold text-red-600">
-            Invalid Reset Link
+            {t("invalid_reset_link")}
           </h2>
           <p className="mb-6 text-gray-600">
-            This password reset link is invalid or has expired. Please request a
-            new password reset.
+            {t("this_password_reset_link_is_invalid_or")}
           </p>
           <Button
             onClick={() =>
@@ -229,7 +232,7 @@ function ResetPassword() {
             }
             className="w-full"
           >
-            Back to Login
+            {t("back_to_login")}
           </Button>
         </div>
       </div>
@@ -258,11 +261,10 @@ function ResetPassword() {
             </svg>
           </div>
           <h2 className="mb-4 text-2xl font-bold text-green-600">
-            Password Updated!
+            {t("password_updated")}
           </h2>
           <p className="mb-6 text-gray-600">
-            Your password has been successfully updated. You will be redirected
-            to your dashboard shortly.
+            {t("your_password_has_been_successfully_updated_you")}
           </p>
         </div>
       </div>
@@ -274,7 +276,7 @@ function ResetPassword() {
     <div className="flex min-h-screen items-center justify-center bg-gray-50">
       <div className="mx-auto w-full max-w-md rounded-lg bg-white p-6 shadow-md">
         <h2 className="mb-6 text-center text-2xl font-bold">
-          Reset Your Password
+          {t("reset_your_password")}
         </h2>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -283,7 +285,7 @@ function ResetPassword() {
               htmlFor="password"
               className="mb-1 block text-sm font-medium"
             >
-              New Password
+              {t("new_password")}
             </label>
             <Input
               id="password"
@@ -293,7 +295,7 @@ function ResetPassword() {
               required
               minLength={8}
               className="w-full"
-              placeholder="Enter your new password"
+              placeholder={t("enter_your_new_password")}
             />
           </div>
 
@@ -302,7 +304,7 @@ function ResetPassword() {
               htmlFor="confirmPassword"
               className="mb-1 block text-sm font-medium"
             >
-              Confirm New Password
+              {t("confirm_new_password")}
             </label>
             <Input
               id="confirmPassword"
@@ -312,7 +314,7 @@ function ResetPassword() {
               required
               minLength={8}
               className="w-full"
-              placeholder="Confirm your new password"
+              placeholder={t("confirm_your_new_password")}
             />
           </div>
 
@@ -327,7 +329,7 @@ function ResetPassword() {
             disabled={isLoading}
             className="bg-primary hover:bg-primary/90 w-full"
           >
-            {isLoading ? "Updating Password..." : "Update Password"}
+            {isLoading ? t("updating_password") : t("update_password")}
           </Button>
         </form>
       </div>

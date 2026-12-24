@@ -8,8 +8,10 @@ import { BentoGrid, BentoCard } from "@/components/ui/bento-grid";
 import { Iphone } from "@/components/ui/iphone";
 import receiptImg from "@assets/images/index/lunch-receipt.jpeg";
 import { useReducedVisualEffects } from "@/hooks/use-reduced-visual-effects";
+import { useT } from "@/i18n/react";
 
 export function CaptureSection() {
+  const t = useT("home");
   const [activeTab, setActiveTab] = useState<"text" | "voice" | "camera">(
     "text",
   );
@@ -38,13 +40,10 @@ export function CaptureSection() {
           <div className="space-y-8 lg:col-span-5">
             <div>
               <h2 className="mb-4 text-3xl font-bold tracking-tight md:text-5xl">
-                Capture expenses in chat. <br />
-                <span className="text-primary">Review before saving.</span>
+                {t.rich("capture_expenses_in_chat_review_before_saving", [<br />, <span className="text-primary" />])}
               </h2>
               <p className="text-muted-foreground text-lg leading-relaxed">
-                Moneko lives where you already talk about money. Send a message,
-                voice note, or receipt photo on WhatsApp, then confirm the
-                amount, merchant, and category before it updates your budget.
+                {t("moneko_lives_where_you_already_talk_about")}
               </p>
             </div>
 
@@ -53,22 +52,22 @@ export function CaptureSection() {
                 active={activeTab === "text"}
                 onClick={() => setActiveTab("text")}
                 icon={Type}
-                title="Text an expense"
-                description="Type 'Lunch $15' and Moneko suggests the category."
+                title={t("text_an_expense")}
+                description={t("type_lunch_15_and_moneko_suggests_the")}
               />
               <FeatureRow
                 active={activeTab === "voice"}
                 onClick={() => setActiveTab("voice")}
                 icon={Mic}
-                title="Send a voice note"
-                description="On the go? Moneko transcribes the note and prepares the entry."
+                title={t("send_a_voice_note")}
+                description={t("on_the_go_moneko_transcribes_the_note")}
               />
               <FeatureRow
                 active={activeTab === "camera"}
                 onClick={() => setActiveTab("camera")}
                 icon={Camera}
-                title="Scan a receipt"
-                description="Take a receipt photo and review the extracted details."
+                title={t("scan_a_receipt")}
+                description={t("take_a_receipt_photo_and_review_the")}
               />
             </div>
           </div>
@@ -138,6 +137,7 @@ function FeatureRow({ active, onClick, icon: Icon, title, description }: any) {
 }
 
 function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
+  const t = useT("home");
   const reducedVisualEffects = useReducedVisualEffects();
 
   return (
@@ -145,14 +145,14 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
       {/* WhatsApp Header */}
       <div className="z-10 flex items-center gap-3 bg-white p-3 shadow-sm transition-colors duration-300 dark:bg-[#202c33]">
         <div className="from-primary flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br to-purple-600 text-xs font-bold text-white">
-          M
+          {t("m")}
         </div>
         <div className="flex-1">
           <div className="text-sm font-semibold text-black dark:text-[#e9edef]">
             Moneko AI
           </div>
           <div className="text-[10px] text-gray-500 dark:text-[#8696a0]">
-            online
+            {t("online")}
           </div>
         </div>
       </div>
@@ -170,7 +170,7 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
         />
 
         <div className="relative z-10 mx-auto mb-6 w-max rounded-lg bg-[#e1f3fb] px-3 py-1 text-center text-[10px] tracking-wide text-[#54656f] uppercase opacity-90 shadow-sm transition-colors duration-300 dark:bg-[#1f2c34] dark:text-[#8696a0]">
-          Today
+          {t("today")}
         </div>
 
         <div className="relative z-10 space-y-4">
@@ -187,34 +187,31 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
               >
                 <div className="flex justify-end">
                   <div className="max-w-[80%] rounded-lg rounded-tr-none bg-[#d9fdd3] p-2 px-3 text-sm text-black shadow-sm transition-colors duration-300 dark:bg-[#005c4b] dark:text-[#e9edef]">
-                    Lunch with client $45.50
-                    <span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]">
-                      10:30 AM
-                    </span>
+                    {t.rich("lunch_with_client_45_50_10_30", [<span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]" />])}
                   </div>
                 </div>
                 <div className="flex justify-start">
                   <div className="max-w-[85%] rounded-lg rounded-tl-none bg-white p-2 px-3 text-sm text-black shadow-sm transition-colors duration-300 dark:bg-[#202c33] dark:text-[#e9edef]">
                     <div className="text-primary mb-1 text-xs font-semibold">
-                      Expense Logged
+                      {t("expense_logged")}
                     </div>
                     <div className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
                       <span className="text-gray-500 dark:text-gray-400">
-                        Amount:
+                        {t("amount")}
                       </span>{" "}
                       <span>$45.50</span>
                       <span className="text-gray-500 dark:text-gray-400">
-                        Category:
+                        {t("category")}
                       </span>{" "}
-                      <span>Dining Out</span>
+                      <span>{t("dining_out")}</span>
                       <span className="text-gray-500 dark:text-gray-400">
-                        Type:
+                        {t("type")}
                       </span>{" "}
-                      <span>Business</span>
+                      <span>{t("business")}</span>
                     </div>
-                    Logged "Lunch with client". Enjoy your meal! 🍔
+                    {t("logged_lunch_with_client_enjoy_your_meal")}
                     <span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]">
-                      10:30 AM
+                      {t("10_30_am")}
                     </span>
                   </div>
                 </div>
@@ -245,7 +242,7 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
                       <img
                         src="https://github.com/shadcn.png"
                         className="h-full w-full opacity-50 grayscale"
-                        alt="me"
+                        alt={t("me")}
                         width={12}
                         height={12}
                         loading="lazy"
@@ -257,23 +254,23 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
                 <div className="flex justify-start">
                   <div className="max-w-[85%] rounded-lg rounded-tl-none bg-white p-2 px-3 text-sm text-black shadow-sm transition-colors duration-300 dark:bg-[#202c33] dark:text-[#e9edef]">
                     <div className="border-primary/50 mb-2 border-l-2 pl-2 text-xs text-gray-500 italic dark:text-gray-400">
-                      "Groceries at Whole Foods fifty dollars and twenty cents"
+                      {t("groceries_at_whole_foods_fifty_dollars_and")}
                     </div>
                     <div className="text-primary mb-1 text-xs font-semibold">
-                      Expense Logged
+                      {t("expense_logged")}
                     </div>
                     <div className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
                       <span className="text-gray-500 dark:text-gray-400">
-                        Amount:
+                        {t("amount")}
                       </span>{" "}
                       <span>$50.20</span>
                       <span className="text-gray-500 dark:text-gray-400">
-                        Category:
+                        {t("category")}
                       </span>{" "}
-                      <span>Groceries</span>
+                      <span>{t("groceries")}</span>
                     </div>
                     <span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]">
-                      10:32 AM
+                      {t("10_32_am")}
                     </span>
                   </div>
                 </div>
@@ -300,7 +297,7 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
                       </div>
                       <img
                         src={receiptImg}
-                        alt="Receipt"
+                        alt={t("receipt")}
                         className="h-auto w-48 object-cover opacity-80"
                         width={192}
                         height={256}
@@ -309,21 +306,13 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
                       />
                     </div>
                     <span className="block px-2 py-1 text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]">
-                      10:35 AM
+                      {t("10_35_am")}
                     </span>
                   </div>
                 </div>
                 <div className="flex justify-start">
                   <div className="max-w-[85%] rounded-lg rounded-tl-none bg-white p-2 px-3 text-sm text-black shadow-sm transition-colors duration-300 dark:bg-[#202c33] dark:text-[#e9edef]">
-                    Analyzing image... <br />
-                    Found 2 items: <br />
-                    1. Coffee - $4.50 (Business) <br />
-                    2. Bagel - $3.00 (Business) <br />
-                    <div className="my-2 h-px bg-black/5 dark:bg-white/10" />
-                    <strong>Total: $7.50</strong> logged! 🧾
-                    <span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]">
-                      10:36 AM
-                    </span>
+                    {t.rich("analyzing_image_found_2_items_1_coffee", [<br />, <br />, <br />, <br />, <div className="my-2 h-px bg-black/5 dark:bg-white/10" />, <strong />, <span className="mt-1 block text-right text-[10px] text-gray-500 transition-colors duration-300 dark:text-[#8696a0]" />])}
                   </div>
                 </div>
               </motion.div>
@@ -338,7 +327,7 @@ function DemoScreen({ mode }: { mode: "text" | "voice" | "camera" }) {
           <span className="text-xl">+</span>
         </div>
         <div className="flex h-9 flex-1 items-center rounded-full bg-gray-100 px-4 text-sm text-gray-500 transition-colors duration-300 dark:bg-[#2a3942] dark:text-gray-400">
-          Message
+          {t("message")}
         </div>
         <div className="rounded-full bg-[#00a884] p-2 text-white">
           <Mic size={18} />

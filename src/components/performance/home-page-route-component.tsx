@@ -12,6 +12,7 @@ import { HeroV2 } from "@/components/homepage/v2/hero-v2";
 // Existing Components
 import { Footer } from "@/components/homepage/footer";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
+import { useT } from "@/i18n/react";
 
 const AmbientHalo = lazy<ComponentType>(() =>
   import("@/components/ui/ambient-halo").catch((error: unknown) => {
@@ -80,6 +81,7 @@ interface HomePageRouteComponentProps {
 export function HomePageRouteComponent({
   children,
 }: HomePageRouteComponentProps = {}) {
+  const t = useT("home-page");
   const deferredSectionFallback =
     "mx-auto my-6 w-full max-w-6xl rounded-[32px] border border-border/40 bg-background/60 p-10";
 
@@ -119,8 +121,8 @@ export function HomePageRouteComponent({
           }
         >
           <MobileAppPreviewCarousel
-            title="A smarter way to track every expense"
-            description="Add expenses by chat, follow your spending in real time, and get a clearer view of where your money goes—without the friction of traditional budgeting apps."
+            title={t("a_smarter_way_to_track_every_expense")}
+            description={t("add_expenses_by_chat_follow_your_spending")}
           />
         </Suspense>
         {/* Core Features Bento Grid (Pockets, Households, Insights) */}

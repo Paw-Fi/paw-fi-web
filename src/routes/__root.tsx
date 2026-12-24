@@ -1,10 +1,18 @@
 import {
-  HeadContent,
   Outlet,
   Scripts,
-  createRootRoute,
+  createRootRouteWithContext,
 } from "@tanstack/react-router";
 import * as React from "react";
+import { LocalizedHeadContent, useDocumentLanguage } from "@/i18n/head";
+import {
+  DEFAULT_LOCALE,
+  getLocaleInfo,
+  isUnlocalizedPath,
+} from "@/i18n/locales";
+import { useLanguageAfterEnglishOnlyArea, useT } from "@/i18n/react";
+import type { RouterI18n } from "@/i18n/router";
+import { namespacesForRoutes } from "@/i18n/store";
 import { DefaultCatchBoundary } from "@/components/DefaultCatchBoundary";
 import { NotFound } from "@/components/NotFound";
 import appCss from "@/styles/main.css?url";
@@ -35,7 +43,17 @@ import { PublicQueryShell } from "@/providers/public-query-shell";
 import { GoogleTagManager } from "@/components/google-tag-manager";
 import { DownloadAttributionTracker } from "@/components/download-attribution-tracker";
 
-export const Route = createRootRoute({
+export const Route = createRootRouteWithContext<{ i18n: RouterI18n }>()({
+  beforeLoad: async ({ context, location, matches }) => {
+    const locale = isUnlocalizedPath(location.pathname)
+      ? DEFAULT_LOCALE
+      : context.i18n.locale;
+    await context.i18n.load(
+      locale,
+      namespacesForRoutes(matches.map((match) => match.routeId)),
+    );
+    return { locale };
+  },
   head: () => {
     return {
       meta: [
@@ -114,7 +132,27 @@ function AuthSyncClientOnly() {
   return null;
 }
 
+function Toasts({ rtl }: { rtl: boolean }) {
+  const t = useT("common");
+  return (
+    <ToastContainer
+      aria-label={t("notifications_region")}
+      position="top-right"
+      autoClose={5000}
+      hideProgressBar={false}
+      newestOnTop={false}
+      closeOnClick
+      rtl={rtl}
+      pauseOnFocusLoss
+      draggable
+      pauseOnHover
+      theme="light"
+    />
+  );
+}
+
 function RootComponent() {
+  useLanguageAfterEnglishOnlyArea();
   return (
     <RootDocument>
       <Outlet />
@@ -123,8 +161,10 @@ function RootComponent() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const language = getLocaleInfo(useDocumentLanguage());
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={language.htmlLang} dir={language.dir} suppressHydrationWarning>
       <head>
         <script
           async
@@ -138,7 +178,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <PerformanceHints />
         <MonekoCriticalResources />
         <ThemeInitScript />
-        <HeadContent />
+        <LocalizedHeadContent />
         <MonekoOrganizationData />
         <MonekoWebsiteData />
       </head>
@@ -175,18 +215,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                   {/* Use ClientOnly wrapper to prevent hydration mismatches */}
                   <ClientOnly>
                     <Suspense fallback={null}>
-                      <ToastContainer
-                        position="top-right"
-                        autoClose={5000}
-                        hideProgressBar={false}
-                        newestOnTop={false}
-                        closeOnClick
-                        rtl={false}
-                        pauseOnFocusLoss
-                        draggable
-                        pauseOnHover
-                        theme="light"
-                      />
+                      <Toasts rtl={language.dir === "rtl"} />
                     </Suspense>
                   </ClientOnly>
 

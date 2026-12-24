@@ -16,6 +16,7 @@ import {
   Download,
 } from "lucide-react";
 import { APP_STORE_URL, PLAY_STORE_URL } from "@/lib/external-links";
+import { useT } from "@/i18n/react";
 
 interface GeneratedCard {
   id: string;
@@ -28,8 +29,9 @@ interface GeneratedCard {
 }
 
 export function RetroBeeperSection() {
-  const [inputText, setInputText] = useState("Pls select a platform");
-  const [screenText, setScreenText] = useState("SELECT A PLATFORM...");
+  const t = useT("download");
+  const [inputText, setInputText] = useState(t("pls_select_a_platform"));
+  const [screenText, setScreenText] = useState(t("select_a_platform"));
   const [cards, setCards] = useState<GeneratedCard[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -46,14 +48,14 @@ export function RetroBeeperSection() {
       setInputText("");
       setIsTyping(false);
       // Reset screen after a while
-      setTimeout(() => setScreenText("SELECT A PLATFORM..."), 3000);
+      setTimeout(() => setScreenText(t("select_a_platform")), 3000);
     }, 1500);
   };
 
   const handleDownloadSelect = (platform: "ios" | "android") => {
     setIsTyping(true);
     const msg =
-      platform === "ios" ? "FETCHING APP STORE..." : "FETCHING PLAY STORE...";
+      platform === "ios" ? t("fetching_app_store") : t("fetching_play_store");
     setScreenText(msg);
 
     setTimeout(() => {
@@ -62,9 +64,9 @@ export function RetroBeeperSection() {
         "receipt",
         platform,
       );
-      setScreenText("LINK PRINTED");
+      setScreenText(t("link_printed"));
       setIsTyping(false);
-      setTimeout(() => setScreenText("SELECT A PLATFORM..."), 3000);
+      setTimeout(() => setScreenText(t("select_a_platform")), 3000);
     }, 2000);
   };
 
@@ -107,13 +109,10 @@ export function RetroBeeperSection() {
             transition={{ duration: 0.6 }}
           >
             <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
-              <span className="text-primary">Moneko</span> download for iOS &
-              Android
+              {t.rich("moneko_download_for_ios_android", [<span className="text-primary" />])}
             </h1>
             <p className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
-              Choose your platform to get the latest Moneko app. Track expenses,
-              organize budgets with Pockets, and keep shared spending in
-              sync—fast.
+              {t("choose_your_platform_to_get_the_latest")}
             </p>
           </motion.div>
         </div>
@@ -173,7 +172,7 @@ export function RetroBeeperSection() {
 
               <BeeperButton onClick={handleSendText} isMain>
                 <div className="mb-1 h-3 w-3 animate-pulse rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></div>
-                <span className="text-[10px] font-bold text-white">PAGE</span>
+                <span className="text-[10px] font-bold text-white">{t("page")}</span>
               </BeeperButton>
 
               <BeeperButton
@@ -198,7 +197,7 @@ export function RetroBeeperSection() {
                     d="M99.1,401.1l-64.3-64.3c-2.6,0.6-4.8,2.9-4.8,7.6  c0,7.5,0,107.5,0,113.8c0,4.3,1.7,7.4,4.9,7.7L99.1,401.1z"
                   />
                 </svg>
-                <span className="mt-1 text-[10px] font-bold">Playstore</span>
+                <span className="mt-1 text-[10px] font-bold">{t("playstore")}</span>
               </BeeperButton>
             </div>
           </div>
@@ -262,6 +261,7 @@ function DraggableCard({
   card: GeneratedCard;
   onDelete: () => void;
 }) {
+  const t = useT("download");
   return (
     <motion.div
       drag
@@ -289,7 +289,7 @@ function DraggableCard({
             {card.text}
           </div>
           <div className="text-right font-mono text-[10px] text-neutral-500 opacity-50">
-            Sent from Moneko
+            {t("sent_from_moneko")}
           </div>
         </div>
       ) : (
@@ -299,20 +299,20 @@ function DraggableCard({
             <h3 className="text-xl font-bold tracking-wider uppercase">
               Moneko
             </h3>
-            <p className="text-xs">OFFICIAL RECEIPT</p>
+            <p className="text-xs">{t("official_receipt")}</p>
           </div>
 
           <div className="mb-6 space-y-2 text-xs uppercase">
             <div className="flex justify-between">
-              <span>ITEM:</span>
-              <span className="font-bold">APP DOWNLOAD</span>
+              <span>{t("item")}</span>
+              <span className="font-bold">{t("app_download")}</span>
             </div>
             <div className="flex justify-between">
-              <span>PLATFORM:</span>
+              <span>{t("platform")}</span>
               <span className="font-bold">{card.platform}</span>
             </div>
             <div className="flex justify-between">
-              <span>PRICE:</span>
+              <span>{t("price")}</span>
               <span className="font-bold">$0.00</span>
             </div>
           </div>
@@ -324,11 +324,11 @@ function DraggableCard({
             className="flex items-center justify-center gap-2 bg-black px-4 py-3 text-center text-xs font-bold text-white uppercase transition-colors hover:bg-neutral-800"
           >
             <Download className="h-3 w-3" />
-            DOWNLOAD NOW
+            {t("download_now")}
           </a>
 
           <div className="mt-4 text-center text-[10px] text-neutral-400">
-            THANK YOU FOR CHOOSING MONEKO
+            {t("thank_you_for_choosing_moneko")}
           </div>
         </div>
       )}

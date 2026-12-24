@@ -3,12 +3,14 @@ import { motion } from 'framer-motion';
 import type { ReferralUser } from '@/types/referral.types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { useT } from "@/i18n/react";
 
 interface ReferralAcceptanceListProps {
   acceptances: ReferralUser[];
 }
 
 export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListProps) {
+  const t = useT("referral");
   if (!acceptances || acceptances.length === 0) {
     return null;
   }
@@ -21,7 +23,7 @@ export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListPr
     >
       <Card className="rounded-3xl border-subtle-border">
         <CardContent className="p-8">
-          <h3 className="text-xl font-medium text-foreground mb-4">Friends Who Joined</h3>
+          <h3 className="text-xl font-medium text-foreground mb-4">{t("friends_who_joined")}</h3>
           <div className="space-y-3">
             {acceptances.map((acceptance) => (
               <div
@@ -34,7 +36,7 @@ export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListPr
                   </div>
                   <div>
                     <p className="font-medium text-foreground">
-                      {acceptance.fullName || acceptance.email || 'User'}
+                      {acceptance.fullName || acceptance.email || t("user")}
                     </p>
                     <p className="text-sm text-muted-foreground">
                       {new Date(acceptance.acceptedAt).toLocaleDateString()}
@@ -42,9 +44,9 @@ export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListPr
                   </div>
                 </div>
                 {acceptance.status === 'completed' ? (
-                  <Badge className="rounded-full">Completed</Badge>
+                  <Badge className="rounded-full">{t("completed")}</Badge>
                 ) : (
-                  <Badge variant="secondary" className="rounded-full">Pending</Badge>
+                  <Badge variant="secondary" className="rounded-full">{t("pending")}</Badge>
                 )}
               </div>
             ))}

@@ -16,16 +16,20 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/how-much-do-i-need-to-retire")({
   component: RetirementNeedsGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-much-do-i-need-to-retire");
     const pageUrl = getCanonicalUrl("/guides/how-much-do-i-need-to-retire");
-    const title = "How Much Do I Need to Retire? | Calculator 2025 | Moneko";
+    const title = t("how_much_do_i_need_to_retire");
     const description =
-      "Calculate how much money you need to retire comfortably. Learn the 4% rule, replacement ratios, and retirement planning strategies for 2025.";
+      t("calculate_how_much_money_you_need_to");
     const keywords =
-      "how much to retire, retirement calculator, retirement savings needed, 4% rule retirement, retirement planning 2025";
+      t("how_much_to_retire_retirement_calculator");
 
     const meta = seo({
       title,
@@ -48,6 +52,7 @@ export const Route = createFileRoute("/guides/how-much-do-i-need-to-retire")({
 });
 
 function RetirementNeedsGuide() {
+  const t = useT("guides_how-much-do-i-need-to-retire");
   const [currentAge, setCurrentAge] = useState("");
   const [retirementAge, setRetirementAge] = useState("65");
   const [currentIncome, setCurrentIncome] = useState("");
@@ -122,32 +127,32 @@ function RetirementNeedsGuide() {
     const percentage = needed > 0 ? (current / needed) * 100 : 100;
     if (percentage >= 100)
       return {
-        category: "On Track",
+        category: t("on_track"),
         color: "text-green-600 dark:text-green-400",
-        description: "You're ready for retirement!",
+        description: t("youre_ready_for_retirement"),
       };
     if (percentage >= 75)
       return {
-        category: "Nearly Ready",
+        category: t("nearly_ready"),
         color: "text-blue-600 dark:text-blue-400",
-        description: "Close to your retirement goal",
+        description: t("close_to_your_retirement_goal"),
       };
     if (percentage >= 50)
       return {
-        category: "Making Progress",
+        category: t("making_progress"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "Halfway to your retirement goal",
+        description: t("halfway_to_your_retirement_goal"),
       };
     if (percentage >= 25)
       return {
-        category: "Getting Started",
+        category: t("getting_started"),
         color: "text-orange-600 dark:text-orange-400",
-        description: "Good start on retirement savings",
+        description: t("good_start_on_retirement_savings"),
       };
     return {
-      category: "Just Beginning",
+      category: t("just_beginning"),
       color: "text-red-600 dark:text-red-400",
-      description: "Time to accelerate retirement savings",
+      description: t("time_to_accelerate_retirement_savings"),
     };
   };
 
@@ -157,9 +162,9 @@ function RetirementNeedsGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate How Much You Need to Retire",
+          name: t("how_to_calculate_how_much_you_need"),
           description:
-            "Complete guide to calculating retirement savings needs using income replacement ratios, the 4% rule, and accounting for Social Security and pension benefits.",
+            t("complete_guide_to_calculating_retirement_savings"),
           totalTime: "PT20M",
           estimatedCost: {
             currency: "USD",
@@ -167,20 +172,20 @@ function RetirementNeedsGuide() {
           },
           steps: [
             {
-              name: "Determine Income Replacement Ratio",
-              text: "Calculate what percentage of current income you'll need in retirement, typically 70-90% depending on lifestyle and expenses.",
+              name: t("determine_income_replacement_ratio"),
+              text: t("calculate_what_percentage_of_current_income"),
             },
             {
-              name: "Account for Guaranteed Income Sources",
-              text: "Estimate annual Social Security benefits and any pension payments you'll receive in retirement.",
+              name: t("account_for_guaranteed_income_sources"),
+              text: t("estimate_annual_social_security_benefits_and_any"),
             },
             {
-              name: "Calculate Income Gap",
-              text: "Subtract guaranteed income from total retirement income needs to find the gap your savings must fill.",
+              name: t("calculate_income_gap"),
+              text: t("subtract_guaranteed_income_from_total_retirement"),
             },
             {
-              name: "Apply the 4% Rule",
-              text: "Divide your annual income gap by 4% (0.04) to determine total retirement savings needed using the safe withdrawal rate.",
+              name: t("apply_the_4_rule"),
+              text: t("divide_your_annual_income_gap_by_4"),
             },
           ],
         }}
@@ -191,29 +196,29 @@ function RetirementNeedsGuide() {
         type="faq"
         data={[
           {
-            question: "How much money do I need to retire comfortably?",
+            question: t("how_much_money_do_i_need_to"),
             answer:
-              "Most financial experts recommend having 10-12 times your final working year's salary saved for retirement. Using the 4% rule, if you need $50,000 annual income, you'd need $1.25 million saved. However, this varies based on lifestyle, healthcare costs, and other income sources.",
+              t("most_financial_experts_recommend_having_10_12"),
           },
           {
-            question: "What is the 4% rule for retirement?",
+            question: t("what_is_the_4_rule_for_retirement"),
             answer:
-              "The 4% rule suggests you can safely withdraw 4% of your retirement savings annually without running out of money. For example, $1 million in savings would provide $40,000 per year. This rule assumes a balanced portfolio and 30-year retirement period.",
+              t("the_4_rule_suggests_you_can_safely"),
           },
           {
-            question: "How much of my income should I replace in retirement?",
+            question: t("how_much_of_my_income_should_i"),
             answer:
-              "Financial planners typically recommend replacing 70-90% of pre-retirement income. You may need less due to no mortgage payments, reduced taxes, and lower work-related expenses. However, healthcare costs often increase with age.",
+              t("financial_planners_typically_recommend_replacing"),
           },
           {
-            question: "When should I start saving for retirement?",
+            question: t("when_should_i_start_saving_for_retirement"),
             answer:
-              "Start as early as possible to benefit from compound growth. Even small amounts in your 20s can grow significantly over 40+ years. If you're starting later, you'll need to save more aggressively to catch up.",
+              t("start_as_early_as_possible_to_benefit"),
           },
           {
-            question: "Will Social Security be enough for retirement?",
+            question: t("will_social_security_be_enough_for_retirement"),
             answer:
-              "Social Security typically replaces only 30-40% of pre-retirement income for average earners. It's designed as a foundation, not a complete retirement solution. Most people need additional savings and employer benefits.",
+              t("social_security_typically_replaces_only_30_40"),
           },
         ]}
       />
@@ -226,37 +231,33 @@ function RetirementNeedsGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How Much Do I Need to Retire?
+            {t("how_much_do_i_need_to_retire_2")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Calculate your personalized retirement savings target using proven
-            methods and current 2025 data.
+            {t("calculate_your_personalized_retirement_savings")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-              Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Social Security Administration,
-              Department of Labor, Employee Benefit Research Institute
+              {t.rich("data_sources_social_security_administration", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Retirement Needs Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Retirement Needs Calculator
+              {t("retirement_needs_calculator")}
             </h2>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Current Age
+                    {t("current_age")}
                   </label>
                   <input
                     type="number"
@@ -269,23 +270,23 @@ function RetirementNeedsGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Planned Retirement Age
+                    {t("planned_retirement_age")}
                   </label>
                   <select
                     value={retirementAge}
                     onChange={(e) => setRetirementAge(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="62">62 (Early retirement)</option>
-                    <option value="65">65 (Traditional)</option>
-                    <option value="67">67 (Full Social Security)</option>
-                    <option value="70">70 (Delayed retirement)</option>
+                    <option value="62">{t("62_early_retirement")}</option>
+                    <option value="65">{t("65_traditional")}</option>
+                    <option value="67">{t("67_full_social_security")}</option>
+                    <option value="70">{t("70_delayed_retirement")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Current Annual Income ($)
+                    {t("current_annual_income")}
                   </label>
                   <input
                     type="number"
@@ -298,17 +299,17 @@ function RetirementNeedsGuide() {
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Income Replacement Ratio (%)
+                    {t("income_replacement_ratio")}
                   </label>
                   <select
                     value={replacementRatio}
                     onChange={(e) => setReplacementRatio(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="70">70% (Modest lifestyle)</option>
-                    <option value="80">80% (Comfortable)</option>
-                    <option value="90">90% (Maintain lifestyle)</option>
-                    <option value="100">100% (No reduction)</option>
+                    <option value="70">{t("70_modest_lifestyle")}</option>
+                    <option value="80">{t("80_comfortable")}</option>
+                    <option value="90">{t("90_maintain_lifestyle")}</option>
+                    <option value="100">{t("100_no_reduction")}</option>
                   </select>
                 </div>
               </div>
@@ -316,7 +317,7 @@ function RetirementNeedsGuide() {
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Current Retirement Savings ($)
+                    {t("current_retirement_savings")}
                   </label>
                   <input
                     type="number"
@@ -326,13 +327,13 @@ function RetirementNeedsGuide() {
                     placeholder="150000"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    401k, IRA, other retirement accounts
+                    {t("401k_ira_other_retirement_accounts")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Expected Monthly Social Security ($)
+                    {t("expected_monthly_social_security")}
                   </label>
                   <input
                     type="number"
@@ -342,13 +343,13 @@ function RetirementNeedsGuide() {
                     placeholder="2000"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Check your Social Security statement
+                    {t("check_your_social_security_statement")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Expected Monthly Pension ($)
+                    {t("expected_monthly_pension")}
                   </label>
                   <input
                     type="number"
@@ -358,7 +359,7 @@ function RetirementNeedsGuide() {
                     placeholder="0"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Leave blank if no pension
+                    {t("leave_blank_if_no_pension")}
                   </p>
                 </div>
               </div>
@@ -368,30 +369,30 @@ function RetirementNeedsGuide() {
               <div className="mt-8 grid gap-6 lg:grid-cols-3">
                 <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                   <h3 className="mb-3 font-semibold text-blue-800 dark:text-blue-300">
-                    Retirement Income Plan
+                    {t("retirement_income_plan")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Annual Income Need:</span>
+                      <span>{t("annual_income_need")}</span>
                       <span className="font-semibold">
                         ${calculation.annualIncomeNeed.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Social Security:</span>
+                      <span>{t("social_security")}</span>
                       <span className="font-semibold">
                         ${calculation.socialSecurityAnnual.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Pension Benefits:</span>
+                      <span>{t("pension_benefits")}</span>
                       <span className="font-semibold">
                         ${calculation.pensionAnnual.toLocaleString()}
                       </span>
                     </div>
                     <hr className="my-2 border-blue-200 dark:border-blue-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Income Gap:</span>
+                      <span>{t("income_gap")}</span>
                       <span className="text-blue-600 dark:text-blue-400">
                         ${calculation.incomeGap.toLocaleString()}
                       </span>
@@ -401,24 +402,24 @@ function RetirementNeedsGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Savings Needed
+                    {t("savings_needed")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Total Needed (4% Rule):</span>
+                      <span>{t("total_needed_4_rule")}</span>
                       <span className="font-semibold">
                         ${calculation.totalSavingsNeeded.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Current Savings:</span>
+                      <span>{t("current_savings")}</span>
                       <span className="font-semibold">
                         ${calculation.currentSavings.toLocaleString()}
                       </span>
                     </div>
                     <hr className="my-2 border-green-200 dark:border-green-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Additional Needed:</span>
+                      <span>{t("additional_needed")}</span>
                       <span className="text-green-600 dark:text-green-400">
                         ${calculation.additionalNeeded.toLocaleString()}
                       </span>
@@ -428,17 +429,17 @@ function RetirementNeedsGuide() {
 
                 <div className="rounded-lg bg-purple-50 p-4 dark:bg-purple-900/20">
                   <h3 className="mb-3 font-semibold text-purple-800 dark:text-purple-300">
-                    Action Plan
+                    {t("action_plan")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Years to Retirement:</span>
+                      <span>{t("years_to_retirement")}</span>
                       <span className="font-semibold">
                         {calculation.yearsToRetirement}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Monthly Savings Needed:</span>
+                      <span>{t("monthly_savings_needed")}</span>
                       <span className="font-semibold">
                         ${calculation.monthlySavingsNeeded.toLocaleString()}
                       </span>
@@ -473,86 +474,86 @@ function RetirementNeedsGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Retirement Planning Key Takeaways"
+              title={t("retirement_planning_key_takeaways")}
               points={[
-                "The 4% rule suggests you can safely withdraw 4% of retirement savings annually",
-                "Most people need 70-90% of pre-retirement income to maintain their lifestyle",
-                "Social Security typically replaces only 30-40% of income for average earners",
-                "Starting early allows compound growth to work in your favor over decades",
-                "Having 10-12 times your final salary saved is a common retirement target",
-                "Healthcare costs often increase significantly in retirement and should be factored in",
+                t("the_4_rule_suggests_you_can_safely_2"),
+                t("most_people_need_70_90_of_pre"),
+                t("social_security_typically_replaces_only_30_40_2"),
+                t("starting_early_allows_compound_growth_to_work"),
+                t("having_10_12_times_your_final_salary"),
+                t("healthcare_costs_often_increase_significantly_in"),
               ]}
             />
 
             <QuickFacts
-              title="Retirement Savings Quick Facts"
+              title={t("retirement_savings_quick_facts")}
               facts={[
                 {
-                  label: "Average Retirement Length",
-                  value: "18-20 years",
+                  label: t("average_retirement_length"),
+                  value: t("18_20_years"),
                   description:
-                    "Life expectancy after age 65 continues to increase",
+                    t("life_expectancy_after_age_65_continues_to"),
                 },
                 {
-                  label: "Social Security Replacement",
+                  label: t("social_security_replacement"),
                   value: "30-40%",
-                  description: "Of pre-retirement income for median earners",
+                  description: t("of_pre_retirement_income_for_median_earners"),
                 },
                 {
-                  label: "Recommended Savings Rate",
+                  label: t("recommended_savings_rate"),
                   value: "10-15%",
                   description:
-                    "Of income including employer match throughout career",
+                    t("of_income_including_employer_match_throughout"),
                 },
                 {
-                  label: "Maximum 401k Contribution 2025",
+                  label: t("maximum_401k_contribution_2025"),
                   value: "$23,500",
-                  description: "Plus $7,500 catch-up if age 50+",
+                  description: t("plus_7_500_catch_up_if_age"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Retirement Planning at a Glance"
+              title={t("retirement_planning_at_a_glance")}
               items={[
                 {
-                  category: "Income Sources",
+                  category: t("income_sources"),
                   details:
-                    "Social Security, employer retirement plans (401k/403b), personal savings (IRA), pensions, part-time work",
+                    t("social_security_employer_retirement_plans_401k"),
                 },
                 {
-                  category: "Key Rules of Thumb",
+                  category: t("key_rules_of_thumb"),
                   details:
-                    "4% withdrawal rule, 10-12x final salary target, 70-90% income replacement ratio",
+                    t("4_withdrawal_rule_10_12x_final_salary"),
                 },
                 {
-                  category: "Starting Timeline",
+                  category: t("starting_timeline"),
                   details:
-                    "20s: Start with any amount; 30s: Increase contributions; 40s: Maximize savings; 50s: Catch-up contributions",
+                    t("20s_start_with_any_amount_30s_increase"),
                 },
                 {
-                  category: "Investment Strategy",
+                  category: t("investment_strategy"),
                   details:
-                    "Age-appropriate asset allocation: stocks for growth when young, bonds for stability near retirement",
+                    t("age_appropriate_asset_allocation_stocks_for"),
                 },
                 {
-                  category: "Common Mistakes",
+                  category: t("common_mistakes"),
                   details:
-                    "Starting too late, underestimating healthcare costs, ignoring inflation, withdrawing early from retirement accounts",
+                    t("starting_too_late_underestimating_healthcare"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Retirement Saving Strategies"
+              title={t("smart_retirement_saving_strategies")}
               level="intermediate"
               tips={[
-                "Take full advantage of employer 401k matching - it's free money that instantly doubles your return",
-                "Increase retirement contributions by 1% annually or whenever you get a raise",
-                "Use tax-advantaged accounts strategically: traditional for high income years, Roth for growth",
-                "Diversify retirement savings across different account types and investment options",
-                "Consider working a few extra years if behind on savings - it dramatically improves retirement security",
-                "Plan for healthcare costs with HSAs and Medicare supplement insurance research",
+                t("take_full_advantage_of_employer_401k_matching"),
+                t("increase_retirement_contributions_by_1_annually"),
+                t("use_tax_advantaged_accounts_strategically"),
+                t("diversify_retirement_savings_across_different"),
+                t("consider_working_a_few_extra_years_if"),
+                t("plan_for_healthcare_costs_with_hsas_and"),
               ]}
             />
           </div>
@@ -560,31 +561,30 @@ function RetirementNeedsGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-purple-500 to-indigo-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Start Planning Your Retirement Today
+              {t("start_planning_your_retirement_today")}
             </h2>
             <p className="mb-6">
-              Use our detailed retirement calculator to create a personalized
-              savings strategy and track your progress.
+              {t("use_our_detailed_retirement_calculator_to_create")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/retirement-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-purple-600 transition-colors hover:bg-gray-100"
               >
-                Detailed Retirement Calculator
-              </a>
-              <a
+                {t("detailed_retirement_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-purple-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-purple-700"
               >
-                Compound Growth Calculator
-              </a>
+                {t("compound_growth_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-much-do-i-need-to-retire",
             )}

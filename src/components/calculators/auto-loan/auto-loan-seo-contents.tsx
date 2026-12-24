@@ -1,40 +1,44 @@
 import { FaqSection } from '@/components/ui/faq-section';
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
-const autoLoanFaqData = [
+const autoLoanFaqDataMessages = [
   {
-    question: "How does my credit score affect my auto loan?",
-    answer: "Your credit score significantly impacts your interest rate and loan approval. Higher scores typically qualify for lower rates, potentially saving you thousands over the life of the loan."
+    question: "t:calc-auto-loan.how_does_my_credit_score_affect_my",
+    answer: "t:calc-auto-loan.your_credit_score_significantly_impacts_your"
   },
   {
-    question: "Should I accept dealer financing?",
-    answer: "Dealer financing can be convenient, but it's not always the best deal. Compare offers from banks, credit unions, and online lenders before visiting the dealership to ensure you get the most competitive rate."
+    question: "t:calc-auto-loan.should_i_accept_dealer_financing",
+    answer: "t:calc-auto-loan.dealer_financing_can_be_convenient_but_its"
   },
   {
-    question: "Can I refinance my auto loan?",
-    answer: "Yes, refinancing is possible if interest rates drop or your credit improves. Refinancing can lower your monthly payment or reduce the total interest paid over the life of the loan."
+    question: "t:calc-auto-loan.can_i_refinance_my_auto_loan",
+    answer: "t:calc-auto-loan.yes_refinancing_is_possible_if_interest_rates"
   },
   {
-    question: "What happens if I miss payments?",
-    answer: "Missing payments can result in late fees, negative credit reporting, and eventually repossession of your vehicle. Contact your lender immediately if you're having trouble making payments."
+    question: "t:calc-auto-loan.what_happens_if_i_miss_payments",
+    answer: "t:calc-auto-loan.missing_payments_can_result_in_late_fees"
   }
 ];
 
 export const AutoLoanCalculatorSEOContent = () => {
+  const t = useT("calc-auto-loan");
+  const autoLoanFaqData = useLocalized(autoLoanFaqDataMessages);
   return (
     <section className="max-w-5xl mx-auto mt-16 mb-20 px-4 md:px-6 text-gray-800 dark:text-gray-200 font-sans">
       <div className="mb-12 text-center">
-        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">Understanding Auto Loan Calculations</h2>
+        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("understanding_auto_loan_calculations")}</h2>
         <div className="w-20 h-1 bg-gradient-to-r from-primary to-secondary dark:from-dark-primary dark:to-dark-secondary mx-auto mb-6 rounded-full"></div>
         <p className="text-lg md:text-xl max-w-3xl mx-auto text-gray-600 dark:text-gray-300">
-          Make informed vehicle financing decisions with our comprehensive auto loan calculator guide
+          {t("make_informed_vehicle_financing_decisions_with")}
         </p>
       </div>
 
       {/* Introduction Card */}
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-6 md:p-8 mb-10 border border-gray-100 dark:border-gray-700">
-        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">How Do Auto Loans Work?</h3>
+        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("how_do_auto_loans_work")}</h3>
         <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
-          Auto loans help you finance the purchase of a vehicle by spreading payments over time. The loan amount, interest rate, and term length determine your monthly payment. When you take out an auto loan, the vehicle serves as collateral, meaning the lender can repossess it if you fail to make payments. Understanding how different factors affect your loan can help you secure better terms and save money over time.
+          {t("auto_loans_help_you_finance_the_purchase")}
         </p>
       </div>
 
@@ -47,15 +51,15 @@ export const AutoLoanCalculatorSEOContent = () => {
                 <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Key Auto Loan Terms</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("key_auto_loan_terms")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { term: 'Principal', def: 'The initial amount borrowed to purchase the vehicle.' },
-              { term: 'Interest Rate', def: 'The percentage charged by the lender for borrowing the money, expressed as an annual percentage rate (APR).' },
-              { term: 'Loan Term', def: 'The length of time you have to repay the loan, typically 36, 48, 60, or 72 months.' },
-              { term: 'Down Payment', def: 'The upfront amount you pay toward the vehicle\'s purchase price, reducing the amount you need to borrow.' },
-              { term: 'Trade-in Value', def: 'The value of your current vehicle that can be applied toward the purchase of your new vehicle.' }
+              { term: t("principal"), def: t("the_initial_amount_borrowed_to_purchase_the") },
+              { term: t("interest_rate"), def: t("the_percentage_charged_by_the_lender_for") },
+              { term: t("loan_term"), def: t("the_length_of_time_you_have_to") },
+              { term: t("down_payment"), def: t("the_upfront_amount_you_pay_toward_the") },
+              { term: t("trade_in_value_2"), def: t("the_value_of_your_current_vehicle_that") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-primary dark:text-dark-primary min-w-[120px] md:min-w-[140px]">{item.term}:</span>
@@ -73,15 +77,15 @@ export const AutoLoanCalculatorSEOContent = () => {
                 <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Benefits of Using Our Calculator</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("benefits_of_using_our_calculator")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { benefit: 'Accuracy', desc: 'Get precise payment estimates based on current market rates and your specific loan details.' },
-              { benefit: 'Transparency', desc: 'See exactly how taxes, fees, and trade-ins affect your total loan amount and monthly payments.' },
-              { benefit: 'Comparison', desc: 'Compare different loan terms, interest rates, and down payment amounts to find your optimal auto loan.' },
-              { benefit: 'Affordability', desc: 'Determine what vehicle price range fits your budget based on your desired monthly payment.' },
-              { benefit: 'Negotiation', desc: 'Enter the dealership with confidence knowing exactly what terms you can afford.' }
+              { benefit: t("accuracy"), desc: t("get_precise_payment_estimates_based_on_current") },
+              { benefit: t("transparency"), desc: t("see_exactly_how_taxes_fees_and_trade") },
+              { benefit: t("comparison"), desc: t("compare_different_loan_terms_interest_rates_and") },
+              { benefit: t("affordability"), desc: t("determine_what_vehicle_price_range_fits_your") },
+              { benefit: t("negotiation"), desc: t("enter_the_dealership_with_confidence_knowing") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-secondary dark:text-dark-secondary min-w-[120px] md:min-w-[140px]">{item.benefit}:</span>
@@ -100,14 +104,14 @@ export const AutoLoanCalculatorSEOContent = () => {
               <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Smart Auto Loan Tips</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("smart_auto_loan_tips")}</h3>
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[
             {
-              tip: "Get Pre-approved",
-              desc: "Secure financing before visiting dealerships to strengthen your negotiating position and avoid high-pressure sales tactics.",
+              tip: t("get_pre_approved"),
+              desc: t("secure_financing_before_visiting_dealerships_to"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
@@ -115,8 +119,8 @@ export const AutoLoanCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Consider Total Cost",
-              desc: "Look beyond the monthly payment to understand the total cost over the life of the loan, including interest, taxes, and fees.",
+              tip: t("consider_total_cost"),
+              desc: t("look_beyond_the_monthly_payment_to_understand"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" />
@@ -125,8 +129,8 @@ export const AutoLoanCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Shorter Terms Save Money",
-              desc: "While longer loan terms reduce monthly payments, they increase the total interest paid. Choose the shortest term you can comfortably afford.",
+              tip: t("shorter_terms_save_money"),
+              desc: t("while_longer_loan_terms_reduce_monthly_payments"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
@@ -134,8 +138,8 @@ export const AutoLoanCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Negotiate the Price, Not the Payment",
-              desc: "Focus on negotiating the vehicle price rather than monthly payments. Dealers can manipulate payment amounts by extending the loan term.",
+              tip: t("negotiate_the_price_not_the_payment"),
+              desc: t("focus_on_negotiating_the_vehicle_price_rather"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8 5a1 1 0 100 2h5.586l-1.293 1.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L13.586 5H8zM12 15a1 1 0 100-2H6.414l1.293-1.293a1 1 0 10-1.414-1.414l-3 3a1 1 0 000 1.414l3 3a1 1 0 001.414-1.414L6.414 15H12z" />
@@ -161,13 +165,13 @@ export const AutoLoanCalculatorSEOContent = () => {
 
       {/* CTA Section */}
       <div className="mt-12 text-center">
-        <p className="text-gray-600 dark:text-gray-400 mb-6">Ready to explore other calculators?</p>
-        <a href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-primary dark:bg-dark-primary text-white font-medium rounded-lg shadow-sm hover:bg-secondary dark:hover:bg-dark-secondary focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-dark-primary focus:ring-offset-2 transition-colors duration-200">
-          Try Our Calculators
+        <p className="text-gray-600 dark:text-gray-400 mb-6">{t("ready_to_explore_other_calculators")}</p>
+        <LocalizedAnchor href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-primary dark:bg-dark-primary text-white font-medium rounded-lg shadow-sm hover:bg-secondary dark:hover:bg-dark-secondary focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-dark-primary focus:ring-offset-2 transition-colors duration-200">
+          {t("try_our_calculators")}
           <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor">
             <path fillRule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clipRule="evenodd" />
           </svg>
-        </a>
+        </LocalizedAnchor>
       </div>
     </section>
   );

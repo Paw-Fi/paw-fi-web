@@ -19,6 +19,7 @@ import {
 import { toast } from "react-toastify";
 import { getRegionalPricingMarket } from "@/data/regional-pricing.generated";
 import { detectRegionalPricingCountry } from "@/lib/regional-pricing";
+import { useT } from "@/i18n/react";
 
 // Define the search params type for this route
 type CheckoutSearchParams = {
@@ -93,6 +94,7 @@ function formatPlanName(plan: CheckoutPlan): string {
 }
 
 function CheckoutPage() {
+  const t = useT("checkout");
   const prefersReducedMotion = usePrefersReducedMotion();
   const navigate = useNavigate();
   const searchParams = useSearch({ strict: false }) as CheckoutSearchParams;
@@ -155,7 +157,7 @@ function CheckoutPage() {
       setStripeLoaded(true);
     };
     script.onerror = () => {
-      setError("Failed to load Stripe. Please try again later.");
+      setError(t("failed_to_load_stripe_please_try_again"));
       setCheckoutLoading(false);
     };
     document.body.appendChild(script);
@@ -191,7 +193,7 @@ function CheckoutPage() {
           setValidatedUserId(null);
           setIsValidatingUser(false);
           setCheckoutLoading(false);
-          setError("Authentication required. Please log in to continue.");
+          setError(t("authentication_required_please_log_in_to"));
           return;
         }
 
@@ -203,7 +205,7 @@ function CheckoutPage() {
           setValidatedUserId(null);
           setIsValidatingUser(false);
           setCheckoutLoading(false);
-          setError("Authentication required. Please log in to continue.");
+          setError(t("authentication_required_please_log_in_to"));
           return;
         }
 
@@ -216,7 +218,7 @@ function CheckoutPage() {
           setValidatedUserId(null);
           setIsValidatingUser(false);
           setCheckoutLoading(false);
-          setError("Authentication required. Please log in to continue.");
+          setError(t("authentication_required_please_log_in_to"));
           return;
         }
 
@@ -231,7 +233,7 @@ function CheckoutPage() {
         setIsValidatingUser(false);
         setCheckoutLoading(false);
         setError(
-          "Mobile checkout must be started from the app. Please return to Moneko and try again.",
+          t("mobile_checkout_must_be_started_from_the"),
         );
         return;
       }
@@ -244,7 +246,7 @@ function CheckoutPage() {
 
       setValidatedUserId(null);
       setCheckoutLoading(false);
-      setError("Authentication required. Please log in to continue.");
+      setError(t("authentication_required_please_log_in_to"));
     };
 
     validateUserId();
@@ -270,7 +272,7 @@ function CheckoutPage() {
           window.location.href = `${redirectUrl}?status=success${session_id ? `&session_id=${session_id}` : ""}${v ? `&v=${encodeURIComponent(v)}` : ""}&plan=${selectedPlan}`;
           return;
         } else if (status === "failed") {
-          window.location.href = `${redirectUrl}?status=failed&plan=${selectedPlan}&error=${encodeURIComponent("Payment failed")}`;
+          window.location.href = `${redirectUrl}?status=failed&plan=${selectedPlan}&error=${encodeURIComponent(t("payment_failed"))}`;
           return;
         } else if (status === "canceled") {
           window.location.href = `${redirectUrl}?status=canceled&plan=${selectedPlan}`;
@@ -294,7 +296,7 @@ function CheckoutPage() {
           to: "/payment-status",
           search: {
             status: "failed",
-            error: "Payment failed. Please try again.",
+            error: t("payment_failed_please_try_again"),
           },
         });
         return;
@@ -375,7 +377,7 @@ function CheckoutPage() {
               trial: false,
             },
           });
-          throw new Error("User authentication required to make a purchase");
+          throw new Error(t("user_authentication_required_to_make_a_purchase"));
         }
 
         // Get the current origin safely
@@ -424,7 +426,7 @@ function CheckoutPage() {
           );
           setPaymentStatus("failed");
           throw new Error(
-            "Authentication session expired. Please try again from the app.",
+            t("authentication_session_expired_please_try_again"),
           );
         }
 
@@ -470,7 +472,7 @@ function CheckoutPage() {
         // Handle error responses
         if (!fetchResponse.ok) {
           const errorMessage =
-            data?.error || "Failed to create checkout session";
+            data?.error || t("failed_to_create_checkout_session");
           const errorDetails = data?.details || null;
           const code = data?.code;
 
@@ -484,7 +486,7 @@ function CheckoutPage() {
           if (code === "SUBSCRIPTION_MANAGED_IN_APP") {
             setPaymentStatus("failed");
             setError(
-              "Your subscription is managed through an in-app purchase. Please manage billing in the App Store / Play Store.",
+              t("your_subscription_is_managed_through_an_in"),
             );
             setCheckoutLoading(false);
             return;
@@ -493,7 +495,7 @@ function CheckoutPage() {
           if (code === "BOUND_TO_HOUSEHOLD") {
             setPaymentStatus("failed");
             setError(
-              "You are currently sharing a household subscription. Please leave the household first to manage your own subscription.",
+              t("you_are_currently_sharing_a_household"),
             );
             setCheckoutLoading(false);
             return;
@@ -511,7 +513,7 @@ function CheckoutPage() {
         if (!data) {
           console.error("No response data from server");
           setPaymentStatus("failed");
-          throw new Error("No response from server");
+          throw new Error(t("no_response_from_server"));
         }
 
         // For discount functionality, redirect to Stripe hosted checkout
@@ -527,7 +529,7 @@ function CheckoutPage() {
         if (!data.clientSecret) {
           console.error("No client secret or checkout URL in response");
           setPaymentStatus("failed");
-          throw new Error("Invalid payment session. Please try again.");
+          throw new Error(t("invalid_payment_session_please_try_again"));
         }
 
         // Only use Express Checkout if no promo code (to avoid client secret issues)
@@ -552,7 +554,7 @@ function CheckoutPage() {
             },
             onComplete: () => {
               setPaymentStatus("success");
-              toast.success("Payment successful!");
+              toast.success(t("payment_successful"));
             },
           };
 
@@ -565,7 +567,7 @@ function CheckoutPage() {
           console.error("Promo code present but no checkout URL provided");
           setPaymentStatus("failed");
           throw new Error(
-            "Promo code checkout not properly configured. Please try again.",
+            t("promo_code_checkout_not_properly_configured"),
           );
         }
 
@@ -576,7 +578,7 @@ function CheckoutPage() {
         setError(
           err instanceof Error
             ? err.message
-            : "An error occurred while initializing payment. Please try again.",
+            : t("an_error_occurred_while_initializing_payment"),
         );
         setCheckoutLoading(false);
         // NOTE: We no longer redirect to register on errors - user is already authenticated
@@ -617,12 +619,12 @@ function CheckoutPage() {
         </div>
         <div className="flex-1 space-y-2">
           <h3 className="text-foreground text-2xl font-light">
-            Payment Successful
+            {t("payment_successful_2")}
           </h3>
           <p className="text-muted-foreground-color">
-            Thank you for choosing Moneko {selectedPlanLabel}. Your{" "}
-            {isLifetimePlan ? "lifetime access is" : "Plus features are"} now
-            active.
+            {isLifetimePlan
+              ? t("thank_you_lifetime")
+              : t("thank_you_plus", { selectedPlanLabel })}
           </p>
         </div>
       </div>
@@ -638,7 +640,7 @@ function CheckoutPage() {
             size="lg"
             className="rounded-full"
           >
-            Return to App <ArrowRight className="ml-2 h-4 w-4" />
+            {t("return_to_app")}{" "}<ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         ) : (
           <Button
@@ -646,7 +648,7 @@ function CheckoutPage() {
             size="lg"
             className="rounded-full"
           >
-            Go to Dashboard <ArrowRight className="ml-2 h-4 w-4" />
+            {t("go_to_dashboard")}{" "}<ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         )}
       </div>
@@ -665,11 +667,11 @@ function CheckoutPage() {
         </div>
         <div className="flex-1 space-y-2">
           <h3 className="text-foreground text-2xl font-light">
-            Payment Failed
+            {t("payment_failed_2")}
           </h3>
           <p className="text-muted-foreground-color">
             {error ||
-              "We couldn't process your payment. Please try again or contact support if the problem persists."}
+              t("we_couldnt_process_your_payment_please_try")}
           </p>
         </div>
       </div>
@@ -685,7 +687,7 @@ function CheckoutPage() {
           size="lg"
           className="rounded-full"
         >
-          Try Again
+          {t("try_again")}
         </Button>
         <Button
           onClick={() => navigate({ to: "/pricing" })}
@@ -693,7 +695,7 @@ function CheckoutPage() {
           size="lg"
           className="rounded-full"
         >
-          Return to Pricing
+          {t("return_to_pricing")}
         </Button>
       </div>
     </motion.div>
@@ -711,10 +713,10 @@ function CheckoutPage() {
         </div>
         <div className="flex-1 space-y-2">
           <h3 className="text-foreground text-2xl font-light">
-            Payment Canceled
+            {t("payment_canceled")}
           </h3>
           <p className="text-muted-foreground-color">
-            You've canceled the payment process. No charges have been made.
+            {t("youve_canceled_the_payment_process_no_charges")}
           </p>
         </div>
       </div>
@@ -730,7 +732,7 @@ function CheckoutPage() {
             size="lg"
             className="rounded-full"
           >
-            Return to App
+            {t("return_to_app")}
           </Button>
         ) : (
           <Button
@@ -738,7 +740,7 @@ function CheckoutPage() {
             size="lg"
             className="rounded-full"
           >
-            Return to Pricing
+            {t("return_to_pricing")}
           </Button>
         )}
       </div>
@@ -766,12 +768,12 @@ function CheckoutPage() {
 
               <div className="space-y-3">
                 <h1 className="text-foreground text-5xl font-light tracking-tight md:text-6xl">
-                  Secure Checkout
+                  {t("secure_checkout")}
                 </h1>
                 <p className="text-muted-foreground-color mx-auto max-w-2xl text-xl">
                   {isLifetimePlan
-                    ? "Complete your Moneko Lifetime purchase"
-                    : `Subscribe to Moneko ${selectedPlanLabel} and unlock Plus features`}
+                    ? t("complete_your_moneko_lifetime_purchase")
+                    : t("subscribe_to_moneko_and_unlock_plus_features", { selectedPlanLabel })}
                 </p>
               </div>
             </motion.div>
@@ -787,10 +789,10 @@ function CheckoutPage() {
                   <Loader2 className="text-primary h-16 w-16 animate-spin" />
                   <div className="space-y-2 text-center">
                     <h3 className="text-foreground text-xl font-medium">
-                      Validating account
+                      {t("validating_account")}
                     </h3>
                     <p className="text-muted-foreground-color">
-                      Please wait while we verify your information...
+                      {t("please_wait_while_we_verify_your_information")}
                     </p>
                   </div>
                 </motion.div>
@@ -805,10 +807,10 @@ function CheckoutPage() {
                   <Loader2 className="text-primary h-16 w-16 animate-spin" />
                   <div className="space-y-2 text-center">
                     <h3 className="text-foreground text-xl font-medium">
-                      Preparing checkout
+                      {t("preparing_checkout")}
                     </h3>
                     <p className="text-muted-foreground-color">
-                      Setting up your secure payment form...
+                      {t("setting_up_your_secure_payment_form")}
                     </p>
                   </div>
                 </motion.div>
@@ -826,7 +828,7 @@ function CheckoutPage() {
                     </div>
                     <div className="flex-1 space-y-2">
                       <h3 className="text-foreground text-2xl font-light">
-                        Unable to proceed
+                        {t("unable_to_proceed")}
                       </h3>
                       <p className="text-muted-foreground-color">{error}</p>
                     </div>
@@ -843,7 +845,7 @@ function CheckoutPage() {
                         size="lg"
                         className="rounded-full"
                       >
-                        Return to App
+                        {t("return_to_app")}
                       </Button>
                     ) : (
                       <Button
@@ -851,7 +853,7 @@ function CheckoutPage() {
                         size="lg"
                         className="rounded-full"
                       >
-                        Return to Pricing
+                        {t("return_to_pricing")}
                       </Button>
                     )}
                   </div>
@@ -887,14 +889,14 @@ function CheckoutPage() {
                           }}
                           className="text-muted-foreground-color hover:text-foreground text-sm transition-colors duration-200"
                         >
-                          Cancel and return to app
+                          {t("cancel_and_return_to_app")}
                         </button>
                       ) : (
                         <button
                           onClick={() => navigate({ to: "/pricing" })}
                           className="text-muted-foreground-color hover:text-foreground text-sm transition-colors duration-200"
                         >
-                          Cancel and return to pricing
+                          {t("cancel_and_return_to_pricing")}
                         </button>
                       )}
                     </div>
@@ -910,15 +912,15 @@ function CheckoutPage() {
               >
                 <div className="flex items-center gap-2">
                   <Shield className="h-4 w-4" />
-                  <span>Secure checkout</span>
+                  <span>{t("secure_checkout_2")}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle className="h-4 w-4" />
-                  <span>PCI DSS compliant</span>
+                  <span>{t("pci_dss_compliant")}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4" />
-                  <span>Powered by Stripe</span>
+                  <span>{t("powered_by_stripe")}</span>
                 </div>
               </motion.div>
             )}

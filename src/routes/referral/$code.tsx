@@ -29,6 +29,8 @@ import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { ReferralAuthPrompt } from "@/components/auth/referral-auth-prompt";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 // Route search params type
 type InviteeSearch = {
@@ -46,12 +48,14 @@ export const Route = createFileRoute("/referral/$code")({
     session_id:
       typeof search.session_id === "string" ? search.session_id : undefined,
   }),
-  head: () => ({
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "referral_code");
+  return ({
     meta: [
       ...seo({
-        title: "Accept Your Invitation | Moneko",
+        title: t("accept_your_invitation_moneko"),
         description:
-          "Accept your invitation to join Moneko and claim 50% off the lifetime plan with the referral code auto-applied at checkout.",
+          t("accept_your_invitation_to_join_moneko_and"),
         url: getCanonicalUrl("/referral"),
       }),
       {
@@ -59,10 +63,12 @@ export const Route = createFileRoute("/referral/$code")({
         content: "noindex, nofollow",
       },
     ],
-  }),
+  });
+},
 });
 
 function InviteePage() {
+  const t = useT("referral_code");
   const { code } = Route.useParams();
   const { status, session_id } = Route.useSearch();
   const { user, isLoading: userLoading } = useAuth();
@@ -123,7 +129,7 @@ function InviteePage() {
       const message =
         err instanceof Error && err.message
           ? err.message
-          : "Failed to continue to checkout. Please try again.";
+          : t("failed_to_continue_to_checkout_please_try");
       toast.error(message);
     }
   };
@@ -162,7 +168,7 @@ function InviteePage() {
               onClick={() => navigate({ to: "/" })}
             >
               <ArrowLeft className="h-4 w-4" />
-              Back to Home
+              {t("back_to_home")}
             </Button>
           </div>
         </div>
@@ -195,7 +201,7 @@ function InviteePage() {
             transition={{ duration: 0.35 }}
             className="mb-6 rounded-2xl border border-green-200 bg-green-50/80 px-4 py-3 text-sm text-green-800 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-200"
           >
-            Payment complete. Your discounted lifetime plan is being activated.
+            {t("payment_complete_your_discounted_lifetime_plan")}
           </motion.div>
         )}
 
@@ -218,10 +224,10 @@ function InviteePage() {
                 </div>
                 <div className="flex-1">
                   <h3 className="text-foreground mb-2 text-xl font-medium">
-                    Download the App
+                    {t("download_the_app")}
                   </h3>
                   <p className="text-muted-foreground mb-4">
-                    Get started with Moneko on your iPhone or iPad
+                    {t("get_started_with_moneko_on_your_iphone")}
                   </p>
                 </div>
               </div>
@@ -241,8 +247,7 @@ function InviteePage() {
             transition={{ duration: 0.35 }}
             className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200"
           >
-            The transaction was canceled. Please try again to accept your
-            invitation.
+            {t("the_transaction_was_canceled_please_try_again")}
           </motion.div>
         )}
 
@@ -252,11 +257,10 @@ function InviteePage() {
             {/* Header */}
             <motion.div className="mb-12 text-center">
               <h1 className="text-foreground mb-4 text-5xl leading-tight font-bold tracking-tight sm:text-6xl lg:text-7xl">
-                Join Moneko Plus
+                {t("join_moneko_plus")}
               </h1>
               <p className="text-muted-foreground mx-auto mb-6 max-w-2xl text-lg leading-relaxed">
-                Accept your invitation to get 50% off the lifetime plan. Your
-                discount will be applied automatically at checkout.
+                {t("accept_your_invitation_to_get_50_off")}
               </p>
             </motion.div>
 
@@ -276,8 +280,8 @@ function InviteePage() {
                 <ReferralAuthPrompt
                   code={code}
                   redirectTo={`/referral/${code}`}
-                  title="Join to accept your invite"
-                  description="Sign in or create an account to accept the invitation and continue to checkout with 50% off the lifetime plan."
+                  title={t("join_to_accept_your_invite")}
+                  description={t("sign_in_or_create_an_account_to")}
                 />
               )}
 
@@ -316,11 +320,10 @@ function InviteePage() {
                     <AlertCircle className="h-6 w-6 shrink-0 text-red-600 dark:text-red-400" />
                     <div>
                       <h3 className="mb-2 text-xl font-semibold text-red-900 dark:text-red-100">
-                        Invalid Referral Code
+                        {t("invalid_referral_code")}
                       </h3>
                       <p className="text-red-700 dark:text-red-300">
-                        This referral code is invalid or has expired. Please
-                        check the code and try again.
+                        {t("this_referral_code_is_invalid_or_has")}
                       </p>
                     </div>
                   </div>

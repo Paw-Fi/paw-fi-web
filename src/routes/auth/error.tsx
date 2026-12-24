@@ -1,11 +1,13 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
+import { useT } from "@/i18n/react";
 
 export const Route = createFileRoute('/auth/error')({
   component: AuthError,
 });
 
 function AuthError() {
+  const t = useT("auth_error");
   return (
     <div className="flex items-center justify-center min-h-screen px-4">
       <div className="max-w-md w-full text-center">
@@ -26,35 +28,35 @@ function AuthError() {
         </div>
         
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
-          Email Verification Failed
+          {t("email_verification_failed")}
         </h1>
         
         <p className="text-gray-600 dark:text-gray-300 mb-6">
-          We couldn't verify your email address. This could happen if:
+          {t("we_couldnt_verify_your_email_address_this")}
         </p>
         
         <ul className="text-left text-sm text-gray-600 dark:text-gray-300 mb-8 space-y-2">
-          <li>• The verification link has expired</li>
-          <li>• The link has already been used</li>
-          <li>• The link is invalid or corrupted</li>
+          <li>{t("the_verification_link_has_expired")}</li>
+          <li>{t("the_link_has_already_been_used")}</li>
+          <li>{t("the_link_is_invalid_or_corrupted")}</li>
         </ul>
         
         <div className="space-y-4">
           <Link to="/register" search={{ redirect: undefined }}>
             <Button className="w-full bg-primary hover:bg-primary/90">
-              Try Signing Up Again
+              {t("try_signing_up_again")}
             </Button>
           </Link>
           
           <Link to="/login" search={{ redirect: undefined }}>
             <Button variant="outline" className="w-full">
-              Already have an account? Sign In
+              {t("already_have_an_account_sign_in")}
             </Button>
           </Link>
         </div>
         
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-6">
-          Need help? Contact our support team for assistance.
+          {t("need_help_contact_our_support_team_for")}
         </p>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { getPlanOptions, PlanOption } from "@/data/pricing-plans";
 import { toast } from "react-toastify";
@@ -10,6 +10,7 @@ import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { PlanChangeConfirmationDialog } from "./PlanChangeConfirmationDialog";
 import { useNavigate } from "@tanstack/react-router";
 import { isSystemGrantedFreeTrialUser } from "@/utils/subscription";
+import { useLocalized } from "@/i18n/react";
 
 interface PlanSelectorProps {
   currentPlan: string;
@@ -50,7 +51,8 @@ export function PlanSelector({
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
 
   // Get plan options from shared data module
-  const plans: PlanOption[] = getPlanOptions();
+  const planOptions = useMemo(() => getPlanOptions(), []);
+  const plans: PlanOption[] = useLocalized(planOptions);
   const isSystemGrantedTrial = isSystemGrantedFreeTrialUser({
     plan: currentPlan,
     status: currentStatus,

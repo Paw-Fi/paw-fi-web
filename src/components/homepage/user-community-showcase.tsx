@@ -12,6 +12,8 @@ import {
 } from "@/data/app-store-reviews";
 import { useReducedVisualEffects } from "@/hooks/use-reduced-visual-effects";
 import { APP_STORE_URL, PLAY_STORE_URL } from "@/lib/external-links";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
 
 /**
  * Star Rating Component - Displays partial stars for decimal ratings
@@ -139,6 +141,7 @@ const ReviewCard: React.FC<ReviewCardProps> = ({ review, onClick }) => {
   const { rating, title, body, reviewerNickname, createdDate, territory } =
     review;
   const reviewDate = new Date(createdDate);
+  const locale = useLocale();
 
   return (
     <motion.div
@@ -165,7 +168,11 @@ const ReviewCard: React.FC<ReviewCardProps> = ({ review, onClick }) => {
       <div className="text-muted-foreground mt-1 flex items-center justify-between text-xs">
         <span>{territory}</span>
         <time dateTime={format(reviewDate, "yyyy-MM-dd")}>
-          {format(reviewDate, "MMM d, yyyy")}
+          {reviewDate.toLocaleDateString(getLocaleInfo(locale).intl, {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })}
         </time>
       </div>
     </motion.div>
@@ -173,10 +180,11 @@ const ReviewCard: React.FC<ReviewCardProps> = ({ review, onClick }) => {
 };
 
 export function UserCommunityShowcase() {
+  const t = useT("home");
   const navigate = useNavigate();
   const reducedVisualEffects = useReducedVisualEffects();
 
-  const reviews = prioritizeInitialReview(appStoreReviews);
+  const reviews = prioritizeInitialReview(useLocalized(appStoreReviews));
   const displayRating = APP_STORE_RATING;
   const totalReviews = TOTAL_REVIEW_COUNT;
   const featuredReviews = reviews.slice(0, reducedVisualEffects ? 6 : 10);
@@ -217,27 +225,25 @@ export function UserCommunityShowcase() {
             <div className="from-moneko-primary/10 to-moneko-secondary/10 dark:from-moneko-primary/20 dark:to-moneko-secondary/20 border-moneko-primary/20 inline-flex items-center gap-3 rounded-full border bg-gradient-to-r px-6 py-3">
               <StarRating rating={APP_STORE_RATING} size={18} />
               <span className="text-foreground text-sm font-medium">
-                {APP_STORE_RATING}/5 rating
+                {t.rich("5_rating", [], { APP_STORE_RATING })}
               </span>
             </div>
 
             <h2 className="text-foreground text-4xl font-light sm:text-5xl md:text-6xl">
-              <span className="from-moneko-primary to-moneko-secondary bg-gradient-to-r bg-clip-text font-medium text-transparent">
+              {t.rich("app_store_rating", [<span className="from-moneko-primary to-moneko-secondary bg-gradient-to-r bg-clip-text font-medium text-transparent">
                 {displayRating}/5
-              </span>{" "}
-              App Store rating
+              </span>])}
             </h2>
 
             <div className="text-muted-foreground sr-only flex items-center justify-center gap-2 text-xl">
               <span className="text-foreground font-medium">
                 {totalReviews}+
               </span>
-              <span>public store reviews tracked</span>
+              <span>{t("public_store_reviews_tracked")}</span>
             </div>
 
             <p className="text-muted-foreground mx-auto max-w-2xl text-lg sm:text-xl">
-              Real App Store feedback from people using Moneko for AI expense
-              tracking, shared budgets, and WhatsApp capture.
+              {t("real_app_store_feedback_from_people_using")}
             </p>
           </motion.div>
 
@@ -284,8 +290,7 @@ export function UserCommunityShowcase() {
           {/* Call to Action */}
           <motion.div variants={itemVariants} className="text-center">
             <p className="text-muted-foreground text-sm">
-              Download Moneko and see why reviewers mention AI capture, shared
-              expenses, and WhatsApp budgeting.
+              {t("download_moneko_and_see_why_reviewers_mention")}
             </p>
           </motion.div>
         </motion.div>

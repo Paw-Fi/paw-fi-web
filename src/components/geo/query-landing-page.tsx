@@ -8,6 +8,8 @@ import type {
   ResourceLink,
   Section,
 } from "@/lib/geo-landing-pages";
+import { useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export function QueryLandingPage({
   eyebrow,
@@ -25,6 +27,7 @@ export function QueryLandingPage({
   resourceLinks,
   showIntro = true,
 }: QueryLandingPageProps) {
+  const t = useT("geo");
   return (
     <div className="bg-background min-h-screen">
       {showIntro && (
@@ -73,10 +76,10 @@ export function QueryLandingPage({
           <div className="container mx-auto max-w-6xl px-4 md:px-6">
             <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
               <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-                Proof points
+                {t("proof_points")}
               </p>
               <h2 className="text-foreground mt-3 text-2xl font-bold tracking-tight md:text-3xl">
-                Evidence at a glance
+                {t("evidence_at_a_glance")}
               </h2>
               <div className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {proofCards.map((card) => (
@@ -106,7 +109,7 @@ export function QueryLandingPage({
           <div className="container mx-auto max-w-6xl px-4 md:px-6">
             <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
               <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-                Direct comparison
+                {t("direct_comparison")}
               </p>
               <h2 className="text-foreground mt-3 text-2xl font-bold tracking-tight md:text-3xl">
                 {comparisonTitle}
@@ -116,7 +119,7 @@ export function QueryLandingPage({
                   <thead>
                     <tr className="bg-muted/40">
                       <th className="text-foreground px-4 py-4 text-sm font-semibold">
-                        Comparison point
+                        {t("comparison_point")}
                       </th>
                       <th className="text-foreground px-4 py-4 text-sm font-semibold">
                         Moneko
@@ -192,7 +195,7 @@ export function QueryLandingPage({
         <div className="container mx-auto max-w-6xl px-4 md:px-6">
           <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
             <h2 className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-              Frequently asked questions
+              {t("frequently_asked_questions")}
             </h2>
             <div className="mt-6 space-y-4">
               {faqItems.map((item) => (
@@ -217,11 +220,11 @@ export function QueryLandingPage({
         <div className="container mx-auto max-w-6xl px-4 md:px-6">
           <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
             <h2 className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-              Keep exploring
+              {t("keep_exploring")}
             </h2>
             <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {resourceLinks.map((item) => (
-                <a
+                <LocalizedAnchor
                   key={item.href}
                   href={item.href}
                   target={item.href.startsWith("http") ? "_blank" : undefined}
@@ -238,7 +241,7 @@ export function QueryLandingPage({
                   <p className="text-muted-foreground mt-2 text-sm leading-7">
                     {item.description}
                   </p>
-                </a>
+                </LocalizedAnchor>
               ))}
             </div>
           </div>
@@ -255,6 +258,7 @@ function EditorialComparisonSection({
   editorialComparison: EditorialComparison;
   ratingSummary?: RatingSummary;
 }) {
+  const t = useT("geo");
   return (
     <>
       <section className="py-10">
@@ -263,7 +267,7 @@ function EditorialComparisonSection({
             <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
               <div className="max-w-3xl">
                 <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-                  Editorial verdict
+                  {t("editorial_verdict")}
                 </p>
                 <p className="text-foreground mt-3 text-xl leading-8 font-semibold">
                   {editorialComparison.verdict}
@@ -272,12 +276,12 @@ function EditorialComparisonSection({
               <dl className="text-muted-foreground grid shrink-0 gap-2 text-sm">
                 <div>
                   <dt className="text-foreground inline font-semibold">
-                    Updated:{" "}
+                    {t("updated")}{" "}
                   </dt>
                   <dd className="inline">{editorialComparison.updatedAt}</dd>
                 </div>
                 <div>
-                  <dt className="text-foreground inline font-semibold">By: </dt>
+                  <dt className="text-foreground inline font-semibold">{t("by")}{" "}</dt>
                   <dd className="inline">
                     {editorialComparison.author.name} —{" "}
                     {editorialComparison.author.credential}
@@ -285,7 +289,7 @@ function EditorialComparisonSection({
                 </div>
                 <div>
                   <dt className="text-foreground inline font-semibold">
-                    Reviewed by:{" "}
+                    {t("reviewed_by")}{" "}
                   </dt>
                   <dd className="inline">
                     {editorialComparison.reviewer.name} —{" "}
@@ -297,7 +301,7 @@ function EditorialComparisonSection({
 
             <div className="bg-muted/40 border-border/50 mt-6 rounded-2xl border px-5 py-4">
               <p className="text-foreground text-sm leading-7">
-                <strong>Disclosure:</strong> {editorialComparison.disclosure}
+                <strong>{t("disclosure")}</strong> {editorialComparison.disclosure}
               </p>
             </div>
 
@@ -312,8 +316,7 @@ function EditorialComparisonSection({
               ))}
               {ratingSummary && (
                 <div className="bg-background border-border/50 rounded-2xl border px-4 py-4 text-sm leading-7">
-                  <strong>{ratingSummary.rating}/5</strong> from{" "}
-                  {ratingSummary.reviewCount} App Store ratings.
+                  {t.rich("from_app_store_ratings", [<strong>{ratingSummary.rating}/5</strong>], { reviewCount: ratingSummary.reviewCount })}
                 </div>
               )}
             </div>
@@ -325,22 +328,22 @@ function EditorialComparisonSection({
         <div className="container mx-auto max-w-6xl px-4 md:px-6">
           <div className="border-border/60 bg-card rounded-[32px] border p-8 shadow-sm">
             <p className="text-primary text-sm font-semibold tracking-[0.18em] uppercase">
-              Ranked comparison
+              {t("ranked_comparison")}
             </p>
             <h2 className="text-foreground mt-3 text-2xl font-bold tracking-tight md:text-3xl">
-              Compare the leading budgeting apps
+              {t("compare_the_leading_budgeting_apps")}
             </h2>
             <div className="border-border/50 mt-8 overflow-x-auto rounded-3xl border">
               <table className="w-full min-w-[900px] border-collapse text-left">
                 <thead>
                   <tr className="bg-muted/40">
                     {[
-                      "Rank",
-                      "App",
-                      "Best for",
-                      "Free access",
-                      "Current price",
-                      "Platforms",
+                      t("rank"),
+                      t("app"),
+                      t("best_for"),
+                      t("free_access"),
+                      t("current_price"),
+                      t("platforms"),
                     ].map((heading) => (
                       <th
                         key={heading}
@@ -374,7 +377,7 @@ function EditorialComparisonSection({
                         {app.bestFor}
                       </td>
                       <td className="text-muted-foreground px-4 py-4 text-sm leading-7">
-                        {formatFreePlanType(app.freePlanType)}
+                        {t(formatFreePlanType(app.freePlanType))}
                       </td>
                       <td className="text-muted-foreground px-4 py-4 text-sm leading-7">
                         {app.price}
@@ -409,23 +412,23 @@ function EditorialComparisonSection({
               </p>
               <dl className="mt-6 grid gap-3 text-sm">
                 <ComparisonDetail
-                  label={`Price (verified ${app.priceVerifiedAt})`}
+                  label={t("price_verified", { priceVerifiedAt: app.priceVerifiedAt })}
                   value={app.price}
                 />
                 <ComparisonDetail
-                  label="Budgeting method"
+                  label={t("budgeting_method")}
                   value={app.budgetingMethod}
                 />
-                <ComparisonDetail label="Bank sync" value={app.bankSync} />
+                <ComparisonDetail label={t("bank_sync")} value={app.bankSync} />
                 <ComparisonDetail
-                  label="Household support"
+                  label={t("household_support")}
                   value={app.householdSupport}
                 />
-                <ComparisonDetail label="AI" value={app.aiCapabilities} />
+                <ComparisonDetail label={t("ai")} value={app.aiCapabilities} />
               </dl>
               <div className="mt-6 grid gap-5 sm:grid-cols-2">
-                <EditorialList title="Strengths" items={app.strengths} />
-                <EditorialList title="Limitations" items={app.limitations} />
+                <EditorialList title={t("strengths")} items={app.strengths} />
+                <EditorialList title={t("limitations")} items={app.limitations} />
               </div>
               <a
                 href={app.sourceUrl}
@@ -433,7 +436,7 @@ function EditorialComparisonSection({
                 rel="noopener noreferrer"
                 className="text-primary mt-6 inline-flex text-sm font-semibold hover:underline"
               >
-                Verify with {app.sourceLabel}
+                {t.rich("verify_with", [], { sourceLabel: app.sourceLabel })}
               </a>
             </article>
           ))}
@@ -470,13 +473,13 @@ function formatFreePlanType(
 ) {
   switch (type) {
     case "freeForever":
-      return "Free forever";
+      return "free_forever";
     case "freemium":
-      return "Free plan + paid upgrade";
+      return "free_plan_paid_upgrade";
     case "freeTrial":
-      return "Free trial only";
+      return "free_trial_only";
     case "paidOnly":
-      return "Paid only";
+      return "paid_only";
   }
 }
 

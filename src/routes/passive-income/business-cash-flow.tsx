@@ -27,7 +27,11 @@ import { Footer } from "@/components/homepage/footer";
 const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
 
 export const Route = createFileRoute("/passive-income/business-cash-flow")({
-  loader: async () => getPassiveIncomePageOrFallback("business-cash-flow"),
+  loader: async ({ context }) =>
+    context.i18n.localize(
+      context.locale,
+      await getPassiveIncomePageOrFallback("business-cash-flow"),
+    ),
   component: BusinessCashFlowPage,
   staticData: () => ({}),
   head: ({ loaderData }) => {

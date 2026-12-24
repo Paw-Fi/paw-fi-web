@@ -7,39 +7,39 @@ export const monekoSameAs = [
 
 export const monekoAlternateNames = [
   "Moneko AI",
-  "Moneko app",
-  "Moneko budgeting app",
-  "Moneko expense tracker",
-  "Moneyko",
-  "Moneyko budgeting app",
-  "Moneyko expense tracker",
+  "t:app.moneko_app",
+  "t:app.moneko_budgeting_app",
+  "t:app.moneko_expense_tracker",
+  "t:app.moneyko",
+  "t:app.moneyko_budgeting_app",
+  "t:app.moneyko_expense_tracker",
 ];
 
 export const monekoKnowsAbout = [
-  "AI budgeting",
-  "automatic expense tracking",
-  "budgeting app for couples",
-  "email receipt capture",
-  "envelope budgeting",
-  "expense sharing",
-  "free budgeting app",
-  "household budgeting",
-  "personal finance apps",
-  "pocket budgeting",
-  "shared expense tracking",
-  "WhatsApp budgeting",
+  "t:app.ai_budgeting",
+  "t:app.automatic_expense_tracking",
+  "t:app.budgeting_app_for_couples",
+  "t:app.email_receipt_capture",
+  "t:app.envelope_budgeting",
+  "t:app.expense_sharing",
+  "t:app.free_budgeting_app",
+  "t:app.household_budgeting",
+  "t:app.personal_finance_apps",
+  "t:app.pocket_budgeting",
+  "t:app.shared_expense_tracking",
+  "t:app.whatsapp_budgeting",
 ];
 
-export const monekoAvailableLanguages = "Multiple languages";
+export const monekoAvailableLanguages = "t:app.multiple_languages";
 
 export function createMonekoFreeOffer(url = "https://moneko.io/download") {
   return {
     "@type": "Offer",
-    name: "Moneko Free",
+    name: "t:app.moneko_free",
     price: "0",
     priceCurrency: "USD",
     description:
-      "Permanent free plan with AI capture by text, photo, and voice, up to two Spaces, up to two Wallets, and standard support.",
+      "t:app.permanent_free_plan_with_ai_capture_by",
     availability: "https://schema.org/InStock",
     url,
   };

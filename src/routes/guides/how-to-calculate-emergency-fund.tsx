@@ -16,22 +16,26 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute("/guides/how-to-calculate-emergency-fund")(
   {
     // Enable Static Site Generation for this content-heavy guide page
     ssr: "static",
     component: EmergencyFundGuide,
-    head: () => {
+    head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_how-to-calculate-emergency-fund");
       const pageUrl = getCanonicalUrl(
         "/guides/how-to-calculate-emergency-fund",
       );
       const title =
-        "How to Calculate Emergency Fund Amount | Complete Guide 2025 | Moneko";
+        t("how_to_calculate_emergency_fund_amount_complete");
       const description =
-        "Learn how to calculate the right emergency fund amount for your situation. Discover the 3-6 month rule, factors to consider, and calculation methods.";
+        t("learn_how_to_calculate_the_right_emergency");
       const keywords =
-        "emergency fund calculator, how much emergency fund, emergency savings amount, 3 months expenses, 6 months emergency fund";
+        t("emergency_fund_calculator_how_much_emergency");
 
       const meta = seo({
         title,
@@ -55,6 +59,7 @@ export const Route = createFileRoute("/guides/how-to-calculate-emergency-fund")(
 );
 
 function EmergencyFundGuide() {
+  const t = useT("guides_how-to-calculate-emergency-fund");
   const [monthlyExpenses, setMonthlyExpenses] = useState("");
   const [emergencyMonths, setEmergencyMonths] = useState("3");
   const [incomeStability, setIncomeStability] = useState("stable");
@@ -91,32 +96,32 @@ function EmergencyFundGuide() {
   const getProgressCategory = (percent: number) => {
     if (percent >= 100)
       return {
-        category: "Fully Funded",
+        category: t("fully_funded"),
         color: "text-green-600 dark:text-green-400",
-        description: "Excellent - your emergency fund is complete!",
+        description: t("excellent_your_emergency_fund_is_complete"),
       };
     if (percent >= 75)
       return {
-        category: "Nearly Complete",
+        category: t("nearly_complete"),
         color: "text-blue-600 dark:text-blue-400",
-        description: "Great progress - almost there!",
+        description: t("great_progress_almost_there"),
       };
     if (percent >= 50)
       return {
-        category: "Halfway There",
+        category: t("halfway_there"),
         color: "text-yellow-600 dark:text-yellow-400",
-        description: "Good progress - keep going!",
+        description: t("good_progress_keep_going"),
       };
     if (percent >= 25)
       return {
-        category: "Getting Started",
+        category: t("getting_started"),
         color: "text-orange-600 dark:text-orange-400",
-        description: "Good start - stay consistent!",
+        description: t("good_start_stay_consistent"),
       };
     return {
-      category: "Just Beginning",
+      category: t("just_beginning"),
       color: "text-red-600 dark:text-red-400",
-      description: "Time to start building your safety net",
+      description: t("time_to_start_building_your_safety_net"),
     };
   };
 
@@ -126,9 +131,9 @@ function EmergencyFundGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Your Emergency Fund Amount",
+          name: t("how_to_calculate_your_emergency_fund_amount"),
           description:
-            "Complete guide to calculating the right emergency fund size based on your monthly expenses, income stability, and personal circumstances.",
+            t("complete_guide_to_calculating_the_right"),
           totalTime: "PT15M",
           estimatedCost: {
             currency: "USD",
@@ -136,20 +141,20 @@ function EmergencyFundGuide() {
           },
           steps: [
             {
-              name: "Calculate Monthly Essential Expenses",
-              text: "Add up all necessary monthly expenses including housing, food, utilities, minimum debt payments, and essential transportation costs.",
+              name: t("calculate_monthly_essential_expenses"),
+              text: t("add_up_all_necessary_monthly_expenses_including"),
             },
             {
-              name: "Determine Your Target Months",
-              text: "Choose 3-6 months based on job stability: 3 months for stable employment, 6+ months for unstable income or self-employment.",
+              name: t("determine_your_target_months"),
+              text: t("choose_3_6_months_based_on_job"),
             },
             {
-              name: "Apply Personal Risk Factors",
-              text: "Increase target months if you have dependents, work in a volatile industry, or have irregular income patterns.",
+              name: t("apply_personal_risk_factors"),
+              text: t("increase_target_months_if_you_have_dependents"),
             },
             {
-              name: "Calculate Target Amount and Track Progress",
-              text: "Multiply monthly expenses by target months to get your goal. Track progress monthly and adjust as expenses change.",
+              name: t("calculate_target_amount_and_track_progress"),
+              text: t("multiply_monthly_expenses_by_target_months_to"),
             },
           ],
         }}
@@ -160,29 +165,29 @@ function EmergencyFundGuide() {
         type="faq"
         data={[
           {
-            question: "How much should I have in my emergency fund?",
+            question: t("how_much_should_i_have_in_my"),
             answer:
-              "Most financial experts recommend 3-6 months of essential expenses. If you have stable employment and dual income, 3 months may suffice. Self-employed individuals or those with unstable income should aim for 6-9 months.",
+              t("most_financial_experts_recommend_3_6_months"),
           },
           {
-            question: "Should I include all expenses or just essentials?",
+            question: t("should_i_include_all_expenses_or_just"),
             answer:
-              "Base your emergency fund on essential expenses only: housing, food, utilities, minimum debt payments, insurance, and basic transportation. Exclude discretionary spending like dining out, entertainment, and luxury purchases.",
+              t("base_your_emergency_fund_on_essential_expenses"),
           },
           {
-            question: "Where should I keep my emergency fund?",
+            question: t("where_should_i_keep_my_emergency_fund"),
             answer:
-              "Keep emergency funds in easily accessible accounts like high-yield savings accounts, money market accounts, or short-term CDs. Avoid investment accounts where values can fluctuate.",
+              t("keep_emergency_funds_in_easily_accessible"),
           },
           {
-            question: "What if I can't save 3-6 months right away?",
+            question: t("what_if_i_cant_save_3_6"),
             answer:
-              "Start with a mini emergency fund of $500-1,000, then gradually build to your full target. Any amount is better than nothing - even $500 can cover many unexpected expenses.",
+              t("start_with_a_mini_emergency_fund_of"),
           },
           {
-            question: "When should I use my emergency fund?",
+            question: t("when_should_i_use_my_emergency_fund"),
             answer:
-              "Use emergency funds only for true emergencies: job loss, medical emergencies, major home repairs, or car breakdowns. Avoid using it for planned expenses, vacations, or wants vs. needs.",
+              t("use_emergency_funds_only_for_true_emergencies"),
           },
         ]}
       />
@@ -195,38 +200,33 @@ function EmergencyFundGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            How to Calculate Your Emergency Fund Amount
+            {t("how_to_calculate_your_emergency_fund_amount")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Build financial security with the right emergency fund size for your
-            unique situation and risk factors.
+            {t("build_financial_security_with_the_right")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> September 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong> Federal Reserve Emergency Savings
-              Data, Consumer Financial Protection Bureau, Financial Planning
-              Association
+              {t.rich("data_sources_federal_reserve_emergency_savings", [<strong />])}
             </p>
           </div>
 
           {/* Interactive Emergency Fund Calculator */}
           <div className="mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Emergency Fund Calculator
+              {t("emergency_fund_calculator")}
             </h2>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Monthly Essential Expenses ($)
+                    {t("monthly_essential_expenses")}
                   </label>
                   <input
                     type="number"
@@ -236,39 +236,39 @@ function EmergencyFundGuide() {
                     placeholder="3,500"
                   />
                   <p className="mt-1 text-xs text-gray-500">
-                    Housing, food, utilities, minimum debt payments, insurance
+                    {t("housing_food_utilities_minimum_debt_payments")}
                   </p>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Base Target Months
+                    {t("base_target_months")}
                   </label>
                   <select
                     value={emergencyMonths}
                     onChange={(e) => setEmergencyMonths(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="3">3 months</option>
-                    <option value="4">4 months</option>
-                    <option value="5">5 months</option>
-                    <option value="6">6 months</option>
+                    <option value="3">{t("3_months")}</option>
+                    <option value="4">{t("4_months")}</option>
+                    <option value="5">{t("5_months")}</option>
+                    <option value="6">{t("6_months")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Income Stability
+                    {t("income_stability")}
                   </label>
                   <select
                     value={incomeStability}
                     onChange={(e) => setIncomeStability(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="stable">Stable employment</option>
-                    <option value="unstable">Unstable/seasonal work</option>
+                    <option value="stable">{t("stable_employment")}</option>
+                    <option value="unstable">{t("unstable_seasonal_work")}</option>
                     <option value="self-employed">
-                      Self-employed/freelance
+                      {t("self_employed_freelance")}
                     </option>
                   </select>
                 </div>
@@ -277,23 +277,23 @@ function EmergencyFundGuide() {
               <div className="space-y-4">
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Number of Dependents
+                    {t("number_of_dependents")}
                   </label>
                   <select
                     value={dependents}
                     onChange={(e) => setDependents(e.target.value)}
                     className="text-foreground dark:text-dark-foreground w-full rounded-lg border border-gray-300 bg-white p-3 dark:border-gray-600 dark:bg-gray-800"
                   >
-                    <option value="0">No dependents</option>
-                    <option value="1">1 dependent</option>
-                    <option value="2">2 dependents</option>
-                    <option value="3">3+ dependents</option>
+                    <option value="0">{t("no_dependents")}</option>
+                    <option value="1">{t("1_dependent")}</option>
+                    <option value="2">{t("2_dependents")}</option>
+                    <option value="3">{t("3_dependents")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-foreground dark:text-dark-foreground mb-2 block text-sm font-medium">
-                    Current Emergency Savings ($)
+                    {t("current_emergency_savings")}
                   </label>
                   <input
                     type="number"
@@ -310,30 +310,30 @@ function EmergencyFundGuide() {
               <div className="mt-8 grid gap-6 md:grid-cols-2">
                 <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                   <h3 className="mb-3 font-semibold text-blue-800 dark:text-blue-300">
-                    Your Emergency Fund Target
+                    {t("your_emergency_fund_target")}
                   </h3>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between">
-                      <span>Adjusted Target Months:</span>
+                      <span>{t("adjusted_target_months")}</span>
                       <span className="font-semibold">
                         {calculation.monthsNeeded.toFixed(1)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Target Amount:</span>
+                      <span>{t("target_amount")}</span>
                       <span className="font-semibold">
                         ${calculation.targetAmount.toLocaleString()}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Current Savings:</span>
+                      <span>{t("current_savings")}</span>
                       <span className="font-semibold">
                         ${calculation.currentSavings.toLocaleString()}
                       </span>
                     </div>
                     <hr className="my-2 border-blue-200 dark:border-blue-700" />
                     <div className="flex justify-between text-base font-bold">
-                      <span>Remaining Needed:</span>
+                      <span>{t("remaining_needed")}</span>
                       <span className="text-blue-600 dark:text-blue-400">
                         ${calculation.remaining.toLocaleString()}
                       </span>
@@ -343,12 +343,12 @@ function EmergencyFundGuide() {
 
                 <div className="rounded-lg bg-green-50 p-4 dark:bg-green-900/20">
                   <h3 className="mb-3 font-semibold text-green-800 dark:text-green-300">
-                    Progress Status
+                    {t("progress_status")}
                   </h3>
                   <div className="space-y-3">
                     <div>
                       <div className="mb-1 flex justify-between">
-                        <span className="text-sm">Progress</span>
+                        <span className="text-sm">{t("progress")}</span>
                         <span className="text-sm font-semibold">
                           {calculation.percentComplete.toFixed(1)}%
                         </span>
@@ -387,85 +387,85 @@ function EmergencyFundGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Emergency Fund Calculation Key Takeaways"
+              title={t("emergency_fund_calculation_key_takeaways")}
               points={[
-                "Base emergency fund on essential monthly expenses, not total income or all expenses",
-                "Target 3-6 months for stable employment, 6-9 months for self-employed or unstable income",
-                "Add extra months if you have dependents or work in volatile industries",
-                "Start with $500-1,000 mini emergency fund, then build to full target gradually",
-                "Keep emergency funds in easily accessible, low-risk accounts like high-yield savings",
-                "Review and adjust target amount annually as expenses and circumstances change",
+                t("base_emergency_fund_on_essential_monthly"),
+                t("target_3_6_months_for_stable_employment"),
+                t("add_extra_months_if_you_have_dependents"),
+                t("start_with_500_1_000_mini_emergency"),
+                t("keep_emergency_funds_in_easily_accessible_low"),
+                t("review_and_adjust_target_amount_annually_as"),
               ]}
             />
 
             <QuickFacts
-              title="Emergency Fund Quick Facts"
+              title={t("emergency_fund_quick_facts")}
               facts={[
                 {
-                  label: "Recommended Amount",
-                  value: "3-6 months expenses",
-                  description: "Based on job stability and dependents",
+                  label: t("recommended_amount"),
+                  value: t("3_6_months_expenses"),
+                  description: t("based_on_job_stability_and_dependents"),
                 },
                 {
-                  label: "Essential Expenses Only",
-                  value: "$2,500-4,500/month",
+                  label: t("essential_expenses_only"),
+                  value: t("2_500_4_500_month"),
                   description:
-                    "Average for housing, food, utilities, minimum payments",
+                    t("average_for_housing_food_utilities_minimum"),
                 },
                 {
-                  label: "Time to Build",
-                  value: "12-24 months",
-                  description: "Saving $200-500 monthly toward emergency fund",
+                  label: t("time_to_build"),
+                  value: t("12_24_months"),
+                  description: t("saving_200_500_monthly_toward_emergency_fund"),
                 },
                 {
-                  label: "Best Account Type",
-                  value: "High-yield savings",
-                  description: "4.0-5.0% APY with easy access in 2025",
+                  label: t("best_account_type"),
+                  value: t("high_yield_savings"),
+                  description: t("4_0_5_0_apy_with_easy"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Emergency Fund Building at a Glance"
+              title={t("emergency_fund_building_at_a_glance")}
               items={[
                 {
-                  category: "What to Include",
+                  category: t("what_to_include"),
                   details:
-                    "Housing, food, utilities, minimum debt payments, insurance, transportation, basic healthcare costs",
+                    t("housing_food_utilities_minimum_debt_payments_2"),
                 },
                 {
-                  category: "What to Exclude",
+                  category: t("what_to_exclude"),
                   details:
-                    "Dining out, entertainment, subscriptions, hobbies, travel, luxury purchases, extra debt payments",
+                    t("dining_out_entertainment_subscriptions_hobbies"),
                 },
                 {
-                  category: "Target Timeline",
+                  category: t("target_timeline"),
                   details:
-                    "Build $1,000 starter fund first, then 3-6 months expenses over 12-24 months",
+                    t("build_1_000_starter_fund_first_then"),
                 },
                 {
-                  category: "Storage Location",
+                  category: t("storage_location"),
                   details:
-                    "High-yield savings account, money market account, or short-term CD for accessibility",
+                    t("high_yield_savings_account_money_market_account"),
                 },
                 {
-                  category: "When to Use",
+                  category: t("when_to_use"),
                   details:
-                    "Job loss, medical emergencies, major home/car repairs, unexpected essential expenses only",
+                    t("job_loss_medical_emergencies_major_home_car"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Smart Emergency Fund Building Strategies"
+              title={t("smart_emergency_fund_building_strategies")}
               level="beginner"
               tips={[
-                "Automate savings to build your emergency fund consistently - set up automatic transfers after each paycheck",
-                "Start with any amount you can afford, even $25/week adds up to $1,300 per year",
-                "Use windfalls like tax refunds, bonuses, or gifts to jumpstart your emergency fund",
-                "Keep emergency funds separate from checking accounts to avoid temptation to spend",
-                "Reassess your target amount annually - life changes may require adjusting your goal",
-                "Consider a high-yield savings account earning 4-5% APY to help your fund grow while accessible",
+                t("automate_savings_to_build_your_emergency_fund"),
+                t("start_with_any_amount_you_can_afford"),
+                t("use_windfalls_like_tax_refunds_bonuses_or"),
+                t("keep_emergency_funds_separate_from_checking"),
+                t("reassess_your_target_amount_annually_life"),
+                t("consider_a_high_yield_savings_account_earning"),
               ]}
             />
           </div>
@@ -473,31 +473,30 @@ function EmergencyFundGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Start Building Your Emergency Fund Today
+              {t("start_building_your_emergency_fund_today")}
             </h2>
             <p className="mb-6">
-              Use our savings goal calculator to create a plan for building your
-              emergency fund systematically.
+              {t("use_our_savings_goal_calculator_to_create")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/saving-goals-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-orange-600 transition-colors hover:bg-gray-100"
               >
-                Savings Goal Calculator
-              </a>
-              <a
+                {t("savings_goal_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-orange-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-orange-700"
               >
-                Growth Calculator
-              </a>
+                {t("growth_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/how-to-calculate-emergency-fund",
             )}

@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { BorderBeam } from "@/components/ui/border-beam";
+import { useT } from "@/i18n/react";
 
 export interface PricingCardsGridProps {
   isYearly: boolean;
@@ -20,23 +21,24 @@ export function PricingCardsGrid({
   freePrice,
   onSubscribe,
 }: PricingCardsGridProps) {
+  const t = useT("pricing");
   const freeFeatures = [
-    "AI expense capture (Text, Photo, Voice)",
-    "Up to 2 Spaces",
-    "Up to 2 Wallets",
-    "Standard Support",
+    t("ai_expense_capture_text_photo_voice"),
+    t("up_to_2_spaces"),
+    t("up_to_2_wallets"),
+    t("standard_support"),
   ];
 
   const plusFeatures = [
-    "Unlimited AI expense capture",
-    "Unlimited Spaces & Wallets",
-    "WhatsApp + Telegram tracking",
-    "Email receipt import",
-    "Health report details & AI scenarios",
-    "Bank Sync (US & Canada)",
-    "Multi-currency & live rates",
-    "App Lock",
-    "Priority support",
+    t("unlimited_ai_expense_capture"),
+    t("unlimited_spaces_wallets"),
+    t("whatsapp_telegram_tracking"),
+    t("email_receipt_import"),
+    t("health_report_details_ai_scenarios"),
+    t("bank_sync_us_canada"),
+    t("multi_currency_live_rates"),
+    t("app_lock"),
+    t("priority_support"),
   ];
 
   const currentPlusTier = isYearly ? pyTier : pmTier;
@@ -45,19 +47,19 @@ export function PricingCardsGrid({
     <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-stretch gap-6 md:grid-cols-3">
       {/* Free Card */}
       <div className="bg-card border-border text-card-foreground relative flex flex-col rounded-3xl border p-6 shadow-sm sm:p-8 dark:border-white/10 dark:bg-[#111111] dark:text-white">
-        <h3 className="mb-4 text-xl font-medium sm:text-2xl">Free</h3>
+        <h3 className="mb-4 text-xl font-medium sm:text-2xl">{t("free")}</h3>
         <div className="mb-1 flex items-baseline gap-1">
           <span className="text-5xl font-bold">{freePrice}</span>
         </div>
         <p className="text-muted-foreground mb-6 text-sm dark:text-white/50">
-          Free forever
+          {t("free_forever")}
         </p>
 
         <button
           onClick={() => onSubscribe("free")}
           className="bg-muted hover:bg-muted/80 text-foreground border-border mb-8 w-full rounded-xl border py-3 text-sm font-semibold transition-colors dark:border-white/10 dark:bg-[#1A1A1A] dark:hover:bg-[#252525]"
         >
-          Get Started
+          {t("get_started")}
         </button>
 
         <ul className="flex-1 space-y-4">
@@ -78,12 +80,12 @@ export function PricingCardsGrid({
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h3 className="mt-1 text-xl font-semibold sm:text-2xl">
-              {isYearly ? "Annual Plan" : "Monthly Plan"}
+              {isYearly ? t("annual_plan_2") : t("monthly_plan")}
             </h3>
           </div>
           {isYearly && (
             <span className="bg-primary/10 text-primary rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide uppercase">
-              Best value
+              {t("best_value")}
             </span>
           )}
         </div>
@@ -92,23 +94,23 @@ export function PricingCardsGrid({
             {isYearly ? pyTier.effectiveMonthlyPrice : pmTier.priceMonthly}
           </span>
           <span className="text-muted-foreground ml-1 text-sm dark:text-white/50">
-            / Month
+            {t("month")}
           </span>
         </div>
         <p className="text-muted-foreground mb-6 text-sm dark:text-white/50">
           {isYearly
-            ? `${pyTier.priceMonthly} billed annually upfront`
-            : "Cancel anytime"}
+            ? t("billed_annually_upfront", { priceMonthly: pyTier.priceMonthly })
+            : t("cancel_anytime")}
         </p>
 
         <button
           onClick={() => onSubscribe(isYearly ? "plus_yearly" : "plus_monthly")}
           className="bg-primary hover:bg-primary/90 text-primary-foreground mb-2 w-full rounded-xl py-3 text-sm font-semibold transition-colors dark:bg-[#E5E5E5] dark:text-black dark:hover:bg-white"
         >
-          Subscribe to Plus
+          {t("subscribe_to_plus")}
         </button>
         <p className="text-muted-foreground mb-8 text-center text-xs dark:text-white/40">
-          {isYearly ? "Paid upfront · Renews yearly" : "Cancel anytime"}
+          {isYearly ? t("paid_upfront_renews_yearly") : t("cancel_anytime")}
         </p>
 
         <ul className="flex-1 space-y-4">
@@ -130,7 +132,7 @@ export function PricingCardsGrid({
 
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-xl font-bold sm:text-2xl">Lifetime</h3>            
+            <h3 className="text-xl font-bold sm:text-2xl">{t("lifetime")}</h3>            
           </div>
         </div>
 
@@ -141,7 +143,7 @@ export function PricingCardsGrid({
           
         </div>
         <p className="text-muted-foreground mb-4 text-xs font-medium dark:text-white/50">
-           Pay once · Yours forever
+           {t("pay_once_yours_forever")}
         </p>
 
 
@@ -149,10 +151,10 @@ export function PricingCardsGrid({
           onClick={() => onSubscribe("plus_lifetime")}
           className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white py-3.5 px-4 text-sm font-bold shadow-md transition-all duration-200 active:scale-[0.99] cursor-pointer hover:shadow-orange-500/20"
         >
-          Get Lifetime Access
+          {t("get_lifetime_access")}
         </button>
         <p className="text-muted-foreground mb-6 text-center text-xs dark:text-white/40">
-          One-time payment · 30-day money-back guarantee
+          {t("one_time_payment_30_day_money_back")}
         </p>
         <ul className="flex-1 space-y-3.5">
           {plusFeatures.map((feature, i) => (

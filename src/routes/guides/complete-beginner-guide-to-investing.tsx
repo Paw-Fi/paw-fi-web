@@ -17,6 +17,9 @@ import {
   RelatedResources,
   getRelatedResourcesForGuide,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 export const Route = createFileRoute(
   "/guides/complete-beginner-guide-to-investing",
@@ -24,15 +27,16 @@ export const Route = createFileRoute(
   // Enable Static Site Generation for this content-heavy guide page
   ssr: "static",
   component: CompleteInvestingGuide,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "guides_complete-beginner-guide-to-investing");
     const pageUrl = getCanonicalUrl(
       "/guides/complete-beginner-guide-to-investing",
     );
-    const title = "Beginner's Guide to Investing 2025 | Step-by-Step | Moneko";
+    const title = t("beginners_guide_to_investing_2025_step_by");
     const description =
-      "Learn to start investing from scratch. Complete guide covering investment basics, portfolio allocation, and step-by-step strategy for beginners.";
+      t("learn_to_start_investing_from_scratch_complete");
     const keywords =
-      "beginner investing guide, how to start investing, investment basics, stock market for beginners, portfolio allocation, investment strategy 2025";
+      t("beginner_investing_guide_how_to_start_investing");
 
     const meta = seo({
       title,
@@ -55,49 +59,50 @@ export const Route = createFileRoute(
 });
 
 function CompleteInvestingGuide() {
+  const t = useT("guides_complete-beginner-guide-to-investing");
   const [selectedRiskLevel, setSelectedRiskLevel] = useState("moderate");
 
   const portfolioAllocations: Record<string, PortfolioAllocation> = {
     conservative: {
-      title: "Conservative (Low Risk)",
-      description: "Prioritizes capital preservation over growth",
+      title: t("conservative_low_risk"),
+      description: t("prioritizes_capital_preservation_over_growth"),
       allocation: {
-        "Bonds/Fixed Income": 70,
-        "Large-Cap Stocks": 20,
-        "Cash/Money Market": 10,
+        [t("bonds_slash_fixed_income")]: 70,
+        [t("large_cap_stocks")]: 20,
+        [t("cash_money_market")]: 10,
       },
-      expectedReturn: "4-6% annually",
+      expectedReturn: t("4_6_annually"),
       bestFor:
-        "Pre-retirees, risk-averse investors, short-term goals (1-5 years)",
-      riskLevel: "Low volatility, lower potential returns",
+        t("pre_retirees_risk_averse_investors_short_term"),
+      riskLevel: t("low_volatility_lower_potential_returns"),
     },
     moderate: {
-      title: "Moderate (Balanced Risk)",
-      description: "Balances growth potential with stability",
+      title: t("moderate_balanced_risk"),
+      description: t("balances_growth_potential_with_stability"),
       allocation: {
-        "Large-Cap Stocks": 40,
-        "Bonds/Fixed Income": 35,
-        "International Stocks": 15,
-        "Small-Cap Stocks": 10,
+        [t("large_cap_stocks")]: 40,
+        [t("bonds_slash_fixed_income")]: 35,
+        [t("international_stocks")]: 15,
+        [t("small_cap_stocks")]: 10,
       },
-      expectedReturn: "6-8% annually",
+      expectedReturn: t("6_8_annually"),
       bestFor:
-        "Mid-career investors, balanced approach, medium-term goals (5-15 years)",
-      riskLevel: "Moderate volatility, balanced risk-return",
+        t("mid_career_investors_balanced_approach_medium"),
+      riskLevel: t("moderate_volatility_balanced_risk_return"),
     },
     aggressive: {
-      title: "Aggressive (High Growth)",
-      description: "Maximizes growth potential, accepts higher volatility",
+      title: t("aggressive_high_growth"),
+      description: t("maximizes_growth_potential_accepts_higher"),
       allocation: {
-        "Large-Cap Stocks": 50,
-        "International Stocks": 25,
-        "Small-Cap Stocks": 15,
-        "Bonds/Fixed Income": 10,
+        [t("large_cap_stocks")]: 50,
+        [t("international_stocks")]: 25,
+        [t("small_cap_stocks")]: 15,
+        [t("bonds_slash_fixed_income")]: 10,
       },
-      expectedReturn: "8-10% annually",
+      expectedReturn: t("8_10_annually"),
       bestFor:
-        "Young investors, long-term goals (15+ years), high risk tolerance",
-      riskLevel: "High volatility, higher potential returns",
+        t("young_investors_long_term_goals_15_years"),
+      riskLevel: t("high_volatility_higher_potential_returns"),
     },
   };
 
@@ -107,9 +112,9 @@ function CompleteInvestingGuide() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Start Investing as a Complete Beginner",
+          name: t("how_to_start_investing_as_a_complete"),
           description:
-            "Step-by-step guide to start investing from scratch, including setting goals, choosing investments, and building a diversified portfolio.",
+            t("step_by_step_guide_to_start_investing"),
           totalTime: "PT30M",
           estimatedCost: {
             currency: "USD",
@@ -117,32 +122,32 @@ function CompleteInvestingGuide() {
           },
           steps: [
             {
-              name: "Set Clear Financial Goals",
-              text: "Define your investment timeline, risk tolerance, and financial objectives (retirement, emergency fund, major purchases).",
+              name: t("set_clear_financial_goals"),
+              text: t("define_your_investment_timeline_risk_tolerance"),
             },
             {
-              name: "Build Emergency Fund First",
-              text: "Save 3-6 months of expenses in high-yield savings account before investing in volatile markets.",
+              name: t("build_emergency_fund_first"),
+              text: t("save_3_6_months_of_expenses_in"),
             },
             {
-              name: "Choose Investment Account Type",
-              text: "Select between taxable brokerage, IRA, or 401(k) based on your goals and tax situation.",
+              name: t("choose_investment_account_type"),
+              text: t("select_between_taxable_brokerage_ira_or_401"),
             },
             {
-              name: "Determine Asset Allocation",
-              text: "Decide on mix of stocks, bonds, and other investments based on age, risk tolerance, and timeline.",
+              name: t("determine_asset_allocation"),
+              text: t("decide_on_mix_of_stocks_bonds_and"),
             },
             {
-              name: "Select Low-Cost Investments",
-              text: "Choose diversified index funds or ETFs with expense ratios below 0.20% for core holdings.",
+              name: t("select_low_cost_investments"),
+              text: t("choose_diversified_index_funds_or_etfs_with"),
             },
             {
-              name: "Start Investing and Automate",
-              text: "Begin with affordable amounts, set up automatic investing, and stay consistent over time.",
+              name: t("start_investing_and_automate"),
+              text: t("begin_with_affordable_amounts_set_up_automatic"),
             },
             {
-              name: "Monitor and Rebalance",
-              text: "Review portfolio quarterly, rebalance annually, and adjust as circumstances change.",
+              name: t("monitor_and_rebalance"),
+              text: t("review_portfolio_quarterly_rebalance_annually"),
             },
           ],
         }}
@@ -152,13 +157,13 @@ function CompleteInvestingGuide() {
       <StructuredData
         type="article"
         data={{
-          headline: "Complete Beginner's Guide to Investing in 2025",
+          headline: t("complete_beginners_guide_to_investing_in_2025"),
           description:
-            "Comprehensive step-by-step guide covering investment fundamentals, portfolio construction, risk management, and long-term wealth building strategies for beginners.",
+            t("comprehensive_step_by_step_guide_covering"),
           author: {
             "@type": "Person",
-            name: "Sabina Shao",
-            jobTitle: "CEO & Financial Education Expert",
+            name: t("sabina_shao"),
+            jobTitle: t("ceo_financial_education_expert"),
             url: "https://moneko.io/about#team",
           },
           publisher: {
@@ -171,7 +176,7 @@ function CompleteInvestingGuide() {
           ),
           wordCount: 3200,
           timeRequired: "PT15M",
-          educationalLevel: "Beginner",
+          educationalLevel: t("beginner"),
           isAccessibleForFree: true,
           speakable: {
             "@type": "SpeakableSpecification",
@@ -189,34 +194,34 @@ function CompleteInvestingGuide() {
         type="faq"
         data={[
           {
-            question: "How much money do I need to start investing?",
+            question: t("how_much_money_do_i_need_to"),
             answer:
-              "You can start investing with as little as $1 through fractional shares at many brokerages. However, it's recommended to have $500-$1,000 to properly diversify with low-cost index funds. First ensure you have an emergency fund and no high-interest debt.",
+              t("you_can_start_investing_with_as_little"),
           },
           {
-            question: "What should a beginner invest in first?",
+            question: t("what_should_a_beginner_invest_in_first"),
             answer:
-              "Beginners should start with low-cost, diversified index funds or ETFs that track the S&P 500 or total stock market. These provide instant diversification across hundreds of companies with minimal fees (typically 0.03-0.20% expense ratios).",
+              t("beginners_should_start_with_low_cost_diversified"),
           },
           {
-            question: "Should I invest if I have debt?",
+            question: t("should_i_invest_if_i_have_debt"),
             answer:
-              "Pay off high-interest debt (credit cards, personal loans above 8-10%) before investing. Low-interest debt like mortgages or student loans under 6% can be paid simultaneously with investing, as market returns historically exceed these rates.",
+              t("pay_off_high_interest_debt_credit_cards"),
           },
           {
-            question: "What's the difference between stocks and bonds?",
+            question: t("whats_the_difference_between_stocks_and_bonds"),
             answer:
-              "Stocks represent ownership in companies and offer higher growth potential but more volatility. Bonds are loans to companies/governments offering steady income and lower risk. A typical portfolio includes both for diversification.",
+              t("stocks_represent_ownership_in_companies_and"),
           },
           {
-            question: "How often should I check my investments?",
+            question: t("how_often_should_i_check_my_investments"),
             answer:
-              "Review your portfolio quarterly for major changes, rebalance annually to maintain target allocation, but avoid daily checking which can lead to emotional decisions. Long-term investing requires patience and consistency.",
+              t("review_your_portfolio_quarterly_for_major"),
           },
           {
-            question: "What's the best investment app for beginners?",
+            question: t("whats_the_best_investment_app_for_beginners"),
             answer:
-              "Popular beginner-friendly platforms include Fidelity, Vanguard, and Charles Schwab for commission-free trading and low-cost index funds. Choose based on available investments, fees, and educational resources rather than flashy features.",
+              t("popular_beginner_friendly_platforms_include"),
           },
         ]}
       />
@@ -229,29 +234,26 @@ function CompleteInvestingGuide() {
 
         <div className="mx-auto max-w-4xl">
           <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-            Complete Beginner's Guide to Investing in 2025
+            {t("complete_beginners_guide_to_investing_in_2025")}
           </h1>
           <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-            Learn to invest from scratch with this comprehensive, step-by-step
-            guide to building long-term wealth.
+            {t("learn_to_invest_from_scratch_with_this")}
           </p>
 
           {/* Content Attribution */}
           <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
             <p className="mb-1">
-              <strong>Last Updated:</strong> January 7, 2025 |{" "}
-              <strong>Reviewed by:</strong> Sabina Shao, CEO & Financial
-              Education Expert
+              {t.rich("last_updated_january_7_2025_reviewed_by", [<strong />, <strong />])}
             </p>
             <p>
-              <strong>Data Sources:</strong>{" "}
+              <strong>{t("data_sources")}</strong>{" "}
               <a
                 href="https://www.sec.gov/investor/pubs/ininvest.htm"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                SEC Investor Publications
+                {t("sec_investor_publications")}
               </a>
               ,{" "}
               <a
@@ -260,7 +262,7 @@ function CompleteInvestingGuide() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Bogleheads Investment Guide
+                {t("bogleheads_investment_guide")}
               </a>
               ,{" "}
               <a
@@ -269,7 +271,7 @@ function CompleteInvestingGuide() {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline dark:text-blue-400"
               >
-                Morningstar Investment Research
+                {t("morningstar_investment_research")}
               </a>
             </p>
           </div>
@@ -277,57 +279,57 @@ function CompleteInvestingGuide() {
           {/* Investment Basics Section */}
           <div className="investment-basics mb-12 rounded-xl border border-blue-200 bg-blue-50/50 p-6 backdrop-blur-sm dark:border-blue-700 dark:bg-blue-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-blue-800 dark:text-blue-300">
-              Investment Fundamentals: What You Need to Know
+              {t("investment_fundamentals_what_you_need_to_know")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-3 text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Core Investment Types
+                  {t("core_investment_types")}
                 </h3>
                 <div className="space-y-3 text-sm">
                   <div>
                     <div className="flex justify-between font-medium">
-                      <span>Stocks (Equities)</span>
+                      <span>{t("stocks_equities")}</span>
                       <span className="text-green-600 dark:text-green-400">
-                        ~10%/year
+                        {t("10_year")}
                       </span>
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">
-                      Ownership in companies, higher growth potential
+                      {t("ownership_in_companies_higher_growth_potential")}
                     </p>
                   </div>
                   <div>
                     <div className="flex justify-between font-medium">
-                      <span>Bonds (Fixed Income)</span>
+                      <span>{t("bonds_fixed_income")}</span>
                       <span className="text-blue-600 dark:text-blue-400">
-                        ~4%/year
+                        {t("4_year")}
                       </span>
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">
-                      Loans to companies/governments, steady income
+                      {t("loans_to_companies_governments_steady_income")}
                     </p>
                   </div>
                   <div>
                     <div className="flex justify-between font-medium">
-                      <span>Real Estate (REITs)</span>
+                      <span>{t("real_estate_reits")}</span>
                       <span className="text-purple-600 dark:text-purple-400">
-                        ~8%/year
+                        {t("8_year")}
                       </span>
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">
-                      Property investments through public funds
+                      {t("property_investments_through_public_funds")}
                     </p>
                   </div>
                   <div>
                     <div className="flex justify-between font-medium">
-                      <span>Cash/Money Market</span>
+                      <span>{t("cash_money_market")}</span>
                       <span className="text-yellow-600 dark:text-yellow-400">
-                        ~5%/year
+                        {t("5_year")}
                       </span>
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">
-                      Low-risk, liquid savings with modest returns
+                      {t("low_risk_liquid_savings_with_modest_returns")}
                     </p>
                   </div>
                 </div>
@@ -335,42 +337,37 @@ function CompleteInvestingGuide() {
 
               <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
                 <h3 className="mb-3 text-lg font-bold text-gray-800 dark:text-gray-200">
-                  Key Investment Principles
+                  {t("key_investment_principles")}
                 </h3>
                 <ul className="space-y-2 text-sm text-gray-700 dark:text-gray-300">
                   <li className="flex items-start">
                     <span className="mr-2 text-green-500">✓</span>
                     <span>
-                      <strong>Diversification:</strong> Spread risk across asset
-                      types and companies
+                      {t.rich("diversification_spread_risk_across_asset_types", [<strong />])}
                     </span>
                   </li>
                   <li className="flex items-start">
                     <span className="mr-2 text-green-500">✓</span>
                     <span>
-                      <strong>Time in Market:</strong> Long-term investing beats
-                      market timing
+                      {t.rich("time_in_market_long_term_investing_beats", [<strong />])}
                     </span>
                   </li>
                   <li className="flex items-start">
                     <span className="mr-2 text-green-500">✓</span>
                     <span>
-                      <strong>Low Costs:</strong> Minimize fees to maximize
-                      returns
+                      {t.rich("low_costs_minimize_fees_to_maximize_returns", [<strong />])}
                     </span>
                   </li>
                   <li className="flex items-start">
                     <span className="mr-2 text-green-500">✓</span>
                     <span>
-                      <strong>Compound Growth:</strong> Reinvest returns for
-                      exponential growth
+                      {t.rich("compound_growth_reinvest_returns_for_exponential", [<strong />])}
                     </span>
                   </li>
                   <li className="flex items-start">
                     <span className="mr-2 text-green-500">✓</span>
                     <span>
-                      <strong>Risk Management:</strong> Match risk level to
-                      timeline and tolerance
+                      {t.rich("risk_management_match_risk_level_to_timeline", [<strong />])}
                     </span>
                   </li>
                 </ul>
@@ -378,23 +375,18 @@ function CompleteInvestingGuide() {
             </div>
 
             <p className="mt-4 text-center text-xs text-gray-500 dark:text-gray-400">
-              Historical returns based on data from{" "}
-              <a
+              {t.rich("historical_returns_based_on_data_from_nyu", [<a
                 href="https://www.stern.nyu.edu/~adamodar/pc/datasets/histretSP.xls"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:underline dark:text-blue-400"
-              >
-                NYU Stern Historical Returns
-              </a>{" "}
-              (1928-2024)
+                className="text-blue-600 hover:underline dark:text-blue-400" />])}
             </p>
           </div>
 
           {/* Portfolio Allocation Interactive Section */}
           <div className="portfolio-allocation mb-12 rounded-xl border border-gray-200 bg-white/50 p-6 backdrop-blur-sm dark:border-gray-700 dark:bg-slate-900/50">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-              Portfolio Allocation by Risk Level
+              {t("portfolio_allocation_by_risk_level")}
             </h2>
 
             <div className="mb-6 flex flex-wrap justify-center gap-2">
@@ -424,7 +416,7 @@ function CompleteInvestingGuide() {
               <div className="grid gap-6 md:grid-cols-2">
                 <div>
                   <h4 className="mb-3 font-semibold text-gray-700 dark:text-gray-300">
-                    Asset Allocation
+                    {t("asset_allocation")}
                   </h4>
                   <div className="space-y-2">
                     {Object.entries(
@@ -456,7 +448,7 @@ function CompleteInvestingGuide() {
                 <div className="space-y-3">
                   <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                     <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Expected Return
+                      {t("expected_return")}
                     </div>
                     <div className="text-lg font-bold text-green-600 dark:text-green-400">
                       {portfolioAllocations[selectedRiskLevel].expectedReturn}
@@ -464,7 +456,7 @@ function CompleteInvestingGuide() {
                   </div>
                   <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                     <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Best For
+                      {t("best_for")}
                     </div>
                     <div className="text-sm text-gray-600 dark:text-gray-400">
                       {portfolioAllocations[selectedRiskLevel].bestFor}
@@ -472,7 +464,7 @@ function CompleteInvestingGuide() {
                   </div>
                   <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                     <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Risk Level
+                      {t("risk_level")}
                     </div>
                     <div className="text-sm text-gray-600 dark:text-gray-400">
                       {portfolioAllocations[selectedRiskLevel].riskLevel}
@@ -486,7 +478,7 @@ function CompleteInvestingGuide() {
           {/* Step-by-Step Getting Started Guide */}
           <div className="getting-started-steps mb-12">
             <h2 className="text-foreground dark:text-dark-foreground mb-6 text-2xl font-bold">
-              7-Step Investment Action Plan for Beginners
+              {t("7_step_investment_action_plan_for_beginners")}
             </h2>
 
             <div className="space-y-6">
@@ -495,22 +487,21 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     1
                   </span>
-                  Establish Financial Foundation
+                  {t("establish_financial_foundation")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Before investing, ensure you have basic financial stability:
+                  {t("before_investing_ensure_you_have_basic_financial")}
                 </p>
                 <ul className="list-disc space-y-1 pl-6 text-gray-700 dark:text-gray-300">
                   <li>
-                    Emergency fund of 3-6 months expenses in high-yield savings
+                    {t("emergency_fund_of_3_6_months_expenses")}
                   </li>
                   <li>
-                    Pay off high-interest debt (credit cards, personal loans
-                    above 8%)
+                    {t("pay_off_high_interest_debt_credit_cards_2")}
                   </li>
-                  <li>Stable income and manageable monthly expenses</li>
+                  <li>{t("stable_income_and_manageable_monthly_expenses")}</li>
                   <li>
-                    Employer 401(k) contribution to get full company match
+                    {t("employer_401_k_contribution_to_get_full")}
                   </li>
                 </ul>
               </div>
@@ -520,34 +511,34 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     2
                   </span>
-                  Define Investment Goals and Timeline
+                  {t("define_investment_goals_and_timeline")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Determine your investment objectives and time horizon:
+                  {t("determine_your_investment_objectives_and_time")}
                 </p>
                 <div className="grid gap-4 text-sm md:grid-cols-3">
                   <div className="rounded-lg bg-green-50 p-3 dark:bg-green-900/20">
                     <div className="font-semibold text-green-800 dark:text-green-300">
-                      Long-term (15+ years)
+                      {t("long_term_15_years")}
                     </div>
                     <div className="text-green-600 dark:text-green-400">
-                      Retirement, children's education
+                      {t("retirement_childrens_education")}
                     </div>
                   </div>
                   <div className="rounded-lg bg-yellow-50 p-3 dark:bg-yellow-900/20">
                     <div className="font-semibold text-yellow-800 dark:text-yellow-300">
-                      Medium-term (5-15 years)
+                      {t("medium_term_5_15_years")}
                     </div>
                     <div className="text-yellow-600 dark:text-yellow-400">
-                      Home down payment, major purchase
+                      {t("home_down_payment_major_purchase")}
                     </div>
                   </div>
                   <div className="rounded-lg bg-red-50 p-3 dark:bg-red-900/20">
                     <div className="font-semibold text-red-800 dark:text-red-300">
-                      Short-term (1-5 years)
+                      {t("short_term_1_5_years")}
                     </div>
                     <div className="text-red-600 dark:text-red-400">
-                      Emergency fund, near-term goals
+                      {t("emergency_fund_near_term_goals")}
                     </div>
                   </div>
                 </div>
@@ -558,37 +549,34 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     3
                   </span>
-                  Choose Your Investment Account
+                  {t("choose_your_investment_account")}
                 </h3>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
                     <h4 className="mb-2 font-semibold text-blue-800 dark:text-blue-300">
-                      Tax-Advantaged Accounts
+                      {t("tax_advantaged_accounts")}
                     </h4>
                     <ul className="space-y-1 text-sm text-blue-700 dark:text-blue-400">
                       <li>
-                        • <strong>401(k):</strong> Employer match, high limits
-                        ($23,500)
+                        {t.rich("401_k_employer_match_high_limits_23", [<strong />])}
                       </li>
                       <li>
-                        • <strong>IRA:</strong> Individual account, better
-                        investment options ($7,000)
+                        {t.rich("ira_individual_account_better_investment_options", [<strong />])}
                       </li>
                       <li>
-                        • <strong>Roth IRA:</strong> Tax-free withdrawals in
-                        retirement
+                        {t.rich("roth_ira_tax_free_withdrawals_in_retirement", [<strong />])}
                       </li>
                     </ul>
                   </div>
                   <div className="rounded-lg bg-purple-50 p-4 dark:bg-purple-900/20">
                     <h4 className="mb-2 font-semibold text-purple-800 dark:text-purple-300">
-                      Taxable Brokerage
+                      {t("taxable_brokerage")}
                     </h4>
                     <ul className="space-y-1 text-sm text-purple-700 dark:text-purple-400">
-                      <li>• No contribution limits</li>
-                      <li>• Flexible access to funds</li>
-                      <li>• Tax-efficient investing strategies</li>
-                      <li>• Best for goals beyond retirement</li>
+                      <li>{t("no_contribution_limits")}</li>
+                      <li>{t("flexible_access_to_funds")}</li>
+                      <li>{t("tax_efficient_investing_strategies")}</li>
+                      <li>{t("best_for_goals_beyond_retirement")}</li>
                     </ul>
                   </div>
                 </div>
@@ -599,29 +587,28 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     4
                   </span>
-                  Select a Reputable Brokerage
+                  {t("select_a_reputable_brokerage")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Choose based on fees, investment options, and educational
-                  resources:
+                  {t("choose_based_on_fees_investment_options_and")}
                 </p>
                 <div className="grid gap-4 text-sm md:grid-cols-3">
                   <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800">
-                    <div className="mb-1 font-semibold">Low-Cost Leaders</div>
+                    <div className="mb-1 font-semibold">{t("low_cost_leaders")}</div>
                     <div className="text-gray-600 dark:text-gray-400">
-                      Fidelity, Vanguard, Charles Schwab
+                      {t("fidelity_vanguard_charles_schwab")}
                     </div>
                   </div>
                   <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800">
-                    <div className="mb-1 font-semibold">Key Features</div>
+                    <div className="mb-1 font-semibold">{t("key_features")}</div>
                     <div className="text-gray-600 dark:text-gray-400">
-                      $0 commissions, fractional shares, research tools
+                      {t("0_commissions_fractional_shares_research_tools")}
                     </div>
                   </div>
                   <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800">
-                    <div className="mb-1 font-semibold">Avoid</div>
+                    <div className="mb-1 font-semibold">{t("avoid")}</div>
                     <div className="text-gray-600 dark:text-gray-400">
-                      High fees, complex products, day-trading focus
+                      {t("high_fees_complex_products_day_trading_focus")}
                     </div>
                   </div>
                 </div>
@@ -632,29 +619,26 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     5
                   </span>
-                  Start with Simple, Diversified Investments
+                  {t("start_with_simple_diversified_investments")}
                 </h3>
                 <p className="mb-3 text-gray-700 dark:text-gray-300">
-                  Begin with broad-market index funds for instant
-                  diversification:
+                  {t("begin_with_broad_market_index_funds_for")}
                 </p>
                 <div className="space-y-3">
                   <div className="rounded-lg bg-green-50 p-3 dark:bg-green-900/20">
                     <div className="mb-1 font-semibold text-green-800 dark:text-green-300">
-                      Recommended First Investment
+                      {t("recommended_first_investment")}
                     </div>
                     <div className="text-sm text-green-600 dark:text-green-400">
-                      <strong>S&P 500 Index Fund (VTI, FXAIX, SWPPX):</strong>{" "}
-                      Owns 500 largest US companies, expense ratio 0.03-0.02%
+                      {t.rich("s_p_500_index_fund_vti_fxaix", [<strong />])}
                     </div>
                   </div>
                   <div className="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
                     <div className="mb-1 font-semibold text-blue-800 dark:text-blue-300">
-                      As You Grow
+                      {t("as_you_grow")}
                     </div>
                     <div className="text-sm text-blue-600 dark:text-blue-400">
-                      Add international stocks (VTIAX), bonds (VBTLX), and real
-                      estate (VNQ) for further diversification
+                      {t("add_international_stocks_vtiax_bonds_vbtlx_and")}
                     </div>
                   </div>
                 </div>
@@ -665,19 +649,19 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     6
                   </span>
-                  Automate and Stay Consistent
+                  {t("automate_and_stay_consistent")}
                 </h3>
                 <ul className="list-disc space-y-1 pl-6 text-gray-700 dark:text-gray-300">
                   <li>
-                    Set up automatic monthly transfers from your bank account
+                    {t("set_up_automatic_monthly_transfers_from_your")}
                   </li>
-                  <li>Enable dividend reinvestment for compound growth</li>
-                  <li>Start small ($50-100/month) and increase over time</li>
+                  <li>{t("enable_dividend_reinvestment_for_compound_growth")}</li>
+                  <li>{t("start_small_50_100_month_and_increase")}</li>
                   <li>
-                    Resist the urge to time the market or make frequent changes
+                    {t("resist_the_urge_to_time_the_market")}
                   </li>
                   <li>
-                    Take advantage of employer 401(k) auto-escalation features
+                    {t("take_advantage_of_employer_401_k_auto")}
                   </li>
                 </ul>
               </div>
@@ -687,32 +671,32 @@ function CompleteInvestingGuide() {
                   <span className="bg-primary mr-3 flex h-8 w-8 items-center justify-center rounded-full text-sm text-white">
                     7
                   </span>
-                  Monitor and Adjust Over Time
+                  {t("monitor_and_adjust_over_time")}
                 </h3>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <h4 className="mb-2 font-semibold text-gray-800 dark:text-gray-200">
-                      Quarterly Reviews
+                      {t("quarterly_reviews")}
                     </h4>
                     <ul className="space-y-1 text-sm text-gray-700 dark:text-gray-300">
                       <li>
-                        • Check account balances and progress toward goals
+                        {t("check_account_balances_and_progress_toward_goals")}
                       </li>
                       <li>
-                        • Rebalance if allocations drift &gt;5% from targets
+                        {t("rebalance_if_allocations_drift_5_from_targets")}
                       </li>
-                      <li>• Increase contributions with salary raises</li>
+                      <li>{t("increase_contributions_with_salary_raises")}</li>
                     </ul>
                   </div>
                   <div>
                     <h4 className="mb-2 font-semibold text-gray-800 dark:text-gray-200">
-                      Annual Planning
+                      {t("annual_planning")}
                     </h4>
                     <ul className="space-y-1 text-sm text-gray-700 dark:text-gray-300">
-                      <li>• Review and adjust risk tolerance</li>
-                      <li>• Optimize for tax efficiency</li>
+                      <li>{t("review_and_adjust_risk_tolerance")}</li>
+                      <li>{t("optimize_for_tax_efficiency")}</li>
                       <li>
-                        • Consider professional advice for complex situations
+                        {t("consider_professional_advice_for_complex")}
                       </li>
                     </ul>
                   </div>
@@ -724,35 +708,35 @@ function CompleteInvestingGuide() {
           {/* Common Beginner Mistakes */}
           <div className="mb-12 rounded-xl border border-red-200 bg-red-50/50 p-6 dark:border-red-700 dark:bg-red-900/20">
             <h2 className="mb-6 text-center text-2xl font-bold text-red-800 dark:text-red-300">
-              Common Beginner Mistakes to Avoid
+              {t("common_beginner_mistakes_to_avoid")}
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
               <div className="space-y-4">
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Trying to Time the Market
+                    {t("trying_to_time_the_market")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Missing the best days costs significant returns over time
+                    {t("missing_the_best_days_costs_significant_returns")}
                   </p>
                 </div>
 
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Picking Individual Stocks
+                    {t("picking_individual_stocks")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Lack of diversification increases risk unnecessarily
+                    {t("lack_of_diversification_increases_risk")}
                   </p>
                 </div>
 
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Emotional Decision Making
+                    {t("emotional_decision_making")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Panic selling during downturns locks in losses
+                    {t("panic_selling_during_downturns_locks_in_losses")}
                   </p>
                 </div>
               </div>
@@ -760,28 +744,28 @@ function CompleteInvestingGuide() {
               <div className="space-y-4">
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Ignoring Fees and Expenses
+                    {t("ignoring_fees_and_expenses")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    High fees compound negatively over decades
+                    {t("high_fees_compound_negatively_over_decades")}
                   </p>
                 </div>
 
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Not Investing at All
+                    {t("not_investing_at_all")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Analysis paralysis leads to missed compound growth
+                    {t("analysis_paralysis_leads_to_missed_compound")}
                   </p>
                 </div>
 
                 <div className="rounded-lg bg-white p-3 dark:bg-gray-800">
                   <h3 className="mb-1 font-semibold text-red-700 dark:text-red-400">
-                    ❌ Chasing Performance
+                    {t("chasing_performance")}
                   </h3>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Last year's winners often become this year's losers
+                    {t("last_years_winners_often_become_this_years")}
                   </p>
                 </div>
               </div>
@@ -791,87 +775,87 @@ function CompleteInvestingGuide() {
           {/* AI-Optimized Content Blocks */}
           <div className="mt-12 space-y-8">
             <KeyTakeaways
-              title="Beginner Investing Key Takeaways"
+              title={t("beginner_investing_key_takeaways")}
               points={[
-                "Start with emergency fund and employer 401(k) match before other investments",
-                "Diversified index funds provide instant diversification with low fees (0.03-0.20% expense ratios)",
-                "Time in market beats timing the market - consistency and patience are key to long-term success",
-                "Asset allocation should match your timeline: more stocks for long-term, more bonds for short-term goals",
-                "Automate investments to remove emotions and ensure consistent contributions regardless of market conditions",
-                "You can start with as little as $1 through fractional shares, but $500-$1,000 provides better diversification",
+                t("start_with_emergency_fund_and_employer_401"),
+                t("diversified_index_funds_provide_instant"),
+                t("time_in_market_beats_timing_the_market"),
+                t("asset_allocation_should_match_your_timeline_more"),
+                t("automate_investments_to_remove_emotions_and"),
+                t("you_can_start_with_as_little_as"),
               ]}
             />
 
             <QuickFacts
-              title="Investment Statistics for Beginners"
+              title={t("investment_statistics_for_beginners")}
               facts={[
                 {
-                  label: "Historical S&P 500 Return",
+                  label: t("historical_s_p_500_return"),
                   value: "10.5%",
                   description:
-                    "Average annual return since 1928 including dividends and inflation adjustments",
+                    t("average_annual_return_since_1928_including"),
                 },
                 {
-                  label: "Minimum to Start",
+                  label: t("minimum_to_start"),
                   value: "$1",
                   description:
-                    "Many brokerages offer fractional shares with no minimum investment",
+                    t("many_brokerages_offer_fractional_shares_with_no"),
                 },
                 {
-                  label: "Recommended Expense Ratio",
+                  label: t("recommended_expense_ratio"),
                   value: "<0.20%",
                   description:
-                    "Target expense ratio for core index fund holdings",
+                    t("target_expense_ratio_for_core_index_fund"),
                 },
                 {
-                  label: "Time to Double Money",
-                  value: "7-10 years",
-                  description: "At 7-10% average returns using the Rule of 72",
+                  label: t("time_to_double_money"),
+                  value: t("7_10_years"),
+                  description: t("at_7_10_average_returns_using_the"),
                 },
               ]}
             />
 
             <AtAGlance
-              title="Beginner Investment Strategy at a Glance"
+              title={t("beginner_investment_strategy_at_a_glance")}
               items={[
                 {
-                  category: "Foundation First",
+                  category: t("foundation_first"),
                   details:
-                    "Emergency fund, high-interest debt payoff, employer 401(k) match before investing",
+                    t("emergency_fund_high_interest_debt_payoff"),
                 },
                 {
-                  category: "Start Simple",
+                  category: t("start_simple"),
                   details:
-                    "S&P 500 or total market index funds for instant diversification and low costs",
+                    t("s_p_500_or_total_market_index"),
                 },
                 {
-                  category: "Automate Everything",
+                  category: t("automate_everything"),
                   details:
-                    "Set up automatic transfers and dividend reinvestment to remove emotional decisions",
+                    t("set_up_automatic_transfers_and_dividend"),
                 },
                 {
-                  category: "Long-term Focus",
+                  category: t("long_term_focus"),
                   details:
-                    "Think decades not months - time and compound growth are your biggest advantages",
+                    t("think_decades_not_months_time_and_compound"),
                 },
                 {
-                  category: "Regular Review",
+                  category: t("regular_review"),
                   details:
-                    "Quarterly check-ins, annual rebalancing, adjust as life circumstances change",
+                    t("quarterly_check_ins_annual_rebalancing_adjust_as"),
                 },
               ]}
             />
 
             <FinancialTips
-              title="Advanced Tips for Beginning Investors"
+              title={t("advanced_tips_for_beginning_investors")}
               level="beginner"
               tips={[
-                "Use the 'pay yourself first' principle - automate investments before discretionary spending",
-                "Take advantage of tax-loss harvesting in taxable accounts to reduce tax burden",
-                "Consider target-date funds in 401(k) for automatic rebalancing and age-appropriate allocation",
-                "Increase 401(k) contributions by 1% annually during open enrollment to painlessly boost savings",
-                "Use Roth IRA for flexibility - contributions can be withdrawn penalty-free for emergencies",
-                "Review and compare expense ratios regularly - even 0.5% difference compounds to thousands over decades",
+                t("use_the_pay_yourself_first_principle_automate"),
+                t("take_advantage_of_tax_loss_harvesting_in"),
+                t("consider_target_date_funds_in_401_k"),
+                t("increase_401_k_contributions_by_1_annually"),
+                t("use_roth_ira_for_flexibility_contributions_can"),
+                t("review_and_compare_expense_ratios_regularly_even"),
               ]}
             />
           </div>
@@ -879,31 +863,30 @@ function CompleteInvestingGuide() {
           {/* Call to Action */}
           <div className="mt-12 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 p-6 text-center text-white">
             <h2 className="mb-4 text-2xl font-bold">
-              Ready to Start Your Investment Journey?
+              {t("ready_to_start_your_investment_journey")}
             </h2>
             <p className="mb-6">
-              Use our investment calculator to see how regular contributions can
-              grow over time with compound returns.
+              {t("use_our_investment_calculator_to_see_how")}
             </p>
             <div className="space-x-4">
-              <a
+              <LocalizedAnchor
                 href="/calculators/investment-calculator"
                 className="inline-block rounded-lg bg-white px-6 py-3 font-semibold text-purple-600 transition-colors hover:bg-gray-100"
               >
-                Investment Calculator
-              </a>
-              <a
+                {t("investment_calculator")}
+              </LocalizedAnchor>
+              <LocalizedAnchor
                 href="/calculators/compound-calculator"
                 className="inline-block rounded-lg border border-white bg-purple-600 px-6 py-3 font-semibold text-white transition-colors hover:bg-purple-700"
               >
-                Compound Interest Calculator
-              </a>
+                {t("compound_interest_calculator")}
+              </LocalizedAnchor>
             </div>
           </div>
 
           <RelatedResources
             className="mt-12"
-            title="Related guides and calculators"
+            title={t("related_guides_and_calculators")}
             resources={getRelatedResourcesForGuide(
               "/guides/complete-beginner-guide-to-investing",
             )}

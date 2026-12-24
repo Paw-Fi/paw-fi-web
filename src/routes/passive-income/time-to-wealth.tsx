@@ -27,7 +27,11 @@ import { Footer } from "@/components/homepage/footer";
 const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
 
 export const Route = createFileRoute("/passive-income/time-to-wealth")({
-  loader: async () => getPassiveIncomePageOrFallback("time-to-wealth"),
+  loader: async ({ context }) =>
+    context.i18n.localize(
+      context.locale,
+      await getPassiveIncomePageOrFallback("time-to-wealth"),
+    ),
   component: TimeToWealthPage,
   staticData: () => ({}),
   head: ({ loaderData }) => {

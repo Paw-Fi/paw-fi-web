@@ -9,6 +9,7 @@ import {
   Legend,
 } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
+import { useT } from "@/i18n/react";
 
 ChartJS.register(
   CategoryScale,
@@ -34,6 +35,7 @@ export interface BarChartProps {
 }
 
 export function BarChart({ labels, datasets, title, stacked = true }: BarChartProps) {
+  const t = useT("common");
   const data = {
     labels,
     datasets,
@@ -100,10 +102,10 @@ export function BarChart({ labels, datasets, title, stacked = true }: BarChartPr
   };
 
   return (
-    <div className="w-full flex flex-col items-center" aria-label={title || 'Bar chart'} role="img">
+    <div className="w-full flex flex-col items-center" aria-label={title || t("bar_chart")} role="img">
       <span className="sr-only">
         {title ? `${title}. ` : ''}
-        This chart shows: {datasets.map((ds) => `${ds.label}`).join(', ')}.
+        {t("this_chart_shows")}{" "}{datasets.map((ds) => `${ds.label}`).join(', ')}.
       </span>
       <div className="w-full max-w-2xl">
         <Bar data={data} options={options} />

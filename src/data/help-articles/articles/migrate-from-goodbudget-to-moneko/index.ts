@@ -7,11 +7,11 @@ export const migrateFromGoodbudgetArticle: HelpArticle = createMigrationArticle(
   slug: "migrate-from-goodbudget-to-moneko",
   appName: "Goodbudget",
   keywords: [
-    "migrate from goodbudget",
-    "goodbudget to moneko",
-    "goodbudget migration",
-    "switch from goodbudget",
-    "import goodbudget transactions",
-    "goodbudget envelopes to moneko"
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.0",
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.1",
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.2",
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.3",
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.4",
+    "t:help.migrate-from-goodbudget-to-moneko.keywords.5"
   ],
 });

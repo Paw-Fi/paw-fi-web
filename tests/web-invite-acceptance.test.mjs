@@ -4,6 +4,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
+import { english, translator } from "./support/i18n.mjs";
+
 const source = readFileSync(
   new URL("../src/routes/invites/$token.tsx", import.meta.url),
   "utf8",
@@ -129,6 +131,8 @@ function harness({
       }),
       useNavigate: () => (destination) => navigation.push(destination),
     },
+    "@/i18n/react": { useT: translator },
+    "@/i18n/client": { translateClient: english },
     "framer-motion": { motion: new Proxy({}, { get: (_, name) => name }) },
     "lucide-react": { Clock: "clock" },
     "@/contexts/auth-context": { useAuth: () => auth },

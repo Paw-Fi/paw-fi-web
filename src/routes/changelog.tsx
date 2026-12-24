@@ -1,5 +1,6 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
+import { getT } from "@/i18n/store";
 
 // @ts-ignore
 
@@ -11,12 +12,13 @@ export const Route = createFileRoute("/changelog")({
     () => import("@/components/performance/changelog-route-component"),
     "ChangelogRouteComponent",
   ),
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "changelog");
     return {
       meta: seo({
-        title: "Changelog | Moneko",
+        title: t("changelog_moneko"),
         description:
-          "Track all the latest updates, features, and improvements to Moneko.",
+          t("track_all_the_latest_updates_features_and"),
         image: "https://moneko.io/og-img.png",
         url: "https://moneko.io/changelog",
       }),

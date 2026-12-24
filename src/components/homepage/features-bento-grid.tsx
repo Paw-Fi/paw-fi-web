@@ -22,9 +22,11 @@ import { Button } from "../ui/button";
 import { Badge } from "@/components/ui/badge";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import monekoIcon from "@/assets/images/logo/moneko.png";
+import { useLocalized, useT } from "@/i18n/react";
 
 // AI Chat interface with animations
 const AIChat = () => {
+  const t = useT("home");
   const { ref, inView } = useInView({ threshold: 0.3, triggerOnce: true });
   const [showLoading, setShowLoading] = useState(false);
   const [showTyping, setShowTyping] = useState(false);
@@ -60,15 +62,15 @@ const AIChat = () => {
         <div className="flex items-start justify-end gap-3">
           <div className="bg-card max-w-[85%] rounded-2xl p-4 shadow-sm">
             <p className="text-foreground text-sm">
-              Help me create a budget for saving $10,000 this year
+              {t("help_me_create_a_budget_for_saving")}
             </p>
           </div>
           <Avatar className="size-9 flex-shrink-0">
             <AvatarImage
               src="https://randomuser.me/api/portraits/women/3.jpg"
-              alt="User"
+              alt={t("user")}
             />
-            <AvatarFallback>U</AvatarFallback>
+            <AvatarFallback>{t("u")}</AvatarFallback>
           </Avatar>
         </div>
 
@@ -88,7 +90,7 @@ const AIChat = () => {
                   <div className="bg-primary-foreground/70 h-1.5 w-1.5 animate-bounce rounded-full"></div>
                 </div>
                 <span className="text-primary-foreground/70 text-xs">
-                  Analyzing...
+                  {t("analyzing")}
                 </span>
               </div>
             )}
@@ -98,10 +100,7 @@ const AIChat = () => {
                 duration={20}
                 startOnView={false}
               >
-                Based on your financial patterns and preferences, I recommend
-                creating a budget that allocates 20% for savings, 50% for
-                essential expenses, and 30% for discretionary spending, such as
-                entertainment, hobbies, and personal goals{" "}
+                {t("based_on_your_financial_patterns_and_preferences")}{" "}
               </TypingAnimation>
             )}
           </div>
@@ -130,6 +129,7 @@ const FeatureTag = ({ label }: { label: string }) => (
 
 // Dashboard Features Orbit with pill-style tags
 const TechStack = () => {
+  const t = useT("home");
   const prefersReducedMotion = usePrefersReducedMotion();
   // Use a more reasonable speed reduction or disable animation entirely
   const motionSpeed = prefersReducedMotion ? 0 : 1; // 0 = no animation, 1 = normal speed
@@ -158,8 +158,8 @@ const TechStack = () => {
               path
               speed={motionSpeed}
             >
-              <FeatureTag label="Emergency fund?" />
-              <FeatureTag label="Smart Saving?" />
+              <FeatureTag label={t("emergency_fund")} />
+              <FeatureTag label={t("smart_saving")} />
             </OrbitingCircles>
 
             {/* Outer Ring */}
@@ -171,8 +171,8 @@ const TechStack = () => {
               path
               speed={motionSpeed}
             >
-              <FeatureTag label="Goal Plan?" />
-              <FeatureTag label="Budget tips?" />
+              <FeatureTag label={t("goal_plan")} />
+              <FeatureTag label={t("budget_tips")} />
             </OrbitingCircles>
 
             {/* Outer Ring */}
@@ -184,8 +184,8 @@ const TechStack = () => {
               path
               speed={motionSpeed}
             >
-              <FeatureTag label="Bad Debt?" />
-              <FeatureTag label="Investment?" />
+              <FeatureTag label={t("bad_debt")} />
+              <FeatureTag label={t("investment")} />
             </OrbitingCircles>
           </>
         )}
@@ -197,23 +197,24 @@ const TechStack = () => {
 
 // Portfolio Growth Area Chart
 const FinancialGrowth = () => {
+  const t = useT("home");
   const portfolioData = [
-    { month: "Jan", withMoneko: 25000, withoutMoneko: 10000 },
-    { month: "Feb", withMoneko: 29000, withoutMoneko: 12200 },
-    { month: "Mar", withMoneko: 24000, withoutMoneko: 8500 },
-    { month: "Apr", withMoneko: 38000, withoutMoneko: 14000 },
-    { month: "May", withMoneko: 35000, withoutMoneko: 15800 },
-    { month: "Jun", withMoneko: 44000, withoutMoneko: 22500 },
+    { month: t("jan"), withMoneko: 25000, withoutMoneko: 10000 },
+    { month: t("feb"), withMoneko: 29000, withoutMoneko: 12200 },
+    { month: t("mar"), withMoneko: 24000, withoutMoneko: 8500 },
+    { month: t("apr"), withMoneko: 38000, withoutMoneko: 14000 },
+    { month: t("may"), withMoneko: 35000, withoutMoneko: 15800 },
+    { month: t("jun"), withMoneko: 44000, withoutMoneko: 22500 },
   ];
 
   const chartConfig = {
     withMoneko: {
-      label: "With Moneko",
+      label: t("with_moneko"),
       // Use success green from design tokens
       color: "var(--chart-success)",
     },
     withoutMoneko: {
-      label: "Traditional",
+      label: t("traditional"),
       // Muted foreground for baseline comparison
       color: "hsl(var(--muted-foreground))",
     },
@@ -224,7 +225,7 @@ const FinancialGrowth = () => {
       <div className="flex h-full flex-col">
         {/* Header */}
         <div className="mb-3">
-          <h3 className="text-foreground mb-2 font-medium">Portfolio Growth</h3>
+          <h3 className="text-foreground mb-2 font-medium">{t("portfolio_growth")}</h3>
           <div className="flex items-baseline gap-2">
             <span className="text-primary text-lg font-light">$42,000</span>
             <span className="text-muted-foreground text-xs">+171%</span>
@@ -291,22 +292,23 @@ const FinancialGrowth = () => {
 
 // Financial Health Radar Chart
 const FinancialHealth = () => {
+  const t = useT("home");
   const healthData = [
-    { category: "Savings", score: 85, maxScore: 100 },
-    { category: "Investments", score: 72, maxScore: 100 },
-    { category: "Debt Management", score: 90, maxScore: 100 },
-    { category: "Emergency Fund", score: 95, maxScore: 100 },
-    { category: "Budget Control", score: 78, maxScore: 100 },
-    { category: "Credit Score", score: 88, maxScore: 100 },
+    { category: t("savings"), score: 85, maxScore: 100 },
+    { category: t("investments"), score: 72, maxScore: 100 },
+    { category: t("debt_management"), score: 90, maxScore: 100 },
+    { category: t("emergency_fund_2"), score: 95, maxScore: 100 },
+    { category: t("budget_control"), score: 78, maxScore: 100 },
+    { category: t("credit_score"), score: 88, maxScore: 100 },
   ];
 
   const chartConfig = {
     score: {
-      label: "Score",
+      label: t("score"),
       color: "var(--chart-primary)",
     },
     maxScore: {
-      label: "Max Score",
+      label: t("max_score"),
       color: "var(--chart-primary-transparent)",
     },
   } satisfies ChartConfig;
@@ -316,7 +318,7 @@ const FinancialHealth = () => {
       <div className="flex h-full flex-col">
         {/* Header */}
         <div className="mb-4 text-center">
-          <h3 className="text-foreground mb-1 font-medium">Financial Health</h3>
+          <h3 className="text-foreground mb-1 font-medium">{t("financial_health")}</h3>
           <div className="flex items-baseline justify-center gap-2">
             <span className="text-primary text-xl font-light">84.7</span>
             <span className="text-muted-foreground text-xs">/ 100</span>
@@ -378,7 +380,7 @@ const FinancialHealth = () => {
         <div className="mt-2">
           <div className="text-muted-foreground flex items-center justify-center gap-2 text-xs">
             <TrendingUp className="h-3 w-3" />
-            <span>Excellent financial health</span>
+            <span>{t("excellent_financial_health")}</span>
           </div>
         </div>
       </div>
@@ -386,61 +388,61 @@ const FinancialHealth = () => {
   );
 };
 
-const features = [
+const featuresMessages = [
   {
     Icon: Brain,
-    name: "AI Financial Coaching",
+    name: "t:home.ai_financial_coaching",
     description:
-      "Chat with our intelligent AI advisor for personalized financial guidance",
+      "t:home.chat_with_our_intelligent_ai_advisor_for",
     href: "/questions",
-    cta: "Chat with AI",
+    cta: "t:home.chat_with_ai",
     component: <AIChat />,
     className: "lg:col-span-1 lg:row-span-1 h-[420px]",
   },
   {
     Icon: Zap,
-    name: "Ask Moneko AI Anything",
-    description: "Get instant, helpful answers to beginner finance questions",
+    name: "t:home.ask_moneko_ai_anything",
+    description: "t:home.get_instant_helpful_answers_to_beginner_finance",
     href: "/questions",
-    cta: "Explore Platform",
+    cta: "t:home.explore_platform",
     component: <TechStack />,
     className: "lg:col-span-1 lg:row-span-1 h-[420px]",
   },
   {
     Icon: TrendingUp,
-    name: "Portfolio Growth",
+    name: "t:home.portfolio_growth",
     description:
-      "Track your investment portfolio with professional analytics and insights",
+      "t:home.track_your_investment_portfolio_with",
     href: "/calculators/investment-calculator",
-    cta: "View Analytics",
+    cta: "t:home.view_analytics",
     component: <FinancialGrowth />,
     className: "lg:col-span-1 lg:row-span-1 h-[420px]",
   },
   {
     Icon: Target,
-    name: "Financial Health",
+    name: "t:home.financial_health",
     description:
-      "Monitor your overall financial wellness across multiple categories",
+      "t:home.monitor_your_overall_financial_wellness_across",
     href: "/guides/how-to-calculate-net-worth",
-    cta: "View Health",
+    cta: "t:home.view_health",
     component: <FinancialHealth />,
     className: "lg:col-span-1 lg:row-span-1 h-[420px]",
   },
 ];
 
 export function FeaturesBentoGrid() {
+  const t = useT("home");
+  const features = useLocalized(featuresMessages);
   return (
     <section className="relative z-10 px-4 py-24 sm:px-6 sm:py-32 lg:px-8">
       <div className="mx-auto max-w-7xl">
         {/* Section Header */}
         <div className="mb-16 text-center">
           <h2 className="text-foreground font-lato mb-6 text-4xl leading-tight font-bold sm:text-5xl md:text-6xl">
-            Everything You Need for Financial Success
+            {t("everything_you_need_for_financial_success")}
           </h2>
           <p className="text-muted-foreground font-lato mx-auto max-w-3xl text-xl leading-relaxed">
-            Experience comprehensive financial management with AI-powered
-            insights, goal tracking, portfolio analytics, and personalized
-            education in one integrated platform.
+            {t("experience_comprehensive_financial_management")}
           </p>
         </div>
 
@@ -458,10 +460,10 @@ export function FeaturesBentoGrid() {
         {/* Call to Action */}
         <div className="mt-16 text-center">
           <Button asChild size="lg" className="px-8 py-3 text-lg font-semibold">
-            <Link to="/pricing">Get Started</Link>
+            <Link to="/pricing">{t("get_started")}</Link>
           </Button>
           <p className="text-muted-foreground mt-4 text-sm">
-            Free forever • No credit card required • Start in 30 seconds
+            {t("free_forever_no_credit_card_required_start")}
           </p>
         </div>
       </div>

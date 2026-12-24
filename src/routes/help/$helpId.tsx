@@ -16,11 +16,15 @@ import {
   findHelpArticleBySlug,
   getHelpCategory,
   getRelatedHelpArticles,
+  summarizeHelpArticle,
 } from "@/data/help-articles";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { FaqSection } from "@/components/ui/faq-section";
 import { YouTubeEmbed } from "@/components/ui/youtube-embed";
+import { useLocale, useT } from "@/i18n/react";
+import { countWords } from "@/i18n/format";
+import { getT } from "@/i18n/store";
 
 const Markdown = lazy(() =>
   import("@/components/ui/markdown").then((module) => ({
@@ -30,27 +34,29 @@ const Markdown = lazy(() =>
 
 export const Route = createFileRoute("/help/$helpId")({
   component: HelpArticlePage,
-  loader: async ({ params }) => {
+  loader: async ({ params, context }) => {
     const article = findHelpArticleBySlug(params.helpId);
 
     if (!article) {
       throw new Response("Not Found", { status: 404 });
     }
 
-    return {
+    return context.i18n.localize(context.locale, {
       article,
       category: getHelpCategory(article.categoryId),
-      relatedArticles: getRelatedHelpArticles(article),
-    };
+      relatedArticles:
+        getRelatedHelpArticles(article).map(summarizeHelpArticle),
+    });
   },
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "help_helpId");
     const article = loaderData?.article;
 
     if (!article) {
-      return { title: "Moneko Help Article Not Found" };
+      return { title: t("moneko_help_article_not_found") };
     }
 
-    const title = `${article.seoTitle ?? article.title} | Moneko Help Center`;
+    const title = t("moneko_help_center", { value: article.seoTitle ?? article.title });
     const pageUrl = getCanonicalUrl(`/help/${article.slug}`);
     const meta = seo({
       title,
@@ -69,7 +75,7 @@ export const Route = createFileRoute("/help/$helpId")({
         { name: "language", content: "en" },
         { property: "og:locale", content: "en_US" },
         { property: "article:author", content: "Moneko" },
-        { property: "article:section", content: "Help Center" },
+        { property: "article:section", content: t("help_center") },
         ...(article.publishedAt
           ? [
               {
@@ -91,8 +97,10 @@ export const Route = createFileRoute("/help/$helpId")({
 });
 
 function HelpArticlePage() {
+  const t = useT("help_helpId");
+  const locale = useLocale();
   const { article, category, relatedArticles } = Route.useLoaderData();
-  const wordCount = article.content.trim().split(/\s+/).length;
+  const wordCount = countWords(article.content, locale);
   const pageUrl = getCanonicalUrl(`/help/${article.slug}`);
   const articleSchemaData = {
     title: article.title,
@@ -106,13 +114,13 @@ function HelpArticlePage() {
       logo: "https://moneko.io/logo192.png",
     },
     wordCount,
-    timeRequired: `PT${article.readTime}M`,
-    educationalLevel: "Beginner",
+    timeRequired: t("pt_m", { readTime: article.readTime }),
+    educationalLevel: t("beginner"),
     isAccessibleForFree: true,
     keywords: article.keywords,
-    articleSection: category?.title ?? "Help Center",
-    proficiencyLevel: "Beginner",
-    dependencies: "Moneko app access and an active personal or shared Space",
+    articleSection: category?.title ?? t("help_center"),
+    proficiencyLevel: t("beginner"),
+    dependencies: t("moneko_app_access_and_an_active_personal"),
     speakable: {
       cssSelector: ["h1", "h2", ".prose p"],
     },
@@ -129,7 +137,7 @@ function HelpArticlePage() {
       <StructuredData
         type="breadcrumb"
         data={[
-          { name: "Help Center", url: getCanonicalUrl("/help") },
+          { name: t("help_center"), url: getCanonicalUrl("/help") },
           { name: article.title, url: pageUrl },
         ]}
       />
@@ -156,7 +164,7 @@ function HelpArticlePage() {
             <BreadcrumbList>
               <BreadcrumbItem>
                 <BreadcrumbLink asChild>
-                  <Link to="/help">Help Center</Link>
+                  <Link to="/help">{t("help_center")}</Link>
                 </BreadcrumbLink>
               </BreadcrumbItem>
               {category && (
@@ -192,7 +200,7 @@ function HelpArticlePage() {
         )}
 
         <section
-          aria-label="Article content"
+          aria-label={t("article_content")}
           className="border-border border-t pt-10"
         >
           <div className="max-w-none">
@@ -200,7 +208,7 @@ function HelpArticlePage() {
               fallback={
                 <div
                   className="bg-muted/40 h-80 animate-pulse rounded-2xl"
-                  aria-label="Loading article content"
+                  aria-label={t("loading_article_content")}
                 />
               }
             >
@@ -219,22 +227,22 @@ function HelpArticlePage() {
         </section>
 
         <footer className="border-border text-muted-foreground mt-16 border-t pt-8 text-xs">
-          This Help Center article is free to read and maintained by Moneko.
+          {t("this_help_center_article_is_free_to")}
         </footer>
       </div>
 
       <aside
         className="order-last mt-10 w-full shrink-0 lg:sticky lg:top-32 lg:order-last lg:mt-0 lg:w-64"
-        aria-label="Related help"
+        aria-label={t("related_help")}
       >
         <div className="space-y-12 pb-12 lg:pb-0">
           <section>
             <h2 className="text-muted-foreground mb-4 text-[10px] font-bold tracking-widest uppercase">
-              In this category
+              {t("in_this_category")}
             </h2>
             <nav
               className="flex flex-col-reverse space-y-5 lg:flex-col"
-              aria-label="Related articles"
+              aria-label={t("related_articles")}
             >
               {relatedArticles.map((relatedArticle) => (
                 <Link
@@ -250,7 +258,7 @@ function HelpArticlePage() {
                     </h3>
                   </div>
                   <div className="text-primary mt-1.5 flex items-center pl-6 text-[10px] font-bold opacity-0 transition-all group-hover:opacity-100">
-                    Read guide <ArrowRight className="ml-1 h-3 w-3" />
+                    {t("read_guide")}{" "}<ArrowRight className="ml-1 h-3 w-3" />
                   </div>
                 </Link>
               ))}

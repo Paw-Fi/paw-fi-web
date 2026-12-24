@@ -1,40 +1,44 @@
 import { FaqSection } from '@/components/ui/faq-section';
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
-const mortgageFaqData = [
+const mortgageFaqDataMessages = [
   {
-    question: "What is PMI and when is it required?",
-    answer: "Private Mortgage Insurance (PMI) is typically required if your down payment is less than 20% of the home's value. It protects the lender in case you default on the loan."
+    question: "t:calc-mortgage.what_is_pmi_and_when_is_it",
+    answer: "t:calc-mortgage.private_mortgage_insurance_pmi_is_typically"
   },
   {
-    question: "How does the interest rate affect my mortgage?",
-    answer: "A lower interest rate reduces your monthly payment and the total interest paid over the life of the loan. Even a small difference in rate can have a big impact."
+    question: "t:calc-mortgage.how_does_the_interest_rate_affect_my",
+    answer: "t:calc-mortgage.a_lower_interest_rate_reduces_your_monthly"
   },
   {
-    question: "Can I pay off my mortgage early?",
-    answer: "Yes, most mortgages allow early repayment. Making extra payments toward your principal can help you pay off your loan sooner and save on interest."
+    question: "t:calc-mortgage.can_i_pay_off_my_mortgage_early",
+    answer: "t:calc-mortgage.yes_most_mortgages_allow_early_repayment_making"
   },
   {
-    question: "What is an amortization schedule?",
-    answer: "An amortization schedule is a table showing each monthly payment, how much goes toward principal and interest, and the remaining loan balance after each payment."
+    question: "t:calc-mortgage.what_is_an_amortization_schedule",
+    answer: "t:calc-mortgage.an_amortization_schedule_is_a_table_showing"
   }
 ];
 
 export const MortgageCalculatorSEOContent = () => {
+  const t = useT("calc-mortgage");
+  const mortgageFaqData = useLocalized(mortgageFaqDataMessages);
   return (
     <section className="max-w-5xl mx-auto mt-16 mb-20 px-4 md:px-6 text-foreground dark:text-dark-foreground font-sans">
       <div className="mb-12 text-center">
-        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">Understanding Mortgage Calculations</h2>
+        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("understanding_mortgage_calculations")}</h2>
         <div className="w-20 h-1 bg-gradient-to-r from-blue-500 to-indigo-600 mx-auto mb-6 rounded-full"></div>
         <p className="text-lg md:text-xl max-w-3xl mx-auto text-muted-foreground dark:text-dark-muted-foreground">
-          Make informed home buying decisions with our comprehensive mortgage calculator guide
+          {t("make_informed_home_buying_decisions_with_our")}
         </p>
       </div>
 
       {/* Introduction Card */}
       <div className="bg-card dark:bg-dark-card rounded-2xl shadow-sm p-6 md:p-8 mb-10 border border-subtle-border dark:border-dark-subtle-border">
-        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">How Does a Mortgage Calculator Work?</h3>
+        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("how_does_a_mortgage_calculator_work")}</h3>
         <p className="text-muted-foreground dark:text-dark-muted-foreground leading-relaxed">
-          A mortgage calculator helps you estimate your monthly home loan payments based on the loan amount, interest rate, term, and other factors. By inputting your details, you can quickly see how changes in down payment, interest rates, or loan terms affect your payment and the total interest paid over the life of the loan.
+          {t("a_mortgage_calculator_helps_you_estimate_your")}
         </p>
       </div>
 
@@ -47,15 +51,15 @@ export const MortgageCalculatorSEOContent = () => {
                 <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Key Mortgage Terms</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("key_mortgage_terms")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { term: 'Principal', def: 'The amount you borrow from the lender to purchase your home.' },
-              { term: 'Interest', def: 'The cost charged by the lender for borrowing money, typically expressed as an annual percentage rate (APR).' },
-              { term: 'Down Payment', def: 'The upfront amount you pay toward the home\'s purchase price, reducing the amount you need to borrow.' },
-              { term: 'Loan Term', def: 'The length of time you have to repay the loan, commonly 15 or 30 years.' },
-              { term: 'Amortization', def: 'The process of paying off your loan through regular payments over time, with each payment covering both principal and interest.' }
+              { term: t("principal"), def: t("the_amount_you_borrow_from_the_lender") },
+              { term: t("interest"), def: t("the_cost_charged_by_the_lender_for") },
+              { term: t("down_payment"), def: t("the_upfront_amount_you_pay_toward_the") },
+              { term: t("loan_term"), def: t("the_length_of_time_you_have_to") },
+              { term: t("amortization"), def: t("the_process_of_paying_off_your_loan") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-primary dark:text-dark-primary min-w-[120px] md:min-w-[140px]">{item.term}:</span>
@@ -73,15 +77,15 @@ export const MortgageCalculatorSEOContent = () => {
                 <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Benefits of Using Our Calculator</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("benefits_of_using_our_calculator")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { benefit: 'Accuracy', desc: 'Get precise payment estimates based on current market rates and your specific loan details.' },
-              { benefit: 'Transparency', desc: 'See exactly how much of your payment goes toward principal vs. interest each month.' },
-              { benefit: 'Scenario Testing', desc: 'Compare different loan terms, interest rates, and down payment amounts to find your optimal mortgage.' },
-              { benefit: 'Cost Awareness', desc: 'Understand the total cost of your loan over its entire term, including all interest paid.' },
-              { benefit: 'Budget Planning', desc: 'Plan your housing budget more effectively with accurate monthly payment estimates.' }
+              { benefit: t("accuracy"), desc: t("get_precise_payment_estimates_based_on_current") },
+              { benefit: t("transparency"), desc: t("see_exactly_how_much_of_your_payment") },
+              { benefit: t("scenario_testing"), desc: t("compare_different_loan_terms_interest_rates_and") },
+              { benefit: t("cost_awareness"), desc: t("understand_the_total_cost_of_your_loan") },
+              { benefit: t("budget_planning"), desc: t("plan_your_housing_budget_more_effectively_with") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-secondary dark:text-dark-secondary min-w-[120px] md:min-w-[140px]">{item.benefit}:</span>
@@ -100,14 +104,14 @@ export const MortgageCalculatorSEOContent = () => {
               <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Smart Mortgage Tips</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("smart_mortgage_tips")}</h3>
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[
             {
-              tip: "Consider the Total Cost",
-              desc: "Look beyond the monthly payment to understand the total cost over the life of the loan.",
+              tip: t("consider_the_total_cost"),
+              desc: t("look_beyond_the_monthly_payment_to_understand"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" />
@@ -116,8 +120,8 @@ export const MortgageCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Don't Forget Extra Costs",
-              desc: "Remember to include property taxes, insurance, PMI, HOA fees, and other expenses in your budget.",
+              tip: t("dont_forget_extra_costs"),
+              desc: t("remember_to_include_property_taxes_insurance_pmi"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M5 2a2 2 0 00-2 2v14l3.5-2 3.5 2 3.5-2 3.5 2V4a2 2 0 00-2-2H5zm4.707 3.707a1 1 0 00-1.414-1.414l-3 3a1 1 0 000 1.414l3 3a1 1 0 001.414-1.414L8.414 9H10a3 3 0 013 3v1a1 1 0 102 0v-1a5 5 0 00-5-5H8.414l1.293-1.293z" clipRule="evenodd" />
@@ -125,8 +129,8 @@ export const MortgageCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Shop Around for Rates",
-              desc: "Even a 0.5% difference in interest rate can save you thousands over the life of your loan.",
+              tip: t("shop_around_for_rates"),
+              desc: t("even_a_0_5_difference_in_interest"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8 5a1 1 0 100 2h5.586l-1.293 1.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L13.586 5H8zM12 15a1 1 0 100-2H6.414l1.293-1.293a1 1 0 10-1.414-1.414l-3 3a1 1 0 000 1.414l3 3a1 1 0 001.414-1.414L6.414 15H12z" />
@@ -134,8 +138,8 @@ export const MortgageCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Consider Loan Term Carefully",
-              desc: "A shorter term means higher payments but less interest paid overall.",
+              tip: t("consider_loan_term_carefully"),
+              desc: t("a_shorter_term_means_higher_payments_but"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clipRule="evenodd" />
@@ -161,13 +165,13 @@ export const MortgageCalculatorSEOContent = () => {
 
       {/* CTA Section */}
       <div className="mt-12 text-center">
-        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">Ready to explore other calculators?</p>
-        <a href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-purple-600 text-white font-medium rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors duration-200">
-          Try Our Calculators
+        <p className="text-muted-foreground dark:text-dark-muted-foreground mb-6">{t("ready_to_explore_other_calculators")}</p>
+        <LocalizedAnchor href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-purple-600 text-white font-medium rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors duration-200">
+          {t("try_our_calculators")}
           <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor">
             <path fillRule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clipRule="evenodd" />
           </svg>
-        </a>
+        </LocalizedAnchor>
       </div>
     </section>
   );

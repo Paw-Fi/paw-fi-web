@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database.types";
+import { translateClient } from "@/i18n/client";
+import { stripLocale } from "@/i18n/locales";
 
 // Add type declaration for window.__ENV__
 declare global {
@@ -10,7 +12,7 @@ declare global {
 
 function captureImportReviewSecret(): void {
   if (typeof window === "undefined") return;
-  const match = window.location.pathname.match(
+  const match = stripLocale(window.location.pathname).match(
     /^\/import-review\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i,
   );
   const secret = window.location.hash.slice(1);
@@ -108,14 +110,14 @@ const createSafeClient = () => {
         auth: {
           onAuthStateChange: () => ({
             data: null,
-            error: new Error("Invalid credentials"),
+            error: new Error(translateClient("app.invalid_credentials")),
           }),
         },
         from: () => ({
           select: () =>
             Promise.resolve({
               data: null,
-              error: new Error("Invalid credentials"),
+              error: new Error(translateClient("app.invalid_credentials")),
             }),
         }),
       } as any;

@@ -6,26 +6,29 @@ import {
   useHomepageTestimonials,
   HomepageTestimonial,
 } from "@/hooks/use-homepage-testimonials";
+import { useLocalized, useT } from "@/i18n/react";
 
 // Testimonials data from the mockup
-const testimonialsData: HomepageTestimonial[] = [
+const testimonialsDataMessages: HomepageTestimonial[] = [
   {
     id: "mock-1",
-    name: "Early user",
+    name: "t:home.early_user",
     quote:
-      "From signing up and watching your first video to diving into investing 401k and becoming really focused on wealth building, this app has been really helpful for my journey!",
+      "t:home.from_signing_up_and_watching_your_first",
     avatar_url: undefined,
   },
   {
     id: "mock-2",
-    name: "Early user",
+    name: "t:home.early_user",
     quote:
-      "From signing up and watching your first video to diving into investing 401k and becoming really focused on wealth building, this app has been really helpful for my journey!",
+      "t:home.from_signing_up_and_watching_your_first",
     avatar_url: undefined,
   },
 ];
 
 export default function TestimonialsSection() {
+  const t = useT("home");
+  const testimonialsData = useLocalized(testimonialsDataMessages);
   const { isMobile } = useDeviceType();
   const { data, isLoading } = useHomepageTestimonials();
 
@@ -39,7 +42,7 @@ export default function TestimonialsSection() {
         <div className="mb-16 text-center">
           {isMobile ? (
             <h2 className="text-foreground font-lato mb-6 text-3xl leading-tight font-bold sm:text-4xl md:text-5xl">
-              What People Are Saying
+              {t("what_people_are_saying")}
             </h2>
           ) : (
             <m.h2
@@ -49,7 +52,7 @@ export default function TestimonialsSection() {
               transition={{ duration: 0.6 }}
               viewport={{ once: true }}
             >
-              What People Are Saying
+              {t("what_people_are_saying")}
             </m.h2>
           )}
         </div>
@@ -90,7 +93,7 @@ export default function TestimonialsSection() {
                         {testimonial.name}
                       </h4>
                       <p className="text-muted-foreground font-lato text-sm">
-                        User
+                        {t("user")}
                       </p>
                     </div>
                   </div>
@@ -110,32 +113,32 @@ export default function TestimonialsSection() {
         >
           <div className="flex flex-col items-center">
             <div className="text-primary mb-2 text-3xl font-bold">
-              Chat-first
+              {t("chat_first")}
             </div>
             <div className="text-muted-foreground text-sm">
-              Budget from WhatsApp and Telegram
+              {t("budget_from_whatsapp_and_telegram")}
             </div>
           </div>
           <div className="flex flex-col items-center">
             <div className="text-primary mb-2 text-3xl font-bold">
-              Review-first
+              {t("review_first")}
             </div>
             <div className="text-muted-foreground text-sm">
-              Confirm details before saving
+              {t("confirm_details_before_saving")}
             </div>
           </div>
           <div className="flex flex-col items-center">
-            <div className="text-primary mb-2 text-3xl font-bold">Pockets</div>
+            <div className="text-primary mb-2 text-3xl font-bold">{t("pockets")}</div>
             <div className="text-muted-foreground text-sm">
-              Envelope-style budgeting
+              {t("envelope_style_budgeting")}
             </div>
           </div>
           <div className="flex flex-col items-center">
             <div className="text-primary mb-2 text-3xl font-bold">
-              Households
+              {t("households")}
             </div>
             <div className="text-muted-foreground text-sm">
-              Shared views for couples
+              {t("shared_views_for_couples")}
             </div>
           </div>
         </m.div>

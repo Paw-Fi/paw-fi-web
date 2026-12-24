@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useLocalized, useLocalizedPath, useT } from "@/i18n/react";
 
 export interface RelatedResource {
   href: string;
@@ -22,11 +23,15 @@ interface RelatedResourcesProps {
 }
 
 export function RelatedResources({
-  title = "Related resources",
+  title: titleProp,
   resources,
   className = "",
 }: RelatedResourcesProps) {
-  if (!resources.length) return null;
+  const t = useT("seo");
+  const localizedPath = useLocalizedPath();
+  const items = useLocalized(resources);
+  const title = titleProp ?? t("related_resources");
+  if (!items.length) return null;
 
   return (
     <section className={className} aria-labelledby="related-resources-title">
@@ -38,20 +43,24 @@ export function RelatedResources({
           {title}
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          Helpful next steps: guides, calculators, and related questions.
+          {t("helpful_next_steps_guides_calculators_and")}
         </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {resources.map((resource) => (
-          <a key={resource.href} href={resource.href} className="group block">
+        {items.map((resource) => (
+          <a
+            key={resource.href}
+            href={localizedPath(resource.href)}
+            className="group block"
+          >
             <Card className="group-hover:border-primary/50 h-full transition-colors">
               <CardHeader className="gap-2">
                 <div className="flex items-center justify-between gap-3">
                   <CardTitle className="text-base">{resource.title}</CardTitle>
                   {resource.kind ? (
                     <span className="text-muted-foreground border-subtle-border rounded-full border px-2 py-0.5 text-xs">
-                      {resource.kind}
+                      {t(`kind_${resource.kind.toLowerCase()}`)}
                     </span>
                   ) : null}
                 </div>
@@ -60,7 +69,7 @@ export function RelatedResources({
                 ) : null}
               </CardHeader>
               <CardContent className="pt-0">
-                <span className="text-primary text-sm font-medium">Open</span>
+                <span className="text-primary text-sm font-medium">{t("open")}</span>
               </CardContent>
             </Card>
           </a>
@@ -104,14 +113,14 @@ export function getRelatedResourcesForQuestion({
   const base: RelatedResource[] = [
     {
       href: "/questions",
-      title: "Browse more financial questions",
-      description: "Explore related topics by category.",
+      title: "t:seo.browse_more_financial_questions",
+      description: "t:seo.explore_related_topics_by_category",
       kind: "Question",
     },
     {
       href: "/calculators",
-      title: "Try a financial calculator",
-      description: "Run quick numbers for your situation.",
+      title: "t:seo.try_a_financial_calculator",
+      description: "t:seo.run_quick_numbers_for_your_situation",
       kind: "Calculator",
     },
   ];
@@ -124,14 +133,14 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/how-to-calculate-emergency-fund",
-        title: "How to calculate your emergency fund",
-        description: "Pick a target amount and timeline.",
+        title: "t:seo.how_to_calculate_your_emergency_fund",
+        description: "t:seo.pick_a_target_amount_and_timeline",
         kind: "Guide",
       },
       {
         href: "/calculators/saving-goals-calculator",
-        title: "Savings goal calculator",
-        description: "Turn your goal into a monthly plan.",
+        title: "t:seo.savings_goal_calculator",
+        description: "t:seo.turn_your_goal_into_a_monthly_plan",
         kind: "Calculator",
       },
     );
@@ -141,14 +150,14 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/how-much-house-can-i-afford",
-        title: "How much house can I afford?",
-        description: "Work from income, debts, and down payment.",
+        title: "t:seo.how_much_house_can_i_afford",
+        description: "t:seo.work_from_income_debts_and_down_payment",
         kind: "Guide",
       },
       {
         href: "/calculators/mortgage-calculator",
-        title: "Mortgage calculator",
-        description: "Estimate monthly payment and total cost.",
+        title: "t:seo.mortgage_calculator",
+        description: "t:seo.estimate_monthly_payment_and_total_cost",
         kind: "Calculator",
       },
     );
@@ -158,14 +167,14 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/how-to-calculate-debt-to-income-ratio",
-        title: "How to calculate debt-to-income (DTI)",
-        description: "Understand what lenders look at.",
+        title: "t:seo.how_to_calculate_debt_to_income_dti",
+        description: "t:seo.understand_what_lenders_look_at",
         kind: "Guide",
       },
       {
         href: "/calculators/mortgage-calculator",
-        title: "Mortgage calculator",
-        description: "See how loan terms affect affordability.",
+        title: "t:seo.mortgage_calculator",
+        description: "t:seo.see_how_loan_terms_affect_affordability",
         kind: "Calculator",
       },
     );
@@ -174,8 +183,8 @@ export function getRelatedResourcesForQuestion({
   if (hasAny(haystack, ["net-worth", "net worth"])) {
     related.push({
       href: "/guides/how-to-calculate-net-worth",
-      title: "How to calculate your net worth",
-      description: "Assets minus liabilities, step by step.",
+      title: "t:seo.how_to_calculate_your_net_worth",
+      description: "t:seo.assets_minus_liabilities_step_by_step",
       kind: "Guide",
     });
   }
@@ -184,20 +193,20 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/how-much-do-i-need-to-retire",
-        title: "How much do I need to retire?",
-        description: "Estimate a target and savings rate.",
+        title: "t:seo.how_much_do_i_need_to_retire",
+        description: "t:seo.estimate_a_target_and_savings_rate",
         kind: "Guide",
       },
       {
         href: "/calculators/retirement-calculator",
-        title: "Retirement calculator",
-        description: "Project contributions and balances over time.",
+        title: "t:seo.retirement_calculator",
+        description: "t:seo.project_contributions_and_balances_over_time",
         kind: "Calculator",
       },
       {
         href: "/guides/401k-vs-ira-complete-comparison",
-        title: "401(k) vs IRA",
-        description: "Compare account types and tradeoffs.",
+        title: "t:seo.401_k_vs_ira",
+        description: "t:seo.compare_account_types_and_tradeoffs",
         kind: "Guide",
       },
     );
@@ -209,20 +218,20 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/complete-beginner-guide-to-investing",
-        title: "Beginner guide to investing",
-        description: "Core concepts and common starting points.",
+        title: "t:seo.beginner_guide_to_investing",
+        description: "t:seo.core_concepts_and_common_starting_points",
         kind: "Guide",
       },
       {
         href: "/calculators/investment-calculator",
-        title: "Investment calculator",
-        description: "Model contributions, time horizon, and return rate.",
+        title: "t:seo.investment_calculator",
+        description: "t:seo.model_contributions_time_horizon_and_return_rate",
         kind: "Calculator",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "See growth from compounding over time.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.see_growth_from_compounding_over_time",
         kind: "Calculator",
       },
     );
@@ -231,8 +240,8 @@ export function getRelatedResourcesForQuestion({
   if (hasAny(haystack, ["take-home", "take home", "paycheck", "salary"])) {
     related.push({
       href: "/guides/how-to-calculate-take-home-pay",
-      title: "How to calculate take-home pay",
-      description: "Estimate net pay after taxes and deductions.",
+      title: "t:seo.how_to_calculate_take_home_pay",
+      description: "t:seo.estimate_net_pay_after_taxes_and_deductions",
       kind: "Guide",
     });
   }
@@ -241,14 +250,14 @@ export function getRelatedResourcesForQuestion({
     related.push(
       {
         href: "/guides/when-will-i-reach-my-savings-goal",
-        title: "When will I reach my savings goal?",
-        description: "Timeline planning for big purchases.",
+        title: "t:seo.when_will_i_reach_my_savings_goal",
+        description: "t:seo.timeline_planning_for_big_purchases",
         kind: "Guide",
       },
       {
         href: "/calculators/saving-goals-calculator",
-        title: "Savings goal calculator",
-        description: "Build a plan from your target amount.",
+        title: "t:seo.savings_goal_calculator",
+        description: "t:seo.build_a_plan_from_your_target_amount",
         kind: "Calculator",
       },
     );
@@ -268,198 +277,198 @@ export function getRelatedResourcesForGuide(
     "/guides/how-to-calculate-emergency-fund": [
       {
         href: "/calculators/saving-goals-calculator",
-        title: "Savings goal calculator",
-        description: "Create a monthly savings plan.",
+        title: "t:seo.savings_goal_calculator",
+        description: "t:seo.create_a_monthly_savings_plan",
         kind: "Calculator",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Estimate growth while you save.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.estimate_growth_while_you_save",
         kind: "Calculator",
       },
       {
         href: "/questions/emergency-fund-amount",
-        title: "How much should I have in my emergency fund?",
-        description: "A related question with a quick explanation.",
+        title: "t:seo.how_much_should_i_have_in_my",
+        description: "t:seo.a_related_question_with_a_quick_explanation",
         kind: "Question",
       },
     ],
     "/guides/how-much-house-can-i-afford": [
       {
         href: "/calculators/mortgage-calculator",
-        title: "Mortgage calculator",
-        description: "Estimate monthly payments.",
+        title: "t:seo.mortgage_calculator",
+        description: "t:seo.estimate_monthly_payments",
         kind: "Calculator",
       },
       {
         href: "/guides/what-will-my-house-payment-be",
-        title: "What will my house payment be?",
-        description: "A deeper walkthrough of payment components.",
+        title: "t:seo.what_will_my_house_payment_be",
+        description: "t:seo.a_deeper_walkthrough_of_payment_components",
         kind: "Guide",
       },
       {
         href: "/questions/housing-market-rent-vs-buy",
-        title: "Rent vs buy",
-        description: "A related question about tradeoffs.",
+        title: "t:seo.rent_vs_buy",
+        description: "t:seo.a_related_question_about_tradeoffs",
         kind: "Question",
       },
     ],
     "/guides/how-to-calculate-debt-to-income-ratio": [
       {
         href: "/calculators/mortgage-calculator",
-        title: "Mortgage calculator",
-        description: "See how payments affect DTI.",
+        title: "t:seo.mortgage_calculator",
+        description: "t:seo.see_how_payments_affect_dti",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-get-out-of-credit-card-debt-fast",
-        title: "How to get out of credit card debt fast",
-        description: "A related question with practical steps.",
+        title: "t:seo.how_to_get_out_of_credit_card",
+        description: "t:seo.a_related_question_with_practical_steps",
         kind: "Question",
       },
     ],
     "/guides/how-to-calculate-net-worth": [
       {
         href: "/questions/how-to-calculate-my-net-worth",
-        title: "How to calculate my net worth",
-        description: "A related question with quick guidance.",
+        title: "t:seo.how_to_calculate_my_net_worth",
+        description: "t:seo.a_related_question_with_quick_guidance",
         kind: "Question",
       },
       {
         href: "/calculators/retirement-calculator",
-        title: "Retirement calculator",
-        description: "Connect your net worth to long-term goals.",
+        title: "t:seo.retirement_calculator",
+        description: "t:seo.connect_your_net_worth_to_long_term",
         kind: "Calculator",
       },
     ],
     "/guides/how-to-calculate-take-home-pay": [
       {
         href: "/questions/remote-work-financial-planning",
-        title: "Remote work taxes and deductions",
-        description: "A related question about taxes.",
+        title: "t:seo.remote_work_taxes_and_deductions",
+        description: "t:seo.a_related_question_about_taxes",
         kind: "Question",
       },
       {
         href: "/calculators/saving-goals-calculator",
-        title: "Savings goal calculator",
-        description: "Plan savings from your net pay.",
+        title: "t:seo.savings_goal_calculator",
+        description: "t:seo.plan_savings_from_your_net_pay",
         kind: "Calculator",
       },
     ],
     "/guides/when-will-i-reach-my-savings-goal": [
       {
         href: "/calculators/saving-goals-calculator",
-        title: "Savings goal calculator",
-        description: "Find the monthly amount to hit your goal.",
+        title: "t:seo.savings_goal_calculator",
+        description: "t:seo.find_the_monthly_amount_to_hit_your",
         kind: "Calculator",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Model growth with compounding.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.model_growth_with_compounding",
         kind: "Calculator",
       },
       {
         href: "/questions/house-down-payment-savings",
-        title: "How to save for a down payment",
-        description: "A related question for homebuyers.",
+        title: "t:seo.how_to_save_for_a_down_payment",
+        description: "t:seo.a_related_question_for_homebuyers",
         kind: "Question",
       },
     ],
     "/guides/how-much-do-i-need-to-retire": [
       {
         href: "/calculators/retirement-calculator",
-        title: "Retirement calculator",
-        description: "Project savings over time.",
+        title: "t:seo.retirement_calculator",
+        description: "t:seo.project_savings_over_time",
         kind: "Calculator",
       },
       {
         href: "/guides/401k-vs-ira-complete-comparison",
-        title: "401(k) vs IRA",
-        description: "Choose account types for your plan.",
+        title: "t:seo.401_k_vs_ira",
+        description: "t:seo.choose_account_types_for_your_plan",
         kind: "Guide",
       },
       {
         href: "/questions/how-to-retire-early-fire",
-        title: "How to retire early (FIRE)",
-        description: "A related question on early retirement.",
+        title: "t:seo.how_to_retire_early_fire",
+        description: "t:seo.a_related_question_on_early_retirement",
         kind: "Question",
       },
     ],
     "/guides/complete-beginner-guide-to-investing": [
       {
         href: "/calculators/investment-calculator",
-        title: "Investment calculator",
-        description: "Model contributions and return assumptions.",
+        title: "t:seo.investment_calculator",
+        description: "t:seo.model_contributions_and_return_assumptions",
         kind: "Calculator",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "See compounding in action.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.see_compounding_in_action",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-start-investing-100-dollars",
-        title: "How to start investing with $100",
-        description: "A related beginner question.",
+        title: "t:seo.how_to_start_investing_with_100",
+        description: "t:seo.a_related_beginner_question",
         kind: "Question",
       },
     ],
     "/guides/401k-vs-ira-complete-comparison": [
       {
         href: "/calculators/retirement-calculator",
-        title: "Retirement calculator",
-        description: "Compare savings scenarios.",
+        title: "t:seo.retirement_calculator",
+        description: "t:seo.compare_savings_scenarios",
         kind: "Calculator",
       },
       {
         href: "/questions/roth-ira-vs-traditional-ira",
-        title: "Roth IRA vs Traditional IRA",
-        description: "A related question on account selection.",
+        title: "t:seo.roth_ira_vs_traditional_ira",
+        description: "t:seo.a_related_question_on_account_selection",
         kind: "Question",
       },
     ],
     "/guides/what-will-my-house-payment-be": [
       {
         href: "/calculators/mortgage-calculator",
-        title: "Mortgage calculator",
-        description: "Estimate a payment breakdown.",
+        title: "t:seo.mortgage_calculator",
+        description: "t:seo.estimate_a_payment_breakdown",
         kind: "Calculator",
       },
       {
         href: "/guides/how-much-house-can-i-afford",
-        title: "How much house can I afford?",
-        description: "Connect payment to affordability.",
+        title: "t:seo.how_much_house_can_i_afford",
+        description: "t:seo.connect_payment_to_affordability",
         kind: "Guide",
       },
     ],
     "/guides/should-i-pay-off-debt-or-save-first": [
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Compare growth vs payoff scenarios.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.compare_growth_vs_payoff_scenarios",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-get-out-of-credit-card-debt-fast",
-        title: "How to get out of credit card debt fast",
-        description: "A related question on debt payoff strategy.",
+        title: "t:seo.how_to_get_out_of_credit_card",
+        description: "t:seo.a_related_question_on_debt_payoff_strategy",
         kind: "Question",
       },
     ],
     "/guides/financial-terms-glossary": [
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Try a concept from the glossary.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.try_a_concept_from_the_glossary",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-calculate-my-net-worth",
-        title: "How to calculate my net worth",
-        description: "Put terms into practice.",
+        title: "t:seo.how_to_calculate_my_net_worth",
+        description: "t:seo.put_terms_into_practice",
         kind: "Question",
       },
     ],
@@ -469,14 +478,14 @@ export function getRelatedResourcesForGuide(
     related[key] ?? [
       {
         href: "/questions",
-        title: "Browse financial questions",
-        description: "Explore related topics by category.",
+        title: "t:seo.browse_financial_questions",
+        description: "t:seo.explore_related_topics_by_category",
         kind: "Question",
       },
       {
         href: "/calculators",
-        title: "Try a financial calculator",
-        description: "Run quick numbers for your situation.",
+        title: "t:seo.try_a_financial_calculator",
+        description: "t:seo.run_quick_numbers_for_your_situation",
         kind: "Calculator",
       },
     ]
@@ -494,120 +503,120 @@ export function getRelatedResourcesForCalculator(
     "/calculators/mortgage-calculator": [
       {
         href: "/guides/how-much-house-can-i-afford",
-        title: "How much house can I afford?",
-        description: "Affordability rules and inputs to consider.",
+        title: "t:seo.how_much_house_can_i_afford",
+        description: "t:seo.affordability_rules_and_inputs_to_consider",
         kind: "Guide",
       },
       {
         href: "/guides/what-will-my-house-payment-be",
-        title: "What will my house payment be?",
-        description: "Understand principal, interest, taxes, and insurance.",
+        title: "t:seo.what_will_my_house_payment_be",
+        description: "t:seo.understand_principal_interest_taxes_and",
         kind: "Guide",
       },
       {
         href: "/questions/housing-market-rent-vs-buy",
-        title: "Rent vs buy",
-        description: "A related question on tradeoffs.",
+        title: "t:seo.rent_vs_buy",
+        description: "t:seo.a_related_question_on_tradeoffs",
         kind: "Question",
       },
     ],
     "/calculators/compound-calculator": [
       {
         href: "/guides/complete-beginner-guide-to-investing",
-        title: "Beginner guide to investing",
-        description: "Core investing concepts.",
+        title: "t:seo.beginner_guide_to_investing",
+        description: "t:seo.core_investing_concepts",
         kind: "Guide",
       },
       {
         href: "/calculators/investment-calculator",
-        title: "Investment calculator",
-        description: "Model contributions and scenarios.",
+        title: "t:seo.investment_calculator",
+        description: "t:seo.model_contributions_and_scenarios",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-start-investing-100-dollars",
-        title: "How to start investing with $100",
-        description: "A related beginner question.",
+        title: "t:seo.how_to_start_investing_with_100",
+        description: "t:seo.a_related_beginner_question",
         kind: "Question",
       },
     ],
     "/calculators/investment-calculator": [
       {
         href: "/guides/complete-beginner-guide-to-investing",
-        title: "Beginner guide to investing",
-        description: "Get the basics before choosing inputs.",
+        title: "t:seo.beginner_guide_to_investing",
+        description: "t:seo.get_the_basics_before_choosing_inputs",
         kind: "Guide",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Model simple compounding.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.model_simple_compounding",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-start-investing-100-dollars",
-        title: "How to start investing with $100",
-        description: "A related beginner question.",
+        title: "t:seo.how_to_start_investing_with_100",
+        description: "t:seo.a_related_beginner_question",
         kind: "Question",
       },
     ],
     "/calculators/retirement-calculator": [
       {
         href: "/guides/how-much-do-i-need-to-retire",
-        title: "How much do I need to retire?",
-        description: "Common starting points and assumptions.",
+        title: "t:seo.how_much_do_i_need_to_retire",
+        description: "t:seo.common_starting_points_and_assumptions",
         kind: "Guide",
       },
       {
         href: "/guides/401k-vs-ira-complete-comparison",
-        title: "401(k) vs IRA",
-        description: "How account types differ.",
+        title: "t:seo.401_k_vs_ira",
+        description: "t:seo.how_account_types_differ",
         kind: "Guide",
       },
       {
         href: "/questions/how-to-retire-early-fire",
-        title: "How to retire early (FIRE)",
-        description: "A related question on early retirement.",
+        title: "t:seo.how_to_retire_early_fire",
+        description: "t:seo.a_related_question_on_early_retirement",
         kind: "Question",
       },
     ],
     "/calculators/saving-goals-calculator": [
       {
         href: "/guides/when-will-i-reach-my-savings-goal",
-        title: "When will I reach my savings goal?",
-        description: "Plan your timeline and monthly amount.",
+        title: "t:seo.when_will_i_reach_my_savings_goal",
+        description: "t:seo.plan_your_timeline_and_monthly_amount",
         kind: "Guide",
       },
       {
         href: "/guides/how-to-calculate-emergency-fund",
-        title: "How to calculate your emergency fund",
-        description: "Pick a target amount and timeline.",
+        title: "t:seo.how_to_calculate_your_emergency_fund",
+        description: "t:seo.pick_a_target_amount_and_timeline",
         kind: "Guide",
       },
       {
         href: "/questions/emergency-fund-amount",
-        title: "How much should I have in my emergency fund?",
-        description: "A related question about target size.",
+        title: "t:seo.how_much_should_i_have_in_my",
+        description: "t:seo.a_related_question_about_target_size",
         kind: "Question",
       },
     ],
     "/calculators/auto-loan-calculator": [
       {
         href: "/guides/how-to-calculate-debt-to-income-ratio",
-        title: "How to calculate debt-to-income (DTI)",
-        description: "Understand what lenders look at.",
+        title: "t:seo.how_to_calculate_debt_to_income_dti",
+        description: "t:seo.understand_what_lenders_look_at",
         kind: "Guide",
       },
       {
         href: "/calculators/compound-calculator",
-        title: "Compound interest calculator",
-        description: "Compare financing vs saving.",
+        title: "t:seo.compound_interest_calculator",
+        description: "t:seo.compare_financing_vs_saving",
         kind: "Calculator",
       },
       {
         href: "/questions/how-to-get-out-of-credit-card-debt-fast",
-        title: "How to get out of credit card debt fast",
-        description: "A related question on debt strategy.",
+        title: "t:seo.how_to_get_out_of_credit_card",
+        description: "t:seo.a_related_question_on_debt_strategy",
         kind: "Question",
       },
     ],
@@ -617,14 +626,14 @@ export function getRelatedResourcesForCalculator(
     related[key] ?? [
       {
         href: "/calculators",
-        title: "Explore calculators",
-        description: "Browse all tools.",
+        title: "t:seo.explore_calculators",
+        description: "t:seo.browse_all_tools",
         kind: "Calculator",
       },
       {
         href: "/questions",
-        title: "Browse financial questions",
-        description: "Explore related topics.",
+        title: "t:seo.browse_financial_questions",
+        description: "t:seo.explore_related_topics",
         kind: "Question",
       },
     ]

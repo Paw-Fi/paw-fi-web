@@ -1,6 +1,7 @@
 import React from "react"
 
 import { cn } from "@/lib/utils"
+import { useT } from "@/i18n/react";
 
 export interface OrbitingCirclesProps
   extends React.HTMLAttributes<HTMLDivElement> {
@@ -26,6 +27,7 @@ export function OrbitingCircles({
   speed = 1,
   ...props
 }: OrbitingCirclesProps) {
+  const t = useT("common");
   const calculatedDuration = duration / speed
   return (
     <>
@@ -53,7 +55,7 @@ export function OrbitingCircles({
                 "--duration": calculatedDuration,
                 "--radius": radius,
                 "--angle": angle,
-                "--icon-size": `${iconSize}px`,
+                "--icon-size": t("px_4", { iconSize }),
               } as React.CSSProperties
             }
             className={cn(

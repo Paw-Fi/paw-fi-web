@@ -1,3 +1,4 @@
+import { useLocalized, useT } from "@/i18n/react";
 import { useState } from "react";
 import faqData from "@/data/home/home-faq.json";
 import { motion, Variants } from "framer-motion";
@@ -21,11 +22,16 @@ export interface FAQSectionProps {
 
 export default function FAQSection({
   items,
-  eyebrowText = "Frequently Asked Questions",
-  title = "Budgeting app questions, answered",
-  subtitle = "Quick answers about tracking expenses, shared budgets, and getting started with Moneko.",
+  eyebrowText: eyebrowTextProp,
+  title: titleProp,
+  subtitle: subtitleProp,
   sectionClassName,
 }: FAQSectionProps) {
+  const t = useT("home");
+  const questions = useLocalized(items ?? faqItems);
+  const eyebrowText = eyebrowTextProp ?? t("frequently_asked_questions");
+  const title = titleProp ?? t("budgeting_app_questions_answered");
+  const subtitle = subtitleProp ?? t("quick_answers_about_tracking_expenses_shared");
   const [openItems, setOpenItems] = useState<Set<string>>(new Set());
   const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -87,7 +93,7 @@ export default function FAQSection({
 
         {/* FAQ Items */}
         <div className="space-y-4">
-          {(items ?? faqItems).map((item, index) => (
+          {questions.map((item, index) => (
             <motion.div
               key={item.id}
               className="cursor-pointer rounded-2xl border border-white/20 p-6 shadow-lg backdrop-blur-xl transition-all duration-300 hover:shadow-xl"

@@ -7,11 +7,11 @@ export const migrateFromSplitwiseArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-splitwise-to-moneko",
   appName: "Splitwise",
   keywords: [
-    "migrate from splitwise",
-    "splitwise to moneko",
-    "splitwise migration",
-    "switch from splitwise",
-    "import splitwise expenses",
-    "splitwise to moneko"
+    "t:help.migrate-from-splitwise-to-moneko.keywords.0",
+    "t:help.migrate-from-splitwise-to-moneko.keywords.1",
+    "t:help.migrate-from-splitwise-to-moneko.keywords.2",
+    "t:help.migrate-from-splitwise-to-moneko.keywords.3",
+    "t:help.migrate-from-splitwise-to-moneko.keywords.4",
+    "t:help.migrate-from-splitwise-to-moneko.keywords.5"
   ],
 });

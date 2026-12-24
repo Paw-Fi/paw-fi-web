@@ -1,40 +1,44 @@
 import { FaqSection } from '@/components/ui/faq-section';
+import { useLocalized, useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
-const compoundInterestFaqData = [
+const compoundInterestFaqDataMessages = [
   {
-    question: "How is compound interest different from simple interest?",
-    answer: "Simple interest is calculated only on the original principal, while compound interest is calculated on both the principal and the accumulated interest. This means compound interest grows your money much faster over time."
+    question: "t:calc-compound.how_is_compound_interest_different_from_simple",
+    answer: "t:calc-compound.simple_interest_is_calculated_only_on_the"
   },
   {
-    question: "What investments typically offer compound interest?",
-    answer: "Many investments offer compound interest, including savings accounts, certificates of deposit (CDs), bonds, dividend-paying stocks (when dividends are reinvested), and mutual funds. The rate and compounding frequency vary by investment type."
+    question: "t:calc-compound.what_investments_typically_offer_compound",
+    answer: "t:calc-compound.many_investments_offer_compound_interest"
   },
   {
-    question: "How does compounding frequency affect my returns?",
-    answer: "The more frequently interest compounds, the faster your money grows. For example, daily compounding will yield more than annual compounding at the same interest rate because interest is calculated and added to your principal more often."
+    question: "t:calc-compound.how_does_compounding_frequency_affect_my_returns",
+    answer: "t:calc-compound.the_more_frequently_interest_compounds_the"
   },
   {
-    question: "Can compound interest work against me?",
-    answer: "Yes, compound interest works against you with debt, especially high-interest debt like credit cards. The interest compounds on your outstanding balance, making the debt grow exponentially if not paid off."
+    question: "t:calc-compound.can_compound_interest_work_against_me",
+    answer: "t:calc-compound.yes_compound_interest_works_against_you_with"
   }
 ];
 
 export const CompoundCalculatorSEOContent = () => {
+  const t = useT("calc-compound");
+  const compoundInterestFaqData = useLocalized(compoundInterestFaqDataMessages);
   return (
     <section className="max-w-5xl mx-auto mt-16 mb-20 px-4 md:px-6 text-gray-800 dark:text-gray-200 font-sans">
       <div className="mb-12 text-center">
-        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">Understanding Compound Interest</h2>
+        <h2 className="text-3xl md:text-4xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("understanding_compound_interest")}</h2>
         <div className="w-20 h-1 bg-gradient-to-r from-primary to-secondary dark:from-dark-primary dark:to-dark-secondary mx-auto mb-6 rounded-full"></div>
         <p className="text-lg md:text-xl max-w-3xl mx-auto text-gray-600 dark:text-gray-300">
-          Discover the power of compound interest and how it can dramatically grow your investments over time
+          {t("discover_the_power_of_compound_interest_and")}
         </p>
       </div>
 
       {/* Introduction Card */}
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-6 md:p-8 mb-10 border border-gray-100 dark:border-gray-700">
-        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">How Does Compound Interest Work?</h3>
+        <h3 className="text-2xl font-bold mb-4 text-foreground dark:text-dark-foreground">{t("how_does_compound_interest_work")}</h3>
         <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
-          Compound interest is often called the eighth wonder of the world for good reason. Unlike simple interest, which is calculated only on the initial principal, compound interest is calculated on both the initial principal and the accumulated interest from previous periods. This means your money grows exponentially over time, as you earn interest on your interest. The more frequently compounding occurs—daily, monthly, quarterly, or annually—the faster your investment grows.
+          {t("compound_interest_is_often_called_the_eighth")}
         </p>
       </div>
 
@@ -47,15 +51,15 @@ export const CompoundCalculatorSEOContent = () => {
                 <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Key Compound Interest Terms</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("key_compound_interest_terms")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { term: 'Principal', def: 'The initial amount you invest or deposit.' },
-              { term: 'Interest Rate', def: 'The annual percentage rate at which your money grows.' },
-              { term: 'Compounding Frequency', def: 'How often interest is calculated and added to your principal (daily, monthly, quarterly, annually).' },
-              { term: 'Time Period', def: 'The length of time your money will be invested and growing.' },
-              { term: 'Future Value', def: 'The total amount your investment will be worth after the specified time period.' }
+              { term: t("principal"), def: t("the_initial_amount_you_invest_or_deposit") },
+              { term: t("interest_rate"), def: t("the_annual_percentage_rate_at_which_your") },
+              { term: t("compounding_frequency"), def: t("how_often_interest_is_calculated_and_added") },
+              { term: t("time_period"), def: t("the_length_of_time_your_money_will") },
+              { term: t("future_value"), def: t("the_total_amount_your_investment_will_be") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-primary dark:text-dark-primary min-w-[120px] md:min-w-[140px]">{item.term}:</span>
@@ -73,15 +77,15 @@ export const CompoundCalculatorSEOContent = () => {
                 <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
               </svg>
             </span>
-            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Benefits of Compound Interest</h3>
+            <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("benefits_of_compound_interest")}</h3>
           </div>
           <ul className="space-y-4">
             {[
-              { benefit: 'Exponential Growth', desc: 'Your money grows at an increasing rate over time, not just linearly.' },
-              { benefit: 'Passive Income', desc: 'Once invested, your money works for you with minimal additional effort.' },
-              { benefit: 'Time Advantage', desc: 'The earlier you start investing, the more dramatic the compounding effect becomes.' },
-              { benefit: 'Wealth Building', desc: 'Even small, regular investments can grow into substantial sums over long periods.' },
-              { benefit: 'Financial Security', desc: 'Compound interest helps build wealth that can provide security in retirement or for future goals.' }
+              { benefit: t("exponential_growth"), desc: t("your_money_grows_at_an_increasing_rate") },
+              { benefit: t("passive_income"), desc: t("once_invested_your_money_works_for_you") },
+              { benefit: t("time_advantage"), desc: t("the_earlier_you_start_investing_the_more") },
+              { benefit: t("wealth_building"), desc: t("even_small_regular_investments_can_grow_into") },
+              { benefit: t("financial_security"), desc: t("compound_interest_helps_build_wealth_that_can") }
             ].map((item, index) => (
               <li key={index} className="flex">
                 <span className="font-semibold text-secondary dark:text-dark-secondary min-w-[120px] md:min-w-[140px]">{item.benefit}:</span>
@@ -100,14 +104,14 @@ export const CompoundCalculatorSEOContent = () => {
               <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">Smart Investing Tips</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("smart_investing_tips")}</h3>
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[
             {
-              tip: "Start Early",
-              desc: "The earlier you start investing, the more time your money has to grow. Even small amounts can grow significantly over decades.",
+              tip: t("start_early"),
+              desc: t("the_earlier_you_start_investing_the_more_2"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
@@ -115,8 +119,8 @@ export const CompoundCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Increase Compounding Frequency",
-              desc: "When possible, choose investments that compound more frequently (monthly or daily rather than annually).",
+              tip: t("increase_compounding_frequency"),
+              desc: t("when_possible_choose_investments_that_compound"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
@@ -124,8 +128,8 @@ export const CompoundCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Reinvest Dividends",
-              desc: "Automatically reinvesting dividends or interest payments accelerates the compounding effect.",
+              tip: t("reinvest_dividends"),
+              desc: t("automatically_reinvesting_dividends_or_interest"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" />
@@ -134,8 +138,8 @@ export const CompoundCalculatorSEOContent = () => {
               )
             },
             {
-              tip: "Be Consistent",
-              desc: "Regular contributions, even small ones, can dramatically increase your returns over time through dollar-cost averaging.",
+              tip: t("be_consistent"),
+              desc: t("regular_contributions_even_small_ones_can"),
               icon: (
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
@@ -164,27 +168,27 @@ export const CompoundCalculatorSEOContent = () => {
               <path fillRule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clipRule="evenodd" />
             </svg>
           </span>
-          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">The Rule of 72</h3>
+          <h3 className="text-xl font-bold text-foreground dark:text-dark-foreground">{t("the_rule_of_72")}</h3>
         </div>
         
         <p className="text-gray-700 dark:text-gray-300 mb-6 leading-relaxed">
-          The Rule of 72 is a simple way to estimate how long it will take for your investment to double in value. Just divide 72 by your annual interest rate to get the approximate number of years.
+          {t("the_rule_of_72_is_a_simple")}
         </p>
         
         <div className="bg-white dark:bg-gray-750 rounded-xl p-5 shadow-sm border border-gray-200 dark:border-gray-700">
-          <h4 className="font-semibold text-foreground dark:text-dark-foreground mb-3">Examples:</h4>
+          <h4 className="font-semibold text-foreground dark:text-dark-foreground mb-3">{t("examples")}</h4>
           <ul className="space-y-3">
             <li className="flex items-center">
               <span className="w-6 h-6 rounded-full bg-warning/20 dark:bg-dark-warning/20 text-warning dark:text-dark-warning flex items-center justify-center mr-3 text-xs font-bold">1</span>
-              <span className="text-gray-700 dark:text-gray-300">At 6% interest, your money will double in approximately 72 ÷ 6 = 12 years</span>
+              <span className="text-gray-700 dark:text-gray-300">{t("at_6_interest_your_money_will_double")}</span>
             </li>
             <li className="flex items-center">
               <span className="w-6 h-6 rounded-full bg-warning/20 dark:bg-dark-warning/20 text-warning dark:text-dark-warning flex items-center justify-center mr-3 text-xs font-bold">2</span>
-              <span className="text-gray-700 dark:text-gray-300">At 9% interest, your money will double in approximately 72 ÷ 9 = 8 years</span>
+              <span className="text-gray-700 dark:text-gray-300">{t("at_9_interest_your_money_will_double")}</span>
             </li>
             <li className="flex items-center">
               <span className="w-6 h-6 rounded-full bg-warning/20 dark:bg-dark-warning/20 text-warning dark:text-dark-warning flex items-center justify-center mr-3 text-xs font-bold">3</span>
-              <span className="text-gray-700 dark:text-gray-300">At 12% interest, your money will double in approximately 72 ÷ 12 = 6 years</span>
+              <span className="text-gray-700 dark:text-gray-300">{t("at_12_interest_your_money_will_double")}</span>
             </li>
           </ul>
         </div>
@@ -195,13 +199,13 @@ export const CompoundCalculatorSEOContent = () => {
 
       {/* CTA Section */}
       <div className="mt-12 text-center">
-        <p className="text-gray-600 dark:text-gray-400 mb-6">Ready to explore other calculators?</p>
-        <a href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-primary dark:bg-dark-primary text-white font-medium rounded-lg shadow-sm hover:bg-secondary dark:hover:bg-dark-secondary focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-dark-primary focus:ring-offset-2 transition-colors duration-200">
-          Try Our Calculators
+        <p className="text-gray-600 dark:text-gray-400 mb-6">{t("ready_to_explore_other_calculators")}</p>
+        <LocalizedAnchor href="/calculators" className="inline-flex items-center justify-center px-6 py-3 bg-primary dark:bg-dark-primary text-white font-medium rounded-lg shadow-sm hover:bg-secondary dark:hover:bg-dark-secondary focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-dark-primary focus:ring-offset-2 transition-colors duration-200">
+          {t("try_our_calculators")}
           <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor">
             <path fillRule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clipRule="evenodd" />
           </svg>
-        </a>
+        </LocalizedAnchor>
       </div>
     </section>
   );

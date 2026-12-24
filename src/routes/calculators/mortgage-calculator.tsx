@@ -24,19 +24,22 @@ import {
   RelatedResources,
   getRelatedResourcesForCalculator,
 } from "@/components/seo/related-resources";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/calculators/mortgage-calculator")({
   component: MortgageCalculatorPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "calculators_mortgage-calculator");
     // Use the canonical helper to ensure consistent URLs
     const routePath = "/calculators/mortgage-calculator";
     const pageUrl = getCanonicalUrl(routePath);
     const meta = seo({
-      title: "Mortgage Calculator - Home Loan Payment Estimator | Moneko",
+      title: t("mortgage_calculator_home_loan_payment_estimator"),
       description:
-        "Calculate monthly mortgage payments with free home loan calculator. Get PITI estimates, amortization schedules & loan comparisons.",
+        t("calculate_monthly_mortgage_payments_with_free"),
       keywords:
-        "mortgage calculator, home loan calculator, mortgage payment calculator, amortization schedule, PITI calculator, home affordability calculator, mortgage rates, loan calculator",
+        t("mortgage_calculator_home_loan_calculator"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
     });
@@ -53,6 +56,7 @@ export const Route = createFileRoute("/calculators/mortgage-calculator")({
   },
 });
 function MortgageCalculatorPage() {
+  const t = useT("calculators_mortgage-calculator");
   const navigate = useNavigate();
   const screenshotData = getCalculatorScreenshotData("mortgage-calculator");
 
@@ -62,9 +66,9 @@ function MortgageCalculatorPage() {
       <StructuredData
         type="howto"
         data={{
-          name: "How to Calculate Monthly Mortgage Payments and Plan Your Home Purchase",
+          name: t("how_to_calculate_monthly_mortgage_payments_and"),
           description:
-            "Step-by-step guide to calculate your monthly mortgage payments including principal, interest, taxes, and insurance (PITI) for home buying planning.",
+            t("step_by_step_guide_to_calculate_your"),
           totalTime: "PT10M",
           estimatedCost: {
             currency: "USD",
@@ -73,43 +77,43 @@ function MortgageCalculatorPage() {
           image: screenshotData.screenshot,
           steps: [
             {
-              name: "Enter Your Home Purchase Price",
-              text: "Input the total purchase price of the home you want to buy. This is the market value or agreed purchase price of the property.",
+              name: t("enter_your_home_purchase_price"),
+              text: t("input_the_total_purchase_price_of_the"),
               url: "https://moneko.io/calculators/mortgage-calculator#purchase-price",
             },
             {
-              name: "Calculate Your Down Payment",
-              text: "Enter your down payment amount or percentage. A larger down payment reduces your loan amount and may eliminate PMI requirements.",
+              name: t("calculate_your_down_payment"),
+              text: t("enter_your_down_payment_amount_or_percentage"),
               url: "https://moneko.io/calculators/mortgage-calculator#down-payment",
             },
             {
-              name: "Set Your Mortgage Interest Rate",
-              text: "Input the annual interest rate offered by your lender. Shop around with multiple lenders to get the best rate for your situation.",
+              name: t("set_your_mortgage_interest_rate"),
+              text: t("input_the_annual_interest_rate_offered_by"),
               url: "https://moneko.io/calculators/mortgage-calculator#interest-rate",
             },
             {
-              name: "Choose Your Loan Term",
-              text: "Select your mortgage term length (15, 20, or 30 years). Shorter terms have higher monthly payments but less total interest paid.",
+              name: t("choose_your_loan_term"),
+              text: t("select_your_mortgage_term_length_15_20"),
               url: "https://moneko.io/calculators/mortgage-calculator#loan-term",
             },
             {
-              name: "Add Property Taxes and Insurance",
-              text: "Include annual property taxes and homeowners insurance costs. These are typically escrowed with your monthly mortgage payment.",
+              name: t("add_property_taxes_and_insurance"),
+              text: t("include_annual_property_taxes_and_homeowners"),
               url: "https://moneko.io/calculators/mortgage-calculator#taxes-insurance",
             },
             {
-              name: "Include PMI if Applicable",
-              text: "Add Private Mortgage Insurance if your down payment is less than 20%. PMI protects the lender and adds to your monthly cost.",
+              name: t("include_pmi_if_applicable"),
+              text: t("add_private_mortgage_insurance_if_your_down"),
               url: "https://moneko.io/calculators/mortgage-calculator#pmi",
             },
             {
-              name: "Review Your Complete PITI Payment",
-              text: "Analyze your total monthly payment breakdown and amortization schedule. Ensure the payment fits comfortably in your budget.",
+              name: t("review_your_complete_piti_payment"),
+              text: t("analyze_your_total_monthly_payment_breakdown_and"),
               url: "https://moneko.io/calculators/mortgage-calculator#results",
             },
             {
-              name: "Plan Your Home Buying Budget",
-              text: "Use the results to determine affordability and compare different scenarios. Consider the 28/36 rule for debt-to-income ratios.",
+              name: t("plan_your_home_buying_budget"),
+              text: t("use_the_results_to_determine_affordability_and"),
               url: "https://moneko.io/calculators/mortgage-calculator#budget-planning",
             },
           ],
@@ -120,13 +124,13 @@ function MortgageCalculatorPage() {
       <StructuredData
         type="software"
         data={{
-          name: "Mortgage Payment Calculator",
+          name: t("mortgage_payment_calculator"),
           description:
-            "Comprehensive mortgage calculator with PITI breakdown and amortization schedule. Calculate monthly payments, total interest, and plan your home purchase budget.",
+            t("comprehensive_mortgage_calculator_with_piti"),
           url: "https://moneko.io/calculators/mortgage-calculator",
           applicationCategory: "FinanceApplication",
           operatingSystem: "Any",
-          requirements: "Web Browser, JavaScript enabled",
+          requirements: t("web_browser_javascript_enabled"),
           softwareVersion: "2.1",
           screenshot: [screenshotData.screenshot],
           publisher: {
@@ -143,24 +147,19 @@ function MortgageCalculatorPage() {
           <BreadCrumbsHeader />
         </div>
         <h1 className="text-foreground dark:text-dark-foreground mb-8 text-center text-3xl font-bold">
-          Mortgage Calculator
+          {t("mortgage_calculator")}
         </h1>
         <p className="mb-6 text-center text-lg text-gray-700 dark:text-gray-300">
-          Calculate your monthly mortgage payments (PITI - principal, interest,
-          taxes, and insurance) and discover how much house you can afford with
-          our comprehensive home loan calculator.
+          {t("calculate_your_monthly_mortgage_payments_piti")}
         </p>
 
         {/* Content Attribution & Credibility */}
         <div className="mb-8 border-t border-b border-gray-200 py-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
           <p className="mb-1">
-            <strong>Last Updated:</strong> September 7, 2025 |{" "}
-            <strong>Reviewed by:</strong> Yifan Lim, CTO & Financial Systems
-            Expert
+            {t.rich("last_updated_september_7_2025_reviewed_by", [<strong />, <strong />])}
           </p>
           <p>
-            <strong>Data Sources:</strong> Freddie Mac Primary Mortgage Market
-            Survey, MBA Mortgage Applications Survey, Current Market Rates
+            {t.rich("data_sources_freddie_mac_primary_mortgage_market", [<strong />])}
           </p>
         </div>
 
@@ -169,103 +168,103 @@ function MortgageCalculatorPage() {
         {/* AI-Optimized Content Blocks */}
         <div className="mt-12 space-y-8">
           <KeyTakeaways
-            title="Mortgage Payment Key Takeaways"
+            title={t("mortgage_payment_key_takeaways")}
             points={[
-              "PITI (Principal, Interest, Taxes, Insurance) is your complete monthly housing cost - not just the loan payment",
-              "Putting 20% down eliminates PMI (private mortgage insurance) and can save $100-300+ monthly",
-              "15-year mortgages have higher payments but save tens of thousands in total interest compared to 30-year loans",
-              "Keep your debt-to-income ratio (DTI) below 36% total and housing costs below 28% of gross income",
-              "Interest rates significantly impact affordability - even 0.5% difference changes payments by $50-100/month on a $300K loan",
+              t("piti_principal_interest_taxes_insurance_is_your"),
+              t("putting_20_down_eliminates_pmi_private_mortgage"),
+              t("15_year_mortgages_have_higher_payments_but"),
+              t("keep_your_debt_to_income_ratio_dti"),
+              t("interest_rates_significantly_impact"),
             ]}
           />
 
           <QuickFacts
-            title="Mortgage Planning Guidelines"
+            title={t("mortgage_planning_guidelines")}
             facts={[
               {
-                label: "Down Payment Options",
+                label: t("down_payment_options"),
                 value: "3% - 20%",
                 description:
-                  "FHA loans start at 3.5%, conventional at 3%, no PMI at 20%",
+                  t("fha_loans_start_at_3_5_conventional"),
               },
               {
-                label: "PMI Requirement",
-                value: "Less than 20% down",
+                label: t("pmi_requirement"),
+                value: t("less_than_20_down"),
                 description:
-                  "Private mortgage insurance required with smaller down payments",
+                  t("private_mortgage_insurance_required_with_smaller"),
               },
               {
-                label: "28/36 Rule",
-                value: "Housing ≤28%, Total debt ≤36%",
-                description: "Recommended debt-to-income ratio guidelines",
+                label: t("28_36_rule"),
+                value: t("housing_28_total_debt_36"),
+                description: t("recommended_debt_to_income_ratio_guidelines"),
               },
               {
-                label: "Credit Score Impact",
-                value: "620+ minimum",
-                description: "Higher scores qualify for better interest rates",
+                label: t("credit_score_impact"),
+                value: t("620_minimum"),
+                description: t("higher_scores_qualify_for_better_interest_rates"),
               },
             ]}
           />
 
           <ComparisonBlock
-            title="15-Year vs 30-Year Mortgage Comparison"
-            leftTitle="15-Year Mortgage"
-            rightTitle="30-Year Mortgage"
+            title={t("15_year_vs_30_year_mortgage_comparison")}
+            leftTitle={t("15_year_mortgage")}
+            rightTitle={t("30_year_mortgage")}
             comparisons={[
               {
-                category: "Monthly Payment",
-                left: "Higher payment",
-                right: "Lower payment",
+                category: t("monthly_payment"),
+                left: t("higher_payment"),
+                right: t("lower_payment"),
               },
               {
-                category: "Total Interest Paid",
-                left: "Much less interest",
-                right: "More interest overall",
+                category: t("total_interest_paid"),
+                left: t("much_less_interest"),
+                right: t("more_interest_overall"),
               },
               {
-                category: "Interest Rate",
-                left: "Typically 0.25-0.5% lower",
-                right: "Slightly higher rate",
+                category: t("interest_rate"),
+                left: t("typically_0_25_0_5_lower"),
+                right: t("slightly_higher_rate"),
               },
               {
-                category: "Equity Building",
-                left: "Builds equity faster",
-                right: "Slower equity building",
+                category: t("equity_building"),
+                left: t("builds_equity_faster"),
+                right: t("slower_equity_building"),
               },
               {
-                category: "Best For",
-                left: "High income, want to save on interest",
-                right: "Need lower monthly payment, first-time buyers",
+                category: t("best_for"),
+                left: t("high_income_want_to_save_on_interest"),
+                right: t("need_lower_monthly_payment_first_time_buyers"),
               },
             ]}
           />
 
           <AtAGlance
-            title="Mortgage Planning at a Glance"
+            title={t("mortgage_planning_at_a_glance")}
             items={[
               {
-                category: "Ideal Credit Score",
+                category: t("ideal_credit_score"),
                 details:
-                  "740+ for best rates, 620+ minimum for conventional loans",
+                  t("740_for_best_rates_620_minimum_for"),
               },
               {
-                category: "Down Payment Options",
-                details: "Conventional: 3-20%, FHA: 3.5%, VA: 0%, USDA: 0%",
+                category: t("down_payment_options"),
+                details: t("conventional_3_20_fha_3_5_va"),
               },
               {
-                category: "Closing Costs",
+                category: t("closing_costs"),
                 details:
-                  "2-5% of home price (lender fees, title, inspection, taxes)",
+                  t("2_5_of_home_price_lender_fees"),
               },
               {
-                category: "Pre-approval Benefits",
+                category: t("pre_approval_benefits"),
                 details:
-                  "Know your budget, faster offers, stronger negotiating position",
+                  t("know_your_budget_faster_offers_stronger"),
               },
               {
-                category: "Rate Lock Period",
+                category: t("rate_lock_period"),
                 details:
-                  "30-60 days typical, protects against rate increases during purchase",
+                  t("30_60_days_typical_protects_against_rate"),
               },
             ]}
           />
@@ -274,7 +273,7 @@ function MortgageCalculatorPage() {
         {/* Current Market Data Tables */}
         <div className="mt-12 space-y-8">
           <h2 className="text-foreground dark:text-dark-foreground mb-6 text-center text-2xl font-bold">
-            Current Mortgage Rates (September 2025)
+            {t("current_mortgage_rates_september_2025")}
           </h2>
 
           <CurrentMortgageRates />
@@ -287,104 +286,104 @@ function MortgageCalculatorPage() {
           data={[
             // Core Mortgage Questions
             {
-              question: "How much house can I afford with my salary?",
+              question: t("how_much_house_can_i_afford_with"),
               answer:
-                "Generally, you can afford a house that costs 2.5 to 3 times your annual salary. Use the 28/36 rule: spend no more than 28% of gross monthly income on housing costs and 36% on total debts. For example, with a $75,000 salary, you could afford roughly $1,750 monthly for housing costs.",
+                t("generally_you_can_afford_a_house_that"),
             },
             {
-              question: "What will my monthly mortgage payment be?",
+              question: t("what_will_my_monthly_mortgage_payment_be"),
               answer:
-                "Your monthly mortgage payment (called PITI) includes principal, interest, taxes, and insurance. For a $300,000 home with 20% down at 6.5% interest, expect roughly $1,517 monthly for principal and interest, plus taxes and insurance which vary by location.",
+                t("your_monthly_mortgage_payment_called_piti"),
             },
             {
-              question: "Should I get a 15-year or 30-year mortgage?",
+              question: t("should_i_get_a_15_year_or"),
               answer:
-                "30-year mortgages have lower monthly payments but cost more in total interest. 15-year mortgages have higher monthly payments but save tens of thousands in interest. Choose 30-year if you need lower payments, 15-year if you want to save money long-term and build equity faster.",
+                t("30_year_mortgages_have_lower_monthly_payments"),
             },
             {
-              question: "How much should I put down when buying a house?",
+              question: t("how_much_should_i_put_down_when"),
               answer:
-                "While 20% down eliminates PMI (private mortgage insurance), you can buy with as little as 3% down. FHA loans require 3.5%, VA loans offer 0% for veterans, and conventional loans start at 3%. Larger down payments reduce monthly costs but tie up more cash.",
+                t("while_20_down_eliminates_pmi_private_mortgage"),
             },
 
             // Affordability and Budget Questions
             {
-              question: "Can I afford a $400,000 house?",
+              question: t("can_i_afford_a_400_000_house"),
               answer:
-                "To afford a $400,000 house, you typically need $80,000 annual income (using 5x income rule), at least $12,000-16,000 for down payment (3-4%), and $8,000-16,000 for closing costs. Your total monthly debts should be under 36% of gross income.",
+                t("to_afford_a_400_000_house_you"),
             },
             {
-              question: "What if I can't afford 20% down?",
+              question: t("what_if_i_cant_afford_20_down"),
               answer:
-                "You can still buy a home with less than 20% down. You'll pay PMI (private mortgage insurance) which adds $100-300+ monthly, but many successful homeowners start this way. FHA loans require just 3.5% down, and some conventional loans accept 3%.",
+                t("you_can_still_buy_a_home_with"),
             },
             {
-              question: "How do I calculate how much house I can afford?",
+              question: t("how_do_i_calculate_how_much_house"),
               answer:
-                "Use the 28/36 rule: housing costs shouldn't exceed 28% of gross monthly income, and total debt payments shouldn't exceed 36%. Include property taxes, insurance, and PMI in your calculations. Get pre-approved to know your exact buying power.",
+                t("use_the_28_36_rule_housing_costs"),
             },
 
             // What-If Scenarios
             {
-              question: "What happens if mortgage rates go up after I apply?",
+              question: t("what_happens_if_mortgage_rates_go_up"),
               answer:
-                "Get a rate lock from your lender (typically 30-60 days) to protect against rate increases during your home purchase. If rates drop, some lenders offer float-down options. Without a rate lock, your payment could increase significantly if rates rise.",
+                t("get_a_rate_lock_from_your_lender"),
             },
             {
-              question: "What if I lose my job after buying a house?",
+              question: t("what_if_i_lose_my_job_after"),
               answer:
-                "Contact your lender immediately to discuss options like loan modification, forbearance, or refinancing. Maintain an emergency fund of 3-6 months of payments. Consider mortgage protection insurance or ensure adequate life/disability insurance coverage before purchasing.",
+                t("contact_your_lender_immediately_to_discuss"),
             },
             {
-              question: "Should I buy now or wait for rates to come down?",
+              question: t("should_i_buy_now_or_wait_for"),
               answer:
-                "Timing the market is difficult. If you're financially ready and plan to stay 5+ years, buying now might make sense - you can refinance later if rates drop. Waiting risks home price increases that could offset rate savings. Focus on your personal financial readiness.",
+                t("timing_the_market_is_difficult_if_youre"),
             },
 
             // Technical Mortgage Terms
             {
-              question: "What is PITI and why does it matter?",
+              question: t("what_is_piti_and_why_does_it"),
               answer:
-                "PITI stands for Principal, Interest, Taxes, and Insurance - your complete monthly housing payment. Principal builds equity, interest is the loan cost, taxes fund local services, and insurance protects you and the lender. This is your true cost of homeownership.",
+                t("piti_stands_for_principal_interest_taxes_and"),
             },
             {
-              question: "What is PMI and when can I remove it?",
+              question: t("what_is_pmi_and_when_can_i"),
               answer:
-                "Private Mortgage Insurance (PMI) protects lenders when you put less than 20% down. It costs 0.3-1.5% of loan amount annually. You can request removal at 20% equity or it automatically cancels at 22%. Some loans require PMI for the loan's lifetime.",
+                t("private_mortgage_insurance_pmi_protects_lenders"),
             },
             {
-              question: "What's the difference between APR and interest rate?",
+              question: t("whats_the_difference_between_apr_and_interest"),
               answer:
-                "Interest rate is the yearly cost of borrowing money. APR (annual percentage rate) includes the interest rate plus other loan costs like origination fees and PMI. APR gives you the true cost of the loan and is better for comparing lenders.",
+                t("interest_rate_is_the_yearly_cost_of"),
             },
 
             // Comparison Questions
             {
-              question: "Is it better to rent or buy a house?",
+              question: t("is_it_better_to_rent_or_buy"),
               answer:
-                "Buy if you'll stay 5+ years, have stable income, 3-5% down payment, and closing costs covered. Rent if you plan to move soon, prefer flexibility, or want to invest the down payment money elsewhere. Use a rent vs buy calculator for your specific situation.",
+                t("buy_if_youll_stay_5_years_have"),
             },
             {
-              question: "Should I pay off my mortgage early or invest?",
+              question: t("should_i_pay_off_my_mortgage_early"),
               answer:
-                "If your mortgage rate is below 6-7%, investing typically offers better long-term returns. If above 7% or you prefer guaranteed savings, extra mortgage payments make sense. Consider your risk tolerance, other debt, and retirement savings first.",
+                t("if_your_mortgage_rate_is_below_6"),
             },
 
             // Process and Timeline Questions
             {
-              question: "How long does it take to get approved for a mortgage?",
+              question: t("how_long_does_it_take_to_get"),
               answer:
-                "Pre-approval takes 1-3 days with your documents ready. Full approval takes 30-45 days after your offer is accepted. Factors affecting timeline include document completeness, property appraisal, and lender workload. Shop for lenders early in your process.",
+                t("pre_approval_takes_1_3_days_with"),
             },
             {
-              question: "What credit score do I need to buy a house?",
+              question: t("what_credit_score_do_i_need_to"),
               answer:
-                "Minimum credit scores: FHA loans 580, conventional loans 620, VA/USDA loans 580+. However, 740+ gets the best rates. If your score is low, focus on improving it before applying - even a 20-point increase can save thousands in interest.",
+                t("minimum_credit_scores_fha_loans_580_conventional"),
             },
             {
-              question: "How much are closing costs and who pays them?",
+              question: t("how_much_are_closing_costs_and_who"),
               answer:
-                "Closing costs typically run 2-5% of home price. Buyers usually pay loan origination, appraisal, inspection, title insurance, and prepaid items. Sellers typically pay realtor commissions. You can negotiate who pays what or ask for seller concessions.",
+                t("closing_costs_typically_run_2_5_of"),
             },
           ]}
         />
@@ -393,7 +392,7 @@ function MortgageCalculatorPage() {
 
         <RelatedResources
           className="mt-12"
-          title="Related guides and calculators"
+          title={t("related_guides_and_calculators")}
           resources={getRelatedResourcesForCalculator(
             "/calculators/mortgage-calculator",
           )}

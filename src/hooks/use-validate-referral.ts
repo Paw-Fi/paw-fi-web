@@ -13,6 +13,7 @@ import {
   ValidateReferralCodeResponse,
 } from "@/types/referral.types";
 import { useState, useCallback } from "react";
+import { useT } from "@/i18n/react";
 
 /**
  * Hook to validate referral codes
@@ -20,6 +21,7 @@ import { useState, useCallback } from "react";
  * @returns {UseValidateReferralState} Validation state and functions
  */
 export function useValidateReferral(): UseValidateReferralState {
+  const t = useT("app");
   const [isValid, setIsValid] = useState<boolean | null>(null);
   const [referrer, setReferrer] = useState<ReferrerInfo | null>(null);
   const [isValidating, setIsValidating] = useState(false);
@@ -56,12 +58,12 @@ export function useValidateReferral(): UseValidateReferralState {
             invokeError,
           );
           throw new Error(
-            invokeError.message || "Failed to validate referral code",
+            invokeError.message || t("failed_to_validate_referral_code"),
           );
         }
 
         if (!data) {
-          throw new Error("Failed to validate referral code");
+          throw new Error(t("failed_to_validate_referral_code"));
         }
 
         console.log("[useValidateReferral] Validation result:", data);
@@ -78,17 +80,17 @@ export function useValidateReferral(): UseValidateReferralState {
 
         // Provide more specific error messages
         let errorMessage =
-          "Failed to validate referral code. Please try again.";
+          t("failed_to_validate_referral_code_please_try");
 
         if (err.message === "Request timeout") {
           errorMessage =
-            "Request timed out. Please check your network connection and try again.";
+            t("request_timed_out_please_check_your_network");
         } else if (
           err.message?.includes("Failed to fetch") ||
           err.message?.includes("NetworkError")
         ) {
           errorMessage =
-            "Cannot connect to the server. Please check your network connection and try again.";
+            t("cannot_connect_to_the_server_please_check");
         } else if (err.message) {
           errorMessage = err.message;
         }

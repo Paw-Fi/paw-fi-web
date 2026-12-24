@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, ReactNode } from "react";
+import { useState, ReactNode, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -48,34 +48,39 @@ import {
   faCircleCheck,
   faArrowLeft,
 } from "@fortawesome/free-solid-svg-icons";
+import { useT } from "@/i18n/react";
+import type { Translator } from "@/i18n/store";
+import { localizeClientPath } from "@/i18n/client";
 
-const signUpSchema = z.object({
-  fullName: z
-    .string()
-    .min(1, "Full name is required")
-    .min(2, "Full name must be at least 2 characters long"),
-  email: z
-    .string()
-    .min(1, "Email is required")
-    .email("Please enter a valid email address"),
-  password: z
-    .string()
-    .min(1, "Password is required")
-    .min(8, "Password must be at least 8 characters long")
-    .regex(
-      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
-      "Password must contain at least one uppercase letter, one lowercase letter, and one number",
-    ),
-});
+const createSignUpSchema = (t: Translator) =>
+  z.object({
+    fullName: z
+      .string()
+      .min(1, t("full_name_is_required"))
+      .min(2, t("full_name_must_be_at_least_2")),
+    email: z
+      .string()
+      .min(1, t("email_is_required"))
+      .email(t("please_enter_a_valid_email_address")),
+    password: z
+      .string()
+      .min(1, t("password_is_required"))
+      .min(8, t("password_must_be_at_least_8_characters"))
+      .regex(
+        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
+        t("password_must_contain_at_least_one_uppercase"),
+      ),
+  });
 
-const otpSchema = z.object({
-  otp: z
-    .string()
-    .regex(/^\d{6}$/, "Please enter the 6-digit verification code"),
-});
+const createOtpSchema = (t: Translator) =>
+  z.object({
+    otp: z
+      .string()
+      .regex(/^\d{6}$/, t("please_enter_the_6_digit_verification_code")),
+  });
 
-type SignUpForm = z.infer<typeof signUpSchema>;
-type OTPForm = z.infer<typeof otpSchema>;
+type SignUpForm = z.infer<ReturnType<typeof createSignUpSchema>>;
+type OTPForm = z.infer<ReturnType<typeof createOtpSchema>>;
 
 interface ShadcnSignUpFormProps {
   redirectUrl?: string;
@@ -115,11 +120,15 @@ export function ShadcnSignUpForm({
   hideBottomLink,
   variant = "card",
   hideHeader = false,
-  submitLabel = "Create Account",
+  submitLabel: submitLabelProp,
   submitClassName,
   children,
   trial = false,
 }: ShadcnSignUpFormProps) {
+  const t = useT("auth");
+  const submitLabel = submitLabelProp ?? t("create_account_2");
+  const signUpSchema = useMemo(() => createSignUpSchema(t), [t]);
+  const otpSchema = useMemo(() => createOtpSchema(t), [t]);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verificationSent, setVerificationSent] = useState(false);
@@ -171,7 +180,7 @@ export function ShadcnSignUpForm({
     if (trial) {
       // Grant trial and redirect to download app page
       await grantOnboardingTrial();
-      window.location.href = "/get-started";
+      window.location.href = localizeClientPath("/get-started");
       return;
     }
 
@@ -221,19 +230,19 @@ export function ShadcnSignUpForm({
       console.error("Sign up error:", error);
 
       // Handle specific Supabase error messages
-      let errorMessage = "An error occurred during sign up";
+      let errorMessage = t("an_error_occurred_during_sign_up");
 
       if (error.message) {
         if (error.message.includes("User already registered")) {
           errorMessage =
-            "An account with this email already exists. Please sign in instead.";
+            t("an_account_with_this_email_already_exists");
         } else if (error.message.includes("Invalid email")) {
-          errorMessage = "Please enter a valid email address.";
+          errorMessage = t("please_enter_a_valid_email_address_2");
         } else if (error.message.includes("Password")) {
-          errorMessage = "Password must be at least 8 characters long.";
+          errorMessage = t("password_must_be_at_least_8_characters_2");
         } else if (error.message.includes("rate limit")) {
           errorMessage =
-            "Too many attempts. Please wait a moment before trying again.";
+            t("too_many_attempts_please_wait_a_moment");
         } else {
           errorMessage = error.message;
         }
@@ -265,15 +274,15 @@ export function ShadcnSignUpForm({
     } catch (error: any) {
       console.error("OTP verification error:", error);
 
-      let errorMessage = "Invalid verification code. Please try again.";
+      let errorMessage = t("invalid_verification_code_please_try_again");
 
       if (error.message) {
         if (error.message.includes("expired")) {
           errorMessage =
-            "Verification code has expired. Please request a new one.";
+            t("verification_code_has_expired_please_request_a");
         } else if (error.message.includes("invalid")) {
           errorMessage =
-            "Invalid verification code. Please check and try again.";
+            t("invalid_verification_code_please_check_and_try");
         } else {
           errorMessage = error.message;
         }
@@ -293,7 +302,7 @@ export function ShadcnSignUpForm({
         (60000 - (now - lastResendTime)) / 1000,
       );
       setError(
-        `Please wait ${remainingSeconds} seconds before requesting another code.`,
+        t("please_wait_seconds_before_requesting_another", { remainingSeconds }),
       );
       return;
     }
@@ -330,7 +339,7 @@ export function ShadcnSignUpForm({
     } catch (error: any) {
       console.error("Resend verification error:", error);
 
-      let errorMessage = "Failed to resend verification email";
+      let errorMessage = t("failed_to_resend_verification_email");
 
       if (error.message) {
         if (
@@ -338,10 +347,10 @@ export function ShadcnSignUpForm({
           error.message.includes("email_send_rate_limit")
         ) {
           errorMessage =
-            "You've reached the email limit. Please wait 5-10 minutes before trying again, or contact support if this persists.";
+            t("youve_reached_the_email_limit_please_wait");
         } else if (error.message.includes("Email rate limit exceeded")) {
           errorMessage =
-            "Email service is temporarily rate-limited. Please wait a few minutes and try again.";
+            t("email_service_is_temporarily_rate_limited_please");
         } else {
           errorMessage = error.message;
         }
@@ -374,10 +383,10 @@ export function ShadcnSignUpForm({
                 </div>
               </div>
               <CardTitle className="text-moneko-foreground text-2xl">
-                Verify Your Email
+                {t("verify_your_email")}
               </CardTitle>
               <CardDescription>
-                We've sent a 6-digit verification code to{" "}
+                {t("weve_sent_a_6_digit_verification_code")}{" "}
                 <Badge variant="secondary" className="text-xs">
                   {registeredEmail}
                 </Badge>
@@ -395,7 +404,7 @@ export function ShadcnSignUpForm({
               >
                 <div className="space-y-2">
                   <label className="text-moneko-foreground block text-center text-sm font-medium">
-                    Verification Code
+                    {t("verification_code")}
                   </label>
                   <div className="flex justify-center">
                     <InputOTP
@@ -436,16 +445,16 @@ export function ShadcnSignUpForm({
                         icon={faSpinner}
                         className="mr-2 h-4 w-4 animate-spin"
                       />
-                      Verifying...
+                      {t("verifying")}
                     </>
                   ) : (
-                    "Verify Email"
+                    t("verify_email")
                   )}
                 </Button>
               </form>
               <div className="space-y-4 text-center text-sm">
                 <div className="text-muted-foreground">
-                  Didn't receive the code? Check your spam folder or{" "}
+                  {t("didnt_receive_the_code_check_your_spam")}{" "}
                   <Button
                     variant="link"
                     className="h-auto p-0 font-normal"
@@ -453,8 +462,8 @@ export function ShadcnSignUpForm({
                     disabled={isLoading || resendCooldown > 0}
                   >
                     {resendCooldown > 0
-                      ? `resend in ${resendCooldown}s`
-                      : "resend verification email"}
+                      ? t("resend_in_s_2", { resendCooldown })
+                      : t("resend_verification_email")}
                   </Button>
                 </div>
                 <div>
@@ -469,7 +478,7 @@ export function ShadcnSignUpForm({
                       icon={faArrowLeft}
                       className="mr-2 h-4 w-4"
                     />
-                    Back to sign up
+                    {t("back_to_sign_up")}
                   </Button>
                 </div>
               </div>
@@ -488,10 +497,10 @@ export function ShadcnSignUpForm({
                   </div>
                 </div>
                 <h2 className="text-moneko-foreground text-2xl font-semibold">
-                  Verify Your Email
+                  {t("verify_your_email")}
                 </h2>
                 <p className="text-muted-foreground text-sm">
-                  We've sent a 6-digit verification code to{" "}
+                  {t("weve_sent_a_6_digit_verification_code")}{" "}
                   <Badge
                     variant="secondary"
                     className="ml-1 align-middle text-xs"
@@ -512,7 +521,7 @@ export function ShadcnSignUpForm({
             >
               <div className="space-y-2">
                 <label className="block text-center text-sm font-medium">
-                  Verification Code
+                  {t("verification_code")}
                 </label>
                 <div className="flex justify-center">
                   <InputOTP
@@ -553,16 +562,16 @@ export function ShadcnSignUpForm({
                       icon={faSpinner}
                       className="mr-2 h-4 w-4 animate-spin"
                     />
-                    Verifying...
+                    {t("verifying")}
                   </>
                 ) : (
-                  "Verify Email"
+                  t("verify_email")
                 )}
               </Button>
             </form>
             <div className="space-y-4 text-center text-sm">
               <div className="text-muted-foreground">
-                Didn't receive the code? Check your spam folder or{" "}
+                {t("didnt_receive_the_code_check_your_spam")}{" "}
                 <Button
                   variant="link"
                   className="h-auto p-0 font-normal"
@@ -570,8 +579,8 @@ export function ShadcnSignUpForm({
                   disabled={isLoading || resendCooldown > 0}
                 >
                   {resendCooldown > 0
-                    ? `resend in ${resendCooldown}s`
-                    : "resend verification email"}
+                    ? t("resend_in_s_2", { resendCooldown })
+                    : t("resend_verification_email")}
                 </Button>
               </div>
               <div>
@@ -586,7 +595,7 @@ export function ShadcnSignUpForm({
                     icon={faArrowLeft}
                     className="mr-2 h-4 w-4"
                   />
-                  Back to sign up
+                  {t("back_to_sign_up")}
                 </Button>
               </div>
             </div>
@@ -603,10 +612,10 @@ export function ShadcnSignUpForm({
           {hideHeader ? null : (
             <CardHeader className="space-y-1">
               <CardTitle className="text-moneko-foreground text-center text-2xl">
-                Create account
+                {t("create_account")}
               </CardTitle>
               <CardDescription className="text-center">
-                Enter your details to create your account
+                {t("enter_your_details_to_create_your_account")}
               </CardDescription>
             </CardHeader>
           )}
@@ -621,7 +630,7 @@ export function ShadcnSignUpForm({
               </div>
               <div className="relative flex justify-center text-xs uppercase">
                 <span className="bg-moneko-background text-muted-foreground px-2">
-                  Or continue with
+                  {t("or_continue_with")}
                 </span>
               </div>
             </div>
@@ -636,7 +645,7 @@ export function ShadcnSignUpForm({
                   name="fullName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Full name</FormLabel>
+                      <FormLabel>{t("full_name")}</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <FontAwesomeIcon
@@ -644,7 +653,7 @@ export function ShadcnSignUpForm({
                             className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
                           />
                           <Input
-                            placeholder="Your full name"
+                            placeholder={t("your_full_name")}
                             className="pl-10"
                             type="text"
                             disabled={isLoading}
@@ -662,7 +671,7 @@ export function ShadcnSignUpForm({
                   name="email"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Email</FormLabel>
+                      <FormLabel>{t("email")}</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <FontAwesomeIcon
@@ -691,7 +700,7 @@ export function ShadcnSignUpForm({
                   name="password"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Password</FormLabel>
+                      <FormLabel>{t("password")}</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <FontAwesomeIcon
@@ -700,7 +709,7 @@ export function ShadcnSignUpForm({
                           />
                           <Input
                             type={showPassword ? "text" : "password"}
-                            placeholder="Create a strong password"
+                            placeholder={t("create_a_strong_password")}
                             className="pr-10 pl-10"
                             autoComplete="new-password"
                             disabled={isLoading}
@@ -752,7 +761,7 @@ export function ShadcnSignUpForm({
                         icon={faSpinner}
                         className="mr-2 h-4 w-4 animate-spin"
                       />
-                      Creating account...
+                      {t("creating_account")}
                     </>
                   ) : (
                     submitLabel
@@ -763,14 +772,10 @@ export function ShadcnSignUpForm({
 
             {!hideBottomLink && (
               <div className="text-muted-foreground text-center text-sm">
-                Already have an account?{" "}
-                <Link
+                {t.rich("already_have_an_account_sign_in", [<Link
                   to="/login"
                   search={{ redirect: redirectUrl }}
-                  className="underline"
-                >
-                  Sign in
-                </Link>
+                  className="underline" />])}
               </div>
             )}
           </CardContent>
@@ -780,10 +785,10 @@ export function ShadcnSignUpForm({
           {!hideHeader && (
             <div className="space-y-1 text-center">
               <h2 className="text-moneko-foreground text-2xl font-semibold">
-                Create account
+                {t("create_account")}
               </h2>
               <p className="text-muted-foreground text-sm">
-                Enter your details to create your account
+                {t("enter_your_details_to_create_your_account")}
               </p>
             </div>
           )}
@@ -798,7 +803,7 @@ export function ShadcnSignUpForm({
             </div>
             <div className="relative flex justify-center text-xs uppercase">
               <span className="bg-moneko-background text-muted-foreground px-2">
-                Or continue with
+                {t("or_continue_with")}
               </span>
             </div>
           </div>
@@ -813,7 +818,7 @@ export function ShadcnSignUpForm({
                 name="fullName"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Full name</FormLabel>
+                    <FormLabel>{t("full_name")}</FormLabel>
                     <FormControl>
                       <div className="relative">
                         <FontAwesomeIcon
@@ -821,7 +826,7 @@ export function ShadcnSignUpForm({
                           className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
                         />
                         <Input
-                          placeholder="Your full name"
+                          placeholder={t("your_full_name")}
                           className="pl-10"
                           type="text"
                           disabled={isLoading}
@@ -839,7 +844,7 @@ export function ShadcnSignUpForm({
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>{t("email")}</FormLabel>
                     <FormControl>
                       <div className="relative">
                         <FontAwesomeIcon
@@ -868,7 +873,7 @@ export function ShadcnSignUpForm({
                 name="password"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Password</FormLabel>
+                    <FormLabel>{t("password")}</FormLabel>
                     <FormControl>
                       <div className="relative">
                         <FontAwesomeIcon
@@ -877,7 +882,7 @@ export function ShadcnSignUpForm({
                         />
                         <Input
                           type={showPassword ? "text" : "password"}
-                          placeholder="Create a strong password"
+                          placeholder={t("create_a_strong_password")}
                           className="pr-10 pl-10"
                           autoComplete="new-password"
                           disabled={isLoading}
@@ -926,7 +931,7 @@ export function ShadcnSignUpForm({
                       icon={faSpinner}
                       className="mr-2 h-4 w-4 animate-spin"
                     />
-                    Creating account...
+                    {t("creating_account")}
                   </>
                 ) : (
                   submitLabel
@@ -936,14 +941,10 @@ export function ShadcnSignUpForm({
           </Form>
           {!hideBottomLink && (
             <div className="text-muted-foreground text-center text-sm">
-              Already have an account?{" "}
-              <Link
+              {t.rich("already_have_an_account_sign_in", [<Link
                 to="/login"
                 search={{ redirect: redirectUrl }}
-                className="underline"
-              >
-                Sign in
-              </Link>
+                className="underline" />])}
             </div>
           )}
         </div>

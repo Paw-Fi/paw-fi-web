@@ -40,6 +40,24 @@ export const listedHelpArticles = helpArticles.filter(
 
 export const totalHelpArticles = listedHelpArticles.length;
 
+/** What listings need; article bodies are translated only where they are shown. */
+export type HelpArticleSummary = Omit<
+  HelpArticle,
+  "content" | "faqItems" | "howToSteps"
+>;
+
+export function summarizeHelpArticle({
+  content,
+  faqItems,
+  howToSteps,
+  ...summary
+}: HelpArticle): HelpArticleSummary {
+  return summary;
+}
+
+export const helpArticleSummaries =
+  listedHelpArticles.map(summarizeHelpArticle);
+
 export function findHelpArticleBySlug(slug: string) {
   return helpArticles.find((article) => article.slug === slug);
 }

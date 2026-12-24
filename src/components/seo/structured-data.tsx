@@ -7,6 +7,8 @@ import {
   monekoKnowsAbout,
   monekoSameAs,
 } from "@/utils/app-schema";
+import { useLocale, useT } from "@/i18n/react";
+import { localizeSync } from "@/i18n/store";
 
 interface BaseSchemaData {
   "@context"?: string;
@@ -155,6 +157,7 @@ export type StructuredDataProps =
   | { type: "person"; data: PersonData };
 
 export function StructuredData(props: StructuredDataProps) {
+  const locale = useLocale();
   const getStructuredData = () => {
     const baseContext = "https://schema.org";
 
@@ -314,7 +317,7 @@ export function StructuredData(props: StructuredDataProps) {
     }
   };
 
-  const structuredData = getStructuredData();
+  const structuredData = localizeSync(locale, getStructuredData());
 
   if (!structuredData) return null;
 
@@ -330,6 +333,7 @@ export function StructuredData(props: StructuredDataProps) {
 
 // Pre-configured components for common use cases
 export function MonekoOrganizationData() {
+  const t = useT("seo");
   return (
     <StructuredData
       type="organization"
@@ -338,7 +342,7 @@ export function MonekoOrganizationData() {
         url: "https://moneko.io",
         logo: "https://moneko.io/logo192.png",
         description:
-          "AI budgeting app and expense tracker for Pockets, Wallets, WhatsApp, email receipt capture, and shared expenses.",
+          t("ai_budgeting_app_and_expense_tracker_for"),
         alternateName: monekoAlternateNames,
         sameAs: monekoSameAs,
         knowsAbout: monekoKnowsAbout,
@@ -348,6 +352,7 @@ export function MonekoOrganizationData() {
 }
 
 export function MonekoWebsiteData() {
+  const t = useT("seo");
   return (
     <StructuredData
       type="website"
@@ -355,7 +360,7 @@ export function MonekoWebsiteData() {
         url: "https://moneko.io",
         name: "Moneko",
         description:
-          "Track expenses, organize monthly Pockets, manage Wallets, capture receipts, and coordinate shared budgets with Moneko.",
+          t("track_expenses_organize_monthly_pockets_manage"),
         publisher: {
           name: "Moneko",
           url: "https://moneko.io",

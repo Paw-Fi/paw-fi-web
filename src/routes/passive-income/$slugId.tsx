@@ -10,7 +10,11 @@ const passiveIncomeSearchSchema = z.object({
 
 export const Route = createFileRoute("/passive-income/$slugId")({
   validateSearch: passiveIncomeSearchSchema,
-  loader: async ({ params }) => getPassiveIncomePageOrFallback(params.slugId),
+  loader: async ({ params, context }) =>
+    context.i18n.localize(
+      context.locale,
+      await getPassiveIncomePageOrFallback(params.slugId),
+    ),
   component: lazyRouteComponent(
     () => import("@/components/performance/passive-income-route-component"),
     "PassiveIncomeRouteComponent",

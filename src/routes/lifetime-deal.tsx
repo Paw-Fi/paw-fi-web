@@ -43,17 +43,22 @@ import {
 } from "@/lib/regional-pricing";
 import { useAuth } from "@/contexts/auth-context";
 import { cn } from "@/lib/utils";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { getT, localizeSync } from "@/i18n/store";
 
 export const Route = createFileRoute("/lifetime-deal")({
   component: LifetimeDealPage,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "lifetime-deal");
+  const faqItems = localizeSync(match.context.locale, faqItemsMessages);
     const pageUrl = getCanonicalUrl("/lifetime-deal");
     const title =
-      "Moneko Plus Lifetime | One-Time Payment";
+      t("moneko_plus_lifetime_one_time_payment");
     const description =
-      "Unlock Moneko Plus for a single one-time payment. Get unlimited AI expense capture, household budgets, scenario planning, multi-currency tools, and bank sync forever without subscriptions.";
+      t("unlock_moneko_plus_for_a_single_one");
     const keywords =
-      "moneko lifetime deal, budgeting app lifetime access, one time payment budgeting app, personal finance app lifetime deal, no subscription expense tracker, AI envelope budgeting lifetime";
+      t("moneko_lifetime_deal_budgeting_app_lifetime");
 
     const meta = seo({
       title,
@@ -69,7 +74,7 @@ export const Route = createFileRoute("/lifetime-deal")({
         {
           "@type": "Product",
           "@id": `${pageUrl}#product`,
-          name: "Moneko Plus Lifetime Access",
+          name: t("moneko_plus_lifetime_access"),
           description,
           image: "https://moneko.io/og-img.png",
           brand: {
@@ -93,13 +98,13 @@ export const Route = createFileRoute("/lifetime-deal")({
               {
                 "@type": "ListItem",
                 position: 1,
-                name: "Home",
+                name: t("home"),
                 item: "https://moneko.io",
               },
               {
                 "@type": "ListItem",
                 position: 2,
-                name: "Lifetime Deal",
+                name: t("lifetime_deal"),
                 item: pageUrl,
               },
             ],
@@ -126,101 +131,103 @@ export const Route = createFileRoute("/lifetime-deal")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(
+            localizeSync(match.context.locale, structuredData),
+          ),
         },
       ],
     };
   },
 });
 
-const lifetimeFeatures = [
+const lifetimeFeaturesMessages = [
   {
-    title: "WhatsApp & Telegram Capture",
+    title: "t:lifetime-deal.whatsapp_telegram_capture",
     description:
-      "Log expenses directly inside WhatsApp or Telegram. Forward receipt photos or voice notes—Moneko parses amounts and categorizes automatically.",
+      "t:lifetime-deal.log_expenses_directly_inside_whatsapp_or",
     icon: MessageSquare,
-    badge: "LIFETIME",
+    badge: "t:lifetime-deal.lifetime",
   },
   {
-    title: "Zero-Based Pocket Envelopes",
+    title: "t:lifetime-deal.zero_based_pocket_envelopes",
     description:
-      "Give every dollar a clear job before you spend it. Create unlimited custom pockets for bills, dining, travel, and investments with auto-rollover.",
+      "t:lifetime-deal.give_every_dollar_a_clear_job_before",
     icon: Wallet,
-    badge: "UNLIMITED",
+    badge: "t:lifetime-deal.unlimited",
   },
   {
-    title: "Shared Household Spaces",
+    title: "t:lifetime-deal.shared_household_spaces",
     description:
-      "Manage joint expenses and split bills with your partner without giving up private solo accounts. Invite household members on one license.",
+      "t:lifetime-deal.manage_joint_expenses_and_split_bills_with",
     icon: Users,
-    badge: "HOUSEHOLD",
+    badge: "t:lifetime-deal.household",
   },
   {
-    title: "AI Scenarios & Forecasting",
+    title: "t:lifetime-deal.ai_scenarios_forecasting",
     description:
-      "Simulate what-if financial choices before spending. See real-time cash flow projections based on your recurring income and obligations.",
+      "t:lifetime-deal.simulate_what_if_financial_choices_before",
     icon: TrendingUp,
-    badge: "AI PREDICTIVE",
+    badge: "t:lifetime-deal.ai_predictive",
   },
   {
-    title: "Multi-Currency & Live Forex",
+    title: "t:lifetime-deal.multi_currency_live_forex",
     description:
-      "Earn, spend, and save across 40+ native currencies. Live exchange rates reconcile global wallets into a seamless aggregate net worth.",
+      "t:lifetime-deal.earn_spend_and_save_across_40_native",
     icon: Globe2,
-    badge: "GLOBAL",
+    badge: "t:lifetime-deal.global",
   },
   {
-    title: "Plaid Bank Sync & Receipt Sync",
+    title: "t:lifetime-deal.plaid_bank_sync_receipt_sync",
     description:
-      "Connect 12,000+ US & Canadian financial institutions for effortless sync, or forward PDF/email receipts to auto-match transactions.",
+      "t:lifetime-deal.connect_12_000_us_canadian_financial",
     icon: Zap,
-    badge: "AUTOMATED",
+    badge: "t:lifetime-deal.automated",
   },
 ];
 
-const includedChecklist = [
-  "Unlimited AI expense capture (Text, Receipt Photo, Voice Note)",
-  "WhatsApp & Telegram instant messaging capture integration",
-  "Unlimited Pocket creation for zero-based envelope budgeting",
-  "Household Mode & multi-member shared budgeting spaces",
-  "One license shared across all your household members",
-  "Automated recurring bills, salaries, and subscription tracking",
-  "Scenario Planning engine with predictive what-if AI insights",
-  "Live exchange rates & 40+ supported global currencies",
-  "Native multi-currency balances with aggregate conversion",
-  "Plaid Bank Sync for US & Canada financial institutions",
-  "Email receipt auto-forwarding and parsing",
-  "Financial health score reports with personalized action steps",
-  "Biometric App Lock for complete privacy on mobile",
-  "Priority VIP support from the core engineering team",
-  "All future Moneko Plus features & major upgrades included",
+const includedChecklistMessages = [
+  "t:lifetime-deal.unlimited_ai_expense_capture_text_receipt_photo",
+  "t:lifetime-deal.whatsapp_telegram_instant_messaging_capture",
+  "t:lifetime-deal.unlimited_pocket_creation_for_zero_based",
+  "t:lifetime-deal.household_mode_multi_member_shared_budgeting",
+  "t:lifetime-deal.one_license_shared_across_all_your_household",
+  "t:lifetime-deal.automated_recurring_bills_salaries_and",
+  "t:lifetime-deal.scenario_planning_engine_with_predictive_what_if",
+  "t:lifetime-deal.live_exchange_rates_40_supported_global",
+  "t:lifetime-deal.native_multi_currency_balances_with_aggregate",
+  "t:lifetime-deal.plaid_bank_sync_for_us_canada_financial",
+  "t:lifetime-deal.email_receipt_auto_forwarding_and_parsing",
+  "t:lifetime-deal.financial_health_score_reports_with_personalized",
+  "t:lifetime-deal.biometric_app_lock_for_complete_privacy_on",
+  "t:lifetime-deal.priority_vip_support_from_the_core_engineering",
+  "t:lifetime-deal.all_future_moneko_plus_features_major_upgrades",
 ];
 
-const faqItems = [
+const faqItemsMessages = [
   {
-    question: "What exactly is included in the Moneko Lifetime Plan?",
+    question: "t:lifetime-deal.what_exactly_is_included_in_the_moneko",
     answer:
-      "You receive permanent, full access to all Moneko Plus capabilities: unlimited text/receipt/voice capture, WhatsApp & Telegram logging, personal and shared household Spaces, multi-currency support with real-time conversion rates, Plaid bank sync (US & Canada), AI scenario forecasting, and priority support. You also receive all future feature upgrades to Plus at no extra cost.",
+      "t:lifetime-deal.you_receive_permanent_full_access_to_all",
   },
   {
-    question: "Are there any hidden renewal fees or recurring charges?",
+    question: "t:lifetime-deal.are_there_any_hidden_renewal_fees_or",
     answer:
-      "None. This is a true single one-time payment. Once purchased, your account is permanently unlocked as a Lifetime member. You will never be billed a monthly or annual subscription fee.",
+      "t:lifetime-deal.none_this_is_a_true_single_one",
   },
   {
-    question: "Can I share my Lifetime plan with my household or partner?",
+    question: "t:lifetime-deal.can_i_share_my_lifetime_plan_with",
     answer:
-      "Yes. Moneko includes Household Spaces. A single Lifetime subscription allows you to create shared spaces and invite your partner, spouse, or roommates to collaborate without requiring them to purchase separate subscriptions.",
+      "t:lifetime-deal.yes_moneko_includes_household_spaces_a_single",
   },
   {
-    question: "How does the 30-day money-back guarantee work?",
+    question: "t:lifetime-deal.how_does_the_30_day_money_back",
     answer:
-      "If Moneko does not save you time and transform how you manage money, simply email hello@moneko.io within 30 days of your purchase for a full refund processed directly via Stripe. Zero questions asked.",
+      "t:lifetime-deal.if_moneko_does_not_save_you_time",
   },
   {
-    question: "What if I already have an active monthly or yearly subscription?",
+    question: "t:lifetime-deal.what_if_i_already_have_an_active",
     answer:
-      "If you are currently on a monthly or annual plan, purchasing Lifetime will immediately transition your account to permanent status. Contact support after checkout and we will cancel your existing recurring billing immediately.",
+      "t:lifetime-deal.if_you_are_currently_on_a_monthly",
   },
 ];
 
@@ -249,6 +256,10 @@ const itemVariants: Variants = {
 };
 
 function LifetimeDealPage() {
+  const t = useT("lifetime-deal");
+  const lifetimeFeatures = useLocalized(lifetimeFeaturesMessages);
+  const includedChecklist = useLocalized(includedChecklistMessages);
+  const faqItems = useLocalized(faqItemsMessages);
   const navigate = useNavigate();
   const { user } = useAuth();
   const [pricingCountry, setPricingCountry] = useState(
@@ -270,12 +281,18 @@ function LifetimeDealPage() {
     [pricingCountry],
   );
 
+  const locale = useLocale();
   const countryOptions = useMemo(
     () =>
       getRegionalCountryOptions(
-        typeof navigator === "undefined" ? "en" : navigator.language,
+        // English keeps following the browser's regional wording.
+        locale !== "en"
+          ? getLocaleInfo(locale).intl
+          : typeof navigator === "undefined"
+            ? "en"
+            : navigator.language,
       ),
-    [],
+    [locale],
   );
 
   const handleCheckout = () => {
@@ -322,7 +339,7 @@ function LifetimeDealPage() {
               whileHover={{ x: -2 }}
             >
               <ArrowLeft className="h-4 w-4" />
-              Back to Home
+              {t("back_to_home")}
             </motion.button>
           </div>
         </div>
@@ -346,13 +363,13 @@ function LifetimeDealPage() {
               >
                 <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1 text-amber-700 dark:text-amber-300">
                   <Flame className="h-4 w-4 fill-amber-500 text-amber-500" />
-                  <span>One-time purchase</span>
+                  <span>{t("one_time_purchase")}</span>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
                   <Globe2 className="h-3.5 w-3.5 shrink-0" />
                   <label htmlFor="geo-select" className="sr-only">
-                    Select Region
+                    {t("select_region")}
                   </label>
                   <select
                     id="geo-select"
@@ -378,11 +395,7 @@ function LifetimeDealPage() {
 
               <motion.div className="mb-6" variants={itemVariants}>
                 <h1 className="text-5xl leading-tight font-bold tracking-tight text-slate-800 sm:text-6xl lg:text-7xl dark:text-slate-200">
-                  Own Your Financial System
-                  <br />
-                  <span className="text-slate-500 font-normal dark:text-slate-400">
-                    Never Pay Subscriptions Again
-                  </span>
+                  {t.rich("own_your_financial_system_never_pay", [<br />, <span className="text-slate-500 font-normal dark:text-slate-400" />])}
                 </h1>
               </motion.div>
 
@@ -390,7 +403,7 @@ function LifetimeDealPage() {
                 className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl dark:text-slate-400"
                 variants={itemVariants}
               >
-                Get Moneko Plus with a single payment. Use envelope-style budgeting, AI expense capture, and scenario planning with lifetime access.
+                {t("get_moneko_plus_with_a_single_payment")}
               </motion.p>
 
               {/* Price Presentation Card */}
@@ -406,7 +419,7 @@ function LifetimeDealPage() {
                       </span>
                     </div>
                     <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                      One payment · Lifetime ownership
+                      {t("one_payment_lifetime_ownership")}
                     </p>
                   </div>
 
@@ -416,9 +429,9 @@ function LifetimeDealPage() {
                   <Button
                     size="lg"
                     onClick={handleCheckout}
-                    className="w-full h-14 bg-slate-900 text-white hover:bg-slate-800 font-bold text-base rounded-2xl shadow-lg transition-all active:scale-[0.98] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                    className="w-full h-auto min-h-14 py-3 whitespace-normal bg-slate-900 text-white hover:bg-slate-800 font-bold text-base rounded-2xl shadow-lg transition-all active:scale-[0.98] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                   >
-                    <span>Claim Lifetime Access</span>
+                    <span>{t("claim_lifetime_access")}</span>
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </div>
@@ -426,15 +439,15 @@ function LifetimeDealPage() {
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                    30-day money-back guarantee
+                    {t("30_day_money_back_guarantee")}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <Infinity className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                    All future Plus updates included
+                    {t("all_future_plus_updates_included")}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <Lock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                    Processed securely with Stripe
+                    {t("processed_securely_with_stripe")}
                   </span>
                 </div>
               </motion.div>
@@ -445,8 +458,8 @@ function LifetimeDealPage() {
         {/* App Showcase Carousel */}
         <MobileAppPreviewCarousel
           className="px-6"
-          title="Everything in Moneko Plus, unlocked forever"
-          description="Add expenses by chat, follow your spending in real time, and get a crystal-clear view of where your money goes—without recurring subscription anxiety."
+          title={t("everything_in_moneko_plus_unlocked_forever")}
+          description={t("add_expenses_by_chat_follow_your_spending")}
         />
 
         {/* Features Section */}
@@ -463,19 +476,19 @@ function LifetimeDealPage() {
                 variant="outline"
                 className="mb-3 border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold uppercase text-xs"
               >
-                Zero Bloat · Pure Utility
+                {t("zero_bloat_pure_utility")}
               </Badge>
               <motion.h2
                 className="text-4xl font-bold tracking-tight text-slate-800 sm:text-5xl dark:text-slate-200"
                 variants={itemVariants}
               >
-                Built for Lifetime Financial Freedom
+                {t("built_for_lifetime_financial_freedom")}
               </motion.h2>
               <motion.p
                 className="mt-4 text-base text-slate-600 max-w-2xl mx-auto dark:text-slate-400"
                 variants={itemVariants}
               >
-                Every feature in Moneko Plus is engineered to eliminate friction between making a transaction and keeping your budget accurate.
+                {t("every_feature_in_moneko_plus_is_engineered")}
               </motion.p>
             </div>
 
@@ -528,13 +541,13 @@ function LifetimeDealPage() {
           >
             <div className="text-center mb-12">
               <span className="text-xs font-bold uppercase tracking-widest text-amber-600 dark:text-amber-400">
-                The Math Behind Lifetime
+                {t("the_math_behind_lifetime")}
               </span>
               <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-800 sm:text-4xl dark:text-slate-200">
-                Stop paying annual rent on your financial tools
+                {t("stop_paying_annual_rent_on_your_financial")}
               </h2>
               <p className="mt-3 text-base text-slate-600 max-w-2xl mx-auto dark:text-slate-400">
-                Mainstream budgeting apps charge $10 to $15 every month. Over 5 years, you spend hundreds of dollars just to keep tracking your own money.
+                {t("mainstream_budgeting_apps_charge_10_to_15")}
               </p>
             </div>
 
@@ -542,51 +555,51 @@ function LifetimeDealPage() {
               <table className="w-full text-left text-sm border-collapse min-w-[500px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    <th className="py-3 px-4 font-semibold">Time Horizon</th>
-                    <th className="py-3 px-4 font-semibold">Typical SaaS App ($12/mo)</th>
-                    <th className="py-3 px-4 font-semibold">YNAB / Copilot ($100-$120/yr)</th>
+                    <th className="py-3 px-4 font-semibold">{t("time_horizon")}</th>
+                    <th className="py-3 px-4 font-semibold">{t("typical_saas_app_12_mo")}</th>
+                    <th className="py-3 px-4 font-semibold">{t("ynab_copilot_100_120_yr")}</th>
                     <th className="py-3 px-4 font-bold text-slate-900 bg-slate-100/60 rounded-t-lg dark:text-white dark:bg-slate-700/60">
-                      Moneko Lifetime
+                      {t("moneko_lifetime")}
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
                   <tr>
-                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">Year 1</td>
+                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">{t("year_1")}</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$144.00</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$109.99</td>
                     <td className="py-4 px-4 font-bold text-slate-900 bg-slate-100/40 dark:text-white dark:bg-slate-700/40">
-                      {regionalPrices.lifetime} (Paid once)
+                      {t.rich("paid_once", [], { lifetime: regionalPrices.lifetime })}
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">Year 3</td>
+                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">{t("year_3")}</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$432.00</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$329.97</td>
                     <td className="py-4 px-4 font-bold text-emerald-600 bg-slate-100/40 dark:text-emerald-400 dark:bg-slate-700/40">
-                      $0 (Saved $230+)
+                      {t("0_saved_230")}
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">Year 5</td>
+                    <td className="py-4 px-4 font-medium text-slate-900 dark:text-white">{t("year_5")}</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$720.00</td>
                     <td className="py-4 px-4 text-slate-600 dark:text-slate-400">$549.95</td>
                     <td className="py-4 px-4 font-bold text-emerald-600 bg-slate-100/40 dark:text-emerald-400 dark:bg-slate-700/40">
-                      $0 (Saved $450+)
+                      {t("0_saved_450")}
                     </td>
                   </tr>
                   <tr className="bg-slate-50/50 dark:bg-slate-900/30 font-medium">
                     <td className="py-4 px-4 text-slate-900 font-semibold dark:text-white">
-                      Cancel Consequences
+                      {t("cancel_consequences")}
                     </td>
                     <td className="py-4 px-4 text-rose-600 text-xs dark:text-rose-400">
-                      Lose access & history
+                      {t("lose_access_history")}
                     </td>
                     <td className="py-4 px-4 text-rose-600 text-xs dark:text-rose-400">
-                      Locked out of bank sync
+                      {t("locked_out_of_bank_sync")}
                     </td>
                     <td className="py-4 px-4 text-emerald-600 text-xs bg-slate-100/60 font-semibold rounded-b-lg dark:text-emerald-400 dark:bg-slate-700/60">
-                      Permanent full access forever
+                      {t("permanent_full_access_forever")}
                     </td>
                   </tr>
                 </tbody>
@@ -597,7 +610,7 @@ function LifetimeDealPage() {
               <CompareWithChatGptButton
                 source="compare-pricings-with-chatgpt"
                 topic="pricing"
-                label="Compare Pricings with ChatGPT"
+                label={t("compare_pricings_with_chatgpt")}
                 className="border-slate-300/80 bg-white hover:bg-slate-50 text-slate-900 rounded-full shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white"
               />
             </div>
@@ -618,13 +631,13 @@ function LifetimeDealPage() {
                 variant="outline"
                 className="mb-2 border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold uppercase text-[11px]"
               >
-                Complete Access
+                {t("complete_access")}
               </Badge>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-                Everything included in your Lifetime Deal
+                {t("everything_included_in_your_lifetime_deal")}
               </h2>
               <p className="text-slate-600 text-sm mt-1 dark:text-slate-400">
-                Full feature entitlement permanently tied to your Moneko account.
+                {t("full_feature_entitlement_permanently_tied_to")}
               </p>
             </div>
 
@@ -647,7 +660,7 @@ function LifetimeDealPage() {
         <div id="faq" className="px-6">
           <FaqSection
             faqData={faqItems}
-            title="Frequently Asked Questions"
+            title={t("frequently_asked_questions")}
           />
         </div>
 
@@ -661,19 +674,19 @@ function LifetimeDealPage() {
             viewport={{ once: true, margin: "-50px" }}
           >
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 tracking-tight max-w-2xl mx-auto mb-4 dark:text-white">
-              Take back control of your finances today.
+              {t("take_back_control_of_your_finances_today")}
             </h2>
             <p className="text-slate-600 text-base max-w-xl mx-auto mb-8 dark:text-slate-400">
-              Get lifetime access to Moneko Plus for {regionalPrices.lifetime}. One payment, zero subscriptions.
+              {t.rich("get_lifetime_access_to_moneko_plus_for", [], { lifetime: regionalPrices.lifetime })}
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto">
               <Button
                 size="lg"
                 onClick={handleCheckout}
-                className="w-full h-14 bg-slate-900 text-white hover:bg-slate-800 font-bold text-base rounded-2xl shadow-lg transition-transform active:scale-[0.98] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                className="w-full h-auto min-h-14 py-3 whitespace-normal bg-slate-900 text-white hover:bg-slate-800 font-bold text-base rounded-2xl shadow-lg transition-transform active:scale-[0.98] dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
               >
-                <span>Get Lifetime Access Now</span>
+                <span>{t("get_lifetime_access_now")}</span>
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </div>
@@ -681,11 +694,11 @@ function LifetimeDealPage() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                30-Day Money-Back Guarantee
+                {t("30_day_money_back_guarantee_2")}
               </span>
               <span className="flex items-center gap-1.5">
                 <Lock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                Secure Stripe Checkout
+                {t("secure_stripe_checkout")}
               </span>
             </div>
           </motion.div>
@@ -698,7 +711,7 @@ function LifetimeDealPage() {
           <CompareWithChatGptButton
             source="compare-pricings-with-chatgpt"
             topic="pricing"
-            label="Compare Pricings with ChatGPT"
+            label={t("compare_pricings_with_chatgpt")}
             labelClassName="truncate"
             className="border-primary/20 bg-background/80 hover:bg-background/95 text-foreground group w-full rounded-full shadow-[0_8px_30px_rgba(var(--primary),0.2)] backdrop-blur-md transition-all duration-300 sm:w-auto"
           />

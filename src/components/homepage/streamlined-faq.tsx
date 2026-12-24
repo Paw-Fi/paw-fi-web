@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import faqData from "@/data/home/home-faq.json";
+import { useLocalized } from "@/i18n/react";
 
 interface FAQItem {
   id: string;
@@ -13,6 +14,7 @@ interface FAQItem {
 const faqItems: FAQItem[] = faqData;
 
 export function StreamlinedFAQ() {
+  const questions = useLocalized(faqItems);
   const [openItems, setOpenItems] = useState<Set<string>>(new Set());
 
   const toggleItem = (id: string) => {
@@ -67,7 +69,7 @@ export function StreamlinedFAQ() {
           transition={{ duration: 0.6, delay: 0.3 }}
           viewport={{ once: true }}
         >
-          {faqItems.map((item, index) => (
+          {questions.map((item, index) => (
             <div 
               key={item.id}
               className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-xl rounded-2xl shadow-lg hover:shadow-xl transition-all duration-300 cursor-pointer p-6"

@@ -7,11 +7,11 @@ export const migrateFromMonarchArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-monarch-to-moneko",
   appName: "Monarch",
   keywords: [
-    "migrate from monarch",
-    "monarch to moneko",
-    "monarch migration",
-    "switch from monarch",
-    "import monarch transactions",
-    "monarch money to moneko"
+    "t:help.migrate-from-monarch-to-moneko.keywords.0",
+    "t:help.migrate-from-monarch-to-moneko.keywords.1",
+    "t:help.migrate-from-monarch-to-moneko.keywords.2",
+    "t:help.migrate-from-monarch-to-moneko.keywords.3",
+    "t:help.migrate-from-monarch-to-moneko.keywords.4",
+    "t:help.migrate-from-monarch-to-moneko.keywords.5"
   ],
 });

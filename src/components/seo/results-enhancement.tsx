@@ -1,6 +1,7 @@
 import React from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faLightbulb, faArrowRight, faCheckCircle, faChartLine, faExclamationTriangle, faInfoCircle } from '@fortawesome/free-solid-svg-icons'
+import { useT } from "@/i18n/react";
 
 interface CalculatorResultsProps {
   title?: string
@@ -32,13 +33,15 @@ interface ComparisonInsightProps {
 
 // Enhanced Calculator Results Component
 export function CalculatorResults({ 
-  title = "Your Results",
+  title: titleProp,
   results,
   nextSteps = [],
   insights = [],
   recommendations = [],
   className = "" 
 }: CalculatorResultsProps) {
+  const t = useT("seo");
+  const title = titleProp ?? t("your_results");
   const getStatusColor = (status?: string) => {
     switch (status) {
       case 'excellent': return 'text-green-600 dark:text-green-400 border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20'
@@ -105,7 +108,7 @@ export function CalculatorResults({
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-3">
             <FontAwesomeIcon icon={faLightbulb} className="w-5 h-5 text-yellow-500" />
-            <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground">Key Insights</h4>
+            <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground">{t("key_insights")}</h4>
           </div>
           <ul className="space-y-2">
             {insights.map((insight, index) => (
@@ -124,7 +127,7 @@ export function CalculatorResults({
       {/* Recommendations */}
       {recommendations.length > 0 && (
         <div className="mb-6">
-          <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground mb-3">Recommendations</h4>
+          <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground mb-3">{t("recommendations")}</h4>
           <div className="space-y-3">
             {recommendations.map((rec, index) => (
               <div 
@@ -145,7 +148,13 @@ export function CalculatorResults({
                       ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200'
                       : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
                   }`}>
-                    {rec.priority} priority
+                    {t.rich("priority", [], {
+                  priority: {
+                    high: t("priority_high"),
+                    medium: t("priority_medium"),
+                    low: t("priority_low"),
+                  }[rec.priority],
+                })}
                   </span>
                   <h5 className="font-semibold text-foreground dark:text-dark-foreground">{rec.title}</h5>
                 </div>
@@ -161,7 +170,7 @@ export function CalculatorResults({
         <div>
           <div className="flex items-center gap-2 mb-3">
             <FontAwesomeIcon icon={faArrowRight} className="w-5 h-5 text-green-500" />
-            <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground">Next Steps</h4>
+            <h4 className="text-lg font-semibold text-foreground dark:text-dark-foreground">{t("next_steps")}</h4>
           </div>
           <ol className="space-y-2">
             {nextSteps.map((step, index) => (
@@ -188,6 +197,7 @@ export function ComparisonInsight({
   status,
   className = "" 
 }: ComparisonInsightProps) {
+  const t = useT("seo");
   const statusColors = {
     excellent: 'border-green-500 bg-green-50 dark:bg-green-900/20',
     good: 'border-blue-500 bg-blue-50 dark:bg-blue-900/20',
@@ -220,11 +230,11 @@ export function ComparisonInsight({
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
         <div>
-          <span className="text-sm text-gray-600 dark:text-gray-400">Your Value:</span>
+          <span className="text-sm text-gray-600 dark:text-gray-400">{t("your_value")}</span>
           <p className="font-semibold text-foreground dark:text-dark-foreground">{userValue}</p>
         </div>
         <div>
-          <span className="text-sm text-gray-600 dark:text-gray-400">Comparison:</span>
+          <span className="text-sm text-gray-600 dark:text-gray-400">{t("comparison")}</span>
           <p className={`font-semibold ${statusTextColors[status]}`}>{comparison}</p>
         </div>
       </div>
@@ -235,7 +245,7 @@ export function ComparisonInsight({
 
 // Action Items Component for next steps
 export function ActionItems({ 
-  title = "Action Items",
+  title: titleProp,
   actions,
   className = "" 
 }: {
@@ -248,6 +258,8 @@ export function ActionItems({
   }>
   className?: string
 }) {
+  const t = useT("seo");
+  const title = titleProp ?? t("action_items");
   const priorityColors = {
     high: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
     medium: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
@@ -262,7 +274,13 @@ export function ActionItems({
           <div key={index} className="p-4 border border-gray-200 dark:border-gray-700 rounded-lg">
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className={`px-2 py-1 text-xs rounded font-semibold ${priorityColors[action.priority]}`}>
-                {action.priority} priority
+                {t.rich("priority", [], {
+                  priority: {
+                    high: t("priority_high"),
+                    medium: t("priority_medium"),
+                    low: t("priority_low"),
+                  }[action.priority],
+                })}
               </span>
               <span className="px-2 py-1 text-xs rounded bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200">
                 {action.timeframe}

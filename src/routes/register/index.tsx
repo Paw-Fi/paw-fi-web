@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   Link,
   createFileRoute,
@@ -13,6 +14,8 @@ import authBgPng from "@/assets/images/auth/auth-bg.png";
 import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { StructuredData } from "@/components/seo/structured-data";
 import { OptimizedImage } from "@/components/seo/optimized-image";
+import { useT } from "@/i18n/react";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/register/")({
   component: Register,
@@ -23,14 +26,15 @@ export const Route = createFileRoute("/register/")({
       trial: search.trial === true || search.trial === "true",
     };
   },
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "register");
     const pageUrl = getCanonicalUrl("/register");
     const meta = seo({
-      title: "Sign Up Free - Start Your Financial Journey | Moneko",
+      title: t("sign_up_free_start_your_financial_journey"),
       description:
-        "Create free account for personalized financial education, AI coaching, portfolio tracking & calculators.",
+        t("create_free_account_for_personalized_financial"),
       keywords:
-        "sign up, register, create account, Moneko, financial education, free account, personal finance, AI coaching, investment education",
+        t("sign_up_register_create_account_moneko_financial"),
       url: pageUrl,
     });
 
@@ -38,32 +42,32 @@ export const Route = createFileRoute("/register/")({
     const serviceSchema = {
       "@context": "https://schema.org",
       "@type": "Service",
-      name: "Moneko Financial Education Platform Registration",
+      name: t("moneko_financial_education_platform_registration"),
       description:
-        "Free registration for comprehensive financial education platform with AI coaching, investment guidance, and personalized budgeting tools",
+        t("free_registration_for_comprehensive_financial"),
       provider: {
         "@type": "Organization",
         name: "Moneko",
         url: "https://moneko.io",
         logo: "https://moneko.io/logo192.png",
       },
-      serviceType: "Financial Education Technology",
-      areaServed: "United States",
+      serviceType: t("financial_education_technology"),
+      areaServed: t("united_states"),
       availableChannel: {
         "@type": "ServiceChannel",
         serviceUrl: "https://moneko.io/register",
         serviceSmsNumber: null,
         servicePhone: null,
       },
-      category: "Financial Education",
+      category: t("financial_education"),
       audience: {
         "@type": "Audience",
-        audienceType: "Individual Financial Learners",
-        geographicArea: "United States",
+        audienceType: t("individual_financial_learners"),
+        geographicArea: t("united_states"),
       },
       offers: {
         "@type": "Offer",
-        name: "Free Financial Education Account",
+        name: t("free_financial_education_account"),
         price: "0",
         priceCurrency: "USD",
         availability: "https://schema.org/InStock",
@@ -94,7 +98,22 @@ export const Route = createFileRoute("/register/")({
   },
 });
 
+function PolicyLink({
+  to,
+  children,
+}: {
+  to: "/terms-of-service" | "/privacy-policy";
+  children?: ReactNode;
+}) {
+  return (
+    <Button variant="link" className="h-auto p-0 text-xs underline" asChild>
+      <Link to={to}>{children}</Link>
+    </Button>
+  );
+}
+
 function Register() {
+  const t = useT("register");
   const { redirect, code, trial } = Route.useSearch();
 
   return (
@@ -104,20 +123,20 @@ function Register() {
         type="faq"
         data={[
           {
-            question: "What do I get with a free Moneko account?",
+            question: t("what_do_i_get_with_a_free"),
             answer:
-              "Free Moneko accounts include access to basic financial calculators, educational content, budgeting tools, and limited AI coaching sessions. You can track your financial progress and access expert-designed learning modules.",
+              t("free_moneko_accounts_include_access_to_basic"),
           },
           {
             question:
-              "How quickly can I start learning about personal finance on Moneko?",
+              t("how_quickly_can_i_start_learning_about"),
             answer:
-              "Immediately after registration! Your personalized financial education dashboard is ready in under 60 seconds, with AI-powered recommendations based on your financial goals and experience level.",
+              t("immediately_after_registration_your_personalized"),
           },
           {
-            question: "Is my personal information secure during registration?",
+            question: t("is_my_personal_information_secure_during"),
             answer:
-              "We use encryption in transit and follow industry-standard security practices to protect your account and personal information.",
+              t("we_use_encryption_in_transit_and_follow"),
           },
         ]}
       />
@@ -129,10 +148,10 @@ function Register() {
           <div className="flex items-center justify-between px-6 py-4">
             <MonekoIcon />
             <div className="text-muted-foreground flex items-center gap-2 text-sm">
-              <span>Already have an account?</span>
+              <span>{t("already_have_an_account")}</span>
               <Button asChild size="sm" variant="outline">
                 <Link to="/login" search={{ redirect }}>
-                  Sign in
+                  {t("sign_in")}
                 </Link>
               </Button>
             </div>
@@ -147,15 +166,14 @@ function Register() {
                       variant="secondary"
                       className="bg-gradient-to-r from-purple-600 to-pink-600 text-white"
                     >
-                      Referral Invitation
+                      {t("referral_invitation")}
                     </Badge>
                   </div>
                   <p className="text-sm text-slate-700 dark:text-slate-300">
-                    You've been invited. Complete registration to accept this
-                    invitation and get 50% off the lifetime plan at checkout.
+                    {t("youve_been_invited_complete_registration_to")}
                   </p>
                   <p className="mt-2 font-mono text-xs text-slate-600 dark:text-slate-400">
-                    Code: {code}
+                    {t.rich("code", [], { code })}
                   </p>
                 </div>
               )}
@@ -164,13 +182,13 @@ function Register() {
               <div className="mb-8">
                 <h1 className="text-moneko-foreground text-3xl font-semibold tracking-tight">
                   {code
-                    ? "Accept Your Invitation"
-                    : "Start Your Financial Journey"}
+                    ? t("accept_your_invitation")
+                    : t("start_your_financial_journey")}
                 </h1>
                 <p className="text-muted-foreground mt-1">
                   {code
-                    ? "Create your account to accept this referral and continue to checkout with 50% off the lifetime plan."
-                    : "Create your free account to access personalized financial education, AI coaching, and wealth-building tools."}
+                    ? t("create_your_account_to_accept_this_referral")
+                    : t("create_your_free_account_to_access_personalized")}
                 </p>
               </div>
               {/* Sign Up Form */}
@@ -185,22 +203,10 @@ function Register() {
               {/* Additional Information */}
               <div className="mx-auto mt-8 max-w-md space-y-4 text-center">
                 <p className="text-muted-foreground text-xs">
-                  By creating an account, you agree to our{" "}
-                  <Button
-                    variant="link"
-                    className="h-auto p-0 text-xs underline"
-                    asChild
-                  >
-                    <Link to="/terms-of-service">Terms of Service</Link>
-                  </Button>{" "}
-                  and{" "}
-                  <Button
-                    variant="link"
-                    className="h-auto p-0 text-xs underline"
-                    asChild
-                  >
-                    <Link to="/privacy-policy">Privacy Policy</Link>
-                  </Button>
+                  {t.rich("agree_to_terms_and_privacy", [
+                    <PolicyLink to="/terms-of-service" />,
+                    <PolicyLink to="/privacy-policy" />,
+                  ])}
                 </p>
 
                 {/* Links moved to top bar */}
@@ -214,7 +220,7 @@ function Register() {
           <OptimizedImage
             src={authBgPng}
             webpSrc={authBg}
-            alt="Start your financial education journey with expert-designed courses and AI coaching"
+            alt={t("start_your_financial_education_journey_with")}
             className="absolute inset-0 h-full w-full object-cover dark:brightness-90 dark:contrast-80"
             priority={true}
             loading="eager"
@@ -225,44 +231,44 @@ function Register() {
           {/* GEO-Enhanced Success Stories & Benefits */}
           <div className="bg-overlay/80 dark:text-moneko-foreground absolute right-6 bottom-6 left-6 rounded-lg p-4 text-white backdrop-blur-sm">
             <h3 className="dark:text-moneko-foreground mb-3 font-semibold text-white">
-              What You'll Get (100% Free)
+              {t("what_youll_get_100_free")}
             </h3>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  ✓ AI Financial Coach
+                  {t("ai_financial_coach")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  Personalized guidance
+                  {t("personalized_guidance")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  ✓ Expert Courses
+                  {t("expert_courses")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  Practical lessons
+                  {t("practical_lessons")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  ✓ Smart Calculators
+                  {t("smart_calculators")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  Investment & retirement
+                  {t("investment_retirement")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  ✓ Progress Tracking
+                  {t("progress_tracking")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  Monitor your wealth
+                  {t("monitor_your_wealth")}
                 </p>
               </div>
             </div>
             <p className="dark:text-moneko-foreground mt-3 text-xs text-white opacity-75">
-              Create an account to get started
+              {t("create_an_account_to_get_started")}
             </p>
           </div>
         </div>

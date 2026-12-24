@@ -25,6 +25,8 @@ import {
   APP_STORE_RATING,
   APP_STORE_REVIEW_COUNT,
 } from "@/data/app-store-reviews";
+import { useT } from "@/i18n/react";
+import { getT, localizeSync } from "@/i18n/store";
 
 const UserCommunityShowcase = lazy(() =>
   import("@/components/homepage/user-community-showcase").then((module) => ({
@@ -39,9 +41,13 @@ const FeaturesSection = lazy(() =>
 );
 
 export const Route = createFileRoute("/$slug")({
-  loader: ({ params }) => {
+  loader: ({ params, context }) => {
     if (params.slug === "best-budgeting-app") {
-      throw redirect({ href: "/budgeting-app-2026", statusCode: 301 });
+      throw redirect({
+        to: "/$slug",
+        params: { slug: "budgeting-app-2026" },
+        statusCode: 301,
+      });
     }
 
     const page = getGeoLandingPage(params.slug);
@@ -50,10 +56,11 @@ export const Route = createFileRoute("/$slug")({
       throw notFound();
     }
 
-    return page;
+    return context.i18n.localize(context.locale, page);
   },
   component: GeoLandingPageRoute,
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "slug");
     if (!loaderData) {
       return {};
     }
@@ -183,7 +190,7 @@ export const Route = createFileRoute("/$slug")({
         {
           "@type": "ItemList",
           "@id": `${pageUrl}#takeaways`,
-          name: `${loaderData.title} takeaways`,
+          name: t("takeaways", { title: loaderData.title }),
           itemListElement: (loaderData.keyTakeaways ?? []).map(
             (item, index) => ({
               "@type": "ListItem",
@@ -197,11 +204,11 @@ export const Route = createFileRoute("/$slug")({
               {
                 "@type": "Table",
                 "@id": `${pageUrl}#comparison`,
-                name: loaderData.comparisonTitle ?? "Moneko comparison",
+                name: loaderData.comparisonTitle ?? t("moneko_comparison"),
                 description: loaderData.comparisonRows
                   .map(
                     (row) =>
-                      `${row.label}: Moneko - ${row.moneko} ${loaderData.alternativeLabel ?? "Alternative"} - ${row.alternative}`,
+                      t("moneko", { label: row.label, moneko: row.moneko, value: loaderData.alternativeLabel ?? t("alternative"), alternative: row.alternative }),
                   )
                   .join(" "),
               },
@@ -234,7 +241,9 @@ export const Route = createFileRoute("/$slug")({
       scripts: [
         {
           type: "application/ld+json",
-          children: JSON.stringify(structuredData),
+          children: JSON.stringify(
+            localizeSync(match.context.locale, structuredData),
+          ),
         },
       ],
     };
@@ -248,6 +257,7 @@ function GeoLandingPageRoute() {
 }
 
 function GeoLandingPageView({ page }: GeoLandingPageViewProps) {
+  const t = useT("slug");
   const deferredSectionFallback =
     "mx-auto my-6 w-full max-w-6xl rounded-[32px] border border-border/40 bg-background/60 p-10";
 
@@ -262,8 +272,8 @@ function GeoLandingPageView({ page }: GeoLandingPageViewProps) {
           title={page.pageTitle ?? page.title}
           description={page.pageDescription ?? page.description}
           keyTakeaways={page.keyTakeaways ?? []}
-          comparisonTitle={page.comparisonTitle ?? "Why choose Moneko?"}
-          alternativeLabel={page.alternativeLabel ?? "Alternative"}
+          comparisonTitle={page.comparisonTitle ?? t("why_choose_moneko")}
+          alternativeLabel={page.alternativeLabel ?? t("alternative")}
           comparisonRows={page.comparisonRows ?? []}
           sections={page.sections ?? []}
           proofCards={page.proofCards ?? []}
@@ -282,8 +292,8 @@ function GeoLandingPageView({ page }: GeoLandingPageViewProps) {
         />
 
         <MobileAppPreviewCarousel
-          title="Try the app behind these budgeting workflows"
-          description="See how Moneko turns mobile spending, WhatsApp messages, receipt scans, and shared budgets into a clearer plan."
+          title={t("try_the_app_behind_these_budgeting_workflows")}
+          description={t("see_how_moneko_turns_mobile_spending_whatsapp")}
         />
 
         <Suspense

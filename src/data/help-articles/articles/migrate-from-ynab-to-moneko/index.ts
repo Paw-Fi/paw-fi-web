@@ -7,11 +7,11 @@ export const migrateFromYnabArticle: HelpArticle = createMigrationArticle({
   slug: "migrate-from-ynab-to-moneko",
   appName: "YNAB",
   keywords: [
-    "migrate from ynab",
-    "ynab to moneko",
-    "ynab migration",
-    "switch from ynab",
-    "import ynab transactions",
-    "ynab export to moneko"
+    "t:help.migrate-from-ynab-to-moneko.keywords.0",
+    "t:help.migrate-from-ynab-to-moneko.keywords.1",
+    "t:help.migrate-from-ynab-to-moneko.keywords.2",
+    "t:help.migrate-from-ynab-to-moneko.keywords.3",
+    "t:help.migrate-from-ynab-to-moneko.keywords.4",
+    "t:help.migrate-from-ynab-to-moneko.keywords.5"
   ],
 });

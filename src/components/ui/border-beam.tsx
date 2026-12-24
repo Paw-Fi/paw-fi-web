@@ -3,6 +3,7 @@
 import { cn } from "@/lib/utils";
 import { motion, MotionStyle, Transition } from "motion/react";
 import { useEffect, useState } from "react";
+import { useT } from "@/i18n/react";
 
 interface BorderBeamProps {
   /**
@@ -69,6 +70,7 @@ export const BorderBeam = ({
   borderWidth = 1,
   disableOnMobile = true,
 }: BorderBeamProps) => {
+  const t = useT("common");
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export const BorderBeam = ({
         className="pointer-events-none absolute inset-0 rounded-[inherit] border-transparent [mask-clip:padding-box,border-box] [mask-composite:intersect] [mask-image:linear-gradient(transparent,transparent),linear-gradient(#000,#000)]"
         style={
           {
-            "--border-beam-width": `${borderWidth}px`,
+            "--border-beam-width": t("px_3", { borderWidth }),
             border: `${borderWidth}px solid transparent`,
             backgroundImage: `linear-gradient(135deg, ${colorFrom} 0%, ${colorTo} 50%, ${colorFrom} 100%)`,
             backgroundOrigin: "border-box",
@@ -104,7 +106,7 @@ export const BorderBeam = ({
       className="pointer-events-none absolute inset-0 rounded-[inherit] border-transparent [mask-clip:padding-box,border-box] [mask-composite:intersect] [mask-image:linear-gradient(transparent,transparent),linear-gradient(#000,#000)] border-(length:--border-beam-width)"
       style={
         {
-          "--border-beam-width": `${borderWidth}px`,
+          "--border-beam-width": t("px_3", { borderWidth }),
         } as React.CSSProperties
       }
     >
@@ -119,7 +121,7 @@ export const BorderBeam = ({
         style={
           {
             width: size,
-            offsetPath: `rect(0 auto auto 0 round ${size}px)`,
+            offsetPath: t("rect_0_auto_auto_0_round_px", { size }),
             "--color-from": colorFrom,
             "--color-to": colorTo,
             // GPU acceleration

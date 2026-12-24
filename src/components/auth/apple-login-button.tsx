@@ -7,6 +7,7 @@ import { faSpinner } from "@fortawesome/free-solid-svg-icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/supabase";
+import { useT } from "@/i18n/react";
 
 interface AppleLoginButtonProps {
   redirectUrl?: string;
@@ -19,6 +20,7 @@ export function AppleLoginButton({
   className = "w-full",
   disabled = false,
 }: AppleLoginButtonProps) {
+  const t = useT("auth");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +38,7 @@ export function AppleLoginButton({
       if (error) throw error;
     } catch (error: any) {
       console.error("Apple login error:", error);
-      setError(error.message || "Failed to sign in with Apple");
+      setError(error.message || t("failed_to_sign_in_with_apple"));
       setIsLoading(false);
     }
   };
@@ -56,12 +58,12 @@ export function AppleLoginButton({
               icon={faSpinner}
               className="mr-2 h-4 w-4 animate-spin"
             />
-            Signing in with Apple...
+            {t("signing_in_with_apple")}
           </>
         ) : (
           <>
             <FontAwesomeIcon icon={faApple} className="mr-2 h-4 w-4" />
-            Continue with Apple
+            {t("continue_with_apple")}
           </>
         )}
       </Button>

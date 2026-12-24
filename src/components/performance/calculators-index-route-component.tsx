@@ -15,6 +15,7 @@ import { seo } from '@/utils/seo';
 import { getCanonicalUrl } from '@/utils/canonical';
 import { AmbientHaloLayout } from '@/layouts/ambient-halo-layout';
 import { HomeHeader } from '@/components/index/header';
+import { useT } from "@/i18n/react";
 
 
 interface CalculatorCardData {
@@ -59,45 +60,46 @@ const cardVariants: Variants = {
 };
 
 export function CalculatorsIndexRouteComponent() {
+  const t = useT("calculators-index");
   const calculators: CalculatorCardData[] = [
     {
-      title: 'Compound Interest Calculator',
-      description: 'Calculate how compound interest grows your investments over time with monthly contributions and annual returns.',
+      title: t("compound_interest_calculator"),
+      description: t("calculate_how_compound_interest_grows_your"),
       icon: faChartLine,
       path: '/calculators/compound-calculator',
       available: true
     },
     {
-      title: 'Mortgage Payment Calculator',
-      description: 'Estimate monthly mortgage payments, total interest, and loan amortization schedules for home purchases.',
+      title: t("mortgage_payment_calculator"),
+      description: t("estimate_monthly_mortgage_payments_total"),
       icon: faHome,
       path: '/calculators/mortgage-calculator',
       available: true
     },
     {
-      title: 'Savings Goal Calculator',
-      description: 'Calculate how much to save monthly to reach your financial goals by your target date.',
+      title: t("savings_goal_calculator"),
+      description: t("calculate_how_much_to_save_monthly_to"),
       icon: faPiggyBank,
       path: '/calculators/saving-goals-calculator',
       available: true
     },
     {
-      title: 'Investment Return Calculator',
-      description: 'Project potential investment returns and analyze different portfolio scenarios with historical data.',
+      title: t("investment_return_calculator"),
+      description: t("project_potential_investment_returns_and_analyze"),
       icon: faPercent,
       path: '/calculators/investment-calculator',
       available: true
     },
     {
-      title: 'Auto Loan Calculator',
-      description: 'Calculate monthly car payments, total interest costs, and compare different loan terms and rates.',
+      title: t("auto_loan_calculator"),
+      description: t("calculate_monthly_car_payments_total_interest"),
       icon: faMoneyBillWave,
       path: '/calculators/auto-loan-calculator',
       available: true
     },
     {
-      title: 'Retirement Planning Calculator',
-      description: 'Plan your retirement savings strategy with 401(k), IRA, and Social Security projections.',
+      title: t("retirement_planning_calculator"),
+      description: t("plan_your_retirement_savings_strategy_with_401"),
       icon: faCreditCard,
       path: '/calculators/retirement-calculator',
       available: true
@@ -120,7 +122,7 @@ export function CalculatorsIndexRouteComponent() {
           animate={{ opacity: 1, y: 0 }} 
           transition={{ duration: 0.5, delay: 0.1 }}
         >
-          Free Financial Planning Calculators
+          {t("free_financial_planning_calculators")}
         </motion.h1>
         <motion.p 
           className="text-lg text-gray-700 dark:text-gray-300 max-w-2xl mx-auto"
@@ -128,7 +130,7 @@ export function CalculatorsIndexRouteComponent() {
           animate={{ opacity: 1, y: 0 }} 
           transition={{ duration: 0.5, delay: 0.2 }}
         >
-          Plan your financial future with powerful calculators for budgeting, investing, mortgage planning, and retirement savings. Get instant results to make informed money decisions.
+          {t("plan_your_financial_future_with_powerful")}
         </motion.p>
       </div>
 
@@ -146,7 +148,7 @@ export function CalculatorsIndexRouteComponent() {
               <Link 
                 to={calculator.path} 
                 className="block h-full bg-white/50 dark:bg-gray-900/50 backdrop-blur-xl border border-white/20 dark:border-gray-700/50 rounded-2xl shadow-lg transition-all duration-300 hover:shadow-2xl hover:border-white/30 dark:hover:border-gray-600/70 hover:-translate-y-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:focus-visible:ring-dark-primary focus-visible:ring-opacity-75"
-                aria-label={`Try the ${calculator.title} calculator`}
+                aria-label={t("try_the_calculator", { title: calculator.title })}
               >
                 <div className="p-6 flex flex-col h-full">
                   <div className="flex items-start mb-4">
@@ -162,7 +164,7 @@ export function CalculatorsIndexRouteComponent() {
                   </p>
                   <div className="mt-auto pt-2">
                     <span className="inline-flex items-center text-sm font-semibold text-primary dark:text-dark-primary group-hover:text-secondary dark:group-hover:text-dark-secondary transition-colors duration-300">
-                      Try Calculator
+                      {t("try_calculator")}
                       <FontAwesomeIcon icon={faArrowRight} className="ml-1.5 w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform duration-300" />
                     </span>
                   </div>
@@ -183,7 +185,7 @@ export function CalculatorsIndexRouteComponent() {
                 </p>
                 <div className="mt-auto pt-2">
                   <span className="inline-flex items-center text-sm font-medium text-gray-400 dark:text-gray-500">
-                    Coming Soon
+                    {t("coming_soon")}
                   </span>
                 </div>
               </div>

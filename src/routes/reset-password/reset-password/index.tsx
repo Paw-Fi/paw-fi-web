@@ -3,15 +3,17 @@ import { createFileRoute } from '@tanstack/react-router';
 import { seo } from '@/utils/seo';
 import { getCanonicalUrl } from '@/utils/canonical';
 import ResetPassword from '..';
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute('/reset-password/reset-password/')({
   component: ResetPassword,
-  head: () => {
+  head: ({ match }) => {
+  const t = getT(match.context.locale, "reset-password_reset-password");
     const pageUrl = getCanonicalUrl('/reset-password');
     const meta = seo({
-      title: 'Reset Password | Moneko',
-      description: 'Reset your Moneko account password',
-      keywords: 'reset password, account recovery, Moneko',
+      title: t("reset_password_moneko"),
+      description: t("reset_your_moneko_account_password"),
+      keywords: t("reset_password_account_recovery_moneko"),
       url: pageUrl,
     });
     

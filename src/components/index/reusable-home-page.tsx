@@ -12,6 +12,7 @@ import AmbientHalo from "@/components/ui/ambient-halo";
 import { disableAnimationsOnMobile } from "../../utils/disable-framer-motion-mobile";
 import { MotionGlobalConfig } from "framer-motion";
 import { Helmet } from "@dr.pogodin/react-helmet";
+import { useT } from "@/i18n/react";
 const ReusableHomePageDeferredContent = React.lazy(() =>
   import("@/components/index/reusable-home-page-deferred-content").then(
     (module) => ({
@@ -62,6 +63,7 @@ export default function ReusableHomePage({
   variant,
   canonicalUrl,
 }: ReusableHomePageProps) {
+  const t = useT("home");
   const { isMobile } = useDeviceType();
   disableAnimationsOnMobile();
 
@@ -144,7 +146,7 @@ export default function ReusableHomePage({
             transition={{ duration: 0.6, delay: 0.4, ease: "easeOut" }}
           >
             <AISearchInput
-              placeholder="Ask about passive income strategies, compound interest, or building wealth..."
+              placeholder={t("ask_about_passive_income_strategies_compound")}
               suggestions={variant.hero.chatSuggestions}
             />
           </motion.div>
@@ -185,7 +187,7 @@ export default function ReusableHomePage({
             transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
           >
             <span className="dark:text-moneko-foreground text-xs font-medium sm:text-sm">
-              Scroll to explore
+              {t("scroll_to_explore")}
             </span>
             <FontAwesomeIcon
               icon={faChevronDown}

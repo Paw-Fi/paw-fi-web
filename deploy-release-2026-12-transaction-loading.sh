@@ -119,6 +119,7 @@ NO_VERIFY_JWT=(
   update-transactions-batch
   update-expense
   delete-expense
+  edge-error-digest
 )
 
 jwt_off() {

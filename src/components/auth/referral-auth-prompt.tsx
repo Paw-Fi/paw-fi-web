@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { useT } from "@/i18n/react";
 
 export interface ReferralAuthPromptProps {
   redirectTo?: string
@@ -13,10 +14,13 @@ export interface ReferralAuthPromptProps {
 export function ReferralAuthPrompt({
   redirectTo = '/referral',
   code,
-  title = 'Sign in or create an account',
-  description = 'To accept the invite and start your free trial, please sign in or create an account.',
+  title: titleProp,
+  description: descriptionProp,
   className,
 }: ReferralAuthPromptProps) {
+  const t = useT("auth");
+  const title = titleProp ?? t("sign_in_or_create_an_account");
+  const description = descriptionProp ?? t("to_accept_the_invite_and_start_your");
   const search = code ? ({ redirect: redirectTo, code } as any) : ({ redirect: redirectTo } as any)
 
   return (
@@ -28,12 +32,12 @@ export function ReferralAuthPrompt({
           <div className="flex items-center justify-center gap-3">
             <Button asChild size="lg" className="rounded-full">
               <Link to="/register" search={search}>
-                Create account
+                {t("create_account")}
               </Link>
             </Button>
             <Button asChild size="lg" variant="outline" className="rounded-full">
               <Link to="/login" search={search}>
-                Sign in
+                {t("sign_in")}
               </Link>
             </Button>
           </div>

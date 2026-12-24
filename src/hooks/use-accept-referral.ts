@@ -12,6 +12,7 @@ import {
   AcceptReferralResponse,
 } from "@/types/referral.types";
 import { useState, useCallback } from "react";
+import { useT } from "@/i18n/react";
 
 /**
  * Hook to accept referral invitations
@@ -19,6 +20,7 @@ import { useState, useCallback } from "react";
  * @returns {UseAcceptReferralState} Acceptance state and functions
  */
 export function useAcceptReferral(): UseAcceptReferralState {
+  const t = useT("app");
   const [isAccepting, setIsAccepting] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
@@ -35,7 +37,7 @@ export function useAcceptReferral(): UseAcceptReferralState {
         } = await supabase.auth.getSession();
 
         if (!session) {
-          throw new Error("You must be logged in to accept a referral");
+          throw new Error(t("you_must_be_logged_in_to_accept"));
         }
 
         const { data, error: invokeError }: AcceptReferralInvokeResult =
@@ -55,13 +57,13 @@ export function useAcceptReferral(): UseAcceptReferralState {
             invokeError,
           );
 
-          let errorMessage = invokeError.message || "Failed to accept referral";
+          let errorMessage = invokeError.message || t("failed_to_accept_referral");
 
           const errorContext = (invokeError as { context?: Response }).context;
           if (errorContext instanceof Response) {
             if (errorContext.status >= 500) {
               errorMessage =
-                "Failed to continue to checkout. Please try again.";
+                t("failed_to_continue_to_checkout_please_try");
             } else {
               try {
                 const errorPayload = (await errorContext.clone().json()) as {
@@ -84,7 +86,7 @@ export function useAcceptReferral(): UseAcceptReferralState {
         }
 
         if (!data) {
-          throw new Error("Failed to accept referral");
+          throw new Error(t("failed_to_accept_referral"));
         }
 
         console.log("[useAcceptReferral] Accept result:", data);

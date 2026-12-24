@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, ReactNode } from "react";
+import { useState, ReactNode, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -37,19 +37,22 @@ import {
   faLock,
   faSpinner,
 } from "@fortawesome/free-solid-svg-icons";
+import { useT } from "@/i18n/react";
+import type { Translator } from "@/i18n/store";
 
-const signInSchema = z.object({
-  email: z
-    .string()
-    .min(1, "Email is required")
-    .email("Please enter a valid email address"),
-  password: z
-    .string()
-    .min(1, "Password is required")
-    .min(6, "Password must be at least 6 characters long"),
-});
+const createSignInSchema = (t: Translator) =>
+  z.object({
+    email: z
+      .string()
+      .min(1, t("email_is_required"))
+      .email(t("please_enter_a_valid_email_address")),
+    password: z
+      .string()
+      .min(1, t("password_is_required"))
+      .min(6, t("password_must_be_at_least_6_characters")),
+  });
 
-type SignInForm = z.infer<typeof signInSchema>;
+type SignInForm = z.infer<ReturnType<typeof createSignInSchema>>;
 
 interface ShadcnSignInFormProps {
   redirectUrl?: string;
@@ -86,10 +89,13 @@ export function ShadcnSignInForm({
   redirectUrl,
   variant = "card",
   hideHeader = false,
-  submitLabel = "Sign In",
+  submitLabel: submitLabelProp,
   submitClassName,
   children,
 }: ShadcnSignInFormProps) {
+  const t = useT("auth");
+  const submitLabel = submitLabelProp ?? t("sign_in_2");
+  const signInSchema = useMemo(() => createSignInSchema(t), [t]);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { signIn, isLoading } = useAuth();
@@ -114,7 +120,7 @@ export function ShadcnSignInForm({
         navigate(redirectParams);
       }
     } catch (error: any) {
-      setError(error.message || "Invalid email or password");
+      setError(error.message || t("invalid_email_or_password"));
     }
   };
 
@@ -125,10 +131,10 @@ export function ShadcnSignInForm({
           {hideHeader ? null : (
             <CardHeader className="space-y-1">
               <CardTitle className="text-moneko-foreground text-center text-2xl">
-                Sign in
+                {t("sign_in")}
               </CardTitle>
               <CardDescription className="text-center">
-                Enter your email and password to access your account
+                {t("enter_your_email_and_password_to_access")}
               </CardDescription>
             </CardHeader>
           )}
@@ -143,7 +149,7 @@ export function ShadcnSignInForm({
               </div>
               <div className="relative flex justify-center text-xs uppercase">
                 <span className="bg-moneko-background text-muted-foreground px-2">
-                  Or continue with
+                  {t("or_continue_with")}
                 </span>
               </div>
             </div>
@@ -158,7 +164,7 @@ export function ShadcnSignInForm({
                   name="email"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Email</FormLabel>
+                      <FormLabel>{t("email")}</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <FontAwesomeIcon
@@ -186,7 +192,7 @@ export function ShadcnSignInForm({
                   name="password"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Password</FormLabel>
+                      <FormLabel>{t("password")}</FormLabel>
                       <FormControl>
                         <div className="relative">
                           <FontAwesomeIcon
@@ -195,7 +201,7 @@ export function ShadcnSignInForm({
                           />
                           <Input
                             type={showPassword ? "text" : "password"}
-                            placeholder="Enter your password"
+                            placeholder={t("enter_your_password")}
                             className="pr-10 pl-10"
                             autoComplete="current-password"
                             disabled={isLoading}
@@ -247,7 +253,7 @@ export function ShadcnSignInForm({
                         icon={faSpinner}
                         className="mr-2 h-4 w-4 animate-spin"
                       />
-                      Signing in...
+                      {t("signing_in")}
                     </>
                   ) : (
                     submitLabel
@@ -262,10 +268,10 @@ export function ShadcnSignInForm({
           {!hideHeader && (
             <div className="space-y-1 text-center">
               <h2 className="text-moneko-foreground text-2xl font-semibold">
-                Sign in
+                {t("sign_in")}
               </h2>
               <p className="text-muted-foreground text-sm">
-                Enter your email and password to access your account
+                {t("enter_your_email_and_password_to_access")}
               </p>
             </div>
           )}
@@ -280,7 +286,7 @@ export function ShadcnSignInForm({
             </div>
             <div className="relative flex justify-center text-xs uppercase">
               <span className="bg-moneko-background text-muted-foreground px-2">
-                Or continue with
+                {t("or_continue_with")}
               </span>
             </div>
           </div>
@@ -292,7 +298,7 @@ export function ShadcnSignInForm({
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>{t("email")}</FormLabel>
                     <FormControl>
                       <div className="relative">
                         <FontAwesomeIcon
@@ -320,7 +326,7 @@ export function ShadcnSignInForm({
                 name="password"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Password</FormLabel>
+                    <FormLabel>{t("password")}</FormLabel>
                     <FormControl>
                       <div className="relative">
                         <FontAwesomeIcon
@@ -329,7 +335,7 @@ export function ShadcnSignInForm({
                         />
                         <Input
                           type={showPassword ? "text" : "password"}
-                          placeholder="Enter your password"
+                          placeholder={t("enter_your_password")}
                           className="pr-10 pl-10"
                           autoComplete="current-password"
                           disabled={isLoading}
@@ -378,7 +384,7 @@ export function ShadcnSignInForm({
                       icon={faSpinner}
                       className="mr-2 h-4 w-4 animate-spin"
                     />
-                    Signing in...
+                    {t("signing_in")}
                   </>
                 ) : (
                   submitLabel

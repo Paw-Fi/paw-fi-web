@@ -1,7 +1,47 @@
 import { createHash } from "node:crypto";
 
+// English fallback; mirrored by the `sender-verification` translations.
+export const SENDER_VERIFICATION_COPY = {
+  page_title: "Verify your receipt sender | Moneko",
+  receipt_import: "Receipt import",
+  verify_your_sender: "Verify your sender",
+  open_full_link: "Open the full link from your verification email in a browser with JavaScript enabled.",
+  try_again: "Try again",
+  check_your_link: "Check your link",
+  copy_full_link: "Copy the full link from your verification email, including everything after the #.",
+  verifying: "Verifying your sender…",
+  keep_tab_open: "Keep this tab open while we confirm your email address.",
+  sender_verified: "Sender verified",
+  forward_receipts_now: "You can now forward receipts from this email address. You can close this tab.",
+  link_expired: "This link has expired",
+  request_new_email: "Request a new verification email in Moneko and open its link.",
+  link_invalid: "This link is no longer valid",
+  check_sender_settings: "Check your sender settings in Moneko. If this address is still pending, request a new verification email.",
+  could_not_confirm: "Couldn’t confirm your sender",
+  check_connection: "Check your connection and try again from this tab.",
+};
+
+export interface SenderVerificationText {
+  lang: string;
+  dir: "ltr" | "rtl";
+  copy: typeof SENDER_VERIFICATION_COPY;
+}
+
+const ENGLISH: SenderVerificationText = {
+  lang: "en",
+  dir: "ltr",
+  copy: SENDER_VERIFICATION_COPY,
+};
+
 // Serve outside the marketing layout so analytics never see the bearer fragment.
-export function senderVerificationPage(backendUrl: string): Response {
+export function senderVerificationPage(
+  backendUrl: string,
+  { lang, dir, copy }: SenderVerificationText = ENGLISH,
+): Response {
+  // Translations are data: never let them close the script or open markup.
+  const js = (text: string) => JSON.stringify(text).replaceAll("<", "\\u003c");
+  const html = (text: string) =>
+    text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
   const endpoint = new URL(
     "/functions/v1/email-import-sender-verify",
     backendUrl,
@@ -18,11 +58,11 @@ function show(state, title, detail) {
   retry.hidden = state !== "retry";
 }
 if (!/^[A-Za-z0-9_-]{43}(?![\\s\\S])/.test(token)) {
-  show("invalid", "Check your link", "Copy the full link from your verification email, including everything after the #.");
+  show("invalid", ${js(copy.check_your_link)}, ${js(copy.copy_full_link)});
   return;
 }
 async function verify() {
-    show("pending", "Verifying your sender…", "Keep this tab open while we confirm your email address.");
+    show("pending", ${js(copy.verifying)}, ${js(copy.keep_tab_open)});
     try {
       const response = await fetch(${JSON.stringify(endpoint.href).replaceAll("<", "\\u003c")}, {
         method: "POST",
@@ -33,16 +73,16 @@ async function verify() {
       });
       const result = await response.json();
       if (response.ok && result?.success === true) {
-        show("success", "Sender verified", "You can now forward receipts from this email address. You can close this tab.");
+        show("success", ${js(copy.sender_verified)}, ${js(copy.forward_receipts_now)});
       } else if (result?.code === "VERIFICATION_LINK_EXPIRED") {
-        show("expired", "This link has expired", "Request a new verification email in Moneko and open its link.");
+        show("expired", ${js(copy.link_expired)}, ${js(copy.request_new_email)});
       } else if (result?.code === "INVALID_VERIFICATION_LINK") {
-        show("invalid", "This link is no longer valid", "Check your sender settings in Moneko. If this address is still pending, request a new verification email.");
+        show("invalid", ${js(copy.link_invalid)}, ${js(copy.check_sender_settings)});
       } else {
         throw new Error("Verification not confirmed");
       }
     } catch {
-      show("retry", "Couldn’t confirm your sender", "Check your connection and try again from this tab.");
+      show("retry", ${js(copy.could_not_confirm)}, ${js(copy.check_connection)});
     }
 }
 function startWhenVisible() {
@@ -60,24 +100,24 @@ startWhenVisible();
   const styleHash = createHash("sha256").update(styles).digest("base64");
   return new Response(
     `<!doctype html>
-<html lang="en">
+<html lang="${lang}" dir="${dir}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Verify your receipt sender | Moneko</title>
+  <title>${html(copy.page_title)}</title>
   <style>${styles}</style>
 </head>
 <body>
   <main>
-    <header><strong>Moneko</strong><span>Receipt import</span></header>
+    <header><strong>Moneko</strong><span>${html(copy.receipt_import)}</span></header>
     <div class="slip">
       <div class="mark" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h20v16H6z M6 9l10 8L26 9" class="mail"/><path class="check" d="m7 16 6 6 12-13"/></svg></div>
       <div role="status" aria-atomic="true">
-        <h1 id="title">Verify your sender</h1>
-        <p id="status">Open the full link from your verification email in a browser with JavaScript enabled.</p>
+        <h1 id="title">${html(copy.verify_your_sender)}</h1>
+        <p id="status">${html(copy.open_full_link)}</p>
       </div>
-      <button id="retry" type="button" hidden>Try again</button>
+      <button id="retry" type="button" hidden>${html(copy.try_again)}</button>
     </div>
   </main>
   <script data-cfasync="false">${script}</script>

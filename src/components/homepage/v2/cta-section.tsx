@@ -1,7 +1,9 @@
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { useT } from "@/i18n/react";
 
 export function CTASection() {
+  const t = useT("home");
   return (
     <section className="relative overflow-hidden py-24">
       {/* Background Gradient */}
@@ -10,18 +12,17 @@ export function CTASection() {
 
       <div className="container mx-auto px-4 text-center md:px-6">
         <h2 className="from-foreground to-foreground/70 mb-6 bg-gradient-to-b bg-clip-text text-4xl font-bold tracking-tighter text-transparent sm:text-5xl md:text-6xl">
-          Build your budget where spending happens
+          {t("build_your_budget_where_spending_happens")}
         </h2>
         <p className="text-muted-foreground mx-auto mb-10 max-w-[600px] text-xl">
-          Download Moneko to track expenses from chat, organize Pockets, and
-          keep shared budgets current without spreadsheet cleanup.
+          {t("download_moneko_to_track_expenses_from_chat")}
         </p>
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
           <AppleDownloadButton className="h-14 px-8 text-lg" />
           <AndroidDownloadButton className="h-14 px-8 text-lg" />
         </div>
         <p className="text-muted-foreground mt-6 text-sm">
-          Free to start. No credit card required.
+          {t("free_to_start_no_credit_card_required")}
         </p>
       </div>
     </section>

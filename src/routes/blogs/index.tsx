@@ -4,6 +4,7 @@ import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { loadStaticBlogs } from "@/lib/static-blogs";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/blogs/")({
   loader: async () => {
@@ -13,14 +14,15 @@ export const Route = createFileRoute("/blogs/")({
     () => import("@/components/performance/blogs-index-route-component"),
     "BlogsIndexRouteComponent",
   ),
-  head: ({ loaderData }) => {
+  head: ({ match, loaderData }) => {
+  const t = getT(match.context.locale, "blogs");
     const listingBlogs = loaderData?.blogs || [];
     const title =
-      "Moneko Financial Education Blog | Expert Personal Finance Insights";
+      t("moneko_financial_education_blog_expert_personal");
     const description =
-      "Explore expert insights on personal finance, investing, budgeting, and more from Moneko's financial education blog. Stay informed with the latest money management strategies, AI-powered budgeting tips, and wealth-building advice.";
+      t("explore_expert_insights_on_personal_finance");
     const keywords =
-      "moneko blog, financial education blog, money management tips, investing tips, personal finance advice, financial literacy, budgeting strategies, wealth building, moneko insights";
+      t("moneko_blog_financial_education_blog_money");
     const imageUrl = "https://moneko.io/og-img.png";
     const pageUrl = getCanonicalUrl("/blogs");
 
@@ -36,13 +38,13 @@ export const Route = createFileRoute("/blogs/")({
       "@context": "https://schema.org",
       "@type": "CollectionPage",
       headline:
-        "Moneko Financial Education Blog - Expert Personal Finance Insights",
+        t("moneko_financial_education_blog_expert_personal_2"),
       description,
       url: pageUrl,
       publisher: {
         "@type": "Organization",
         name: "Moneko",
-        alternateName: "Moneko App",
+        alternateName: t("moneko_app"),
         logo: {
           "@type": "ImageObject",
           url: "https://moneko.io/og-img.png",
@@ -65,9 +67,9 @@ export const Route = createFileRoute("/blogs/")({
       },
       about: {
         "@type": "Thing",
-        name: "Personal Finance Education",
+        name: t("personal_finance_education"),
         description:
-          "Financial literacy, budgeting, investing, and money management",
+          t("financial_literacy_budgeting_investing_and_money"),
       },
     };
 
