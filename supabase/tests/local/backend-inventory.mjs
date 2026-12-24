@@ -30,7 +30,7 @@ export const liveSuites = {
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
     "acknowledge-income", "confirm-recurring-occurrence", "create-wallet-transfer",
-    "delete-expense", "expenses-summary", "households-accept-invite", "households-create-invite",
+    "delete-expense", "households-accept-invite", "households-create-invite",
     "households-summary", "income-summary", "list-expenses",
     "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
     "save-wallet", "update-expense", "update-transactions-batch",
@@ -193,8 +193,10 @@ export const isolatedSuites = {
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
   "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
   "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
-  "tests/security-budget-handler.test.mjs": ["get-budget", "set-budget"],
-  "tests/security-transaction-reads-handler.test.mjs": ["list-expenses", "expenses-summary"],
+  "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],
+  "tests/security-retired-assistant-login.test.mjs": [
+    "list-expenses", "save-expense", "update-expense", "delete-expense",
+  ],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
   "tests/save-replay-after-leaving-handlers.test.mjs": ["save-expense", "save-income"],
   "tests/update-expense-no-wallet-handler.test.mjs": ["update-expense"],

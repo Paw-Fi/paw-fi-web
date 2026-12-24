@@ -76,13 +76,11 @@ const BODY_USER = "99999999-9999-4999-8999-999999999999";
 const SAVED_ID = "22222222-2222-4222-8222-222222222222";
 const SESSION_TOKEN = "session-token";
 const INTERNAL_KEY = "test-internal-key";
-const CONVERSATION_ID = "conversation-1";
 const RECORD_RPC = "record_user_category_choice";
 const OVERRIDE_READS = ["user_category_remaps", "user_category_preferences"];
 
 const sessionHeaders = { Authorization: `Bearer ${SESSION_TOKEN}` };
 const internalHeaders = { "X-Moneko-Internal-Key": INTERNAL_KEY };
-const assistantHeaders = { "openai-conversation-id": CONVERSATION_ID };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => {
   for (let i = 0; i < 5; i++) await tick();
@@ -194,11 +192,8 @@ async function fixture(name, options = {}) {
       return { data: structuredClone(row), error: null };
     }
     if (q.table === "user_contacts" && is("select", "maybeSingle")) {
-      // The signed-in or named user's contact, or the assistant guest's.
-      if (
-        q.filters.user_id === SESSION_USER ||
-        q.filters.phone_e164 === `gpt:${CONVERSATION_ID}`
-      )
+      // The signed-in or named user's contact.
+      if (q.filters.user_id === SESSION_USER)
         return {
           data: {
             id: "contact-1",
@@ -839,23 +834,8 @@ for (const [name, save] of Object.entries(SAVES)) {
   });
 }
 
-test("save-expense: an assistant request's \"user\" is stored as sent but is not evidence", async () => {
-  const f = await fixture("save-expense", {
-    recording: "true",
-    remaps: [rule("expense", "groceries", "car repairs")],
-  });
-  const result = await f.send(
-    SAVES["save-expense"].body({ userId: undefined, categorySource: "user" }),
-    assistantHeaders,
-  );
-  assertSaved(result, f, "groceries");
-  assert.deepEqual(f.rpcCalls, []);
-  assert.deepEqual(f.catalogueReads, []);
-});
-
 // ── The shared decision, called directly ────────────────────────────────────
-// save-expense reaches an assistant request without a signed-in user, so the
-// handler tests above cannot tell those two conditions apart. These do.
+// The handler tests above cannot reach every kind of caller and row. These do.
 
 test("only the exact value \"user\" is a user category source", () => {
   assert.equal(isUserCategorySource("user"), true);

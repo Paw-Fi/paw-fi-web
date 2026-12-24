@@ -27,11 +27,6 @@ Deno.test("save-expense confirms only new saves, after the replay exit", () => {
     compact(saveExpense),
     "parseActorNotificationRequest( body.actorNotification, normalizedIdempotencyKey, )",
   );
-  // Assistant guest saves never request a push.
-  assertStringIncludes(
-    compact(saveExpense),
-    "const actorNotification = detection.isGpt ? null : parseActorNotificationRequest(",
-  );
   assertStringIncludes(saveExpense, "isRecurring: body.isRecurring === true");
 
   const replayExit = saveExpense.indexOf(
@@ -44,11 +39,10 @@ Deno.test("save-expense confirms only new saves, after the replay exit", () => {
   assert(replayExit >= 0 && insert > replayExit);
   assert(firstSchedule > insert);
 
-  // Every successful response after the insert confirms the save, except the
-  // assistant guest path, which has no device of its own.
+  // Every successful response after the insert confirms the save.
   const afterInsert = saveExpense.slice(insert);
   assertEquals(count(afterInsert, "return await respondSaved("), 5);
-  assertEquals(count(afterInsert, "success: true,"), 6);
+  assertEquals(count(afterInsert, "success: true,"), 5);
 });
 
 Deno.test("save-income confirms only new saves, after the replay exit", () => {

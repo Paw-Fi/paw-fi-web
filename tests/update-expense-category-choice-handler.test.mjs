@@ -20,7 +20,6 @@ const REAL_MODULES = [
   "shared/category-colors.ts",
   "shared/default-categories.ts",
   "shared/auth.ts",
-  "shared/gpt-guests.ts",
   "shared/cors.ts",
   "shared/transaction-category-icon.ts",
   "shared/currency-validator.ts",
@@ -89,7 +88,6 @@ const BODY_USER = "99999999-9999-4999-8999-999999999999";
 const EXPENSE_ID = "22222222-2222-4222-8222-222222222222";
 const SESSION_TOKEN = "session-token";
 const INTERNAL_KEY = "test-internal-key";
-const CONVERSATION_ID = "conversation-1";
 const RECORD_RPC = "record_user_category_choice";
 
 const MERCHANT = "  佐藤商店　本店 ";
@@ -236,16 +234,6 @@ async function fixture(options = {}) {
       return options.hiddenCatalog
         ? options.hiddenCatalog()
         : { data: options.hiddenCategories ?? [], error: null };
-    // Assistant path only: an existing guest contact and the user's remaps.
-    if (
-      q.table === "user_contacts" &&
-      is("select", "maybeSingle") &&
-      q.filters.phone_e164 === `gpt:${CONVERSATION_ID}`
-    )
-      return {
-        data: { id: "contact-1", user_id: SESSION_USER, preferred_currency: null },
-        error: null,
-      };
     if (q.table === "user_category_remaps" && is("select", "list"))
       return { data: [], error: null };
     const description = `${q.table}.${q.operation}(${q.columns ?? ""}).${q.terminal}`;
@@ -617,23 +605,6 @@ test("an internal-service caller changing the category is not recorded", async (
   assert.equal(f.scheduled.length, 1);
   assert.equal(f.scheduled[0].isAuthenticatedUser, false);
   assert.equal(f.scheduled[0].isAssistantRequest, false);
-  assert.deepEqual(f.rpcCalls, []);
-  assert.deepEqual(f.catalogueReads, []);
-});
-
-test("an assistant request changing the category is not recorded", async () => {
-  const f = await fixture({ recording: "true" });
-  const result = await f.send(
-    { expenseId: EXPENSE_ID, updates: GROCERIES_EDIT },
-    { "openai-conversation-id": CONVERSATION_ID },
-  );
-
-  assertNormalSuccess(result, f, { row: { category: "groceries" } });
-  assert.equal(result.body.meta.conversationId, CONVERSATION_ID);
-  assert.equal("shared" in result.body, false);
-  assert.equal(f.scheduled.length, 1);
-  assert.equal(f.scheduled[0].isAssistantRequest, true);
-  assert.equal(f.scheduled[0].isAuthenticatedUser, false);
   assert.deepEqual(f.rpcCalls, []);
   assert.deepEqual(f.catalogueReads, []);
 });

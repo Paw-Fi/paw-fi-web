@@ -27,8 +27,6 @@ import {
 } from "../shared/merchant-auto-resolution-policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { parseSupportedCurrency } from "../shared/currency-validator.ts";
-import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
-import { separateAssistantActorClaim } from "../shared/assistant-actor.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
@@ -37,10 +35,7 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
-import {
-  normalizeCategoryForStorage,
-  sanitizeCategoryName,
-} from "../shared/category-colors.ts";
+import { sanitizeCategoryName } from "../shared/category-colors.ts";
 import {
   applyCategoryRemap,
   ensureUserCategory,
@@ -120,7 +115,7 @@ function errorResponse(message: string, status = 400, code?: string): Response {
 }
 
 interface RequestBody {
-  userId?: string; // User ID (optional when request originates from GPT)
+  userId?: string; // User ID (trusted only from the internal service)
   amount: number; // Amount in major units
   category: string; // Category name
   categoryIconKey?: string | null;
@@ -198,8 +193,6 @@ Deno.serve(
       // Parse request body
       const body: RequestBody = await req.json();
 
-      const detection = detectGptRequest(req);
-
       let userId = sanitizeUuid(body.userId ?? null);
 
       if (body.userId && !userId) {
@@ -207,12 +200,11 @@ Deno.serve(
           "[save-expense] Ignoring invalid userId provided in payload",
           {
             provided: body.userId,
-            conversationId: detection.conversationId,
           },
         );
       }
 
-      // For non-GPT requests, derive user from JWT OR allow internal callers.
+      // Derive user from JWT OR allow internal callers.
       // NEVER trust userId from body unless the request is authenticated as internal.
 
       if (typeof body.amount !== "number" || !Number.isFinite(body.amount)) {
@@ -374,12 +366,6 @@ Deno.serve(
       // The currency was only the default for this entry; nobody chose it.
       const currencyIsFallback = body.currencyIsFallback === true;
       const resolvedUserMetadata: Record<string, unknown> = {};
-      if (detection.conversationId) {
-        resolvedUserMetadata.conversationId = detection.conversationId;
-      }
-      if (detection.ephemeralUserId) {
-        resolvedUserMetadata.ephemeralUserId = detection.ephemeralUserId;
-      }
 
       const isPortfolio = body.isPortfolio === true;
       const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
@@ -394,24 +380,11 @@ Deno.serve(
         return errorResponse("Invalid category icon", 400, "VALIDATION_ERROR");
       }
       const sanitizedCategory = sanitizeCategoryName(rawCategory);
-      if (!detection.isGpt && !sanitizedCategory) {
+      if (!sanitizedCategory) {
         return errorResponse("Invalid category", 400, "VALIDATION_ERROR");
       }
-      const resolvedCategory =
-        sanitizedCategory ?? normalizeCategoryForStorage(body.category);
+      const resolvedCategory = sanitizedCategory;
       let effectiveCategory = resolvedCategory;
-      if (!sanitizedCategory && rawCategory.trim().length > 0) {
-        // The saved category is a fallback; the user's text never leaves here.
-        reportEdgeFunctionErrorInBackground({
-          functionName: "save-expense",
-          error: new Error("CATEGORY_SANITIZE_FALLBACK"),
-          severity: "warning",
-          code: "CATEGORY_SANITIZE_FALLBACK",
-          phase: "sanitize_category",
-          recovery: "degraded",
-          context: { rawCategoryLength: rawCategory.length },
-        });
-      }
 
       console.log("[save-expense] Saving expense:", {
         userId,
@@ -431,53 +404,38 @@ Deno.serve(
         global: { headers: { "X-Client-Info": "moneko-save-expense" } },
       });
 
-      // An assistant request is not authenticated, so it can never name its
-      // own actor. The actor comes from the conversation below, with or
-      // without an idempotency key; a body userId must match that account.
-      const assistantActor = separateAssistantActorClaim(
-        detection.isGpt,
-        userId,
-      );
-      const claimedGuestId = assistantActor.claimedUserId;
-      userId = assistantActor.actorUserId;
       let contactId: string | null = null;
       let isAuthenticatedUserRequest = false;
 
-      if (!detection.isGpt) {
-        const authResult = await authenticateUserOrInternalSecret(
-          req,
-          supabase,
+      const authResult = await authenticateUserOrInternalSecret(
+        req,
+        supabase,
+      );
+      if (!authResult.success) {
+        const internalHeaderPresent = !!req.headers.get(
+          "X-Moneko-Internal-Key",
         );
-        if (!authResult.success) {
-          const internalHeaderPresent = !!req.headers.get(
-            "X-Moneko-Internal-Key",
-          );
-          const authHeaderPresent = !!req.headers.get("Authorization");
-          console.error("[save-expense] Authentication rejected", {
-            reason: authResult.error || "Unauthorized",
-            statusCode: authResult.statusCode ?? 401,
-            internalHeaderPresent,
-            authHeaderPresent,
-            hasUserIdInBody: !!userId,
-            detection: {
-              isGpt: detection.isGpt,
-              conversationId: detection.conversationId || null,
-            },
-          });
-          return errorResponse(
-            authResult.error || "Unauthorized",
-            authResult.statusCode ?? 401,
-          );
-        }
+        const authHeaderPresent = !!req.headers.get("Authorization");
+        console.error("[save-expense] Authentication rejected", {
+          reason: authResult.error || "Unauthorized",
+          statusCode: authResult.statusCode ?? 401,
+          internalHeaderPresent,
+          authHeaderPresent,
+          hasUserIdInBody: !!userId,
+        });
+        return errorResponse(
+          authResult.error || "Unauthorized",
+          authResult.statusCode ?? 401,
+        );
+      }
 
-        isAuthenticatedUserRequest = !authResult.isInternalService;
-        if (authResult.isInternalService) {
-          if (!userId) {
-            return errorResponse("userId is required", 400);
-          }
-        } else {
-          userId = authResult.userId ?? null;
+      isAuthenticatedUserRequest = !authResult.isInternalService;
+      if (authResult.isInternalService) {
+        if (!userId) {
+          return errorResponse("userId is required", 400);
         }
+      } else {
+        userId = authResult.userId ?? null;
       }
 
       if (userId) {
@@ -521,43 +479,6 @@ Deno.serve(
         }
       }
 
-      if (!contactId && detection.isGpt && detection.conversationId) {
-        try {
-          const guestIdentity = await ensureGuestIdentity({
-            supabase,
-            conversationId: detection.conversationId,
-            currency: currencyIsFallback ? null : currency,
-          });
-          if (
-            claimedGuestId &&
-            claimedGuestId.toLowerCase() !== guestIdentity.userId.toLowerCase()
-          ) {
-            return errorResponse(
-              "Guest account does not match this conversation",
-              403,
-              "UNAUTHORIZED",
-            );
-          }
-          userId = guestIdentity.userId;
-          contactId = guestIdentity.contactId;
-          console.log("[save-expense] Resolved GPT guest identity", {
-            conversationId: detection.conversationId,
-            userId,
-            contactId,
-          });
-          resolvedUserMetadata.guest = {
-            createdUser: guestIdentity.createdUser,
-            createdContact: guestIdentity.createdContact,
-          };
-        } catch (identityError) {
-          console.error(
-            "[save-expense] Failed to resolve GPT guest identity:",
-            identityError,
-          );
-          return errorResponse("Failed to prepare GPT guest user", 500);
-        }
-      }
-
       if (!userId) {
         return errorResponse("Unable to resolve user identity", 400);
       }
@@ -597,7 +518,7 @@ Deno.serve(
 
       // A completed save replayed above keeps its original outcome. A new
       // save with an explicit Pocket must be a keyed, ordinary expense.
-      if (requestedPocketId && (!receiptRequest || detection.isGpt)) {
+      if (requestedPocketId && !receiptRequest) {
         return errorResponse(
           "A Pocket selection requires a keyed save",
           400,
@@ -624,7 +545,7 @@ Deno.serve(
         );
       }
 
-      // A bot or an assistant sends a category its model chose. With the
+      // A bot sends a category its model chose. With the
       // category resolver on it is resolved once the space is verified below.
       // A signed-in user's own request never takes this path.
       const modelChoseCategory =
@@ -990,12 +911,10 @@ Deno.serve(
       // existing notifications. A replayed save returned above, so it never
       // confirms twice.
       const savingUserId: string = userId;
-      const actorNotification = detection.isGpt
-        ? null
-        : parseActorNotificationRequest(
-            body.actorNotification,
-            normalizedIdempotencyKey,
-          );
+      const actorNotification = parseActorNotificationRequest(
+        body.actorNotification,
+        normalizedIdempotencyKey,
+      );
       const respondSaved = async (
         payload: Record<string, unknown>,
         savedExpense: unknown = expense,
@@ -1078,7 +997,7 @@ Deno.serve(
         supabase,
         categorySource: body.categorySource,
         isAuthenticatedUser: isAuthenticatedUserRequest,
-        isAssistantRequest: detection.isGpt,
+        isAssistantRequest: false,
         userId,
         transactionType: "expense",
         savedTransaction: expense as Record<string, unknown> | null,
@@ -1090,24 +1009,6 @@ Deno.serve(
           ?.waitUntil
       )
         await categoryChoiceRecording;
-
-      // GPT requests do not support household functionality
-      if (detection.isGpt) {
-        console.log("[save-expense] GPT request - household features disabled");
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: expense,
-            shared: false,
-            resolvedUserId: userId,
-            meta: resolvedUserMetadata,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
 
       // Resolve actor display name for notification title
       let actorName = "Someone";

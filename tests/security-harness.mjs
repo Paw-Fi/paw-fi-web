@@ -15,9 +15,7 @@ export const href = (path) => new URL(path, functionsDir).href;
 export const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.39.7";
 
 export const INTERNAL_KEY = "test-internal-key";
-export const CONVERSATION_ID = "conversation-1";
 export const internalHeaders = { "X-Moneko-Internal-Key": INTERNAL_KEY };
-export const assistantHeaders = { "openai-conversation-id": CONVERSATION_ID };
 export const sessionHeaders = (token) => ({ Authorization: `Bearer ${token}` });
 
 const isRelative = (specifier) => specifier.startsWith(".");

@@ -92,7 +92,6 @@ Deno.serve(withEdgeErrorReporting('acknowledge-income', withCors(async (req: Req
     // A signed-in user acknowledges as themselves; the internal service names
     // the user it acts for.
     const caller = await resolveBodyNamedCaller(req, supabase, {
-      isAssistantRequest: false,
       bodyUserId,
     });
     if (!caller.ok) {

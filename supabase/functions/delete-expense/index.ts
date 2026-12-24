@@ -5,7 +5,7 @@ import {
   type ExpenseNotificationAudience,
 } from "../shared/household-expense-notifications.ts";
 // Supabase Edge Function: delete-expense
-// Deletes an expense for personal budgeting (GPT-supported)
+// Deletes an expense for personal budgeting
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, withCors } from "../shared/cors.ts";
@@ -13,7 +13,6 @@ import {
   authenticateUserOrInternalSecret,
   verifyUserMatch,
 } from "../shared/auth.ts";
-import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import {
   reportEdgeFunctionError,
   reportEdgeFunctionErrorInBackground,
@@ -155,13 +154,8 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
     const clientMutationId =
       body.clientMutationId?.trim() || body.idempotencyKey?.trim() || null;
 
-    const detection = detectGptRequest(req);
-    const conversationId = detection.conversationId ?? null;
-
     let userId: string | null = null;
     let requestedUserId: string | null = null;
-
-    let resolvedIdentityMeta: Record<string, unknown> | undefined;
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: {
@@ -172,76 +166,38 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
       global: { headers: { "X-Client-Info": "moneko-delete-expense" } },
     });
 
-    if (detection.isGpt) {
-      if (!conversationId) {
-        return errorResponse("conversationId is required for GPT requests");
+    const authResult = await authenticateUserOrInternalSecret(req, supabase);
+    if (!authResult.success) {
+      return errorResponse(
+        authResult.error ?? "Authentication required",
+        authResult.statusCode ?? 401,
+      );
+    }
+
+    // For internal service callers, allow body.userId. For JWT callers, never trust body.userId.
+    const requestedUserIdRaw = body.userId ?? body.user_id;
+    if (authResult.isInternalService) {
+      if (requestedUserIdRaw) {
+        requestedUserId = sanitizeUuid(requestedUserIdRaw);
       }
-
-      try {
-        const guestIdentity = await ensureGuestIdentity({
-          supabase,
-          conversationId,
-        });
-
-        userId = guestIdentity.userId;
-        resolvedIdentityMeta = {
-          conversationId,
-          guest: {
-            contactId: guestIdentity.contactId,
-            createdUser: guestIdentity.createdUser,
-            createdContact: guestIdentity.createdContact,
-          },
-        };
-        if (detection.ephemeralUserId) {
-          resolvedIdentityMeta.ephemeralUserId = detection.ephemeralUserId;
-        }
-
-        console.log("[delete-expense] Resolved GPT guest identity", {
-          conversationId,
-          userId,
-          contactId: guestIdentity.contactId,
-        });
-      } catch (guestError) {
-        console.error(
-          "[delete-expense] Failed to resolve GPT guest identity:",
-          guestError,
-        );
-        return errorResponse("Failed to prepare GPT guest user", 500);
+      userId = requestedUserId;
+      if (!userId) {
+        return errorResponse("Valid userId is required", 400);
       }
     } else {
-      const authResult = await authenticateUserOrInternalSecret(req, supabase);
-      if (!authResult.success) {
-        return errorResponse(
-          authResult.error ?? "Authentication required",
-          authResult.statusCode ?? 401,
-        );
-      }
+      userId = authResult.userId ? authResult.userId : null;
 
-      // For internal service callers, allow body.userId. For JWT callers, never trust body.userId.
-      const requestedUserIdRaw = body.userId ?? body.user_id;
-      if (authResult.isInternalService) {
-        if (requestedUserIdRaw) {
-          requestedUserId = sanitizeUuid(requestedUserIdRaw);
+      // Legacy support: if the client still sends userId, verify it matches.
+      if (requestedUserIdRaw) {
+        requestedUserId = sanitizeUuid(requestedUserIdRaw);
+        if (!requestedUserId) {
+          return errorResponse("Invalid userId format");
         }
-        userId = requestedUserId;
-        if (!userId) {
-          return errorResponse("Valid userId is required", 400);
-        }
-      } else {
-        userId = authResult.userId ? authResult.userId : null;
-
-        // Legacy support: if the client still sends userId, verify it matches.
-        if (requestedUserIdRaw) {
-          requestedUserId = sanitizeUuid(requestedUserIdRaw);
-          if (!requestedUserId) {
-            return errorResponse("Invalid userId format");
-          }
-          if (!userId || !verifyUserMatch(userId, requestedUserId as string)) {
-            return errorResponse(
-              "You do not have permission to delete this expense",
-              403,
-            );
-          }
+        if (!userId || !verifyUserMatch(userId, requestedUserId as string)) {
+          return errorResponse(
+            "You do not have permission to delete this expense",
+            403,
+          );
         }
       }
     }
@@ -406,48 +362,40 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
         : false;
 
       let allowed = false;
-      if (detection.isGpt) {
-        if (!householdId && expenseUserId === userId) {
-          allowed = true;
-        } else {
-          failedIds.push({ id, reason: "gpt_forbidden_household" });
-        }
+      if (!householdId) {
+        allowed = expenseUserId === userId;
+      } else if (isPortfolioHousehold) {
+        allowed = expenseUserId === userId;
+      } else if (
+        membershipSet.has(householdId) &&
+        isPrivateToAnotherMember(
+          {
+            user_id: expenseUserId,
+            privacy_scope: (expense as any)?.privacy_scope,
+          },
+          userId,
+        )
+      ) {
+        // Another member's private transaction does not exist for the caller.
+        failedIds.push({ id, reason: "not_found" });
+        continue;
+      } else if (
+        membershipSet.has(householdId) &&
+        !canManageSpaceExpense({
+          actorUserId: userId,
+          expenseUserId,
+          actorRole: roleByHouseholdId.get(householdId),
+        })
+      ) {
+        // Only the creator, the Space owner or a Space admin deletes
+        // another member's shared expense.
+        failedIds.push({ id, reason: "space_role" });
+        continue;
       } else {
-        if (!householdId) {
-          allowed = expenseUserId === userId;
-        } else if (isPortfolioHousehold) {
-          allowed = expenseUserId === userId;
-        } else if (
-          membershipSet.has(householdId) &&
-          isPrivateToAnotherMember(
-            {
-              user_id: expenseUserId,
-              privacy_scope: (expense as any)?.privacy_scope,
-            },
-            userId,
-          )
-        ) {
-          // Another member's private transaction does not exist for the caller.
-          failedIds.push({ id, reason: "not_found" });
-          continue;
-        } else if (
-          membershipSet.has(householdId) &&
-          !canManageSpaceExpense({
-            actorUserId: userId,
-            expenseUserId,
-            actorRole: roleByHouseholdId.get(householdId),
-          })
-        ) {
-          // Only the creator, the Space owner or a Space admin deletes
-          // another member's shared expense.
-          failedIds.push({ id, reason: "space_role" });
-          continue;
-        } else {
-          allowed = membershipSet.has(householdId);
-        }
-        if (!allowed) {
-          failedIds.push({ id, reason: "forbidden" });
-        }
+        allowed = membershipSet.has(householdId);
+      }
+      if (!allowed) {
+        failedIds.push({ id, reason: "forbidden" });
       }
 
       if (allowed) {
@@ -518,7 +466,6 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
             failedIds,
             resolvedUserId: userId,
             meta: {
-              ...(resolvedIdentityMeta ?? {}),
               clientRecordId,
               clientMutationId,
             },
@@ -534,11 +481,7 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
         if (reason === "not_found") {
           return errorResponse("Expense not found", 404);
         }
-        if (
-          reason === "missing_owner" ||
-          reason === "forbidden" ||
-          reason === "gpt_forbidden_household"
-        ) {
+        if (reason === "missing_owner" || reason === "forbidden") {
           return errorResponse(
             "You do not have permission to delete this expense",
             403,
@@ -553,7 +496,6 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
           failedIds,
           resolvedUserId: userId,
           meta: {
-            ...(resolvedIdentityMeta ?? {}),
             clientRecordId,
             clientMutationId,
           },
@@ -569,23 +511,21 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
       string,
       ExpenseNotificationAudience
     >();
-    if (!detection.isGpt) {
-      for (const householdId of nonPortfolioHouseholdIds) {
-        const ids = allowedExpenseIds.filter((id) =>
-          expenseById.get(id)?.household_id === householdId
+    for (const householdId of nonPortfolioHouseholdIds) {
+      const ids = allowedExpenseIds.filter((id) =>
+        expenseById.get(id)?.household_id === householdId
+      );
+      try {
+        const audiences = await loadHouseholdExpenseNotificationAudiences(
+          supabase, householdId, ids,
         );
-        try {
-          const audiences = await loadHouseholdExpenseNotificationAudiences(
-            supabase, householdId, ids,
-          );
-          for (const [id, audience] of audiences) {
-            previousNotificationAudiences.set(id, audience);
-          }
-        } catch (error) {
-          console.error(
-            "[delete-expense] Unable to capture notification audience:", error,
-          );
+        for (const [id, audience] of audiences) {
+          previousNotificationAudiences.set(id, audience);
         }
+      } catch (error) {
+        console.error(
+          "[delete-expense] Unable to capture notification audience:", error,
+        );
       }
     }
 
@@ -635,106 +575,104 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
       userId,
     });
 
-    // For non-GPT requests, notify household members if this was a shared expense
-    if (!detection.isGpt) {
-      const deletedExpenses = allowedExpenseIds
-        .map((id) => expenseById.get(id))
-        .filter(Boolean) as any[];
-      // Members are told only about transactions they can see.
-      const notificationExpenses = deletedExpenses.filter(
-        (expense) => !isRestrictedTransaction(expense.privacy_scope),
-      );
+    // Notify household members if this was a shared expense
+    const deletedExpenses = allowedExpenseIds
+      .map((id) => expenseById.get(id))
+      .filter(Boolean) as any[];
+    // Members are told only about transactions they can see.
+    const notificationExpenses = deletedExpenses.filter(
+      (expense) => !isRestrictedTransaction(expense.privacy_scope),
+    );
 
-      const sharedCounts = new Map<string, number>();
-      for (const expense of notificationExpenses) {
-        const householdId = expense.household_id as string | null | undefined;
-        if (!householdId) continue;
-        if (householdPortfolioMap.get(householdId) === true) continue;
-        sharedCounts.set(householdId, (sharedCounts.get(householdId) ?? 0) + 1);
-      }
+    const sharedCounts = new Map<string, number>();
+    for (const expense of notificationExpenses) {
+      const householdId = expense.household_id as string | null | undefined;
+      if (!householdId) continue;
+      if (householdPortfolioMap.get(householdId) === true) continue;
+      sharedCounts.set(householdId, (sharedCounts.get(householdId) ?? 0) + 1);
+    }
 
-      if (sharedCounts.size > 0) {
-        // Resolve actor display name
-        let actorName = "Someone";
-        try {
-          const { data: appUser } = await supabase
-            .from("users")
-            .select("full_name")
-            .eq("id", userId)
-            .maybeSingle();
-          if (
-            appUser?.full_name &&
-            String(appUser.full_name).trim().length > 0
-          ) {
-            actorName = appUser.full_name as string;
-          }
-        } catch (_) {}
-
+    if (sharedCounts.size > 0) {
+      // Resolve actor display name
+      let actorName = "Someone";
+      try {
+        const { data: appUser } = await supabase
+          .from("users")
+          .select("full_name")
+          .eq("id", userId)
+          .maybeSingle();
         if (
-          allowedExpenseIds.length === 1 &&
-          notificationExpenses.length === 1
+          appUser?.full_name &&
+          String(appUser.full_name).trim().length > 0
         ) {
-          const expense = notificationExpenses[0];
-          const householdId = expense.household_id as string | null | undefined;
-          if (householdId && householdPortfolioMap.get(householdId) !== true) {
-            console.log(
-              "[delete-expense] Notifying household members about deletion for household:",
-              householdId,
-            );
-            const { error: notifyError } = await notifyHouseholdTransactionMembers(
-              supabase,
-              {
-                p_household_id: householdId,
-                p_expense_id: expense.id,
-                p_actor_user_id: userId,
-                p_event_type: "expense_deleted",
-                p_expense_data: {
-                  actor_name: actorName,
-                  amount_cents: expense.amount_cents,
-                  currency: expense.currency,
-                  raw_text: expense.raw_text,
-                  category: expense.category,
-                  date: expense.date,
-                  is_recurring: expense.is_recurring === true,
-                },
-              },
-              previousNotificationAudiences.get(expense.id) ?? null,
-            );
+          actorName = appUser.full_name as string;
+        }
+      } catch (_) {}
 
-            if (notifyError) {
-              console.error(
-                "[delete-expense] Error creating notifications:",
-                notifyError,
-              );
-            }
+      if (
+        allowedExpenseIds.length === 1 &&
+        notificationExpenses.length === 1
+      ) {
+        const expense = notificationExpenses[0];
+        const householdId = expense.household_id as string | null | undefined;
+        if (householdId && householdPortfolioMap.get(householdId) !== true) {
+          console.log(
+            "[delete-expense] Notifying household members about deletion for household:",
+            householdId,
+          );
+          const { error: notifyError } = await notifyHouseholdTransactionMembers(
+            supabase,
+            {
+              p_household_id: householdId,
+              p_expense_id: expense.id,
+              p_actor_user_id: userId,
+              p_event_type: "expense_deleted",
+              p_expense_data: {
+                actor_name: actorName,
+                amount_cents: expense.amount_cents,
+                currency: expense.currency,
+                raw_text: expense.raw_text,
+                category: expense.category,
+                date: expense.date,
+                is_recurring: expense.is_recurring === true,
+              },
+            },
+            previousNotificationAudiences.get(expense.id) ?? null,
+          );
+
+          if (notifyError) {
+            console.error(
+              "[delete-expense] Error creating notifications:",
+              notifyError,
+            );
           }
-        } else {
-          for (const householdId of sharedCounts.keys()) {
-            const { error: insertError } = await notifyHouseholdExpenseBatch({
-              supabase,
-              householdId,
-              actorUserId: userId,
-              eventType: "expense_deleted",
-              expenses: notificationExpenses.filter((expense) =>
-                expense.household_id === householdId
-              ).map((expense) => ({
-                id: expense.id,
-                previousAudience:
-                  previousNotificationAudiences.get(expense.id) ?? null,
-                data: {
-                  actor_name: actorName,
-                  amount_cents: expense.amount_cents,
-                  currency: expense.currency,
-                  category: expense.category,
-                  is_recurring: expense.is_recurring === true,
-                },
-              })),
-            });
-            if (insertError) {
-              console.error(
-                "[delete-expense] Error creating bulk delete notifications:", insertError,
-              );
-            }
+        }
+      } else {
+        for (const householdId of sharedCounts.keys()) {
+          const { error: insertError } = await notifyHouseholdExpenseBatch({
+            supabase,
+            householdId,
+            actorUserId: userId,
+            eventType: "expense_deleted",
+            expenses: notificationExpenses.filter((expense) =>
+              expense.household_id === householdId
+            ).map((expense) => ({
+              id: expense.id,
+              previousAudience:
+                previousNotificationAudiences.get(expense.id) ?? null,
+              data: {
+                actor_name: actorName,
+                amount_cents: expense.amount_cents,
+                currency: expense.currency,
+                category: expense.category,
+                is_recurring: expense.is_recurring === true,
+              },
+            })),
+          });
+          if (insertError) {
+            console.error(
+              "[delete-expense] Error creating bulk delete notifications:", insertError,
+            );
           }
         }
       }
@@ -748,21 +686,18 @@ Deno.serve(withEdgeErrorReporting("delete-expense", withCors(async (req: Request
       failedIds,
       resolvedUserId: userId,
       meta: {
-        ...(resolvedIdentityMeta ?? {}),
         clientRecordId,
         clientMutationId,
       },
     };
 
-    // For non-GPT requests, include shared flag
-    if (!detection.isGpt) {
-      const hasShared = Array.from(expenseById.values()).some((expense) => {
-        const householdId = expense.household_id as string | null | undefined;
-        if (!householdId) return false;
-        return householdPortfolioMap.get(householdId) !== true;
-      });
-      responseData.shared = hasShared;
-    }
+    // Include shared flag
+    const hasShared = Array.from(expenseById.values()).some((expense) => {
+      const householdId = expense.household_id as string | null | undefined;
+      if (!householdId) return false;
+      return householdPortfolioMap.get(householdId) !== true;
+    });
+    responseData.shared = hasShared;
 
     return new Response(JSON.stringify(responseData), {
       status: 200,

@@ -3,11 +3,7 @@
 
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
-import {
-  assistantClaimMatches,
-  resolveBodyNamedCaller,
-} from "../shared/body-named-caller.ts";
+import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
 import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
@@ -93,8 +89,6 @@ Deno.serve(withCors(async (req: Request) => {
 
     console.log("[list-expenses] Incoming request body:", body);
 
-    const detection = detectGptRequest(req);
-
     let userId = sanitizeUuid(body.userId ?? null);
 
     if (body.userId && !userId) {
@@ -102,12 +96,11 @@ Deno.serve(withCors(async (req: Request) => {
         "[list-expenses] Ignoring invalid userId provided in payload",
         {
           provided: body.userId,
-          conversationId: detection.conversationId,
         },
       );
     }
 
-    if (!userId && !detection.isGpt) {
+    if (!userId) {
       return new Response(JSON.stringify({ error: "userId is required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -141,10 +134,8 @@ Deno.serve(withCors(async (req: Request) => {
     });
 
     // A body userId is never trusted on its own: a signed-in caller reads only
-    // their own data, the internal service names its user, and an assistant
-    // request reads only its conversation's guest.
+    // their own data, and the internal service names its user.
     const caller = await resolveBodyNamedCaller(req, supabase, {
-      isAssistantRequest: detection.isGpt,
       bodyUserId: userId,
     });
     if (!caller.ok) {
@@ -155,71 +146,11 @@ Deno.serve(withCors(async (req: Request) => {
     }
     userId = caller.userId;
 
-    if (!userId && detection.isGpt) {
-      if (!detection.conversationId) {
-        return new Response(
-          JSON.stringify({ error: "conversationId required for GPT requests" }),
-          {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
-      try {
-        const guestIdentity = await ensureGuestIdentity({
-          supabase,
-          conversationId: detection.conversationId,
-        });
-        if (!assistantClaimMatches(caller.claimedUserId, guestIdentity.userId)) {
-          return new Response(
-            JSON.stringify({
-              error: "Guest account does not match this conversation",
-            }),
-            {
-              status: 403,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
-        }
-        userId = guestIdentity.userId;
-        console.log("[list-expenses] Resolved GPT guest identity", {
-          conversationId: detection.conversationId,
-          userId,
-        });
-      } catch (guestError) {
-        console.error(
-          "[list-expenses] Failed to resolve GPT guest identity:",
-          guestError,
-        );
-        await reportEdgeFunctionError({
-          functionName: "list-expenses",
-          error: guestError,
-          code: "GUEST_IDENTITY_FAILED",
-          phase: "resolve_guest_identity",
-        });
-        return new Response(
-          JSON.stringify({ error: "Failed to prepare GPT guest user" }),
-          {
-            status: 500,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          },
-        );
-      }
-    }
-
     if (!userId) {
       return new Response(JSON.stringify({ error: "Unable to resolve user" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
-    }
-
-    const resolvedMeta: Record<string, unknown> = {};
-    if (detection.conversationId) {
-      resolvedMeta.conversationId = detection.conversationId;
-    }
-    if (detection.ephemeralUserId) {
-      resolvedMeta.ephemeralUserId = detection.ephemeralUserId;
     }
 
     const offset = body.offset || 0;
@@ -516,7 +447,7 @@ Deno.serve(withCors(async (req: Request) => {
             householdId: safeHouseholdId,
             isPortfolio: body.isPortfolio || false,
           },
-          identity: resolvedMeta,
+          identity: {},
         },
       }),
       {

@@ -12,15 +12,11 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // the legacy list/summary endpoints. Edge calls in this file: "save-expense",
 // "save-income", "update-expense", "delete-expense", "update-transactions-batch",
 // "save-transactions-batch", "manage-user-categories", "list-expenses",
-// "list-income", "income-summary", "expenses-summary", "acknowledge-income",
+// "list-income", "income-summary", "acknowledge-income",
 // "save-wallet", "list-wallets", "households-summary". The file-import tests
 // call "save-transactions-batch" with the payload Mobile's import wizard sends.
 // The "No wallet" contract also uses "confirm-recurring-occurrence" and
 // "create-wallet-transfer".
-//
-// "expenses-summary" renders its chart through a third-party service whenever
-// the breakdown is non-empty, so it is only called for windows whose spending
-// breakdown is empty (no outbound request is made then).
 
 const july = { start: "2026-07-01", end: "2026-07-31" };
 const august = { start: "2026-08-01", end: "2026-08-31" };
@@ -258,11 +254,6 @@ test("regression: income credits its wallet, stays out of spending and Pockets, 
   assert.deepEqual(await feedIds(owner, july, { p_type: "income" }), [id]);
   assert.deepEqual(await feedIds(owner, july, { p_type: "expense" }), []);
   assert.deepEqual(await pocketRows(owner, july), [], "income is never Pocket spending");
-  const spending = await ok(owner, "expenses-summary", {
-    startDate: july.start, endDate: july.end, currency: "EUR",
-  });
-  assert.deepEqual(spending.data.breakdown, [], "income is not part of the spending breakdown");
-  assert.equal(spending.data.chartImageUrl, null);
 
   await edit(owner, id, { amount_cents: 12_000 }, { amount_cents: 10_000, currency: "EUR" });
   assert.deepEqual(await reads(), {

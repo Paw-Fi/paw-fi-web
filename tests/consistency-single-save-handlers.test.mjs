@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assistantHeaders,
-  CONVERSATION_ID,
   createScriptedClient,
   internalHeaders,
   loadHandler,
@@ -10,14 +8,13 @@ import {
 } from "./security-harness.mjs";
 
 // save-expense and save-income when a model chose the category: a bot calling
-// through the internal service, or an assistant. With the category resolver on
+// through the internal service. With the category resolver on
 // they follow the same precedence and validation as a batch row, with no model
 // call. A signed-in user's own request is untouched in both modes. The real
 // handlers run; only the database is scripted, and any model SDK or network
 // request fails the test.
 
 const USER = "11111111-1111-4111-8111-111111111111";
-const GUEST = "77777777-7777-4777-8777-777777777777";
 const SPACE = "22222222-2222-4222-8222-222222222222";
 const OTHER_SPACE = "33333333-3333-4333-8333-333333333333";
 const TOKEN = "user-token";
@@ -110,11 +107,6 @@ async function fixture(name, options = {}) {
         return { data: { id: "category" }, error: null };
       }
       if (q.table === "user_contacts" && q.terminal === "maybeSingle") {
-        if (q.filters.phone_e164 === `gpt:${CONVERSATION_ID}`)
-          return {
-            data: { id: "guest-contact", user_id: GUEST, preferred_currency: "USD" },
-            error: null,
-          };
         return { data: { id: "contact", preferred_currency: "USD" }, error: null };
       }
       if (q.operation !== "select" || !(q.table in tables)) return undefined;
@@ -473,25 +465,3 @@ for (const [name, { type, builtIn, ruleTarget }] of Object.entries(SAVES)) {
     assert.equal(await withFlag(true), "other");
   });
 }
-
-test("save-expense, assistant, resolver on: its model's label is validated like a bot's", async () => {
-  const f = await fixture("save-expense", { mode: "on" });
-  // The assistant's guest account has its own, default, list.
-  const invented = await f.save({ category: "Dining", userId: undefined }, assistantHeaders);
-  assert.equal(invented.status, 200, JSON.stringify(invented.body));
-  assert.equal(f.inserts[0].user_id, GUEST);
-  assert.equal(f.inserts[0].category, "other");
-  assert.deepEqual(f.ensured, []);
-  const listed = await f.save({ category: " Groceries ", userId: undefined }, assistantHeaders);
-  assert.equal(listed.status, 200);
-  assert.equal(f.inserts[1].category, "groceries");
-  assert.deepEqual(f.unreached, []);
-});
-
-test("save-expense, assistant, resolver off: unlisted labels do not create categories", async () => {
-  const f = await fixture("save-expense", {});
-  const response = await f.save({ category: "Dining", userId: undefined }, assistantHeaders);
-  assert.equal(response.status, 200, JSON.stringify(response.body));
-  assert.equal(f.inserts[0].category, "other");
-  assert.deepEqual(f.ensured, []);
-});

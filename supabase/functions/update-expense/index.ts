@@ -22,7 +22,6 @@ import {
 } from "../shared/currency-validator.ts";
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { scheduleCategoryCorrectionRecording } from "../shared/category-choices.ts";
-import { detectGptRequest, ensureGuestIdentity } from "../shared/gpt-guests.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { normalizeRecurrenceDueTime } from "../shared/recurrence-due-time.ts";
 import { resolveRecurrenceAnchorUpdate } from "../shared/recurrence-anchor.ts";
@@ -55,9 +54,7 @@ import {
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
 import {
-  applyCategoryRemap,
   ensureUserCategory,
-  fetchUserCategoryRemaps,
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
@@ -419,69 +416,11 @@ Deno.serve(
         (body as any).categoryRemap ?? (body as any).category_remap;
       const hasCategoryRemap = categoryRemapRaw != null;
 
-      const detection = detectGptRequest(req);
-      const conversationId = detection.conversationId ?? null;
-
       // True only when the caller proved their own identity with a session.
       let isAuthenticatedUserRequest = false;
 
-      let resolvedIdentityMeta: Record<string, unknown> | undefined;
-
-      if (!userId && detection.isGpt) {
-        if (!conversationId) {
-          return errorResponse(
-            "conversationId is required for GPT requests",
-            "VALIDATION_ERROR",
-          );
-        }
-
-        const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-          auth: {
-            autoRefreshToken: false,
-            persistSession: false,
-            detectSessionInUrl: false,
-          },
-          global: { headers: { "X-Client-Info": "moneko-update-expense" } },
-        });
-
-        try {
-          const guestIdentity = await ensureGuestIdentity({
-            supabase,
-            conversationId,
-          });
-
-          userId = guestIdentity.userId;
-          resolvedIdentityMeta = {
-            conversationId,
-            guest: {
-              contactId: guestIdentity.contactId,
-              createdUser: guestIdentity.createdUser,
-              createdContact: guestIdentity.createdContact,
-            },
-          };
-          if (detection.ephemeralUserId) {
-            resolvedIdentityMeta.ephemeralUserId = detection.ephemeralUserId;
-          }
-
-          console.log("[update-expense] Resolved GPT guest identity", {
-            conversationId,
-            userId,
-            contactId: guestIdentity.contactId,
-          });
-        } catch (guestError) {
-          console.error(
-            "[update-expense] Failed to resolve GPT guest identity:",
-            guestError,
-          );
-          return errorResponse(
-            "Failed to prepare GPT guest user",
-            "SERVER_ERROR",
-            500,
-          );
-        }
-      }
-
-      if (!detection.isGpt) {
+      // The sign-in check, with a client of its own.
+      {
         const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
           auth: {
             autoRefreshToken: false,
@@ -1038,10 +977,6 @@ Deno.serve(
       }
 
       if (updates.category !== undefined) {
-        const txTypeRaw = String(
-          (expense as any)?.type ?? "expense",
-        ).toLowerCase();
-        const txType = txTypeRaw === "income" ? "income" : "expense";
         const categoryBeforeRemap = String(updates.category);
 
         // IMPORTANT:
@@ -1049,32 +984,10 @@ Deno.serve(
         // category value that the user selected/typed. Applying remap rules here
         // can unintentionally collapse custom categories into canonical defaults
         // (e.g. "cat insurance" -> "insurance").
-        //
-        // GPT flows may still benefit from remap behavior, so keep it there.
-        if (detection.isGpt) {
-          try {
-            const remaps = await fetchUserCategoryRemaps({
-              supabase,
-              userId,
-              limit: 120,
-            });
-            updates.category = applyCategoryRemap({
-              categoryName: categoryBeforeRemap,
-              transactionType: txType,
-              remaps,
-            });
-          } catch (error) {
-            console.error(
-              "[update-expense] Failed to apply category remaps:",
-              error,
-            );
-          }
-        } else {
-          updates.category = categoryBeforeRemap;
-          console.log(
-            `[update-expense] category remap skipped for manual edit: final="${updates.category}"`,
-          );
-        }
+        updates.category = categoryBeforeRemap;
+        console.log(
+          `[update-expense] category remap skipped for manual edit: final="${updates.category}"`,
+        );
 
         console.log(
           `[update-expense] category after remap gate: before="${categoryBeforeRemap}" final="${updates.category}"`,
@@ -1101,22 +1014,10 @@ Deno.serve(
         }
       }
 
-      // For GPT requests, only allow personal expenses (no household_id)
-      if (detection.isGpt && expense.household_id) {
-        console.warn(
-          `[update-expense] GPT attempt to update household expense: ${normalizedExpenseId}`,
-        );
-        return errorResponse(
-          "GPT cannot update household expenses",
-          "UNAUTHORIZED",
-          403,
-        );
-      }
-
-      // For non-GPT requests, enforce different rules for personal vs household expenses:
+      // Different rules for personal vs household expenses:
       // - Personal expenses: only the creator can edit (checked via expenses.user_id).
       // - Household expenses: any member of the household can edit.
-      if (!detection.isGpt) {
+      {
         if (!expenseHouseholdIdRaw) {
           // Personal expense: require that the caller is the creator via expenses.user_id
           const expenseUserId = (expense as any)?.user_id as string | undefined;
@@ -1196,18 +1097,6 @@ Deno.serve(
               403,
             );
           }
-        }
-      } else {
-        // For GPT, verify by user_id field directly (household edits are already blocked above)
-        if (expense.user_id !== userId) {
-          console.warn(
-            `[update-expense] Unauthorized: User ${userId} attempted to update expense ${expenseId} owned by ${expense.user_id}`,
-          );
-          return errorResponse(
-            "You do not have permission to edit this expense",
-            "UNAUTHORIZED",
-            403,
-          );
         }
       }
 
@@ -1555,7 +1444,6 @@ Deno.serve(
       let previousNotificationAudience: ExpenseNotificationAudience | null =
         null;
       if (
-        !detection.isGpt &&
         expense.household_id &&
         !isPortfolioHousehold &&
         String(expense.type ?? "expense").toLowerCase() === "expense"
@@ -2961,7 +2849,7 @@ Deno.serve(
       const categoryChoiceRecording = scheduleCategoryCorrectionRecording({
         supabase,
         isAuthenticatedUser: isAuthenticatedUserRequest,
-        isAssistantRequest: detection.isGpt,
+        isAssistantRequest: false,
         userId,
         expenseId: normalizedExpenseId,
         requestedCategory: updates.category,
@@ -2976,10 +2864,9 @@ Deno.serve(
       )
         await categoryChoiceRecording;
 
-      // For non-GPT requests, notify household members if this was a shared expense
+      // Notify household members if this was a shared expense
       // they can see.
       if (
-        !detection.isGpt &&
         expense.household_id &&
         !isPortfolioHousehold &&
         !isReplayOfAppliedEdit &&
@@ -3164,26 +3051,23 @@ Deno.serve(
         ...(staleFields.length > 0 ? { conflicts: staleFields } : {}),
         resolvedUserId: userId,
         meta: {
-          ...(resolvedIdentityMeta ?? {}),
           clientRecordId,
           clientMutationId,
         },
       };
 
-      // For non-GPT requests, include shared flag
-      if (!detection.isGpt) {
-        const finalHouseholdId = (updatedExpense as any)?.household_id ?? null;
-        let finalIsPortfolio = false;
-        if (finalHouseholdId) {
-          const { data: finalHousehold } = await supabase
-            .from("households")
-            .select("is_portfolio")
-            .eq("id", finalHouseholdId)
-            .maybeSingle();
-          finalIsPortfolio = finalHousehold?.is_portfolio === true;
-        }
-        responseData.shared = !!finalHouseholdId && !finalIsPortfolio;
+      // Include shared flag
+      const finalHouseholdId = (updatedExpense as any)?.household_id ?? null;
+      let finalIsPortfolio = false;
+      if (finalHouseholdId) {
+        const { data: finalHousehold } = await supabase
+          .from("households")
+          .select("is_portfolio")
+          .eq("id", finalHouseholdId)
+          .maybeSingle();
+        finalIsPortfolio = finalHousehold?.is_portfolio === true;
       }
+      responseData.shared = !!finalHouseholdId && !finalIsPortfolio;
 
       return jsonResponse(responseData, 200);
     } catch (error) {

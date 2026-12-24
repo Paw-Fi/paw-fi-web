@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assistantHeaders,
-  CONVERSATION_ID,
   createScriptedClient,
   internalHeaders,
   loadHandler,
@@ -15,7 +13,6 @@ import {
 // run; only the database is scripted.
 
 const USER = "11111111-1111-4111-8111-111111111111";
-const GUEST = "77777777-7777-4777-8777-777777777777";
 const TOKEN = "user-token";
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -31,9 +28,7 @@ async function save(name, body, { headers = sessionHeaders(TOKEN), saved = null 
           if ("preferred_currency" in value) preferences.push(value.preferred_currency);
           return { data: { id: "contact" }, error: null };
         }
-        return q.filters.phone_e164 === `gpt:${CONVERSATION_ID}`
-          ? { data: { id: "guest-contact", user_id: GUEST, preferred_currency: saved }, error: null }
-          : { data: { id: "contact", preferred_currency: saved }, error: null };
+        return { data: { id: "contact", preferred_currency: saved }, error: null };
       }
       if (q.table === "expenses" && q.operation === "insert") {
         inserts.push(plain(q.value));
@@ -88,41 +83,6 @@ for (const name of ["save-expense", "save-income"]) {
   test(`${name}: a saved preference is left alone either way`, async () => {
     for (const body of [{}, { currencyIsFallback: true }]) {
       assert.deepEqual((await save(name, body, { saved: "EUR" })).preferences, []);
-    }
-  });
-}
-
-test("save-expense: an assistant guest's saved currency is not replaced by a guess", async () => {
-  const options = { headers: assistantHeaders, saved: "EUR" };
-  assert.deepEqual((await save("save-expense", { userId: undefined, currencyIsFallback: true }, options)).preferences, []);
-  assert.deepEqual((await save("save-expense", { userId: undefined }, options)).preferences, ["USD"]);
-});
-
-for (const name of ["get-budget", "set-budget", "expenses-summary"]) {
-  test(`${name}: an assistant guest's saved currency is replaced only by one the request names`, async () => {
-    for (const [currency, expected] of [
-      [undefined, []], [null, []], ["", []], ["ZZZ", []], ["mxn", ["MXN"]],
-    ]) {
-      const preferences = [];
-      const contact = { id: "guest-contact", user_id: GUEST, preferred_currency: "EUR" };
-      const client = createScriptedClient({
-        sessions: {},
-        respond(q) {
-          if (q.table === "expenses") return { data: [], error: null };
-          if (q.table !== "user_contacts") return undefined;
-          if (q.operation === "select") return { data: contact, error: null };
-          const value = plain(q.value);
-          if ("preferred_currency" in value) preferences.push(value.preferred_currency);
-          return { data: contact, error: null };
-        },
-      });
-      const { send } = await loadHandler(`${name}/index.ts`, {
-        client,
-        env: { DISABLE_QUICKCHART: "true" },
-      });
-      const response = await send({ date: "2026-12-23", endDate: "2026-12-23", amount: 25, currency }, assistantHeaders);
-      assert.equal(response.status, 200, JSON.stringify(response.body));
-      assert.deepEqual(preferences, expected, String(currency));
     }
   });
 }
