@@ -121,12 +121,12 @@ export function PlanSelector({
   // New paid subscriptions still need checkout for payment collection. A link
   // from an answer is never opened: checkout is reached inside the site.
   const goToCheckout = useCallback(
-    (planId: string) =>
+    (planId: string, billing: string = billingInterval) =>
       navigate({
         to: "/checkout",
         search: {
           plan: planId,
-          billing: billingInterval,
+          billing,
           trial: "false", // No trial for upgrades
         },
       }),
@@ -135,11 +135,16 @@ export function PlanSelector({
 
   // Show confirmation dialog when preview data is ready. A change that needs
   // a new purchase goes to checkout instead, where the price is shown and paid.
+  // The answer names the plan and billing period that were reviewed: the
+  // choice on these cards can have changed, or be gone, since it was asked.
   useEffect(() => {
     if (!previewData || previewError) return;
-    if (needsCheckout(previewData) && selectedPlan) {
+    if (needsCheckout(previewData)) {
+      const reviewedPlan = previewData.newPlan || selectedPlan;
       resetPreview();
-      goToCheckout(selectedPlan);
+      if (reviewedPlan) {
+        goToCheckout(reviewedPlan, previewData.newBillingInterval || undefined);
+      }
       return;
     }
     if (!showConfirmDialog) setShowConfirmDialog(true);

@@ -16,8 +16,12 @@ const compiled = ts.transpileModule(
 ).outputText;
 const anything = new Proxy({}, { get: (_target, key) => key });
 
-/** A subscriber on monthly Plus who picks yearly, reviews the change and confirms it. */
-async function switchToYearly({ status = "active", previewAnswer, changeAnswer }) {
+/**
+ * The plan cards of a subscriber on monthly Plus. `waitingAnswer` is a review
+ * the page still holds when the cards open; with `answerLater` the answer of
+ * a review comes when `arrive` is called, as it does over the network.
+ */
+function planCards({ status = "active", previewAnswer, changeAnswer, waitingAnswer, answerLater = false }) {
   const seen = { navigations: [], toasts: [], previews: [], changes: [], dialogWasShown: false };
   const states = [];
   let effects = [];
@@ -26,11 +30,12 @@ async function switchToYearly({ status = "active", previewAnswer, changeAnswer }
   let tree;
   let props = {
     currentPlan: "plus", currentStatus: status, currentBillingInterval: "monthly",
-    isLoading: false, isPreviewLoading: false, previewData: undefined, previewError: null, mutationError: null,
+    isLoading: false, isPreviewLoading: false, previewData: waitingAnswer, previewError: null, mutationError: null,
     onPreviewPlanChange: (...request) => {
       seen.previews.push(request);
-      props = { ...props, previewData: previewAnswer };
+      props = { ...props, isPreviewLoading: true };
       dirty = true;
+      if (!answerLater) answer();
     },
     onChangePlan: async (...request) => {
       seen.changes.push(request);
@@ -40,6 +45,10 @@ async function switchToYearly({ status = "active", previewAnswer, changeAnswer }
       props = { ...props, previewData: undefined };
       dirty = true;
     },
+  };
+  const answer = () => {
+    props = { ...props, isPreviewLoading: false, previewData: previewAnswer };
+    dirty = true;
   };
   const toast = Object.fromEntries(
     ["info", "error", "success"].map((kind) => [kind, (message) => seen.toasts.push(`${kind}: ${message}`)]),
@@ -112,14 +121,28 @@ async function switchToYearly({ status = "active", previewAnswer, changeAnswer }
   const click = async (matches) => {
     const target = find(matches);
     assert.ok(target, "the control to click is on the page");
+    assert.ok(!target.props.disabled, "the control to click can be used");
     await target.props.onClick({ stopPropagation() {} });
     await settle();
   };
+  const billingPeriod = (name) => click((node) => node.type === "button" && textOf(node).includes(name));
+  const review = async () => {
+    await click((node) => node.type === "Card");
+    await click((node) => node.type === "Button" && textOf(node).includes("Review Change"));
+  };
+  const arrive = async () => {
+    answer();
+    await settle();
+  };
+  return { seen, settle, find, billingPeriod, review, arrive };
+}
 
+/** A subscriber on monthly Plus who picks yearly, reviews the change and confirms it. */
+async function switchToYearly(options) {
+  const { seen, settle, find, billingPeriod, review } = planCards(options);
   await settle();
-  await click((node) => node.type === "button" && textOf(node).includes("Yearly"));
-  await click((node) => node.type === "Card");
-  await click((node) => node.type === "Button" && textOf(node).includes("Review Change"));
+  await billingPeriod("Yearly");
+  await review();
   const dialog = find((node) => node.type === "confirmation" && node.props.open);
   if (dialog) {
     await dialog.props.onConfirm();
@@ -164,6 +187,34 @@ for (const status of ["paused", "trialing", "past_due", "canceled"]) {
     noSuccess(seen);
   });
 }
+
+const newPurchaseOfYearly = {
+  action: "new_subscription", isUpgrade: true, currentPlan: "plus", newPlan: "plus", newBillingInterval: "yearly",
+  immediateCharge: 7999, currency: "usd",
+};
+
+test("an answer that waited while the plan cards were closed still goes to checkout, not to a dialog that cannot confirm", async () => {
+  // The page keeps the answer; the cards open again without a choice on them.
+  const { seen, settle } = planCards({ status: "paused", waitingAnswer: newPurchaseOfYearly });
+  await settle();
+  assert.deepEqual(seen.navigations, toCheckout);
+  assert.equal(seen.dialogWasShown, false);
+  noSuccess(seen);
+});
+
+test("checkout opens with the billing period that was reviewed, not one picked while the answer was on its way", async () => {
+  const { seen, settle, billingPeriod, review, arrive } = planCards({
+    status: "paused", previewAnswer: newPurchaseOfYearly, answerLater: true,
+  });
+  await settle();
+  await billingPeriod("Yearly");
+  await review();
+  await billingPeriod("Monthly");
+  await arrive();
+  assert.deepEqual(seen.previews, [["plus", "yearly"]]);
+  assert.deepEqual(seen.navigations, toCheckout);
+  assert.equal(seen.dialogWasShown, false);
+});
 
 test("a change that Stripe made still closes with the success message and stays on the page", async () => {
   const seen = await switchToYearly({
