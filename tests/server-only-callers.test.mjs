@@ -91,19 +91,13 @@ const functions = {
   "plaid-sync-transactions": "user or internal",
 };
 
-async function load(name) {
+/**
+ * The real function with a scripted database. `legacyKeys` are the values of
+ * the two legacy key variables; by default they hold nothing usable.
+ */
+async function loadFunction(name, backend, legacyKeys = {}) {
   const captured = {};
-  const state = { callerChecked: false };
-  const supabase = scriptedSupabase((request) => {
-    // Auth knows none of the tokens above.
-    if (request.kind === "auth") return { data: { user: null }, error: { message: "invalid JWT" } };
-    // A request made with the caller's own token: the database verifies that
-    // token itself and answers a forged one with an error.
-    if (isCallerScoped(supabase, request)) return { data: null, error: { message: "JWSError JWSInvalidSignature", code: "PGRST301" } };
-    // After the caller check anything may follow; the scripted database just fails.
-    if (state.callerChecked) return { data: null, error: { message: "scripted database" } };
-    throw new Error(`Read or write before the caller was checked: ${describeTrip(request)}`);
-  });
+  const supabase = scriptedSupabase((request) => backend(request, supabase));
   const stubs = {};
   const external = (specifier) =>
     specifier.includes("supabase-js")
@@ -118,22 +112,36 @@ async function load(name) {
           SUPABASE_URL: "https://example.invalid",
           SUPABASE_SECRET_KEYS: JSON.stringify({ default: SECRET_KEY }),
           SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: PUBLISHABLE_KEY }),
-          // The legacy variables hold nothing usable.
-          SUPABASE_SERVICE_ROLE_KEY: "invalid-legacy-service-role-key",
-          SUPABASE_ANON_KEY: "invalid-legacy-anon-key",
+          SUPABASE_SERVICE_ROLE_KEY: legacyKeys.service ?? "invalid-legacy-service-role-key",
+          SUPABASE_ANON_KEY: legacyKeys.anon ?? "invalid-legacy-anon-key",
           INTERNAL_SERVICE_SECRET: INTERNAL_KEY,
           GEMINI_API_KEY: "synthetic-model-key",
         },
         stubs: { "shared/edge-error-alert.ts": {}, ...stubs },
         main: true,
       });
-      return { handler: loaded.handler ?? captured.handler, supabase, state, loaded };
+      return { handler: loaded.handler ?? captured.handler, supabase };
     } catch (error) {
       const specifier = /^Import that must be stubbed: (.+)$/.exec(error.message)?.[1];
       if (!specifier || specifier in stubs) throw error;
       stubs[specifier] = external(specifier);
     }
   }
+}
+
+async function load(name) {
+  const state = { callerChecked: false };
+  const { handler, supabase } = await loadFunction(name, (request, supabase) => {
+    // Auth knows none of the tokens above.
+    if (request.kind === "auth") return { data: { user: null }, error: { message: "invalid JWT" } };
+    // A request made with the caller's own token: the database verifies that
+    // token itself and answers a forged one with an error.
+    if (isCallerScoped(supabase, request)) return { data: null, error: { message: "JWSError JWSInvalidSignature", code: "PGRST301" } };
+    // After the caller check anything may follow; the scripted database just fails.
+    if (state.callerChecked) return { data: null, error: { message: "scripted database" } };
+    throw new Error(`Read or write before the caller was checked: ${describeTrip(request)}`);
+  });
+  return { handler, supabase, state };
 }
 
 /** Made by a client that carries the caller's own Authorization header, not the server's key. */
@@ -186,9 +194,8 @@ for (const [name, callers] of Object.entries(functions)) {
 test("a forged token leaves nothing behind in analyze-expense for the user it names", async () => {
   const genuine = `Bearer ${forgedJwt({ sub: VICTIM, role: "authenticated", exp: 4102444800, real: true })}`;
   const forged = strangers.find(([who]) => who === "a forged session token")[1];
-  const captured = {};
   const hintReads = [];
-  const supabase = scriptedSupabase((request) => {
+  const { handler } = await loadFunction("analyze-expense", (request) => {
     const authorization = request.headers?.Authorization;
     if (request.kind === "auth") {
       return authorization === genuine
@@ -201,33 +208,7 @@ test("a forged token leaves nothing behind in analyze-expense for the user it na
     // The database refuses a token it cannot verify.
     if (authorization === forged.Authorization) return { data: null, error: { message: "JWSError JWSInvalidSignature" } };
     return { data: [], error: null };
-  });
-  const stubs = {};
-  let loaded;
-  for (;;) {
-    try {
-      loaded = await loadModule("analyze-expense/index.ts", {
-        env: {
-          SUPABASE_URL: "https://example.invalid",
-          SUPABASE_SECRET_KEYS: JSON.stringify({ default: SECRET_KEY }),
-          SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: PUBLISHABLE_KEY }),
-          SUPABASE_SERVICE_ROLE_KEY: SECRET_KEY,
-          SUPABASE_ANON_KEY: PUBLISHABLE_KEY,
-          GEMINI_API_KEY: "synthetic-model-key",
-        },
-        stubs: { "shared/edge-error-alert.ts": {}, ...stubs },
-        main: true,
-      });
-      break;
-    } catch (error) {
-      const specifier = /^Import that must be stubbed: (.+)$/.exec(error.message)?.[1];
-      if (!specifier || specifier in stubs) throw error;
-      stubs[specifier] = specifier.includes("supabase-js")
-        ? { createClient: supabase.createClient }
-        : specifier.includes("/http/server") ? { serve: (handler) => { captured.handler = handler; } } : {};
-    }
-  }
-  const handler = loaded.handler ?? captured.handler;
+  }, { service: SECRET_KEY, anon: PUBLISHABLE_KEY });
   const analyze = (headers) => handler(new Request("https://example.invalid/analyze-expense", {
     method: "POST", headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ message: "coffee 3 eur" }),
@@ -241,4 +222,48 @@ test("a forged token leaves nothing behind in analyze-expense for the user it na
   // preferences again instead of finding an empty answer kept from the forgery.
   await analyze({ apikey: PUBLISHABLE_KEY, Authorization: genuine });
   assert.deepEqual(hintReads, ["forged", "genuine"]);
+});
+
+// The import worker (moneko-mobile/server/file_import) asks analyze-expense to
+// read a PDF statement for the owner of a job it holds a lease on.
+const JOB = "33333333-3333-4333-8333-333333333333";
+const LEASE = "44444444-4444-4444-8444-444444444444";
+const workerRequest = (headers) => new Request("https://example.invalid/analyze-expense", {
+  method: "POST", headers: { "Content-Type": "application/json", ...headers },
+  body: JSON.stringify({
+    userId: VICTIM, date: "2026-12-01", language: "en", currency: "EUR", typeHint: "mixed",
+    fileImportJobId: JOB, fileImportLease: LEASE,
+    attachments: [{ filename: "statement.pdf", contentType: "application/pdf", data: Buffer.from("%PDF-1.4").toString("base64") }],
+  }),
+});
+
+test("the import worker needs no session for analyze-expense, only the internal key and its lease", async () => {
+  const { handler, supabase } = await loadFunction("analyze-expense", (request) =>
+    request.name === "file_import_jobs"
+      ? { data: { user_id: VICTIM }, error: null }
+      : { data: null, error: { message: "scripted database" } },
+  { service: SECRET_KEY, anon: PUBLISHABLE_KEY });
+
+  // What the worker sends: the secret key as apikey and the internal key. No
+  // Authorization header, because a secret key is not a session.
+  const response = await handler(workerRequest({ apikey: SECRET_KEY, "X-Moneko-Internal-Key": INTERNAL_KEY }))
+    .catch(() => null); // Past the lease check the scripted model is missing.
+  assert(response?.status !== 401 && response?.status !== 403, `the worker was refused: ${response?.status}`);
+
+  const [lookup] = supabase.requests;
+  assert.equal(lookup.name, "file_import_jobs", "the first thing read is the worker's lease on the job");
+  assert.deepEqual(lookup.filters.filter(([method]) => method === "eq").slice(0, 2), [["eq", "id", JOB], ["eq", "lease", LEASE]]);
+  const client = supabase.clients.find((entry) => entry.headers === lookup.headers);
+  assert.equal(client.key, SECRET_KEY);
+  assert.equal(lookup.headers.Authorization, undefined);
+});
+
+test("an import job request without the internal key is refused before anything is read", async () => {
+  const { handler, supabase } = await load("analyze-expense");
+  for (const [who, headers] of strangers) {
+    const response = await handler(workerRequest(headers));
+    assert(response.status === 401 || response.status === 403, `${who}: got ${response.status} ${await response.clone().text()}`);
+  }
+  // Not even with the caller's own token: a job request has no caller to read for.
+  assert.deepEqual(supabase.requests.filter((request) => request.kind !== "auth").map(describeTrip), []);
 });

@@ -1328,8 +1328,14 @@ Deno.serve(
         return errorResponse("Server configuration error", 500);
       }
 
+      const jobRequest = body as typeof body & {
+        fileImportJobId?: string;
+        fileImportLease?: string;
+      };
       const authHeader = req.headers.get("Authorization") || "";
-      if (!authHeader) {
+      // The import worker has no session: it proves itself below with the
+      // internal key and its lease on the job. Everyone else needs a session.
+      if (!authHeader && !jobRequest.fileImportJobId) {
         return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
       }
 
@@ -1340,14 +1346,12 @@ Deno.serve(
           persistSession: false,
           detectSessionInUrl: false,
         },
-        global: { headers: { Authorization: authHeader } },
+        global: {
+          headers: authHeader ? { Authorization: authHeader } : {},
+        },
       });
 
       let callerId: string;
-      const jobRequest = body as typeof body & {
-        fileImportJobId?: string;
-        fileImportLease?: string;
-      };
       const preferredCurrencyReader = SUPABASE_SERVICE_ROLE_KEY
         ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
             auth: {
