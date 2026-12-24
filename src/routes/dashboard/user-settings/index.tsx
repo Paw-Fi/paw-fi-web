@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/auth-context";
+import { useSubscription } from "@/hooks/use-subscription";
+import { accountDeletionSubscriptionNotice } from "@/lib/account-deletion-warning";
 import { useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 import { Button } from "@/components/ui/button";
@@ -51,6 +53,12 @@ function UserSettings() {
   const { user, resetPassword, changeEmail, deleteAccount, signOut } = useAuth();
   const t = useT("account");
   const navigate = useNavigate();
+  const { subscription, isSuccess: subscriptionKnown } = useSubscription(
+    user?.id,
+  );
+  const deletionSubscriptionNotice = accountDeletionSubscriptionNotice(
+    subscriptionKnown ? { subscription } : undefined,
+  );
   const [fullName, setFullName] = useState(
     user?.user_metadata?.full_name || "",
   );
@@ -347,6 +355,15 @@ function UserSettings() {
                     <h4 className="text-danger dark:text-dark-danger text-mobile-sm mb-2 font-medium sm:text-sm">
                       {t("are_you_sure")}
                     </h4>
+                    {deletionSubscriptionNotice !== "none" && (
+                      <p className="text-mobile-sm text-danger dark:text-dark-danger mb-2 font-medium sm:text-sm">
+                        {t(
+                          deletionSubscriptionNotice === "cancelInStore"
+                            ? "delete_account_store_subscription_warning"
+                            : "delete_account_subscription_ends_warning",
+                        )}
+                      </p>
+                    )}
                     <p className="text-mobile-sm text-danger dark:text-dark-danger mb-3 sm:mb-4 sm:text-sm">
                       {t("delete_account_warning")}
                     </p>
