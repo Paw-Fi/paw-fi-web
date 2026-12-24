@@ -6,7 +6,13 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { applyMigration, createSpace, createUser, fullSchema, newId } from "./full-schema-postgres.mjs";
+import {
+  applyMigration,
+  createSpace,
+  createUser,
+  fullSchema,
+  newId,
+} from "./full-schema-postgres.mjs";
 
 const migrations = new URL("../supabase/migrations/", import.meta.url);
 const FIRST = "20261226010000";
@@ -16,26 +22,52 @@ const EVERY_15_DAYS = "20261226070000_recurring_every_15_days_is_daily.sql";
 // Copies what is settled and switches the balance functions in one step, so no
 // settlement may read or write in between. It takes its Space locks first, like
 // a live request, and locks one table that nothing it does afterwards waits for.
-const COPY = { file: "20261227010000_shared_income_creates_no_debt.sql", transaction: 4, locked: ["expense_split_groups"] };
+const COPY = {
+  file: "20261227010000_shared_income_creates_no_debt.sql",
+  transaction: 4,
+  locked: ["expense_split_groups"],
+};
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
 /** The SQL of each transaction, without its commit. A file without `begin` is one. */
 function transactionsOf(sql) {
   const parts = sql.split(/^commit;$/m);
   const rest = parts.pop();
-  assert.ok(parts.length === 0 || rest.trim() === "", "nothing runs after the last commit");
+  assert.ok(
+    parts.length === 0 || rest.trim() === "",
+    "nothing runs after the last commit",
+  );
   return parts.length === 0 ? [`begin;\n${rest}`] : parts;
 }
 
 /** What the open transaction holds on tables that were there before it. */
 async function held(db, existing) {
-  const locks = await rows(db, `select locktype, mode, relation::regclass::text as name
-    from pg_locks where granted`); // The only connection: PGlite has no process IDs.
-  const on = (...modes) => [...new Set(locks.filter(({ locktype, mode, name }) =>
-    locktype === "relation" && modes.includes(mode) && existing.has(name)).map(({ name }) => name))].sort();
+  const locks = await rows(
+    db,
+    `select locktype, mode, relation::regclass::text as name
+    from pg_locks where granted`,
+  ); // The only connection: PGlite has no process IDs.
+  const on = (...modes) =>
+    [
+      ...new Set(
+        locks
+          .filter(
+            ({ locktype, mode, name }) =>
+              locktype === "relation" &&
+              modes.includes(mode) &&
+              existing.has(name),
+          )
+          .map(({ name }) => name),
+      ),
+    ].sort();
   return {
     // None of these lets a live request write the table.
-    locked: on("ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"),
+    locked: on(
+      "ShareLock",
+      "ShareRowExclusiveLock",
+      "ExclusiveLock",
+      "AccessExclusiveLock",
+    ),
     written: on("RowExclusiveLock"),
     spaces: locks.filter(({ locktype }) => locktype === "advisory").length,
   };
@@ -43,49 +75,117 @@ async function held(db, existing) {
 
 /** A Space whose series still names someone who left, and a series of the removed type. */
 async function world(db) {
-  const [ana, ben, gone] = [await createUser(db), await createUser(db), await createUser(db)];
+  const [ana, ben, gone] = [
+    await createUser(db),
+    await createUser(db),
+    await createUser(db),
+  ];
   const space = await createSpace(db, ana, [ben]);
   const series = async (frequency, household) => {
     const id = newId();
-    await db.query(`insert into public.expenses(id, user_id, household_id, date, amount_cents, currency, category, raw_text, is_recurring, recurrence_rule)
+    await db.query(
+      `insert into public.expenses(id, user_id, household_id, date, amount_cents, currency, category, raw_text, is_recurring, recurrence_rule)
       values ($1, $2, $3, '2026-12-01', 900, 'EUR', 'housing', 'Rent', true, $4)`,
-    [id, ana, household, { frequency, interval: 1, anchor_date: "2026-12-01" }]);
+      [
+        id,
+        ana,
+        household,
+        { frequency, interval: 1, anchor_date: "2026-12-01" },
+      ],
+    );
     return id;
   };
   const rent = await series("monthly", space);
   const group = newId();
-  await db.query(`insert into public.expense_split_groups(id, household_id, expense_id, payer_user_id, split_type, currency, total_amount_cents, is_recurring_template)
-    values ($1, $2, $3, $4, 'amount', 'EUR', 900, true)`, [group, space, rent, gone]);
+  await db.query(
+    `insert into public.expense_split_groups(id, household_id, expense_id, payer_user_id, split_type, currency, total_amount_cents, is_recurring_template)
+    values ($1, $2, $3, $4, 'amount', 'EUR', 900, true)`,
+    [group, space, rent, gone],
+  );
   for (const user of [ana, ben, gone]) {
-    await db.query(`insert into public.expense_split_lines(split_group_id, user_id, amount_cents, is_settled) values ($1, $2, 300, false)`, [group, user]);
+    await db.query(
+      `insert into public.expense_split_lines(split_group_id, user_id, amount_cents, is_settled) values ($1, $2, 300, false)`,
+      [group, user],
+    );
   }
-  return { ana, ben, space, rent, group, gym: await series("semi_monthly", null) };
+  return {
+    ana,
+    ben,
+    space,
+    rent,
+    group,
+    gym: await series("semi_monthly", null),
+  };
 }
 
 const stored = async (db, { rent, group, gym }) => ({
-  lines: await rows(db, "select user_id, amount_cents from public.expense_split_lines where split_group_id = $1 order by user_id", [group]),
-  payer: (await rows(db, "select payer_user_id from public.expense_split_groups where id = $1", [group]))[0].payer_user_id,
-  linked: (await rows(db, "select split_group_id from public.expenses where id = $1", [rent]))[0].split_group_id,
-  rule: (await rows(db, "select recurrence_rule from public.expenses where id = $1", [gym]))[0].recurrence_rule,
+  lines: await rows(
+    db,
+    "select user_id, amount_cents from public.expense_split_lines where split_group_id = $1 order by user_id",
+    [group],
+  ),
+  payer: (
+    await rows(
+      db,
+      "select payer_user_id from public.expense_split_groups where id = $1",
+      [group],
+    )
+  )[0].payer_user_id,
+  linked: (
+    await rows(db, "select split_group_id from public.expenses where id = $1", [
+      rent,
+    ])
+  )[0].split_group_id,
+  rule: (
+    await rows(
+      db,
+      "select recurrence_rule from public.expenses where id = $1",
+      [gym],
+    )
+  )[0].recurrence_rule,
 });
 
 test("no migration of this release keeps a table locked while it waits for a Space or for rows", async (t) => {
   const db = await fullSchema(t, { until: FIRST });
   const seeded = await world(db);
-  const files = (await readdir(migrations)).filter((name) => name.endsWith(".sql") && name >= FIRST).sort();
+  const files = (await readdir(migrations))
+    .filter((name) => name.endsWith(".sql") && name >= FIRST)
+    .sort();
   const spaceLocks = [];
   for (const file of files) {
-    for (const [index, sql] of transactionsOf(await readFile(new URL(file, migrations), "utf8")).entries()) {
-      const existing = new Set((await rows(db, `select oid::regclass::text as name from pg_class
-        where relkind in ('r', 'p') and relnamespace in ('public'::regnamespace, 'auth'::regnamespace)`)).map(({ name }) => name));
+    for (const [index, sql] of transactionsOf(
+      await readFile(new URL(file, migrations), "utf8"),
+    ).entries()) {
+      const existing = new Set(
+        (
+          await rows(
+            db,
+            `select oid::regclass::text as name from pg_class
+        where relkind in ('r', 'p') and relnamespace in ('public'::regnamespace, 'auth'::regnamespace)`,
+          )
+        ).map(({ name }) => name),
+      );
       await db.exec(sql);
       const { locked, written, spaces } = await held(db, existing);
       const where = `${file}, transaction ${index + 1}`;
       if (file === COPY.file && index + 1 === COPY.transaction) {
         assert.deepEqual(locked, COPY.locked, where);
       } else if (locked.length > 0) {
-        assert.equal(spaces, 0, `${where} locks ${locked} and takes the lock of a Space`);
-        assert.deepEqual(written, [], `${where} locks ${locked} and changes stored rows`);
+        assert.equal(
+          spaces,
+          0,
+          `${where} locks ${locked} and takes the lock of a Space`,
+        );
+        assert.deepEqual(
+          written,
+          [],
+          `${where} locks ${locked} and changes stored rows`,
+        );
+        // A request that wrote the second table may wait for the first. (The
+        // foreign keys of a new column or table lock auth.users in the same
+        // statement; that is not counted.)
+        const tables = locked.filter((name) => !name.startsWith("auth."));
+        assert.ok(tables.length <= 1, `${where} locks ${tables} together`);
       }
       if (spaces > 0) spaceLocks.push(file);
       await db.exec("commit;");
@@ -94,9 +194,16 @@ test("no migration of this release keeps a table locked while it waits for a Spa
   // The seeded rows made both repairs do their work.
   assert.ok(spaceLocks.includes(SPLIT_REPAIR));
   const after = await stored(db, seeded);
-  assert.deepEqual(after.lines.map(({ amount_cents }) => amount_cents), [450, 450]);
+  assert.deepEqual(
+    after.lines.map(({ amount_cents }) => amount_cents),
+    [450, 450],
+  );
   assert.deepEqual([after.payer, after.linked], [null, seeded.group]);
-  assert.deepEqual(after.rule, { frequency: "daily", interval: 15, anchor_date: "2026-12-01" });
+  assert.deepEqual(after.rule, {
+    frequency: "daily",
+    interval: 15,
+    anchor_date: "2026-12-01",
+  });
 });
 
 test("a repair that stopped halfway can run again from the start", async (t) => {
@@ -107,14 +214,28 @@ test("a repair that stopped halfway can run again from the start", async (t) => 
     const parts = transactionsOf(sql);
     // Every transaction before the last one was committed, the last one failed.
     for (const part of parts.slice(0, -1)) await db.exec(`${part}\ncommit;`);
-    await assert.rejects(db.exec(`${parts.at(-1)}\nselect 1 / 0;`), /division by zero/);
+    await assert.rejects(
+      db.exec(`${parts.at(-1)}\nselect 1 / 0;`),
+      /division by zero/,
+    );
     await db.exec("rollback;");
     await applyMigration(db, file);
     const once = await stored(db, seeded);
     await applyMigration(db, file);
-    assert.deepEqual(await stored(db, seeded), once, `${file} changes nothing the second time`);
+    assert.deepEqual(
+      await stored(db, seeded),
+      once,
+      `${file} changes nothing the second time`,
+    );
   }
   const after = await stored(db, seeded);
-  assert.deepEqual(after.lines.map(({ amount_cents }) => amount_cents), [450, 450]);
-  assert.deepEqual(after.rule, { frequency: "daily", interval: 15, anchor_date: "2026-12-01" });
+  assert.deepEqual(
+    after.lines.map(({ amount_cents }) => amount_cents),
+    [450, 450],
+  );
+  assert.deepEqual(after.rule, {
+    frequency: "daily",
+    interval: 15,
+    anchor_date: "2026-12-01",
+  });
 });
