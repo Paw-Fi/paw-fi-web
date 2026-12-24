@@ -168,6 +168,14 @@ test("no migration of this release keeps a table locked while it waits for a Spa
       await db.exec(sql);
       const { locked, written, spaces } = await held(db, existing);
       const where = `${file}, transaction ${index + 1}`;
+      if (locked.length > 0) {
+        // Waiting for a lock, it makes every later request wait behind it.
+        const [{ lock_timeout }] = await rows(db, "show lock_timeout");
+        assert.ok(
+          ["5s", "10s"].includes(lock_timeout),
+          `${where} waits for ${locked} without a limit`,
+        );
+      }
       if (file === COPY.file && index + 1 === COPY.transaction) {
         assert.deepEqual(locked, COPY.locked, where);
       } else if (locked.length > 0) {

@@ -42,9 +42,12 @@
 -- financial_reset_kept_expense_ids_v1, storage_objects_in_use_v1 and
 -- financial_reset_jobs.cleared_space_ids.
 begin;
-
+set local lock_timeout = '5s';
 alter table public.financial_reset_jobs
   add column if not exists cleared_space_ids uuid[] not null default '{}';
+commit;
+
+begin;
 
 -- The Spaces a reset clears: those whose only member is the user.
 create function public.financial_reset_space_ids_v1(p_actor uuid)

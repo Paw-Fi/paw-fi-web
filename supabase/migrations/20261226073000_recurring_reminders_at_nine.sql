@@ -31,7 +31,10 @@
 --     and a.occurrence_date = b.occurrence_date and a.id > b.id;
 -- and adding back unique (expense_id, occurrence_date).
 
-set lock_timeout = '10s';
+-- One transaction: the function needs the new unique key and the old one needs
+-- the old key.
+begin;
+set local lock_timeout = '5s';
 
 alter table public.recurring_transaction_reminders_sent
   add column recipient_user_id uuid references auth.users(id) on delete cascade,
@@ -205,4 +208,4 @@ begin
 end;
 $$;
 
-reset lock_timeout;
+commit;
