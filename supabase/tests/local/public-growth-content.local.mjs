@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { client } from "./actors.mjs";
 import { actor, call, literal, ok, refused, sql, sqlJson } from "./edge-http.mjs";
 
 // Public website endpoints: claim status and SEO content. They
@@ -72,6 +73,14 @@ test("contracts: sitemap-generator and pseo-manager publish only stored SEO page
   for (const method of ["POST", "PUT", "DELETE"]) {
     const write = await call(null, "pseo-manager", { slug, title: "Overwritten" }, { method, headers: { "X-Slug": slug } });
     assert.equal(write.status, 404, `${method} must not be routed`);
+  }
+  // Nor through the two report views, which run with their owner's rights: they are read, never written (`20261228060200`).
+  for (const caller of [client(), (await actor()).client]) {
+    for (const view of ["high_performing_seo_pages", "seo_optimization_opportunities"]) {
+      assert.ifError((await caller.from(view).select("slug").limit(1)).error);
+      assert.equal((await caller.from(view).update({ title: "Overwritten" }).eq("slug", slug).select("slug")).error?.code, "42501", `${view} update`);
+      assert.equal((await caller.from(view).delete().eq("slug", slug).select("slug")).error?.code, "42501", `${view} delete`);
+    }
   }
   assert.equal(await count(), before);
   assert.deepEqual(await sqlJson(`select title from public.seo_pages_data where slug = ${literal(slug)}`), [{ title: `Synthetic ${slug}` }]);
