@@ -54,6 +54,7 @@ import {
 } from "../shared/lifetime-grant-policy.ts";
 import { decideSubscriptionEntitlementMutation } from "../shared/subscription-entitlement-policy.ts";
 import { reconcileHouseholdSubscriptionLifecycle } from "../shared/household-subscription-lifecycle.ts";
+import { isLifetimePaymentRefunded } from "../shared/lifetime-payment-refund.ts";
 
 interface EmailTemplate {
   html: string;
@@ -2810,6 +2811,19 @@ async function handleInvoicePaymentSucceeded(
           return;
         }
 
+        // Stripe repeats this event for days while its handling fails. A
+        // payment refunded in the meantime must not grant Lifetime again.
+        if (
+          paymentIntentId &&
+          await isLifetimePaymentRefunded(stripe, paymentIntentId)
+        ) {
+          console.log(
+            "Skipping Lifetime invoice fulfillment (payment refunded)",
+            { invoiceId: invoice.id },
+          );
+          return;
+        }
+
         console.log(
           `ONE-TIME LIFETIME FULFILLMENT: user=${userId}, invoice=${invoice.id}, amount_paid=${invoice.amount_paid}`,
         );
@@ -3783,6 +3797,23 @@ async function handleCheckoutSessionCompleted(
             sessionId,
             paymentStatus,
             paymentIntentStatus: piStatus,
+            userId: redactUserId(lifetimeUserId),
+          });
+          return;
+        }
+
+        // Stripe repeats this event for days while its handling fails. A
+        // payment refunded in the meantime must not grant Lifetime again.
+        const refundablePaymentIntentId =
+          typeof session.payment_intent === "string"
+            ? session.payment_intent
+            : (session.payment_intent?.id ?? null);
+        if (
+          refundablePaymentIntentId &&
+          await isLifetimePaymentRefunded(stripe, refundablePaymentIntentId)
+        ) {
+          console.log("Skipping lifetime fulfillment (payment refunded):", {
+            sessionId,
             userId: redactUserId(lifetimeUserId),
           });
           return;
