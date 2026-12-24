@@ -357,10 +357,13 @@ serve(withEdgeErrorReporting("create-checkout-session-by-email", async (req: Req
       );
     }
 
+    // A paused trial (it ended without a card) does not block: it gives no
+    // access and bills nothing. stripe-webhook ends it once the new checkout
+    // has completed.
     if (
       plan !== "lifetime" &&
       existingSub?.provider === "stripe" &&
-      ["active", "trialing", "past_due", "paused", "incomplete"].includes(
+      ["active", "trialing", "past_due", "incomplete"].includes(
         String(existingSub.status || ""),
       )
     ) {
@@ -494,7 +497,7 @@ serve(withEdgeErrorReporting("create-checkout-session-by-email", async (req: Req
       });
       const existingLiveStripeSubscription = stripeSubscriptions.data.find(
         (candidate: Stripe.Subscription) =>
-          ["active", "trialing", "past_due", "paused", "incomplete"].includes(
+          ["active", "trialing", "past_due", "incomplete"].includes(
             candidate.status,
           ),
       );

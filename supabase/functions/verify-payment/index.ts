@@ -742,7 +742,12 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
         `subscriptions lookup failed: ${existingSubscriptionError.message}`,
       );
     }
-    const existingOwnsDifferentEntitlement =
+    // A paused Stripe trial (it ended without a card) owns nothing: the new
+    // checkout was allowed, and stripe-webhook ends the trial.
+    const existingIsPausedStripeTrial =
+      existingSubscription?.provider === "stripe" &&
+      existingSubscription?.status === "paused";
+    const existingOwnsDifferentEntitlement = !existingIsPausedStripeTrial &&
       existingSubscription?.plan !== "free" &&
       ["active", "trialing", "past_due", "paused"].includes(
         String(existingSubscription?.status || ""),

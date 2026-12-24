@@ -1692,6 +1692,60 @@ async function completeReferralAcceptance(params: {
   return true;
 }
 
+// A person whose trial is paused (it ended without a card) may start a new
+// checkout. Once that checkout has completed, the paused trial is ended here,
+// so it can never be resumed and charge as well. Stripe is asked by customer,
+// not by the account row, so a repeated or late notice still finds the trial;
+// a failure fails the notice and Stripe repeats it.
+async function endPausedTrialsReplacedByCheckout(params: {
+  session: Stripe.Checkout.Session;
+  customerId: string;
+  eventId: string;
+  enqueueUserEmail: EnqueueUserEmail;
+}): Promise<void> {
+  const newSubscriptionId = typeof params.session.subscription === "string"
+    ? params.session.subscription
+    : params.session.subscription?.id;
+  if (!newSubscriptionId) return;
+
+  const pausedSubscriptions = await stripe.subscriptions.list({
+    customer: params.customerId,
+    status: "paused",
+    limit: 100,
+  });
+  const pausedTrials = pausedSubscriptions.data.filter(
+    (candidate: Stripe.Subscription) => candidate.id !== newSubscriptionId,
+  );
+  if (pausedTrials.length === 0) return;
+
+  // The account must name the new subscription first. Stripe announces the
+  // end of the trial, and while the account still named the trial that
+  // announcement would take the new Plus away again. The handler reads the
+  // subscription from Stripe itself.
+  await handleSubscriptionUpdated(
+    { id: newSubscriptionId } as Stripe.Subscription,
+    params.eventId,
+    params.enqueueUserEmail,
+    undefined,
+    "checkout.session.completed",
+  );
+
+  for (const pausedTrial of pausedTrials) {
+    try {
+      await stripe.subscriptions.cancel(pausedTrial.id, { prorate: false });
+    } catch (cancelError: any) {
+      // Stripe no longer has it: another delivery ended it.
+      if (cancelError?.code === "resource_missing") continue;
+      throw cancelError;
+    }
+    console.log("Ended the paused trial replaced by a new checkout", {
+      sessionId: params.session.id,
+      pausedSubscriptionId: pausedTrial.id,
+      newSubscriptionId,
+    });
+  }
+}
+
 // Handler for subscription created or updated events
 async function handleSubscriptionUpdated(
   subscription: Stripe.Subscription,
@@ -1831,7 +1885,15 @@ async function handleSubscriptionUpdated(
         const canonicalSubscription = await stripe.subscriptions.retrieve(
           previousSub.stripe_subscription_id,
         );
-        if (isLiveSubscriptionStatus(canonicalSubscription.status)) {
+        // A paused trial (it ended without a card) gives way to the new
+        // subscription instead of making it a duplicate.
+        // endPausedTrialsReplacedByCheckout ends the trial.
+        const canonicalIsPausedTrial =
+          canonicalSubscription.status === "paused";
+        if (
+          !canonicalIsPausedTrial &&
+          isLiveSubscriptionStatus(canonicalSubscription.status)
+        ) {
           await cancelAndRefundDuplicateStripeSubscription({
             subscription,
             eventId,
@@ -1840,9 +1902,8 @@ async function handleSubscriptionUpdated(
           });
           return;
         }
-        allowIncomingStripeReplacement = isTerminalDowngradeStatus(
-          canonicalSubscription.status,
-        );
+        allowIncomingStripeReplacement = canonicalIsPausedTrial ||
+          isTerminalDowngradeStatus(canonicalSubscription.status);
       } catch (lookupError: any) {
         if (lookupError?.code === "resource_missing") {
           allowIncomingStripeReplacement = true;
@@ -3692,6 +3753,12 @@ async function handleCheckoutSessionCompleted(
       console.log(
         "Subscription checkout completed, subscription will be created via webhook",
       );
+      await endPausedTrialsReplacedByCheckout({
+        session,
+        customerId,
+        eventId,
+        enqueueUserEmail,
+      });
     } else if (session.mode === "payment") {
       console.log("One-time payment completed:", session.id);
 
