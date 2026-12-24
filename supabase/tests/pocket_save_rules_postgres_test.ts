@@ -202,6 +202,68 @@ Deno.test(
   },
 );
 
+Deno.test("a new Pocket keeps the ID its app gave it", async () => {
+  // Both apps send it from the first save (their settleHeldPocketNames), to
+  // find a Pocket whose save arrived but was never answered.
+  const db = await fixture();
+  try {
+    const own = "11111111-2222-4333-8444-555555555555";
+    const other = "11111111-2222-4333-8444-666666666666";
+    await save(db, [
+      { id: "optimistic-1", name: "Food", categories: ["groceries"] },
+    ]);
+    await save(
+      db,
+      [
+        {
+          id: "optimistic-2",
+          name: "Fun",
+          categories: ["games"],
+          rolloverGroupId: own,
+        },
+      ],
+      // Made and deleted before its first save: the server never had it.
+      { deleted: ["optimistic-never-saved"] },
+    );
+    same(
+      (
+        await db.query(
+          `select e.name, e.rollover_group_id = $1 as own, e.currency_tracking, e.rollover_enabled
+           from public.budget_envelopes e order by e.name`,
+          [own],
+        )
+      ).rows,
+      [
+        {
+          name: "Food",
+          own: false,
+          currency_tracking: null,
+          rollover_enabled: false,
+        },
+        {
+          name: "Fun",
+          own: true,
+          currency_tracking: null,
+          rollover_enabled: false,
+        },
+      ],
+      "stored",
+    );
+    // It is no licence for a name that is taken.
+    for (const rolloverGroupId of [own, other]) {
+      same(
+        await refusal(
+          save(db, [{ id: "optimistic-3", name: "food", rolloverGroupId }]),
+        ),
+        "POCKET_NAME_TAKEN",
+        "a taken name",
+      );
+    }
+  } finally {
+    await db.close();
+  }
+});
+
 Deno.test("a name given up in the same save is free", async () => {
   const db = await fixture();
   try {
