@@ -27,6 +27,7 @@ function VerifyTelegramPage() {
       return;
     }
 
+    // Without the app the redirect does nothing, so stop waiting.
     const timeoutId = window.setTimeout(() => {
       setShowFallback(true);
     }, 1500);
@@ -41,25 +42,19 @@ function VerifyTelegramPage() {
   return (
     <div className="bg-background flex min-h-screen items-center justify-center">
       <div className="flex flex-col items-center gap-4">
-        {otp ? (
+        {otp && !showFallback ? (
           <>
             <div className="border-primary h-12 w-12 animate-spin rounded-full border-b-2"></div>
             <p className="text-muted-foreground text-sm">
               {t("opening_mobile_app")}
             </p>
-            {showFallback ? (
-              <a
-                href={deepLink}
-                className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium"
-              >
-                {t("open_the_app")}
-              </a>
-            ) : null}
           </>
         ) : (
           <>
             <p className="text-muted-foreground text-center text-sm">
-              {t("missing_verification_code_please_open_the")}
+              {otp
+                ? t("app_did_not_open")
+                : t("missing_verification_code_please_open_the")}
             </p>
             <a
               href={deepLink}
