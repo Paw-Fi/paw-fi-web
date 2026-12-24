@@ -381,6 +381,18 @@ test("regression: concurrent syncs of one Item apply its batch once and keep a u
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
   rows = byTxn(await plaidRows(owner.id));
   assert.deepEqual([rows.h1.cents, rows.h1.category, rows.h1.merchant], [2800, "entertainment", "Corner shop (mine)"]);
+
+  // A cleared merchant is the user's choice too: the bank's next update of the row keeps it empty.
+  item.page({ added: [spend("h3", chk, 9, day(5), groceries)] });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  const h3 = byTxn(await plaidRows(owner.id)).h3;
+  assert.ok(h3.merchant, "the bank names a merchant");
+  const cleared = await call(owner, "update-expense", { expenseId: h3.id, updates: { merchant: null } });
+  assert.equal(cleared.status, 200, cleared.text);
+  item.page({ modified: [spend("h3", chk, 10, day(5), groceries)] });
+  assert.equal((await syncSummary(connectionId)).status, "succeeded");
+  rows = byTxn(await plaidRows(owner.id));
+  assert.deepEqual([rows.h3.cents, rows.h3.merchant], [1000, null], "the bank's amount, no merchant");
 });
 
 test("regression: a login-required Item keeps its rows and cursor, is skipped by the scheduler and recovers after repair", { timeout: 300_000 }, async () => {

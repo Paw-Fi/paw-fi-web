@@ -2612,7 +2612,10 @@ Deno.serve(
           date: updates.date ?? expenseRecord["date"] ?? null,
           category: updates.category ?? expenseRecord["category"] ?? null,
           raw_text: updates.raw_text ?? expenseRecord["raw_text"] ?? null,
-          merchant: updates.merchant ?? expenseRecord["merchant"] ?? null,
+          // A cleared merchant (null) is the user's choice, not "unchanged".
+          merchant: Object.hasOwn(updates, "merchant")
+            ? (updates.merchant ?? null)
+            : (expenseRecord["merchant"] ?? null),
           source: updates.source ?? expenseRecord["source"] ?? null,
           is_recurring:
             updates.is_recurring ?? expenseRecord["is_recurring"] ?? false,
