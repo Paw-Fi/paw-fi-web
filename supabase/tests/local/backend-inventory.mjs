@@ -193,6 +193,8 @@ export const isolatedSuites = {
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
   "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
   "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
+  "tests/security-bot-link-handler.test.mjs": ["verify-whatsapp-binding", "verify-telegram-binding"],
+  "tests/security-preferred-currency-handler.test.mjs": ["update-preferred-currency"],
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],
   "tests/security-retired-assistant-login.test.mjs": [
     "list-expenses", "save-expense", "update-expense", "delete-expense",
