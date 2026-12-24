@@ -30,14 +30,18 @@
 -- mobile_sync_stamp_revision makes devices pull the converted series. Past
 -- 15-day dates that nobody recorded become open, as for any other series.
 --
+-- Creating the trigger locks expenses against writes, so it is a short
+-- transaction of its own: the conversion waits for rows that live requests hold,
+-- and they would wait for the table. Any step can be run again after a failure.
+--
 -- Rollback: drop trigger convert_semi_monthly_recurring_rule and re-run the two
 -- baseline definitions. Converted series stay valid.
 
-set lock_timeout = '10s';
+begin;
 
 -- 1. One rule. -----------------------------------------------------------------
 
-create function public.recurring_rule_without_semi_monthly_v1(p_rule jsonb)
+create or replace function public.recurring_rule_without_semi_monthly_v1(p_rule jsonb)
 returns jsonb
 language sql immutable set search_path = ''
 as $$
@@ -54,7 +58,7 @@ grant execute on function public.recurring_rule_without_semi_monthly_v1(jsonb) t
 -- 2. Every writer. The bank sync compares a stored series with the copy of its
 -- rule in provider_fields to see whether the user edited it, so both change.
 
-create function public.convert_semi_monthly_recurring_rule_v1()
+create or replace function public.convert_semi_monthly_recurring_rule_v1()
 returns trigger
 language plpgsql set search_path = ''
 as $$
@@ -71,17 +75,24 @@ $$;
 
 revoke all on function public.convert_semi_monthly_recurring_rule_v1() from public, anon, authenticated;
 
-create trigger convert_semi_monthly_recurring_rule
+commit;
+
+begin;
+set local lock_timeout = '5s';
+create or replace trigger convert_semi_monthly_recurring_rule
 before insert or update on public.expenses
 for each row when (
   lower(btrim(new.recurrence_rule ->> 'frequency')) = 'semi_monthly'
   or lower(btrim(new.provider_fields #>> '{template_fields,recurrence_rule,frequency}')) = 'semi_monthly'
 )
 execute function public.convert_semi_monthly_recurring_rule_v1();
+commit;
+
+begin;
 
 -- 3. Overdue nudges. -----------------------------------------------------------
 
-create function public.recurring_nudges_same_day_v1(p_rule jsonb)
+create or replace function public.recurring_nudges_same_day_v1(p_rule jsonb)
 returns boolean
 language sql immutable set search_path = ''
 as $$
@@ -421,6 +432,12 @@ begin
 end;
 $_$;
 
+commit;
+
+begin;
+set local lock_timeout = '10s';
+set local statement_timeout = '10min';
+
 -- 4. Stored series. The guard locks the schedule of a series with history, so
 -- each row is written as a lifecycle writer: the dates are the same.
 
@@ -458,3 +475,5 @@ begin
   raise notice 'every 15 days conversion: % series converted, % left unchanged', v_converted, v_skipped;
 end;
 $$;
+
+commit;

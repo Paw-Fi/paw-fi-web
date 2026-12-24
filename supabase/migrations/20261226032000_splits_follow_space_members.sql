@@ -26,10 +26,11 @@
 -- series split with settlement activity of its own is left alone, as in the
 -- series editor.
 --
--- Existing data: the same function runs once for every Space with such a
--- split. A split that lost its link to its series, and could not be linked
--- again by 20261221110000 because of a former member, is linked now. A split
--- deleted together with its payer's account cannot be restored.
+-- Existing data is repaired by 20261226032500. Each step here that locks a
+-- table is a short transaction of its own: live requests take the lock of a
+-- Space first and then these tables, so nothing may wait for a Space while it
+-- keeps a table locked. If a step cannot get its lock within 5 seconds, the
+-- file can be run again.
 --
 -- Definitions changed: confirm_recurring_occurrence_v1 and
 -- recurring_template_split_future_amount_v1 from 20261222140000,
@@ -38,17 +39,21 @@
 -- Rollback: drop the two triggers and re-create those functions. The column can
 -- only be required again after a payer is set for the series without one.
 begin;
-
+set local lock_timeout = '5s';
 alter table public.expense_split_groups
   alter column payer_user_id drop not null,
+  drop constraint if exists payer_required_unless_series,
   add constraint payer_required_unless_series
     check (payer_user_id is not null or is_recurring_template);
 comment on column public.expense_split_groups.payer_user_id is
   'Who paid. Null only for a recurring series whose payer left the Space: whoever confirms a payment paid it.';
+commit;
+
+begin;
 
 -- Divides an amount by weights, exact to the cent: the largest fractions, then
 -- the first positions, get the odd cents. Without any weight, equally.
-create function public.split_cents_by_weight_v1(p_total bigint, p_weights numeric[])
+create or replace function public.split_cents_by_weight_v1(p_total bigint, p_weights numeric[])
 returns bigint[]
 language sql
 immutable
@@ -73,7 +78,7 @@ revoke all on function public.split_cents_by_weight_v1(bigint, numeric[]) from p
 grant execute on function public.split_cents_by_weight_v1(bigint, numeric[]) to service_role;
 
 -- Leaves out former members of the default split that is being written.
-create function public.fit_default_split_to_members_v1()
+create or replace function public.fit_default_split_to_members_v1()
 returns trigger
 language plpgsql
 security definer
@@ -129,11 +134,7 @@ end;
 $$;
 revoke all on function public.fit_default_split_to_members_v1() from public, anon, authenticated;
 
-create trigger fit_default_split_to_members
-  before update of ai_default_split_config on public.households
-  for each row execute function public.fit_default_split_to_members_v1();
-
-create function public.households_fit_splits_to_members_v1(p_household_id uuid)
+create or replace function public.households_fit_splits_to_members_v1(p_household_id uuid)
 returns void
 language plpgsql
 security definer
@@ -229,7 +230,7 @@ $$;
 revoke all on function public.households_fit_splits_to_members_v1(uuid) from public, anon, authenticated;
 grant execute on function public.households_fit_splits_to_members_v1(uuid) to service_role;
 
-create function public.fit_splits_after_member_left_v1()
+create or replace function public.fit_splits_after_member_left_v1()
 returns trigger
 language plpgsql
 security definer
@@ -248,11 +249,6 @@ begin
 end;
 $$;
 revoke all on function public.fit_splits_after_member_left_v1() from public, anon, authenticated;
-
-create trigger fit_splits_after_member_left
-  after delete on public.household_members
-  referencing old table as departed
-  for each statement execute function public.fit_splits_after_member_left_v1();
 
 CREATE OR REPLACE FUNCTION public.confirm_recurring_occurrence_v1(p_actor_user_id uuid, p_recurring_id uuid, p_scheduled_occurrence_date date, p_paid_date date, p_amount_cents bigint, p_account_id uuid, p_merchant text, p_description text, p_custom_splits jsonb DEFAULT NULL::jsonb, p_payer_user_id uuid DEFAULT NULL::uuid, p_update_future_amount boolean DEFAULT false, p_client_record_id uuid DEFAULT NULL::uuid, p_idempotency_key text DEFAULT NULL::text, p_expected_terms jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
@@ -928,27 +924,19 @@ exception
 end;
 $$;
 
--- Existing splits that still name someone who left.
-do $$
-declare
-  v_household_id uuid;
-begin
-  for v_household_id in
-    select household.id from public.households household
-    where not household.is_portfolio
-      and (exists (
-        select 1 from jsonb_path_query(household.ai_default_split_config, '$.memberSplits[*].userId') named(user_id)
-        where not exists (select 1 from public.household_members member
-          where member.household_id = household.id and member.user_id::text = named.user_id #>> '{}')
-      ) or exists (
-        select 1 from public.expense_split_groups split_group
-        where split_group.household_id = household.id and split_group.is_recurring_template))
-    order by household.id
-  loop
-    perform public.households_fit_splits_to_members_v1(v_household_id);
-  end loop;
-  raise notice 'relink_recurring_template_splits_v1: %', public.relink_recurring_template_splits_v1();
-end;
-$$;
+commit;
 
+begin;
+set local lock_timeout = '5s';
+create or replace trigger fit_default_split_to_members
+  before update of ai_default_split_config on public.households
+  for each row execute function public.fit_default_split_to_members_v1();
+commit;
+
+begin;
+set local lock_timeout = '5s';
+create or replace trigger fit_splits_after_member_left
+  after delete on public.household_members
+  referencing old table as departed
+  for each statement execute function public.fit_splits_after_member_left_v1();
 commit;

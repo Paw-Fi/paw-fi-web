@@ -1,7 +1,7 @@
 -- A shared recurring payment gets its split back when its payer left the Space.
 --
 -- 20261226032000 divides a former member's share and leaves a series without a
--- payer when they were the one who paid. It then runs
+-- payer when they were the one who paid. 20261226032500 then runs
 -- relink_recurring_template_splits_v1 for splits that had lost the link to
 -- their series, but that function only accepts a payer who is a member. A split
 -- whose payer left stayed unlinked, so the series was confirmed without it.

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { applyMigration, asUser, createSpace, createUser, fullSchema, grantPlus, newId } from "./full-schema-postgres.mjs";
 
 const MIGRATION = "20261226032000_splits_follow_space_members.sql";
+const REPAIR = "20261226032500_fit_existing_splits_to_members.sql";
 const EVERY_15_DAYS = "20261226070000_recurring_every_15_days_is_daily.sql";
 const RELINK = "20261226033000_relink_series_whose_payer_left.sql";
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
@@ -231,6 +232,7 @@ test("the migration repairs splits that still name someone who left, and only th
     { userId: ana, amount: 4 }, { userId: ben, amount: 2 }, { userId: cat, amount: 2 }, { userId: dan, amount: 2 }] } }), /OCCURRENCE_SPLIT_MEMBER_NOT_ACTIVE/, "the cause");
 
   await applyMigration(db, MIGRATION);
+  await applyMigration(db, REPAIR);
   assert.deepEqual(await splitOf(db, shared.group), { payer: null, type: "amount", lines: { [ana]: [500], [ben]: [250], [cat]: [250] } });
   assert.equal((await rows(db, "select id from public.expense_split_lines where split_group_id = $1 and user_id = $2", [shared.group, ana]))[0].id, customized);
   assert.deepEqual((await splitOf(db, lostPart.group)).lines, { [ana]: [667, 66.67], [ben]: [333, 33.33], [cat]: [0, 0] });
@@ -252,6 +254,7 @@ test("a split that lost its link gets it back when its payer left the Space", as
   await db.query("update public.expenses set amount_cents = 900 where id = $1", [otherAmount.id]);
   await end.leaves(db, space, dan);
   await applyMigration(db, MIGRATION);
+  await applyMigration(db, REPAIR);
   await applyMigration(db, RELINK);
 
   const linked = async (recurring) => (await rows(db, "select split_group_id from public.expenses where id = $1", [recurring.id]))[0].split_group_id;
@@ -266,7 +269,7 @@ test("an every-15-days series whose payer left is converted, nudged and confirme
   const [first, second, last] = [day(-31), day(-16), day(-1)];
   const rent = await series(db, space, ana, dan, "amount", [[ana, 400], [ben, 200], [cat, 200], [dan, 200]], { frequency: "semi_monthly", from: first });
   await end.leaves(db, space, dan);
-  for (const file of [MIGRATION, RELINK, EVERY_15_DAYS]) await applyMigration(db, file);
+  for (const file of [MIGRATION, REPAIR, RELINK, EVERY_15_DAYS]) await applyMigration(db, file);
 
   const [stored] = await rows(db, "select recurrence_rule rule, split_group_id from public.expenses where id = $1", [rent.id]);
   assert.deepEqual(stored, { rule: { frequency: "daily", interval: 15, anchor_date: first }, split_group_id: rent.group });
