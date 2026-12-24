@@ -147,3 +147,32 @@ Deno.test(
     }
   },
 );
+
+Deno.test(
+  "a call to another function carries the internal key and no Supabase key",
+  async () => {
+    // JWT-shaped, like the legacy anon and service_role keys.
+    const legacyJwt = "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.c2lnbmF0dXJl";
+    const names = [
+      "SECRET_SUPABASE_SERVICE_ROLE_API_KEY",
+      "SUPABASE_SERVICE_ROLE_KEY",
+      "SUPABASE_ANON_KEY",
+    ];
+    const originals = names.map((name) => Deno.env.get(name));
+
+    try {
+      for (const name of names) Deno.env.set(name, legacyJwt);
+
+      const { buildInternalInvokeHeaders } = await import(
+        `../shared/auth.ts?test=${crypto.randomUUID()}`
+      );
+
+      assertEquals(buildInternalInvokeHeaders("internal-key"), {
+        "X-Moneko-Internal-Key": "internal-key",
+        "X-Internal-Service-Secret": "internal-key",
+      });
+    } finally {
+      names.forEach((name, index) => restoreEnv(name, originals[index]));
+    }
+  },
+);

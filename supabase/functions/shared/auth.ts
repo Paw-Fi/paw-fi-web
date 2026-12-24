@@ -23,47 +23,6 @@ function readEnvSecret(name: string): string {
   return (Deno.env.get(name) || "").trim();
 }
 
-function normalizeJwtSecret(value: string): string {
-  let normalized = (value || "").trim();
-  if (!normalized) return "";
-
-  if (
-    (normalized.startsWith('"') && normalized.endsWith('"')) ||
-    (normalized.startsWith("'") && normalized.endsWith("'"))
-  ) {
-    normalized = normalized.slice(1, -1).trim();
-  }
-
-  // Accept values accidentally saved as "Bearer <token>".
-  while (/^bearer\s+/i.test(normalized)) {
-    normalized = normalized.replace(/^bearer\s+/i, "").trim();
-  }
-
-  return normalized;
-}
-
-function isJwtLike(value: string): boolean {
-  const token = (value || "").trim();
-  if (!token) return false;
-  const parts = token.split(".");
-  if (parts.length !== 3) return false;
-  return parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part));
-}
-
-function resolveGatewayInvokeJwt(): string {
-  const candidates = [
-    normalizeJwtSecret(readEnvSecret("SECRET_SUPABASE_SERVICE_ROLE_API_KEY")),
-    normalizeJwtSecret(readEnvSecret("SUPABASE_SERVICE_ROLE_KEY")),
-    normalizeJwtSecret(readEnvSecret("SUPABASE_ANON_KEY")),
-  ];
-
-  for (const candidate of candidates) {
-    if (isJwtLike(candidate)) return candidate;
-  }
-
-  return "";
-}
-
 function getSecretApiKey(): string {
   return readEnvSecret("SECRET_SUPABASE_SERVICE_ROLE_API_KEY");
 }
@@ -95,19 +54,21 @@ export function resolveInternalFunctionKeyWithSource(): {
   return { key: "", source: "none" };
 }
 
+/**
+ * Headers for a call from one Edge Function to another.
+ *
+ * The internal key is the whole credential. The called function is deployed
+ * without the gateway's JWT check and verifies this key itself
+ * (authenticateInternalSecret), so no Supabase API key travels as a Bearer:
+ * the new secret keys are not JWTs and the gateway check would refuse them.
+ */
 export function buildInternalInvokeHeaders(
   internalKey: string,
 ): Record<string, string> {
-  const headers: Record<string, string> = {
+  return {
     "X-Moneko-Internal-Key": internalKey,
     "X-Internal-Service-Secret": internalKey,
   };
-  const functionsJwt = resolveGatewayInvokeJwt();
-  if (functionsJwt) {
-    headers.Authorization = `Bearer ${functionsJwt}`;
-    headers.apikey = functionsJwt;
-  }
-  return headers;
 }
 
 function getAcceptedInternalSecrets(): string[] {
