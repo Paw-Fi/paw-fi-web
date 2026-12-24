@@ -671,6 +671,7 @@ Deno.serve(
         );
       }
 
+      let rawTextOverLimit = false;
       if (updates.raw_text !== undefined) {
         if (updates.raw_text !== null && typeof updates.raw_text !== "string") {
           return errorResponse(
@@ -686,12 +687,8 @@ Deno.serve(
           if (trimmedRawText.length === 0) {
             updates.raw_text = "";
           } else {
-            if (trimmedRawText.length > 1000) {
-              return errorResponse(
-                "raw_text must be less than 1000 characters",
-                "VALIDATION_ERROR",
-              );
-            }
+            // Checked against the stored note once the row is loaded.
+            rawTextOverLimit = trimmedRawText.length > 1000;
             updates.raw_text = trimmedRawText;
           }
         }
@@ -1272,6 +1269,23 @@ Deno.serve(
             delete (updates as any)[key];
           }
         }
+      }
+      // A note is limited to 1,000 characters. Notes can be longer (saving a
+      // new transaction has no limit): such a row stays editable as long as
+      // the edit does not make its note longer. Desktop resends the note with
+      // every edit.
+      if (
+        rawTextOverLimit &&
+        typeof updates.raw_text === "string" &&
+        updates.raw_text.length >
+          (typeof (expense as any).raw_text === "string"
+            ? (expense as any).raw_text.length
+            : 0)
+      ) {
+        return errorResponse(
+          "raw_text must be less than 1000 characters",
+          "VALIDATION_ERROR",
+        );
       }
       // A template's anchor_date moves only when its start date (the row
       // date) moves; 6.0.0 clients rebuild it from the date on every edit.
