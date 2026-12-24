@@ -14,6 +14,7 @@
 -- membership row (household_add_owner_member).
 -- Rollback: drop the three policies.
 begin;
+set local lock_timeout = '5s';
 
 create policy "Space rows need a current membership" on public.expenses
   as restrictive for all

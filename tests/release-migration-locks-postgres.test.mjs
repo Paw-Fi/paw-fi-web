@@ -15,7 +15,8 @@ import {
 } from "./full-schema-postgres.mjs";
 
 const migrations = new URL("../supabase/migrations/", import.meta.url);
-const FIRST = "20261226010000";
+const FIRST = "20261224100000";
+const RECONNECT = "20261224103000_bank_reconnect_keeps_wallet.sql";
 const SPLITS = "20261226032000_splits_follow_space_members.sql";
 const SPLIT_REPAIR = "20261226032500_fit_existing_splits_to_members.sql";
 const EVERY_15_DAYS = "20261226070000_recurring_every_15_days_is_daily.sql";
@@ -26,6 +27,12 @@ const COPY = {
   file: "20261227010000_shared_income_creates_no_debt.sql",
   transaction: 4,
   locked: ["expense_split_groups"],
+};
+// Adds one policy to each of three tables in one transaction. Accepted: it is
+// quick, has a time limit, and a failure rolls all three back.
+const POLICIES = {
+  file: "20261224100000_space_rows_need_membership.sql",
+  locked: ["budget_envelopes", "budgets", "expenses"],
 };
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
@@ -193,7 +200,11 @@ test("no migration of this release keeps a table locked while it waits for a Spa
         // foreign keys of a new column or table lock auth.users in the same
         // statement; that is not counted.)
         const tables = locked.filter((name) => !name.startsWith("auth."));
-        assert.ok(tables.length <= 1, `${where} locks ${tables} together`);
+        if (file === POLICIES.file) {
+          assert.deepEqual(tables, POLICIES.locked, where);
+        } else {
+          assert.ok(tables.length <= 1, `${where} locks ${tables} together`);
+        }
       }
       if (spaces > 0) spaceLocks.push(file);
       await db.exec("commit;");
@@ -246,4 +257,31 @@ test("a repair that stopped halfway can run again from the start", async (t) => 
     interval: 15,
     anchor_date: "2026-12-01",
   });
+});
+
+test("the bank reconnect migration that stopped after its first step can run again", async (t) => {
+  const db = await fullSchema(t, { until: RECONNECT });
+  const parts = transactionsOf(
+    await readFile(new URL(RECONNECT, migrations), "utf8"),
+  );
+  assert.equal(parts.length, 2);
+  await db.exec(`${parts[0]}\ncommit;`);
+  await assert.rejects(
+    db.exec(`${parts[1]}\nselect 1 / 0;`),
+    /division by zero/,
+  );
+  await db.exec("rollback;");
+  await applyMigration(db, RECONNECT);
+  await applyMigration(db, RECONNECT);
+  assert.deepEqual(
+    await rows(
+      db,
+      `select tgname from pg_trigger where tgrelid = 'public.bank_accounts'::regclass
+      and tgname like 'bank_account_re%_v1' order by tgname`,
+    ),
+    [
+      { tgname: "bank_account_reconnect_uses_wallet_v1" },
+      { tgname: "bank_account_removal_keeps_wallet_v1" },
+    ],
+  );
 });

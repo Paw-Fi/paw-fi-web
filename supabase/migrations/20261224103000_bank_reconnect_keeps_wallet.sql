@@ -16,16 +16,24 @@
 -- Wallets disconnected before this migration have no remembered identity:
 -- reconnecting them creates a new wallet, as before.
 -- Rollback: drop the two triggers, their functions and the three columns.
+-- Two transactions, so accounts and bank_accounts are never locked together; if
+-- the second one fails, the whole file can run again.
 begin;
+set local lock_timeout = '5s';
 
 alter table public.accounts
   add column if not exists previous_bank_account jsonb;
+comment on column public.accounts.previous_bank_account is
+  'Identity of the bank account this wallet was linked to before it was disconnected.';
+commit;
+
+begin;
+set local lock_timeout = '5s';
+
 alter table public.bank_accounts
   add column if not exists previous_bank_account_ids uuid[],
   add column if not exists history_imported_through date;
 
-comment on column public.accounts.previous_bank_account is
-  'Identity of the bank account this wallet was linked to before it was disconnected.';
 comment on column public.bank_accounts.previous_bank_account_ids is
   'Earlier links of this same bank account whose rows its wallet already holds.';
 comment on column public.bank_accounts.history_imported_through is
