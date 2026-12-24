@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+import { translator } from "./support/i18n.mjs";
+
+const compiled = ts
+  .transpileModule(
+    readFileSync(
+      new URL("../src/routes/checkout/index.tsx", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.ReactJSX,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  )
+  .outputText.replaceAll("import.meta", "({ env: {} })");
+
+const APP_LINK = "moneko://payment";
+const UNSAFE = [
+  "https://evil.example",
+  "javascript:alert(document.cookie)//",
+  "moneko://payment.evil.example",
+  "moneko://payment?status=success&x=",
+  "moneko://import-review/1",
+  " moneko://payment",
+  "MONEKO://payment",
+  ["https://evil.example"],
+];
+
+/** Runs the production page and records every address it sends the browser to. */
+async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
+  const visited = [];
+  const requests = [];
+  const navigations = [];
+  const states = [];
+  let effects = [];
+  let index = 0;
+  let dirty = true;
+  const location = {
+    origin: "https://moneko.io",
+    reload() {},
+    set href(value) {
+      visited.push(value);
+    },
+  };
+  const script = {};
+  const modules = {
+    react: {
+      useState(initial) {
+        const slot = index++;
+        states[slot] ??= {
+          value: typeof initial === "function" ? initial() : initial,
+        };
+        return [
+          states[slot].value,
+          (value) => {
+            const next =
+              typeof value === "function" ? value(states[slot].value) : value;
+            if (Object.is(next, states[slot].value)) return;
+            states[slot].value = next;
+            dirty = true;
+          },
+        ];
+      },
+      useEffect(run, deps) {
+        const slot = index++;
+        const previous = states[slot]?.deps;
+        if (previous && deps.every((dep, i) => Object.is(dep, previous[i])))
+          return;
+        states[slot] = { deps };
+        effects.push(run);
+      },
+    },
+    "react/jsx-runtime": {
+      jsx: (type, props) => ({ type, props }),
+      jsxs: (type, props) => ({ type, props }),
+      Fragment: "fragment",
+    },
+    "@tanstack/react-router": {
+      createFileRoute: () => (options) => ({ options }),
+      useNavigate: () => navigate,
+      useSearch: () => search,
+    },
+    "@/contexts/auth-context": { useAuth: () => auth },
+    "@/hooks/use-prefers-reduced-motion": {
+      usePrefersReducedMotion: () => false,
+    },
+    "@/i18n/react": { useT: translator },
+    "@/utils/seo": { seo: () => [] },
+    "@/lib/regional-pricing": { detectRegionalPricingCountry: () => "IE" },
+    "@/data/regional-pricing.generated": {
+      getRegionalPricingMarket: () => ({ currencyCode: "EUR" }),
+    },
+    "@/lib/supabase": {
+      supabase: {
+        supabaseUrl: "https://api.example",
+        auth: {
+          getSession: async () => ({
+            data: { session: { user: { id: "user-1" } } },
+          }),
+          setSession: async () => ({ error: null }),
+        },
+      },
+    },
+  };
+  const navigate = (target) => navigations.push(target);
+  const auth = { user, isLoading: false };
+  const window = { location, Stripe: () => ({}) };
+  const exports = {};
+  runInNewContext(compiled, {
+    exports,
+    window,
+    URLSearchParams,
+    encodeURIComponent,
+    console: { log() {}, error() {}, warn() {} },
+    document: {
+      createElement: () => script,
+      body: { appendChild() {}, removeChild() {} },
+    },
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        json: async () => ({ checkoutUrl: "https://checkout.stripe.com/x" }),
+      };
+    },
+    require: (name) =>
+      modules[name] ??
+      new Proxy(
+        {},
+        {
+          get: (_target, key) =>
+            key === "motion" ? { div: "div", section: "section" } : key,
+        },
+      ),
+  });
+
+  const Page = exports.Route.options.component;
+  let tree;
+  const settle = async () => {
+    for (let round = 0; round < 30; round++) {
+      if (dirty) {
+        dirty = false;
+        index = 0;
+        tree = Page();
+        const pending = effects;
+        effects = [];
+        for (const run of pending) run();
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  await settle();
+  script.onload?.();
+  await settle();
+  if (paymentStatus) {
+    // Show each result page, including those reached without a status link.
+    const slot = states.find((state) =>
+      ["idle", "processing", "success", "failed", "canceled"].includes(
+        state?.value,
+      ),
+    );
+    slot.value = paymentStatus;
+    dirty = true;
+    await settle();
+  }
+  const buttons = [];
+  let text = "";
+  const collect = (node) => {
+    if (typeof node === "string") text += node;
+    if (Array.isArray(node)) return node.forEach(collect);
+    if (!node?.props) return;
+    if (node.props.onClick) buttons.push(node);
+    collect(node.props.children);
+  };
+  collect(tree);
+  for (const button of buttons) button.props.onClick();
+  return { visited, requests, navigations, text };
+}
+
+const statuses = ["success", "failed", "canceled", undefined];
+
+test("the checkout page never opens an address taken from the link", async () => {
+  for (const redirectUrl of UNSAFE)
+    for (const status of statuses)
+      for (const source of ["mobile", undefined])
+        for (const paymentStatus of ["success", "failed", "canceled", "idle"]) {
+          const { visited, requests } = await open(
+            { status, source, redirectUrl, plan: "plus", session_id: "cs_1" },
+            { paymentStatus },
+          );
+          const label = JSON.stringify({ redirectUrl, status, source });
+          assert.deepEqual(
+            visited.filter((url) => url !== "https://checkout.stripe.com/x"),
+            [],
+            label,
+          );
+          for (const { successUrl, cancelUrl } of requests)
+            for (const url of [successUrl, cancelUrl]) {
+              assert.ok(url.startsWith("https://moneko.io/checkout?"), label);
+              assert.ok(!url.includes("redirectUrl"), label);
+            }
+        }
+});
+
+test("a payment started in the app returns to it on every outcome", async () => {
+  const search = {
+    source: "mobile",
+    redirectUrl: APP_LINK,
+    plan: "plus",
+    session_id: "cs_1",
+    v: "nonce",
+  };
+  const first = async (status) =>
+    (await open({ ...search, status })).visited[0];
+  assert.equal(
+    await first("success"),
+    "moneko://payment?status=success&session_id=cs_1&v=nonce&plan=plus",
+  );
+  assert.equal(
+    await first("failed"),
+    "moneko://payment?status=failed&plan=plus&error=Payment%20failed",
+  );
+  assert.equal(
+    await first("canceled"),
+    "moneko://payment?status=canceled&plan=plus",
+  );
+  // Buttons shown when the page itself does not redirect.
+  const refused = await open(search);
+  assert.deepEqual(refused.visited, [
+    "moneko://payment?status=error&message=Mobile%20checkout%20must%20be%20started%20from%20the%20app.%20Please%20return%20to%20Moneko%20and%20try%20again.",
+  ]);
+  const legacy = await open({
+    ...search,
+    accessToken: "a",
+    refreshToken: "r",
+    userId: "user-1",
+  });
+  assert.equal(
+    legacy.requests[0].successUrl,
+    "moneko://payment?status=success&session_id={CHECKOUT_SESSION_ID}",
+  );
+  assert.equal(
+    legacy.requests[0].cancelUrl,
+    "moneko://payment?status=canceled&session_id={CHECKOUT_SESSION_ID}",
+  );
+});
+
+test("a checkout on the Web keeps its own return pages", async () => {
+  const { visited, requests } = await open({ plan: "plus" });
+  assert.deepEqual(visited, ["https://checkout.stripe.com/x"]);
+  assert.match(requests[0].successUrl, /^https:\/\/moneko\.io\/checkout\?/);
+  const done = await open({ status: "success", session_id: "cs_1" });
+  assert.equal(done.navigations[0].to, "/payment-status");
+});
+
+test("a Web address alone never makes the page say a payment worked", async () => {
+  for (const session_id of [undefined, "cs_1"])
+    for (const source of [undefined, "mobile"]) {
+      const { navigations, visited, text } = await open({
+        status: "success",
+        session_id,
+        source,
+      });
+      assert.ok(!text.includes("Payment Successful"), text);
+      assert.deepEqual(visited, []);
+      assert.equal(navigations.length, 1);
+      assert.equal(navigations[0].to, "/payment-status");
+      // Without a session there is nothing to check, so it stays "pending".
+      assert.equal(navigations[0].search.session_id, session_id);
+    }
+});

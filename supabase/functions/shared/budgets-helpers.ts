@@ -2,7 +2,7 @@ import {
   createClient,
   type SupabaseClient as SupabaseJsClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { getCurrencySymbol } from "./currency-symbols.ts";
+import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 
 export type SupabaseClient = SupabaseJsClient;
@@ -1218,7 +1218,9 @@ export function buildBudgetGauge(
       },
       title: {
         display: true,
-        text: `Remaining: ${sym}${remainingMajor.toFixed(2)}`,
+        text: `Remaining: ${sym}${
+          formatMoneyNumber(Math.max(total_cents - spent_cents, 0), currency)
+        }`,
         fontSize: 14,
       },
     },

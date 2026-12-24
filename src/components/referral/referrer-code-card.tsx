@@ -3,7 +3,8 @@ import { motion } from "framer-motion";
 import { toast } from "react-toastify";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 
 interface ReferrerCodeCardProps {
   code: string;
@@ -27,6 +28,7 @@ export function ReferrerCodeCard({
   onStartTrial,
 }: ReferrerCodeCardProps) {
   const t = useT("referral");
+  const intl = getLocaleInfo(useLocale()).intl;
   const computedFallbackEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
   const trialActive = Boolean(
     trialJustStarted ||
@@ -39,7 +41,7 @@ export function ReferrerCodeCard({
       : trialJustStarted
         ? computedFallbackEnd
         : null
-    )?.toLocaleDateString() ?? null;
+    )?.toLocaleDateString(intl) ?? null;
   return (
     <div>
       <Card className="border-subtle-border rounded-3xl">

@@ -89,6 +89,9 @@ export interface PersistTransactionsParams {
   transactions: PlaidTransaction[];
   cursorGeneration?: number;
   hideNewTransactions?: boolean;
+  /** Earlier links of this bank account, and until when they imported it. */
+  previousBankAccountIds?: string[];
+  historyImportedThrough?: string | null;
   onProgress?: () => Promise<void>;
 }
 export interface PersistTransactionsResult {
@@ -451,6 +454,11 @@ export async function loadLinkedWalletsForBankAccounts(params: {
 
   return linkedWallets;
 }
+
+const RECONNECT_OVERLAP_DAYS = 14;
+const PENDING_POST_DAYS = 10;
+const EXISTING_EXPENSE_COLUMNS =
+  "id, provider_transaction_id, deleted_at, deleted_reason, provider_deleted_at, sync_version, user_overrides, amount_cents, currency, date, type, category, merchant, merchant_structured_name, raw_text, bank_account_id, account_id, household_id, split_group_id, is_recurring, recurrence_rule, analytics_class, classification_source";
 
 interface ExpenseUpsertRecord extends ExpenseUpsertInput {
   id?: string;
@@ -1082,6 +1090,122 @@ function withBankScope(
     : update;
 }
 
+/**
+ * A reconnected bank account sends its whole history again under new ids.
+ * Around the last day the earlier link imported, a row it already stored is
+ * found by its bank date and amount and takes the new id; unmatched ones are
+ * new. Anything older was imported before and is left out.
+ */
+async function reattachImportedHistory(
+  params: PersistTransactionsParams,
+  records: ExpenseUpsertRecord[],
+): Promise<{
+  reattached: ExistingExpenseProjectionRow[];
+  alreadyImported: Set<string>;
+}> {
+  const windowStart = shiftIsoDate(
+    params.historyImportedThrough!,
+    -RECONNECT_OVERLAP_DAYS,
+  );
+  const alreadyImported = new Set(
+    records
+      .filter((record) => record.date < windowStart)
+      .map((record) => record.provider_transaction_id),
+  );
+  const recent = records.filter((record) => record.date >= windowStart);
+  if (!recent.length) return { reattached: [], alreadyImported };
+
+  const { data, error } = await params.supabase
+    .from("expenses")
+    .select(`${EXISTING_EXPENSE_COLUMNS}, provider_fields`)
+    .eq("user_id", params.userId)
+    .eq("provider", PLAID_PROVIDER)
+    .is("bank_account_id", null)
+    .in("provider_fields->>bank_account_id", params.previousBankAccountIds!)
+    .gte("provider_fields->>date", windowStart);
+  if (error) throw error;
+
+  // A row the bank took back must not return beside the one that replaced it,
+  // and a visible row goes before one the user deleted.
+  const rows = ((data || []) as unknown as ImportedHistoryRow[])
+    .filter((row) => row.deleted_reason !== "provider_removed")
+    .sort((a, b) => Number(!!a.deleted_at) - Number(!!b.deleted_at));
+  const pairs = matchImportedHistory(recent, rows);
+  const reattached: ExistingExpenseProjectionRow[] = [];
+  for (const [providerTransactionId, row] of pairs) {
+    await params.onProgress?.();
+    const { error: updateError } = await params.supabase
+      .from("expenses")
+      .update({
+        bank_account_id: params.bankAccountId,
+        provider_transaction_id: providerTransactionId,
+      })
+      .eq("id", row.id)
+      .is("bank_account_id", null);
+    if (updateError) throw updateError;
+    reattached.push({
+      ...row,
+      bank_account_id: params.bankAccountId,
+      provider_transaction_id: providerTransactionId,
+    });
+  }
+  return { reattached, alreadyImported };
+}
+
+export interface ImportedHistoryRow extends ExistingExpenseProjectionRow {
+  provider_fields?: Record<string, unknown> | null;
+}
+
+/** Pairs each stored row with at most one incoming bank transaction. */
+export function matchImportedHistory(
+  records: Array<
+    Pick<
+      ExpenseUpsertInput,
+      "provider_transaction_id" | "date" | "amount_cents" | "currency" | "type"
+    >
+  >,
+  rows: ImportedHistoryRow[],
+): Map<string, ImportedHistoryRow> {
+  const pairs = new Map<string, ImportedHistoryRow>();
+  const free = new Set(rows);
+  const pair = (
+    accepts: (row: ImportedHistoryRow, rowDate: string, date: string) => boolean,
+  ) => {
+    for (const record of records) {
+      if (pairs.has(record.provider_transaction_id)) continue;
+      for (const row of free) {
+        // What the bank reported, not what the user changed it to.
+        const bank = row.provider_fields ?? {};
+        if (
+          Number(bank.amount_cents) !== Number(record.amount_cents) ||
+          bank.currency !== record.currency ||
+          bank.type !== record.type ||
+          !accepts(row, String(bank.date), record.date)
+        ) continue;
+        pairs.set(record.provider_transaction_id, row);
+        free.delete(row);
+        break;
+      }
+    }
+  };
+  pair((_row, rowDate, date) => rowDate === date);
+  // A charge still pending at the disconnect posts some days later. The bank's
+  // stored fields keep that it was pending.
+  pair((row, rowDate, date) =>
+    (row.provider_fields?.raw_provider_payload as { pending?: boolean } | null)
+        ?.pending === true &&
+    date > rowDate &&
+    date <= shiftIsoDate(rowDate, PENDING_POST_DAYS)
+  );
+  return pairs;
+}
+
+function shiftIsoDate(date: string, days: number): string {
+  const shifted = new Date(`${date.slice(0, 10)}T00:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}
+
 export async function preparePlaidTransactionMutations(
   params: PersistTransactionsParams,
 ): Promise<PreparedPlaidTransactionMutations> {
@@ -1113,7 +1237,7 @@ export async function preparePlaidTransactionMutations(
   const currencyMismatches = normalized.filter(
     (entry) => entry.mismatch,
   ).length;
-  const normalizedRecords = normalized.map((entry) => entry.record);
+  let normalizedRecords = normalized.map((entry) => entry.record);
   if (!mapped.length) {
     return {
       inserts: [],
@@ -1145,7 +1269,7 @@ export async function preparePlaidTransactionMutations(
     const { data, error } = await params.supabase
       .from("expenses")
       .select(
-        "id, provider_transaction_id, deleted_at, deleted_reason, provider_deleted_at, sync_version, user_overrides, amount_cents, currency, date, type, category, merchant, merchant_structured_name, raw_text, bank_account_id, account_id, household_id, split_group_id, is_recurring, recurrence_rule, analytics_class, classification_source",
+        EXISTING_EXPENSE_COLUMNS,
       )
       .eq("user_id", params.userId)
       .eq("provider", PLAID_PROVIDER)
@@ -1164,6 +1288,26 @@ export async function preparePlaidTransactionMutations(
         transaction.pending_transaction_id,
       );
     }
+  }
+  if (params.historyImportedThrough && params.previousBankAccountIds?.length) {
+    const known = new Set(
+      existingRows.map((row) => row.provider_transaction_id),
+    );
+    const unknown = normalizedRecords.filter((record) =>
+      !known.has(record.provider_transaction_id) &&
+      !known.has(
+        providerPendingTransactionIds.get(record.provider_transaction_id) ??
+          null,
+      )
+    );
+    const { reattached, alreadyImported } = await reattachImportedHistory(
+      params,
+      unknown,
+    );
+    existingRows.push(...reattached);
+    normalizedRecords = normalizedRecords.filter((record) =>
+      !alreadyImported.has(record.provider_transaction_id)
+    );
   }
   const mutationPlan = buildBankExpenseMutationPlan({
     records: normalizedRecords.map((record) => ({
@@ -1646,7 +1790,7 @@ export async function persistPlaidTransactions(
     const { data, error: selectError } = await params.supabase
       .from("expenses")
       .select(
-        "id, provider_transaction_id, deleted_at, deleted_reason, provider_deleted_at, sync_version, user_overrides, amount_cents, currency, date, type, category, merchant, merchant_structured_name, raw_text, bank_account_id, account_id, household_id, split_group_id, is_recurring, recurrence_rule, analytics_class, classification_source",
+        EXISTING_EXPENSE_COLUMNS,
       )
       .eq("user_id", params.userId)
       .eq("provider", PLAID_PROVIDER)

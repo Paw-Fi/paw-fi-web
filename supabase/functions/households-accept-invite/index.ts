@@ -24,7 +24,6 @@ import {
   hasReachedHouseholdSubscriptionGrantLimit,
   HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT,
 } from "../shared/household-subscription-sharing.ts";
-import { fetchLatestUserContact } from "../shared/user-contacts.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -195,78 +194,8 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
     const newMember = { id: acceptance.member_id };
     const inviterUserId = acceptance.inviter_id ?? null;
 
-    // Membership is committed. Ancillary contact failure must not suppress join events.
-    try {
-      const { data: inviteeContact, error: inviteeContactError } =
-        await fetchLatestUserContact(supabase, user.id);
-
-      if (inviteeContactError) {
-        console.error(
-          "[accept-invite] Error fetching invitee contact:",
-          inviteeContactError,
-        );
-        throw inviteeContactError;
-      }
-
-      const inviteeContactId = inviteeContact?.id;
-
-      if (
-        inviteeContactId &&
-        inviteeContact?.preferred_currency == null &&
-        inviterUserId
-      ) {
-        const { data: inviterContact, error: inviterContactError } =
-          await fetchLatestUserContact<{ preferred_currency: string | null }>(
-            supabase,
-            inviterUserId,
-            "preferred_currency",
-          );
-
-        if (inviterContactError) {
-          console.error(
-            "[accept-invite] Error fetching inviter contact:",
-            inviterContactError,
-          );
-          throw inviterContactError;
-        }
-
-        if (inviterContact?.preferred_currency) {
-          const { error: updateContactError } = await supabase
-            .from("user_contacts")
-            .update({ preferred_currency: inviterContact.preferred_currency })
-            .eq("id", inviteeContactId)
-            .is("preferred_currency", null);
-
-          if (updateContactError) {
-            console.error(
-              "[accept-invite] Error updating invitee preferred currency:",
-              updateContactError,
-            );
-            // The member joined; only the currency default was not copied.
-            await reportEdgeFunctionError({
-              functionName: "households-accept-invite",
-              error: updateContactError,
-              severity: "warning",
-              code: "INVITEE_CURRENCY_UPDATE_FAILED",
-              phase: "update-invitee-preferred-currency",
-              recovery: "degraded",
-              userId: user.id,
-              context: {
-                inviteId: invite?.id,
-                step: "update-invitee-preferred-currency",
-              },
-            });
-            throw updateContactError;
-          }
-        }
-      }
-    } catch (error) {
-      console.error(
-        "[accept-invite] Post-acceptance contact update failed:",
-        error,
-      );
-    }
-
+    // The Space's own currency applies on its screens. The new member's personal
+    // currency stays unset until they choose one.
     let subscriptionBindingEmailContext: SubscriptionBindingEmailContext | null =
       null;
 

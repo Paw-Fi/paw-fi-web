@@ -43,6 +43,15 @@ test("contracts: households-validate-invite describes a pending invite and repor
 
   assert.equal((await ok(joiner, "households-accept-invite", { token })).success, true);
   assert.equal((await refused(null, "households-validate-invite", { token }, 409)).error_code, "ACCEPTED");
+  // The person who used it still gets their Space; another account and a
+  // removed member get the refusal.
+  const reopened = await refused(joiner, "households-validate-invite", { token }, 409);
+  assert.deepEqual([reopened.error_code, reopened.household.id], ["ALREADY_MEMBER", householdId]);
+  const outsider = await actor();
+  assert.equal((await refused(outsider, "households-validate-invite", { token }, 409)).error_code, "ACCEPTED");
+  await sql(`delete from public.household_members
+    where household_id = ${literal(householdId)} and user_id = ${literal(joiner.id)}`);
+  assert.equal((await refused(joiner, "households-validate-invite", { token }, 409)).error_code, "ACCEPTED");
 
   // Time passing is simulated by moving the invite's whole lifetime into the
   // past; the valid_expiry constraint requires expires_at > created_at.

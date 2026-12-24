@@ -428,6 +428,7 @@ function deliveryHarness(
     eventType = "member_joined",
     platform = "android",
     eventPayload = payload,
+    preferredTimezone = "UTC",
   } = {},
 ) {
   const sent = [], reads = [], writes = [];
@@ -437,7 +438,7 @@ function deliveryHarness(
       id: 3,
       user_id: users[0],
       preferred_language: "fr_CA",
-      preferred_timezone: "UTC",
+      preferred_timezone: preferredTimezone,
     },
     {
       id: 2,
@@ -678,6 +679,33 @@ test("fallback browser pushes use data-only localized content for the service wo
     assert.deepEqual(message.webpush.data, message.data);
   }
 });
+
+for (const kind of ["primary", "queue"]) {
+  // Kiritimati and Pago Pago are 25 hours apart: whatever the time of this run,
+  // a day counted in UTC is wrong in one of them.
+  test(`${kind}: a recurring reminder says "tomorrow" on the recipient's own day`, async () => {
+    for (const preferredTimezone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      const today = timezone.getLocalDate(preferredTimezone);
+      const tomorrow = new Date(Date.parse(today) + 86_400_000);
+      const eventPayload = {
+        ...payload,
+        occurrence_date: tomorrow.toISOString().slice(0, 10),
+      };
+      const harness = deliveryHarness(kind, {
+        eventType: "recurring_reminder",
+        eventPayload,
+        preferredTimezone,
+      });
+      assert.equal((await harness.invoke()).status, 200);
+      const { t } = createNotificationTranslator("fr");
+      assert.ok(
+        harness.sent.find((x) => x.token === "fr-user-token").notification.body
+          .includes(t("tomorrow")),
+        preferredTimezone,
+      );
+    }
+  });
+}
 
 for (const kind of ["primary", "queue", "nudge"]) {
   test(`${kind}: actual delivery selects each recipient's current language`, async () => {
@@ -965,4 +993,41 @@ test("category edits, acknowledgements and recurring reminders display mobile la
     assert.ok(recurring.body.includes(label));
     assert.equal(recurring.data.category, "groceries");
   }
+});
+
+test("amounts use the currency's own decimals: ¥1500, not ¥1500.00 (B-52)", () => {
+  const yen = (cents) => ({
+    ...payload,
+    currency: "JPY",
+    amount_cents: cents,
+    budget_cents: 100_000,
+    spent_cents: 150_000,
+    amounts_before: { you_owe_cents: cents },
+    expense_data: {
+      ...payload.expense_data,
+      currency: "JPY",
+      amount_cents: cents,
+      updated_fields: ["amount_cents"],
+      old_amount_cents: 120_000,
+      new_amount_cents: cents,
+    },
+  });
+  const body = (type, value = yen(150_000)) => primary.render(type, value).body;
+  assert.match(body("expense_added"), /¥1500 /);
+  assert.match(body("expense_deleted"), /¥1500 /);
+  assert.match(body("income_added"), /¥1500 /);
+  assert.match(body("income_acknowledged"), /¥1500 /);
+  assert.match(body("split_created"), /¥1500 /);
+  assert.match(body("split_settled"), /¥1500 /);
+  assert.match(body("expense_edited"), /¥1200 to ¥1500$/);
+  assert.match(body("income_edited"), /¥1200 to ¥1500$/);
+  assert.match(body("budget_warn"), /¥1500 of ¥1000 /);
+  assert.match(body("budget_alert"), /¥500 over/);
+  const acknowledged = { event_type: "income_acknowledged", payload: yen(150_000) };
+  assert.match(queued.render(acknowledged).body, /¥1500 /);
+  const reminder = buildRecurringReminderNotification(yen(150_000));
+  assert.match(reminder.body, /¥1500 /);
+  // Half of a split can be a fraction of a yen: shown as the apps show it.
+  assert.match(body("split_created", yen(5_050)), /¥50\.50 /);
+  assert.match(body("split_created", payload), /€123\.45 /);
 });

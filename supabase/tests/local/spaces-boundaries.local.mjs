@@ -652,3 +652,58 @@ test("regression: no database entry point reads or changes a Space for a strange
   await refused(removed, "households-summary", { household_id: householdId, currency }, 403);
   await refused(stranger, "households-summary", { household_id: householdId, currency }, 403);
 });
+
+test("regression: a former member no longer reads, changes or deletes the Space rows they created; their Personal rows are untouched", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const former = await actor();
+  const householdId = await space(owner, [{ who: former }]);
+  const shared = await saveShared(former, householdId, 4000, {
+    customSplits: { splitType: "equal", memberSplits: [owner, former].map(({ id }) => ({ userId: id })) },
+  });
+  const personal = (await ok(former, "save-expense", {
+    amount: 5, category: "groceries", currency, date: today, accountId: null, categoryAlreadyResolved: true, idempotencyKey: randomUUID(),
+  })).data;
+  const month = `${today.slice(0, 8)}01`;
+  const plan = unwrap(await former.client.rpc("save_pockets_month_v1", {
+    p_user_id: former.id, p_scope: "household", p_household_id: householdId, p_period_month: month, p_currency: currency,
+    p_expected_revision: 0, p_mutation_id: randomUUID(),
+    p_snapshot: { totalBudgetCents: 20_000, pockets: [{ id: "optimistic-1", name: "Food", budgetAmountCents: 20_000, categories: ["groceries"] }] },
+  }));
+  assert.equal(plan.success, true, JSON.stringify(plan));
+  const ids = async (who, table) => unwrap(await who.client.from(table).select("id").eq("household_id", householdId)).map(({ id }) => id);
+  const stored = () => sqlJson(`select
+    (select jsonb_agg(to_jsonb(e) order by e.id) from public.expenses e where e.household_id = ${literal(householdId)}) as expenses,
+    (select jsonb_agg(to_jsonb(b) order by b.id) from public.budgets b where b.household_id = ${literal(householdId)}) as budgets,
+    (select jsonb_agg(to_jsonb(p) order by p.id) from public.budget_envelopes p where p.household_id = ${literal(householdId)}) as pockets,
+    (select jsonb_agg(l.category order by l.category) from public.envelope_category_links l join public.budget_envelopes p on p.id = l.envelope_id
+      where p.household_id = ${literal(householdId)}) as links`);
+  const tables = ["expenses", "budgets", "budget_envelopes"];
+  const visible = {};
+  for (const table of tables) {
+    visible[table] = await ids(former, table);
+    assert(visible[table].length > 0, `${table}: a member reads their Space rows`);
+  }
+  const state = await stored();
+
+  unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", former.id));
+  const writes = { expenses: { amount_cents: 1 }, budgets: { total_budget_cents: 1 }, budget_envelopes: { budget_amount_cents: 1 } };
+  for (const table of tables) {
+    assert.deepEqual(await ids(former, table), [], `${table}: nothing readable`);
+    for (const id of visible[table]) {
+      assert(refusedWrite(await former.client.from(table).update(writes[table]).eq("id", id).select("id")), `${table} update`);
+      assert(refusedWrite(await former.client.from(table).delete().eq("id", id).select("id")), `${table} delete`);
+    }
+  }
+  const [envelope] = visible.budget_envelopes;
+  assert.deepEqual(unwrap(await former.client.from("envelope_category_links").select("category").eq("envelope_id", envelope)), []);
+  assert(refusedWrite(await former.client.from("envelope_category_links").delete().eq("envelope_id", envelope).select("category")));
+  assert.deepEqual(await stored(), state, "the Space is unchanged");
+
+  // The debt stays readable for the pair, and Personal rows work as before.
+  assert.equal((await calculation(former, householdId, owner)).net_cents, -2000);
+  assert.deepEqual(unwrap(await former.client.from("expenses").select("id").eq("id", personal.id)), [{ id: personal.id }]);
+  assert.equal(unwrap(await former.client.from("expenses").update({ amount_cents: 600 }).eq("id", personal.id).select("id")).length, 1);
+  // The remaining member still sees and edits the Space.
+  for (const table of tables) assert.deepEqual((await ids(owner, table)).sort(), [...visible[table]].sort());
+  assert.equal((await ids(owner, "expenses")).includes(shared.id), true);
+});

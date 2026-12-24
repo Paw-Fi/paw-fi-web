@@ -249,6 +249,40 @@ test("a Space summary counts exactly the rows the Space page lists", async (t) =
   assert.ok(bobListed.includes(uuid(200)) && bobListed.includes(uuid(201)));
 });
 
+test("a recurring payment is listed and counted in the month it was paid", async (t) => {
+  // Owner decision 2026-12-23: rent due 28 December and paid 2 January is
+  // January spending. The due date only says which occurrence is paid.
+  const db = await before(t);
+  await db.exec(contract);
+  await db.exec(summaryPrivacy);
+  const months = [["2026-12-01", "2026-12-31"], ["2027-01-01", "2027-01-31"]];
+  for (const [id, householdId] of [[uuid(210), null], [uuid(211), ids.shared]]) {
+    const read = (startDate, endDate) => {
+      const q = { ...filterCases["personal, all time"], householdId, startDate, endDate, granularity: "monthly" };
+      return Promise.all([readPages(db, ids.alice, q), readSummary(db, ids.alice, q)]);
+    };
+    const spent = async () => {
+      const totals = [];
+      for (const month of months) totals.push(Number((await read(...month))[1].expense_total_cents));
+      return totals;
+    };
+    const [december, january] = await spent();
+    await db.query(
+      `insert into public.expenses(id, user_id, household_id, privacy_scope, date, amount_cents,
+         currency, category, type, parent_recurring_id, scheduled_occurrence_date, created_at, updated_at)
+       values ($1, $2, $3, 'full', '2027-01-02', 90000, 'EUR', 'rent', 'expense', $4, '2026-12-28', now(), now())`,
+      [id, ids.alice, householdId, row.aliceTemplate],
+    );
+    assert.deepEqual(await spent(), [december, january + 90000]);
+    const [dueMonth] = await read(...months[0]);
+    const [paidMonth] = await read(...months[1]);
+    assert.ok(!dueMonth.some((item) => item.id === id));
+    const listed = paidMonth.find((item) => item.id === id);
+    assert.equal(listed.date, "2027-01-02");
+    assert.equal(listed.scheduled_occurrence_date, "2026-12-28");
+  }
+});
+
 test("the first page of a long history reads the feed index and stops", async (t) => {
   const db = await before(t);
   await db.exec(contract);

@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as emailImport from "../supabase/functions/shared/email-import.ts";
+import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
 import * as eventState from "../supabase/functions/shared/email-import-event-state.ts";
 import * as senderVerification from "../supabase/functions/shared/email-sender-verification.ts";
 import * as merchantPolicy from "../supabase/functions/shared/merchant-auto-resolution-policy.ts";
@@ -53,6 +54,7 @@ function harness(options = {}) {
   const storedRows = []; // transactions the batch stored, by request key
   const reviewEmails = []; // parameters of each review-required email
   const unavailableEmails = []; // parameters of each import-unavailable email
+  const followupEmails = []; // parameters of each follow-up email
   const failedEmails = new Set(options.failedEmails ?? []);
   const failUsers = new Set(options.failUsers ?? []);
   let authorizationReads = 0;
@@ -216,6 +218,36 @@ function harness(options = {}) {
   };
   const exports = {};
   const email = { subject: "Import result", html: "Result", text: "Result" };
+  class EmailImportTooManyTransactionsError extends Error {}
+  const textDecisions = () => [
+    ...Array.from({ length: options.extraAccepted ?? 0 }, (_, index) => ({
+      kind: "accept",
+      transaction: { ...transaction, amount: 100 + index },
+    })),
+    ...(options.review
+      ? [{ kind: "review", candidate: transaction, issues: [] }]
+      : []),
+    ...Array.from({ length: options.extraReview ?? 0 }, (_, index) => ({
+      kind: "review",
+      candidate: { ...transaction, amount: 500 + index },
+      issues: [],
+    })),
+    ...(options.review === "only" ? [] : [
+      {
+        kind: "accept",
+        transaction: {
+          ...transaction,
+          ...(options.blocked
+            ? {
+              merchant_auto_resolution_blocked: true,
+              merchant_id: "untrusted",
+              merchant_structured_name: "Wrong",
+            }
+            : {}),
+        },
+      },
+    ]),
+  ];
   const modules = {
     "../shared/merchant-auto-resolution-policy.ts": merchantPolicy,
     "../shared/cors.ts": { corsHeaders: {} },
@@ -236,9 +268,7 @@ function harness(options = {}) {
     "../shared/email-utils.ts": {
       pluralize: (count, singular) => (count === 1 ? singular : `${singular}s`),
     },
-    "../shared/import-dedupe.ts": {
-      buildImportSemanticKey: (value) => JSON.stringify(value),
-    },
+    "../shared/import-dedupe.ts": importDedupe,
     "../shared/email-import.ts": emailImport,
     "../shared/email-import-review.ts": reviewTokens,
     "../shared/email-sender-verification.ts": senderVerification,
@@ -252,41 +282,32 @@ function harness(options = {}) {
       runEnrichedTransactionAnalysis: async ({ body }) =>
         failUsers.has(body.userId)
           ? { success: false, status: 503, error: "AI_TEMPORARILY_UNAVAILABLE" }
-          : { success: true, items: [{ ...transaction }] },
+          : {
+            success: true,
+            // options.files: [{ filename, items }], what each file holds.
+            items: body.attachments
+              ? options.files.find(({ filename }) =>
+                filename === body.attachments[0].filename
+              ).items
+              : options.nothingExtracted
+              ? []
+              : [{ ...transaction }],
+          },
       preserveAnalyzedMerchantIdentity: ({ items }) => items,
     },
     "../shared/email-import-ai-decision.ts": {
-      classifyEmailImportWithAi: async () => [
-        ...Array.from({ length: options.extraAccepted ?? 0 }, (_, index) => ({
+      EmailImportTooManyTransactionsError,
+      classifyEmailImportWithAi: async () => {
+        if (options.tooManyInText) {
+          throw new EmailImportTooManyTransactionsError("Too many in the text");
+        }
+        return options.textItems?.map((item) => ({
           kind: "accept",
-          transaction: { ...transaction, amount: 100 + index },
-        })),
-        ...(options.review
-          ? [{ kind: "review", candidate: transaction, issues: [] }]
-          : []),
-        ...Array.from({ length: options.extraReview ?? 0 }, (_, index) => ({
-          kind: "review",
-          candidate: { ...transaction, amount: 500 + index },
-          issues: [],
-        })),
-        ...(options.review === "only" ? [] : [
-          {
-            kind: "accept",
-            transaction: {
-              ...transaction,
-              ...(options.blocked
-                ? {
-                  merchant_auto_resolution_blocked: true,
-                  merchant_id: "untrusted",
-                  merchant_structured_name: "Wrong",
-                }
-                : {}),
-            },
-          },
-        ]),
-      ],
+          transaction: item,
+        })) ?? textDecisions();
+      },
       emailImportSafeRejectionCodes: () => [],
-      shouldEscalateEmailImportAiFailure: () => true,
+      shouldEscalateEmailImportAiFailure: (count) => count > 0,
     },
     "../shared/user-categories.ts": {
       fetchUserCustomCategories: async () => [],
@@ -310,7 +331,10 @@ function harness(options = {}) {
       withEdgeErrorReporting: (_name, handler) => handler,
     },
     "./email-templates/import-followup-email.ts": {
-      createFollowupEmailBuilder: () => () => email,
+      createFollowupEmailBuilder: () => (params) => {
+        followupEmails.push(params);
+        return email;
+      },
     },
     "./email-templates/import-review-required-email.ts": {
       buildImportReviewRequiredEmail: (params) => {
@@ -336,6 +360,13 @@ function harness(options = {}) {
     "../save-transactions-batch/index.ts": {
       saveTransactionsBatchInternal: async (_, body) => {
         saves.push(body);
+        // Like the real batch: a row equal to one stored by another request is
+        // skipped, once per stored row. Equal rows of one request are kept.
+        const requestKeys = body.transactions.map((row) => row.idempotencyKey);
+        const storedBefore = storedRows.filter((stored) =>
+          body.skipSemanticDuplicates && stored.user_id === body.userId &&
+          !requestKeys.includes(stored.import_request_key)
+        ).map((stored) => stored.semanticKey);
         // options.failSave(body, index) refuses that row (a retryable
         // partial save); every other row is stored under its request key.
         const results = body.transactions.map((row, index) => {
@@ -352,9 +383,20 @@ function harness(options = {}) {
               error: "This import chunk was already saved. Skipping duplicate replay.",
             };
           }
+          const semanticKey = JSON.stringify([
+            row.type, row.amount, row.currency, row.date, row.category,
+            row.description, row.accountId,
+          ]);
+          if (storedBefore.includes(semanticKey)) {
+            storedBefore.splice(storedBefore.indexOf(semanticKey), 1);
+            return {
+              index, id: "", success: false, duplicate: true, duplicateKind: "semantic",
+            };
+          }
           const id = `row-${storedRows.length + 1}`;
           storedRows.push({
             id,
+            semanticKey,
             user_id: body.userId,
             household_id: body.householdId ?? null,
             import_request_key: row.idempotencyKey,
@@ -371,6 +413,7 @@ function harness(options = {}) {
   };
   runInNewContext(compiled.outputText, {
     exports,
+    Error,
     Request,
     Response,
     Headers,
@@ -393,7 +436,13 @@ function harness(options = {}) {
     fetch: async (url) =>
       new Response(
         JSON.stringify(
-          String(url).endsWith("/attachments") ? { data: [] } : {
+          String(url).endsWith("/attachments") ? {
+            data: (options.files ?? []).map(({ filename }) => ({
+              filename,
+              content_type: "application/pdf",
+              download_url: `https://files.example.test/${filename}`,
+            })),
+          } : {
             text: "超市購物：USD 12.50，2026年10月3日",
             headers: { "authentication-results": "dkim=pass" },
           },
@@ -439,6 +488,7 @@ function harness(options = {}) {
     storedRows,
     reviewEmails,
     unavailableEmails,
+    followupEmails,
     events,
     saves,
     emails,
@@ -448,7 +498,7 @@ function harness(options = {}) {
     errors,
     reports,
     logs,
-    async deliver() {
+    async deliver(emailId = "receipt-1") {
       const result = await exports.handleResendInboundWebhook(
         new Request("https://example.test/inbound", {
           method: "POST",
@@ -460,7 +510,7 @@ function harness(options = {}) {
           body: JSON.stringify({
             type: "email.received",
             data: {
-              email_id: "receipt-1",
+              email_id: emailId,
               from: "sender@example.com",
               to: ["files@inbound.moneko.io"],
               created_at: "2026-10-03T12:00:00Z",
@@ -802,4 +852,90 @@ test("a provider outage on the email body is one warning, not a second report fr
   const own = app.reports.filter((report) => report.functionName === "resend-inbound-webhook");
   assert.deepEqual(own.map(({ code, severity, recovery, userId }) => [code, severity, recovery, userId]),
     [["EMAIL_BODY_ANALYSIS_RETRYABLE", "warning", "retrying", userB]]);
+});
+
+const ticket = {
+  type: "expense",
+  amount: 2.5,
+  currency: "EUR",
+  date: "2026-10-03",
+  category: "transport",
+  description: "市バス 乗車券",
+};
+const failedSources = (results) =>
+  Array.from(results).filter(({ success }) => !success)
+    .map(({ filename, error }) => [filename, error]);
+
+test("equal transactions in one email are all saved, and the same email again adds none", async () => {
+  const app = harness({
+    recipients: [userA],
+    textItems: [ticket, ticket],
+    // The first attempt stores only one of them.
+    failSave: (_, index) => index === 1 && app.saves.length === 1,
+  });
+  assert.equal((await app.deliver()).status, 503);
+  assert.equal(app.storedRows.length, 1);
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.storedRows.length, 2, "two tickets are two payments");
+  assert.deepEqual([app.events[0].result.savedCount, app.events[0].result.duplicateCount], [2, 0]);
+
+  assert.equal((await app.deliver()).status, 200);
+  assert.equal(app.storedRows.length, 2, "a repeated webhook stores nothing more");
+  assert.equal((await app.deliver("receipt-2")).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.storedRows.length, 2, "nor does the same email forwarded again");
+  assert.deepEqual([app.events[1].result.savedCount, app.events[1].result.duplicateCount], [0, 2]);
+});
+
+test("equal transactions of the files are all saved; the text repeating them is not a second payment", async () => {
+  const files = [
+    { filename: "a.pdf", items: [ticket, ticket] },
+    { filename: "b.pdf", items: [ticket] },
+  ];
+  for (const [inText, saved] of [[1, 3], [3, 3], [4, 4]]) {
+    const app = harness({ recipients: [userA], files, textItems: Array(inText).fill(ticket) });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.equal(app.storedRows.length, saved, `${inText} in the text`);
+  }
+});
+
+test("equal transactions held for a left Space all wait for a destination", async () => {
+  const app = harness({ recipients: [userB], leftSpace: true, textItems: [ticket, ticket] });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.reviews.map(({ items }) => items.length), [2]);
+});
+
+test("the reply names the files after the fifth, which are not read", async () => {
+  const files = Array.from({ length: 7 }, (_, index) => ({
+    filename: `票据-${index + 1}.pdf`,
+    items: [{ ...ticket, amount: index + 1 }],
+  }));
+  const skipped = [6, 7].map((number) => [
+    `票据-${number}.pdf`,
+    "Not imported. Moneko reads up to 5 files per email. Forward this file in another email.",
+  ]);
+  const app = harness({ recipients: [userA], files, textItems: [] });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.storedRows.length, 5);
+  assert.deepEqual(app.followupEmails.map(({ attachmentResults }) => failedSources(attachmentResults)), [skipped]);
+
+  const reviewed = harness({ recipients: [userA], files, review: "only" });
+  assert.equal((await reviewed.deliver()).status, 200, JSON.stringify(reviewed.errors));
+  assert.deepEqual(reviewed.reviewEmails.map(({ attachmentResults }) => failedSources(attachmentResults)), [skipped],
+    "also when the reply asks for a review");
+});
+
+test("a text with too many transactions is answered with the reason, and not retried or reported as a defect", async () => {
+  for (const nothingExtracted of [false, true]) {
+    const app = harness({ recipients: [userA], tooManyInText: true, nothingExtracted });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.equal(app.storedRows.length, 0);
+    assert.deepEqual([app.events[0].status, app.events[0].error_text], ["failed", "Too many in the text"]);
+    assert.deepEqual(app.followupEmails.map(({ attachmentResults }) => failedSources(attachmentResults)),
+      [[["Email body", "Too many in the text"]]]);
+    assert.deepEqual(app.reports, []);
+  }
+  const app = harness({ recipients: [userA], tooManyInText: true, files: [{ filename: "a.pdf", items: [ticket] }] });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.equal(app.storedRows.length, 1, "the file is imported");
+  assert.deepEqual(failedSources(app.followupEmails[0].attachmentResults), [["Email body", "Too many in the text"]]);
 });

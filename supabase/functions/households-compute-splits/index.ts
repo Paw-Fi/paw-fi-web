@@ -10,6 +10,7 @@ import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.
 import {
   commitHouseholdSplitRecords,
   expectedSplitParentFromTransaction,
+  percentagesTotalHundred,
 } from "../shared/household-auto-split.ts";
 import {
   isPrivateToAnotherMember,
@@ -425,12 +426,10 @@ serve(withEdgeErrorReporting("households-compute-splits", async (req) => {
       }));
     } else if (split_type === "percentage") {
       // Percentage split: validate percentages sum to 100
-      const totalPercentage = splits.reduce(
-        (sum, split) => sum + (split.percentage || 0),
-        0,
-      );
+      const weights = splits.map((split) => split.percentage || 0);
 
-      if (Math.abs(totalPercentage - 100) > 0.01) {
+      if (!percentagesTotalHundred(weights)) {
+        const totalPercentage = weights.reduce((sum, value) => sum + value, 0);
         return new Response(
           JSON.stringify({
             error: `Percentages must sum to 100, got ${totalPercentage}`,
@@ -442,7 +441,6 @@ serve(withEdgeErrorReporting("households-compute-splits", async (req) => {
         );
       }
 
-      const weights = splits.map((split) => split.percentage || 0);
       const allocatedCents = allocateCentsByWeights(
         total_amount_cents,
         weights,

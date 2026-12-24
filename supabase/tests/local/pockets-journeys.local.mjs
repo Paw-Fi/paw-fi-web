@@ -284,10 +284,10 @@ test("regression: month saves create, edit and delete Pockets while every reader
 test("regression: changing the financial month start day moves Pocket cycle boundaries without rewriting saved months", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const groceries = (amount, date) => spend(owner, { amount, category: "groceries", date });
-  const plan = (revision, month) => ({
+  const plan = (revision, month, id = "optimistic-groceries") => ({
     month, revision, snapshot: {
       totalBudgetCents: 10000,
-      pockets: [{ id: "optimistic-groceries", name: "Groceries", budgetAmountCents: 10000, categories: ["groceries"] }],
+      pockets: [{ id, name: "Groceries", budgetAmountCents: 10000, categories: ["groceries"] }],
     },
   });
   const saved = await save(owner, plan(0, "2026-09-01"));
@@ -307,7 +307,10 @@ test("regression: changing the financial month start day moves Pocket cycle boun
   assert.equal(august.total_spend_cents, 3500, "August's cycle now ends on September 14");
 
   // Mobile sends the cycle start; it is the same scoped month and revision.
-  const resaved = await save(owner, plan(1, "2026-09-15"));
+  // As in the apps, the saved Pocket is sent with its server ID: a second new
+  // Pocket with its name is refused (20261226060500).
+  const savedId = saved.canonicalPocketIds["optimistic-groceries"];
+  const resaved = await save(owner, plan(1, "2026-09-15", savedId));
   assert.equal(resaved.budgetId, saved.budgetId);
   assert.equal(resaved.revision, 2);
   const conflict = await rpc(owner, "save_pockets_month_v1", saveArgs(owner, plan(1, "2026-09-20")));

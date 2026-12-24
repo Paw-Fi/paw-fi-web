@@ -840,13 +840,6 @@ serve(withEdgeErrorReporting("create-checkout-session-by-email", async (req: Req
         } else {
           sessionConfig.allow_promotion_codes = false;
         }
-        // Add reassurance copy only for trial checkout
-        sessionConfig.custom_text = {
-          submit: {
-            message:
-              "No credit card required. You will not be charged and access pauses automatically after the 30‑day trial.",
-          },
-        };
       } else {
         console.log(
           "User is NOT eligible for trial - require payment immediately",

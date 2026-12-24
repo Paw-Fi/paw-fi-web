@@ -255,6 +255,13 @@ async function fixture(realWriter = false) {
       ),
     );
   }
+  await db.exec(
+    await Deno.readTextFile(
+      migrationFixtureURL(
+        "20261226010000_bank_spending_survives_disconnect.sql",
+      ),
+    ),
+  );
   return db;
 }
 
@@ -352,7 +359,11 @@ Deno.test("notification recurring: completed income confirms a native-currency a
   }
 });
 
-async function importPayment(db: PGlite, pending = false) {
+async function importPayment(
+  db: PGlite,
+  pending = false,
+  category: string | null = "GENERAL_SERVICES",
+) {
   await db.exec(
     `insert into public.expenses(id,user_id,account_id,bank_account_id,provider,provider_transaction_id,
     date,amount_cents,currency,type,provider_pending,analytics_is_final,raw_provider_payload)
@@ -362,7 +373,11 @@ async function importPayment(db: PGlite, pending = false) {
       '2024-09-23', 11760, 'CAD', 'expense', ${pending}, ${!pending},
       '{"transaction_id":"${
         pending ? "pending-payment" : "bank-payment"
-      }","pending":${pending},"amount":117.60,"personal_finance_category":{"primary":"GENERAL_SERVICES","confidence_level":"VERY_HIGH"}}');`,
+      }","pending":${pending},"amount":117.60,"personal_finance_category":${
+      category
+        ? `{"primary":"${category}","confidence_level":"VERY_HIGH"}`
+        : "null"
+    }}');`,
   );
 }
 
@@ -434,24 +449,33 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "bank recurring: disconnected imported history is reused by manual confirmation",
-  async () => {
-    const db = await fixture();
-    try {
-      await importPayment(db);
-      await db.exec(`update expenses set bank_account_id = null,
-      provider_fields = jsonb_build_object('bank_account_id', '${bank}')
-      where id = '${imported}'; delete from bank_accounts where id = '${bank}'`);
-      await manual(db);
-      await manual(db);
-      // Missing bank metadata must not invent a spending classification.
-      await assertOnePayment(db, imported, 0);
-    } finally {
-      await db.close();
-    }
-  },
-);
+for (
+  const [category, spent] of [
+    // The payment counted before the disconnect, so it still does.
+    ["GENERAL_SERVICES", 11760],
+    // Missing bank metadata must not invent a spending classification.
+    [null, 0],
+  ] as const
+) {
+  Deno.test(
+    `bank recurring: disconnected imported history is reused by manual confirmation category=${category}`,
+    async () => {
+      const db = await fixture();
+      try {
+        await importPayment(db, false, category);
+        await db.exec(`update expenses set bank_account_id = null,
+        raw_provider_payload = null,
+        provider_fields = jsonb_build_object('bank_account_id', '${bank}')
+        where id = '${imported}'; delete from bank_accounts where id = '${bank}'`);
+        await manual(db);
+        await manual(db);
+        await assertOnePayment(db, imported, spent);
+      } finally {
+        await db.close();
+      }
+    },
+  );
+}
 
 Deno.test(
   "bank recurring: normalized semi-monthly cadence reconciles without blocking sync",

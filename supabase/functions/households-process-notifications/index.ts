@@ -21,7 +21,7 @@ import {
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
 import { buildSpecialNotificationMessage } from "../shared/notification-special-messages.ts";
-import { getCurrencySymbol } from "../shared/currency-symbols.ts";
+import { formatMoney } from "../shared/currency-symbols.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -934,11 +934,14 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         };
 
         const pushPromises = devices.map(async (device) => {
+          const contact = contacts?.find((row) =>
+            row.user_id === device.user_id
+          );
           const { title, body } = buildQueuedNotificationMessage(
             event,
-            contacts?.find((contact) => contact.user_id === device.user_id)
-              ?.preferred_language,
+            contact?.preferred_language,
             messageNow,
+            contact?.preferred_timezone,
           );
           const send = () => sendFCMv1Notification(
             device.push_token,
@@ -1122,6 +1125,7 @@ function buildQueuedNotificationMessage(
   },
   language = "en",
   now = new Date(),
+  timezone?: string | null,
 ) {
   const { t } = createNotificationTranslator(language);
   let title = "";
@@ -1285,11 +1289,10 @@ function buildQueuedNotificationMessage(
       const acknowledgerName = String(
         payloadExpenseData.acknowledger_name || t("Someone"),
       );
-      const symbol = getCurrencySymbol(
+      const amount = formatMoney(
+        Number(payloadExpenseData.amount_cents ?? 0),
         payloadExpenseData.currency as string | undefined,
       );
-      const cents = Number(payloadExpenseData.amount_cents ?? 0);
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
       const rawCategory = String(payloadExpenseData.category || t("income"));
       const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
       title = acknowledgerName;
@@ -1301,6 +1304,7 @@ function buildQueuedNotificationMessage(
         event.payload ?? {},
         now,
         language,
+        timezone,
       );
       title = recurringReminder.title;
       body = recurringReminder.body;

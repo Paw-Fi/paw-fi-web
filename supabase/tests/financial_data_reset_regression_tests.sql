@@ -148,14 +148,17 @@ from reset_fixture cross join lateral (values (actor), (neighbor)) users(id);
 insert into public.idempotency_keys (user_id, key, result)
 select id, 'reset-fixture:' || id, '{"success":true}'::jsonb
 from reset_fixture cross join lateral (values (actor), (neighbor)) users(id);
--- A notification addressed to the neighbor but referencing a deleted expense
--- must also disappear; an unrelated notification for that neighbor must survive.
+-- The neighbor's notifications survive, also about an entry of the shared
+-- Space, which a reset keeps; the actor's about a Personal entry goes.
 insert into public.notification_events (user_id, event_type, payload)
-select neighbor, 'split_created', jsonb_build_object('expense_id', r.id)
+select neighbor, 'split_created'::public.notification_event_type, jsonb_build_object('expense_id', r.id)
 from reset_fixture cross join reset_import_rows r where r.n = 4
 union all
 select neighbor, 'split_created', '{"fixture":"preserve"}'::jsonb
-from reset_fixture;
+from reset_fixture
+union all
+select actor, 'split_created', jsonb_build_object('expense_id', r.id)
+from reset_fixture cross join reset_import_rows r where r.n = 2;
 
 -- ROLLBACK must not hide an invalid fixture or deferred dependency violation.
 set constraints all immediate;
@@ -174,14 +177,17 @@ create function pg_temp.reset_survivors() returns jsonb language sql as $$
     'members', (select jsonb_agg(to_jsonb(m) order by m.user_id)
       from public.household_members m where m.household_id = f.household),
     'expenses', (select jsonb_agg(to_jsonb(e) order by e.id) from public.expenses e
-      where e.user_id = f.neighbor),
+      where e.user_id = f.neighbor or e.household_id = f.household),
+    'split', (select jsonb_agg(to_jsonb(l) order by l.id) from public.expense_split_lines l
+      where l.split_group_id = f.split_group),
+    'finalized', (select jsonb_agg(to_jsonb(g)) from public.household_settlement_finalized_split_groups g
+      where g.split_group_id = f.split_group),
     'preferences', (select jsonb_agg(to_jsonb(p) order by p.id)
       from public.user_category_preferences p where p.user_id = f.neighbor),
     'idempotency', (select jsonb_agg(to_jsonb(k) order by k.id)
       from public.idempotency_keys k where k.user_id = f.neighbor),
     'notifications', (select jsonb_agg(to_jsonb(n) order by n.id)
-      from public.notification_events n where n.user_id = f.neighbor
-        and n.payload = '{"fixture":"preserve"}'::jsonb)
+      from public.notification_events n where n.user_id = f.neighbor)
   ) from reset_fixture f;
 $$;
 insert into reset_snapshots values ('survivors', pg_temp.reset_survivors());
@@ -229,30 +235,25 @@ begin
     format('attempt %s: removes only remaining personal wallets', p_attempt));
   return next ok(result ? 'primary_wallet_id' and result -> 'primary_wallet_id' = 'null'::jsonb,
     format('attempt %s: no replacement Spending wallet is created', p_attempt));
-  return next is((select count(*) from public.expenses where user_id = f.actor),
-    0::bigint, format('attempt %s: all years, shared and deleted expenses removed', p_attempt));
+  return next is((select count(*) from public.expenses where user_id = f.actor and household_id is null),
+    0::bigint, format('attempt %s: all years of Personal, also deleted expenses, removed', p_attempt));
+  return next is((select count(*) from public.expenses where user_id = f.actor and household_id = f.household),
+    1500::bigint, format('attempt %s: everything recorded in the shared Space stays', p_attempt));
   return next is((select count(*) from public.accounts
     where user_id = f.actor and household_id is null), 0::bigint,
     format('attempt %s: legacy system wallet is removed too', p_attempt));
   return next is((select count(*) from public.recurring_occurrences where recurring_id = f.recurring),
     0::bigint, format('attempt %s: restrictive recurring dependencies removed', p_attempt));
-  return next is((select count(*) from public.expense_split_groups where id = f.split_group),
-    0::bigint, format('attempt %s: dependent split group removed', p_attempt));
-  return next is((select count(*) from public.expense_split_lines where split_group_id = f.split_group),
-    0::bigint, format('attempt %s: dependent split lines removed for both users', p_attempt));
-  return next is((select count(*) from public.household_settlement_finalized_split_groups
-    where split_group_id = f.split_group), 0::bigint,
-    format('attempt %s: split finalization dependency removed', p_attempt));
   return next is((select count(*) from public.notification_events
-    where payload ->> 'expense_id' in (select id::text from reset_import_rows)),
-    0::bigint, format('attempt %s: expense-linked notifications removed across recipients', p_attempt));
+    where payload ->> 'expense_id' in (select id::text from reset_import_rows where n % 4 <> 0)),
+    0::bigint, format('attempt %s: notifications of removed expenses are removed', p_attempt));
   return next is((select count(*) from public.user_category_preferences where user_id = f.actor),
     0::bigint, format('attempt %s: category preference artifacts removed', p_attempt));
   return next is((select count(*) from public.idempotency_keys where user_id = f.actor),
     0::bigint, format('attempt %s: actor idempotency artifacts removed', p_attempt));
   return next is(pg_temp.reset_survivors(),
     (select payload from reset_snapshots where name = 'survivors'),
-    format('attempt %s: login/profile, neighbor records and shared wallet unchanged', p_attempt));
+    format('attempt %s: login/profile, neighbor records and the shared Space with its split unchanged', p_attempt));
   return next ok(exists (select 1 from public.users where id = f.actor
     and financial_data_reset_at is not null
     and financial_data_reset_at = (result ->> 'financial_data_reset_at')::timestamptz),

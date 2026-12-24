@@ -6,6 +6,7 @@ import {
   resolveBotSpaceScope,
   resolveMemberIdByName,
 } from "./household-utils.ts";
+import { percentagesTotalHundred } from "../household-auto-split.ts";
 import { createHouseholdInvite } from "../household-invites.ts";
 import { resolveUserDisplayName } from "../user-display-name.ts";
 import {
@@ -145,17 +146,14 @@ async function resolveDefaultSplitConfig(params: {
       `A default split must give a ${valueKey} value for every member of this space: ${memberNames}.`,
     );
   }
-  const total = memberSplits.reduce(
-    (sum, split) => sum + Number(split[valueKey]),
-    0,
-  );
-  if (splitType === "percentage" && Math.abs(total - 100) > 0.01) {
+  const values = memberSplits.map((split) => Number(split[valueKey]));
+  if (splitType === "percentage" && !percentagesTotalHundred(values)) {
     return toolRefusal(
       "SPLIT_RULE",
       "The percentages of a default split must total 100.",
     );
   }
-  if (splitType === "shares" && total <= 0) {
+  if (splitType === "shares" && !values.some((value) => value > 0)) {
     return toolRefusal("SPLIT_RULE", "At least one member must have a share.");
   }
   return { value: { splitType, memberSplits } };

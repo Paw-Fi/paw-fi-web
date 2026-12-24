@@ -204,11 +204,10 @@ const capture = (overrides = {}) => ({
 const claims = (userId) => sqlJson(`select status, expense_id, result from public.notification_capture_classifications
   where user_id = ${literal(userId)}`);
 
-test("contracts: \"classify-notification-capture\" refuses unentitled, disabled, malformed and foreign-scope captures before any claim or save", { timeout: 180_000 }, async () => {
+test("contracts: \"classify-notification-capture\" refuses unentitled, disabled, malformed and foreign-wallet captures before any claim or save", { timeout: 180_000 }, async () => {
   const user = await actor();
   const other = await actor();
   const foreignWallet = await wallet(other);
-  const foreignSpace = await sharedSpace(other, []);
 
   assert.equal((await call(null, "classify-notification-capture", capture())).status, 401);
   await refused(user, "classify-notification-capture", "{", 400);
@@ -225,7 +224,6 @@ test("contracts: \"classify-notification-capture\" refuses unentitled, disabled,
   ]) {
     assert.equal((await refused(user, "classify-notification-capture", capture(overrides), 400)).error, error);
   }
-  assert.equal((await refused(user, "classify-notification-capture", capture({ householdId: foreignSpace }), 403)).code, "UNAUTHORIZED");
   await ok(user, "update-wallet-capture-setting", { enabled: false });
   assert.equal((await refused(user, "classify-notification-capture", capture(), 403)).error, "Wallet capture is disabled");
 
@@ -323,6 +321,11 @@ test("contracts: Siri saves through \"save-expense\" once per item, and \"siri-a
   const set = await ok(user, "siri-assistant", { action: "budget.set_total", amount: 300, currency: "EUR", periodMonth: "2026-10" });
   assert.equal(set.data.status, "complete");
   assert.deepEqual(await budgets(), [{ user_id: user.id, household_id: null, currency: "EUR", total_budget_cents: 30_000 }]);
+  // Without a currency the budget is in the user's own.
+  await sql(`insert into public.user_contacts (user_id, preferred_currency) values (${literal(user.id)}, 'EUR')
+    on conflict (user_id) do update set preferred_currency = 'EUR'`);
+  await ok(user, "siri-assistant", { action: "budget.set_total", amount: 400, periodMonth: "2026-10" });
+  assert.deepEqual(await budgets(), [{ user_id: user.id, household_id: null, currency: "EUR", total_budget_cents: 40_000 }]);
 });
 
 test("regression: \"save-expense\" and \"save-income\" never store a currency nobody chose as the user's preferred one", { timeout: 120_000 }, async () => {
@@ -700,12 +703,11 @@ const walletCapture = (overrides = {}, transaction = {}) => ({
 const captureEvents = (userId) => sqlJson(`select status, expense_id from public.wallet_capture_events
   where user_id = ${literal(userId)} order by created_at`);
 
-test("contracts: \"save-wallet-transaction\" stores a capture once, only in a matching wallet and a Space the user belongs to, and replays return the stored row", { timeout: 240_000 }, async () => {
+test("contracts: \"save-wallet-transaction\" stores a capture once, only in a matching wallet, and replays return the stored row", { timeout: 240_000 }, async () => {
   const user = await actor();
   const other = await actor();
   const eur = await wallet(user);
   const foreign = await wallet(other);
-  const foreignSpace = await sharedSpace(other, []);
 
   assert.equal((await refused(user, "save-wallet-transaction", walletCapture({ accountId: eur.id }), 403)).code, "SUBSCRIPTION_REQUIRED");
   assert.deepEqual(await rowsOf(user.id), [], "an unentitled capture saves nothing");
@@ -718,14 +720,12 @@ test("contracts: \"save-wallet-transaction\" stores a capture once, only in a ma
     [walletCapture({ accountId: foreign.id }), 400, "another user's wallet"],
     [walletCapture({ accountId: eur.id }, { currency: "USD" }), 400, "a USD capture never binds the EUR wallet"],
     [walletCapture({}, { currency: "XYZ" }), 400, "an unsupported currency"],
-    [walletCapture({ householdId: foreignSpace }), 403, "a Space the user does not belong to"],
   ]) {
     const reply = await call(user, "save-wallet-transaction", body);
     assert.equal(reply.status, status, `${what}: ${reply.status} ${reply.text.slice(0, 200)}`);
     assert.notEqual(reply.body?.success, true, what);
   }
   assert.deepEqual(await rowsOf(user.id), []);
-  assert.deepEqual(await sqlJson(`select id from public.expenses where household_id = ${literal(foreignSpace)}`), []);
   assert.deepEqual(await captureEvents(user.id), [], "refused captures leave no claim behind");
   assert.equal(await walletBalance(user, eur.id), 10_000);
   assert.equal(await walletBalance(other, foreign.id), 10_000);
@@ -756,7 +756,25 @@ test("contracts: \"save-wallet-transaction\" stores a capture once, only in a ma
   assert.equal(await walletBalance(user, eur.id), 10_000 - 2340 + 10_000);
 });
 
-test("regression: a \"save-wallet-transaction\" capture replayed after leaving its Space says it was saved; one never stored is still UNAUTHORIZED", { timeout: 240_000 }, async () => {
+test("regression: a \"save-wallet-transaction\" capture whose wallet was archived or deleted is saved once, with no wallet, even beside an active primary wallet", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const primary = await wallet(user);
+  const removed = [["archive-wallet", await wallet(user)], ["delete-wallet", await wallet(user)]];
+  for (const [remove, { id: accountId }] of removed) {
+    const known = new Set((await rowsOf(user.id)).map(({ id }) => id));
+    await ok(user, remove, { accountId, confirmDestructiveDelete: true });
+    const body = walletCapture({ accountId });
+    const saved = await ok(user, "save-wallet-transaction", body);
+    assert.equal((await ok(user, "save-wallet-transaction", body)).data.id, saved.data.id);
+    const added = (await rowsOf(user.id)).filter(({ id }) => !known.has(id));
+    assert.deepEqual(added.map(({ id, account_id, currency, amount_cents }) => [id, account_id, currency, amount_cents]),
+      [[saved.data.id, null, "EUR", 2340]], remove);
+  }
+  assert.equal(await walletBalance(user, primary.id), 10_000, "the primary wallet does not stand in");
+});
+
+test("regression: a \"save-wallet-transaction\" capture replayed after leaving its Space says it was saved; one never stored is saved to Personal with no wallet", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const user = await actor();
   const householdId = await sharedSpace(owner, [user]);
@@ -771,11 +789,16 @@ test("regression: a \"save-wallet-transaction\" capture replayed after leaving i
     success: false, code: "SAVED_NOT_ACCESSIBLE",
     error: "This was already saved in a Space you can no longer access.",
   });
-  assert.equal((await refused(user, "save-wallet-transaction", walletCapture({ householdId }), 403)).code, "UNAUTHORIZED");
   assert.deepEqual(await rowsOf(user.id), before);
+  const unsaved = walletCapture({ householdId }, { amount: 5 });
+  const saved = await ok(user, "save-wallet-transaction", unsaved);
+  assert.equal((await ok(user, "save-wallet-transaction", unsaved)).data.id, saved.data.id);
+  assert.deepEqual((await rowsOf(user.id)).filter(({ id }) => id !== before[0].id)
+    .map(({ id, household_id, account_id, amount_cents }) => [id, household_id, account_id, amount_cents]),
+  [[saved.data.id, null, null, 500]]);
 });
 
-test("regression: a \"classify-notification-capture\" notification replayed after leaving its Space says it was saved; one never stored is UNAUTHORIZED", { timeout: 240_000 }, async () => {
+test("regression: a \"classify-notification-capture\" notification replayed after leaving its Space says it was saved; one never stored is read for Personal", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const user = await actor();
   const householdId = await sharedSpace(owner, [user]);
@@ -796,8 +819,10 @@ test("regression: a \"classify-notification-capture\" notification replayed afte
     success: false, code: "SAVED_NOT_ACCESSIBLE",
     error: "This was already saved in a Space you can no longer access.",
   });
-  assert.equal((await refused(user, "classify-notification-capture", capture({ householdId }), 403)).code, "UNAUTHORIZED");
-  assert.deepEqual(await claims(user.id), [], "no refused capture is claimed or sent to a model");
+  assert.deepEqual(await claims(user.id), [], "a capture already stored is not claimed or sent to a model");
+  // Local has no model: being asked to retry says it was not refused.
+  const unsaved = await call(user, "classify-notification-capture", capture({ householdId }));
+  assert.deepEqual([unsaved.status, unsaved.body.code], [503, "CLASSIFICATION_RETRYABLE"]);
   assert.deepEqual(await rowsOf(user.id), before);
 });
 
@@ -855,7 +880,11 @@ for (const isPortfolio of [false, true]) {
       assert.deepEqual(inSpace, []);
       assert(claimed.every(({ status }) => status !== "processing"), "a refused capture releases its claim");
     }
-    assert.deepEqual(await rowsOf(member.id), [], "and nothing falls back to Personal");
+    assert.deepEqual(await rowsOf(member.id), [], "the interrupted attempt stores nothing");
+    // The device sends it again: saved to Personal, with no wallet.
+    const retried = await ok(member, "save-wallet-transaction", body);
+    assert.deepEqual((await rowsOf(member.id)).map(({ id, household_id, account_id }) => [id, household_id, account_id]),
+      [[retried.data.id, null, null]]);
   });
 }
 

@@ -1451,7 +1451,7 @@ test("regression: a split edit with an empty income source (\"update-expense\") 
   assert.deepEqual(await splitCents(bonus.id), [2500, 2500]);
 });
 
-test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) count their lead from the owner's local day, once", { timeout: 240_000 }, async () => {
+test("regression: configured recurring reminders (\"check_recurring_reminders\", pg_cron every 10 minutes) are sent at 09:00 on each recipient's own clock, once", { timeout: 240_000 }, async () => {
   const kolkata = await actor();
   const losAngeles = await actor();
   const utc = await actor();
@@ -1477,31 +1477,26 @@ test("regression: configured recurring reminders (\"check_recurring_reminders\",
     .map((event) => `${names.find((name) => rows[name].id === event.series)}>${who[event.user_id]}@${event.day}`).sort();
   const run = (instant) => sql(`select public.check_recurring_reminders(${literal(instant)}::timestamptz)`);
 
-  // "1 day before" opens at 00:00 on the 14th in the owner's zone, never earlier.
-  // Kolkata 23:50 on the 13th: nothing yet.
-  await run("2027-01-13T18:20:00Z");
+  // "1 day before" is sent at 09:00 on the 14th in the recipient's zone, never earlier.
+  // Kolkata 08:50 on the 14th: nothing yet.
+  await run("2027-01-14T03:20:00Z");
   assert.deepEqual(await state(), []);
-  // Kolkata 00:00 on the 14th: the Kolkata series, and the Space series for every member.
-  await run("2027-01-13T18:30:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`]);
-  // 00:00Z on the 14th is 16:00 on the 13th in Los Angeles: too early there.
-  await run("2027-01-14T00:00:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `space>losAngeles@${day}`, `utc>utc@${day}`]);
-  await run("2027-01-14T07:50:00Z");
-  assert.equal((await state()).filter((entry) => entry.startsWith("losAngeles>")).length, 0, "23:50 on the 13th in Los Angeles");
-  await run("2027-01-14T08:00:00Z");
-  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `losAngeles>losAngeles@${day}`, `space>kolkata@${day}`,
-    `space>losAngeles@${day}`, `utc>utc@${day}`]);
-  // "2 hours before" is 22:00 on the 14th in Los Angeles (06:00Z on the 15th), not 22:00Z on the 14th.
-  await run("2027-01-15T05:50:00Z");
-  assert.equal((await state()).filter((entry) => entry.startsWith("losAngelesHours>")).length, 0);
-  await run("2027-01-15T06:00:00Z");
-  assert.deepEqual((await state()).filter((entry) => entry.startsWith("losAngelesHours>")), [`losAngelesHours>losAngeles@${day}`]);
+  // Kolkata 09:00: the Kolkata series, and the Space series for the member there.
+  await run("2027-01-14T03:30:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`]);
+  await run("2027-01-14T09:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `space>kolkata@${day}`, `utc>utc@${day}`]);
+  await run("2027-01-14T16:50:00Z");
+  assert.equal((await state()).filter((entry) => entry.includes(">losAngeles@")).length, 0, "08:50 on the 14th in Los Angeles");
+  // Los Angeles 09:00. "2 hours before" a date without a time is sent on the same day, at the same time.
+  await run("2027-01-14T17:00:00Z");
+  assert.deepEqual(await state(), [`kolkata>kolkata@${day}`, `losAngeles>losAngeles@${day}`, `losAngelesHours>losAngeles@${day}`,
+    `space>kolkata@${day}`, `space>losAngeles@${day}`, `utc>utc@${day}`]);
 
   // Every later run, including the ones above again, queues nothing twice.
   const settled = await state();
   assert.equal(settled.length, 6);
-  for (const instant of ["2027-01-13T18:30:00Z", "2027-01-14T08:00:00Z", "2027-01-15T06:00:00Z", "2027-01-15T06:10:00Z", "2027-01-15T12:00:00Z"]) {
+  for (const instant of ["2027-01-14T03:30:00Z", "2027-01-14T09:10:00Z", "2027-01-14T17:00:00Z", "2027-01-15T06:00:00Z", "2027-01-15T17:00:00Z"]) {
     await run(instant);
   }
   assert.deepEqual(await state(), settled);
@@ -1693,7 +1688,7 @@ test("regression: without history a start-date change (\"update-expense\") moves
 // projected again next to the payment: a double count in Pockets.
 const excludedDates = async (caller, seriesId) =>
   [...((await template(caller, seriesId)).recurrence_rule.excluded_dates ?? [])].sort();
-// The read wallets-overview and month reviews use for dated series: [date, amount].
+// The read month reviews use for dated series: [date, amount].
 const projectedRpc = async (caller, seriesId, start, endExclusive, householdId = null) =>
   unwrap(await caller.client.rpc("get_projected_scoped_recurring_expenses_v1", {
     p_user_id: caller.id, p_scope: householdId ? "household" : "personal", p_household_id: householdId,
@@ -2061,35 +2056,39 @@ test("contracts: a new future amount on a split Space series (\"update-recurring
   assert.deepEqual(await ruleAfter(creator, gym.id), { has_dated_terms: true, excluded_dates: [due] });
   assert.deepEqual(await ruleAfter(creator, gym.id), await ruleAfter(creator, solo.id));
 
-  // Members who left: the series editor keeps a former member's line, so does
-  // a new future amount. A payer who left cannot be re-split by the editor
-  // either, so that request is refused finally and nothing is recorded.
+  // A member who left: their share goes to the others in their proportions, and
+  // a new future amount follows that split (20261226032000).
   const water = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
   const waterTwin = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities" });
   const phone = await series(creator, { anchor: due, amount: 20, householdId, category: "utilities", payerUserId: leaver.id });
+  const heating = await series(creator, { anchor: due, amount: 40, householdId, category: "utilities", customSplits: custom([1600, 800, 800, 800]) });
   unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", leaver.id));
+  const staying = [owner, member, creator];
+  const waterLeft = await templateSplit(water.id);
+  assert.deepEqual([Object.values(waterLeft.lines).sort(), waterLeft.lines[leaver.id]], [[666, 667, 667], undefined]);
+  assert.deepEqual(centsOf(staying, (await templateSplit(heating.id)).lines), [2000, 1000, 1000]);
   await ok(creator, "confirm-recurring-occurrence", confirmation(water.id, due, { amount: 20.02, updateFutureAmount: true }));
   await ok(creator, "update-expense", { expenseId: waterTwin.id, updates: { amount_cents: 2002 } });
   const waterAfter = await templateSplit(water.id);
   assert.equal(waterAfter.total, 2002);
-  assert.deepEqual(Object.values(waterAfter.lines).sort(), [500, 500, 501, 501]);
-  assert.equal(typeof waterAfter.lines[leaver.id], "number", "the former member's line is kept");
-  assert.deepEqual(centsOf(everyone, waterAfter.lines), centsOf(everyone, (await templateSplit(waterTwin.id)).lines));
+  assert.deepEqual(Object.values(waterAfter.lines).sort(), [667, 667, 668]);
+  assert.deepEqual(centsOf(staying, waterAfter.lines), centsOf(staying, (await templateSplit(waterTwin.id)).lines));
 
-  const phoneBefore = await templateSplit(phone.id);
-  assert.equal(phoneBefore.payer, leaver.id);
-  const stale = { amount: 25, updateFutureAmount: true };
-  assert.equal((await refused(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, stale), 400)).code,
-    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
-  assert.deepEqual(await ledger(creator, phone.id), []);
-  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
-  // The payment itself is still recorded without the future amount.
-  await ok(owner, "confirm-recurring-occurrence", confirmation(phone.id, due, { amount: 25 }));
-  assert.equal((await refused(owner, "update-recurring-occurrence",
-    { recurringId: phone.id, scheduledOccurrenceDate: due, amount: 26, updateFutureAmount: true }, 400)).code,
-    "OCCURRENCE_SHARED_SPLIT_REVIEW_REQUIRED");
-  assert.deepEqual(await paymentsOf(creator, phone.id), [["confirmed", 2500]]);
-  assert.deepEqual(await templateSplit(phone.id), phoneBefore);
+  // The payer left: the series has none, also after an amount edit, and
+  // whoever confirms a payment paid it, even when the request (queued before
+  // the leave) still names the former member and their share.
+  assert.equal((await templateSplit(phone.id)).payer, null);
+  await ok(creator, "update-expense", { expenseId: phone.id, updates: { amount_cents: 2100 } });
+  assert.equal((await templateSplit(phone.id)).payer, null);
+  const queued = (await ok(member, "confirm-recurring-occurrence", confirmation(phone.id, due, {
+    amount: 40, payerUserId: leaver.id, customSplits: custom([1600, 800, 800, 800]),
+    // This slot was due before the amount edit above, so it keeps 20.00.
+    expectedTerms: { amount_cents: 2000, currency: "EUR", account_id: null },
+  }))).data;
+  const [paidGroup] = await sqlJson(`select payer_user_id from public.expense_split_groups where id = ${literal(queued.split_group_id)}`);
+  assert.equal(paidGroup.payer_user_id, member.id);
+  assert.deepEqual((await groupLines(queued.split_group_id)).map(({ cents }) => cents), [1000, 1000, 2000]);
+  assert.deepEqual(await paymentsOf(creator, phone.id), [["confirmed", 4000]]);
 });
 
 test("contracts: a new future amount keeps percentage and shares splits like the series editor and refuses a settled split (\"confirm-recurring-occurrence\", \"update-recurring-occurrence\")", { timeout: 300_000 }, async () => {
@@ -2821,4 +2820,25 @@ test("regression: the one-time repair (20261222167000) makes slots due since 202
   await pay(recent.id, "2026-09-23");
   await pay(upcoming.id, early, today());
   assert.equal(await balance(owner, cash.id), before.money.balance - 4000);
+});
+
+test("regression: a paid occurrence is edited (\"update-recurring-occurrence\") on the user's own day, and one paid ahead keeps its date", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  await ok(owner, "update-preferred-timezone", { timezone: "Pacific/Kiritimati" });
+  // UTC+14: from 10:00 UTC on this is already the server's tomorrow.
+  const paidDate = localToday(14);
+  const gym = await series(owner, { anchor: addDays(paidDate, -2), frequency: "daily", amount: 15.99 });
+  await ok(owner, "confirm-recurring-occurrence", confirmation(gym.id, addDays(paidDate, -1), { amount: 15.99, paidDate }));
+  const edit = (body) => ok(owner, "update-recurring-occurrence", { recurringId: gym.id, scheduledOccurrenceDate: addDays(paidDate, -1), ...body });
+  let { transaction } = (await edit({ amount: 17.99, paidDate })).data;
+  assert.deepEqual([Number(transaction.amount_cents), transaction.date], [1799, paidDate]);
+
+  // Recorded ahead of its day (or by a member in a later zone): the amount is still editable, a new future date is not.
+  const ahead = addDays(paidDate, 3);
+  await sql(`update public.expenses set date = ${literal(ahead)} where id = ${literal(transaction.id)}`);
+  ({ transaction } = (await edit({ amount: 18.5 })).data);
+  assert.deepEqual([Number(transaction.amount_cents), transaction.date], [1850, ahead]);
+  assert.equal((await refused(owner, "update-recurring-occurrence", {
+    recurringId: gym.id, scheduledOccurrenceDate: addDays(paidDate, -1), paidDate: addDays(paidDate, 4),
+  }, 400)).code, "OCCURRENCE_PAID_DATE_IN_FUTURE");
 });

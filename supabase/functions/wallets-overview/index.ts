@@ -8,6 +8,8 @@ import {
 import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
+import { readWalletLedgerPages } from "../shared/wallet-ledger-pages.ts";
+import { bankWalletHistoryStarts } from "../shared/bank-wallet-history-start.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -35,6 +37,7 @@ interface WalletRow {
   exclude_from_analytics: boolean;
   current_balance_cents?: number;
   has_provider_balance?: boolean;
+  bank_history_start?: string | null;
 }
 
 interface WalletTransaction {
@@ -48,34 +51,11 @@ interface WalletTransaction {
   rawText: string | null;
   splitGroupId: string | null;
   walletId: string | null;
+  bankAccountId: string | null;
   type: string;
   analyticsIsFinal: boolean;
   analyticsSpendingMultiplier: number;
   analyticsCountsTowardIncome: boolean;
-}
-
-interface RecurringRule {
-  frequency: string;
-  interval: number;
-  anchorDate: Date;
-  endDate: Date | null;
-  excludedDates: Date[];
-  projectionEnabled: boolean;
-}
-
-interface RecurringTransaction {
-  id: string;
-  userId: string | null;
-  householdId: string | null;
-  date: Date;
-  amountCents: number;
-  currency: string;
-  category: string | null;
-  description: string | null;
-  splitGroupId: string | null;
-  accountId: string | null;
-  type: string;
-  recurrenceRule: RecurringRule | null;
 }
 
 interface WalletTransfer {
@@ -90,11 +70,11 @@ interface WalletTransfer {
 interface WalletSnapshot {
   totalIncomeCents: number;
   totalSpentCents: number;
-  netWorthCents: number;
-  walletBalances: Record<string, number>;
+  /** Null when a counted bank wallet's balance is not known for that month. */
+  netWorthCents: number | null;
+  /** Null: a bank wallet before its first imported entry. */
+  walletBalances: Record<string, number | null>;
 }
-
-const projectedRecurringExpenseIdPattern = /^recurring_(.+)_([0-9]{8})$/;
 
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -136,103 +116,10 @@ function normalizeMonthStart(value: Date): Date {
   return new Date(value.getFullYear(), value.getMonth(), 1);
 }
 
-function monthKey(value: Date): string {
-  return formatDateOnly(normalizeMonthStart(value));
-}
-
-function dateKey(value: Date): string {
-  const year = value.getFullYear().toString().padStart(4, "0");
-  const month = `${value.getMonth() + 1}`.padStart(2, "0");
-  const day = `${value.getDate()}`.padStart(2, "0");
-  return `${year}${month}${day}`;
-}
-
-function buildProjectedRecurringExpenseId(
-  recurringTransactionId: string,
-  occurrenceDate: Date,
-): string {
-  return `recurring_${recurringTransactionId}_${dateKey(occurrenceDate)}`;
-}
-
-function extractRecurringTransactionIdFromProjectedExpenseId(
-  expenseId: string,
-): string | null {
-  const match = projectedRecurringExpenseIdPattern.exec(expenseId);
-  return match?.[1] ?? null;
-}
-
 function toNumber(value: unknown): number {
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function clampDayOfMonth(year: number, month: number, day: number): number {
-  return new Date(year, month, 0).getDate() < day
-    ? new Date(year, month, 0).getDate()
-    : day;
-}
-
-function buildDatePreservingTime(
-  anchor: Date,
-  year: number,
-  month: number,
-  day: number,
-): Date {
-  return new Date(
-    year,
-    month - 1,
-    day,
-    anchor.getHours(),
-    anchor.getMinutes(),
-    anchor.getSeconds(),
-    anchor.getMilliseconds(),
-  );
-}
-
-function addMonthsFromAnchor(anchor: Date, monthsToAdd: number): Date {
-  const newMonth = anchor.getMonth() + 1 + monthsToAdd;
-  const newYear = anchor.getFullYear() + Math.floor((newMonth - 1) / 12);
-  const adjustedMonth = ((((newMonth - 1) % 12) + 12) % 12) + 1;
-  const adjustedDay = clampDayOfMonth(newYear, adjustedMonth, anchor.getDate());
-  return buildDatePreservingTime(anchor, newYear, adjustedMonth, adjustedDay);
-}
-
-function addYearsFromAnchor(anchor: Date, yearsToAdd: number): Date {
-  const newYear = anchor.getFullYear() + yearsToAdd;
-  const adjustedDay = clampDayOfMonth(
-    newYear,
-    anchor.getMonth() + 1,
-    anchor.getDate(),
-  );
-  return buildDatePreservingTime(
-    anchor,
-    newYear,
-    anchor.getMonth() + 1,
-    adjustedDay,
-  );
-}
-
-function minDate(a: Date, b: Date | null): Date {
-  if (b == null) return a;
-  return a.getTime() <= b.getTime() ? a : b;
-}
-
-function firstOnOrAfterDayStep(
-  anchor: Date,
-  rangeStart: Date,
-  stepDays: number,
-): Date {
-  if (stepDays <= 0) return anchor;
-  if (rangeStart.getTime() <= anchor.getTime()) return anchor;
-
-  const diffDays = Math.floor(
-    (rangeStart.getTime() - anchor.getTime()) / 86400000,
-  );
-  const offsetDays = diffDays % stepDays;
-  const deltaDays =
-    offsetDays === 0 ? diffDays : diffDays + (stepDays - offsetDays);
-  return new Date(anchor.getTime() + deltaDays * 86400000);
 }
 
 function resolveTransactionWalletId(
@@ -270,6 +157,43 @@ function buildWalletAvailableMonths(
   return months;
 }
 
+/**
+ * A bank wallet's balance at [endExclusive], worked out backwards from the
+ * balance the bank reports today; null before its first imported entry.
+ *
+ * Only the bank's own rows move its balance: rows added by hand and transfers
+ * recorded in the app are left out. Rows older than the current link no longer
+ * name their bank account (the bank was reconnected), so those all count.
+ */
+function pastBankWalletBalance(
+  wallet: WalletRow,
+  transactions: WalletTransaction[],
+  endExclusive: Date,
+): number | null {
+  const start = parseDateOnly(wallet.bank_history_start);
+  if (!start || start.getTime() >= endExclusive.getTime()) return null;
+  const rows = transactions.filter((row) => row.walletId === wallet.id);
+  const isLinked = (row: WalletTransaction) =>
+    row.bankAccountId != null &&
+    row.bankAccountId === wallet.linked_bank_account_id;
+  const linkedSince = rows.filter(isLinked).reduce(
+    (first, row) => Math.min(first, row.date.getTime()),
+    Infinity,
+  );
+  let balanceCents = toNumber(wallet.current_balance_cents);
+  for (const row of rows) {
+    if (!row.analyticsIsFinal || row.date.getTime() < endExclusive.getTime()) {
+      continue;
+    }
+    if (!isLinked(row) && row.date.getTime() >= linkedSince) continue;
+    const amountCents = Math.abs(row.amountCents);
+    balanceCents += row.type.toLowerCase() === "income"
+      ? -amountCents
+      : amountCents;
+  }
+  return balanceCents;
+}
+
 // Balances are cumulative up to the end of the month; income and spending
 // count only that month (Mobile's buildWalletSnapshot with periodStart).
 function buildWalletSnapshot(
@@ -305,22 +229,22 @@ function buildWalletSnapshot(
     }
   }
 
-  const walletBalances: Record<string, number> = {};
+  const ledgerBalances: Record<string, number> = {};
   for (const wallet of wallets) {
-    walletBalances[wallet.id] = toNumber(wallet.opening_balance_cents);
+    ledgerBalances[wallet.id] = toNumber(wallet.opening_balance_cents);
   }
 
   for (const transaction of filteredTransactions) {
     const resolvedWalletId = resolveTransactionWalletId(transaction, wallets);
-    if (!resolvedWalletId || !(resolvedWalletId in walletBalances)) {
+    if (!resolvedWalletId || !(resolvedWalletId in ledgerBalances)) {
       continue;
     }
 
     const amountCents = Math.abs(transaction.amountCents);
     if (transaction.type.toLowerCase() === "income") {
-      walletBalances[resolvedWalletId] += amountCents;
+      ledgerBalances[resolvedWalletId] += amountCents;
     } else {
-      walletBalances[resolvedWalletId] -= amountCents;
+      ledgerBalances[resolvedWalletId] -= amountCents;
     }
   }
 
@@ -328,25 +252,45 @@ function buildWalletSnapshot(
   // income nor spending.
   for (const transfer of transfers) {
     if (transfer.date.getTime() >= endExclusive.getTime()) continue;
-    if (transfer.fromAccountId in walletBalances) {
-      walletBalances[transfer.fromAccountId] -= transfer.amountCents;
+    if (transfer.fromAccountId in ledgerBalances) {
+      ledgerBalances[transfer.fromAccountId] -= transfer.amountCents;
     }
-    if (transfer.toAccountId in walletBalances) {
-      walletBalances[transfer.toAccountId] += transfer.toAmountCents;
+    if (transfer.toAccountId in ledgerBalances) {
+      ledgerBalances[transfer.toAccountId] += transfer.toAmountCents;
     }
   }
 
-  const netWorthCents = Object.entries(walletBalances).reduce(
-    (sum, [walletId, value]) =>
-      excludedWalletIds.has(walletId) ? sum : sum + value,
-    0,
-  );
+  const walletBalances: Record<string, number | null> = { ...ledgerBalances };
+  for (const wallet of wallets) {
+    if (!wallet.has_provider_balance) continue;
+    walletBalances[wallet.id] = pastBankWalletBalance(
+      wallet,
+      transactions,
+      endExclusive,
+    );
+  }
   return {
     totalIncomeCents,
     totalSpentCents,
-    netWorthCents,
+    netWorthCents: sumWalletBalances(walletBalances, excludedWalletIds),
     walletBalances,
   };
+}
+
+/** A total without one of its wallets would read as 0 for that wallet. */
+function sumWalletBalances(
+  walletBalances: Record<string, number | null>,
+  excludedWalletIds: Set<string>,
+): number | null {
+  return Object.entries(walletBalances).reduce<number | null>(
+    (sum, [walletId, value]) =>
+      excludedWalletIds.has(walletId)
+        ? sum
+        : sum == null || value == null
+        ? null
+        : sum + value,
+    0,
+  );
 }
 
 function applyCurrentWalletBalances(
@@ -367,232 +311,8 @@ function applyCurrentWalletBalances(
   return {
     ...snapshot,
     walletBalances,
-    netWorthCents: Object.entries(walletBalances).reduce(
-      (sum, [walletId, balance]) =>
-        excludedWalletIds.has(walletId) ? sum : sum + balance,
-      0,
-    ),
+    netWorthCents: sumWalletBalances(walletBalances, excludedWalletIds),
   };
-}
-
-function parseRecurringRule(value: unknown): RecurringRule | null {
-  if (value == null) return null;
-
-  let raw: Record<string, unknown> | null = null;
-  if (typeof value === "string") {
-    try {
-      raw = JSON.parse(value) as Record<string, unknown>;
-    } catch {
-      raw = null;
-    }
-  } else if (typeof value === "object") {
-    raw = value as Record<string, unknown>;
-  }
-
-  if (raw == null) return null;
-
-  const frequency = `${raw.frequency ?? ""}`.trim().toLowerCase();
-  const anchorDate = parseDateOnly(raw.anchorDate ?? raw.anchor_date);
-  if (!frequency || anchorDate == null) {
-    return null;
-  }
-
-  const excludedDatesRaw = Array.isArray(raw.excludedDates)
-    ? raw.excludedDates
-    : Array.isArray(raw.excluded_dates)
-      ? raw.excluded_dates
-      : [];
-
-  return {
-    frequency,
-    interval: Math.max(1, Math.trunc(toNumber(raw.interval) || 1)),
-    anchorDate,
-    endDate: parseDateOnly(raw.endDate ?? raw.end_date),
-    projectionEnabled: raw.projection_enabled !== false,
-    excludedDates: excludedDatesRaw
-      .map(parseDateOnly)
-      .filter((value): value is Date => value != null),
-  };
-}
-
-function projectRecurringTransactions(
-  recurringTransactions: RecurringTransaction[],
-  rangeStart: Date,
-  rangeEnd: Date,
-  selectedCurrency: string,
-): WalletTransaction[] {
-  if (rangeEnd.getTime() < rangeStart.getTime()) {
-    return [];
-  }
-
-  const startDay = normalizeDate(rangeStart);
-  const endDay = normalizeDate(rangeEnd);
-  const currencyFilter = selectedCurrency.trim().toUpperCase();
-  const result: WalletTransaction[] = [];
-
-  for (const recurring of recurringTransactions) {
-    if (recurring.currency.trim().toUpperCase() !== currencyFilter) {
-      continue;
-    }
-
-    const rule = recurring.recurrenceRule;
-    if (rule?.projectionEnabled === false) {
-      continue;
-    }
-    const anchor = normalizeDate(rule?.anchorDate ?? recurring.date);
-    const endLocal = rule?.endDate ? normalizeDate(rule.endDate) : null;
-    if (endLocal != null && endLocal.getTime() < startDay.getTime()) {
-      continue;
-    }
-
-    const effectiveEnd = normalizeDate(minDate(endDay, endLocal));
-    if (anchor.getTime() > effectiveEnd.getTime()) {
-      continue;
-    }
-
-    const excludedKeys = new Set(
-      (rule?.excludedDates ?? []).map((value) => dateKey(normalizeDate(value))),
-    );
-    const occurrences: Date[] = [];
-
-    if (rule == null) {
-      if (
-        anchor.getTime() >= startDay.getTime() &&
-        anchor.getTime() <= effectiveEnd.getTime()
-      ) {
-        occurrences.push(anchor);
-      }
-    } else {
-      switch (rule.frequency) {
-        case "daily": {
-          const stepDays = Math.max(1, rule.interval);
-          let current = firstOnOrAfterDayStep(anchor, startDay, stepDays);
-          while (current.getTime() <= effectiveEnd.getTime()) {
-            occurrences.push(normalizeDate(current));
-            current = new Date(current.getTime() + stepDays * 86400000);
-          }
-          break;
-        }
-        case "weekly": {
-          const stepDays = Math.max(1, rule.interval) * 7;
-          let current = firstOnOrAfterDayStep(anchor, startDay, stepDays);
-          while (current.getTime() <= effectiveEnd.getTime()) {
-            occurrences.push(normalizeDate(current));
-            current = new Date(current.getTime() + stepDays * 86400000);
-          }
-          break;
-        }
-        case "biweekly": {
-          let current = firstOnOrAfterDayStep(anchor, startDay, 14);
-          while (current.getTime() <= effectiveEnd.getTime()) {
-            occurrences.push(normalizeDate(current));
-            current = new Date(current.getTime() + 14 * 86400000);
-          }
-          break;
-        }
-        case "monthly": {
-          const stepMonths = Math.max(1, rule.interval);
-          const monthsBetween =
-            (startDay.getFullYear() - anchor.getFullYear()) * 12 +
-            (startDay.getMonth() - anchor.getMonth());
-          let n =
-            monthsBetween <= 0 ? 0 : Math.floor(monthsBetween / stepMonths);
-          let current = addMonthsFromAnchor(anchor, n * stepMonths);
-          while (normalizeDate(current).getTime() < startDay.getTime()) {
-            n += 1;
-            current = addMonthsFromAnchor(anchor, n * stepMonths);
-          }
-          while (normalizeDate(current).getTime() <= effectiveEnd.getTime()) {
-            occurrences.push(normalizeDate(current));
-            n += 1;
-            current = addMonthsFromAnchor(anchor, n * stepMonths);
-          }
-          break;
-        }
-        case "yearly": {
-          const stepYears = Math.max(1, rule.interval);
-          const yearsBetween = startDay.getFullYear() - anchor.getFullYear();
-          let n = yearsBetween <= 0 ? 0 : Math.floor(yearsBetween / stepYears);
-          let current = addYearsFromAnchor(anchor, n * stepYears);
-          while (normalizeDate(current).getTime() < startDay.getTime()) {
-            n += 1;
-            current = addYearsFromAnchor(anchor, n * stepYears);
-          }
-          while (normalizeDate(current).getTime() <= effectiveEnd.getTime()) {
-            occurrences.push(normalizeDate(current));
-            n += 1;
-            current = addYearsFromAnchor(anchor, n * stepYears);
-          }
-          break;
-        }
-        default: {
-          if (
-            anchor.getTime() >= startDay.getTime() &&
-            anchor.getTime() <= effectiveEnd.getTime()
-          ) {
-            occurrences.push(anchor);
-          }
-        }
-      }
-    }
-
-    for (const day of occurrences) {
-      if (excludedKeys.has(dateKey(day))) {
-        continue;
-      }
-
-      result.push({
-        id: buildProjectedRecurringExpenseId(recurring.id, day),
-        userId: recurring.userId,
-        householdId: recurring.householdId,
-        date: day,
-        amountCents: recurring.amountCents,
-        currency: recurring.currency,
-        category: recurring.category,
-        rawText: recurring.description,
-        splitGroupId: recurring.splitGroupId,
-        walletId: recurring.accountId,
-        type: recurring.type,
-        analyticsIsFinal: true,
-        analyticsSpendingMultiplier:
-          recurring.type.toLowerCase() === "income" ? 0 : 1,
-        analyticsCountsTowardIncome: recurring.type.toLowerCase() === "income",
-      });
-    }
-  }
-
-  return result;
-}
-
-function projectedExpenseComparisonKey(transaction: WalletTransaction): string {
-  return [
-    formatDateOnly(transaction.date),
-    transaction.amountCents,
-    transaction.currency,
-    transaction.category ?? "",
-    transaction.walletId ?? "",
-    transaction.splitGroupId ?? "",
-  ].join("|");
-}
-
-function dedupeProjectedRecurringTransactions(
-  projectedTransactions: WalletTransaction[],
-  actualTransactions: WalletTransaction[],
-): WalletTransaction[] {
-  if (projectedTransactions.length === 0 || actualTransactions.length === 0) {
-    return projectedTransactions;
-  }
-
-  const actualKeys = new Set(
-    actualTransactions
-      .filter((transaction) => transaction.type.toLowerCase() !== "income")
-      .map(projectedExpenseComparisonKey),
-  );
-
-  return projectedTransactions.filter(
-    (transaction) =>
-      !actualKeys.has(projectedExpenseComparisonKey(transaction)),
-  );
 }
 
 function normalizeDate(value: Date): Date {
@@ -610,31 +330,6 @@ function walletSnapshotEndExclusive(monthStart: Date, now: Date): Date {
     normalizedMonthStart.getMonth() + 1,
     1,
   );
-}
-
-function resolveProjectionRangeStart(
-  actualTransactions: WalletTransaction[],
-  recurringTransactions: RecurringTransaction[],
-  fallbackMonthStart: Date,
-): Date {
-  let earliest = normalizeMonthStart(fallbackMonthStart);
-
-  for (const transaction of actualTransactions) {
-    const transactionMonth = normalizeMonthStart(transaction.date);
-    if (transactionMonth.getTime() < earliest.getTime()) {
-      earliest = transactionMonth;
-    }
-  }
-
-  for (const recurring of recurringTransactions) {
-    const anchor = recurring.recurrenceRule?.anchorDate ?? recurring.date;
-    const recurringMonth = normalizeMonthStart(anchor);
-    if (recurringMonth.getTime() < earliest.getTime()) {
-      earliest = recurringMonth;
-    }
-  }
-
-  return earliest;
 }
 
 Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Request) => {
@@ -800,14 +495,15 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
       // listed wallets is returned by both reads.
       const transferRows = new Map<string, Record<string, unknown>>();
       for (const column of ["from_account_id", "to_account_id"]) {
-        const { data, error } = await supabase
-          .from("account_transfers")
-          .select("id, from_account_id, to_account_id, amount_cents, to_amount_cents, date")
-          .in(column, accountIds);
-        if (error) throw error;
-        for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-          transferRows.set(`${row.id}`, row);
-        }
+        const rows = await readWalletLedgerPages((afterId) => {
+          let page = supabase
+            .from("account_transfers")
+            .select("id, from_account_id, to_account_id, amount_cents, to_amount_cents, date")
+            .in(column, accountIds);
+          if (afterId) page = page.gt("id", afterId);
+          return page.order("id", { ascending: true });
+        });
+        for (const row of rows) transferRows.set(row.id, row);
       }
       // Only wallets of the selected currency are listed and each leg is in
       // its own wallet's currency: the source wallet sends amount_cents, the
@@ -841,9 +537,11 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
             .map((row) => {
               const current = toNumber(row.provider_balance_current_cents);
               const accountType = `${row.type ?? ""}`.toLowerCase();
+              // Plaid reports what is owed as positive and an overpaid card
+              // as negative.
               const displayBalance =
                 accountType === "credit" || accountType === "loan"
-                  ? -Math.abs(current)
+                  ? -current
                   : current;
               return [`${row.id}`, displayBalance] as const;
             }),
@@ -857,35 +555,34 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
             wallet.has_provider_balance = true;
           }
         }
+        const historyStarts = await bankWalletHistoryStarts(
+          supabase,
+          wallets.filter((wallet) => wallet.has_provider_balance)
+            .map((wallet) => wallet.id),
+        );
+        for (const wallet of wallets) {
+          wallet.bank_history_start = historyStarts.get(wallet.id) ?? null;
+        }
       }
     }
 
-    let actualTransactionsQuery = supabase
-      .from("expenses")
-      .select(
-        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
-      )
-      .eq("is_recurring", false)
-      .is("deleted_at", null)
-      .eq("currency", selectedCurrency)
-      .lte("date", userToday);
-
-    if (householdId) {
-      actualTransactionsQuery = actualTransactionsQuery.eq(
-        "household_id",
-        householdId,
-      );
-    } else {
-      actualTransactionsQuery = actualTransactionsQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
-    }
-
-    const { data: actualRows, error: actualError } =
-      await actualTransactionsQuery;
-    if (actualError) {
-      throw actualError;
-    }
+    // Only recorded rows: a recurring payment counts once it is confirmed.
+    const actualRows = await readWalletLedgerPages((afterId) => {
+      let page = supabase
+        .from("expenses")
+        .select(
+          "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, bank_account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
+        )
+        .eq("is_recurring", false)
+        .is("deleted_at", null)
+        .eq("currency", selectedCurrency)
+        .lte("date", userToday);
+      page = householdId
+        ? page.eq("household_id", householdId)
+        : page.eq("user_id", userId).is("household_id", null);
+      if (afterId) page = page.gt("id", afterId);
+      return page.order("id", { ascending: true });
+    });
 
     // The wallet ledger's rule: in a Shared Space, the caller's own rows and
     // other members' rows that are not private.
@@ -896,7 +593,7 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
       row.privacy_scope === "balances_only";
 
     const actualTransactions: WalletTransaction[] = (
-      (actualRows ?? []) as Array<Record<string, unknown>>
+      actualRows as Array<Record<string, unknown>>
     ).filter(visibleToCaller).map((row) => ({
       id: `${row.id ?? ""}`,
       userId: row.user_id == null ? null : `${row.user_id}`,
@@ -908,131 +605,23 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
       rawText: row.raw_text == null ? null : `${row.raw_text}`,
       splitGroupId: row.split_group_id == null ? null : `${row.split_group_id}`,
       walletId: row.account_id == null ? null : `${row.account_id}`,
+      bankAccountId: row.bank_account_id == null
+        ? null
+        : `${row.bank_account_id}`,
       type: `${row.type ?? "expense"}`,
       analyticsIsFinal: row.analytics_is_final != false,
       analyticsSpendingMultiplier: toNumber(row.analytics_spending_multiplier),
       analyticsCountsTowardIncome: row.analytics_counts_toward_income == true,
     }));
 
-    let recurringQuery = supabase
-      .from("expenses")
-      .select(
-        "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, recurrence_rule, type, privacy_scope",
-      )
-      .eq("is_recurring", true)
-      // A series converted between reminder and transaction may have
-      // historical terms in this currency; the projection RPC resolves them.
-      .or(
-        `currency.eq.${selectedCurrency},recurrence_rule->>has_dated_terms.eq.true`,
-      )
-      .is("deleted_at", null);
-
-    if (householdId) {
-      recurringQuery = recurringQuery.eq("household_id", householdId);
-    } else {
-      recurringQuery = recurringQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
-    }
-
-    const { data: recurringRows, error: recurringError } = await recurringQuery;
-    if (recurringError) {
-      throw recurringError;
-    }
-    const visibleRecurringRows = (
-      (recurringRows ?? []) as Array<Record<string, unknown>>
-    ).filter(visibleToCaller);
-    const datedIds = new Set(
-      visibleRecurringRows.flatMap((row) =>
-        (row.recurrence_rule as Record<string, unknown> | null)
-            ?.has_dated_terms === true
-          ? [`${row.id}`]
-          : []
-      ),
-    );
-
-    const recurringTransactions: RecurringTransaction[] = visibleRecurringRows
-      .map((row) => ({
-      id: `${row.id ?? ""}`,
-      userId: row.user_id == null ? null : `${row.user_id}`,
-      householdId: row.household_id == null ? null : `${row.household_id}`,
-      date: normalizeDate(parseDateOnly(row.date) ?? new Date(1970, 0, 1)),
-      amountCents: toNumber(row.amount_cents),
-      currency: `${row.currency ?? selectedCurrency}`,
-      category: row.category == null ? null : `${row.category}`,
-      description: row.raw_text == null ? null : `${row.raw_text}`,
-      splitGroupId: row.split_group_id == null ? null : `${row.split_group_id}`,
-      accountId: row.account_id == null ? null : `${row.account_id}`,
-      type: `${row.type ?? "expense"}`,
-      recurrenceRule: parseRecurringRule(row.recurrence_rule),
-    }));
-
-    const projectionRangeStart = resolveProjectionRangeStart(
-      actualTransactions,
-      recurringTransactions,
-      normalizeMonthStart(currentMonthStart),
-    );
-    const projectedTransactions = dedupeProjectedRecurringTransactions(
-      projectRecurringTransactions(
-        recurringTransactions.filter((row) => !datedIds.has(row.id)),
-        projectionRangeStart,
-        now,
-        selectedCurrency,
-      ),
-      actualTransactions,
-    );
-    const datedProjections: WalletTransaction[] = [];
-    if (datedIds.size > 0) {
-      const { data: projected, error: projectedError } = await supabase.rpc(
-        "get_projected_scoped_recurring_expenses_v1",
-        {
-          p_user_id: userId,
-          p_scope: householdId ? "household" : "personal",
-          p_household_id: householdId,
-          p_currency: selectedCurrency,
-          p_range_start: formatDateOnly(projectionRangeStart),
-          p_range_end: formatDateOnly(now),
-        },
-      );
-      if (projectedError) throw projectedError;
-      for (const row of (projected ?? []) as Array<Record<string, unknown>>) {
-        const date = parseDateOnly(row.date);
-        if (!date || !datedIds.has(`${row.recurring_id}`)) continue;
-        const income = row.type === "income";
-        datedProjections.push({
-          id: `${row.id}`,
-          userId: row.user_id == null ? null : `${row.user_id}`,
-          householdId: row.household_id == null ? null : `${row.household_id}`,
-          date,
-          amountCents: toNumber(row.amount_cents),
-          currency: `${row.currency}`,
-          category: row.category == null ? null : `${row.category}`,
-          rawText: row.raw_text == null ? null : `${row.raw_text}`,
-          splitGroupId: row.split_group_id == null
-            ? null
-            : `${row.split_group_id}`,
-          walletId: row.account_id == null ? null : `${row.account_id}`,
-          type: `${row.type ?? "expense"}`,
-          analyticsIsFinal: true,
-          analyticsSpendingMultiplier: income ? 0 : 1,
-          analyticsCountsTowardIncome: income,
-        });
-      }
-    }
-
-    const recurringAwareTransactions = [
-      ...actualTransactions,
-      ...projectedTransactions,
-      ...datedProjections,
-    ];
     const availableMonths = buildWalletAvailableMonths(
       now,
-      recurringAwareTransactions,
+      actualTransactions,
     );
     const netWorthSeries = [...availableMonths].reverse().map((monthStart) => {
       const baseSnapshot = buildWalletSnapshot(
         wallets,
-        recurringAwareTransactions,
+        actualTransactions,
         transfers,
         monthStart,
         walletSnapshotEndExclusive(monthStart, now),
@@ -1050,7 +639,7 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
     const monthSnapshots = requestedMonths.map((monthStart) => {
       const baseSnapshot = buildWalletSnapshot(
         wallets,
-        recurringAwareTransactions,
+        actualTransactions,
         transfers,
         monthStart,
         walletSnapshotEndExclusive(monthStart, now),

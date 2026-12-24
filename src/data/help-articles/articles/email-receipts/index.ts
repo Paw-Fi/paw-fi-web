@@ -41,6 +41,11 @@ export const emailReceiptsArticle: HelpArticle = {
       answer:
         "t:help/how-to-track-email-receipts-and-online-purchases.faqItems.4.answer",
     },
+    {
+      question: "t:help/how-to-track-email-receipts-and-online-purchases.faqItems.5.question",
+      answer:
+        "t:help/how-to-track-email-receipts-and-online-purchases.faqItems.5.answer",
+    },
   ],
   howToSteps: [
     {

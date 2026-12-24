@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import {
+  assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
@@ -52,4 +53,14 @@ Deno.test("App Store commitment cancellation remains visible while past due", ()
   assertStringIncludes(updateSubscription, "releaseStripeScheduleIfPresent");
   assertStringIncludes(getSubscription, "directSubscription.commitment_end");
   assertStringIncludes(appStoreNotifications, "cancelAtPeriodEnd");
+});
+
+Deno.test("checkout promises no free trial while it starts none", () => {
+  for (const checkoutSource of [checkout, emailCheckout]) {
+    // Without a trial length Stripe takes the first payment right away, so the
+    // payment page must not say otherwise.
+    for (const trial of ["trial_period_days", "trial_end:", "custom_text"]) {
+      assertEquals(checkoutSource.includes(trial), false, trial);
+    }
+  }
 });

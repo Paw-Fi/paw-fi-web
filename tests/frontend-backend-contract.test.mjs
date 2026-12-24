@@ -42,7 +42,8 @@ function sourceFiles(root, extensions) {
         if (!SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name));
       } else if (
         extensions.some((ext) => entry.name.endsWith(ext)) &&
-        !/(_test\.dart|\.test\.[cm]?[jt]sx?|\.g\.dart|\.freezed\.dart)$/.test(entry.name)
+        // Desktop tests run *.worker.ts files in a process of their own.
+        !/(_test\.dart|\.(test|worker)\.[cm]?[jt]sx?|\.g\.dart|\.freezed\.dart)$/.test(entry.name)
       ) {
         files.push(join(dir, entry.name));
       }

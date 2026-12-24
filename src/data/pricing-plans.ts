@@ -85,7 +85,7 @@ export const planComparisonFeatures: PlanComparisonFeature[] = [
     category: "t:pricing-plans.space_creation",
     description: "t:pricing-plans.create_personal_or_shared_budgeting_spaces",
     values: {
-      free: { included: null, label: "2" },
+      free: { included: null, label: "t:pricing-plans.one_private_one_shared" },
       plus: { included: null, label: "t:pricing-plans.unlimited" },
     },
   },

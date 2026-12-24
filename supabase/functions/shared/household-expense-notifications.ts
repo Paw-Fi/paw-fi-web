@@ -17,7 +17,8 @@ interface ExpenseNotificationItem {
 interface SplitGroupRow {
   id: string;
   expense_id: string;
-  payer_user_id: string;
+  /** Null for a series whose payer left the Space. */
+  payer_user_id: string | null;
   total_amount_cents: number;
   currency: string;
 }
@@ -81,7 +82,7 @@ export async function loadHouseholdExpenseNotificationAudiences(
       );
       const total = Number(group.total_amount_cents);
       if (
-        !group.payer_user_id || !Number.isSafeInteger(total) || total <= 0 ||
+        !Number.isSafeInteger(total) || total <= 0 ||
         groupLines.length === 0 ||
         groupLines.some((line) =>
           !line.user_id || line.amount_cents == null ||
@@ -104,7 +105,7 @@ export async function loadHouseholdExpenseNotificationAudiences(
         currency: group.currency,
         involvedUserIds: [
           ...new Set([
-            group.payer_user_id,
+            ...(group.payer_user_id ? [group.payer_user_id] : []),
             ...groupLines.filter((line) => Number(line.amount_cents) > 0)
               .map((line) => line.user_id),
           ]),

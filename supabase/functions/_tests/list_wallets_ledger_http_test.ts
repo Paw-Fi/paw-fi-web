@@ -35,6 +35,7 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
   let shared = false;
   let queriedSharedLedger = false;
   let linked = false;
+  let bankAccount = { type: "credit", provider_balance_current_cents: 0 };
   let failLaterPage = false;
   // Totals the database returns when it has the aggregate; null means it
   // does not have the function yet.
@@ -68,6 +69,14 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
           : json(aggregate),
       );
     }
+    if (table === "get_bank_wallet_history_starts_v1") {
+      assertEquals(JSON.parse(String(init?.body ?? "{}")), {
+        p_account_ids: ["wallet"],
+      });
+      return Promise.resolve(
+        json([{ account_id: "wallet", first_date: "2030-11-02" }]),
+      );
+    }
     if (table === "expenses" || table === "account_transfers") {
       ledgerPageReads++;
     }
@@ -91,8 +100,7 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
     if (table === "bank_accounts") {
       return Promise.resolve(json([{
         id: "bank",
-        type: "credit",
-        provider_balance_current_cents: 0,
+        ...bankAccount,
       }]));
     }
     const afterId = url.searchParams.get("id")?.replace(/^gt\./, "");
@@ -158,6 +166,7 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
     const wallet = (await complete.json()).data[0];
     assertEquals(wallet.current_balance_cents, -201);
     assertEquals(wallet.has_provider_balance, false);
+    assertEquals(wallet.bank_history_start, null);
     assertEquals(wallet.transfer_summary, {
       total_in_cents: 100,
       total_out_cents: 0,
@@ -176,6 +185,22 @@ Deno.test("list-wallets HTTP returns native balances from one aggregate, keeps p
     const providerWallet = (await (await handler(request())).json()).data[0];
     assertEquals(providerWallet.current_balance_cents, 0);
     assertEquals(providerWallet.has_provider_balance, true);
+    assertEquals(providerWallet.bank_history_start, "2030-11-02");
+    // Plaid reports what is owed as positive and an overpaid card as negative.
+    for (
+      const [type, bankCents, walletCents] of [
+        ["credit", 32010, -32010],
+        ["credit", -5000, 5000],
+        ["loan", 900000, -900000],
+        ["loan", -100, 100],
+        ["depository", 4000, 4000],
+        ["depository", -4000, -4000],
+      ] as const
+    ) {
+      bankAccount = { type, provider_balance_current_cents: bankCents };
+      const row = (await (await handler(request())).json()).data[0];
+      assertEquals(row.current_balance_cents, walletCents);
+    }
     linked = false;
 
     // A Shared Space passes its id; the aggregate applies the privacy rule.

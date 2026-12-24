@@ -36,6 +36,7 @@ import { type ImportGroundingDecision } from "../shared/email-import-grounding-d
 import {
   classifyEmailImportWithAi,
   emailImportSafeRejectionCodes,
+  EmailImportTooManyTransactionsError,
   shouldEscalateEmailImportAiFailure,
 } from "../shared/email-import-ai-decision.ts";
 import {
@@ -915,24 +916,24 @@ async function loadCategoryContext(params: { supabase: any; userId: string }) {
   };
 }
 
+/**
+ * The transactions of one email. Equal ones are all kept, as in a file
+ * import: two bus tickets of the same price are two payments. Only a
+ * transaction in the email's text that repeats one in its files (a receipt
+ * with its PDF) is the same payment, and is left out once per copy.
+ */
 function deduplicateImportedTransactions(params: {
-  items: Array<Record<string, unknown>>;
+  fileItems: Array<Record<string, unknown>>;
+  bodyItems: Array<Record<string, unknown>>;
   userId: string;
   householdId: string | null;
   accountId: string | null;
 }): Array<Record<string, unknown>> {
-  const seen = new Set<string>();
-  const unique: Array<Record<string, unknown>> = [];
-
-  for (const item of params.items) {
+  const keyOf = (item: Record<string, unknown>): string | null => {
     const amount = Number(item.amount);
     const date = typeof item.date === "string" ? item.date : "";
-    if (!Number.isFinite(amount) || amount <= 0 || !date) {
-      unique.push(item);
-      continue;
-    }
-
-    const key = buildImportSemanticKey({
+    if (!Number.isFinite(amount) || amount <= 0 || !date) return null;
+    return buildImportSemanticKey({
       userId: params.userId,
       householdId: params.householdId,
       accountId: params.accountId,
@@ -943,12 +944,20 @@ function deduplicateImportedTransactions(params: {
       category: typeof item.category === "string" ? item.category : null,
       description: typeof item.description === "string" ? item.description : "",
     });
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(item);
+  };
+  const fileCounts = new Map<string, number>();
+  for (const item of params.fileItems) {
+    const key = keyOf(item);
+    if (key) fileCounts.set(key, (fileCounts.get(key) ?? 0) + 1);
   }
-
-  return unique;
+  const ownBodyItems = params.bodyItems.filter((item) => {
+    const key = keyOf(item);
+    const count = key ? (fileCounts.get(key) ?? 0) : 0;
+    if (!key || count === 0) return true;
+    fileCounts.set(key, count - 1);
+    return false;
+  });
+  return [...params.fileItems, ...ownBodyItems];
 }
 
 /** The request key the import saves item `index` of one delivery under. */
@@ -1869,11 +1878,15 @@ export async function handleResendInboundWebhook(
           );
         }
 
-        const supportedAttachments = filterSupportedImportAttachments(
+        const allSupportedAttachments = filterSupportedImportAttachments(
           Array.isArray((attachmentListResponse.data as any)?.data)
             ? (attachmentListResponse.data as any).data
             : [],
-        ).slice(0, MAX_SUPPORTED_ATTACHMENTS);
+        );
+        const supportedAttachments = allSupportedAttachments.slice(
+          0,
+          MAX_SUPPORTED_ATTACHMENTS,
+        );
         const resolvedEmailBody = resolveInboundEmailText({
           text: emailContent?.text,
           html: emailContent?.html,
@@ -2228,6 +2241,19 @@ export async function handleResendInboundWebhook(
           }
         }
 
+        // The reply names the files that were not read.
+        for (const { filename } of allSupportedAttachments.slice(
+          MAX_SUPPORTED_ATTACHMENTS,
+        )) {
+          attachmentResults.push({
+            filename,
+            success: false,
+            itemCount: 0,
+            error: `Not imported. Moneko reads up to ${MAX_SUPPORTED_ATTACHMENTS} files per email. Forward this file in another email.`,
+          });
+        }
+        const fileItemCount = analyzedItems.length;
+
         if (emailBodyText) {
           try {
             setStage("email_body_analyze_start", {
@@ -2345,6 +2371,7 @@ export async function handleResendInboundWebhook(
                 });
               } catch (error) {
                 if (
+                  error instanceof EmailImportTooManyTransactionsError ||
                   shouldEscalateEmailImportAiFailure(unresolvedAiItems.length)
                 ) {
                   throw error;
@@ -2491,23 +2518,26 @@ export async function handleResendInboundWebhook(
               },
             );
             // Without attachments the email imports nothing; with them, only
-            // the body's transactions are missing.
-            const hasAttachments = supportedAttachments.length > 0;
-            await reportEdgeFunctionError({
-              functionName: "resend-inbound-webhook",
-              error,
-              severity: hasAttachments ? "warning" : "error",
-              code: "EMAIL_BODY_PROCESSING_FAILED",
-              phase: "email_body_processing",
-              recovery: hasAttachments ? "degraded" : "failed",
-              persistence: "not_persisted",
-              userId: owner.userId,
-              context: {
-                operation: "email_body_processing_exception",
-                providerEmailId: emailData.email_id,
-                emailBodySource: resolvedEmailBody.source,
-              },
-            });
+            // the body's transactions are missing. Too many transactions is no
+            // defect: the reply tells the user how to send them.
+            if (!(error instanceof EmailImportTooManyTransactionsError)) {
+              const hasAttachments = supportedAttachments.length > 0;
+              await reportEdgeFunctionError({
+                functionName: "resend-inbound-webhook",
+                error,
+                severity: hasAttachments ? "warning" : "error",
+                code: "EMAIL_BODY_PROCESSING_FAILED",
+                phase: "email_body_processing",
+                recovery: hasAttachments ? "degraded" : "failed",
+                persistence: "not_persisted",
+                userId: owner.userId,
+                context: {
+                  operation: "email_body_processing_exception",
+                  providerEmailId: emailData.email_id,
+                  emailBodySource: resolvedEmailBody.source,
+                },
+              });
+            }
             attachmentResults.push({
               filename: "Email body",
               success: false,
@@ -2612,7 +2642,8 @@ export async function handleResendInboundWebhook(
         }
 
         const uniqueAnalyzedItems = deduplicateImportedTransactions({
-          items: analyzedItems,
+          fileItems: analyzedItems.slice(0, fileItemCount),
+          bodyItems: analyzedItems.slice(fileItemCount),
           userId: owner.userId,
           householdId: owner.householdId,
           accountId: owner.accountId,
@@ -2844,6 +2875,7 @@ export async function handleResendInboundWebhook(
             reviewUrl: `${APP_URL}/import-review/${review.reviewId}#${review.token}`,
             savedCount: 0,
             reviewCount: reviewCandidates.length,
+            attachmentResults,
           });
           try {
             await sendInboundEmail({
@@ -3050,6 +3082,7 @@ export async function handleResendInboundWebhook(
             }`,
             savedCount,
             reviewCount: reviewCandidates.length,
+            attachmentResults,
           });
           try {
             await sendInboundEmail({

@@ -7,6 +7,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
+import { bankWalletHistoryStarts } from "../shared/bank-wallet-history-start.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -317,12 +318,23 @@ Deno.serve(withEdgeErrorReporting("list-wallets", withCors(async (req: Request) 
         if (bankAccount.provider_balance_current_cents == null) continue;
         const current = Number(bankAccount.provider_balance_current_cents);
         const type = String(bankAccount.type ?? "").toLowerCase();
+        // Plaid reports what is owed as positive and an overpaid card as
+        // negative.
         providerBalanceByBankAccountId.set(
           bankAccount.id,
-          type === "credit" || type === "loan" ? -Math.abs(current) : current,
+          type === "credit" || type === "loan" ? -current : current,
         );
       }
     }
+
+    const historyStarts = await bankWalletHistoryStarts(
+      supabase,
+      (accounts ?? [])
+        .filter((row: any) =>
+          providerBalanceByBankAccountId.has(row.linked_bank_account_id)
+        )
+        .map((row: any) => row.id as string),
+    );
 
     const payload = (accounts ?? []).map((row: any) => {
       const accountId = row.id as string;
@@ -343,6 +355,9 @@ Deno.serve(withEdgeErrorReporting("list-wallets", withCors(async (req: Request) 
         has_provider_balance: row.linked_bank_account_id
           ? providerBalanceByBankAccountId.has(row.linked_bank_account_id)
           : false,
+        // Past balances are worked out backwards from the bank's; before this
+        // day they are unknown.
+        bank_history_start: historyStarts.get(accountId) ?? null,
         transfer_summary: {
           total_in_cents: transferIn[accountId] ?? 0,
           total_out_cents: transferOut[accountId] ?? 0,

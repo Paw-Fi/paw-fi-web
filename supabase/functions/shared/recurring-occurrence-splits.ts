@@ -19,8 +19,15 @@ export function completeRecurringOccurrenceSplitMembers(
   totalAmountCents: number,
 ): unknown {
   const split = asObject(customSplits);
-  const memberSplits = split?.memberSplits;
   const splitType = split?.splitType;
+  // confirm_recurring_occurrence_v1 divides a former member's amount among the
+  // others. An equal split only leaves them out, or the others' cents could
+  // not stay equal once a new member turns it into amounts below.
+  const active = new Set(householdMemberUserIds.map((userId) => userId.trim()));
+  const staying = splitType === "equal" && Array.isArray(split?.memberSplits)
+    ? split.memberSplits.filter((member) => active.has(memberUserId(member) ?? ""))
+    : [];
+  const memberSplits = staying.length > 0 ? staying : split?.memberSplits;
   if (
     split == null ||
     !Array.isArray(memberSplits) ||
@@ -40,7 +47,9 @@ export function completeRecurringOccurrenceSplitMembers(
       householdMemberUserIds.map((userId) => userId.trim()).filter(Boolean),
     ),
   ].filter((userId) => !existing.has(userId));
-  if (missing.length === 0) return customSplits;
+  if (missing.length === 0) {
+    return staying.length > 0 ? { ...split, memberSplits } : customSplits;
+  }
 
   const preservedMembers = splitType === "amount"
     ? memberSplits.map((member) => ({ ...asObject(member)! }))

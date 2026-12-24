@@ -23,7 +23,8 @@ before(async () => {
       split_group_id uuid, is_recurring boolean default false,
       parent_recurring_id uuid, updated_at timestamptz default now()
     );
-    create table accounts(id uuid primary key, is_system boolean, name text);
+    create table accounts(id uuid primary key, is_system boolean, name text,
+      is_archived boolean not null default false);
     create table expense_split_groups (
       id uuid primary key default gen_random_uuid(), household_id uuid,
       expense_id uuid, payer_user_id uuid, split_type text default 'equal',
@@ -108,6 +109,7 @@ before(async () => {
     "20261022091000_cross_source_wallet_capture_claim.sql",
     "20261201130000_wallet_capture_channel_dedup.sql",
     "20261223100000_wallet_capture_payment_identity.sql",
+    "20261226080000_wallet_capture_unavailable_destination.sql",
   ]) {
     if (file === "20261022090000_wallet_capture_claim_lifecycle.sql") {
       const sourceClasses = await readFile(
@@ -141,7 +143,8 @@ before(async () => {
 after(async () => db?.close());
 beforeEach(async () =>
   db.exec(`truncate wallet_capture_events, expenses, currency_rate_daily,
-    expense_split_groups, expense_split_lines, split_payments cascade`),
+    expense_split_groups, expense_split_lines, split_payments, accounts cascade;
+    insert into accounts(id, name) values ('${wallet}', 'Everyday'), ('${eurWallet}', 'Euro')`),
 );
 
 async function claim(key, options = {}) {
@@ -1654,4 +1657,65 @@ test("only the report that asked for it can correct a split transaction", async 
     ).rows[0];
     assert.equal(row.allowed, role === "service_role");
   }
+});
+
+// ─── A destination that is gone when the second report arrives ───────────────
+// The handler saves such a report with no wallet, or in Personal when its
+// Space was left, and names the destination the device asked for in the scope
+// key (owner decisions, 2026-12-23).
+
+const gone = {
+  archived: () => db.query("update accounts set is_archived = true where id = $1", [wallet]),
+  deleted: () => db.query("delete from accounts where id = $1", [wallet]),
+};
+for (const [how, removeWallet] of Object.entries(gone)) {
+  test(`a payment saved in a wallet that is ${how} before its second report arrives stays one transaction`, async () => {
+    const id = await capture("till", { source: apple });
+    await removeWallet();
+    const second = await crossClaim("bank", { source: ios, wallet: null });
+    assert.equal(second.status, "duplicate");
+    assert.equal(second.expenseId, id);
+    assert.equal((await stored(id)).account_id, wallet);
+    // Two reports of the next payment, both sent after the wallet is gone.
+    const later = { wallet: null, time: "2026-10-21T15:00:00Z" };
+    const next = await capture("till-2", { source: apple, ...later });
+    assert.equal((await crossClaim("bank-2", { source: ios, ...later })).expenseId, next);
+  });
+}
+
+test("a report without a wallet does not join a payment in a wallet that is still in use", async () => {
+  await capture("till", { source: apple });
+  assert.equal((await crossClaim("bank", { source: ios, wallet: null })).status, "claimed");
+});
+
+test("the charged amount still corrects a payment saved without its archived wallet", async () => {
+  await publishRates();
+  await db.query("update accounts set is_archived = true where id = $1", [eurWallet]);
+  const id = await capture("till", till());
+  const second = await crossClaim("bank", bankStatingTill({ wallet: null }));
+  assert.deepEqual([second.expenseId, second.chargedAmountApplied], [id, true]);
+  assert.deepEqual(await stored(id), { ...charged, account_id: null });
+});
+
+const spaceWallet = "66666666-6666-4666-8666-666666666666";
+test("a payment saved in a Space the user leaves before its second report arrives stays one transaction, unchanged", async () => {
+  await db.query("insert into accounts(id, name) values ($1, 'Family')", [spaceWallet]);
+  await publishRates();
+  const scope = `${space}:household`;
+  const id = await capture("first", {
+    source: apple, scope, household: space, wallet: spaceWallet,
+  });
+  const second = await crossClaim("second", {
+    source: ios, scope, wallet: null, ...stating(3000, "PLN"),
+  });
+  assert.equal(second.status, "duplicate");
+  assert.equal(second.expenseId, id);
+  assert.equal((await stored(id)).original_amount_cents, null, "a former member's report changes nothing in the Space");
+
+  const abroad = { time: "2026-10-21T15:00:00Z", scope };
+  const tillId = await capture("till", till({ household: space, ...abroad }));
+  const charge = await crossClaim("bank", bankStatingTill({ wallet: null, ...abroad }));
+  assert.equal(charge.expenseId, tillId);
+  assert.deepEqual([charge.chargedAmountApplied, charge.chargedAmountDeferred], [false, false]);
+  assert.deepEqual(await stored(tillId), tillInSpace);
 });

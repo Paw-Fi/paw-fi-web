@@ -33,7 +33,7 @@ interface InviteData {
 
 function InvitePage() {
   const { token } = Route.useParams();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, signOut } = useAuth();
 
   // A new token or actor owns fresh state, including app-open/request guards.
   return (
@@ -42,9 +42,21 @@ function InvitePage() {
       token={token}
       userId={user?.id ?? null}
       authLoading={authLoading}
+      signOut={signOut}
     />
   );
 }
+
+// Refusals the server has settled: the same link keeps failing, so the page says
+// what to do next instead of offering another try.
+const FINAL_REFUSALS: Record<string, string> = {
+  EXPIRED: "refused_expired",
+  REVOKED: "refused_cancelled",
+  ACCEPTED: "refused_used",
+  INVALID_STATUS: "refused_unusable",
+  NOT_FOUND: "refused_not_found",
+  PRIVATE_SPACE: "refused_private",
+};
 
 async function readInvitePayload(response: { data: any; error: any }) {
   // Non-2xx function responses put their JSON contract in the HTTP error context.
@@ -120,10 +132,12 @@ function InviteContent({
   token,
   userId,
   authLoading,
+  signOut,
 }: {
   token: string;
   userId: string | null;
   authLoading: boolean;
+  signOut: () => Promise<unknown>;
 }) {
   const t = useT("invites_token");
   const navigate = useNavigate();
@@ -131,6 +145,7 @@ function InviteContent({
   const [isValidating, setIsValidating] = useState(true);
   const [isAccepting, setIsAccepting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isRefused, setIsRefused] = useState(false);
   const [isAccepted, setIsAccepted] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [attemptedAppOpen, setAttemptedAppOpen] = useState(false);
@@ -286,6 +301,12 @@ function InviteContent({
         return;
       }
 
+      if (FINAL_REFUSALS[data?.error_code]) {
+        setIsRefused(true);
+        setError(t(FINAL_REFUSALS[data.error_code]));
+        return;
+      }
+
       if (response.error || data?.valid !== true) {
         throw new Error(
           data?.error || response.error?.message || t("invalid_invitation"),
@@ -369,6 +390,12 @@ function InviteContent({
       if (!mountedRef.current || !result) return;
       const { response, data } = result;
 
+      if (FINAL_REFUSALS[data?.error_code]) {
+        setIsRefused(true);
+        setError(t(FINAL_REFUSALS[data.error_code]));
+        return;
+      }
+
       const alreadyMember = data?.error_code === "ALREADY_MEMBER";
       if (!alreadyMember && (response.error || data?.error)) {
         throw new Error(
@@ -408,11 +435,12 @@ function InviteContent({
     if (inviteData) void acceptInvite(inviteData);
   };
 
-  const tryOpenApp = (shouldNavigate = true) => {
+  const tryOpenApp = (
+    shouldNavigate = true,
+    deepLink = `moneko://households/join?token=${encodeURIComponent(token)}`,
+  ) => {
     appOpenCleanupRef.current?.();
     setAttemptedAppOpen(true);
-
-    const deepLink = `moneko://households/join?token=${encodeURIComponent(token)}`;
 
     // Track whether browser was backgrounded (strong signal app was opened)
     let appOpened = false;
@@ -458,8 +486,22 @@ function InviteContent({
     };
   };
 
+  // The server has confirmed membership, so the app opens that Space directly.
+  // The link names the Space only; the app checks membership again.
   const handleOpenApp = () => {
-    tryOpenApp();
+    if (!inviteData) return;
+    tryOpenApp(
+      true,
+      `moneko://household/${encodeURIComponent(inviteData.household.id)}`,
+    );
+  };
+
+  const handleUseAnotherAccount = () => {
+    // Signing out returns this page to its signed-out state, which goes to
+    // sign-in and keeps the invitation.
+    void signOut().catch(() => {
+      if (mountedRef.current) toast.error(t("couldnt_sign_out"));
+    });
   };
 
   // Loading state
@@ -547,27 +589,35 @@ function InviteContent({
             </div>
           </div>
           <h1 className="text-foreground mb-3 text-2xl font-light">
-            {inviteData ? t("couldnt_join") : t("invalid_invitation_2")}
+            {isRefused
+              ? t("cant_use_invitation")
+              : inviteData
+                ? t("couldnt_join")
+                : t("couldnt_check_invitation")}
           </h1>
           <p className="text-muted-foreground mb-8">{error}</p>
           <motion.button
             onClick={() => {
-              if (inviteData) void acceptInvite(inviteData);
+              if (isRefused) navigate({ to: "/dashboard" });
+              else if (inviteData) void acceptInvite(inviteData);
               else void validateInvite();
             }}
             className="bg-primary text-primary-foreground mb-3 w-full rounded-full px-6 py-4 font-medium transition-all duration-200 hover:shadow-md"
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
           >
-            {t("try_again")}
+            {isRefused ? t("go_to_dashboard") : t("try_again")}
           </motion.button>
           <motion.button
-            onClick={() => navigate({ to: "/" })}
-            className="bg-primary text-primary-foreground w-full rounded-full px-6 py-4 font-medium transition-all duration-200 hover:shadow-md"
+            onClick={() => {
+              if (isRefused) handleUseAnotherAccount();
+              else navigate({ to: "/" });
+            }}
+            className="bg-subtle-background text-foreground hover:bg-muted w-full rounded-full px-6 py-4 font-medium transition-all duration-200"
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
           >
-            {t("go_to_homepage")}
+            {isRefused ? t("use_another_account") : t("go_to_homepage")}
           </motion.button>
         </motion.div>
       </div>
@@ -635,7 +685,7 @@ function InviteContent({
                   d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
                 />
               </svg>
-              {t("open_in_moneko_app")}
+              {t("open_space_in_moneko")}
             </motion.button>
 
             <motion.button

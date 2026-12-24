@@ -14,7 +14,11 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
-import { getCurrencySymbol } from "../shared/currency-symbols.ts";
+import {
+  formatMoney,
+  formatMoneyNumber,
+  getCurrencySymbol,
+} from "../shared/currency-symbols.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
 import { notificationTemplate } from "../shared/email-templates.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
@@ -1203,6 +1207,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       hydratedPayload,
       recipientSplit,
       contact?.preferred_language,
+      contact?.preferred_timezone,
     );
 
     if (event_type === "recurring_reminder") {
@@ -1392,6 +1397,7 @@ function buildNotificationMessage(
   payload: Record<string, any>,
   recipientSplit?: RecipientSplitContext,
   language = "en",
+  timezone?: string | null,
 ): {
   title: string;
   body: string;
@@ -1432,11 +1438,10 @@ function buildNotificationMessage(
       const code = (recipientSplit?.currency || expenseData.currency) as
         | string
         | undefined;
-      const symbol = getCurrencySymbol(code);
       const cents = Number(
         recipientSplit?.shareCents ?? expenseData.amount_cents ?? 0,
       );
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
+      const amount = formatMoney(cents, code);
       const isSplit = recipientSplit?.isSplitForRecipient === true;
 
       const body = isSplit
@@ -1471,9 +1476,10 @@ function buildNotificationMessage(
         if (fields.indexOf("amount_cents") !== -1) {
           const oldC = Number(expenseData.old_amount_cents ?? 0);
           const newC = Number(expenseData.new_amount_cents ?? 0);
-          body = t`changed expense amount from ${symbol}${(oldC / 100).toFixed(
-            2,
-          )} to ${symbol}${(newC / 100).toFixed(2)}`;
+          body = t`changed expense amount from ${symbol}${formatMoneyNumber(
+            oldC,
+            code,
+          )} to ${symbol}${formatMoneyNumber(newC, code)}`;
         } else if (fields.indexOf("category") !== -1) {
           const rawCategory = String(expenseData.new_category ?? "");
           const newCat = localizeNotificationCategory(rawCategory, language) ??
@@ -1522,9 +1528,8 @@ function buildNotificationMessage(
         };
       }
       const code = expenseData.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
       const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
+      const amount = formatMoney(cents, code);
       const body = t`deleted ${amount} ${recurringLabel}expense from ${householdName}`;
 
       return {
@@ -1541,15 +1546,16 @@ function buildNotificationMessage(
       const budgetName = (payload.budget_name || t("Budget")) as string;
       const code = payload.currency as string | undefined;
       const symbol = getCurrencySymbol(code);
-      const budgetAmount = Number(payload.budget_cents ?? 0) / 100;
-      const spentAmount = Number(payload.spent_cents ?? 0) / 100;
+      const budgetCents = Number(payload.budget_cents ?? 0);
+      const spentCents = Number(payload.spent_cents ?? 0);
       const percentage = Number(payload.percentage_used ?? 0).toFixed(0);
 
       return {
         title: t`${budgetName} Budget`,
-        body: t`⚠️ ${percentage}% used - ${symbol}${spentAmount.toFixed(
-          2,
-        )} of ${symbol}${budgetAmount.toFixed(2)} spent in ${householdName}`,
+        body: t`⚠️ ${percentage}% used - ${symbol}${formatMoneyNumber(
+          spentCents,
+          code,
+        )} of ${symbol}${formatMoneyNumber(budgetCents, code)} spent in ${householdName}`,
         data: {
           budget_id: payload.budget_id || "",
           budget_name: payload.budget_name || "Budget",
@@ -1564,10 +1570,10 @@ function buildNotificationMessage(
       const budgetName = (payload.budget_name || t("Budget")) as string;
       const code = payload.currency as string | undefined;
       const symbol = getCurrencySymbol(code);
-      const budgetAmount = Number(payload.budget_cents ?? 0) / 100;
-      const spentAmount = Number(payload.spent_cents ?? 0) / 100;
+      const budgetCents = Number(payload.budget_cents ?? 0);
+      const spentCents = Number(payload.spent_cents ?? 0);
       const percentage = Number(payload.percentage_used ?? 0).toFixed(0);
-      const overAmount = (spentAmount - budgetAmount).toFixed(2);
+      const overAmount = formatMoneyNumber(spentCents - budgetCents, code);
 
       return {
         title: t`${budgetName} Budget`,
@@ -1612,9 +1618,8 @@ function buildNotificationMessage(
 
     case "split_created": {
       const code = payload.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
       const cents = Number(payload.amount_cents ?? 0);
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
+      const amount = formatMoney(cents, code);
 
       return {
         title: actor,
@@ -1633,9 +1638,8 @@ function buildNotificationMessage(
         expenseData.acknowledger_name || payload.acknowledger_name || t("Someone"),
       );
       const code = expenseData.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
       const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
+      const amount = formatMoney(cents, code);
       const rawCategory = String(expenseData.category || t("income"));
       const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
       return {
@@ -1668,9 +1672,8 @@ function buildNotificationMessage(
       }
 
       const code = expenseData.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
       const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = `${symbol}${(cents / 100).toFixed(2)}`;
+      const amount = formatMoney(cents, code);
       const source = String(expenseData.source ?? "").trim();
       const body = source
         ? t`added ${amount} ${recurringLabel}income from ${source} in ${householdName}`
@@ -1699,9 +1702,10 @@ function buildNotificationMessage(
         if (fields.indexOf("amount_cents") !== -1) {
           const oldC = Number(expenseData.old_amount_cents ?? 0);
           const newC = Number(expenseData.new_amount_cents ?? 0);
-          body = t`changed income amount from ${symbol}${(oldC / 100).toFixed(
-            2,
-          )} to ${symbol}${(newC / 100).toFixed(2)}`;
+          body = t`changed income amount from ${symbol}${formatMoneyNumber(
+            oldC,
+            code,
+          )} to ${symbol}${formatMoneyNumber(newC, code)}`;
         } else if (fields.indexOf("category") !== -1) {
           const rawCategory = String(expenseData.new_category ?? "");
           const newCat = localizeNotificationCategory(rawCategory, language) ??
@@ -1756,7 +1760,12 @@ function buildNotificationMessage(
     }
 
     case "recurring_reminder": {
-      return buildRecurringReminderNotification(payload, undefined, language);
+      return buildRecurringReminderNotification(
+        payload,
+        undefined,
+        language,
+        timezone,
+      );
     }
 
     case "log_expense_reminder": {

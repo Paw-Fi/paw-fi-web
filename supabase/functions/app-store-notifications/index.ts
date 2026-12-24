@@ -34,6 +34,7 @@ import {
   resolveAnnualCommitmentSnapshot,
 } from "../shared/subscription-commitment.ts";
 import { decideSubscriptionEntitlementMutation } from "../shared/subscription-entitlement-policy.ts";
+import { cancelReplacedStripeSubscription } from "../shared/replaced-stripe-subscription.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
 import {
   type AppStoreCandidateUserSource,
@@ -379,10 +380,6 @@ function resolveAppStoreCommitmentTerms(
   return { months: 12, end: end.toISOString() };
 }
 
-function looksLikeStripeSubscriptionId(value: unknown): value is string {
-  return typeof value === "string" && value.startsWith("sub_");
-}
-
 async function authUserExists(userId: string): Promise<boolean> {
   const { data, error } = await supabase
     .from("users")
@@ -452,64 +449,6 @@ async function resolveVerifiedUserId(params: {
       }),
     });
     throw markAppStoreErrorReported(error);
-  }
-}
-
-async function cancelStripeSubscriptionIfPresent(
-  userId: string,
-): Promise<void> {
-  if (!stripe) return;
-
-  const { data: existing, error: existingError } = await supabase
-    .from("subscriptions")
-    .select("provider, stripe_subscription_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (existingError) {
-    await reportEdgeFunctionError({
-      functionName: "app-store-notifications",
-      error: existingError,
-      context: {
-        phase: "load_existing_subscription_for_stripe_cancel",
-        userId,
-      },
-    });
-    return;
-  }
-
-  const provider = typeof existing?.provider === "string"
-    ? existing.provider
-    : null;
-  const stripeSubscriptionId = existing?.stripe_subscription_id;
-
-  const shouldCancelStripe = provider === "stripe" ||
-    (provider == null && looksLikeStripeSubscriptionId(stripeSubscriptionId));
-
-  if (!shouldCancelStripe) return;
-  if (!looksLikeStripeSubscriptionId(stripeSubscriptionId)) return;
-
-  try {
-    await stripe.subscriptions.cancel(stripeSubscriptionId, { prorate: false });
-  } catch (error) {
-    await reportEdgeFunctionError({
-      functionName: "app-store-notifications",
-      error,
-      context: {
-        phase: "cancel_stripe_subscription_if_present",
-        userId,
-        stripeSubscriptionId,
-      },
-    });
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error(
-      "Warning: failed to cancel Stripe subscription during App Store update",
-      {
-        userId,
-        stripeSubscriptionId,
-        error: msg,
-      },
-    );
   }
 }
 
@@ -1862,13 +1801,6 @@ serve(withEdgeErrorReporting("app-store-notifications", async (req: Request): Pr
       );
     }
 
-    // Switching from an active Stripe recurring purchase to a verified,
-    // access-granting App Store purchase is intentional. Terminal or stale App
-    // Store events never cancel Stripe as a side effect.
-    if (status === "active" || status === "trialing" || status === "past_due") {
-      await cancelStripeSubscriptionIfPresent(resolvedUserId);
-    }
-
     const subscriptionUpdate: Record<string, unknown> = {
       user_id: resolvedUserId,
       provider: "app_store",
@@ -1938,6 +1870,18 @@ serve(withEdgeErrorReporting("app-store-notifications", async (req: Request): Pr
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
+    }
+
+    // Switching from an active Stripe recurring purchase to a verified,
+    // access-granting App Store purchase is intentional. Terminal or stale App
+    // Store events never cancel Stripe as a side effect.
+    if (status === "active" || status === "trialing" || status === "past_due") {
+      await cancelReplacedStripeSubscription({
+        stripe,
+        previous: existingSubscription,
+        functionName: "app-store-notifications",
+        userId: resolvedUserId,
+      });
     }
 
     console.log("[AppStoreCommitmentTrace]", {

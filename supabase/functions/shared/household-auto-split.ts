@@ -63,7 +63,8 @@ export interface SplitGroupRecord {
   id: string;
   household_id: string;
   expense_id: string;
-  payer_user_id: string;
+  // Null only for a recurring series whose payer left the Space.
+  payer_user_id: string | null;
   split_type: CustomSplits["splitType"];
   currency: string;
   total_amount_cents: number;
@@ -103,7 +104,7 @@ export type ParsedReSplitRequest =
 export type ExistingSplitPayerIntent =
   | {
       ok: true;
-      effectivePayerUserId: string;
+      effectivePayerUserId: string | null;
       payerChanged: boolean;
       requiresCurrentMembership: boolean;
     }
@@ -323,7 +324,7 @@ export function validateExistingSplitPayerIntent({
   participantIds,
   currentMemberIds,
 }: {
-  storedPayerUserId: string;
+  storedPayerUserId: string | null;
   requestedPayerUserId: string | null;
   reSplitRequested: boolean;
   participantIds: string[];
@@ -332,7 +333,8 @@ export function validateExistingSplitPayerIntent({
   const effectivePayerUserId = requestedPayerUserId ?? storedPayerUserId;
   const payerChanged = effectivePayerUserId !== storedPayerUserId;
   const requiresCurrentMembership = reSplitRequested || payerChanged;
-  if (!requiresCurrentMembership) {
+  // A series without a payer keeps none until someone names one.
+  if (!requiresCurrentMembership || effectivePayerUserId === null) {
     return {
       ok: true,
       effectivePayerUserId,
@@ -492,6 +494,16 @@ function isSemanticallyEqualSplit(customSplits: CustomSplits): boolean {
   return false;
 }
 
+/** Equal percentages or shares for several members: always entered by a user. */
+function isChosenEqualSplit(customSplits: CustomSplits): boolean {
+  const [first] = customSplits.memberSplits;
+  if (customSplits.memberSplits.length <= 1) return false;
+  if (customSplits.splitType === "percentage") {
+    return (first.percentage ?? 0) > 0;
+  }
+  return customSplits.splitType === "shares" && (first.shares ?? 0) > 0;
+}
+
 function coerceCustomSplits(raw: unknown): CustomSplits | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -606,6 +618,11 @@ export async function fetchHouseholdAutoSplitSettings(
  * split settings, resolve the effective split behaviour.
  *
  * - If caller explicitly requested an equal split → honour it.
+ * - If caller provided equal percentages or shares → the same equal split.
+ *   Nothing fills those in for the user, so they are always a choice.
+ * - If caller provided equal amounts → not a choice. Mobile's split editor
+ *   starts with them and sends them untouched, and so did early AI requests
+ *   that may still be queued. A client whose user chose them sends "equal".
  * - If caller provided non-equal customSplits → honour them verbatim.
  * - If autoSplitEnabled is false → skip automatic/default splitting.
  * - If autoSplitEnabled is true and a stored default template exists → use it.
@@ -638,8 +655,15 @@ export function resolveEffectiveSplit(
         : { kind: "skip" };
     }
     if (isSemanticallyEqualSplit(coerced)) {
+      if (isChosenEqualSplit(coerced)) {
+        return {
+          kind: "customSplits",
+          customSplits: null,
+          source: "explicit",
+        };
+      }
       console.log(
-        "[household-auto-split] Ignoring equal-like explicit custom splits; using household default when available",
+        "[household-auto-split] Ignoring equal amounts nobody chose; using household default when available",
       );
       return settings.autoSplitEnabled
         ? {
@@ -732,6 +756,15 @@ function sameMembers(
     .filter((userId) => typeof userId === "string" && userId.length > 0)
     .sort();
   return JSON.stringify(expected) === JSON.stringify(actual);
+}
+
+/**
+ * The database's rule for percentages, at most 0.01 away from 100, compared in
+ * whole numbers: as floats, 33.33 three times is more than 0.01 away.
+ */
+export function percentagesTotalHundred(percentages: number[]): boolean {
+  const total = percentages.reduce((sum, value) => sum + value, 0);
+  return Math.round(Math.abs(total - 100) * 1_000_000) <= 10_000;
 }
 
 function normalizePercentWeights(weights: number[]): number[] {
@@ -937,8 +970,7 @@ export function buildHouseholdSplitRecords({
     const weights = reconciledCustomSplits.memberSplits.map(
       (split) => normalizePercentage(split.percentage) || 0,
     );
-    const totalPercent = weights.reduce((sum, value) => sum + value, 0);
-    if (Math.abs(totalPercent - 100) > 0.01) {
+    if (!percentagesTotalHundred(weights)) {
       return {
         ok: false,
         code: "PERCENTAGE_TOTAL",
@@ -1074,7 +1106,8 @@ export function buildPreservedHistoricalSplitRecords({
     uniqueParticipantIds.size !== participantIds.length ||
     lineAmounts.some((amount) => !Number.isSafeInteger(amount) || amount < 0) ||
     storedTotal !== group.total_amount_cents ||
-    !uniqueParticipantIds.has(group.payer_user_id)
+    (group.payer_user_id !== null &&
+      !uniqueParticipantIds.has(group.payer_user_id))
   ) {
     return {
       ok: false,

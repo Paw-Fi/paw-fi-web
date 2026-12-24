@@ -959,3 +959,155 @@ test("regression: a stranger's row cannot stop the bank sync of the series it na
   }
   assert.deepEqual(await state(stopped), synced);
 });
+
+test("regression: a disconnected bank keeps its wallet's balance; reconnecting it uses that wallet and imports only newer transactions (\"plaid-item-control\")", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const institutionId = `ins_${randomUUID().slice(0, 8)}`;
+  const link = (current, extra = {}) => {
+    const chk = `${randomUUID().slice(0, 8)}-chk`;
+    return { chk, item: stub.item({ institutionId, accounts: [account({ id: chk, name: "Synthetic checking", mask: "4321", current, ...extra })] }) };
+  };
+  const first = link(2500);
+  first.item.page({ added: [
+    spend("n1", first.chk, 100, day(1), groceries),
+    spend("n2", first.chk, 30, day(18), groceries),
+    spend("n3", first.chk, 7, day(19), groceries),
+    spend("n4", first.chk, 7, day(19), groceries),
+    spend("n5", first.chk, 12, day(20), { ...groceries, pending: true }),
+  ] });
+  const { connectionId } = await connect(owner, first.item);
+  const [bank] = await bankAccounts(connectionId);
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "My checking", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: bank.id,
+  })).data;
+  assert.deepEqual(await walletBalance(owner, wallet.id), [250_000, true]);
+  const before = byTxn(await plaidRows(owner.id));
+  // The user's own changes: a deleted row and a corrected amount.
+  await ok(owner, "delete-expense", { expenseId: before.n2.id });
+  await ok(owner, "update-expense", { expenseId: before.n3.id, updates: { amount_cents: 650 } });
+  const counted = async () => (await plaidRows(owner.id)).map(({ txn, pending, final, multiplier }) => [txn, pending, final, multiplier]);
+  const countedBefore = await counted();
+  assert.deepEqual(countedBefore.find(([txn]) => txn === "n1"), ["n1", false, true, 1]);
+
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+  assert.deepEqual(await walletBalance(owner, wallet.id), [250_000, false], "the last bank balance stays");
+  assert.deepEqual(await counted(), countedBefore, "past spending still counts");
+
+  // The same bank account under new ids: all of its history, one late row, the posted charge and one new payment.
+  const second = link(2400);
+  second.item.page({ added: [
+    spend("p1", second.chk, 100, day(1), groceries),
+    spend("p2", second.chk, 30, day(18), groceries),
+    spend("p3", second.chk, 7, day(19), groceries),
+    spend("p4", second.chk, 7, day(19), groceries),
+    spend("p5", second.chk, 12, day(22), groceries),
+    spend("p6", second.chk, 9, day(17), groceries),
+    spend("p7", second.chk, 45, day(23), groceries),
+    spend("p8", second.chk, 7, day(24), groceries),
+  ] });
+  const reply = await connect(owner, second.item);
+  assert.equal(reply.accounts[0].linkedWallet?.id, wallet.id, JSON.stringify(reply.accounts));
+  const [reconnected] = await bankAccounts(reply.connectionId);
+  assert.deepEqual(await sqlJson(`select id, linked_bank_account_id as bank, name from public.accounts
+    where user_id = ${literal(owner.id)}`), [{ id: wallet.id, bank: reconnected.id, name: "My checking" }]);
+  assert.deepEqual(await walletBalance(owner, wallet.id), [240_000, true]);
+  assert.equal((await ok(owner, "list-wallets", { currency: "USD" })).data[0].bank_history_start, day(1),
+    "past balances reach back to the first entry of the earlier link");
+
+  const after = await plaidRows(owner.id);
+  const rows = byTxn(after);
+  assert.equal(rows.p1, undefined, "older history is not imported again");
+  assert.deepEqual([rows.n1.id, rows.n1.deleted], [before.n1.id, false]);
+  assert.deepEqual([rows.p2.id, rows.p2.deleted_reason], [before.n2.id, "user_deleted"], "a deleted row stays deleted");
+  assert.deepEqual([rows.p3.id, rows.p4.id].sort(), [before.n3.id, before.n4.id].sort());
+  assert.deepEqual([rows.p3.cents, rows.p4.cents].sort((a, b) => a - b), [650, 700], "the corrected amount stays");
+  assert.deepEqual([rows.p5.id, rows.p5.pending, rows.p5.cents], [before.n5.id, false, 1200], "the pending charge posts in place");
+  assert.deepEqual(visibleTxns(after), ["n1", "p3", "p4", "p5", "p6", "p7", "p8"]);
+  assert.equal(after.filter(({ deleted }) => !deleted).reduce((sum, { cents }) => sum + cents, 0), 10_000 + 650 + 700 + 1200 + 900 + 4500 + 700);
+
+  // A later change of an old, left-out transaction does not bring it in.
+  second.item.page({ modified: [spend("p1", second.chk, 101, day(1), groceries)], added: [spend("p9", second.chk, 3, day(25), groceries)] });
+  assert.equal((await syncSummary(reply.connectionId)).status, "succeeded");
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["n1", "p3", "p4", "p5", "p6", "p7", "p8", "p9"]);
+
+  // Twice disconnected: still one wallet and one copy of the history.
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId: reply.connectionId });
+  const third = link(2300);
+  third.item.page({ added: [spend("q1", third.chk, 100, day(1), groceries), spend("q7", third.chk, 45, day(23), groceries),
+    spend("q10", third.chk, 5, day(26), groceries)] });
+  await connect(owner, third.item);
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["n1", "p3", "p4", "p5", "p6", "p8", "p9", "q10", "q7"]);
+  assert.deepEqual(await sqlJson(`select id from public.accounts where user_id = ${literal(owner.id)}`), [{ id: wallet.id }]);
+
+  // Another account of the same bank is not that wallet.
+  const other = link(50, { mask: "9999" });
+  other.item.page({ added: [spend("r1", other.chk, 100, day(1), groceries)] });
+  const separate = await connect(owner, other.item);
+  assert.equal(separate.accounts[0].linkedWallet, null);
+  assert(visibleTxns(await plaidRows(owner.id)).includes("r1"));
+});
+
+test("regression: an account added to a reconnected bank later uses its old wallet without importing its history again", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const institutionId = `ins_${randomUUID().slice(0, 8)}`;
+  const link = () => {
+    const tag = randomUUID().slice(0, 8);
+    const [chk, sav] = [`${tag}-chk`, `${tag}-sav`];
+    return { chk, sav, accounts: [account({ id: chk, name: "Synthetic checking", mask: "4321", current: 900 }),
+      account({ id: sav, name: "Synthetic second", mask: "8765", current: 400 })] };
+  };
+  const first = link();
+  const firstItem = stub.item({ institutionId, accounts: first.accounts });
+  firstItem.page({ added: [spend("s1", first.sav, 20, day(1), groceries), spend("s2", first.sav, 30, day(20), groceries)] });
+  const { connectionId } = await connect(owner, firstItem);
+  const savings = (await bankAccounts(connectionId)).find((row) => row.provider_account_id === first.sav);
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "My second", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: savings.id,
+  })).data;
+  const kept = byTxn(await plaidRows(owner.id)).s2.id;
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+
+  // Only the checking account is reconnected; the second one appears in a later background sync.
+  const second = link();
+  const item = stub.item({ institutionId, accounts: [second.accounts[0]] });
+  const reply = await connect(owner, item);
+  item.accounts.push(second.accounts[1]);
+  item.page({ added: [spend("t1", second.sav, 20, day(1), groceries), spend("t2", second.sav, 30, day(20), groceries),
+    spend("t3", second.sav, 5, day(24), groceries)] });
+  assert.equal((await syncSummary(reply.connectionId)).status, "succeeded");
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["s1", "t2", "t3"]);
+  assert.equal(byTxn(await plaidRows(owner.id)).t2.id, kept);
+  assert.deepEqual(await walletBalance(owner, wallet.id), [40_000, true]);
+});
+
+test("regression: a disconnected credit card keeps the amount owed as its balance", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, card } = bankItem({ card: 320.1 });
+  item.page({ added: [spend("c1", card, 40, day(4), groceries)] });
+  const { connectionId } = await connect(owner, item);
+  const cardAccount = (await bankAccounts(connectionId)).find(({ type }) => type === "credit").id;
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic card", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: cardAccount,
+  })).data;
+  assert.deepEqual(await walletBalance(owner, wallet.id), [-32_010, true]);
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+  assert.deepEqual(await walletBalance(owner, wallet.id), [-32_010, false]);
+});
+
+test("regression: an overpaid credit card is money in the user's favour, also after a disconnect", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, card } = bankItem({ card: -50 });
+  item.page({ added: [spend("c1", card, 40, day(4), groceries)] });
+  const { connectionId } = await connect(owner, item);
+  const cardAccount = (await bankAccounts(connectionId)).find(({ type }) => type === "credit").id;
+  const wallet = (await ok(owner, "save-wallet", {
+    name: "Synthetic card", currency: "USD", openingBalanceCents: 0, linkedBankAccountId: cardAccount,
+  })).data;
+  assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, true]);
+  await ok(owner, "plaid-item-control", { action: "remove_item", connectionId });
+  assert.deepEqual(await walletBalance(owner, wallet.id), [5_000, false]);
+});

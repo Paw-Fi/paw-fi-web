@@ -481,6 +481,80 @@ Deno.test(
 );
 
 Deno.test(
+  "resolveEffectiveSplit keeps equal percentages and shares the user entered",
+  () => {
+    const defaultConfig: CustomSplits = {
+      splitType: "percentage",
+      memberSplits: [
+        { userId: twoMembers[0].user_id, percentage: 70 },
+        { userId: twoMembers[1].user_id, percentage: 30 },
+      ],
+    };
+    for (
+      const entered of [
+        { splitType: "percentage", value: { percentage: 50 } },
+        { splitType: "shares", value: { shares: 1 } },
+      ]
+    ) {
+      for (const autoSplitEnabled of [true, false]) {
+        assertEquals(
+          resolveEffectiveSplit(
+            {
+              splitType: entered.splitType,
+              memberSplits: twoMembers.map((member) => ({
+                userId: member.user_id,
+                ...entered.value,
+              })),
+            },
+            { autoSplitEnabled, defaultConfig },
+          ),
+          { kind: "customSplits", customSplits: null, source: "explicit" },
+        );
+      }
+    }
+  },
+);
+
+Deno.test(
+  "resolveEffectiveSplit leaves the Space default in place for equal amounts nobody chose",
+  () => {
+    const defaultConfig: CustomSplits = {
+      splitType: "percentage",
+      memberSplits: [
+        { userId: twoMembers[0].user_id, percentage: 70 },
+        { userId: twoMembers[1].user_id, percentage: 30 },
+      ],
+    };
+    // What Mobile's untouched split editor sends, and early AI requests sent.
+    const untouched = {
+      splitType: "amount",
+      memberSplits: twoMembers.map((member) => ({
+        userId: member.user_id,
+        amount: 50,
+      })),
+    };
+    assertEquals(
+      resolveEffectiveSplit(untouched, {
+        autoSplitEnabled: true,
+        defaultConfig,
+      }),
+      {
+        kind: "customSplits",
+        customSplits: defaultConfig,
+        source: "default",
+      },
+    );
+    assertEquals(
+      resolveEffectiveSplit(untouched, {
+        autoSplitEnabled: false,
+        defaultConfig,
+      }),
+      { kind: "skip" },
+    );
+  },
+);
+
+Deno.test(
   "fetchHouseholdAutoSplitSettings rejects a failed settings read instead of disabling splitting",
   async () => {
     const query = {
@@ -608,6 +682,47 @@ Deno.test("buildHouseholdSplitRecords creates percentage split rows", () => {
     result.lines.map((line) => line.percentage),
     [50, 30, 20],
   );
+});
+
+Deno.test("percentages may be 0.01 away from 100, and no further", () => {
+  const cases: Array<[number[], boolean]> = [
+    [[33.33, 33.33, 33.33], true],
+    [[33.33, 33.33, 33.34], true],
+    [[33.34, 33.34, 33.33], true],
+    [Array(6).fill(16.6667), true],
+    [Array(6).fill(16.67), false],
+    [Array(7).fill(14.29), false],
+    [[33.3, 33.3, 33.3], false],
+    [[33.34, 33.34, 33.3], false],
+  ];
+  for (const [percentages, accepted] of cases) {
+    const people = percentages.map((_, index) => ({ user_id: `member-${index}` }));
+    const result = buildHouseholdSplitRecords({
+      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      payerUserId: "member-0",
+      amountCents: 10000,
+      currency: "EUR",
+      description: "Dinner",
+      members: people,
+      customSplits: {
+        splitType: "percentage",
+        memberSplits: percentages.map((percentage, index) => ({
+          userId: `member-${index}`,
+          percentage,
+        })),
+      },
+    });
+    assertEquals(result.ok, accepted, percentages.join(" / "));
+    if (!result.ok) {
+      assertEquals(result.code, "PERCENTAGE_TOTAL");
+      continue;
+    }
+    assertEquals(
+      result.lines.reduce((sum, line) => sum + line.amount_cents, 0),
+      10000,
+    );
+  }
 });
 
 Deno.test(

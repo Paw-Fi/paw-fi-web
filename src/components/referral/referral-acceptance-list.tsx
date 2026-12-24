@@ -3,7 +3,8 @@ import { motion } from 'framer-motion';
 import type { ReferralUser } from '@/types/referral.types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 
 interface ReferralAcceptanceListProps {
   acceptances: ReferralUser[];
@@ -11,6 +12,7 @@ interface ReferralAcceptanceListProps {
 
 export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListProps) {
   const t = useT("referral");
+  const intl = getLocaleInfo(useLocale()).intl;
   if (!acceptances || acceptances.length === 0) {
     return null;
   }
@@ -39,7 +41,7 @@ export function ReferralAcceptanceList({ acceptances }: ReferralAcceptanceListPr
                       {acceptance.fullName || acceptance.email || t("user")}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {new Date(acceptance.acceptedAt).toLocaleDateString()}
+                      {new Date(acceptance.acceptedAt).toLocaleDateString(intl)}
                     </p>
                   </div>
                 </div>

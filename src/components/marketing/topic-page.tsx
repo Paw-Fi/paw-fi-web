@@ -140,6 +140,7 @@ export function TopicPage({
   children,
 }: TopicPageProps) {
   const t = useT("feature-page");
+  const tc = useT("common");
   const current = breadcrumbs.at(-1)?.path;
 
   return (
@@ -147,7 +148,7 @@ export function TopicPage({
       <HomeHeader />
       {/* Urdu's Nastaliq script overlaps itself at Latin line heights. */}
       <main className="mx-auto max-w-5xl px-4 pt-24 pb-20 sm:px-6 sm:pt-28 [&:lang(ur)_:is(h1,h2,h3,p,summary)]:leading-[2]">
-        <nav aria-label="Breadcrumb" className="mb-8">
+        <nav aria-label={tc("breadcrumb")} className="mb-8">
           <ol className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
             {breadcrumbs.map((crumb, index) => (
               <li key={crumb.path} className="flex items-center gap-2">

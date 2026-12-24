@@ -649,8 +649,14 @@ test("regression: a removed member loses Space access while their expenses, spli
   assert.deepEqual(unwrap(await owner.client.from("household_members").delete()
     .eq("household_id", householdId).eq("user_id", leaver.id).select("user_id")), [{ user_id: leaver.id }]);
 
-  // The removed member keeps their own row but nothing else of the Space.
-  assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("household_id", householdId)), [{ id: leaverExpense.id }]);
+  // The removed member reads nothing of the Space, not even their own row
+  // (owner decision 2026-12-23).
+  assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("household_id", householdId)), []);
+  // Neither through sync, which reports it as removed (20261226031000).
+  const synced = unwrap(await leaver.client.rpc("mobile_sync_pull_v1", { p_user_id: leaver.id, p_cursor: 0, p_verify: true }));
+  assert.deepEqual(synced.transactions.filter(({ household_id }) => household_id === householdId), []);
+  assert(synced.removedTransactionIds.includes(leaverExpense.id));
+  assert.deepEqual(synced.manifest.transactions.filter((scope) => scope.householdId === householdId), []);
   assert.deepEqual(await pairEvents(leaver, householdId), []);
   assert.deepEqual(await leaverNotices(), []);
   await refused(leaver, "households-summary", { household_id: householdId, currency }, 403);
@@ -731,7 +737,7 @@ test("regression: a removed member loses Space access while their expenses, spli
   }
   await assertPairAgreement(householdId, stayer, owner, 300, "remaining pair untouched");
   // Settling gave the former member nothing else of the Space.
-  assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("household_id", householdId)), [{ id: leaverExpense.id }]);
+  assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("household_id", householdId)), []);
   assert.deepEqual(await pairEvents(leaver, householdId), []);
   assert.deepEqual(unwrap(await leaver.client.from("household_members").select("user_id").eq("household_id", householdId)), []);
   await refused(leaver, "households-summary", { household_id: householdId, currency }, 403);

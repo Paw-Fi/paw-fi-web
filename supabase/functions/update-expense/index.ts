@@ -73,6 +73,7 @@ import {
   expectedSplitParentFromTransaction,
   fetchHouseholdAutoSplitSettings,
   parseExplicitReSplitRequested,
+  percentagesTotalHundred,
   removeHouseholdSplitWithPatch,
   resolveEffectiveSplit,
   resolveExistingSplitMutationDecision,
@@ -994,7 +995,7 @@ Deno.serve(
       const { data: expense, error: fetchError } = await supabase
         .from("expenses")
         .select(
-          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
+          "id, user_id, household_id, contact_id, split_group_id, amount_cents, currency, raw_text, merchant, merchant_id, merchant_structured_name, receipt_image_url, category, category_icon_key, date, created_at, type, source, is_recurring, recurrence_rule, bank_account_id, account_id, provider, provider_transaction_id, provider_fields, user_overrides, analytics_class, classification_source, privacy_scope, sync_revision",
         )
         .eq("id", normalizedExpenseId)
         .is("deleted_at", null)
@@ -1806,11 +1807,12 @@ Deno.serve(
         !isPortfolioHousehold &&
         !!existingSplitGroupId;
 
+      let previousPayerUserId: string | null = null;
       if (shouldCleanupPreviousSplitGroup && existingSplitGroupId) {
         const { data: previousSplitGroup, error: previousSplitGroupError } =
           await supabase
             .from("expense_split_groups")
-            .select("id, expense_split_lines(is_settled)")
+            .select("id, payer_user_id, expense_split_lines(is_settled)")
             .eq("id", existingSplitGroupId)
             .maybeSingle();
 
@@ -1826,6 +1828,8 @@ Deno.serve(
           );
         }
 
+        previousPayerUserId =
+          (previousSplitGroup as any)?.payer_user_id ?? null;
         const previousLines = ((previousSplitGroup as any)
           ?.expense_split_lines || []) as { is_settled?: boolean }[];
         const previousHasSettledLines = previousLines.some(
@@ -1883,7 +1887,19 @@ Deno.serve(
         );
 
         if (effectiveSplit.kind !== "skip") {
-          const payerUserId = sanitizeUuid(payerUserIdRaw ?? null) || userId;
+          // Nobody was named, so the editor is not the payer: whoever paid the
+          // previous split stays, else the transaction's creator, as the apps'
+          // split editor shows.
+          const memberIds = members.map(
+            (member: { user_id: string }) => member.user_id,
+          );
+          const payerUserId =
+            sanitizeUuid(payerUserIdRaw ?? null) ||
+            normalizedPayerUserId ||
+            [previousPayerUserId, (expense as any).user_id].find((id) =>
+              memberIds.includes(id),
+            ) ||
+            userId;
           const buildResult = buildHouseholdSplitRecords({
             householdId: targetHouseholdId,
             transactionId: normalizedExpenseId,
@@ -2086,11 +2102,11 @@ Deno.serve(
             );
           }
         } else if (splitType === "percentage") {
-          const totalPercent = splitUpdate.memberSplits.reduce(
-            (sum, s) => sum + (s.percentage || 0),
-            0,
-          );
-          if (Math.abs(totalPercent - 100) > 0.01) {
+          if (
+            !percentagesTotalHundred(
+              splitUpdate.memberSplits.map((s) => s.percentage || 0),
+            )
+          ) {
             return errorResponse(
               "Custom percentage splits must total 100%",
               "VALIDATION_ERROR",
@@ -2207,7 +2223,7 @@ Deno.serve(
             id: existingSplitGroupId,
             household_id: targetHouseholdId,
             expense_id: normalizedExpenseId,
-            payer_user_id: String((existingGroup as any).payer_user_id),
+            payer_user_id: sanitizeUuid((existingGroup as any).payer_user_id),
             split_type: splitType,
             currency: String(
               updates.currency ||
@@ -2314,7 +2330,7 @@ Deno.serve(
             id: targetSplitGroupId,
             household_id: targetHouseholdId,
             expense_id: normalizedExpenseId,
-            payer_user_id: String((group as any).payer_user_id),
+            payer_user_id: sanitizeUuid((group as any).payer_user_id),
             split_type: splitType,
             currency: String((group as any).currency),
             total_amount_cents: Number((group as any).total_amount_cents ?? 0),

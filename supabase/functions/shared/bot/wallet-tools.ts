@@ -477,6 +477,7 @@ export async function createBotWalletTransferFromToolCall(params: {
   userId: string;
   spaceMap: Map<string, BotSpaceMeta>;
   args?: Record<string, unknown> | null;
+  // The user's own today.
   defaultDate: string;
   logPrefix?: string;
   // The claimed identity of this change (operation-guard.ts).
@@ -513,6 +514,14 @@ export async function createBotWalletTransferFromToolCall(params: {
       result: refusal(
         "INVALID_ARGUMENT",
         "Specify a valid calendar date for the transfer.",
+      ),
+    };
+  }
+  if (date > params.defaultDate) {
+    return {
+      result: refusal(
+        "TRANSFER_DATE_IN_FUTURE",
+        "A transfer can't be dated in the future, so nothing was saved. Tell the user, and offer to record it today or once the money has moved.",
       ),
     };
   }

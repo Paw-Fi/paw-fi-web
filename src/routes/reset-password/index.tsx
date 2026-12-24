@@ -6,6 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
+import {
+  finishPasswordRecovery,
+  isPasswordRecoverySession,
+} from "@/lib/password-recovery";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { useT } from "@/i18n/react";
@@ -49,115 +53,40 @@ function ResetPassword() {
   useEffect(() => {
     const initializeRecoverySession = async () => {
       try {
+        // The client reads the credentials of a reset link from the address
+        // and announces a recovery in the task after that.
+        await supabase.auth.initialize();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
         const url = new URL(window.location.href);
-
-        // 1) Let Supabase JS handle any tokens in the URL first.
-        //    With detectSessionInUrl enabled, getSession will parse the URL
-        //    for password recovery tokens / PKCE codes and establish a session.
-        const {
-          data: { session: initialSession },
-        } = await supabase.auth.getSession();
-
-        if (initialSession?.user) {
-          // Clean up common auth-related query params once we have a session
-          ["code", "token", "token_hash", "type"].forEach((param) => {
-            url.searchParams.delete(param);
-          });
-          const cleanedSearch = url.searchParams.toString();
-          const newUrl = cleanedSearch
-            ? `${url.pathname}?${cleanedSearch}${url.hash}`
-            : url.pathname + url.hash;
-          window.history.replaceState({}, document.title, newUrl);
-          setIsValidSession(true);
-          return;
-        }
-
-        // 2) If no session yet but we have a PKCE code, try manual exchange
-        const code = url.searchParams.get("code");
-        if (code) {
-          const { data, error } =
-            await supabase.auth.exchangeCodeForSession(code);
-
-          if (error || !data?.session?.user) {
-            console.error("Error exchanging code for session:", error);
-
-            // As a fallback, re-check session in case Supabase already processed the URL
-            const {
-              data: { session: retrySession },
-            } = await supabase.auth.getSession();
-
-            if (retrySession?.user) {
-              ["code", "token", "token_hash", "type"].forEach((param) => {
-                url.searchParams.delete(param);
-              });
-              const cleanedSearch = url.searchParams.toString();
-              const newUrl = cleanedSearch
-                ? `${url.pathname}?${cleanedSearch}${url.hash}`
-                : url.pathname + url.hash;
-              window.history.replaceState({}, document.title, newUrl);
-              setIsValidSession(true);
-              return;
-            }
-
-            setIsValidSession(false);
-            return;
-          }
-
-          ["code", "token", "token_hash", "type"].forEach((param) => {
-            url.searchParams.delete(param);
-          });
-          const cleanedSearch = url.searchParams.toString();
-          const newUrl = cleanedSearch
-            ? `${url.pathname}?${cleanedSearch}${url.hash}`
-            : url.pathname + url.hash;
-          window.history.replaceState({}, document.title, newUrl);
-          setIsValidSession(true);
-          return;
-        }
-
-        // 3) Fallback for email OTP-style recovery links using token/token_hash
         const tokenHash =
           url.searchParams.get("token_hash") ?? url.searchParams.get("token");
-        const type = url.searchParams.get("type");
 
-        if (tokenHash && type === "recovery") {
+        if (tokenHash && url.searchParams.get("type") === "recovery") {
           const { error } = await supabase.auth.verifyOtp({
             token_hash: tokenHash,
             type: "recovery",
           });
-
-          if (error) {
-            console.error("Error verifying recovery OTP:", error);
-            setIsValidSession(false);
-            return;
-          }
-
-          const {
-            data: { session: otpSession },
-          } = await supabase.auth.getSession();
-
-          if (otpSession?.user) {
-            ["code", "token", "token_hash", "type"].forEach((param) => {
-              url.searchParams.delete(param);
-            });
-            const cleanedSearch = url.searchParams.toString();
-            const newUrl = cleanedSearch
-              ? `${url.pathname}?${cleanedSearch}${url.hash}`
-              : url.pathname + url.hash;
-            window.history.replaceState({}, document.title, newUrl);
-            setIsValidSession(true);
-            return;
-          }
-
-          setIsValidSession(false);
-          return;
+          if (error) console.error("Error verifying recovery OTP:", error);
         }
 
-        // 4) No session, no usable recovery parameters
-        console.warn(
-          "[ResetPassword] No session and no usable recovery parameters, marking link invalid",
-        );
-        setIsValidSession(false);
+        // Without a link that worked, the current session is an ordinary
+        // sign-in, whose password this page must not change.
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const isRecovery = isPasswordRecoverySession(session);
+        if (isRecovery) {
+          ["code", "token", "token_hash", "type"].forEach((param) => {
+            url.searchParams.delete(param);
+          });
+          window.history.replaceState(
+            {},
+            document.title,
+            url.pathname + url.search + url.hash,
+          );
+        }
+        setIsValidSession(isRecovery);
       } catch (err) {
         console.error(
           "[ResetPassword] Error initializing recovery session:",
@@ -187,12 +116,22 @@ function ResetPassword() {
     setIsLoading(true);
 
     try {
+      // Another account may have signed in since, for example in another tab.
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!isPasswordRecoverySession(session)) {
+        setIsValidSession(false);
+        return;
+      }
+
       const { error } = await supabase.auth.updateUser({
         password: password,
       });
 
       if (error) throw error;
 
+      finishPasswordRecovery();
       setSuccess(true);
 
       // Redirect to dashboard after successful password update
@@ -228,9 +167,18 @@ function ResetPassword() {
           </p>
           <Button
             onClick={() =>
-              navigate({ to: "/login", search: { redirect: undefined } })
+              navigate({ to: "/forgot-password", search: { email: undefined } })
             }
             className="w-full"
+          >
+            {t("request_a_new_link")}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() =>
+              navigate({ to: "/login", search: { redirect: undefined } })
+            }
+            className="mt-3 w-full"
           >
             {t("back_to_login")}
           </Button>

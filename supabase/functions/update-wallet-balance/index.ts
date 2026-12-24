@@ -82,7 +82,10 @@ Deno.serve(withEdgeErrorReporting("update-wallet-balance", withCors(async (req: 
       );
     }
 
-    const targetBalanceCents = Math.round(Number(body.targetBalanceCents));
+    // Number(null) and Number("") are 0, which would empty the wallet.
+    const targetBalanceCents = typeof body.targetBalanceCents === "number"
+      ? Math.round(body.targetBalanceCents)
+      : NaN;
     if (!Number.isFinite(targetBalanceCents)) {
       return jsonResponse(
         {

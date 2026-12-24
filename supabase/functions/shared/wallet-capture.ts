@@ -676,6 +676,139 @@ export async function findCaptureSavedUnderLegacyKey(
     : null;
 }
 
+export interface CaptureWalletRow {
+  user_id?: string | null;
+  household_id?: string | null;
+  currency?: string | null;
+  is_archived?: boolean | null;
+}
+
+/**
+ * A capture is saved without a review even when its destination is gone: with
+ * no wallet when the chosen one was archived or deleted, and to Personal with
+ * no wallet when the user left the chosen Space (owner decision, 2026-12-23).
+ *
+ * Whether the chosen wallet is gone in that sense. Null means it is not: it
+ * can still be used, or it belongs somewhere else, which stays refused. The
+ * currency is the one the wallet had; for a deleted wallet only the device can
+ * still know it. Without it the capture is treated like one that never had a
+ * wallet.
+ */
+export function unavailableCaptureWallet(
+  wallet: CaptureWalletRow | null | undefined,
+  params: {
+    userId: string;
+    householdId: string | null;
+    leftSpace: boolean;
+    /** The wallet's currency as the device stored it with the choice. */
+    deviceCurrency: unknown;
+  },
+): { currency: string | null } | null {
+  if (!wallet) {
+    const stored = typeof params.deviceCurrency === "string"
+      ? params.deviceCurrency.trim().toUpperCase()
+      : "";
+    return { currency: VALID_CURRENCIES.includes(stored) ? stored : null };
+  }
+  const inScope = params.householdId
+    ? wallet.household_id === params.householdId
+    : wallet.household_id == null && wallet.user_id === params.userId;
+  if (!inScope) return params.leftSpace ? { currency: null } : null;
+  if (!params.leftSpace && wallet.is_archived !== true) return null;
+  return { currency: wallet.currency?.trim().toUpperCase() || null };
+}
+
+/**
+ * Whether an earlier attempt already stored this capture in a Space its user
+ * has since left: as its own transaction, merged into the same purchase
+ * reported by another source, or as a confirmed recurring payment. Such a
+ * capture must not be saved a second time to Personal. Deleted rows count:
+ * they were stored. One stored in Personal is not in the Space; its replay is
+ * answered like any other. A failed read throws, which is retryable.
+ */
+export async function isCaptureStoredInSpace(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  params: {
+    userId: string;
+    householdId: string;
+    captureKey: string | null;
+    occurrenceKey?: string | null;
+  },
+): Promise<boolean> {
+  const { userId, householdId, captureKey, occurrenceKey } = params;
+  const first = async (
+    query: PromiseLike<{ data: unknown; error: unknown }>,
+  ): Promise<Record<string, unknown> | null> => {
+    const { data, error } = await query;
+    if (error) throw error;
+    return (data as Record<string, unknown>[] | null)?.[0] ?? null;
+  };
+  const [saved, merged, confirmed] = await Promise.all([
+    captureKey
+      ? first(
+        supabase
+          .from("expenses")
+          .select("household_id")
+          .eq("user_id", userId)
+          .eq("wallet_capture_idempotency_key", captureKey)
+          .limit(1),
+      )
+      : null,
+    captureKey
+      ? first(
+        supabase
+          .from("wallet_capture_events")
+          .select("duplicate_of_expense_id")
+          .eq("user_id", userId)
+          .eq("exact_event_key", captureKey)
+          .eq("status", "duplicate")
+          .limit(1),
+      )
+      : null,
+    occurrenceKey
+      ? first(
+        supabase
+          .from("recurring_occurrences")
+          .select("actual_transaction_id")
+          .eq("confirmed_by_user_id", userId)
+          .eq("idempotency_key", occurrenceKey)
+          .eq("status", "confirmed")
+          .limit(1),
+      )
+      : null,
+  ]);
+  if (saved) return saved.household_id === householdId;
+  if (!merged && !confirmed) return false;
+  return await isTransactionInSpace(
+    supabase,
+    merged?.duplicate_of_expense_id ?? confirmed?.actual_transaction_id,
+    householdId,
+  );
+}
+
+/**
+ * Whether the transaction a capture was stored as is in this Space. One that
+ * no longer exists was stored there too: saving the capture again would bring
+ * back a payment that was removed.
+ */
+export async function isTransactionInSpace(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  transactionId: unknown,
+  householdId: string,
+): Promise<boolean> {
+  if (typeof transactionId !== "string" || !transactionId) return true;
+  const { data, error } = await supabase
+    .from("expenses")
+    .select("household_id")
+    .eq("id", transactionId)
+    .limit(1);
+  if (error) throw error;
+  const row = data?.[0];
+  return !row || row.household_id === householdId;
+}
+
 export function resolveWalletCaptureScope(params: {
   requestedHouseholdId: string | null;
   isPortfolio: boolean;

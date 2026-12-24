@@ -361,3 +361,23 @@ test("app-start: onboarding checkpoints cannot be attributed to, or taken over f
   }, "upsert_onboarding_flow_session_checkpoint must apply the onboarding_flow_sessions ownership rule (20261221090000)");
   assert.deepEqual([after], [ownerRow]);
 });
+
+test("app-start: onboarding feedback is one JSON record per submission, readable by no client", { timeout: 120_000 }, async () => {
+  const user = await actor();
+  const submissionId = randomUUID();
+  const feedback = {
+    rating: 4, reasons: ["budget_fit", "too_long"], reason: "Import was hard to find",
+    answers: { intent: "make_budget", currency: "EUR", monthly_spending_limit: 1500 },
+  };
+  const submit = (who, value) =>
+    who.rpc("submit_onboarding_feedback_v1", { p_submission_id: submissionId, p_feedback: value });
+  assert.equal((await submit(client(), feedback)).error?.code, "42501");
+  assert.equal((await submit(user.client, { ...feedback, rating: 5 })).error?.code, "22023");
+  unwrap(await submit(user.client, feedback));
+  unwrap(await submit(user.client, feedback));
+  assert.deepEqual(
+    await sqlJson(`select submission_id, feedback from public.onboarding_feedback_responses where user_id = ${literal(user.id)}`),
+    [{ submission_id: submissionId, feedback }],
+  );
+  assert.equal((await user.client.from("onboarding_feedback_responses").select("feedback")).error?.code, "42501");
+});

@@ -369,6 +369,17 @@ export function ShadcnSignUpForm({
   };
 
   if (verificationSent) {
+    // An email that already has an account gets no code, and Supabase answers as
+    // if it had sent one. Every address sees this, so it gives nothing away.
+    const signInHint = (
+      <div className="text-muted-foreground">
+        {t.rich("already_have_an_account_sign_in", [<Link
+          to="/login"
+          search={{ redirect: redirectUrl }}
+          className="underline" />])}
+      </div>
+    );
+
     return (
       <div className="mx-auto w-full max-w-md">
         {variant === "card" ? (
@@ -466,6 +477,7 @@ export function ShadcnSignUpForm({
                       : t("resend_verification_email")}
                   </Button>
                 </div>
+                {signInHint}
                 <div>
                   <Button
                     type="button"
@@ -583,6 +595,7 @@ export function ShadcnSignUpForm({
                     : t("resend_verification_email")}
                 </Button>
               </div>
+              {signInHint}
               <div>
                 <Button
                   type="button"

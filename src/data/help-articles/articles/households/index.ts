@@ -44,6 +44,11 @@ export const householdsArticle: HelpArticle = {
       answer:
         "t:help/managing-shared-spaces-households-moneko.faqItems.4.answer",
     },
+    {
+      question: "t:help/managing-shared-spaces-households-moneko.faqItems.5.question",
+      answer:
+        "t:help/managing-shared-spaces-households-moneko.faqItems.5.answer",
+    },
   ],
   howToSteps: [
     {

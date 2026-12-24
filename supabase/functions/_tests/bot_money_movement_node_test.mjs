@@ -82,6 +82,8 @@ test("a valid wallet move uses only the transfer writer; an invalid move writes 
   for (const changes of [
     { space_name: "Unknown space" }, { to_wallet_name: "Courant" },
     { to_wallet_name: "Unknown wallet" }, { date: "2026-11-31" },
+    // Later than the user's today (B-41).
+    { date: "2026-11-30" },
   ]) {
     const rejected = await createBotWalletTransferFromToolCall({
       ...params, args: { ...params.args, ...changes },

@@ -156,6 +156,7 @@ export async function learningDatabase({ hold = true } = {}) {
       amount_cents bigint not null,
       currency text default 'USD',
       category text,
+      category_icon_key text,
       raw_text text,
       breakdown jsonb,
       receipt_image_url text,

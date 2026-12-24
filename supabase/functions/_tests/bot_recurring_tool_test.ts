@@ -1063,3 +1063,226 @@ Deno.test("adding a recurring transaction already stored in a Space the user has
   assertEquals(result.outcome_unknown, true);
   assertEquals(failures, []);
 });
+
+// The member who pays a shared series is not the one who changes or confirms
+// it through the bot.
+Deno.test("a split given for a shared series keeps the series' own payer", async () => {
+  const me = "11111111-1111-4111-8111-111111111111";
+  const bob = "bbbbbbbb-1111-4111-8111-111111111111";
+  const space = "44444444-4444-4444-8444-444444444444";
+  const series = {
+    id: "22222222-2222-4222-8222-222222222222",
+    user_id: bob,
+    household_id: space,
+    split_group_id: "55555555-5555-4555-8555-555555555555",
+    account_id: null,
+    amount_cents: 90000,
+    currency: "EUR",
+    date: "2026-12-01",
+    category: "rent",
+    raw_text: "Rent",
+    type: "expense",
+    recurrence_rule: { frequency: "monthly", anchor_date: "2026-12-01" },
+  };
+  const members = [{ user_id: me, role: "member" }, {
+    user_id: bob,
+    role: "owner",
+  }];
+  const rows: Record<string, unknown[]> = {
+    expenses: [series],
+    expense_split_groups: [{ payer_user_id: bob }],
+    household_members: members,
+    users: [{ id: me, full_name: "Ana" }, { id: bob, full_name: "Bob" }],
+  };
+  const from = (table: string) => {
+    let found = rows[table] ?? [];
+    const query: any = {
+      select: () => query,
+      is: () => query,
+      in: () => query,
+      eq: (column: string, value: unknown) => {
+        if (column === "user_id") {
+          found = found.filter((row: any) => row.user_id === value);
+        }
+        return query;
+      },
+      maybeSingle: () =>
+        Promise.resolve({ data: found[0] ?? null, error: null }),
+      then: (done: any, failed: any) =>
+        Promise.resolve({ data: found, error: null }).then(done, failed),
+    };
+    return query;
+  };
+  const run = async (args: Record<string, unknown>) => {
+    const sent: Array<Record<string, any>> = [];
+    const result = await executeManageRecurringTool({
+      ...recurringParams({
+        from,
+        functions: {
+          invoke: (name: string, options: any) => {
+            if (name === "recurring-read") {
+              return Promise.resolve({
+                data: { success: true, data: series },
+                error: null,
+              });
+            }
+            if (name === "list-recurring-occurrences") {
+              return Promise.resolve({
+                data: {
+                  success: true,
+                  data: {
+                    items: [{
+                      id: "pending",
+                      recurring_id: series.id,
+                      scheduled_occurrence_date: "2026-12-01",
+                      status: "pending",
+                      amount_cents: 90000,
+                      currency: "EUR",
+                    }],
+                  },
+                },
+                error: null,
+              });
+            }
+            sent.push(options.body);
+            return Promise.resolve({
+              data: { success: true, data: {} },
+              error: null,
+            });
+          },
+        },
+      }, { recurring_id: series.id, expense_id: series.id, ...args }),
+      spaceMap: new Map([[space, { name: "Home", isPortfolio: false }]]) as any,
+    });
+    return { result, sent };
+  };
+  const split = {
+    member_splits: [
+      { member_name: "Ana", percentage: 60 },
+      { member_name: "Bob", percentage: 40 },
+    ],
+  };
+  const confirm = {
+    action: "confirm_occurrence",
+    scheduled_occurrence_date: "2026-12-01",
+    paid_date: "2026-12-02",
+    amount: 900,
+  };
+
+  // A confirmation creates the payment's split, so it names the payer.
+  const confirmed = await run({ ...confirm, ...split });
+  assertEquals(confirmed.sent.length, 1, JSON.stringify(confirmed.result));
+  assertEquals(confirmed.sent[0].payerUserId, bob);
+
+  // An edit of the series leaves the payer out: the stored one stays.
+  const edited = await run({ action: "update", ...split });
+  assertEquals(edited.sent.length, 1, JSON.stringify(edited.result));
+  assertEquals(edited.sent[0].payerUserId, undefined);
+  assertEquals(edited.sent[0].updates.payer_user_id, undefined);
+
+  // Said together, the new split and the new amount both apply (B-41).
+  assertEquals(edited.sent[0].splitUpdate.splitType, "percentage");
+  assertEquals(edited.sent[0].reSplitRequested, true);
+
+  // A payer the user names is still sent; an unknown name changes nothing.
+  const named = await run({ ...confirm, ...split, payer_name: "Ana" });
+  assertEquals(named.sent[0].payerUserId, me);
+  for (const args of [confirm, { action: "update" }]) {
+    const unknown = await run({ ...args, ...split, payer_name: "Carla" });
+    assertEquals(unknown.sent, []);
+    assertEquals(unknown.result.code, "MEMBER_NOT_FOUND");
+  }
+});
+
+// B-13: a series the user names is never replaced by the only listed one or by
+// the one discussed before.
+Deno.test("a described series is searched for, asked about or not found, never replaced", async () => {
+  const series = (id: string, raw_text: string, merchant: string | null = null) => ({
+    id,
+    amount_cents: 1299,
+    currency: "EUR",
+    date: "2026-01-05",
+    category: "subscriptions",
+    raw_text,
+    merchant,
+    type: "expense",
+    household_id: null,
+  });
+  const gym = "11111111-aaaa-4111-8111-111111111111";
+  const netflix = "22222222-aaaa-4222-8222-222222222222";
+  const netflixKids = "33333333-aaaa-4333-8333-333333333333";
+  const run = async (
+    args: Record<string, unknown>,
+    stored: Array<Record<string, unknown>>,
+    discussed: string | null = gym,
+  ) => {
+    const stopped: unknown[] = [];
+    const result = await executeManageRecurringTool({
+      ...recurringParams({
+        functions: {
+          invoke: (name: string, options: any) => {
+            if (name === "recurring-read") {
+              return Promise.resolve({
+                data: { success: true, data: { items: stored } },
+                error: null,
+              });
+            }
+            stopped.push(options.body.recurringId);
+            return Promise.resolve({
+              data: { success: true, data: {} },
+              error: null,
+            });
+          },
+        },
+      }, { action: "stop", ...args }),
+      lastListedTransactions: [{
+        id: gym,
+        amountMajor: 30,
+        currency: "EUR",
+        date: "2026-01-01",
+        category: "gym",
+        description: "Gym",
+        type: "expense" as const,
+        household_id: null,
+      }],
+      sessionState: discussed
+        ? {
+          moneko_state: {
+            active_recurring: {
+              recurring_id: discussed,
+              saved_at: new Date().toISOString(),
+            },
+          },
+        }
+        : null,
+    });
+    return { result, stopped };
+  };
+  const named = { match: { description_contains: "netflix" } };
+
+  const missing = await run(named, [series(gym, "Gym")]);
+  assertEquals(missing.stopped, []);
+  assertEquals(missing.result.code, "NOT_FOUND");
+
+  const found = await run(named, [
+    series(gym, "Gym"),
+    series(netflix, "Subscription", "Netflix"),
+  ]);
+  assertEquals(found.stopped, [netflix]);
+
+  const two = [series(netflix, "Netflix"), series(netflixKids, "Netflix Kids")];
+  const several = await run(named, two);
+  assertEquals(several.stopped, []);
+  assertEquals(several.result.needs_disambiguation, true);
+  // Of several, the one the conversation is about is meant.
+  assertEquals((await run(named, two, netflixKids)).stopped, [netflixKids]);
+
+  // A number outside the list is not the series discussed before either.
+  const outside = await run({ selection_index: 4 }, [series(gym, "Gym")]);
+  assertEquals(outside.stopped, []);
+  assertEquals(outside.result.code, "INVALID_ARGUMENT");
+
+  // "Stop the first one" and "stop it" still work.
+  assertEquals((await run({ selection_index: 1 }, [])).stopped, [gym]);
+  assertEquals((await run({}, [])).stopped, [gym]);
+});

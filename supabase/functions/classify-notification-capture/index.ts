@@ -58,8 +58,10 @@ import {
 import {
   explicitWalletCaptureIdempotencyKey,
   getLocalYyyyMmDdInTimeZone,
+  isCaptureStoredInSpace,
   resolveNotificationCaptureSource,
   resolveWalletCaptureAccountForCurrency,
+  unavailableCaptureWallet,
 } from "../shared/wallet-capture.ts";
 
 const MAX_FIELD_LENGTH = 2_000;
@@ -77,6 +79,7 @@ interface NotificationCaptureRequest {
   householdId?: string | null;
   isPortfolio?: boolean;
   accountId?: string | null;
+  accountCurrency?: string | null;
   notification?: AndroidNotificationInput | null;
 }
 
@@ -322,6 +325,8 @@ async function invokeWalletCapture(params: {
   accountId: string | null;
   accountCurrency: string | null;
 }): Promise<{ response: Response; payload: Record<string, unknown> }> {
+  // The destination is the requested one: save-wallet-transaction resolves a
+  // Space or wallet that is gone the same way, at the moment it saves.
   const authorization = params.request.headers.get("Authorization") || "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const internalKey = resolveAnyInternalFunctionKey();
@@ -346,6 +351,7 @@ async function invokeWalletCapture(params: {
       householdId: params.body.householdId,
       isPortfolio: params.body.isPortfolio === true,
       ...(params.accountId ? { accountId: params.accountId } : {}),
+      accountCurrency: params.body.accountCurrency,
       transaction: buildNotificationCaptureTransaction(
         params.notification,
         // A completed payment is an actual, not a forecast-only template.
@@ -420,7 +426,8 @@ async function invokeNotificationRecurringConfirmation(params: {
     if (
       !group ||
       group.currency !== params.classification.currency ||
-      !sanitizeUuid(group.payer_user_id)
+      // No payer: the one who paid left the Space, so the user confirming pays.
+      (group.payer_user_id !== null && !sanitizeUuid(group.payer_user_id))
     ) {
       throw new Error("INVALID_RECURRING_SAVED_SPLIT");
     }
@@ -469,19 +476,10 @@ async function invokeNotificationRecurringConfirmation(params: {
   );
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    // A conflicting actual or departed split participant needs resolution; it
-    // must not cause an automatic second payment or discard the notification.
-    if (
-      ["OCCURRENCE_CONFLICT", "OCCURRENCE_SPLIT_MEMBER_NOT_ACTIVE"].includes(
-        payload?.code,
-      )
-    ) {
+    // A conflicting actual needs resolution; it must not cause an automatic
+    // second payment or discard the notification.
+    if (payload?.code === "OCCURRENCE_CONFLICT") {
       throw new Error("NOTIFICATION_RECURRING_REQUIRES_REVIEW");
-    }
-    // The user left the Space while the notification was being read: nothing
-    // was stored, which every capture refusal says with the same code.
-    if (payload?.code === "OCCURRENCE_UNAUTHORIZED") {
-      return { response, payload: { ...payload, code: "UNAUTHORIZED" } };
     }
     return { response, payload };
   }
@@ -492,53 +490,36 @@ async function invokeNotificationRecurringConfirmation(params: {
 }
 
 /**
- * Whether an earlier attempt already recorded this notification: as its own
- * transaction, merged into the same purchase reported by another source, or
- * as a confirmed recurring payment. The keys are the ones
- * save-wallet-transaction and confirm-recurring-occurrence store. Deleted rows
- * count: they were stored. A failed read throws, which is retryable.
+ * Whether an earlier attempt already recorded this notification in the Space
+ * its user has since left. The keys are the ones save-wallet-transaction and
+ * confirm-recurring-occurrence store.
  */
-async function isCaptureStored(
+function isNotificationStoredInSpace(
   supabase: any,
   userId: string,
+  householdId: string,
   eventKey: string,
 ): Promise<boolean> {
   const idempotencyKey = `${eventKey}|transaction`;
-  // save-wallet-transaction scopes a notification's key to its user this way.
-  const captureKey = explicitWalletCaptureIdempotencyKey(
+  return isCaptureStoredInSpace(supabase, {
     userId,
-    `wallet_capture|android|${userId}|${idempotencyKey}`,
-  );
-  const reads = await Promise.all([
-    supabase
-      .from("expenses")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("wallet_capture_idempotency_key", captureKey)
-      .limit(1),
-    supabase
-      .from("wallet_capture_events")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("exact_event_key", captureKey)
-      .eq("status", "duplicate")
-      .limit(1),
-    supabase
-      .from("recurring_occurrences")
-      .select("id")
-      .eq("confirmed_by_user_id", userId)
-      .eq("idempotency_key", idempotencyKey)
-      .eq("status", "confirmed")
-      .limit(1),
-  ]);
-  for (const { error } of reads) if (error) throw error;
-  return reads.some(({ data }) => (data?.length ?? 0) > 0);
+    householdId,
+    // save-wallet-transaction scopes a notification's key to its user this way.
+    captureKey: explicitWalletCaptureIdempotencyKey(
+      userId,
+      `wallet_capture|android|${userId}|${idempotencyKey}`,
+    ),
+    occurrenceKey: idempotencyKey,
+  });
 }
 
 /**
- * The destination the capture is saved to, or the refusal the caller gets.
- * The default wallet is resolved only after the Space is proven accessible;
- * the wallet's own checks are independent reads and run together.
+ * The destination the capture is read and saved for, or the refusal the
+ * caller gets. A Space the user has left stands for Personal; a chosen wallet
+ * that was archived, deleted or left behind in that Space stands for no
+ * wallet (`withoutWallet`), whose currency is still the context the notice is
+ * read in. The default wallet is resolved only after the Space is proven
+ * accessible; the wallet's own checks are independent reads and run together.
  */
 async function resolveCaptureScope(
   supabase: any,
@@ -546,33 +527,58 @@ async function resolveCaptureScope(
     userId: string;
     householdId: string | null;
     requestedAccountId: string | null;
+    deviceCurrency: unknown;
   },
 ): Promise<
-  | { refusal: string; spaceUnavailable?: true }
-  | { accountId: string | null; accountCurrency: string | null }
+  | { refusal: string }
+  | {
+      householdId: string | null;
+      accountId: string | null;
+      accountCurrency: string | null;
+      leftSpace: boolean;
+      withoutWallet: boolean;
+    }
 > {
-  const { userId, householdId } = params;
-  if (!(await assertScopeAccess(supabase, userId, householdId))) {
-    return {
-      refusal: "Destination scope is not accessible",
-      spaceUnavailable: true,
-    };
-  }
+  const { userId, householdId, requestedAccountId } = params;
+  const leftSpace = !(await assertScopeAccess(supabase, userId, householdId));
+  const destination = {
+    householdId: leftSpace ? null : householdId,
+    accountId: null,
+    accountCurrency: null,
+    leftSpace,
+    withoutWallet: leftSpace,
+  };
   const accountId =
-    params.requestedAccountId ??
-    (await resolveDefaultAccountIdStrict(supabase, { userId, householdId }));
-  if (!accountId) return { accountId: null, accountCurrency: null };
+    requestedAccountId ??
+    (leftSpace
+      ? null
+      : await resolveDefaultAccountIdStrict(supabase, { userId, householdId }));
+  if (!accountId) return destination;
   const [inScope, accountRead] = await Promise.allSettled([
-    assertAccountInScope(supabase, accountId, { userId, householdId }),
+    leftSpace
+      ? Promise.resolve(false)
+      : assertAccountInScope(supabase, accountId, { userId, householdId }),
     getAccountOrNull(supabase, accountId),
   ]);
   // Applied in the order they used to run.
   if (inScope.status === "rejected") throw inScope.reason;
-  if (!inScope.value) {
-    return { refusal: "Provided account does not belong to this scope" };
-  }
   if (accountRead.status === "rejected") throw accountRead.reason;
   const account = accountRead.value;
+  if (!inScope.value) {
+    const unavailable = unavailableCaptureWallet(account, {
+      userId,
+      householdId,
+      leftSpace,
+      deviceCurrency: params.deviceCurrency,
+    });
+    return unavailable
+      ? {
+          ...destination,
+          accountCurrency: unavailable.currency,
+          withoutWallet: true,
+        }
+      : { refusal: "Provided account does not belong to this scope" };
+  }
   const accountCurrency =
     typeof account?.currency === "string"
       ? account.currency.trim().toUpperCase()
@@ -580,7 +586,7 @@ async function resolveCaptureScope(
   if (!accountCurrency) {
     return { refusal: "Selected account has no currency" };
   }
-  return { accountId, accountCurrency };
+  return { ...destination, accountId, accountCurrency };
 }
 
 Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: Request) => {
@@ -701,7 +707,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     // every refusal and the stage of every failure are unchanged; each stage
     // timing is the wait at that stage, contextReadsMs each read's duration.
     setStage("subscription");
-    const householdId = sanitizeUuid(body.householdId);
+    const requestedHouseholdId = sanitizeUuid(body.householdId);
     const rawHouseholdId = optionalString(body.householdId, 80);
     const requestedAccountId = sanitizeUuid(body.accountId);
     const rawAccountId = optionalString(body.accountId, 80);
@@ -732,13 +738,15 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
       return data;
     });
     const scopeRead =
-      (rawHouseholdId && !householdId) || (rawAccountId && !requestedAccountId)
+      (rawHouseholdId && !requestedHouseholdId) ||
+      (rawAccountId && !requestedAccountId)
         ? null
         : startRead("scope_resolution", () =>
             resolveCaptureScope(client, {
               userId,
-              householdId,
+              householdId: requestedHouseholdId,
               requestedAccountId,
+              deviceCurrency: body.accountCurrency,
             }),
           );
     const categoryRead = startRead("category_context", () =>
@@ -771,7 +779,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
       );
     }
 
-    if (rawHouseholdId && !householdId) {
+    if (rawHouseholdId && !requestedHouseholdId) {
       return respond(
         { success: false, error: "Valid household id required" },
         400,
@@ -787,19 +795,23 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     setStage("scope_resolution");
     const scope = await scopeRead!;
     if ("refusal" in scope) {
-      if (scope.spaceUnavailable) {
-        // UNAUTHORIZED says nothing was stored, so the apps keep the capture
-        // for review; one an earlier attempt stored answers differently.
-        return (await isCaptureStored(client, userId, eventKey))
-          ? respond({ ...SAVED_NOT_ACCESSIBLE }, 403)
-          : respond(
-              { success: false, code: "UNAUTHORIZED", error: scope.refusal },
-              403,
-            );
-      }
       return respond({ success: false, error: scope.refusal }, 400);
     }
-    const { accountId, accountCurrency } = scope;
+    // A capture an earlier attempt stored in the Space before the user left
+    // it is not saved a second time to Personal.
+    if (
+      scope.leftSpace &&
+      requestedHouseholdId &&
+      (await isNotificationStoredInSpace(
+        client,
+        userId,
+        requestedHouseholdId,
+        eventKey,
+      ))
+    ) {
+      return respond({ ...SAVED_NOT_ACCESSIBLE }, 403);
+    }
+    const { householdId, accountId, accountCurrency, withoutWallet } = scope;
 
     setStage("category_context");
     const categoryContext = await categoryRead;
@@ -949,16 +961,15 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     }
 
     setStage("wallet_resolution");
-    const captureAccountId = await resolveWalletCaptureAccountForCurrency(
-      supabase,
-      {
-        userId,
-        householdId,
-        accountId,
-        accountCurrency,
-        transactionCurrency: classification.currency!,
-      },
-    );
+    const captureAccountId = withoutWallet
+      ? null
+      : await resolveWalletCaptureAccountForCurrency(supabase, {
+          userId,
+          householdId,
+          accountId,
+          accountCurrency,
+          transactionCurrency: classification.currency!,
+        });
 
     // A one-off payment to the same business near a due date is not proof of
     // recurrence. Only independently verified recurring semantics authorize it.
@@ -981,7 +992,8 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
         merchant: classification.merchant!,
         currency: classification.currency!,
         transactionType: classification.transactionType!,
-        accountId: captureAccountId,
+        // A series kept in the wallet that is gone is still this payment's.
+        accountId: withoutWallet ? requestedAccountId : captureAccountId,
         frequency: classification.recurrenceRule?.frequency,
         interval: classification.recurrenceRule?.interval,
         date: classification.date,
@@ -996,7 +1008,18 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
       },
     );
     setStage(occurrence ? "recurring_confirmation" : "wallet_capture_save");
-    const saved = occurrence
+    const saveCapture = async () =>
+      await invokeWalletCapture({
+        request: req,
+        body,
+        userId,
+        notification,
+        classification,
+        eventKey,
+        accountId: withoutWallet ? requestedAccountId : captureAccountId,
+        accountCurrency: classification.currency!,
+      });
+    let saved = occurrence
       ? await invokeNotificationRecurringConfirmation({
           supabase,
           request: req,
@@ -1007,16 +1030,13 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
           notification,
           accountId: captureAccountId,
         })
-      : await invokeWalletCapture({
-          request: req,
-          body,
-          userId,
-          notification,
-          classification,
-          eventKey,
-          accountId: captureAccountId,
-          accountCurrency: classification.currency!,
-        });
+      : await saveCapture();
+    // The user left the Space while the notification was being read: nothing
+    // was confirmed, and the payment is saved to Personal like any other.
+    if (occurrence && saved.payload.code === "OCCURRENCE_UNAUTHORIZED") {
+      setStage("wallet_capture_save");
+      saved = await saveCapture();
+    }
     if (!saved.response.ok) {
       const saveFailureResult = buildAndroidNotificationDependencyFailure(
         `WALLET_CAPTURE_SAVE_HTTP_${saved.response.status}`,

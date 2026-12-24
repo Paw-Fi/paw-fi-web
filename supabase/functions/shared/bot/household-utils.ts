@@ -1,4 +1,5 @@
 import type { CustomSplits, MemberSplit } from "../expenses-helpers.ts";
+import { type BotToolError, toolRefusal } from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -89,6 +90,51 @@ export function hasUnknownReadSpace(
   return (!!id && !spaces.has(id)) ||
     (!!name && (!spaces.has(name) || (!!id && spaces.get(name)?.id !== id)));
 }
+
+const UNKNOWN_SPACE_MESSAGE =
+  "Unknown space. Nothing was saved or changed. Ask the user which of their spaces they mean, or the personal account (space_scope \"personal\", without a space name).";
+
+/**
+ * The refusal of a call that names a Space the user does not have. A change
+ * given only a kind of Space ("shared_space") does not say which one either.
+ * Without this check both would act on the personal account.
+ */
+export function unknownSpaceRefusal(
+  tool: string,
+  args: Record<string, any> | undefined | null,
+  spaces: Map<string, BotSpaceMeta>,
+): BotToolError | null {
+  // A new Space has no entry yet.
+  if (tool === "create_space") return null;
+  const target = tool === "update_transaction" ? args?.updates : args;
+  if (hasUnknownReadSpace(target, spaces)) {
+    return toolRefusal("SPACE_NOT_FOUND", UNKNOWN_SPACE_MESSAGE);
+  }
+  const setsDestination = tool === "manage_recurring"
+    ? ["add", "update"].includes(
+      String(args?.action || "").trim().toLowerCase(),
+    )
+    : SPACE_DESTINATION_TOOLS.has(tool);
+  return setsDestination && (target?.space_scope || target?.scope) &&
+      !isExplicitPersonalScope(target) &&
+      !resolveBotSpaceScope(target, spaces).householdId
+    ? toolRefusal("SPACE_NOT_FOUND", UNKNOWN_SPACE_MESSAGE)
+    : null;
+}
+
+// Tools that store something in the Space their arguments name.
+const SPACE_DESTINATION_TOOLS = new Set([
+  "add_transaction",
+  "add_transactions_batch",
+  "update_transaction",
+  "create_wallet",
+  "update_wallet",
+  "draft_budget",
+  "confirm_budget",
+  "set_budget",
+  "set_pocket",
+  "delete_pocket",
+]);
 
 function normalizeToolSpaceScope(value: unknown): string {
   return String(value || "")
@@ -324,13 +370,32 @@ export async function ensureHouseholdMember(
   return !!data;
 }
 
+export const UNKNOWN_PAYER_MESSAGE =
+  "No member of this space matches the payer's name. Nothing was changed. Ask the user which member paid.";
+
+/** Whether the call carries a split the user asked for. */
+export function hasSplitRequest(
+  args: Record<string, unknown> | null | undefined,
+): boolean {
+  return (Array.isArray(args?.member_splits) &&
+    args.member_splits.length > 0) ||
+    String(args?.split_type || "").trim().toLowerCase() === "equal";
+}
+
 export async function resolveHouseholdSplitConfig(
   supabase: SupabaseLike,
   householdId: string,
   actorUserId: string,
   totalAmount: number,
   args: any,
-): Promise<{ payerUserId?: string; customSplits?: CustomSplits }> {
+): Promise<{
+  // Set only when the user named a payer: otherwise a new entry is paid by
+  // the actor, and an edit keeps its stored payer.
+  payerUserId?: string;
+  // The user named a payer who matches no member.
+  unknownPayer?: boolean;
+  customSplits?: CustomSplits;
+}> {
   const payerName = (args.payer_name || args.paid_by || "").toString().trim();
   const splitTypeHint = (args.split_type || "").toString().trim().toLowerCase();
   const memberSplitsRaw = Array.isArray(args.member_splits)
@@ -345,16 +410,30 @@ export async function resolveHouseholdSplitConfig(
     .filter(Boolean);
   if (memberIds.length === 0) return {};
 
-  const payerUserId = payerName
-    ? resolveMemberIdByName(members as any, payerName) || actorUserId
-    : actorUserId;
+  const namedPayerId = payerName
+    ? resolveMemberIdByName(members as any, payerName)
+    : null;
+  const payer = !payerName
+    ? {}
+    : namedPayerId
+    ? { payerUserId: namedPayerId }
+    : { payerUserId: actorUserId, unknownPayer: true };
 
+  // The "equal" type tells the save functions that the user chose an equal
+  // split. Without any split the Space's default applies.
+  const equalSplits: CustomSplits = {
+    splitType: "equal",
+    memberSplits: memberIds.map((userId) => ({ userId })),
+  };
+  if (splitTypeHint === "equal") {
+    return { ...payer, customSplits: equalSplits };
+  }
   if (!memberSplitsRaw.length) {
-    return { payerUserId };
+    return payer;
   }
 
   const inferredType = (() => {
-    if (["equal", "amount", "percentage", "shares"].includes(splitTypeHint)) {
+    if (["amount", "percentage", "shares"].includes(splitTypeHint)) {
       return splitTypeHint;
     }
     const hasPct = memberSplitsRaw.some(
@@ -380,6 +459,14 @@ export async function resolveHouseholdSplitConfig(
     const memberId = resolveMemberIdByName(members as any, memberName);
     if (!memberId) continue;
     byId.set(memberId, split);
+  }
+  const valueKey = inferredType as "amount" | "percentage" | "shares";
+  // No member was given a value: the values below would all be filled in, and
+  // must not replace the Space's default.
+  if (
+    ![...byId.values()].some((split) => typeof split?.[valueKey] === "number")
+  ) {
+    return payer;
   }
 
   const total = Number.isFinite(totalAmount) ? Math.max(0, totalAmount) : 0;
@@ -454,11 +541,19 @@ export async function resolveHouseholdSplitConfig(
     }
   }
 
+  const firstValue = fullSplits[0]?.[valueKey] ?? 0;
+  if (
+    fullSplits.length > 1 &&
+    firstValue > 0 &&
+    fullSplits.every((split) =>
+      Math.abs((split[valueKey] ?? 0) - firstValue) < 1e-6
+    )
+  ) {
+    return { ...payer, customSplits: equalSplits };
+  }
+
   return {
-    payerUserId,
-    customSplits: {
-      splitType: inferredType as CustomSplits["splitType"],
-      memberSplits: fullSplits,
-    },
+    ...payer,
+    customSplits: { splitType: valueKey, memberSplits: fullSplits },
   };
 }

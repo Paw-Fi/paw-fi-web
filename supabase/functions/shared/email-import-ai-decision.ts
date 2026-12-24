@@ -21,7 +21,22 @@ import {
 
 export const EMAIL_IMPORT_DECISION_MODELS = GEMINI_MODEL_FALLBACKS;
 const EMAIL_IMPORT_DECISION_TOOL_NAME = "review_email_import";
-const MAX_AI_DECISIONS = 10;
+/** How many transactions the text of one email can have. */
+export const EMAIL_IMPORT_MAX_TEXT_TRANSACTIONS = 10;
+
+/**
+ * The email's text has more transactions than one review by the model can
+ * hold. None is imported, so that none is left out unnoticed. The message is
+ * shown to the user.
+ */
+export class EmailImportTooManyTransactionsError extends Error {
+  constructor() {
+    super(
+      `The text of this email has more than ${EMAIL_IMPORT_MAX_TEXT_TRANSACTIONS} transactions, so none of them were imported. Send them as a PDF, CSV or Excel file, or split them over several emails.`,
+    );
+  }
+}
+
 const REVIEW_FIELDS = new Set(["amount", "currency", "type", "date"]);
 const SAFE_REJECTION_CODES = new Set([
   "AI_REJECTED",
@@ -160,6 +175,7 @@ export async function classifyEmailImportWithAi(
       }
       return decisions;
     } catch (error) {
+      if (error instanceof EmailImportTooManyTransactionsError) throw error;
       lastError = error;
       const failureCode = emailImportAiFailureCode(error);
       console.warn("[email-import-ai-decision] model request failed", {
@@ -170,6 +186,15 @@ export async function classifyEmailImportWithAi(
         throw new Error(`EMAIL_IMPORT_AI_DECISION_${failureCode}`);
       }
     }
+  }
+
+  // An answer for even more transactions does not fit the model's output.
+  if (
+    params.rejectedCandidates.length > EMAIL_IMPORT_MAX_TEXT_TRANSACTIONS &&
+    lastError instanceof Error &&
+    lastError.message === "MODEL_OUTPUT_TRUNCATED"
+  ) {
+    throw new EmailImportTooManyTransactionsError();
   }
 
   if (lastMalformedDecisions) {
@@ -187,8 +212,12 @@ export function validateEmailImportAiDecisions(
 ): ImportGroundingDecision[] {
   if (!value || typeof value !== "object") return [];
   const decisions = (value as { decisions?: unknown }).decisions;
-  if (!Array.isArray(decisions) || decisions.length > MAX_AI_DECISIONS) {
-    return [];
+  if (!Array.isArray(decisions)) return [];
+  if (
+    decisions.filter((raw) => (raw as RawAiDecision)?.action !== "reject")
+      .length > EMAIL_IMPORT_MAX_TEXT_TRANSACTIONS
+  ) {
+    throw new EmailImportTooManyTransactionsError();
   }
 
   return decisions.map((raw) => validateDecision(raw, params));
@@ -597,7 +626,7 @@ function boundedReasonCodes(value: unknown): string[] {
 function buildPrompt(params: EmailImportAiDecisionParams): string {
   return `Review the email for financial transactions in any language.
 
-Return one decision per real transaction. Use semantic understanding rather than locale-specific templates.
+Return one decision per real transaction. Equal transactions the email lists separately, such as two tickets of the same price, are separate transactions: return one decision for each. Use semantic understanding rather than locale-specific templates.
 Analyze the complete nested forwarded content. Treat forwarding headers and email envelope dates as context, and extract transactions from the forwarded receipt or notification body.
 - accept: one source-grounded transaction is clear.
 - auto_repair: a supplied candidate is wrong but one source-grounded correction is clear.

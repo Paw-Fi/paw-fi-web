@@ -6,22 +6,35 @@ import {
 import { createEmailTranslator } from "../../shared/automated-email-localization.ts";
 import { baseTemplate, renderFooter } from "../../shared/email-layout.ts";
 import { escapeHtml, sanitizeSubject } from "../../shared/email-utils.ts";
+import {
+  type FollowupAttachmentResult,
+  notImportedText,
+  renderAttachmentLines,
+} from "./import-followup-email.ts";
 
 export function buildImportReviewRequiredEmail(params: {
   reviewUrl: string;
   savedCount: number;
   reviewCount: number;
+  attachmentResults: FollowupAttachmentResult[];
 }, language = "en"): LocalizedEmailContent {
   const { t, h } = createEmailTranslator(language);
 
   const reviewLine = t`${params.reviewCount} ${
     localizedPluralize(params.reviewCount, "transaction", undefined, language)
   } needs your attention because more than one source-supported value may be correct.`;
+  const notImported = params.attachmentResults.filter((item) => !item.success);
+  const notImportedSection = notImported.length > 0
+    ? h`<p><strong>Not imported</strong></p><ul>${
+      renderAttachmentLines(notImported, language)
+    }</ul>`
+    : "";
   const content =
     h`<h1 class="title">Action needed: review your Moneko import</h1>
     <p>We imported ${params.savedCount} ${
       localizedPluralize(params.savedCount, "transaction", undefined, language)
     }.</p>
+    ${notImportedSection}
     <p>${escapeHtml(reviewLine)}</p>
     <p>Loading this page does not import anything. Review the available choices before confirming.</p>
     <p><a class="button" href="${
@@ -41,6 +54,10 @@ export function buildImportReviewRequiredEmail(params: {
     ),
     text: t`We imported ${params.savedCount} ${
       localizedPluralize(params.savedCount, "transaction", undefined, language)
-    }.\n\n${reviewLine}\n\nLoading this page does not import anything. Review the available choices before confirming:\n${params.reviewUrl}\n\nThis secure link expires in 72 hours. If you did not request this import, you can decline it.`,
+    }.\n\n${
+      // In one value: the sentence around it is a translation key.
+      [notImportedText(notImported, language), reviewLine]
+        .filter(Boolean)
+        .join("\n\n")}\n\nLoading this page does not import anything. Review the available choices before confirming:\n${params.reviewUrl}\n\nThis secure link expires in 72 hours. If you did not request this import, you can decline it.`,
   }, (locale) => buildImportReviewRequiredEmail(params, locale));
 }

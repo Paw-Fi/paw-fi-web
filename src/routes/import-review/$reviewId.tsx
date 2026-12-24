@@ -3,9 +3,11 @@ import type { ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
+import { formatReviewDate } from "@/lib/import-review-date";
 import { cn } from "@/lib/utils";
 import { AlertCircle, ArrowRight, Check, FileText, X } from "lucide-react";
-import { useT } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 
 export const Route = createFileRoute("/import-review/$reviewId")({
   component: ImportReviewPage,
@@ -739,6 +741,7 @@ function ReviewResult({
 
 function ReviewSourceCard({ source }: { source: ReviewSource }) {
   const t = useT("import-review_reviewId");
+  const intl = getLocaleInfo(useLocale()).intl;
   const hasDetails =
     source?.senderEmail ||
     source?.subjectLine ||
@@ -761,7 +764,7 @@ function ReviewSourceCard({ source }: { source: ReviewSource }) {
           {t("date")}
         </span>
         <span className="text-base text-slate-900 dark:text-slate-100">
-          {source.receivedAt ? formatReviewDate(source.receivedAt) : t("unknown")}
+          {source.receivedAt ? formatReviewDate(source.receivedAt, intl) : t("unknown")}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
@@ -774,6 +777,7 @@ function ReviewSourceCard({ source }: { source: ReviewSource }) {
               <FileText className="h-4 w-4 shrink-0 text-slate-400" />
               <span className="truncate text-sm text-slate-700 dark:text-slate-300">
                 {file.name}
+                {file.status === "failed" && ` (${t("not_imported")})`}
               </span>
             </div>
           ))}
@@ -789,6 +793,7 @@ function TransactionContextCard({
   transaction: ReviewTransaction;
 }) {
   const t = useT("import-review_reviewId");
+  const intl = getLocaleInfo(useLocale()).intl;
   if (!transaction || Object.keys(transaction).length === 0) return null;
   const title =
     transaction.merchant ||
@@ -797,7 +802,7 @@ function TransactionContextCard({
   const details = [
     transaction.type && titleCase(transaction.type),
     transaction.category && titleCase(transaction.category),
-    transaction.date && formatReviewDate(transaction.date),
+    transaction.date && formatReviewDate(transaction.date, intl),
   ].filter(Boolean) as string[];
 
   return (
@@ -866,16 +871,6 @@ function resultItemLabel(status?: string) {
 
 function formatReviewAmount(amount: number, currency?: string) {
   return `${currency ?? ""} ${amount.toFixed(2)}`.trim();
-}
-
-function formatReviewDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
 }
 
 function titleCase(value: string) {

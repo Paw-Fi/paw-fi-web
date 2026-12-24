@@ -16,17 +16,23 @@ import {
 } from "./date-utils.ts";
 import {
   type BotSpaceMeta,
+  ensureHouseholdMember,
   hasExplicitBotSpaceScope,
+  hasSplitRequest,
   listBotSpaceIds,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
+  UNKNOWN_PAYER_MESSAGE,
 } from "./household-utils.ts";
 import {
+  describesItem,
   type LastListedTransaction,
   normalizeLastListedTransactionFromRow,
   readActiveRecurringContext,
   resolveLastListedSelection,
   type SessionState,
+  storedRowMatches,
+  type TransactionMatch,
 } from "./session-state.ts";
 import {
   invokeTransactionSave,
@@ -123,11 +129,16 @@ async function reportFailure(
 }
 
 function buildRecurringSelectionClarification(
-  error: string,
-  logPrefix: string,
-) {
-  console.warn(`[${logPrefix}] recurring selection recovery required`, {
-    error,
+  selection: { error?: string | null; code?: unknown; error_kind?: unknown },
+  params: ExecuteManageRecurringParams,
+): Record<string, unknown> {
+  // Reloading the list only helps a selection that had none to pick from. A
+  // described series was searched for, and a number was outside the list.
+  if (describesItem(params.args) || params.lastListedTransactions.length > 0) {
+    return { ...toolErrorOf(selection) };
+  }
+  console.warn(`[${params.logPrefix}] recurring selection recovery required`, {
+    error: selection.error,
   });
   return {
     status: "context_refresh_required",
@@ -167,9 +178,17 @@ async function resolveRecurringSelection(params: ExecuteManageRecurringParams) {
     spaceNameByHouseholdId,
   );
 
+  // A described series that is not in the last list is searched for. Another
+  // remembered series never stands for it.
+  if ("error" in selected && describesItem(params.args)) {
+    return await searchRecurringSeries(params, spaceNameByHouseholdId);
+  }
+
   // If selection failed and there's an active recurring context, use it as fallback
   // This handles cases where user is confirming pending occurrences shown in a previous turn
-  if ("error" in selected && params.sessionState) {
+  const picksByNumber = params.args.selection_index != null &&
+    String(params.args.selection_index).trim() !== "";
+  if ("error" in selected && !picksByNumber && params.sessionState) {
     const activeRecurring = readActiveRecurringContext(params.sessionState);
     if (activeRecurring?.recurring_id) {
       return {
@@ -192,6 +211,64 @@ async function resolveRecurringSelection(params: ExecuteManageRecurringParams) {
   }
 
   return selected;
+}
+
+/** The user's recurring series that fit the details of the call. */
+async function searchRecurringSeries(
+  params: ExecuteManageRecurringParams,
+  spaceNameByHouseholdId: (id: string | null | undefined) => string | null,
+) {
+  // The stored date is the start of the series, not the payment the user may
+  // mean, and the model may paraphrase the category of a named series.
+  const { date: _date, category, ...details } = params.args
+    .match as TransactionMatch;
+  const match = String(details.description_contains ?? "").trim()
+    ? details
+    : { ...details, category };
+  const pages = await Promise.all(
+    [null, ...listBotSpaceIds(params.spaceMap)].map((householdId) =>
+      invokeRecurringFunction(
+        params,
+        "list_series",
+        "recurring-read",
+        {
+          operation: "listSeries",
+          userId: params.userId,
+          ...(householdId ? { householdId } : {}),
+          limit: 100,
+        },
+        "Failed to search recurring transactions",
+      )
+    ),
+  );
+  if (pages.some((page) => page.success !== true)) {
+    return toolFailure(
+      "RECURRING_LOOKUP_FAILED",
+      "Unable to search the recurring transactions right now. Nothing was changed.",
+    );
+  }
+  const found = pages
+    .flatMap((page) => (page.data as { items?: unknown[] })?.items ?? [])
+    .filter((row) => storedRowMatches(row, match))
+    .map(normalizeLastListedTransactionFromRow)
+    .filter((item): item is LastListedTransaction => item !== null);
+  // The series the conversation is about, when the details fit it.
+  const discussedId = readActiveRecurringContext(params.sessionState ?? null)
+    ?.recurring_id;
+  const discussed = found.find((item) => item.id === discussedId);
+  if (discussed) return { candidate: discussed };
+  const searched = resolveLastListedSelection(
+    found,
+    {},
+    spaceNameByHouseholdId,
+  );
+  if ("error" in searched) {
+    return toolRefusal(
+      "NOT_FOUND",
+      "No recurring transaction of the user matches those details. Nothing was changed. Say so, and ask which one they mean.",
+    );
+  }
+  return "choices" in searched ? { ...searched, found } : searched;
 }
 
 function normalizeLimit(value: unknown, fallback: number): number | null {
@@ -622,10 +699,7 @@ export async function executeManageRecurringTool(
     const resolved = await resolveRecurringSelection(params);
     if ("needs_disambiguation" in resolved) return resolved;
     if ("error" in resolved) {
-      return buildRecurringSelectionClarification(
-        resolved.error,
-        params.logPrefix,
-      );
+      return buildRecurringSelectionClarification(resolved, params);
     }
     const limit = normalizeLimit(params.args.limit, 50);
     if (limit === null) {
@@ -682,10 +756,7 @@ export async function executeManageRecurringTool(
     const resolved = await resolveRecurringSelection(params);
     if ("needs_disambiguation" in resolved) return resolved;
     if ("error" in resolved) {
-      return buildRecurringSelectionClarification(
-        resolved.error,
-        params.logPrefix,
-      );
+      return buildRecurringSelectionClarification(resolved, params);
     }
 
     // Fetch all available occurrence history (up to 100 records)
@@ -845,10 +916,7 @@ export async function executeManageRecurringTool(
     const resolved = await resolveRecurringSelection(params);
     if ("needs_disambiguation" in resolved) return resolved;
     if ("error" in resolved) {
-      return buildRecurringSelectionClarification(
-        resolved.error,
-        params.logPrefix,
-      );
+      return buildRecurringSelectionClarification(resolved, params);
     }
     const recurringId = resolved.candidate.id;
     const seriesResult = await invokeRecurringFunction(
@@ -931,9 +999,7 @@ export async function executeManageRecurringTool(
           )
         : { accountId: series.account_id || null, error: undefined };
       if (wallet.error) return forwardedError(wallet);
-      const hasSplitHints =
-        Array.isArray(params.args.member_splits) &&
-        params.args.member_splits.length > 0;
+      const hasSplitHints = hasSplitRequest(params.args);
       const hasPayerHint =
         typeof params.args.payer_name === "string" &&
         params.args.payer_name.trim().length > 0;
@@ -947,6 +1013,40 @@ export async function executeManageRecurringTool(
               params.args,
             )
           : {};
+      if (splitConfig.unknownPayer) {
+        return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
+      }
+      // The confirmation takes the confirming user as payer when none is
+      // given, so a new split carries the series' own payer.
+      let payerUserId = splitConfig.payerUserId;
+      if (!payerUserId && splitConfig.customSplits && series.split_group_id) {
+        const { data: seriesSplit, error: seriesSplitError } =
+          await params.supabase
+            .from("expense_split_groups")
+            .select("payer_user_id")
+            .eq("id", series.split_group_id)
+            .maybeSingle();
+        if (seriesSplitError) {
+          return {
+            ...toolFailure(
+              "PAYER_LOOKUP_FAILED",
+              "Unable to load who pays this recurring transaction right now. Nothing was changed.",
+            ),
+            action,
+          };
+        }
+        const seriesPayerId = seriesSplit?.payer_user_id;
+        if (
+          seriesPayerId &&
+          (await ensureHouseholdMember(
+            params.supabase,
+            series.household_id,
+            seriesPayerId,
+          ))
+        ) {
+          payerUserId = seriesPayerId;
+        }
+      }
       return await invokeRecurringFunction(
         params,
         action,
@@ -977,9 +1077,7 @@ export async function executeManageRecurringTool(
           ...(params.args.update_future_amount !== undefined
             ? { updateFutureAmount: params.args.update_future_amount === true }
             : {}),
-          ...(splitConfig.payerUserId
-            ? { payerUserId: splitConfig.payerUserId }
-            : {}),
+          ...(payerUserId ? { payerUserId } : {}),
           ...(splitConfig.customSplits
             ? { customSplits: splitConfig.customSplits }
             : {}),
@@ -1097,17 +1195,17 @@ export async function executeManageRecurringTool(
     const resolved = await resolveRecurringSelection(params);
     if ("needs_disambiguation" in resolved) return resolved;
     if ("error" in resolved) {
-      return buildRecurringSelectionClarification(
-        resolved.error,
-        params.logPrefix,
-      );
+      return buildRecurringSelectionClarification(resolved, params);
     }
 
     const expenseId = resolved.candidate.id;
     if (!expenseId) {
       return buildRecurringSelectionClarification(
-        "No matching recurring transaction ID was resolved.",
-        params.logPrefix,
+        toolRefusal(
+          "NOT_FOUND",
+          "No matching recurring transaction ID was resolved.",
+        ),
+        params,
       );
     }
     if (action === "stop") {
@@ -1284,16 +1382,16 @@ export async function executeManageRecurringTool(
   const resolved = await resolveRecurringSelection(params);
   if ("needs_disambiguation" in resolved) return resolved;
   if ("error" in resolved) {
-    return buildRecurringSelectionClarification(
-      resolved.error,
-      params.logPrefix,
-    );
+    return buildRecurringSelectionClarification(resolved, params);
   }
   const expenseId = resolved.candidate.id;
   if (!expenseId) {
     return buildRecurringSelectionClarification(
-      "No matching recurring transaction ID was resolved.",
-      params.logPrefix,
+      toolRefusal(
+        "NOT_FOUND",
+        "No matching recurring transaction ID was resolved.",
+      ),
+      params,
     );
   }
 
@@ -1395,9 +1493,7 @@ export async function executeManageRecurringTool(
     updates.currency = currency.currency;
   }
 
-  const hasSplitHints =
-    Array.isArray(params.args.member_splits) &&
-    params.args.member_splits.length > 0;
+  const hasSplitHints = hasSplitRequest(params.args);
   const hasPayerHint =
     typeof params.args.payer_name === "string" &&
     params.args.payer_name.trim().length > 0;
@@ -1417,6 +1513,9 @@ export async function executeManageRecurringTool(
           params.args,
         )
       : {};
+  if (splitConfig.unknownPayer) {
+    return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
+  }
 
   const requestBody: Record<string, unknown> = {
     userId: params.userId,
@@ -1436,8 +1535,12 @@ export async function executeManageRecurringTool(
     customSplits.memberSplits.length > 0
   ) {
     requestBody.householdId = householdId;
-    if (existing.split_group_id) {
+    if (
+      existing.split_group_id && householdId === existing.household_id
+    ) {
       requestBody.splitUpdate = customSplits;
+      // Without it a new amount keeps the stored split.
+      requestBody.reSplitRequested = true;
     } else {
       requestBody.customSplits = customSplits;
     }

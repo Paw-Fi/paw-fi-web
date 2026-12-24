@@ -440,6 +440,7 @@ test("the email link secret is removed from the address bar in every language", 
       "@supabase/supabase-js": { createClient: () => ({}) },
       "@/i18n/client": { translateClient: (key) => key },
       "@/i18n/locales": locales,
+      "@/lib/password-recovery": { trackPasswordRecovery() {} },
     };
     runInNewContext(compiled, {
       exports: {},

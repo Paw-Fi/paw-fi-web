@@ -373,16 +373,16 @@ test("regression: applying an AI first plan creates exactly the proposed Pockets
   assert.deepEqual(outcomes.map(({ success }) => success).sort(), [false, true]);
   assert.deepEqual(await monthRows({ userId: owner.id, currency: "KRW", month: march }), expectedRows);
 
-  // Why the review now rejects repeated names: the month save keys new
-  // Pockets by name, so two proposals named alike become one Pocket.
+  // Why the review rejects repeated names: a month save refuses two new
+  // Pockets with one name.
   const april = "2026-04-01";
-  await rpc(owner, "save_pockets_month_v1", saveArgs(owner, { month: april, currency: "KRW", revision: 0,
+  const alike = await owner.client.rpc("save_pockets_month_v1", saveArgs(owner, { month: april, currency: "KRW", revision: 0,
     snapshot: firstPlanSnapshot("mobile", [
       { name: "식비", amountCents: 30000000, categories: ["groceries"] },
       { name: "식비", amountCents: 20000000, categories: ["dining out"] },
     ], "KRW") }));
-  assert.deepEqual(await monthRows({ userId: owner.id, currency: "KRW", month: april }),
-    [{ total: 50000000, name: "식비", currency: "KRW", amount: 20000000, categories: ["dining out"] }]);
+  assert.equal(alike.error?.message, "POCKET_NAME_TAKEN", JSON.stringify(alike));
+  assert.deepEqual(await monthRows({ userId: owner.id, currency: "KRW", month: april }), []);
 
   // A Space: a plain member may apply (same authorization as any Pocket
   // save); someone outside the Space may not.

@@ -49,6 +49,13 @@ test("replacement carries a client identity and at most one count choice", () =>
   }
 });
 
+test("a queued replacement every 15 days is daily x 15", () => {
+  const args = recurringLifecycleRequest({ operation: "replace", recurringId, replacementId,
+    startDate: "2026-12-01", frequency: "semi_monthly", interval: 2 }, actor)?.args;
+  assert.equal(args?.p_frequency, "daily");
+  assert.equal(args?.p_interval, 30);
+});
+
 test("reminder completion transports dates, notes and the retry identity only", () => {
   const body = { operation: "completeReminder", recurringId, scheduledOccurrenceDate: "2026-12-01",
     completionDate: "2026-12-02", notes: "確認済み", idempotencyKey: "reminder-1", amount: 100 };

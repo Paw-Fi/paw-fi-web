@@ -84,6 +84,8 @@ import {
   resolveStrongWalletCaptureCurrencyEvidence,
   resolveWalletCaptureCurrency,
   findCaptureSavedUnderLegacyKey,
+  isCaptureStoredInSpace,
+  isTransactionInSpace,
   resolveWalletCaptureDefaultAccount,
   resolveWalletCaptureOriginalAmount,
   resolveWalletCaptureScope,
@@ -91,6 +93,7 @@ import {
   resolveWalletTransactionDate,
   resolveWalletTransactionMerchant,
   resolveWalletTransactionPackageName,
+  unavailableCaptureWallet,
   usesAiAccountCurrencyContext,
   usesAiUserPreferredCurrency,
 } from "../shared/wallet-capture.ts";
@@ -191,6 +194,7 @@ interface RequestBody {
   householdId?: string | null;
   isPortfolio?: boolean;
   accountId?: string | null;
+  accountCurrency?: string | null;
   idempotencyKey?: string | null;
   clientCreatedAt?: string | null;
   suppressNotification?: boolean;
@@ -695,6 +699,8 @@ function buildWalletLogicalDuplicateResponse(
 async function claimWalletCaptureEvent(params: {
   supabase: any;
   userId: string;
+  /** The destination the device asked for, also when it is gone. */
+  scopeKey: string;
   householdId: string | null;
   isPortfolio: boolean;
   accountId: string | null;
@@ -716,10 +722,7 @@ async function claimWalletCaptureEvent(params: {
   originalCurrency: string | null;
   reportKind: string | null;
 }): Promise<WalletCaptureEventClaimResult> {
-  const scopeKey = buildWalletCaptureScopeKey(
-    params.householdId,
-    params.isPortfolio,
-  );
+  const { scopeKey } = params;
   const merchantKey = normalizeWalletCaptureMerchantKey(params.merchantDisplay);
   const logicalFingerprint = buildAndroidLogicalFingerprint({
     userId: params.userId,
@@ -1354,8 +1357,13 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
 
     // ── Normalize inputs ──────────────────────────────────────────────
     const amountCents = Math.round(tx.amount * 100);
-    const isPortfolio = body.isPortfolio === true;
-    const householdId = sanitizeUuid(body.householdId);
+    const requestedIsPortfolio = body.isPortfolio === true;
+    const requestedHouseholdId = sanitizeUuid(body.householdId);
+    // Where the capture is saved. It becomes Personal, with no wallet, when
+    // the user is no longer in the requested Space.
+    let isPortfolio = requestedIsPortfolio;
+    let householdId = requestedHouseholdId;
+    let leftSpace = false;
     const bodyRecord = body as unknown as Record<string, unknown>;
     const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
       bodyRecord,
@@ -1426,55 +1434,41 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       }
 
       if (!membership?.id) {
-        // UNAUTHORIZED says nothing was stored, so a capture an earlier
-        // attempt stored before the user left the Space answers differently.
-        const storedKey = explicitWalletCaptureIdempotencyKey(
-          userId,
-          explicitCaptureKey,
-        );
-        if (storedKey) {
-          // Under its own key, or merged into the same purchase reported by
-          // another source, which keeps that source's key.
-          const [stored, merged] = await Promise.all([
-            supabase
-              .from("expenses")
-              .select("id")
-              .eq("user_id", userId)
-              .eq("wallet_capture_idempotency_key", storedKey)
-              .limit(1),
-            supabase
-              .from("wallet_capture_events")
-              .select("id")
-              .eq("user_id", userId)
-              .eq("exact_event_key", storedKey)
-              .eq("status", "duplicate")
-              .limit(1),
-          ]);
-          const storedError = stored.error ?? merged.error;
-          if (storedError) {
-            await reportCaptureServerFailure({
-              error: storedError,
-              code: "CAPTURE_REPLAY_LOOKUP_FAILED",
-              phase: "household_scope",
+        // The user left the Space: the capture is saved to Personal, unless
+        // an earlier attempt already stored it in that Space.
+        try {
+          if (
+            await isCaptureStoredInSpace(supabase, {
               userId,
-              captureSource,
-            });
-            return errorResponse(
-              "Failed to verify the wallet capture",
-              500,
-              "SERVER_ERROR",
-            );
-          }
-          if (stored.data?.length || merged.data?.length)
+              householdId,
+              captureKey: explicitWalletCaptureIdempotencyKey(
+                userId,
+                explicitCaptureKey,
+              ),
+            })
+          )
             return jsonResponse(SAVED_NOT_ACCESSIBLE, 403);
+        } catch (storedError) {
+          await reportCaptureServerFailure({
+            error: storedError,
+            code: "CAPTURE_REPLAY_LOOKUP_FAILED",
+            phase: "household_scope",
+            userId,
+            captureSource,
+          });
+          return errorResponse(
+            "Failed to verify the wallet capture",
+            500,
+            "SERVER_ERROR",
+          );
         }
-        return errorResponse(
-          "Unauthorized household scope",
-          403,
-          "UNAUTHORIZED",
-        );
+        leftSpace = true;
+        householdId = null;
+        isPortfolio = false;
       }
+    }
 
+    if (householdId) {
       if (!isPortfolio) {
         const { data: members, error: membersError } = await supabase
           .from("household_members")
@@ -1495,7 +1489,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         const scopeResolution = resolveWalletCaptureScope({
           requestedHouseholdId: householdId,
           isPortfolio,
-          hasMembership: !!membership?.id,
+          hasMembership: true,
           householdMemberCount: householdMembers.length,
         });
         requiresHouseholdSplit = scopeResolution.requiresHouseholdSplit;
@@ -1518,24 +1512,36 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     let accountId: string | null = null;
     let selectedAccountCurrency: string | null = null;
     if (requestedAccountId) {
-      const isAccountInScope = await assertAccountInScope(
-        supabase,
-        requestedAccountId,
-        { userId, householdId },
-      );
+      const isAccountInScope =
+        !leftSpace &&
+        (await assertAccountInScope(supabase, requestedAccountId, {
+          userId,
+          householdId,
+        }));
+      const account = await getAccountOrNull(supabase, requestedAccountId);
       if (isAccountInScope) {
         accountId = requestedAccountId;
-        const account = await getAccountOrNull(supabase, requestedAccountId);
         selectedAccountCurrency =
           typeof account?.currency === "string"
             ? account.currency.trim().toUpperCase()
             : null;
       } else {
-        return errorResponse(
-          "Provided accountId does not belong to this scope or currency",
-          400,
-          "VALIDATION_ERROR",
-        );
+        const unavailable = unavailableCaptureWallet(account, {
+          userId,
+          householdId: requestedHouseholdId,
+          leftSpace,
+          deviceCurrency: body.accountCurrency,
+        });
+        if (!unavailable) {
+          return errorResponse(
+            "Provided accountId does not belong to this scope or currency",
+            400,
+            "VALIDATION_ERROR",
+          );
+        }
+        // Saved with no wallet, never with the primary one. An amount without
+        // a currency still means the currency of the wallet it was meant for.
+        selectedAccountCurrency = unavailable.currency;
       }
     }
 
@@ -1762,7 +1768,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     }
     const currency = validateCurrency(resolvedCaptureCurrency);
 
-    if (!accountId && !hasRequestedAccountId) {
+    if (!accountId && !hasRequestedAccountId && !leftSpace) {
       try {
         accountId = await resolveWalletCaptureDefaultAccount(supabase, {
           userId,
@@ -1897,8 +1903,10 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       explicitKey: explicitCaptureKey,
       captureSource,
       userId,
-      householdId,
-      isPortfolio,
+      // The requested destination: a retry that is saved elsewhere because
+      // the Space is gone meanwhile is still the same capture.
+      householdId: requestedHouseholdId,
+      isPortfolio: requestedIsPortfolio,
       transactionType,
       merchantName: merchantDisplay,
       amountCents,
@@ -1956,6 +1964,10 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
       const captureClaim = await claimWalletCaptureEvent({
         supabase,
         userId,
+        scopeKey: buildWalletCaptureScopeKey(
+          requestedHouseholdId,
+          requestedIsPortfolio,
+        ),
         householdId,
         isPortfolio,
         accountId,
@@ -1996,6 +2008,23 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         const duplicateResponse = captureClaim.duplicateResponse;
         if (!duplicateResponse) {
           throw new Error("WALLET_CAPTURE_DUPLICATE_MISSING_RESPONSE");
+        }
+        // Another report of this payment was stored in the Space before the
+        // user left it.
+        if (
+          leftSpace &&
+          requestedHouseholdId &&
+          (await isTransactionInSpace(
+            supabase,
+            (duplicateResponse.data as Record<string, unknown>).id,
+            requestedHouseholdId,
+          ))
+        ) {
+          await releaseWalletCaptureIdempotencyClaim(
+            supabase,
+            idempotencyClaimId,
+          );
+          return jsonResponse(SAVED_NOT_ACCESSIBLE, 403);
         }
         return successResponse(
           await storeWalletCaptureIdempotencyResult(
@@ -2472,7 +2501,8 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     }
     // The category and merchant work since the membership check can take
     // seconds. A direct insert (no split RPC to re-check membership) must not
-    // write into a Space the user left in the meantime.
+    // write into a Space the user left in the meantime. The device retries,
+    // and the retry is saved to Personal.
     if (householdId && preparedHouseholdSplit?.ok !== true) {
       const { data: stillMember, error: stillMemberError } = await supabase
         .from("household_members")
@@ -2491,9 +2521,9 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
           idempotencyClaimId,
         );
         return errorResponse(
-          "Unauthorized household scope",
-          403,
-          "UNAUTHORIZED",
+          "The destination Space changed while saving",
+          503,
+          "SERVER_ERROR",
         );
       }
     }

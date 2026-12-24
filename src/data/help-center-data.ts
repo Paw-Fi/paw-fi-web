@@ -862,7 +862,7 @@ export const helpCenterData: FAQCategory[] = [
         id: "delete-my-data",
         question: "How do I delete my Moneko account and data?",
         answer:
-          'You can permanently delete your account and all associated data from your account settings page. Scroll to the bottom and select "Delete Account." You will be asked to confirm your password. Please note that this action is irreversible and will permanently erase all your goals, progress, and conversation history. For security reasons, the deletion process may take up to 30 days to complete.',
+          "Open Settings, choose Delete Account and type DELETE to confirm. Your account and your data are deleted right away, including the entries you recorded in Spaces. Your Pocket plans in shared Spaces go to the Space's owner, and if you own a shared Space, its longest-standing member becomes the owner. This can't be undone, so export what you want to keep first.",
         category: "account-subscription",
         keywords: [
           "delete account",

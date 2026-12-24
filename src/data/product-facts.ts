@@ -29,7 +29,7 @@ export const productFacts = {
     statement:
       "t:help.fact_wallet_transfers",
     source: "AGENTS.md: Moneko Multi-Currency Behavior",
-    verifiedAt: "2026-09-03",
+    verifiedAt: "2026-12-23",
   },
   pricing: {
     statement:

@@ -2,7 +2,8 @@ import {
   createNotificationTranslator,
   localizeNotificationCategory,
 } from "./notification-localization.ts";
-import { getCurrencySymbol } from "./currency-symbols.ts";
+import { formatMoney } from "./currency-symbols.ts";
+import { getLocalDate } from "./timezone.ts";
 
 export interface RecurringReminderNotification {
   title: string;
@@ -14,6 +15,7 @@ export function buildRecurringReminderNotification(
   payload: Record<string, unknown>,
   now = new Date(),
   language = "en",
+  timezone?: string | null,
 ): RecurringReminderNotification {
   const { t } = createNotificationTranslator(language);
   const expenseId = String(payload.expense_id || "");
@@ -55,15 +57,16 @@ export function buildRecurringReminderNotification(
   const transactionType = payload.type === "income" ? "income" : "expense";
   const category = String(payload.category || "");
   const cents = Number(payload.amount_cents ?? 0);
-  const amount = `${
-    getCurrencySymbol(
-      typeof payload.currency === "string" ? payload.currency : undefined,
-    )
-  }${(cents / 100).toFixed(2)}`;
+  const amount = formatMoney(
+    cents,
+    typeof payload.currency === "string" ? payload.currency : undefined,
+  );
+  // Calendar days from the recipient's today.
   const occurrence = new Date(`${occurrenceDate}T00:00:00Z`);
+  const today = new Date(`${getLocalDate(timezone, now)}T00:00:00Z`);
   const daysUntil = Number.isNaN(occurrence.getTime())
     ? null
-    : Math.ceil((occurrence.getTime() - now.getTime()) / 86_400_000);
+    : Math.round((occurrence.getTime() - today.getTime()) / 86_400_000);
   const timeframe = daysUntil === 0
     ? t("today")
     : daysUntil === 1

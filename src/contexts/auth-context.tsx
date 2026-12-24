@@ -142,6 +142,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (event === "PASSWORD_RECOVERY") {
+            // The link may have replaced another account's session.
+            syncAuthState(session);
             if (!window.location.pathname.includes("/reset-password")) {
               window.location.href = localizeClientPath("/reset-password");
             }
@@ -278,7 +280,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetPassword = async (email: string, redirectUrl?: string) => {
     try {
       const { error, data } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}`,
+        redirectTo: `${window.location.origin}${redirectUrl ?? "/reset-password"}`,
       });
 
       if (error) throw error;

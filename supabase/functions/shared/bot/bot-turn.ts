@@ -164,10 +164,12 @@ import {
   type BotSpaceMeta,
   ensureHouseholdMember,
   hasExplicitBotSpaceScope,
-  hasUnknownReadSpace,
+  hasSplitRequest,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
+  UNKNOWN_PAYER_MESSAGE,
+  unknownSpaceRefusal,
   upsertBotSpaceMetaFromToolResult,
 } from "./household-utils.ts";
 import type { loadBotCategoryContext } from "./conversation-context.ts";
@@ -681,6 +683,27 @@ export async function runBotTurn(
     // Text the model wrote alongside tool calls was written before any of
     // them ran. It is never delivered.
     finalResponseText = "";
+    // Transactions found by searching for what the user described. The user's
+    // number picks from them once these calls, which still count in the list
+    // the user saw before, have run.
+    const foundTransactions: LastListedTransaction[] = [];
+    const numberFound = (selection: {
+      needs_disambiguation: true;
+      choices: Array<{ index: number; summary: string }>;
+      found?: LastListedTransaction[];
+    }) => {
+      const { found, ...result } = selection;
+      if (!found) return result;
+      const offset = foundTransactions.length;
+      foundTransactions.push(...found);
+      return {
+        ...result,
+        choices: result.choices.map((choice) => ({
+          ...choice,
+          index: choice.index + offset,
+        })),
+      };
+    };
     for (const call of functionCalls) {
       let toolResult = {};
       toolCallFailureReported = false;
@@ -716,17 +739,13 @@ export async function runBotTurn(
           break toolDispatch;
         }
         writeTransport.begin();
-        if (
-          [
-            "list_expenses",
-            "financial_insight",
-            "get_budget",
-            "list_wallets",
-            "get_space_info",
-          ].includes(call.name) &&
-          hasUnknownReadSpace(call.args, spaceMap)
-        ) {
-          toolResult = toolRefusal("SPACE_NOT_FOUND", "Unknown space.");
+        const unknownSpace = unknownSpaceRefusal(
+          call.name,
+          call.args,
+          spaceMap,
+        );
+        if (unknownSpace) {
+          toolResult = unknownSpace;
         } else if (
           call.name === "read_finances" ||
           call.name === "get_budget"
@@ -1377,7 +1396,7 @@ export async function runBotTurn(
             });
 
             if ("needs_disambiguation" in resolved) {
-              toolResult = withChoicesText(resolved, userLang);
+              toolResult = withChoicesText(numberFound(resolved), userLang);
             } else if ("error" in resolved) {
               toolResult = selectionRefusalResult(resolved);
             } else {
@@ -1385,7 +1404,9 @@ export async function runBotTurn(
               const { data: expenseRow, error: expenseFetchError } =
                 await supabase
                   .from("expenses")
-                  .select("id, user_id, household_id, account_id")
+                  .select(
+                    "id, user_id, household_id, account_id, split_group_id",
+                  )
                   .eq("id", expenseId)
                   .is("deleted_at", null)
                   .maybeSingle();
@@ -1617,7 +1638,7 @@ export async function runBotTurn(
                     targetHouseholdId &&
                     ((updatesArgs as any).payer_name !== undefined ||
                       (updatesArgs as any).paid_by !== undefined ||
-                      Array.isArray((updatesArgs as any).member_splits))
+                      hasSplitRequest(updatesArgs as Record<string, unknown>))
                   ) {
                     const splitConfig = await resolveHouseholdSplitConfig(
                       supabase,
@@ -1628,20 +1649,30 @@ export async function runBotTurn(
                         : resolved.candidate.amountMajor || 0,
                       updatesArgs,
                     );
-                    if (splitConfig.payerUserId) {
+                    if (splitConfig.unknownPayer) {
+                      toolResult = toolRefusal(
+                        "MEMBER_NOT_FOUND",
+                        UNKNOWN_PAYER_MESSAGE,
+                      );
+                    } else if (splitConfig.payerUserId) {
                       updates.payer_user_id = splitConfig.payerUserId;
                       updateRequestBody.payerUserId = splitConfig.payerUserId;
                     }
                     if (splitConfig.customSplits) {
-                      const isScopeMove = targetHouseholdId !==
-                        (resolved.candidate.household_id || null);
-                      if (isScopeMove) {
+                      // A stored split is changed in its own Space only; a
+                      // first split, or one in a new Space, is created.
+                      if (
+                        (expenseRow as any).split_group_id &&
+                        targetHouseholdId === expenseHouseholdId
+                      ) {
+                        updateRequestBody.splitUpdate =
+                          splitConfig.customSplits;
+                        // Without it a new amount keeps the stored split.
+                        updateRequestBody.reSplitRequested = true;
+                      } else {
                         updateRequestBody.customSplits =
                           splitConfig.customSplits;
                         updateRequestBody.householdId = targetHouseholdId;
-                      } else {
-                        updateRequestBody.splitUpdate =
-                          splitConfig.customSplits;
                       }
                     }
                   }
@@ -1817,7 +1848,7 @@ export async function runBotTurn(
             lastSaved: readLastSavedTransactions(sessionState),
           });
           if ("needs_disambiguation" in resolved) {
-            toolResult = withChoicesText(resolved, userLang);
+            toolResult = withChoicesText(numberFound(resolved), userLang);
           } else if ("error" in resolved) {
             toolResult = selectionRefusalResult(resolved);
           } else {
@@ -2296,6 +2327,9 @@ export async function runBotTurn(
               );
             },
           });
+          if ("choices" in toolResult && "found" in toolResult) {
+            toolResult = numberFound(toolResult as any);
+          }
         } else if (executionToolName === "financial_insight") {
           toolResult = await executeBotFinancialInsight({
             supabase,
@@ -2407,6 +2441,17 @@ export async function runBotTurn(
           response: sanitizeBotToolResultForModel(toolResult),
         },
       });
+    }
+
+    if (foundTransactions.length > 0) {
+      sessionState = setLastListedTransactions(sessionState, foundTransactions);
+      await saveSessionState(
+        supabase,
+        sessionId,
+        sessionState,
+        debugNotes,
+        debugEnabled,
+      );
     }
 
     // Send tool outputs back to Gemini with error handling

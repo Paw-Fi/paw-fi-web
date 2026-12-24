@@ -167,6 +167,15 @@ test("a reused id is a final 409, a wallet deleted meanwhile a 404, a database f
   }
 });
 
+test("a missing or empty balance is refused, not saved as 0", async () => {
+  for (const targetBalanceCents of [null, "", [], false]) {
+    const result = await adjust({ body: { targetBalanceCents } });
+    assert.equal(result.status, 400, JSON.stringify(targetBalanceCents));
+    assert.deepEqual([result.writes, result.applied], [[], []]);
+  }
+  assert.equal((await adjust({ body: { targetBalanceCents: 0 } })).status, 200);
+});
+
 test("an unusable id is refused, and the id is only looked up for a caller who may change the wallet", async () => {
   for (const body of [{ clientMutationId: 5 }, { idempotencyKey: {} }, { clientMutationId: "x".repeat(256) }]) {
     const result = await adjust({ body });

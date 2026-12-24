@@ -4,10 +4,69 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
+import { createFollowupEmailBuilder } from "../resend-inbound-webhook/email-templates/import-followup-email.ts";
+import { buildImportReviewRequiredEmail } from "../resend-inbound-webhook/email-templates/import-review-required-email.ts";
 import {
   createImportUnavailableEmailBuilder,
   importUnavailableReasons,
 } from "../resend-inbound-webhook/email-templates/import-unavailable-email.ts";
+
+Deno.test("the reply to an import names what was not imported, and why", () => {
+  const attachmentResults = [
+    { filename: "a.pdf", success: true, itemCount: 2 },
+    {
+      filename: "票据-6.pdf",
+      success: false,
+      itemCount: 0,
+      error: "Not imported. Forward this file in another email.",
+    },
+    { filename: "Email body", success: false, itemCount: 0, error: "Too many" },
+  ];
+  const replies = [
+    createFollowupEmailBuilder({
+      appTransactionsUrl: "moneko://home",
+      importInboxEmail: "files@inbound.moneko.io",
+      supportEmail: "hello@moneko.io",
+    })({
+      senderEmail: "user@example.com",
+      subjectLine: "",
+      savedCount: 2,
+      duplicateCount: 0,
+      failedCount: 0,
+      transactions: [],
+      attachmentResults,
+    }),
+    buildImportReviewRequiredEmail({
+      reviewUrl: "https://moneko.io/import-review/1",
+      savedCount: 2,
+      reviewCount: 1,
+      attachmentResults,
+    }),
+  ];
+  for (const reply of replies) {
+    // The other languages keep their translated sentences around the names.
+    for (const email of [reply, reply.localize!("de")]) {
+      for (const part of [email.html, email.text]) {
+        assertStringIncludes(
+          part,
+          "票据-6.pdf: Not imported. Forward this file in another email.",
+        );
+        assertStringIncludes(part, "Email body: Too many");
+      }
+      assertEquals(email.text.includes("a.pdf"), false);
+    }
+    assertEquals(reply.localize!("de").text.includes("Saved:"), false);
+    assertEquals(reply.localize!("de").text.includes("We imported"), false);
+  }
+  const complete = buildImportReviewRequiredEmail({
+    reviewUrl: "https://moneko.io/import-review/1",
+    savedCount: 2,
+    reviewCount: 1,
+    attachmentResults: attachmentResults.slice(0, 1),
+  });
+  assertEquals(complete.html.includes("Not imported"), false);
+  assertEquals(complete.text.includes("Not imported"), false);
+});
 
 const buildEmail = createImportUnavailableEmailBuilder({
   importInboxEmail: "files@inbound.moneko.io",

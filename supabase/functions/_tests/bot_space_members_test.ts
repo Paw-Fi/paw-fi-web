@@ -155,6 +155,88 @@ Deno.test("a named payer and member splits reach the save, in any script", async
   assertEquals(paidByBob.payerUserId, BOB);
 });
 
+Deno.test("without a named payer none is sent, so an edit keeps its own", async () => {
+  const { client } = fakeSupabase();
+  for (
+    const args of [
+      { split_type: "equal" },
+      { member_splits: [{ member_name: "Alice", percentage: 70 }] },
+      { split_type: "percentage" },
+    ]
+  ) {
+    const config = await resolveHouseholdSplitConfig(
+      client,
+      SPACE,
+      ALICE,
+      100,
+      args,
+    );
+    assertEquals(config.payerUserId, undefined, JSON.stringify(args));
+  }
+});
+
+Deno.test("an equal split the user asked for is sent as equal, in every form", async () => {
+  const { client } = fakeSupabase();
+  const equal = {
+    splitType: "equal",
+    memberSplits: [{ userId: ALICE }, { userId: BOB }],
+  };
+  for (
+    const args of [
+      { split_type: "equal" },
+      {
+        member_splits: [
+          { member_name: "Alice", percentage: 50 },
+          { member_name: "Bob", percentage: 50 },
+        ],
+      },
+      {
+        split_type: "amount",
+        member_splits: [
+          { member_name: "Alice", amount: 40 },
+          { member_name: "Bob", amount: 40 },
+        ],
+      },
+      {
+        split_type: "shares",
+        member_splits: [
+          { member_name: "Alice", shares: 1 },
+          { member_name: "Bob", shares: 1 },
+        ],
+      },
+    ]
+  ) {
+    const config = await resolveHouseholdSplitConfig(
+      client,
+      SPACE,
+      ALICE,
+      80,
+      args,
+    );
+    assertEquals(config.customSplits, equal, JSON.stringify(args));
+  }
+});
+
+Deno.test("a split without a value for any member leaves the Space default in place", async () => {
+  const { client } = fakeSupabase();
+  for (
+    const member_splits of [
+      [{ member_name: "Zed", percentage: 60 }],
+      [{ member_name: "Bob" }],
+      [],
+    ]
+  ) {
+    const config = await resolveHouseholdSplitConfig(
+      client,
+      SPACE,
+      ALICE,
+      80,
+      { member_splits },
+    );
+    assertEquals(config.customSplits, undefined, JSON.stringify(member_splits));
+  }
+});
+
 Deno.test("a default split given by member names is stored as the app stores it, and saves can read it", async () => {
   const { client, writes, household } = fakeSupabase();
   const result = await updateBotSpaceSettings({
@@ -197,6 +279,29 @@ Deno.test("a default split given by member names is stored as the app stores it,
     spaceMap: new Map([[SPACE, { id: SPACE, name: "Home", isPortfolio: false }]]),
   });
   assertEquals(writes[1].values.ai_default_split_config, null);
+});
+
+Deno.test("three times 33.33 percent is a default split, three times 33.3 is not", async () => {
+  for (const [percentage, stored] of [[33.33, 1], [33.3, 0]]) {
+    const { client, writes } = fakeSupabase({ members: [ALICE, BOB, CHLOE] });
+    const result = await updateBotSpaceSettings({
+      supabase: client,
+      userId: ALICE,
+      args: {
+        space_id: SPACE,
+        ai_default_split_config: {
+          split_type: "percentage",
+          member_splits: ["Alice", "Bob", "Chloé"].map((member_name) => ({
+            member_name,
+            percentage,
+          })),
+        },
+      },
+      spaceMap: new Map([[SPACE, { id: SPACE, name: "Home", isPortfolio: false }]]),
+    });
+    assertEquals("error" in result, stored === 0, JSON.stringify(result));
+    assertEquals(writes.length, stored);
+  }
 });
 
 Deno.test("a default split the saves could not use is refused, and nothing is written", async () => {

@@ -59,6 +59,18 @@ function AuthCallback() {
           return;
         }
 
+        // The user pressed Cancel at Google or Apple. Supabase passes the
+        // provider's word on without an error_code; its own refusals have one.
+        const callbackError = queryParams.get("error");
+        if (
+          !queryParams.get("error_code") &&
+          (callbackError === "access_denied" ||
+            callbackError === "user_cancelled_authorize")
+        ) {
+          navigate({ to: "/login", search: { redirect: next } });
+          return;
+        }
+
         if (authCode) {
           const { error: exchangeError } =
             await supabase.auth.exchangeCodeForSession(authCode);

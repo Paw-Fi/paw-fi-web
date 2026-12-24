@@ -1,8 +1,11 @@
 import {
+  describesItem,
   type LastListedTransaction,
   resolveLastListedSelection,
   type SessionState,
   readActiveTransactionContext,
+  storedRowMatches,
+  type TransactionMatch,
 } from "./session-state.ts";
 import {
   type BotToolError,
@@ -124,6 +127,9 @@ export async function resolveBotTransactionSelection(params: {
   | {
       needs_disambiguation: true;
       choices: Array<{ index: number; summary: string }>;
+      // The searched transactions the choices count, when they are not the
+      // listed ones.
+      found?: LastListedTransaction[];
     }
   | BotToolError
   | RecurringSelectionRefusal
@@ -189,19 +195,11 @@ export async function resolveBotTransactionSelection(params: {
   // call does not describe a transaction itself. A call that names one, by
   // position or by description, is never redirected to another remembered
   // transaction: that could change or delete a row the user did not mean.
-  const matchArgs =
-    params.args.match &&
-      typeof params.args.match === "object" &&
-      !Array.isArray(params.args.match)
-      ? Object.values(params.args.match as Record<string, unknown>)
-      : [];
   const describesTransaction =
     (params.args.selection_index !== undefined &&
       params.args.selection_index !== null &&
       String(params.args.selection_index).trim() !== "") ||
-    matchArgs.some((value) =>
-      value !== undefined && value !== null && String(value).trim() !== ""
-    );
+    describesItem(params.args);
 
   // Fallback 1: Check active transaction context from session state
   if (params.sessionState && !describesTransaction) {
@@ -219,13 +217,10 @@ export async function resolveBotTransactionSelection(params: {
     }
   }
 
-  // Fallback 3: Database search by description_contains
-  const match =
-    params.args.match &&
-    typeof params.args.match === "object" &&
-    !Array.isArray(params.args.match)
-      ? (params.args.match as Record<string, unknown>)
-      : {};
+  // Fallback 3: Database search by description_contains. The other details
+  // must fit too, except the category, whose name the model may paraphrase.
+  const { category: _category, ...match }: TransactionMatch =
+    describesItem(params.args) ? (params.args.match as TransactionMatch) : {};
   const needle = normalizeMatchString(match.description_contains);
   if (!needle) return listedSelection;
 
@@ -237,8 +232,23 @@ export async function resolveBotTransactionSelection(params: {
     .eq("user_id", params.userId)
     .is("deleted_at", null)
     .or("is_recurring.eq.false,is_recurring.is.null")
+    .or(`raw_text.ilike.${containsPattern(needle)},merchant.ilike.${
+      containsPattern(needle)
+    }`)
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(10);
 
+  if (match.date) {
+    query = query.eq("date", String(match.date).slice(0, 10));
+  }
+  if (match.amount != null && Number.isFinite(Number(match.amount))) {
+    query = query.eq("amount_cents", Math.round(Number(match.amount) * 100));
+  }
+  if (match.currency) {
+    query = query.eq("currency", String(match.currency).trim().toUpperCase());
+  }
   if (match.type) {
     query = query.eq(
       "type",
@@ -255,28 +265,26 @@ export async function resolveBotTransactionSelection(params: {
   }
   if (!Array.isArray(data)) return listedSelection;
 
-  const matches = data
+  const found = data
+    .filter((row) => storedRowMatches(row, match))
     .map(normalizeRow)
-    .filter((row): row is LastListedTransaction => !!row)
-    .filter((row) => normalizeMatchString(row.description).includes(needle));
+    .filter((row): row is LastListedTransaction => !!row);
+  if (found.length === 0) return listedSelection;
 
-  if (matches.length === 1) return { candidate: matches[0] };
-  if (matches.length > 1) {
-    return {
-      needs_disambiguation: true,
-      choices: matches.slice(0, 10).map((item, index) => ({
-        index: index + 1,
-        summary: [
-          item.date,
-          `${item.amountMajor} ${item.currency}`,
-          item.category,
-          item.description,
-        ]
-          .filter((part) => String(part || "").trim().length > 0)
-          .join(" - "),
-      })),
-    };
-  }
+  const searched = resolveLastListedSelection(
+    found,
+    {},
+    params.spaceNameByHouseholdId,
+  );
+  return "choices" in searched ? { ...searched, found } : searched;
+}
 
-  return listedSelection;
+// "Contains this text" as a quoted PostgREST filter value, with the user's
+// own wildcards and quotes taken literally.
+function containsPattern(text: string): string {
+  const literal = ["\\", "%", "_"].reduce(
+    (value, character) => value.replaceAll(character, `\\${character}`),
+    text,
+  );
+  return JSON.stringify(`%${literal}%`);
 }

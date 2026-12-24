@@ -564,7 +564,13 @@ async function applyCategoryIcon(pg) {
   );
   const end = sql.indexOf("create or replace function public.enrich_merchant_identity_items");
   assert.ok(end > 0);
-  await pg.exec(sql.slice(0, end).replace(/^begin;/m, ""));
+  await pg.exec(
+    sql
+      .slice(0, end)
+      .replace(/^begin;/m, "")
+      // The database already has the column, which update-expense reads.
+      .replace("add column category_icon_key", "add column if not exists category_icon_key"),
+  );
 }
 
 test("6k. a category change sent with its icon, as mobile sends it, applies and stores the icon", () =>
@@ -606,6 +612,32 @@ test("6k. a category change sent with its icon, as mobile sends it, applies and 
       assert.equal(refused.result.body.code ?? refused.result.body.error_code ?? "VALIDATION_ERROR", "VALIDATION_ERROR");
     }
     assert.equal((await expenseRow(pg, id)).category, "fuel for car");
+  }));
+
+test("6l. mobile's category change, resent after a lost reply, is already applied (B-22)", () =>
+  withDatabase(async (pg) => {
+    await applyCategoryIcon(pg);
+    const id = await insertExpense(pg, { merchant: "Shell", description: "petrol" });
+    const updates = { category: "fuel for car", category_icon_key: "gas" };
+    const request = {
+      extra: { clientMutationId: "m1", baseline: { category: "other", category_icon_key: null } },
+    };
+    for (const attempt of ["first", "resent"]) {
+      const reply = (await edit(pg, id, { ...updates }, request)).result;
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      assert.notEqual(reply.body.applied, false, attempt);
+      assert.equal(reply.body.conflicts, undefined, attempt);
+      const row = await expenseRow(pg, id);
+      assert.deepEqual([row.category, row.category_icon_key], ["fuel for car", "gas"], attempt);
+    }
+
+    // Another device changed the category since: still a conflict.
+    assert.equal((await edit(pg, id, { category: "snacks", category_icon_key: "food" })).result.status, 200);
+    const late = (await edit(pg, id, { ...updates }, request)).result;
+    assert.equal(late.body.applied, false);
+    assert.deepEqual(late.body.conflicts, ["category", "category_icon_key"]);
+    const row = await expenseRow(pg, id);
+    assert.deepEqual([row.category, row.category_icon_key], ["snacks", "food"]);
   }));
 
 test("6f. a late edit still applies what nobody else changed", () =>

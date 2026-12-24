@@ -115,6 +115,10 @@ test("regression: a cross-currency transfer with a fee moves each wallet nativel
   assert.equal(legacy.error, "Transfer currency must match both wallet currencies", "version 1 stays same-currency");
   assert.equal((await refused(other, "create-wallet-transfer", create, 403)).code, "UNAUTHORIZED",
     "another user's wallets");
+  // Two days ahead is later than today in every time zone.
+  const future = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await refused(owner, "create-wallet-transfer", { ...create, date: future }, 422)).code,
+    "TRANSFER_DATE_IN_FUTURE");
   assert.deepEqual(await ownRows(), []);
   assert.deepEqual(await balances(owner, "EUR"), { [euros.id]: 100_000 });
 

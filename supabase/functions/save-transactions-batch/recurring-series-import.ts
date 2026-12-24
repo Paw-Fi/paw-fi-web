@@ -4,6 +4,7 @@
 // 20261222170000_import_recurring_series.sql).
 
 import { sanitizeUuid } from "../shared/accounts.ts";
+import { withoutSemiMonthly } from "../shared/semi-monthly-recurrence.ts";
 import { normalizeBatchDateInput } from "./request-normalization.ts";
 
 export const RECURRING_PLAN_MAX_ROWS = 5000;
@@ -107,7 +108,7 @@ export function parseRecurringSeriesSpecs(
         error: "Each recurringSeries entry must be an object",
       };
     }
-    const item = entry as Record<string, unknown>;
+    const item = withoutSemiMonthly(entry as Record<string, unknown>);
     if (!isUuid(item.seriesId))
       return { ok: false, error: "recurringSeries.seriesId must be a UUID" };
     const seriesId = item.seriesId.trim().toLowerCase();

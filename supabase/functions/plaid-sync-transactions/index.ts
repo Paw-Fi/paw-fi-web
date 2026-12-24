@@ -298,7 +298,7 @@ Deno.serve(withEdgeErrorReporting("plaid-sync-transactions", async (req) => {
     const { data: bankAccounts, error: bankAccountError } = await supabase
       .from("bank_accounts")
       .select(
-        "id, bank_connection_id, plaid_account_id, provider_account_id, currency, type, subtype, status",
+        "id, bank_connection_id, plaid_account_id, provider_account_id, currency, type, subtype, status, previous_bank_account_ids, history_imported_through",
       )
       .in("bank_connection_id", connectionIds);
 
@@ -643,6 +643,31 @@ async function syncConnection(params: {
       bankConnectionId: params.connection.id,
       accounts: supportedPlaidAccounts,
     });
+    // An account the user added to an existing link is stored before its
+    // transactions are prepared: storing it links the wallet an earlier link
+    // of it had and names the history that wallet already holds.
+    const knownAccountIds = new Set(
+      Array.from(params.accountMap.values()).map((account) => account.id),
+    );
+    const addedAccounts = refreshedAccounts.payload.filter(
+      (account) => !knownAccountIds.has(String(account.id)),
+    );
+    const addedAccountHistory = new Map<string, Partial<BankAccountRow>>();
+    if (addedAccounts.length > 0) {
+      const { error: addedAccountsError } = await params.supabase
+        .from("bank_accounts")
+        .upsert(addedAccounts, { onConflict: "id" });
+      if (addedAccountsError) throw addedAccountsError;
+      // The insert trigger sets these after the row is returned.
+      const { data: history, error: historyError } = await params.supabase
+        .from("bank_accounts")
+        .select("id, previous_bank_account_ids, history_imported_through")
+        .in("id", addedAccounts.map((account) => account.id));
+      if (historyError) throw historyError;
+      for (const account of history || []) {
+        addedAccountHistory.set(account.id, account);
+      }
+    }
     const removalScopeAccountIds = Array.from(params.accountMap.values())
       .filter((account) => account.bank_connection_id === params.connection.id)
       .map((account) => account.id);
@@ -672,8 +697,12 @@ async function syncConnection(params: {
         ),
     );
     for (const account of refreshedAccounts.allRecords) {
-      accountMap.set(`${params.connection.id}:${account.provider_account_id}`, {
+      const accountKey =
+        `${params.connection.id}:${account.provider_account_id}`;
+      accountMap.set(accountKey, {
+        ...accountMap.get(accountKey),
         ...account,
+        ...addedAccountHistory.get(account.id),
         bank_connection_id: params.connection.id,
       });
     }
@@ -825,6 +854,8 @@ async function syncConnection(params: {
         transactions,
         cursorGeneration: params.connection.cursor_generation ?? 0,
         hideNewTransactions: isInactiveAccount,
+        previousBankAccountIds: account.previous_bank_account_ids ?? [],
+        historyImportedThrough: account.history_imported_through ?? null,
         onProgress: extendSyncLease,
       });
 
@@ -1503,6 +1534,8 @@ interface BankAccountRow {
   subtype?: string | null;
   status?: string | null;
   user_id?: string;
+  previous_bank_account_ids?: string[] | null;
+  history_imported_through?: string | null;
 }
 
 interface BankConnectionRow {

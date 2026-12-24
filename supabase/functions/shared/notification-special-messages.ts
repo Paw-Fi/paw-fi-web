@@ -1,5 +1,5 @@
 import { createNotificationTranslator } from "./notification-localization.ts";
-import { getCurrencySymbol } from "./currency-symbols.ts";
+import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
 import { PRICING_URL } from "./plus-entitlement.ts";
 
 export function getSettlementNote(
@@ -71,9 +71,7 @@ export function buildSpecialNotificationMessage(
       const title = actorName;
       const baseBody = netPayCents > 0
         ? t`settled ${symbol}${
-          (netPayCents / 100).toFixed(
-            2,
-          )
+          formatMoneyNumber(netPayCents, code)
         } with you in ${householdName}`
         : t`settled up with you in ${householdName}`;
       const body = note ? `${baseBody}: ${note}` : baseBody;

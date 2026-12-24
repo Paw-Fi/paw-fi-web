@@ -156,6 +156,15 @@ export async function setBotPocketFromToolCall(params: {
   );
   const canonical = envelopeNameMap.get(normalizeEnvelopeName(name));
   const newName = normalizePocketText(args.new_name);
+  // As in the apps: a new name may not be another Pocket's.
+  const named =
+    newName && envelopeNameMap.get(normalizeEnvelopeName(newName));
+  if (named && named.id !== canonical?.id) {
+    return refused(
+      "POCKET_NAME_TAKEN",
+      "Another pocket in this month already has that name",
+    );
+  }
   const nameToUse = newName || canonical?.name || name;
   const hasPercentageArg = Object.prototype.hasOwnProperty.call(
     args,

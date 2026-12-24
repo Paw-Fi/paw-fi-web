@@ -76,6 +76,8 @@ export interface Scenario {
   // Transactions the bot may read one at a time by id, to check that a
   // selected transaction still exists. Any other transaction read fails.
   transactionsById?: Json[];
+  // Rows a search for a described transaction finds, newest first.
+  searchedTransactions?: Json[];
 }
 
 export interface Outcome {
@@ -681,10 +683,23 @@ export async function withBotBackend(
               ? json(row)
               : json({ code: "PGRST116", message: "0 rows" }, 406);
           }
+          if (
+            table === "expenses" && scenario.searchedTransactions &&
+            url.searchParams.getAll("or").some((or) => or.includes(".ilike."))
+          ) {
+            return json(scenario.searchedTransactions);
+          }
           if (table === "expenses") {
             throw new Error("Financial lookup bypassed the scoped reader");
           }
-          const rows = scenario.tables?.[table] ?? restRows[table]?.() ?? [];
+          const memberId = table === "household_members"
+            ? url.searchParams.get("user_id")
+            : null;
+          const rows = (scenario.tables?.[table] ?? restRows[table]?.() ?? [])
+            .filter((row) =>
+              !memberId?.startsWith("eq.") || row.user_id === undefined ||
+              row.user_id === memberId.slice(3)
+            );
           const wantsObject = (headers.get("Accept") ?? "").includes(
             "vnd.pgrst.object",
           );
