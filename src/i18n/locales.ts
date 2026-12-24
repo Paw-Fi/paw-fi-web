@@ -163,12 +163,8 @@ export const LOCALE_COOKIE = "moneko_lang";
 
 /** Areas that stay English and never get a language prefix. */
 const UNLOCALIZED_PATH_PREFIXES = [
-  "/dashboard",
   "/creator",
-  // App screens kept in English (owner decision).
-  "/onboarding",
-  "/ai-intro",
-  "/test",
+  // App screen kept in English (owner decision).
   "/avatar-customizer",
   // Server page from an emailed link; it picks the language itself.
   "/verify-email-sender",

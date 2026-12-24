@@ -21,6 +21,9 @@ import {
   DollarSign,
   Info,
 } from "lucide-react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
+import { getPlanLabel } from "./SubscriptionDetails";
 
 interface PlanChangePreview {
   action: string;
@@ -65,10 +68,17 @@ export function PlanChangeConfirmationDialog({
   isLoading,
   onConfirm,
 }: PlanChangeConfirmationDialogProps) {
+  const t = useT("membership");
+  const { intl } = getLocaleInfo(useLocale());
+
   if (!preview) return null;
 
   const formatCurrency = (amount: number, currency: string) => {
-    return `${(amount / 100).toFixed(2)} ${currency.toUpperCase()}`;
+    const value = new Intl.NumberFormat(intl, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount / 100);
+    return `${value} ${currency.toUpperCase()}`;
   };
 
   const getChangeIcon = () => {
@@ -82,10 +92,20 @@ export function PlanChangeConfirmationDialog({
   };
 
   const getChangeType = () => {
-    if (preview.action === "cancel_subscription") return "Cancel Subscription";
-    if (preview.isUpgrade) return "Upgrade";
-    if (preview.isDowngrade) return "Downgrade";
-    return "Plan Change";
+    if (preview.action === "cancel_subscription")
+      return t("cancel_subscription");
+    if (preview.isUpgrade) return t("change_type_upgrade");
+    if (preview.isDowngrade) return t("change_type_downgrade");
+    return t("change_type_plan_change");
+  };
+
+  // Whole phrases, because word order differs between languages.
+  const getConfirmLabel = () => {
+    if (preview.action === "cancel_subscription")
+      return t("confirm_cancel_subscription");
+    if (preview.isUpgrade) return t("confirm_upgrade");
+    if (preview.isDowngrade) return t("confirm_downgrade");
+    return t("confirm_plan_change");
   };
 
   const getChangeBadgeColor = () => {
@@ -101,16 +121,12 @@ export function PlanChangeConfirmationDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
+        <DialogHeader className="sm:text-start">
           <div className="flex items-center space-x-3">
             {getChangeIcon()}
-            <DialogTitle className="text-2xl">
-              Confirm {getChangeType()}
-            </DialogTitle>
+            <DialogTitle className="text-2xl">{getConfirmLabel()}</DialogTitle>
           </div>
-          <DialogDescription>
-            Review the details of your plan change before confirming
-          </DialogDescription>
+          <DialogDescription>{t("review_plan_change")}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6 py-4">
@@ -119,17 +135,21 @@ export function PlanChangeConfirmationDialog({
             <CardContent className="space-y-4 pt-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-muted-foreground text-sm">Current Plan</p>
-                  <p className="text-lg font-semibold capitalize">
-                    {preview.currentPlan}
+                  <p className="text-muted-foreground text-sm">
+                    {t("current_plan")}
+                  </p>
+                  <p className="text-lg font-semibold">
+                    {getPlanLabel(preview.currentPlan, t)}
                   </p>
                 </div>
-                <div className="text-muted-foreground">→</div>
+                <div className="text-muted-foreground rtl:-scale-x-100">→</div>
                 <div>
-                  <p className="text-muted-foreground text-sm">New Plan</p>
+                  <p className="text-muted-foreground text-sm">
+                    {t("new_plan")}
+                  </p>
                   <div className="flex items-center space-x-2">
-                    <p className="text-lg font-semibold capitalize">
-                      {preview.newPlan}
+                    <p className="text-lg font-semibold">
+                      {getPlanLabel(preview.newPlan, t)}
                     </p>
                     <Badge className={getChangeBadgeColor()}>
                       {getChangeType()}
@@ -149,8 +169,8 @@ export function PlanChangeConfirmationDialog({
                     <div className="flex-1">
                       <p className="font-medium">
                         {preview.billingBehavior === "immediate"
-                          ? "Due Today"
-                          : "Estimated Charge"}
+                          ? t("due_today")
+                          : t("estimated_charge")}
                       </p>
                       <p className="text-primary text-2xl font-bold">
                         {formatCurrency(
@@ -169,11 +189,9 @@ export function PlanChangeConfirmationDialog({
                       <Calendar className="text-muted-foreground mt-0.5 h-5 w-5" />
                       <div className="flex-1">
                         <p className="text-muted-foreground text-sm">
-                          Future{" "}
                           {preview.newBillingInterval === "monthly"
-                            ? "Monthly"
-                            : "Annual"}{" "}
-                          Rate
+                            ? t("future_monthly_rate")
+                            : t("future_annual_rate")}
                         </p>
                         <p className="text-lg font-semibold">
                           {formatCurrency(
@@ -192,14 +210,14 @@ export function PlanChangeConfirmationDialog({
                       <Info className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
                       <div className="flex-1">
                         <p className="text-sm font-medium text-amber-900 dark:text-amber-100">
-                          Change applies on{" "}
-                          {new Date(
-                            preview.currentPeriodEnd * 1000,
-                          ).toLocaleDateString()}
+                          {t("change_applies_on", {
+                            date: new Date(
+                              preview.currentPeriodEnd * 1000,
+                            ).toLocaleDateString(intl),
+                          })}
                         </p>
                         <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                          You'll continue to have access to your current plan
-                          until then
+                          {t("access_until_then")}
                         </p>
                       </div>
                     </div>
@@ -208,21 +226,11 @@ export function PlanChangeConfirmationDialog({
             </CardContent>
           </Card>
 
-          {/* Detailed Explanation */}
-          <div className="space-y-3 rounded-lg border p-4">
-            <div className="flex items-start space-x-2">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-500" />
-              <div className="text-muted-foreground text-sm">
-                {preview.message}
-              </div>
-            </div>
-          </div>
-
           {/* Line Items (if available) */}
           {preview.preview?.lineItems &&
             preview.preview.lineItems.length > 0 && (
               <div className="space-y-2">
-                <p className="text-sm font-medium">Billing Details</p>
+                <p className="text-sm font-medium">{t("billing_details")}</p>
                 <Card>
                   <CardContent className="space-y-2 pt-4">
                     {preview.preview.lineItems.map((item, index) => (
@@ -233,7 +241,7 @@ export function PlanChangeConfirmationDialog({
                           }
                         >
                           {item.description}
-                          {item.proration && " (Proration)"}
+                          {item.proration && ` ${t("proration")}`}
                         </span>
                         <span
                           className={
@@ -250,7 +258,7 @@ export function PlanChangeConfirmationDialog({
                       <>
                         <Separator className="my-2" />
                         <div className="flex justify-between font-semibold">
-                          <span>Total</span>
+                          <span>{t("total")}</span>
                           <span>
                             {formatCurrency(
                               preview.preview.amountDue,
@@ -272,11 +280,10 @@ export function PlanChangeConfirmationDialog({
                 <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
                 <div className="text-sm">
                   <p className="font-medium text-blue-900 dark:text-blue-100">
-                    Your payment method will be charged immediately
+                    {t("charged_immediately")}
                   </p>
                   <p className="mt-1 text-blue-700 dark:text-blue-300">
-                    The charge will appear on your statement within 1-2 business
-                    days
+                    {t("charge_on_statement")}
                   </p>
                 </div>
               </div>
@@ -290,7 +297,7 @@ export function PlanChangeConfirmationDialog({
             disabled={isLoading}
             className="w-full sm:w-auto"
           >
-            Cancel
+            {t("cancel")}
           </Button>
           <Button
             onClick={onConfirm}
@@ -299,13 +306,13 @@ export function PlanChangeConfirmationDialog({
           >
             {isLoading ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Processing...
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                {t("processing")}
               </>
             ) : (
               <>
-                <CheckCircle2 className="mr-2 h-4 w-4" />
-                Confirm {getChangeType()}
+                <CheckCircle2 className="me-2 h-4 w-4" />
+                {getConfirmLabel()}
               </>
             )}
           </Button>

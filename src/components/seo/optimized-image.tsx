@@ -38,7 +38,7 @@ export function OptimizedImage({
   height,
   className = '',
   priority = false,
-  placeholder = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgZmlsbD0iI2YzZjRmNiIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0iY2VudHJhbCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZmlsbD0iIzlDQTNBRiI+TG9hZGluZy4uLjwvdGV4dD48L3N2Zz4=',
+  placeholder = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"%3E%3Crect width="1" height="1" fill="%239ca3af" fill-opacity="0.15"/%3E%3C/svg%3E',
   quality = 80,
   sizes,
   aspectRatio,
@@ -54,6 +54,7 @@ export function OptimizedImage({
   const [hasError, setHasError] = useState(false)
   const [isInView, setIsInView] = useState(priority)
   const containerRef = useRef<HTMLDivElement>(null)
+  const imageRef = useRef<HTMLImageElement>(null)
 
   useEffect(() => {
     if (priority) return
@@ -77,6 +78,16 @@ export function OptimizedImage({
 
     return () => observer.disconnect()
   }, [priority])
+
+  // A server-rendered image can finish before React attaches onLoad/onError.
+  useEffect(() => {
+    const image = imageRef.current
+    if (!image?.complete) return
+    image.decode().then(
+      () => setIsLoaded(true),
+      () => setHasError(true),
+    )
+  }, [isInView])
 
   const handleLoad = () => {
     setIsLoaded(true)
@@ -166,6 +177,7 @@ export function OptimizedImage({
           
           {/* Fallback img with responsive srcset */}
           <img
+            ref={imageRef}
             src={fallbackSrc}
             srcSet={responsiveSources ? generateSrcSet(responsiveSources) : undefined}
             alt={alt}

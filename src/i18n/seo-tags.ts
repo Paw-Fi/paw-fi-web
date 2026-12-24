@@ -31,7 +31,7 @@ interface LocalizeHeadOptions {
 // Account and payment screens. robots.txt blocks the unprefixed paths, so the
 // language URLs are kept out of search results here.
 const PRIVATE_PATH =
-  /^\/(auth|login|register|reset-password|forgot-password|checkout|payment-status|unsubscribe|referral\/.|invites|import-review|verify-telegram|verify-whatsapp|health)(?![a-z-])/;
+  /^\/(dashboard|auth|login|register|reset-password|forgot-password|checkout|payment-status|unsubscribe|referral\/.|invites|import-review|verify-telegram|verify-whatsapp|health)(?![a-z-])/;
 
 function localizeUrl(url: string, locale: Locale): string {
   if (!url.startsWith(SITE_ORIGIN)) return url;

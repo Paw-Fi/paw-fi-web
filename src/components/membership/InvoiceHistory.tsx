@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FileText, ExternalLink, Download, Receipt, AlertCircle, History } from "lucide-react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 
 interface Invoice {
   id: string;
@@ -21,9 +23,12 @@ interface InvoiceHistoryProps {
 }
 
 export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
+  const t = useT("membership");
+  const { intl } = getLocaleInfo(useLocale());
+
   // Format currency based on currency code
   const formatCurrency = (amount: number, currency: string) => {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(intl, {
       style: "currency",
       currency: currency.toUpperCase(),
     }).format(amount);
@@ -31,11 +36,23 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
 
   // Format date
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+    return new Date(dateString).toLocaleDateString(intl, {
       year: "numeric",
       month: "short",
       day: "numeric",
     });
+  };
+
+  // Display label only; the status itself still drives the badge style
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case "paid": return t("invoice_status_paid");
+      case "open": return t("invoice_status_open");
+      case "void": return t("invoice_status_void");
+      case "uncollectible": return t("invoice_status_uncollectible");
+      case "draft": return t("invoice_status_draft");
+      default: return status && status.charAt(0).toUpperCase() + status.slice(1);
+    }
   };
 
   // Get status badge variant
@@ -75,8 +92,8 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
         <Card className="border-0 shadow-sm">
           <CardHeader className="pb-4">
             <CardTitle className="flex items-center text-xl text-foreground">
-              <History className="mr-3 h-5 w-5 text-muted-foreground" />
-              Billing History
+              <History className="me-3 h-5 w-5 text-muted-foreground" />
+              {t("billing_history")}
             </CardTitle>
           </CardHeader>
           
@@ -86,10 +103,10 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/20">
-                      <TableHead className="font-medium text-muted-foreground">Date</TableHead>
-                      <TableHead className="font-medium text-muted-foreground">Amount</TableHead>
-                      <TableHead className="font-medium text-muted-foreground">Status</TableHead>
-                      <TableHead className="text-right font-medium text-muted-foreground">Actions</TableHead>
+                      <TableHead className="text-start font-medium text-muted-foreground">{t("invoice_date")}</TableHead>
+                      <TableHead className="text-start font-medium text-muted-foreground">{t("invoice_amount")}</TableHead>
+                      <TableHead className="text-start font-medium text-muted-foreground">{t("status")}</TableHead>
+                      <TableHead className="text-end font-medium text-muted-foreground">{t("invoice_actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -117,12 +134,11 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
                         <TableCell>
                           <Badge 
                             variant={getStatusBadgeVariant(invoice.status)}
-                            className="capitalize"
                           >
-                            {invoice.status}
+                            {getStatusLabel(invoice.status)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-end">
                           <div className="flex justify-end space-x-2">
                             {invoice.hosted_invoice_url && (
                               <Button
@@ -137,7 +153,7 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
                                   className="flex items-center"
                                 >
                                   <ExternalLink className="h-4 w-4" />
-                                  <span className="sr-only">View Invoice</span>
+                                  <span className="sr-only">{t("view_invoice")}</span>
                                 </a>
                               </Button>
                             )}
@@ -154,7 +170,7 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
                                   className="flex items-center"
                                 >
                                   <Download className="h-4 w-4" />
-                                  <span className="sr-only">Download PDF</span>
+                                  <span className="sr-only">{t("download_pdf")}</span>
                                 </a>
                               </Button>
                             )}
@@ -171,10 +187,10 @@ export function InvoiceHistory({ invoices }: InvoiceHistoryProps) {
                   <FileText className="h-8 w-8 text-muted-foreground/50" />
                 </div>
                 <h3 className="mt-4 text-lg font-semibold text-foreground">
-                  No billing history
+                  {t("no_billing_history")}
                 </h3>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Your invoices and payment history will appear here.
+                  {t("invoices_will_appear")}
                 </p>
               </div>
             )}

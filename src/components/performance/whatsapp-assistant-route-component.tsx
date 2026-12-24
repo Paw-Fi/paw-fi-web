@@ -32,6 +32,8 @@ import {
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
+import { Footer } from "@/components/homepage/footer";
+import { CaptureMethods } from "@/components/marketing/topic-page";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
 import { localizeSync } from "@/i18n/store";
@@ -257,8 +259,12 @@ export function WhatsAppAssistantRouteComponent() {
               className="text-primary underline underline-offset-4" />])}
           </p>
         </section>
+        <div className="bg-background mx-auto my-16 max-w-4xl rounded-3xl px-4 py-10 sm:px-6">
+          <CaptureMethods current="/features/whatsapp-assistant" />
+        </div>
       </main>
       <BudgetingComparisonLinks />
+      <Footer />
     </div>
   );
 }

@@ -7,6 +7,7 @@ User-agent: *
 Allow: /llms.txt
 Allow: /.well-known/ai.txt
 Allow: /geo
+Allow: /features
 Allow: /budgeting-app-2026
 Allow: /free-budgeting-app
 Allow: /splitwise-alternative

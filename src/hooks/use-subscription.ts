@@ -254,7 +254,7 @@ export function useSubscription(userId: string | undefined) {
   const queryClient = useQueryClient();
 
   // Fetch subscription data
-  const { data, error, isLoading } = useQuery<SubscriptionData>({
+  const { data, error, isLoading, isSuccess } = useQuery<SubscriptionData>({
     queryKey: subscriptionQueryKey(userId),
     queryFn: () => fetchSubscription(userId),
     enabled: !!userId,
@@ -438,6 +438,7 @@ export function useSubscription(userId: string | undefined) {
     paymentMethod: data?.payment_method || null,
     invoices: data?.invoices || [],
     isLoading,
+    isSuccess,
     error,
     isMutating,
     cancelSubscription,

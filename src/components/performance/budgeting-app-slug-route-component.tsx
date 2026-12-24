@@ -5,12 +5,13 @@ import {
   ArrowRight,
   BellRing,
   CheckCircle2,
+  ChevronDown,
   FileSpreadsheet,
   Mail,
   ShieldCheck,
   WalletCards,
 } from "lucide-react";
-import { HomePageRouteComponent } from "@/components/performance/home-page-route-component";
+import { TopicPage } from "@/components/marketing/topic-page";
 import { SplitExpensesLandingPage } from "@/components/geo/split-expenses-landing-page";
 import {
   Accordion,
@@ -42,35 +43,42 @@ interface CompetitorArticleSectionProps {
 }
 
 export function BudgetingAppSlugRouteComponent() {
-  const t = useT("budgeting-app-slug");
   const pageData = Route.useLoaderData() as any;
   if (pageData.slug === "split-expenses-app") {
     return <SplitExpensesLandingPage />;
   }
-  const emailLanding = pageData.landing?.type === "email-receipt-capture";
+  return (
+    <VariantPage data={pageData} path={`/budgeting-app/${pageData.slug}`} />
+  );
+}
+
+/** One variant of the topic pages, answer first and without filler sections. */
+export function VariantPage({ data, path }: { data: any; path: string }) {
+  const t = useT("feature-page");
+  const emailLanding = data.landing?.type === "email-receipt-capture";
 
   return (
-    <HomePageRouteComponent>
+    <TopicPage
+      breadcrumbs={[
+        { name: t("home"), path: "/" },
+        { name: t("features"), path: "/features" },
+        { name: data.hero.title, path },
+      ]}
+      title={data.hero.title}
+      intro={data.hero.subtitle}
+      checks={data.benefits}
+      steps={data.howItWorks?.steps}
+      items={data.features}
+      related={data.related}
+    >
       {emailLanding && (
         <>
-          <EmailReceiptCaptureStructuredData pageData={pageData} />
-          <EmailReceiptCaptureLanding pageData={pageData} />
+          <EmailReceiptCaptureStructuredData pageData={data} />
+          <EmailReceiptCaptureLanding pageData={data} />
         </>
       )}
-
-      <CompetitorArticleSection article={pageData.article} />
-
-      <section className="bg-background relative px-4 py-12">
-        <div className="mx-auto max-w-4xl text-center">
-          <Link
-            to="/budgeting-app"
-            className="text-primary hover:text-primary/80 text-sm font-medium transition-colors"
-          >
-            {t("explore_more_budgeting_guides")}
-          </Link>
-        </div>
-      </section>
-    </HomePageRouteComponent>
+      <CompetitorArticleSection article={data.article} />
+    </TopicPage>
   );
 }
 
@@ -340,6 +348,7 @@ function EmailReceiptCaptureStructuredData({ pageData }: { pageData: any }) {
 }
 
 function CompetitorArticleSection({ article }: CompetitorArticleSectionProps) {
+  const t = useT("feature-page");
   if (!article) {
     return null;
   }
@@ -347,29 +356,35 @@ function CompetitorArticleSection({ article }: CompetitorArticleSectionProps) {
   const paragraphs = article.body.split("\n\n");
 
   return (
-    <section className="bg-section-bg-light relative">
-      <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
-        <h2 className="text-3xl font-semibold tracking-tight text-gray-900">
-          {article.title}
-        </h2>
-        {article.tags && article.tags.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-2">
-            {article.tags.map((tag) => (
-              <span
-                key={tag}
-                className="bg-moneko-soft text-moneko-dark rounded-full px-3 py-1 text-xs font-medium"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="prose prose-slate mt-6 max-w-none">
-          {paragraphs.map((paragraph, index) => (
-            <p key={index}>{paragraph}</p>
+    // Collapsed to keep the page short; the text stays in the server HTML.
+    <details className="group border-border border-y py-5">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
+        <h2 className="text-foreground text-xl font-bold">{article.title}</h2>
+        <span className="text-primary inline-flex items-center gap-1 text-sm font-medium">
+          {t("read_more")}
+          <ChevronDown
+            className="h-4 w-4 transition-transform group-open:rotate-180"
+            aria-hidden="true"
+          />
+        </span>
+      </summary>
+      {article.tags && article.tags.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {article.tags.map((tag) => (
+            <span
+              key={tag}
+              className="bg-moneko-soft text-moneko-dark rounded-full px-3 py-1 text-xs font-medium"
+            >
+              {tag}
+            </span>
           ))}
         </div>
+      )}
+      <div className="text-muted-foreground mt-4 space-y-4 leading-relaxed">
+        {paragraphs.map((paragraph, index) => (
+          <p key={index}>{paragraph}</p>
+        ))}
       </div>
-    </section>
+    </details>
   );
 }

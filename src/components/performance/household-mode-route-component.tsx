@@ -36,6 +36,8 @@ import {
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
+import { Footer } from "@/components/homepage/footer";
+import { CaptureMethods } from "@/components/marketing/topic-page";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
 import { localizeSync } from "@/i18n/store";
 import { LocalizedAnchor } from "@/i18n/anchor";
@@ -301,7 +303,11 @@ export function HouseholdModeRouteComponent() {
             </span>
           </div>
         </section>
+        <div className="bg-background mx-auto my-16 max-w-4xl rounded-3xl px-4 py-10 sm:px-6">
+          <CaptureMethods current="/features/household-mode" />
+        </div>
       </main>
+      <Footer />
     </div>
   );
 }

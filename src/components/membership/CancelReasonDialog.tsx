@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { useLocalized, useT } from "@/i18n/react";
 
 type CancelReasonId =
   | "too_expensive"
@@ -21,28 +22,46 @@ type CancelReasonId =
 
 type CancelReason = {
   id: CancelReasonId;
+  /** Saved with the cancellation, so it stays English. */
   label: string;
+  /** What the visitor reads. */
+  displayLabel: string;
   detailPlaceholder?: string;
 };
 
 const cancelReasons: readonly CancelReason[] = [
-  { id: "too_expensive", label: "It's too expensive" },
-  { id: "found_alternative", label: "I found an alternative" },
-  { id: "not_using_enough", label: "I'm not using it enough" },
+  {
+    id: "too_expensive",
+    label: "It's too expensive",
+    displayLabel: "t:membership.cancel_reason_too_expensive",
+  },
+  {
+    id: "found_alternative",
+    label: "I found an alternative",
+    displayLabel: "t:membership.cancel_reason_found_alternative",
+  },
+  {
+    id: "not_using_enough",
+    label: "I'm not using it enough",
+    displayLabel: "t:membership.cancel_reason_not_using_enough",
+  },
   {
     id: "app_issue",
     label: "I'm having an issue with the app",
-    detailPlaceholder: "Tell us what went wrong",
+    displayLabel: "t:membership.cancel_reason_app_issue",
+    detailPlaceholder: "t:membership.cancel_reason_app_issue_placeholder",
   },
   {
     id: "missing_specific_feature",
     label: "A feature I need is missing",
-    detailPlaceholder: "Which feature would make Moneko work better for you?",
+    displayLabel: "t:membership.cancel_reason_missing_feature",
+    detailPlaceholder: "t:membership.cancel_reason_missing_feature_placeholder",
   },
   {
     id: "other",
     label: "Other",
-    detailPlaceholder: "Tell us more",
+    displayLabel: "t:membership.cancel_reason_other",
+    detailPlaceholder: "t:membership.tell_us_more",
   },
 ];
 
@@ -65,6 +84,8 @@ export function CancelReasonDialog({
   onOpenChange,
   onSubmit,
 }: CancelReasonDialogProps) {
+  const t = useT("membership");
+  const reasons = useLocalized(cancelReasons);
   const [selectedReasonId, setSelectedReasonId] = useState<
     CancelReason["id"] | null
   >(null);
@@ -77,7 +98,7 @@ export function CancelReasonDialog({
     }
   }, [open]);
 
-  const selectedReason = cancelReasons.find(
+  const selectedReason = reasons.find(
     (reason) => reason.id === selectedReasonId,
   );
   const requiresDetail = Boolean(selectedReason?.detailPlaceholder);
@@ -103,20 +124,17 @@ export function CancelReasonDialog({
       }}
     >
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Before you go</DialogTitle>
-          <DialogDescription>
-            What is the main reason you&apos;re cancelling? Your feedback is
-            optional, but it helps us improve Moneko.
-          </DialogDescription>
+        <DialogHeader className="sm:text-start">
+          <DialogTitle>{t("before_you_go")}</DialogTitle>
+          <DialogDescription>{t("cancel_reason_question")}</DialogDescription>
         </DialogHeader>
 
         <div
           className="space-y-2"
           role="radiogroup"
-          aria-label="Cancellation reason"
+          aria-label={t("cancel_reason_group_label")}
         >
-          {cancelReasons.map((reason) => {
+          {reasons.map((reason) => {
             const isSelected = selectedReasonId === reason.id;
             return (
               <button
@@ -129,7 +147,7 @@ export function CancelReasonDialog({
                   setSelectedReasonId(reason.id);
                   if (!reason.detailPlaceholder) setDetailText("");
                 }}
-                className={`focus-visible:ring-ring flex min-h-[44px] w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`focus-visible:ring-ring flex min-h-[44px] w-full items-center gap-3 rounded-lg border px-4 py-3 text-start text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
                   isSelected
                     ? "border-primary bg-primary/5 text-foreground"
                     : "border-border bg-card text-foreground hover:border-primary/50"
@@ -143,7 +161,7 @@ export function CancelReasonDialog({
                       : "border-muted-foreground/50"
                   }`}
                 />
-                {reason.label}
+                {reason.displayLabel}
               </button>
             );
           })}
@@ -155,7 +173,7 @@ export function CancelReasonDialog({
               className="text-foreground text-sm font-medium"
               htmlFor="cancel-reason-detail"
             >
-              Tell us more
+              {t("tell_us_more")}
             </label>
             <Textarea
               id="cancel-reason-detail"
@@ -179,9 +197,9 @@ export function CancelReasonDialog({
             disabled={isSubmitting}
           >
             {isSubmitting && !selectedReason ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : null}
-            Skip & cancel
+            {t("skip_and_cancel")}
           </Button>
           <Button
             type="button"
@@ -190,9 +208,9 @@ export function CancelReasonDialog({
             disabled={!canSubmitReason || isSubmitting}
           >
             {isSubmitting && selectedReason ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : null}
-            Cancel subscription
+            {t("cancel_subscription_submit")}
           </Button>
         </DialogFooter>
       </DialogContent>

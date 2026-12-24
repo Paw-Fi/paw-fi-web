@@ -12,7 +12,7 @@ export const Route = createFileRoute("/terms-of-service")({
     const meta = seo({
       title: t("terms_of_service_moneko"),
       description:
-        t("read_monekos_terms_of_service_agreement_learn"),
+        t("read_monekos_terms_of_service_for_the_app"),
       keywords: t("terms_of_service_user_agreement_legal_terms"),
       image: "https://moneko.io/og-img.png",
       url: pageUrl,
@@ -66,7 +66,7 @@ function TermsOfService() {
         <h1 className="mb-8 text-4xl font-bold">{t("terms_of_service")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">{t("last_updated_2026_09_02")}</p>
+          <p className="text-lg text-gray-700">{t("last_updated_2026_12_24")}</p>
 
           <h2 className="mt-8 text-2xl font-semibold">
             {t("1_acceptance_of_terms")}
@@ -79,7 +79,7 @@ function TermsOfService() {
             {t("2_description_of_service")}
           </h2>
           <p>
-            {t("moneko_provides_an_educational_platform_designed")}
+            {t("moneko_provides_an_ai_budgeting_app")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">{t("3_user_accounts")}</h2>
@@ -165,10 +165,10 @@ function TermsOfService() {
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
-            {t("10_educational_content_disclaimer")}
+            {t("10_informational_content_disclaimer")}
           </h2>
           <p>
-            {t("the_educational_content_provided_by_moneko_is")}
+            {t("the_information_provided_by_moneko_is")}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">

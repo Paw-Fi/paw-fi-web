@@ -42,26 +42,11 @@ declare module '@tanstack/react-router' {
     '/login': {
       parentRoute: RegisteredRoutes['/']
     }
-    '/onboarding': {
-      parentRoute: RegisteredRoutes['/']
-    }
     '/pricing': {
       parentRoute: RegisteredRoutes['/']
     }
     '/dashboard': {
       parentRoute: RegisteredRoutes['/']
-    }
-    '/dashboard/learning': {
-      parentRoute: RegisteredRoutes['/dashboard']
-    }
-    '/dashboard/learning/$courseId': {
-      parentRoute: RegisteredRoutes['/dashboard/learning']
-    }
-    '/dashboard/learning/$courseId/lesson/$lessonId': {
-      parentRoute: RegisteredRoutes['/dashboard/learning/$courseId']
-    }   
-    '/dashboard/timeline': {
-      parentRoute: RegisteredRoutes['/dashboard']
     }
     '/blogs/$blogId': {
       parentRoute: RegisteredRoutes['/']
@@ -80,9 +65,6 @@ declare module '@tanstack/react-router' {
     }
     '/signup': {
       parentRoute: RegisteredRoutes['/']
-    }
-    '/dashboard/tracker/$goalId': {
-      parentRoute: RegisteredRoutes['/dashboard']
     }
   }
 }

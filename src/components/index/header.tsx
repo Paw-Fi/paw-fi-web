@@ -43,6 +43,12 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 
 const featuresMessages = [
   {
+    title: "t:feature-page.all_features",
+    href: "/features",
+    description: "t:feature-page.hub_title",
+    icon: LayoutGrid,
+  },
+  {
     title: "t:common.whatsapp_assistant",
     href: "/features/whatsapp-assistant",
     description:

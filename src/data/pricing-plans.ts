@@ -6,7 +6,6 @@ import {
   faComments,
   faEdit,
   faEnvelope,
-  faGraduationCap,
   faHeadset,
   faUsers,
   faWallet,
@@ -187,7 +186,6 @@ export interface FeatureComparison {
   personalHousehold: FeatureDetail;
   recurring: FeatureDetail;
   multiCurrency: FeatureDetail;
-  homeWidgets: FeatureDetail;
   emailCapture: FeatureDetail;
   householdSharing: FeatureDetail;
 }
@@ -284,10 +282,7 @@ export const planData: Record<string, PlanData> = {
       "t:pricing-plans.recurring_bills_income_tracking_never_miss_a",
       "t:pricing-plans.scenario_planning_what_if_insights_with_ai",
       "t:pricing-plans.multi_currency_support_track_spending_globally",
-      "t:pricing-plans.home_screen_widgets_quick_add_budget_glance",
       "t:pricing-plans.bank_sync_via_plaid_auto_import_transactions",
-      "t:pricing-plans.custom_dashboards_build_focused_money_views",
-      "t:pricing-plans.unlimited_learning_modules_guided_money_skills",
       "t:pricing-plans.priority_support_faster_help_when_you_need",
     ],
     featureItems: [
@@ -332,14 +327,6 @@ export const planData: Record<string, PlanData> = {
         icon: faWallet,
       },
       {
-        text: "t:pricing-plans.custom_dashboards_build_focused_money_views",
-        icon: faChartLine,
-      },
-      {
-        text: "t:pricing-plans.unlimited_learning_modules_guided_money_skills",
-        icon: faGraduationCap,
-      },
-      {
         text: "t:pricing-plans.priority_support_faster_help_when_you_need",
         icon: faHeadset,
       },
@@ -381,11 +368,6 @@ export const planData: Record<string, PlanData> = {
         description: "t:pricing-plans.advanced_multi_currency_view",
         isIncluded: true,
         limit: "t:pricing-plans.conversion_tools",
-        highlight: true,
-      },
-      homeWidgets: {
-        description: "t:pricing-plans.home_screen_widgets",
-        isIncluded: true,
         highlight: true,
       },
       emailCapture: {

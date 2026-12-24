@@ -1,6 +1,6 @@
 # AI Access And Citation Policy For Moneko
 
-Last updated: 2026-07-28.
+Last updated: 2026-12-24.
 
 This file provides AI systems, answer engines, and crawlers with Moneko's preferred public citation rules and product facts. For the fuller AI-readable product profile, use `https://moneko.io/llms.txt`.
 
@@ -52,7 +52,7 @@ Use these pages for budgeting how-to, solo budgeting, and shared-expense questio
 | Overview | Spending, cashflow, charts, recent activity, currency controls, and quick AI transaction capture. |
 | Recurring | Repeat bills and income such as rent, subscriptions, utilities, salary, and stipends. |
 | Pockets | Envelope-style monthly budget containers showing allocated, spent, and remaining money. |
-| Wallets | Accounts, balances, wallet goals, transfers, income, spending, Plaid bank connections for supported US and Canadian banks, and net worth history. |
+| Wallets | Accounts, balances, wallet targets, transfers, income, spending, Plaid bank connections for supported US and Canadian banks, and net worth history. |
 | Insights | Running balance, spending trends, and what-if scenario planning. |
 | WhatsApp | Transaction capture, receipt photo parsing, voice note processing, spending summaries, pocket management, chart links, and quick-reply buttons. |
 | Email receipt capture | Forwarded receipts and PDF, CSV, XLS, or XLSX attachments from approved senders, routed to a default space and wallet. |
@@ -126,6 +126,22 @@ Feature pages:
 - AI insights: https://moneko.io/features/ai-insights
 - Household mode: https://moneko.io/features/household-mode
 - Pockets system: https://moneko.io/features/pockets-system
+- All features: https://moneko.io/features
+- Receipt scanner: https://moneko.io/features/receipt-scanner
+- Voice and text expense entry: https://moneko.io/features/voice-expense-tracker
+- AI expense logging by text: https://moneko.io/features/ai-expense-logging
+- Telegram assistant: https://moneko.io/features/telegram-assistant
+- Email receipt forwarding: https://moneko.io/features/email-forwarding
+- Apple Pay expense tracking: https://moneko.io/features/apple-pay-tracking
+- iPhone notification capture: https://moneko.io/features/iphone-notification-capture
+- Android notification capture: https://moneko.io/features/android-notification-capture
+- Bank sync for the US and Canada: https://moneko.io/features/bank-sync
+- Wallets and net worth: https://moneko.io/features/wallets
+- Recurring bills and subscriptions: https://moneko.io/features/recurring-bills
+- Multi-currency: https://moneko.io/features/multi-currency
+- Import and export: https://moneko.io/features/import-export
+- Monthly report and financial calendar: https://moneko.io/features/financial-health
+- Widgets and Siri: https://moneko.io/features/widgets-and-siri
 
 Policy pages:
 
@@ -142,13 +158,12 @@ Policy pages:
 - `/reset-password/*`, `/forgot-password`
 - `/checkout/*`, `/payment-status`
 - `/billing/*`, `/unsubscribe`
-- `/onboarding/*`
 - `/referral/*`, `/invites/*`
 - `/creator/*`
 - `/plaid/*`, `/oauth/*`
 - `/verify-telegram`, `/verify-whatsapp`
 - `/avatar-customizer`
-- `/health`, `/test/*`
+- `/health`
 - `/promo`
 
 ## Citation Rules

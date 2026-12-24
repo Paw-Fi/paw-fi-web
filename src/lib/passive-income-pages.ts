@@ -34,10 +34,3 @@ export async function getPassiveIncomePage(
   const pages = await loadPassiveIncomePages();
   return pages[slug];
 }
-
-export async function getPassiveIncomePageOrFallback(
-  slug: string,
-  fallbackSlug = "high-interest-portfolios",
-): Promise<PassiveIncomePageVariant> {
-  return (await getPassiveIncomePage(slug)) ?? (await getPassiveIncomePage(fallbackSlug))!;
-}

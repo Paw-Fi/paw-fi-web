@@ -12,6 +12,7 @@ import {
   BreadcrumbSeparator,
 } from "./breadcrumb";
 import { useT } from "@/i18n/react";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 // Pages that should not show breadcrumbs
 const NO_BREADCRUMB_PATHNAMES = ["/", "/intro", "/sign-in", "/sign-up"];
@@ -198,8 +199,8 @@ export function BreadCrumbsHeader() {
               {item.isCurrentPage || index === breadcrumbItems.length - 1 ? (
                 <BreadcrumbPage>{item.label}</BreadcrumbPage>
               ) : (
-                <BreadcrumbLink href={item.href}>
-                  {item.label}
+                <BreadcrumbLink asChild>
+                  <LocalizedAnchor href={item.href}>{item.label}</LocalizedAnchor>
                 </BreadcrumbLink>
               )}
             </BreadcrumbItem>

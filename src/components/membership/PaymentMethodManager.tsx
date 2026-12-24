@@ -6,6 +6,26 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { CreditCard, Plus, Trash2, ExternalLink, Loader2, AlertCircle, CheckCircle2, Shield } from "lucide-react";
+import type { StripeElementLocale } from "@stripe/stripe-js";
+import type { Locale } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
+
+// Site languages Stripe Elements supports; the others keep Stripe's default.
+const STRIPE_LOCALES: Partial<Record<Locale, StripeElementLocale>> = {
+  en: 'en',
+  de: 'de',
+  es: 'es',
+  fr: 'fr',
+  it: 'it',
+  ja: 'ja',
+  ko: 'ko',
+  nl: 'nl',
+  ru: 'ru',
+  th: 'th',
+  vi: 'vi',
+  zh: 'zh',
+  zh_TW: 'zh-TW',
+};
 
 interface PaymentMethodManagerProps {
   paymentMethod: any;
@@ -18,6 +38,8 @@ export function PaymentMethodManager({
   customerId,
   userId,
 }: PaymentMethodManagerProps) {
+  const t = useT('membership');
+  const locale = useLocale();
   const [isAddingCard, setIsAddingCard] = useState(false);
   const [cardElement, setCardElement] = useState<any>(null);
   const [stripeElements, setStripeElements] = useState<any>(null);
@@ -54,7 +76,7 @@ export function PaymentMethodManager({
       // Validate Stripe publishable key exists
       const publishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
       if (!publishableKey) {
-        throw new Error('Stripe publishable key is not configured');
+        throw new Error(t('stripe_key_missing'));
       }
 
       // Load Stripe.js dynamically and store the instance
@@ -62,7 +84,7 @@ export function PaymentMethodManager({
       const stripe = await loadStripe(publishableKey);
 
       if (!stripe) {
-        throw new Error('Failed to load Stripe.js. Please check your internet connection.');
+        throw new Error(t('stripe_load_failed'));
       }
 
       // Store the Stripe instance for later use
@@ -72,13 +94,15 @@ export function PaymentMethodManager({
       const { client_secret, setup_intent_id } = await createSetupIntent();
 
       if (!client_secret) {
-        throw new Error('Failed to create setup intent. Please try again.');
+        throw new Error(t('setup_intent_failed'));
       }
 
       setSetupIntentSecret(client_secret);
 
       // Create Elements instance with styling
+      const stripeLocale = STRIPE_LOCALES[locale];
       const elements = stripe.elements({
+        ...(stripeLocale && { locale: stripeLocale }),
         appearance: {
           theme: 'stripe',
           variables: {
@@ -120,7 +144,7 @@ export function PaymentMethodManager({
 
     } catch (err: any) {
       console.error('Error setting up payment method:', err);
-      setError(err.message || 'An error occurred while setting up payment method');
+      setError(err.message || t('payment_setup_error'));
       setIsAddingCard(false);
     }
   };
@@ -129,7 +153,7 @@ export function PaymentMethodManager({
     event.preventDefault();
 
     if (!cardElement || !setupIntentSecret || !stripeInstance) {
-      setError('Payment form is not properly initialized');
+      setError(t('payment_form_not_ready'));
       return;
     }
 
@@ -150,9 +174,9 @@ export function PaymentMethodManager({
       if (error) {
         // Handle specific error types
         if (error.type === 'card_error' || error.type === 'validation_error') {
-          setError(error.message || 'Your card was declined. Please try a different card.');
+          setError(error.message || t('card_declined'));
         } else {
-          setError('An unexpected error occurred. Please try again.');
+          setError(t('unexpected_error_try_again'));
         }
         setIsLoading(false);
       } else if (setupIntent && setupIntent.status === 'succeeded') {
@@ -171,12 +195,12 @@ export function PaymentMethodManager({
         // Trigger a refetch of payment methods
         window.location.reload();
       } else {
-        setError('Payment method setup did not complete. Please try again.');
+        setError(t('payment_setup_incomplete'));
         setIsLoading(false);
       }
     } catch (err: any) {
       console.error('Error confirming card setup:', err);
-      setError(err.message || 'An unexpected error occurred');
+      setError(err.message || t('unexpected_error'));
       setIsLoading(false);
     }
   };
@@ -188,7 +212,7 @@ export function PaymentMethodManager({
         window.location.href = url;
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to open billing portal');
+      setError(err.message || t('billing_portal_failed'));
     }
   };
 
@@ -209,8 +233,8 @@ export function PaymentMethodManager({
           <CardHeader className="pb-4">
             <div className="flex items-center justify-between">
               <CardTitle className="flex items-center text-xl text-foreground">
-                <Shield className="mr-3 h-5 w-5 text-muted-foreground" />
-                Payment Methods
+                <Shield className="me-3 h-5 w-5 text-muted-foreground" />
+                {t('payment_methods')}
               </CardTitle>
               
               {/* <Button
@@ -234,7 +258,7 @@ export function PaymentMethodManager({
                   animate={{ opacity: 1 }}
                 >
                   <Loader2 className="mx-auto h-6 w-6 animate-spin text-muted-foreground" />
-                  <p className="mt-2 text-sm text-muted-foreground">Loading payment methods...</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{t('loading_payment_methods')}</p>
                 </motion.div>
               </div>
             ) : methodsError ? (
@@ -270,11 +294,13 @@ export function PaymentMethodManager({
                               {method.brand?.toUpperCase()} •••• {method.last4}
                             </p>
                             <Badge variant="secondary" className="text-xs">
-                              Default
+                              {t('default_card')}
                             </Badge>
                           </div>
                           <p className="text-sm text-muted-foreground">
-                            Expires {method.exp_month.toString().padStart(2, '0')}/{method.exp_year}
+                            {t('card_expires', {
+                              date: `${method.exp_month.toString().padStart(2, '0')}/${method.exp_year}`,
+                            })}
                           </p>
                         </div>
                       </div>
@@ -301,8 +327,8 @@ export function PaymentMethodManager({
             ) : (
               <div className="flex flex-col items-center justify-center py-8 text-center">
                 <CreditCard className="h-12 w-12 text-muted-foreground/50" />
-                <p className="mt-3 text-sm font-medium text-muted-foreground">No payment methods</p>
-                <p className="text-sm text-muted-foreground/70">Add a card to manage your subscription</p>
+                <p className="mt-3 text-sm font-medium text-muted-foreground">{t('no_payment_methods')}</p>
+                <p className="text-sm text-muted-foreground/70">{t('add_card_to_manage')}</p>
               </div>
             )}
 
@@ -321,8 +347,8 @@ export function PaymentMethodManager({
                     variant="outline"
                     className="w-full border-dashed"
                   >
-                    <Plus className="mr-2 h-4 w-4" />
-                    Add Payment Method
+                    <Plus className="me-2 h-4 w-4" />
+                    {t('add_payment_method')}
                   </Button>
                 </motion.div>
               ) : (
@@ -335,7 +361,7 @@ export function PaymentMethodManager({
                   <div className="mb-4 flex items-center space-x-2">
                     <CreditCard className="h-5 w-5 text-muted-foreground" />
                     <h4 className="font-medium text-foreground">
-                      Add New Payment Method
+                      {t('add_new_payment_method')}
                     </h4>
                   </div>
                   
@@ -363,13 +389,13 @@ export function PaymentMethodManager({
                       >
                         {isLoading ? (
                           <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Processing...
+                            <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                            {t('processing')}
                           </>
                         ) : (
                           <>
-                            <CheckCircle2 className="mr-2 h-4 w-4" />
-                            Save Card
+                            <CheckCircle2 className="me-2 h-4 w-4" />
+                            {t('save_card')}
                           </>
                         )}
                       </Button>
@@ -387,7 +413,7 @@ export function PaymentMethodManager({
                           }
                         }}
                       >
-                        Cancel
+                        {t('cancel')}
                       </Button>
                     </div>
                   </form>

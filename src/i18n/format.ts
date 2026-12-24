@@ -110,7 +110,9 @@ export function resolveRefs<T>(
 /** Chinese, Japanese and Thai do not put spaces between words. */
 export function countWords(text: string, locale: string): number {
   if (!/^(ja|th|zh)/.test(locale)) return text.trim().split(/\s+/).length;
-  const segments = new Intl.Segmenter(locale, { granularity: "word" }).segment(
+  // Site locale codes use "_" (zh_TW), which is not a valid BCP 47 tag.
+  const tag = locale.replace("_", "-");
+  const segments = new Intl.Segmenter(tag, { granularity: "word" }).segment(
     text,
   );
   return [...segments].filter((segment) => segment.isWordLike).length;

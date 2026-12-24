@@ -14,6 +14,7 @@ const past = new Date(Date.now() - 86_400_000).toISOString();
 
 async function planner({ subscription = null, subscriptionError = null } = {}) {
   const aiCalls = [];
+  const prompts = [];
   const reports = [];
   const client = createScriptedClient({
     sessions: { "session-token": USER },
@@ -48,8 +49,9 @@ async function planner({ subscription = null, subscriptionError = null } = {}) {
                 aiCalls.push("generate");
                 throw new Error("scripted model unavailable");
               },
-              generateContent: async () => {
+              generateContent: async (request) => {
                 aiCalls.push("generate");
+                prompts.push(request.contents[0].parts[0].text);
                 throw new Error("scripted model unavailable");
               },
             }),
@@ -74,7 +76,7 @@ async function planner({ subscription = null, subscriptionError = null } = {}) {
     }
     return { status: response.status, body: parsed };
   };
-  return { send, client, aiCalls, reports };
+  return { send, client, aiCalls, prompts, reports };
 }
 
 const personal = { question: "Can I afford a new laptop?", targetDate: "2027-03-01", language: "en", currency: "EUR" };
@@ -116,6 +118,20 @@ test("a Plus user is planned for as before", async () => {
     // The scripted model fails; the stream reports it as it always has.
     assert.ok(aiCalls.includes("generate"), aiCalls.join(","));
     assert.match(response.body, /"type":"error"/);
+  }
+});
+
+// The web page that edited this profile is gone, so what it holds is stale.
+test("the old financial health profile is never read or sent to the AI", async () => {
+  const { send, client, prompts } = await planner({
+    subscription: { plan: "plus_monthly", status: "active", current_period_end: future },
+  });
+  await send(personal);
+  assert.deepEqual(client.queries.filter((q) => q.table === "financial_health_profiles"), []);
+  assert.ok(prompts.length > 0);
+  for (const prompt of prompts) {
+    assert.match(prompt, /Accounts: /);
+    assert.doesNotMatch(prompt, /health profile|FinancialHealthProfile/i);
   }
 });
 

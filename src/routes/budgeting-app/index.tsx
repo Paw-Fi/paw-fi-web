@@ -1,7 +1,7 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
-import { getPassiveIncomePageOrFallback } from "@/lib/passive-income-pages";
+import { getPassiveIncomePage } from "@/lib/passive-income-pages";
 import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/budgeting-app/")({
@@ -10,7 +10,7 @@ export const Route = createFileRoute("/budgeting-app/")({
   loader: async ({ context }) =>
     context.i18n.localize(
       context.locale,
-      await getPassiveIncomePageOrFallback("main"),
+      (await getPassiveIncomePage("main"))!,
     ),
   component: lazyRouteComponent(
     () => import("@/components/performance/budgeting-app-route-component"),

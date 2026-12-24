@@ -1,7 +1,7 @@
 {
   "short_name": "Moneko",
-  "name": "Moneko - AI Personal Finance Coach & Budgeting App",
-  "description": "Take control of your finances with Moneko, the AI-powered budgeting app. Track spending, get personalized coaching, and achieve your financial goals.",
+  "name": "Moneko - AI Budgeting App & Expense Tracker",
+  "description": "Moneko is an AI budgeting app and expense tracker. Record spending by photo, voice or text, plan monthly budgets with Pockets and share costs with others.",
   "icons": [
     {
       "src": "favicon.ico",
@@ -22,5 +22,5 @@
   "orientation": "portrait-primary",
   "scope": "/",
   "lang": "en-US",
-  "categories": ["finance", "education", "productivity", "budgeting"]
+  "categories": ["finance", "productivity", "budgeting"]
 }

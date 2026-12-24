@@ -315,9 +315,8 @@ function BlogDetailPage() {
             "@type": "Organization",
             "@id": "https://moneko.io/#organization",
             name: "Moneko",
-            alternateName: t("moneko_financial_education_platform"),
             description:
-              t("ai_powered_financial_education_and_budgeting"),
+              t("ai_budgeting_app_and_expense_tracker"),
             url: "https://moneko.io",
             logo: {
               "@type": "ImageObject",
@@ -333,21 +332,13 @@ function BlogDetailPage() {
             numberOfEmployees: "10-50",
             industry: t("financial_technology"),
             knowsAbout: [
-              t("personal_finance_education"),
               t("ai_powered_financial_planning"),
-              t("investment_education"),
               t("budgeting_tools"),
               t("financial_calculators"),
               t("retirement_planning"),
               t("emergency_fund_planning"),
             ],
             offers: [
-              {
-                "@type": "Service",
-                name: t("financial_education_platform"),
-                description:
-                  t("comprehensive_financial_education_with_ai"),
-              },
               {
                 "@type": "Service",
                 name: t("financial_calculators"),
@@ -379,7 +370,7 @@ function BlogDetailPage() {
             {
               question: t("how_can_moneko_help_with_financial_planning"),
               answer:
-                t("moneko_provides_ai_powered_financial_education"),
+                t("moneko_is_an_ai_budgeting_app"),
             },
             {
               question: t("is_this_financial_advice_suitable_for_beginners"),
@@ -451,31 +442,6 @@ function BlogDetailPage() {
             }}
           />
         )}
-
-        {/* EducationalOrganization Schema */}
-        <StructuredData
-          type="educationalorganization"
-          data={{
-            "@type": "EducationalOrganization",
-            name: t("moneko_financial_education"),
-            description:
-              t("professional_financial_education_platform_with"),
-            url: "https://moneko.io",
-            logo: "https://moneko.io/logo192.png",
-            hasCredential: [t("cfa_institute_member"), t("cfp_board_member")],
-            educationalCredentialAwarded: t("financial_literacy_certificate"),
-            offers: {
-              "@type": "EducationalOccupationalProgram",
-              name: t("personal_finance_mastery"),
-              description:
-                t("comprehensive_financial_education_covering"),
-              provider: {
-                "@type": "Organization",
-                name: "Moneko",
-              },
-            },
-          }}
-        />
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}

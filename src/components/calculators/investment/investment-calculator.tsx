@@ -26,7 +26,7 @@ export function InvestmentCalculator() {
   return (
     <section className="w-full max-w-4xl mx-auto bg-card dark:bg-dark-card rounded-2xl shadow-lg p-5 md:p-8 mt-8 transition-all duration-300 border border-subtle-border dark:border-dark-subtle-border">
       <header className="mb-8">
-        <h1 className="text-3xl font-bold mb-3 text-foreground dark:text-dark-foreground">{tr("investment_calculator")}</h1>
+        <h2 className="text-3xl font-bold mb-3 text-foreground dark:text-dark-foreground">{tr("investment_calculator")}</h2>
         <p className="text-muted-foreground dark:text-dark-muted-foreground max-w-2xl">
           {tr("plan_your_financial_future_by_calculating")}
         </p>

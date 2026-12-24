@@ -10,7 +10,9 @@ import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { PlanChangeConfirmationDialog } from "./PlanChangeConfirmationDialog";
 import { useNavigate } from "@tanstack/react-router";
 import { isSystemGrantedFreeTrialUser } from "@/utils/subscription";
-import { useLocalized } from "@/i18n/react";
+import { getLocaleInfo, lowerInSentence } from "@/i18n/locales";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import { getPlanLabel } from "./SubscriptionDetails";
 
 interface PlanSelectorProps {
   currentPlan: string;
@@ -44,6 +46,9 @@ export function PlanSelector({
   isSharedHouseholdAccess = false,
 }: PlanSelectorProps) {
   const navigate = useNavigate();
+  const t = useT("membership");
+  const locale = useLocale();
+  const { intl } = getLocaleInfo(locale);
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">(
     (currentBillingInterval as "monthly" | "yearly") || "yearly",
@@ -72,25 +77,19 @@ export function PlanSelector({
   // Handle preview errors
   useEffect(() => {
     if (previewError) {
-      toast.error(
-        previewError.message ||
-          "Failed to preview plan change. Please try again.",
-      );
+      toast.error(previewError.message || t("preview_failed"));
       resetPreview();
       setShowConfirmDialog(false);
     }
-  }, [previewError, resetPreview]);
+  }, [previewError, resetPreview, t]);
 
   // Handle mutation errors
   useEffect(() => {
     if (mutationError) {
-      toast.error(
-        mutationError.message ||
-          "Failed to update subscription. Please try again.",
-      );
+      toast.error(mutationError.message || t("update_failed"));
       setShowConfirmDialog(false);
     }
-  }, [mutationError]);
+  }, [mutationError, t]);
 
   // Show confirmation dialog when preview data is ready
   useEffect(() => {
@@ -101,28 +100,24 @@ export function PlanSelector({
 
   const handleSelectPlan = (planId: string) => {
     if (isSharedHouseholdAccess) {
-      toast.info(
-        "You are currently using a household shared subscription. Leave the household before managing your own plan.",
-      );
+      toast.info(t("shared_subscription_notice"));
       return;
     }
 
     // Can't select free plan - must cancel subscription instead
     if (planId === "free") {
       if (currentPlan === "free") {
-        toast.info("You are already on the free plan");
+        toast.info(t("already_on_free"));
         return;
       }
       // Downgrade to free requires cancellation
-      toast.info(
-        "To downgrade to free, please cancel your subscription from the Overview tab",
-      );
+      toast.info(t("downgrade_to_free_hint"));
       return;
     }
 
     // Lifetime plan users cannot change plans (permanent access)
     if (currentPlan === "lifetime") {
-      toast.info("You have Lifetime access - no need to change plans!");
+      toast.info(t("lifetime_no_change"));
       return;
     }
 
@@ -131,7 +126,7 @@ export function PlanSelector({
       billingInterval === currentBillingInterval &&
       !isSystemGrantedTrial
     ) {
-      toast.info("You are already on this plan with this billing interval");
+      toast.info(t("already_on_plan"));
       return;
     }
 
@@ -180,15 +175,21 @@ export function PlanSelector({
       setSelectedPlan(null);
 
       const scheduledChangeDate = previewData.currentPeriodEnd
-        ? new Date(previewData.currentPeriodEnd * 1000).toLocaleDateString()
+        ? new Date(previewData.currentPeriodEnd * 1000).toLocaleDateString(intl)
         : null;
+      const planInSentence = (plan: string) =>
+        lowerInSentence(getPlanLabel(plan, t), locale);
 
       toast.success(
         previewData.billingBehavior === "immediate"
-          ? "Your subscription has been updated."
+          ? t("subscription_updated")
           : scheduledChangeDate
-            ? `Your subscription will change from ${previewData.currentPlan} to ${previewData.newPlan} at the end of your billing period on ${scheduledChangeDate}.`
-            : "Your subscription change has been scheduled.",
+            ? t("change_scheduled_on", {
+                from: planInSentence(previewData.currentPlan),
+                to: planInSentence(previewData.newPlan),
+                date: scheduledChangeDate,
+              })
+            : t("change_scheduled"),
       );
     } catch {
       // Mutation errors are surfaced through mutationError.
@@ -249,7 +250,7 @@ export function PlanSelector({
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Monthly
+            {t("monthly")}
           </button>
           <button
             type="button"
@@ -261,9 +262,9 @@ export function PlanSelector({
             }`}
           >
             <span className="flex items-center space-x-2">
-              <span>Yearly</span>
+              <span>{t("yearly")}</span>
               <Badge className="bg-green-100 text-green-800 hover:bg-green-100 dark:bg-green-900/30 dark:text-green-400">
-                Save 40%
+                {t("save_40")}
               </Badge>
             </span>
           </button>
@@ -289,17 +290,19 @@ export function PlanSelector({
             >
               {isLoading || isPreviewLoading ? (
                 <>
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  {isPreviewLoading ? "Calculating..." : "Processing..."}
+                  <Loader2 className="me-2 h-5 w-5 animate-spin" />
+                  {isPreviewLoading ? t("calculating") : t("processing")}
                 </>
               ) : (
                 <>
                   {currentPlan === "free" ||
                   !currentPlan ||
                   isSystemGrantedTrial
-                    ? `Subscribe to ${selectedPlan.charAt(0).toUpperCase() + selectedPlan.slice(1)}`
-                    : "Review Change"}
-                  <ArrowRight className="ml-2 h-5 w-5" />
+                    ? t("subscribe_to_plan", {
+                        plan: getPlanLabel(selectedPlan, t),
+                      })
+                    : t("review_change")}
+                  <ArrowRight className="ms-2 h-5 w-5 rtl:-scale-x-100" />
                 </>
               )}
             </Button>
@@ -351,7 +354,7 @@ export function PlanSelector({
                   {plan.popular && (
                     <div className="absolute -top-px left-1/2 -translate-x-1/2">
                       <Badge className="rounded-t-none rounded-b-lg bg-gradient-to-r from-purple-500 to-indigo-600 px-3 py-1 text-white">
-                        Most Popular
+                        {t("most_popular")}
                       </Badge>
                     </div>
                   )}
@@ -376,13 +379,15 @@ export function PlanSelector({
                         <span className="text-foreground text-3xl font-bold tracking-tight">
                           {priceLabel}
                         </span>
-                        <span className="text-muted-foreground ml-1 text-sm">
-                          {billingInterval === "yearly" ? "/year" : "/month"}
+                        <span className="text-muted-foreground ms-1 text-sm">
+                          {billingInterval === "yearly"
+                            ? t("per_year")
+                            : t("per_month")}
                         </span>
                       </div>
                       {compareAtPriceLabel && (
                         <p className="text-muted-foreground mt-1 text-sm">
-                          Regularly {compareAtPriceLabel}
+                          {t("regularly_price", { price: compareAtPriceLabel })}
                         </p>
                       )}
                     </div>
@@ -413,9 +418,9 @@ export function PlanSelector({
                     <div className="pt-4">
                       {isCurrentPlanAndInterval ? (
                         <div className="border-muted bg-muted/50 flex items-center justify-center rounded-lg border-2 border-dashed px-4 py-3">
-                          <CheckCircle2 className="mr-2 h-4 w-4 text-green-500 dark:text-green-400" />
+                          <CheckCircle2 className="me-2 h-4 w-4 text-green-500 dark:text-green-400" />
                           <span className="text-muted-foreground text-sm font-medium">
-                            Current Plan
+                            {t("current_plan")}
                           </span>
                         </div>
                       ) : (
@@ -429,23 +434,23 @@ export function PlanSelector({
                         >
                           {isSelected ? (
                             <>
-                              <CheckCircle2 className="mr-2 h-4 w-4" />
-                              Selected
+                              <CheckCircle2 className="me-2 h-4 w-4" />
+                              {t("selected")}
                             </>
                           ) : isSystemGrantedTrial && plan.id === "plus" ? (
-                            "Subscribe to Plus"
+                            t("subscribe_to_plan", { plan: plan.name })
                           ) : isCurrentPlan ? (
-                            "Switch Billing"
+                            t("switch_billing")
                           ) : getPlanLevel(plan.id) >
                             getPlanLevel(currentPlan) ? (
                             <>
-                              Upgrade to {plan.name}
-                              <ArrowRight className="ml-2 h-4 w-4" />
+                              {t("upgrade_to_plan", { plan: plan.name })}
+                              <ArrowRight className="ms-2 h-4 w-4 rtl:-scale-x-100" />
                             </>
                           ) : plan.id === "free" ? (
-                            "Cancel Subscription"
+                            t("cancel_subscription")
                           ) : (
-                            "Change Plan"
+                            t("change_plan")
                           )}
                         </Button>
                       )}

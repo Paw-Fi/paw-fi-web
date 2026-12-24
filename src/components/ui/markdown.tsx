@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { YouTubeEmbed } from "./youtube-embed";
+import { LocalizedAnchor } from "@/i18n/anchor";
 
 interface MarkdownProps {
   content: string;
@@ -20,8 +21,9 @@ const defaultComponents = {
       {...props}
     />
   ),
+  // The page already has its own h1, so a "#" heading in the content is an h2.
   h1: ({ node, ...props }: any) => (
-    <h1
+    <h2
       className="mt-6 mb-4 text-3xl font-bold text-[var(--lesson-title-text)]"
       {...props}
     />
@@ -59,9 +61,17 @@ const defaultComponents = {
   li: ({ node, ...props }: any) => (
     <li className="text-[var(--lesson-keypoint-text)]" {...props} />
   ),
-  a: ({ node, ...props }: any) => (
-    <a className="text-primary font-medium hover:underline" {...props} />
-  ),
+  // Internal links keep the reader's language.
+  a: ({ node, href, ...props }: any) =>
+    href ? (
+      <LocalizedAnchor
+        className="text-primary font-medium hover:underline"
+        href={href}
+        {...props}
+      />
+    ) : (
+      <a {...props} />
+    ),
   blockquote: ({ node, ...props }: any) => (
     <blockquote
       className="border-primary bg-primary/5 my-4 rounded-r border-l-4 py-2 pl-4 text-[var(--lesson-keypoint-text)] italic"

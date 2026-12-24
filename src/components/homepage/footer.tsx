@@ -4,19 +4,45 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { OptimizedImage } from "../seo/optimized-image";
 import catCoin from "@/assets/images/icon.svg";
 import { Link } from "@tanstack/react-router";
-import { useT } from "@/i18n/react";
+import { useLocalized, useT } from "@/i18n/react";
 import {
   LanguageLinks,
   LanguageSwitcher,
 } from "@/components/language-switcher";
 import { LocalizedAnchor } from "@/i18n/anchor";
 
+// Every feature page is one click from every page.
+const featureLinksMessages = [
+  { href: "/features", name: "t:feature-page.all_features" },
+  { href: "/features/receipt-scanner", name: "t:feature-page.name_receipt_scanner" },
+  { href: "/features/voice-expense-tracker", name: "t:feature-page.name_voice_expense_tracker" },
+  { href: "/features/ai-expense-logging", name: "t:feature-page.name_ai_expense_logging" },
+  { href: "/features/telegram-assistant", name: "t:feature-page.name_telegram_assistant" },
+  { href: "/features/email-forwarding", name: "t:feature-page.name_email_forwarding" },
+  { href: "/features/apple-pay-tracking", name: "t:feature-page.name_apple_pay_tracking" },
+  { href: "/features/iphone-notification-capture", name: "t:feature-page.name_iphone_notification_capture" },
+  { href: "/features/android-notification-capture", name: "t:feature-page.name_android_notification_capture" },
+  { href: "/features/bank-sync", name: "t:feature-page.name_bank_sync" },
+  { href: "/features/pockets-system", name: "t:common.pockets_system" },
+  { href: "/features/wallets", name: "t:feature-page.name_wallets" },
+  { href: "/features/recurring-bills", name: "t:feature-page.name_recurring_bills" },
+  { href: "/features/financial-health", name: "t:feature-page.name_financial_health" },
+  { href: "/features/ai-insights", name: "t:common.ai_insights" },
+  { href: "/features/household-mode", name: "t:common.household_mode" },
+  { href: "/features/multi-currency", name: "t:feature-page.name_multi_currency" },
+  { href: "/features/whatsapp-assistant", name: "t:common.whatsapp_assistant" },
+  { href: "/features/import-export", name: "t:feature-page.name_import_export" },
+  { href: "/features/widgets-and-siri", name: "t:feature-page.name_widgets_and_siri" },
+];
+
 export const Footer = () => {
   const t = useT("common");
+  const tFeatures = useT("feature-page");
+  const featureLinks = useLocalized(featureLinksMessages);
   return (
     <footer className="border-border bg-card relative z-10 border-t px-4 py-12 sm:px-6 sm:py-14 md:py-16 lg:px-8">
       <div className="mx-auto max-w-7xl">
-        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 sm:gap-10 md:gap-12 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 sm:gap-10 md:gap-12 lg:grid-cols-6">
           {/* Brand */}
           <div className="space-y-3 sm:space-y-4">
             <div className="flex items-center">
@@ -138,6 +164,25 @@ export const Footer = () => {
                   {t("meet_the_team")}
                 </Link>
               </li>
+            </ul>
+          </div>
+
+          {/* Features */}
+          <div className="sm:col-span-2">
+            <h3 className="text-card-foreground mb-4 text-xs font-semibold tracking-wider uppercase sm:mb-6 sm:text-sm">
+              {tFeatures("features")}
+            </h3>
+            <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 sm:gap-y-3">
+              {featureLinks.map((link) => (
+                <li key={link.href}>
+                  <LocalizedAnchor
+                    href={link.href}
+                    className="text-muted-foreground hover:text-primary touch-manipulation text-sm transition-colors active:scale-95 sm:text-base"
+                  >
+                    {link.name}
+                  </LocalizedAnchor>
+                </li>
+              ))}
             </ul>
           </div>
 

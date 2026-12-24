@@ -30,11 +30,11 @@ export const Route = createFileRoute("/login/")({
   const t = getT(match.context.locale, "login");
     const pageUrl = getCanonicalUrl("/login");
     const meta = seo({
-      title: t("sign_in_access_your_financial_dashboard_moneko"),
+      title: t("sign_in_to_your_moneko_account"),
       description:
-        t("sign_in_to_access_personalized_financial"),
+        t("sign_in_to_manage_your_account"),
       keywords:
-        t("sign_in_login_moneko_financial_education_user"),
+        t("sign_in_login_moneko_budgeting_app"),
       url: pageUrl,
     });
 
@@ -44,7 +44,7 @@ export const Route = createFileRoute("/login/")({
       "@type": "Organization",
       name: "Moneko",
       description:
-        t("ai_powered_financial_education_platform"),
+        t("ai_budgeting_app_and_expense_tracker"),
       url: "https://moneko.io",
       logo: "https://moneko.io/logo192.png",
       sameAs: [
@@ -52,15 +52,13 @@ export const Route = createFileRoute("/login/")({
         "https://x.com/moneko_ai",
         "https://facebook.com/moneko-ai",
       ],
-      serviceType: t("financial_education_technology"),
+      serviceType: t("budgeting_app"),
       areaServed: t("united_states"),
       knowsAbout: [
         t("personal_finance"),
-        t("investment_strategy"),
+        t("expense_tracking"),
         t("budgeting"),
-        t("financial_planning"),
-        t("wealth_building"),
-        t("ai_powered_financial_coaching"),
+        t("shared_budgets"),
       ],
     };
 
@@ -115,14 +113,14 @@ function Login() {
         type="faq"
         data={[
           {
-            question: t("how_do_i_securely_access_my_moneko"),
+            question: t("how_do_i_sign_in_to_moneko"),
             answer:
-              t("sign_in_with_your_registered_email_and"),
+              t("sign_in_with_email_google_or_apple"),
           },
           {
             question: t("what_features_are_available_after_logging_into"),
             answer:
-              t("once_logged_in_youll_access_your_personalized"),
+              t("on_moneko_io_you_manage_your_account"),
           },
           {
             question: t("is_my_login_information_secure_with_moneko"),
@@ -157,7 +155,7 @@ function Login() {
                   {t("login_to_your_account")}
                 </h1>
                 <p className="text-muted-foreground mt-1">
-                  {t("access_your_personalized_financial_education_and")}
+                  {t("manage_your_account_and_membership")}
                 </p>
               </div>
 
@@ -204,7 +202,7 @@ function Login() {
           <OptimizedImage
             src={authBgPng}
             webpSrc={authBg}
-            alt={t("secure_financial_dashboard_access_for")}
+            alt={t("moneko_budgeting_app_sign_in")}
             className="absolute inset-0 h-full w-full object-cover dark:brightness-90 dark:contrast-80"
             priority={true}
             loading="eager"
@@ -218,10 +216,10 @@ function Login() {
               {t("sign_in_to_continue")}
             </h3>
             <ul className="dark:text-moneko-foreground space-y-1 text-sm text-white opacity-90">
-              <li>{t("ai_powered_personalized_financial_coaching")}</li>
-              <li>{t("expert_designed_investment_education_courses")}</li>
-              <li>{t("real_time_portfolio_tracking_and_analysis")}</li>
-              <li>{t("tools_to_help_you_stay_organized")}</li>
+              <li>{t("log_expenses_by_text_voice_or_receipt")}</li>
+              <li>{t("plan_each_month_with_pockets")}</li>
+              <li>{t("track_wallets_bills_and_income")}</li>
+              <li>{t("share_a_budget_with_your_partner")}</li>
             </ul>
           </div>
         </div>

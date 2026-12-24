@@ -28,7 +28,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { planData } from "@/data/pricing-plans";
 import { isSystemGrantedFreeTrialUser } from "@/utils/subscription";
-import { useLocalized } from "@/i18n/react";
+import { getLocaleInfo } from "@/i18n/locales";
+import { useLocale, useLocalized, useT } from "@/i18n/react";
+import type { Translator } from "@/i18n/store";
 
 interface SubscriptionDetailsProps {
   subscription: {
@@ -64,6 +66,8 @@ export function SubscriptionDetails({
   isCanceling = false,
   isActive = false,
 }: SubscriptionDetailsProps) {
+  const t = useT("membership");
+  const { intl } = getLocaleInfo(useLocale());
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const isSharedHouseholdAccess = Boolean(subscription?.bound_to_user_id);
   const isSystemGrantedTrial = isSystemGrantedFreeTrialUser(subscription);
@@ -121,8 +125,8 @@ export function SubscriptionDetails({
         <Card className="border-0 shadow-sm">
           <CardHeader className="pb-4">
             <CardTitle className="text-foreground flex items-center text-xl">
-              <CreditCard className="text-muted-foreground mr-3 h-5 w-5" />
-              Subscription Overview
+              <CreditCard className="text-muted-foreground me-3 h-5 w-5" />
+              {t("subscription_overview")}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -130,7 +134,7 @@ export function SubscriptionDetails({
               {/* Current Plan */}
               <div className="space-y-2">
                 <p className="text-muted-foreground text-sm font-medium">
-                  Current Plan
+                  {t("current_plan")}
                 </p>
                 <div className="flex items-center space-x-2">
                   {subscription?.plan &&
@@ -140,8 +144,8 @@ export function SubscriptionDetails({
                   ) : (
                     <User className="text-muted-foreground h-4 w-4" />
                   )}
-                  <span className="text-foreground text-lg font-semibold capitalize">
-                    {subscription?.plan || "Free"}
+                  <span className="text-foreground text-lg font-semibold">
+                    {getPlanLabel(subscription?.plan || "free", t)}
                   </span>
                 </div>
               </div>
@@ -149,14 +153,14 @@ export function SubscriptionDetails({
               {/* Status */}
               <div className="space-y-2">
                 <p className="text-muted-foreground text-sm font-medium">
-                  Status
+                  {t("status")}
                 </p>
                 <div className="flex items-center space-x-2">
                   {getStatusIcon(subscription?.status || "none")}
                   <span
-                    className={`font-medium capitalize ${getStatusColor(subscription?.status || "none")}`}
+                    className={`font-medium ${getStatusColor(subscription?.status || "none")}`}
                   >
-                    {subscription?.status || "None"}
+                    {getStatusLabel(subscription?.status || "none", t)}
                   </span>
                 </div>
               </div>
@@ -167,7 +171,7 @@ export function SubscriptionDetails({
                 subscription?.plan !== "lifetime" && (
                   <div className="space-y-2">
                     <p className="text-muted-foreground text-sm font-medium">
-                      Auto-Renew
+                      {t("auto_renew")}
                     </p>
                     <div className="flex items-center space-x-2">
                       {subscription?.cancel_at_period_end ||
@@ -175,14 +179,14 @@ export function SubscriptionDetails({
                         <>
                           <XCircle className="h-4 w-4 text-red-500 dark:text-red-400" />
                           <span className="text-sm text-red-600 dark:text-red-400">
-                            Disabled
+                            {t("disabled")}
                           </span>
                         </>
                       ) : (
                         <>
                           <CheckCircle2 className="h-4 w-4 text-green-500 dark:text-green-400" />
                           <span className="text-sm text-green-600 dark:text-green-400">
-                            Enabled
+                            {t("enabled")}
                           </span>
                         </>
                       )}
@@ -202,21 +206,20 @@ export function SubscriptionDetails({
                       <Crown className="mt-0.5 h-5 w-5 text-amber-600 dark:text-amber-400" />
                       <div>
                         <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-400">
-                          Lifetime Access
+                          {t("lifetime_access")}
                         </h4>
                         <p className="mt-1 text-sm text-amber-700 dark:text-amber-500">
-                          You have permanent access to all features with no
-                          recurring billing. Your one-time payment was made on{" "}
-                          {subscription?.created_at
-                            ? new Date(
-                                subscription.created_at,
-                              ).toLocaleDateString(undefined, {
-                                year: "numeric",
-                                month: "long",
-                                day: "numeric",
-                              })
-                            : "N/A"}
-                          .
+                          {t("lifetime_access_description", {
+                            date: subscription?.created_at
+                              ? new Date(
+                                  subscription.created_at,
+                                ).toLocaleDateString(intl, {
+                                  year: "numeric",
+                                  month: "long",
+                                  day: "numeric",
+                                })
+                              : t("not_available"),
+                          })}
                         </p>
                       </div>
                     </div>
@@ -227,7 +230,7 @@ export function SubscriptionDetails({
                     {/* Current Period End */}
                     <div className="space-y-2">
                       <p className="text-muted-foreground text-sm font-medium">
-                        Current Period Ends
+                        {t("current_period_ends")}
                       </p>
                       <div className="flex items-center space-x-2">
                         <Calendar className="text-muted-foreground h-4 w-4" />
@@ -235,12 +238,12 @@ export function SubscriptionDetails({
                           {subscription?.current_period_end
                             ? new Date(
                                 subscription.current_period_end,
-                              ).toLocaleDateString(undefined, {
+                              ).toLocaleDateString(intl, {
                                 year: "numeric",
                                 month: "long",
                                 day: "numeric",
                               })
-                            : "N/A"}
+                            : t("not_available")}
                         </span>
                       </div>
                     </div>
@@ -250,7 +253,7 @@ export function SubscriptionDetails({
                       subscription?.days_until_next_payment !== null) && (
                       <div className="space-y-2">
                         <p className="text-muted-foreground text-sm font-medium">
-                          Next Payment
+                          {t("next_payment")}
                         </p>
                         <div className="flex items-center space-x-2">
                           <Clock className="text-muted-foreground h-4 w-4" />
@@ -258,10 +261,13 @@ export function SubscriptionDetails({
                             {isSystemGrantedTrial
                               ? "-"
                               : subscription.days_until_next_payment === 0
-                                ? "Today"
+                                ? t("today")
                                 : subscription.days_until_next_payment === 1
-                                  ? "Tomorrow"
-                                  : `In ${subscription.days_until_next_payment} days`}
+                                  ? t("tomorrow")
+                                  : t("days_left", {
+                                      count:
+                                        subscription.days_until_next_payment,
+                                    })}
                           </span>
                         </div>
                       </div>
@@ -272,7 +278,7 @@ export function SubscriptionDetails({
                       subscription?.next_payment_date) && (
                       <div className="space-y-2">
                         <p className="text-muted-foreground text-sm font-medium">
-                          Next Payment Date
+                          {t("next_payment_date")}
                         </p>
                         <div className="flex items-center space-x-2">
                           <Calendar className="text-muted-foreground h-4 w-4" />
@@ -281,7 +287,7 @@ export function SubscriptionDetails({
                               ? "-"
                               : new Date(
                                   subscription.next_payment_date!,
-                                ).toLocaleDateString(undefined, {
+                                ).toLocaleDateString(intl, {
                                   year: "numeric",
                                   month: "long",
                                   day: "numeric",
@@ -294,7 +300,7 @@ export function SubscriptionDetails({
                     {/* Subscription Created */}
                     <div className="space-y-2">
                       <p className="text-muted-foreground text-sm font-medium">
-                        Subscription Created
+                        {t("subscription_created")}
                       </p>
                       <div className="flex items-center space-x-2">
                         <Calendar className="text-muted-foreground h-4 w-4" />
@@ -302,12 +308,12 @@ export function SubscriptionDetails({
                           {subscription?.created_at
                             ? new Date(
                                 subscription.created_at,
-                              ).toLocaleDateString(undefined, {
+                              ).toLocaleDateString(intl, {
                                 year: "numeric",
                                 month: "long",
                                 day: "numeric",
                               })
-                            : "N/A"}
+                            : t("not_available")}
                         </span>
                       </div>
                     </div>
@@ -325,11 +331,10 @@ export function SubscriptionDetails({
                       <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900/20 dark:bg-red-950/10">
                         <div className="flex-1">
                           <h4 className="text-sm font-semibold text-red-900 dark:text-red-400">
-                            Cancel Subscription
+                            {t("cancel_subscription")}
                           </h4>
                           <p className="mt-1 text-xs text-red-700 dark:text-red-500">
-                            Your subscription will remain active until the end
-                            of the current billing period
+                            {t("active_until_period_end")}
                           </p>
                         </div>
                         <Button
@@ -337,15 +342,15 @@ export function SubscriptionDetails({
                           size="sm"
                           onClick={() => setShowCancelDialog(true)}
                           disabled={isCanceling}
-                          className="ml-4"
+                          className="ms-4"
                         >
                           {isCanceling ? (
                             <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Canceling...
+                              <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                              {t("canceling")}
                             </>
                           ) : (
-                            "Cancel Plan"
+                            t("cancel_plan")
                           )}
                         </Button>
                       </div>
@@ -360,27 +365,26 @@ export function SubscriptionDetails({
       {/* Cancel Confirmation Dialog */}
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel Subscription?</AlertDialogTitle>
+          <AlertDialogHeader className="sm:text-start">
+            <AlertDialogTitle>
+              {t("cancel_subscription_question")}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to cancel your subscription? You'll continue
-              to have access to premium features until{" "}
-              <strong>
-                {subscription?.current_period_end
-                  ? new Date(
+              {subscription?.current_period_end
+                ? t.rich("cancel_confirm_until_date", [<strong />], {
+                    date: new Date(
                       subscription.current_period_end,
-                    ).toLocaleDateString(undefined, {
+                    ).toLocaleDateString(intl, {
                       year: "numeric",
                       month: "long",
                       day: "numeric",
-                    })
-                  : "the end of your billing period"}
-              </strong>
-              . After that, you'll be downgraded to the free plan.
+                    }),
+                  })
+                : t.rich("cancel_confirm_until_period_end", [<strong />])}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep Subscription</AlertDialogCancel>
+            <AlertDialogCancel>{t("keep_subscription")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 setShowCancelDialog(false);
@@ -389,7 +393,7 @@ export function SubscriptionDetails({
               disabled={isCanceling || !onRequestCancellation}
               className="bg-red-600 hover:bg-red-700"
             >
-              {isCanceling ? "Canceling..." : "Yes, Cancel Subscription"}
+              {isCanceling ? t("canceling") : t("confirm_cancel_yes")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -405,8 +409,8 @@ export function SubscriptionDetails({
           <Card className="border-0 shadow-sm">
             <CardHeader className="pb-4">
               <CardTitle className="text-foreground flex items-center text-xl">
-                <Shield className="text-muted-foreground mr-3 h-5 w-5" />
-                Plan Features
+                <Shield className="text-muted-foreground me-3 h-5 w-5" />
+                {t("plan_features")}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -433,8 +437,8 @@ export function SubscriptionDetails({
                     >
                       {feature.feature}
                       {feature.limit_value !== null && feature.included && (
-                        <span className="text-muted-foreground ml-1 text-xs">
-                          (up to {feature.limit_value})
+                        <span className="text-muted-foreground ms-1 text-xs">
+                          {t("up_to_limit", { limit: feature.limit_value })}
                         </span>
                       )}
                     </span>
@@ -447,4 +451,49 @@ export function SubscriptionDetails({
       )}
     </div>
   );
+}
+
+/** Display labels only: plan and status ids stay untranslated in logic. */
+export function getPlanLabel(plan: string, t: Translator) {
+  switch (plan) {
+    case "free":
+      return t("plan_free");
+    case "plus":
+      return t("plan_plus");
+    case "premium":
+      return t("plan_premium");
+    case "lifetime":
+      return t("plan_lifetime");
+    default:
+      return capitalizeFirst(plan);
+  }
+}
+
+export function getStatusLabel(status: string, t: Translator) {
+  switch (status) {
+    case "active":
+      return t("status_active");
+    case "trialing":
+      return t("status_trialing");
+    case "canceled":
+      return t("status_canceled");
+    case "none":
+      return t("status_none");
+    case "past_due":
+      return t("status_past_due");
+    case "incomplete":
+      return t("status_incomplete");
+    case "incomplete_expired":
+      return t("status_incomplete_expired");
+    case "unpaid":
+      return t("status_unpaid");
+    case "paused":
+      return t("status_paused");
+    default:
+      return capitalizeFirst(status);
+  }
+}
+
+function capitalizeFirst(value: string) {
+  return value && value.charAt(0).toUpperCase() + value.slice(1);
 }

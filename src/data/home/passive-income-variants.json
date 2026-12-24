@@ -33,16 +33,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/main.videoSection.title",
-      "subtitle": "t:passive/main.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/main.features.0.title",
         "description": "t:passive/main.features.0.description",
         "icon": "🧮",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/main.features.1.title",
@@ -51,24 +47,13 @@
         "route": "/calculators/saving-goals-calculator"
       }
     ],
-    "lessons": [
-      {
-        "title": "t:passive/main.lessons.0.title",
-        "description": "t:passive/main.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/main.lessons.1.title",
-        "description": "t:passive/main.lessons.1.description",
-        "icon": "🕵️"
-      }
-    ],
     "benefits": [
       "t:passive/main.benefits.0",
       "t:passive/main.benefits.1",
       "t:passive/main.benefits.2",
       "t:passive/main.benefits.3"
-    ]
+    ],
+    "canonical": "/budgeting-app"
   },
   "high-interest-portfolios": {
     "meta": {
@@ -78,15 +63,7 @@
     },
     "hero": {
       "title": "t:passive/high-interest-portfolios.hero.title",
-      "subtitle": "t:passive/high-interest-portfolios.hero.subtitle",
-      "ctaText": "t:passive/high-interest-portfolios.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/high-interest-portfolios.hero.chatSuggestions.0",
-        "t:passive/high-interest-portfolios.hero.chatSuggestions.1",
-        "t:passive/high-interest-portfolios.hero.chatSuggestions.2",
-        "t:passive/high-interest-portfolios.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/high-interest-portfolios.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -104,34 +81,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/high-interest-portfolios.videoSection.title",
-      "subtitle": "t:passive/high-interest-portfolios.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/high-interest-portfolios.features.0.title",
         "description": "t:passive/high-interest-portfolios.features.0.description",
         "icon": "💰",
-        "route": "/dashboard/"
+        "route": "/features/pockets-system"
       },
       {
         "title": "t:passive/high-interest-portfolios.features.1.title",
         "description": "t:passive/high-interest-portfolios.features.1.description",
         "icon": "📈",
         "route": "/calculators/compound-calculator"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/high-interest-portfolios.lessons.0.title",
-        "description": "t:passive/high-interest-portfolios.lessons.0.description",
-        "icon": "💵"
-      },
-      {
-        "title": "t:passive/high-interest-portfolios.lessons.1.title",
-        "description": "t:passive/high-interest-portfolios.lessons.1.description",
-        "icon": "🎯"
       }
     ],
     "benefits": [
@@ -149,15 +110,7 @@
     },
     "hero": {
       "title": "t:passive/business-cash-flow.hero.title",
-      "subtitle": "t:passive/business-cash-flow.hero.subtitle",
-      "ctaText": "t:passive/business-cash-flow.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/business-cash-flow.hero.chatSuggestions.0",
-        "t:passive/business-cash-flow.hero.chatSuggestions.1",
-        "t:passive/business-cash-flow.hero.chatSuggestions.2",
-        "t:passive/business-cash-flow.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/business-cash-flow.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -175,34 +128,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/business-cash-flow.videoSection.title",
-      "subtitle": "t:passive/business-cash-flow.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/business-cash-flow.features.0.title",
         "description": "t:passive/business-cash-flow.features.0.description",
         "icon": "🛬",
-        "route": "/calculators/business-runway"
+        "route": "/features/receipt-scanner"
       },
       {
         "title": "t:passive/business-cash-flow.features.1.title",
         "description": "t:passive/business-cash-flow.features.1.description",
         "icon": "⚡",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/business-cash-flow.lessons.0.title",
-        "description": "t:passive/business-cash-flow.lessons.0.description",
-        "icon": "📊"
-      },
-      {
-        "title": "t:passive/business-cash-flow.lessons.1.title",
-        "description": "t:passive/business-cash-flow.lessons.1.description",
-        "icon": "🎯"
+        "route": "/features/recurring-bills"
       }
     ],
     "benefits": [
@@ -220,15 +157,7 @@
     },
     "hero": {
       "title": "t:passive/time-to-wealth.hero.title",
-      "subtitle": "t:passive/time-to-wealth.hero.subtitle",
-      "ctaText": "t:passive/time-to-wealth.hero.ctaText",
-      "ctaRoute": "/dashboard/time-tracker",
-      "chatSuggestions": [
-        "t:passive/time-to-wealth.hero.chatSuggestions.0",
-        "t:passive/time-to-wealth.hero.chatSuggestions.1",
-        "t:passive/time-to-wealth.hero.chatSuggestions.2",
-        "t:passive/time-to-wealth.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/time-to-wealth.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -246,34 +175,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/time-to-wealth.videoSection.title",
-      "subtitle": "t:passive/time-to-wealth.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/time-to-wealth.features.0.title",
         "description": "t:passive/time-to-wealth.features.0.description",
         "icon": "⏰",
-        "route": "/calculators/time-value"
+        "route": "/calculators/saving-goals-calculator"
       },
       {
         "title": "t:passive/time-to-wealth.features.1.title",
         "description": "t:passive/time-to-wealth.features.1.description",
         "icon": "💪",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/time-to-wealth.lessons.0.title",
-        "description": "t:passive/time-to-wealth.lessons.0.description",
-        "icon": "🔍"
-      },
-      {
-        "title": "t:passive/time-to-wealth.lessons.1.title",
-        "description": "t:passive/time-to-wealth.lessons.1.description",
-        "icon": "🎯"
+        "route": "/features/voice-expense-tracker"
       }
     ],
     "benefits": [
@@ -291,15 +204,7 @@
     },
     "hero": {
       "title": "t:passive/net-worth-tracker.hero.title",
-      "subtitle": "t:passive/net-worth-tracker.hero.subtitle",
-      "ctaText": "t:passive/net-worth-tracker.hero.ctaText",
-      "ctaRoute": "/dashboard/net-worth-tracker",
-      "chatSuggestions": [
-        "t:passive/net-worth-tracker.hero.chatSuggestions.0",
-        "t:passive/net-worth-tracker.hero.chatSuggestions.1",
-        "t:passive/net-worth-tracker.hero.chatSuggestions.2",
-        "t:passive/net-worth-tracker.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/net-worth-tracker.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -317,40 +222,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/net-worth-tracker.videoSection.title",
-      "subtitle": "t:passive/net-worth-tracker.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/net-worth-tracker.features.0.title",
         "description": "t:passive/net-worth-tracker.features.0.description",
         "icon": "📊",
-        "route": "/dashboard/net-worth-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/net-worth-tracker.features.1.title",
         "description": "t:passive/net-worth-tracker.features.1.description",
         "icon": "🧮",
-        "route": "/calculators/net-worth-calculator"
+        "route": "/guides/how-to-calculate-net-worth"
       },
       {
         "title": "t:passive/net-worth-tracker.features.2.title",
         "description": "t:passive/net-worth-tracker.features.2.description",
         "icon": "🏠",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/net-worth-tracker.lessons.0.title",
-        "description": "t:passive/net-worth-tracker.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/net-worth-tracker.lessons.1.title",
-        "description": "t:passive/net-worth-tracker.lessons.1.description",
-        "icon": "📈"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -368,15 +257,7 @@
     },
     "hero": {
       "title": "t:passive/budgeting-for-couples.hero.title",
-      "subtitle": "t:passive/budgeting-for-couples.hero.subtitle",
-      "ctaText": "t:passive/budgeting-for-couples.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/budgeting-for-couples.hero.chatSuggestions.0",
-        "t:passive/budgeting-for-couples.hero.chatSuggestions.1",
-        "t:passive/budgeting-for-couples.hero.chatSuggestions.2",
-        "t:passive/budgeting-for-couples.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/budgeting-for-couples.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -394,40 +275,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/budgeting-for-couples.videoSection.title",
-      "subtitle": "t:passive/budgeting-for-couples.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/budgeting-for-couples.features.0.title",
         "description": "t:passive/budgeting-for-couples.features.0.description",
         "icon": "🧑‍🤝‍🧑",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/budgeting-for-couples.features.1.title",
         "description": "t:passive/budgeting-for-couples.features.1.description",
         "icon": "🎯",
-        "route": "/dashboard/goals"
+        "route": "/features"
       },
       {
         "title": "t:passive/budgeting-for-couples.features.2.title",
         "description": "t:passive/budgeting-for-couples.features.2.description",
         "icon": "🚀",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/budgeting-for-couples.lessons.0.title",
-        "description": "t:passive/budgeting-for-couples.lessons.0.description",
-        "icon": "💬"
-      },
-      {
-        "title": "t:passive/budgeting-for-couples.lessons.1.title",
-        "description": "t:passive/budgeting-for-couples.lessons.1.description",
-        "icon": "➗"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -445,15 +310,7 @@
     },
     "hero": {
       "title": "t:passive/hysa-vs-cd.hero.title",
-      "subtitle": "t:passive/hysa-vs-cd.hero.subtitle",
-      "ctaText": "t:passive/hysa-vs-cd.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/hysa-vs-cd.hero.chatSuggestions.0",
-        "t:passive/hysa-vs-cd.hero.chatSuggestions.1",
-        "t:passive/hysa-vs-cd.hero.chatSuggestions.2",
-        "t:passive/hysa-vs-cd.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/hysa-vs-cd.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -471,34 +328,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/hysa-vs-cd.videoSection.title",
-      "subtitle": "t:passive/hysa-vs-cd.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/hysa-vs-cd.features.0.title",
         "description": "t:passive/hysa-vs-cd.features.0.description",
         "icon": "💹",
-        "route": "/dashboard/"
+        "route": "/calculators/compound-calculator"
       },
       {
         "title": "t:passive/hysa-vs-cd.features.1.title",
         "description": "t:passive/hysa-vs-cd.features.1.description",
         "icon": "🛡️",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/hysa-vs-cd.lessons.0.title",
-        "description": "t:passive/hysa-vs-cd.lessons.0.description",
-        "icon": "📚"
-      },
-      {
-        "title": "t:passive/hysa-vs-cd.lessons.1.title",
-        "description": "t:passive/hysa-vs-cd.lessons.1.description",
-        "icon": "🎯"
+        "route": "/features/wallets"
       }
     ],
     "benefits": [
@@ -516,15 +357,7 @@
     },
     "hero": {
       "title": "t:passive/financial-calculators.hero.title",
-      "subtitle": "t:passive/financial-calculators.hero.subtitle",
-      "ctaText": "t:passive/financial-calculators.hero.ctaText",
-      "ctaRoute": "/calculators",
-      "chatSuggestions": [
-        "t:passive/financial-calculators.hero.chatSuggestions.0",
-        "t:passive/financial-calculators.hero.chatSuggestions.1",
-        "t:passive/financial-calculators.hero.chatSuggestions.2",
-        "t:passive/financial-calculators.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/financial-calculators.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -542,16 +375,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/financial-calculators.videoSection.title",
-      "subtitle": "t:passive/financial-calculators.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/financial-calculators.features.0.title",
         "description": "t:passive/financial-calculators.features.0.description",
         "icon": "📊",
-        "route": "/calculators/net-worth-calculator"
+        "route": "/guides/how-to-calculate-net-worth"
       },
       {
         "title": "t:passive/financial-calculators.features.1.title",
@@ -569,19 +398,7 @@
         "title": "t:passive/financial-calculators.features.3.title",
         "description": "t:passive/financial-calculators.features.3.description",
         "icon": "🆘",
-        "route": "/calculators/emergency-fund-calculator"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/financial-calculators.lessons.0.title",
-        "description": "t:passive/financial-calculators.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/financial-calculators.lessons.1.title",
-        "description": "t:passive/financial-calculators.lessons.1.description",
-        "icon": "✨"
+        "route": "/guides/how-to-calculate-emergency-fund"
       }
     ],
     "benefits": [
@@ -599,15 +416,7 @@
     },
     "hero": {
       "title": "t:passive/collaborative-finance-platform.hero.title",
-      "subtitle": "t:passive/collaborative-finance-platform.hero.subtitle",
-      "ctaText": "t:passive/collaborative-finance-platform.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/collaborative-finance-platform.hero.chatSuggestions.0",
-        "t:passive/collaborative-finance-platform.hero.chatSuggestions.1",
-        "t:passive/collaborative-finance-platform.hero.chatSuggestions.2",
-        "t:passive/collaborative-finance-platform.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/collaborative-finance-platform.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -625,51 +434,30 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/collaborative-finance-platform.videoSection.title",
-      "subtitle": "t:passive/collaborative-finance-platform.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/collaborative-finance-platform.features.0.title",
         "description": "t:passive/collaborative-finance-platform.features.0.description",
         "icon": "👥",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/collaborative-finance-platform.features.1.title",
         "description": "t:passive/collaborative-finance-platform.features.1.description",
         "icon": "💎",
-        "route": "/dashboard/net-worth-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/collaborative-finance-platform.features.2.title",
         "description": "t:passive/collaborative-finance-platform.features.2.description",
         "icon": "🔐",
-        "route": "/dashboard/settings"
+        "route": "/features"
       },
       {
         "title": "t:passive/collaborative-finance-platform.features.3.title",
         "description": "t:passive/collaborative-finance-platform.features.3.description",
         "icon": "🎯",
-        "route": "/dashboard/goals"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/collaborative-finance-platform.lessons.0.title",
-        "description": "t:passive/collaborative-finance-platform.lessons.0.description",
-        "icon": "💬"
-      },
-      {
-        "title": "t:passive/collaborative-finance-platform.lessons.1.title",
-        "description": "t:passive/collaborative-finance-platform.lessons.1.description",
-        "icon": "⚖️"
-      },
-      {
-        "title": "t:passive/collaborative-finance-platform.lessons.2.title",
-        "description": "t:passive/collaborative-finance-platform.lessons.2.description",
-        "icon": "🤝"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -687,15 +475,7 @@
     },
     "hero": {
       "title": "t:passive/net-worth-calculation.hero.title",
-      "subtitle": "t:passive/net-worth-calculation.hero.subtitle",
-      "ctaText": "t:passive/net-worth-calculation.hero.ctaText",
-      "ctaRoute": "/calculators/net-worth-calculator",
-      "chatSuggestions": [
-        "t:passive/net-worth-calculation.hero.chatSuggestions.0",
-        "t:passive/net-worth-calculation.hero.chatSuggestions.1",
-        "t:passive/net-worth-calculation.hero.chatSuggestions.2",
-        "t:passive/net-worth-calculation.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/net-worth-calculation.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -713,45 +493,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/net-worth-calculation.videoSection.title",
-      "subtitle": "t:passive/net-worth-calculation.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/net-worth-calculation.features.0.title",
         "description": "t:passive/net-worth-calculation.features.0.description",
         "icon": "🧮",
-        "route": "/calculators/net-worth-calculator"
+        "route": "/guides/how-to-calculate-net-worth"
       },
       {
         "title": "t:passive/net-worth-calculation.features.1.title",
         "description": "t:passive/net-worth-calculation.features.1.description",
         "icon": "📊",
-        "route": "/dashboard/net-worth-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/net-worth-calculation.features.2.title",
         "description": "t:passive/net-worth-calculation.features.2.description",
         "icon": "📈",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/net-worth-calculation.lessons.0.title",
-        "description": "t:passive/net-worth-calculation.lessons.0.description",
-        "icon": "➗"
-      },
-      {
-        "title": "t:passive/net-worth-calculation.lessons.1.title",
-        "description": "t:passive/net-worth-calculation.lessons.1.description",
-        "icon": "✅"
-      },
-      {
-        "title": "t:passive/net-worth-calculation.lessons.2.title",
-        "description": "t:passive/net-worth-calculation.lessons.2.description",
-        "icon": "📈"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -769,15 +528,7 @@
     },
     "hero": {
       "title": "t:passive/emergency-fund-calculator.hero.title",
-      "subtitle": "t:passive/emergency-fund-calculator.hero.subtitle",
-      "ctaText": "t:passive/emergency-fund-calculator.hero.ctaText",
-      "ctaRoute": "/calculators/emergency-fund-calculator",
-      "chatSuggestions": [
-        "t:passive/emergency-fund-calculator.hero.chatSuggestions.0",
-        "t:passive/emergency-fund-calculator.hero.chatSuggestions.1",
-        "t:passive/emergency-fund-calculator.hero.chatSuggestions.2",
-        "t:passive/emergency-fund-calculator.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/emergency-fund-calculator.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -795,45 +546,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/emergency-fund-calculator.videoSection.title",
-      "subtitle": "t:passive/emergency-fund-calculator.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/emergency-fund-calculator.features.0.title",
         "description": "t:passive/emergency-fund-calculator.features.0.description",
         "icon": "🆘",
-        "route": "/calculators/emergency-fund-calculator"
+        "route": "/guides/how-to-calculate-emergency-fund"
       },
       {
         "title": "t:passive/emergency-fund-calculator.features.1.title",
         "description": "t:passive/emergency-fund-calculator.features.1.description",
         "icon": "🏦",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/emergency-fund-calculator.features.2.title",
         "description": "t:passive/emergency-fund-calculator.features.2.description",
         "icon": "⚡",
-        "route": "/dashboard/goals"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/emergency-fund-calculator.lessons.0.title",
-        "description": "t:passive/emergency-fund-calculator.lessons.0.description",
-        "icon": "📏"
-      },
-      {
-        "title": "t:passive/emergency-fund-calculator.lessons.1.title",
-        "description": "t:passive/emergency-fund-calculator.lessons.1.description",
-        "icon": "🏦"
-      },
-      {
-        "title": "t:passive/emergency-fund-calculator.lessons.2.title",
-        "description": "t:passive/emergency-fund-calculator.lessons.2.description",
-        "icon": "🚀"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -851,15 +581,7 @@
     },
     "hero": {
       "title": "t:passive/wealth-building-strategies.hero.title",
-      "subtitle": "t:passive/wealth-building-strategies.hero.subtitle",
-      "ctaText": "t:passive/wealth-building-strategies.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/wealth-building-strategies.hero.chatSuggestions.0",
-        "t:passive/wealth-building-strategies.hero.chatSuggestions.1",
-        "t:passive/wealth-building-strategies.hero.chatSuggestions.2",
-        "t:passive/wealth-building-strategies.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/wealth-building-strategies.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -877,45 +599,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/wealth-building-strategies.videoSection.title",
-      "subtitle": "t:passive/wealth-building-strategies.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/wealth-building-strategies.features.0.title",
         "description": "t:passive/wealth-building-strategies.features.0.description",
         "icon": "🗺️",
-        "route": "/dashboard/"
+        "route": "/features/pockets-system"
       },
       {
         "title": "t:passive/wealth-building-strategies.features.1.title",
         "description": "t:passive/wealth-building-strategies.features.1.description",
         "icon": "🤖",
-        "route": "/dashboard/automation"
-      },
-      {
-        "title": "t:passive/wealth-building-strategies.features.2.title",
-        "description": "t:passive/wealth-building-strategies.features.2.description",
-        "icon": "📊",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/wealth-building-strategies.lessons.0.title",
-        "description": "t:passive/wealth-building-strategies.lessons.0.description",
-        "icon": "🏗️"
-      },
-      {
-        "title": "t:passive/wealth-building-strategies.lessons.1.title",
-        "description": "t:passive/wealth-building-strategies.lessons.1.description",
-        "icon": "💎"
-      },
-      {
-        "title": "t:passive/wealth-building-strategies.lessons.2.title",
-        "description": "t:passive/wealth-building-strategies.lessons.2.description",
-        "icon": "💰"
+        "route": "/features/wallets"
       }
     ],
     "benefits": [
@@ -933,15 +628,7 @@
     },
     "hero": {
       "title": "t:passive/retirement-planning.hero.title",
-      "subtitle": "t:passive/retirement-planning.hero.subtitle",
-      "ctaText": "t:passive/retirement-planning.hero.ctaText",
-      "ctaRoute": "/calculators/retirement-calculator",
-      "chatSuggestions": [
-        "t:passive/retirement-planning.hero.chatSuggestions.0",
-        "t:passive/retirement-planning.hero.chatSuggestions.1",
-        "t:passive/retirement-planning.hero.chatSuggestions.2",
-        "t:passive/retirement-planning.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/retirement-planning.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -959,10 +646,6 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/retirement-planning.videoSection.title",
-      "subtitle": "t:passive/retirement-planning.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/retirement-planning.features.0.title",
@@ -974,30 +657,13 @@
         "title": "t:passive/retirement-planning.features.1.title",
         "description": "t:passive/retirement-planning.features.1.description",
         "icon": "🔥",
-        "route": "/calculators/fire-calculator"
+        "route": "/calculators/retirement-calculator"
       },
       {
         "title": "t:passive/retirement-planning.features.2.title",
         "description": "t:passive/retirement-planning.features.2.description",
         "icon": "🎯",
-        "route": "/dashboard/retirement"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/retirement-planning.lessons.0.title",
-        "description": "t:passive/retirement-planning.lessons.0.description",
-        "icon": "📐"
-      },
-      {
-        "title": "t:passive/retirement-planning.lessons.1.title",
-        "description": "t:passive/retirement-planning.lessons.1.description",
-        "icon": "🏦"
-      },
-      {
-        "title": "t:passive/retirement-planning.lessons.2.title",
-        "description": "t:passive/retirement-planning.lessons.2.description",
-        "icon": "🚀"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1015,15 +681,7 @@
     },
     "hero": {
       "title": "t:passive/debt-payoff-strategies.hero.title",
-      "subtitle": "t:passive/debt-payoff-strategies.hero.subtitle",
-      "ctaText": "t:passive/debt-payoff-strategies.hero.ctaText",
-      "ctaRoute": "/calculators/debt-payoff-calculator",
-      "chatSuggestions": [
-        "t:passive/debt-payoff-strategies.hero.chatSuggestions.0",
-        "t:passive/debt-payoff-strategies.hero.chatSuggestions.1",
-        "t:passive/debt-payoff-strategies.hero.chatSuggestions.2",
-        "t:passive/debt-payoff-strategies.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/debt-payoff-strategies.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1041,45 +699,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/debt-payoff-strategies.videoSection.title",
-      "subtitle": "t:passive/debt-payoff-strategies.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/debt-payoff-strategies.features.0.title",
         "description": "t:passive/debt-payoff-strategies.features.0.description",
         "icon": "🧮",
-        "route": "/calculators/debt-payoff-calculator"
+        "route": "/guides/should-i-pay-off-debt-or-save-first"
       },
       {
         "title": "t:passive/debt-payoff-strategies.features.1.title",
         "description": "t:passive/debt-payoff-strategies.features.1.description",
         "icon": "📉",
-        "route": "/dashboard/debt-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/debt-payoff-strategies.features.2.title",
         "description": "t:passive/debt-payoff-strategies.features.2.description",
         "icon": "💰",
-        "route": "/calculators/debt-payoff-calculator"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/debt-payoff-strategies.lessons.0.title",
-        "description": "t:passive/debt-payoff-strategies.lessons.0.description",
-        "icon": "❄️"
-      },
-      {
-        "title": "t:passive/debt-payoff-strategies.lessons.1.title",
-        "description": "t:passive/debt-payoff-strategies.lessons.1.description",
-        "icon": "🔄"
-      },
-      {
-        "title": "t:passive/debt-payoff-strategies.lessons.2.title",
-        "description": "t:passive/debt-payoff-strategies.lessons.2.description",
-        "icon": "🛡️"
+        "route": "/guides/should-i-pay-off-debt-or-save-first"
       }
     ],
     "benefits": [
@@ -1097,15 +734,7 @@
     },
     "hero": {
       "title": "t:passive/investment-portfolio-basics.hero.title",
-      "subtitle": "t:passive/investment-portfolio-basics.hero.subtitle",
-      "ctaText": "t:passive/investment-portfolio-basics.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/investment-portfolio-basics.hero.chatSuggestions.0",
-        "t:passive/investment-portfolio-basics.hero.chatSuggestions.1",
-        "t:passive/investment-portfolio-basics.hero.chatSuggestions.2",
-        "t:passive/investment-portfolio-basics.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/investment-portfolio-basics.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1123,45 +752,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/investment-portfolio-basics.videoSection.title",
-      "subtitle": "t:passive/investment-portfolio-basics.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/investment-portfolio-basics.features.0.title",
         "description": "t:passive/investment-portfolio-basics.features.0.description",
         "icon": "📊",
-        "route": "/dashboard/"
+        "route": "/guides/complete-beginner-guide-to-investing"
       },
       {
         "title": "t:passive/investment-portfolio-basics.features.1.title",
         "description": "t:passive/investment-portfolio-basics.features.1.description",
         "icon": "🔍",
-        "route": "/dashboard/fund-selector"
-      },
-      {
-        "title": "t:passive/investment-portfolio-basics.features.2.title",
-        "description": "t:passive/investment-portfolio-basics.features.2.description",
-        "icon": "⚖️",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/investment-portfolio-basics.lessons.0.title",
-        "description": "t:passive/investment-portfolio-basics.lessons.0.description",
-        "icon": "📈"
-      },
-      {
-        "title": "t:passive/investment-portfolio-basics.lessons.1.title",
-        "description": "t:passive/investment-portfolio-basics.lessons.1.description",
-        "icon": "🎯"
-      },
-      {
-        "title": "t:passive/investment-portfolio-basics.lessons.2.title",
-        "description": "t:passive/investment-portfolio-basics.lessons.2.description",
-        "icon": "📅"
+        "route": "/calculators/investment-calculator"
       }
     ],
     "benefits": [
@@ -1179,15 +781,7 @@
     },
     "hero": {
       "title": "t:passive/financial-independence-guide.hero.title",
-      "subtitle": "t:passive/financial-independence-guide.hero.subtitle",
-      "ctaText": "t:passive/financial-independence-guide.hero.ctaText",
-      "ctaRoute": "/calculators/fire-calculator",
-      "chatSuggestions": [
-        "t:passive/financial-independence-guide.hero.chatSuggestions.0",
-        "t:passive/financial-independence-guide.hero.chatSuggestions.1",
-        "t:passive/financial-independence-guide.hero.chatSuggestions.2",
-        "t:passive/financial-independence-guide.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/financial-independence-guide.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1205,45 +799,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/financial-independence-guide.videoSection.title",
-      "subtitle": "t:passive/financial-independence-guide.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/financial-independence-guide.features.0.title",
         "description": "t:passive/financial-independence-guide.features.0.description",
         "icon": "🔥",
-        "route": "/calculators/fire-calculator"
+        "route": "/features/financial-health"
       },
       {
         "title": "t:passive/financial-independence-guide.features.1.title",
         "description": "t:passive/financial-independence-guide.features.1.description",
         "icon": "💪",
-        "route": "/dashboard/"
-      },
-      {
-        "title": "t:passive/financial-independence-guide.features.2.title",
-        "description": "t:passive/financial-independence-guide.features.2.description",
-        "icon": "🎯",
-        "route": "/dashboard/fi-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/financial-independence-guide.lessons.0.title",
-        "description": "t:passive/financial-independence-guide.lessons.0.description",
-        "icon": "🔥"
-      },
-      {
-        "title": "t:passive/financial-independence-guide.lessons.1.title",
-        "description": "t:passive/financial-independence-guide.lessons.1.description",
-        "icon": "📐"
-      },
-      {
-        "title": "t:passive/financial-independence-guide.lessons.2.title",
-        "description": "t:passive/financial-independence-guide.lessons.2.description",
-        "icon": "⚡"
+        "route": "/calculators/retirement-calculator"
       }
     ],
     "benefits": [
@@ -1261,15 +828,7 @@
     },
     "hero": {
       "title": "t:passive/small-business-cash-flow.hero.title",
-      "subtitle": "t:passive/small-business-cash-flow.hero.subtitle",
-      "ctaText": "t:passive/small-business-cash-flow.hero.ctaText",
-      "ctaRoute": "/calculators/business-runway",
-      "chatSuggestions": [
-        "t:passive/small-business-cash-flow.hero.chatSuggestions.0",
-        "t:passive/small-business-cash-flow.hero.chatSuggestions.1",
-        "t:passive/small-business-cash-flow.hero.chatSuggestions.2",
-        "t:passive/small-business-cash-flow.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/small-business-cash-flow.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1287,45 +846,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/small-business-cash-flow.videoSection.title",
-      "subtitle": "t:passive/small-business-cash-flow.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/small-business-cash-flow.features.0.title",
         "description": "t:passive/small-business-cash-flow.features.0.description",
         "icon": "🛬",
-        "route": "/calculators/business-runway"
+        "route": "/features/financial-health"
       },
       {
         "title": "t:passive/small-business-cash-flow.features.1.title",
         "description": "t:passive/small-business-cash-flow.features.1.description",
         "icon": "💼",
-        "route": "/dashboard/business"
-      },
-      {
-        "title": "t:passive/small-business-cash-flow.features.2.title",
-        "description": "t:passive/small-business-cash-flow.features.2.description",
-        "icon": "💰",
-        "route": "/dashboard/business"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/small-business-cash-flow.lessons.0.title",
-        "description": "t:passive/small-business-cash-flow.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/small-business-cash-flow.lessons.1.title",
-        "description": "t:passive/small-business-cash-flow.lessons.1.description",
-        "icon": "📊"
-      },
-      {
-        "title": "t:passive/small-business-cash-flow.lessons.2.title",
-        "description": "t:passive/small-business-cash-flow.lessons.2.description",
-        "icon": "🧾"
+        "route": "/features/import-export"
       }
     ],
     "benefits": [
@@ -1343,15 +875,7 @@
     },
     "hero": {
       "title": "t:passive/index-fund-investing.hero.title",
-      "subtitle": "t:passive/index-fund-investing.hero.subtitle",
-      "ctaText": "t:passive/index-fund-investing.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/index-fund-investing.hero.chatSuggestions.0",
-        "t:passive/index-fund-investing.hero.chatSuggestions.1",
-        "t:passive/index-fund-investing.hero.chatSuggestions.2",
-        "t:passive/index-fund-investing.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/index-fund-investing.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1369,45 +893,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/index-fund-investing.videoSection.title",
-      "subtitle": "t:passive/index-fund-investing.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/index-fund-investing.features.0.title",
         "description": "t:passive/index-fund-investing.features.0.description",
         "icon": "🔍",
-        "route": "/dashboard/fund-screener"
+        "route": "/features/recurring-bills"
       },
       {
         "title": "t:passive/index-fund-investing.features.1.title",
         "description": "t:passive/index-fund-investing.features.1.description",
         "icon": "📊",
-        "route": "/dashboard/"
-      },
-      {
-        "title": "t:passive/index-fund-investing.features.2.title",
-        "description": "t:passive/index-fund-investing.features.2.description",
-        "icon": "📅",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/index-fund-investing.lessons.0.title",
-        "description": "t:passive/index-fund-investing.lessons.0.description",
-        "icon": "📉"
-      },
-      {
-        "title": "t:passive/index-fund-investing.lessons.1.title",
-        "description": "t:passive/index-fund-investing.lessons.1.description",
-        "icon": "💸"
-      },
-      {
-        "title": "t:passive/index-fund-investing.lessons.2.title",
-        "description": "t:passive/index-fund-investing.lessons.2.description",
-        "icon": "🌍"
+        "route": "/calculators/investment-calculator"
       }
     ],
     "benefits": [
@@ -1425,15 +922,7 @@
     },
     "hero": {
       "title": "t:passive/dividend-investing-strategy.hero.title",
-      "subtitle": "t:passive/dividend-investing-strategy.hero.subtitle",
-      "ctaText": "t:passive/dividend-investing-strategy.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/dividend-investing-strategy.hero.chatSuggestions.0",
-        "t:passive/dividend-investing-strategy.hero.chatSuggestions.1",
-        "t:passive/dividend-investing-strategy.hero.chatSuggestions.2",
-        "t:passive/dividend-investing-strategy.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/dividend-investing-strategy.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1451,45 +940,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/dividend-investing-strategy.videoSection.title",
-      "subtitle": "t:passive/dividend-investing-strategy.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/dividend-investing-strategy.features.0.title",
         "description": "t:passive/dividend-investing-strategy.features.0.description",
         "icon": "🔍",
-        "route": "/dashboard/dividend-screener"
+        "route": "/features/wallets"
       },
       {
         "title": "t:passive/dividend-investing-strategy.features.1.title",
         "description": "t:passive/dividend-investing-strategy.features.1.description",
         "icon": "💵",
-        "route": "/dashboard/"
-      },
-      {
-        "title": "t:passive/dividend-investing-strategy.features.2.title",
-        "description": "t:passive/dividend-investing-strategy.features.2.description",
-        "icon": "🔄",
-        "route": "/calculators/drip-calculator"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/dividend-investing-strategy.lessons.0.title",
-        "description": "t:passive/dividend-investing-strategy.lessons.0.description",
-        "icon": "📊"
-      },
-      {
-        "title": "t:passive/dividend-investing-strategy.lessons.1.title",
-        "description": "t:passive/dividend-investing-strategy.lessons.1.description",
-        "icon": "👑"
-      },
-      {
-        "title": "t:passive/dividend-investing-strategy.lessons.2.title",
-        "description": "t:passive/dividend-investing-strategy.lessons.2.description",
-        "icon": "🧾"
+        "route": "/calculators/compound-calculator"
       }
     ],
     "benefits": [
@@ -1507,15 +969,7 @@
     },
     "hero": {
       "title": "t:passive/pocketguard-alternative.hero.title",
-      "subtitle": "t:passive/pocketguard-alternative.hero.subtitle",
-      "ctaText": "t:passive/pocketguard-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/pocketguard-alternative.hero.chatSuggestions.0",
-        "t:passive/pocketguard-alternative.hero.chatSuggestions.1",
-        "t:passive/pocketguard-alternative.hero.chatSuggestions.2",
-        "t:passive/pocketguard-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/pocketguard-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1533,16 +987,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/pocketguard-alternative.videoSection.title",
-      "subtitle": "t:passive/pocketguard-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/pocketguard-alternative.features.0.title",
         "description": "t:passive/pocketguard-alternative.features.0.description",
         "icon": "🤖",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/pocketguard-alternative.features.1.title",
@@ -1554,19 +1004,7 @@
         "title": "t:passive/pocketguard-alternative.features.2.title",
         "description": "t:passive/pocketguard-alternative.features.2.description",
         "icon": "📘",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/pocketguard-alternative.lessons.0.title",
-        "description": "t:passive/pocketguard-alternative.lessons.0.description",
-        "icon": "⚖️"
-      },
-      {
-        "title": "t:passive/pocketguard-alternative.lessons.1.title",
-        "description": "t:passive/pocketguard-alternative.lessons.1.description",
-        "icon": "🧭"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1594,15 +1032,7 @@
     },
     "hero": {
       "title": "t:passive/ynab-alternative.hero.title",
-      "subtitle": "t:passive/ynab-alternative.hero.subtitle",
-      "ctaText": "t:passive/ynab-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/ynab-alternative.hero.chatSuggestions.0",
-        "t:passive/ynab-alternative.hero.chatSuggestions.1",
-        "t:passive/ynab-alternative.hero.chatSuggestions.2",
-        "t:passive/ynab-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/ynab-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1620,16 +1050,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/ynab-alternative.videoSection.title",
-      "subtitle": "t:passive/ynab-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/ynab-alternative.features.0.title",
         "description": "t:passive/ynab-alternative.features.0.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/ynab-alternative.features.1.title",
@@ -1641,19 +1067,7 @@
         "title": "t:passive/ynab-alternative.features.2.title",
         "description": "t:passive/ynab-alternative.features.2.description",
         "icon": "🎓",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/ynab-alternative.lessons.0.title",
-        "description": "t:passive/ynab-alternative.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/ynab-alternative.lessons.1.title",
-        "description": "t:passive/ynab-alternative.lessons.1.description",
-        "icon": "🧩"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1671,7 +1085,8 @@
         "t:passive/ynab-alternative.article.tags.3"
       ],
       "body": "t:passive/ynab-alternative.article.body"
-    }
+    },
+    "canonical": "/ynab-alternative"
   },
   "goodbudget-alternative": {
     "meta": {
@@ -1681,15 +1096,7 @@
     },
     "hero": {
       "title": "t:passive/goodbudget-alternative.hero.title",
-      "subtitle": "t:passive/goodbudget-alternative.hero.subtitle",
-      "ctaText": "t:passive/goodbudget-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/goodbudget-alternative.hero.chatSuggestions.0",
-        "t:passive/goodbudget-alternative.hero.chatSuggestions.1",
-        "t:passive/goodbudget-alternative.hero.chatSuggestions.2",
-        "t:passive/goodbudget-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/goodbudget-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1707,40 +1114,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/goodbudget-alternative.videoSection.title",
-      "subtitle": "t:passive/goodbudget-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/goodbudget-alternative.features.0.title",
         "description": "t:passive/goodbudget-alternative.features.0.description",
         "icon": "✉️",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/goodbudget-alternative.features.1.title",
         "description": "t:passive/goodbudget-alternative.features.1.description",
         "icon": "🎯",
-        "route": "/dashboard/goals"
+        "route": "/features"
       },
       {
         "title": "t:passive/goodbudget-alternative.features.2.title",
         "description": "t:passive/goodbudget-alternative.features.2.description",
         "icon": "📈",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/goodbudget-alternative.lessons.0.title",
-        "description": "t:passive/goodbudget-alternative.lessons.0.description",
-        "icon": "🪙"
-      },
-      {
-        "title": "t:passive/goodbudget-alternative.lessons.1.title",
-        "description": "t:passive/goodbudget-alternative.lessons.1.description",
-        "icon": "🏗️"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1768,15 +1159,7 @@
     },
     "hero": {
       "title": "t:passive/monarch-money-alternative.hero.title",
-      "subtitle": "t:passive/monarch-money-alternative.hero.subtitle",
-      "ctaText": "t:passive/monarch-money-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/monarch-money-alternative.hero.chatSuggestions.0",
-        "t:passive/monarch-money-alternative.hero.chatSuggestions.1",
-        "t:passive/monarch-money-alternative.hero.chatSuggestions.2",
-        "t:passive/monarch-money-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/monarch-money-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1794,40 +1177,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/monarch-money-alternative.videoSection.title",
-      "subtitle": "t:passive/monarch-money-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/monarch-money-alternative.features.0.title",
         "description": "t:passive/monarch-money-alternative.features.0.description",
         "icon": "👥",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/monarch-money-alternative.features.1.title",
         "description": "t:passive/monarch-money-alternative.features.1.description",
         "icon": "🏠",
-        "route": "/dashboard/net-worth-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/monarch-money-alternative.features.2.title",
         "description": "t:passive/monarch-money-alternative.features.2.description",
         "icon": "💬",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/monarch-money-alternative.lessons.0.title",
-        "description": "t:passive/monarch-money-alternative.lessons.0.description",
-        "icon": "🤝"
-      },
-      {
-        "title": "t:passive/monarch-money-alternative.lessons.1.title",
-        "description": "t:passive/monarch-money-alternative.lessons.1.description",
-        "icon": "📊"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1845,7 +1212,8 @@
         "t:passive/monarch-money-alternative.article.tags.3"
       ],
       "body": "t:passive/monarch-money-alternative.article.body"
-    }
+    },
+    "canonical": "/monarch-money-alternative"
   },
   "plum-alternative": {
     "meta": {
@@ -1855,15 +1223,7 @@
     },
     "hero": {
       "title": "t:passive/plum-alternative.hero.title",
-      "subtitle": "t:passive/plum-alternative.hero.subtitle",
-      "ctaText": "t:passive/plum-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/plum-alternative.hero.chatSuggestions.0",
-        "t:passive/plum-alternative.hero.chatSuggestions.1",
-        "t:passive/plum-alternative.hero.chatSuggestions.2",
-        "t:passive/plum-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/plum-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1881,16 +1241,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/plum-alternative.videoSection.title",
-      "subtitle": "t:passive/plum-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/plum-alternative.features.0.title",
         "description": "t:passive/plum-alternative.features.0.description",
         "icon": "💡",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/plum-alternative.features.1.title",
@@ -1902,19 +1258,7 @@
         "title": "t:passive/plum-alternative.features.2.title",
         "description": "t:passive/plum-alternative.features.2.description",
         "icon": "📚",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/plum-alternative.lessons.0.title",
-        "description": "t:passive/plum-alternative.lessons.0.description",
-        "icon": "⚙️"
-      },
-      {
-        "title": "t:passive/plum-alternative.lessons.1.title",
-        "description": "t:passive/plum-alternative.lessons.1.description",
-        "icon": "🧭"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -1942,15 +1286,7 @@
     },
     "hero": {
       "title": "t:passive/everydollar-alternative.hero.title",
-      "subtitle": "t:passive/everydollar-alternative.hero.subtitle",
-      "ctaText": "t:passive/everydollar-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/everydollar-alternative.hero.chatSuggestions.0",
-        "t:passive/everydollar-alternative.hero.chatSuggestions.1",
-        "t:passive/everydollar-alternative.hero.chatSuggestions.2",
-        "t:passive/everydollar-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/everydollar-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -1968,16 +1304,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/everydollar-alternative.videoSection.title",
-      "subtitle": "t:passive/everydollar-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/everydollar-alternative.features.0.title",
         "description": "t:passive/everydollar-alternative.features.0.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/everydollar-alternative.features.1.title",
@@ -1989,19 +1321,7 @@
         "title": "t:passive/everydollar-alternative.features.2.title",
         "description": "t:passive/everydollar-alternative.features.2.description",
         "icon": "📘",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/everydollar-alternative.lessons.0.title",
-        "description": "t:passive/everydollar-alternative.lessons.0.description",
-        "icon": "📐"
-      },
-      {
-        "title": "t:passive/everydollar-alternative.lessons.1.title",
-        "description": "t:passive/everydollar-alternative.lessons.1.description",
-        "icon": "🏗️"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2029,15 +1349,7 @@
     },
     "hero": {
       "title": "t:passive/snoop-alternative.hero.title",
-      "subtitle": "t:passive/snoop-alternative.hero.subtitle",
-      "ctaText": "t:passive/snoop-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/snoop-alternative.hero.chatSuggestions.0",
-        "t:passive/snoop-alternative.hero.chatSuggestions.1",
-        "t:passive/snoop-alternative.hero.chatSuggestions.2",
-        "t:passive/snoop-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/snoop-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2055,16 +1367,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/snoop-alternative.videoSection.title",
-      "subtitle": "t:passive/snoop-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/snoop-alternative.features.0.title",
         "description": "t:passive/snoop-alternative.features.0.description",
         "icon": "🧭",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/snoop-alternative.features.1.title",
@@ -2076,19 +1384,7 @@
         "title": "t:passive/snoop-alternative.features.2.title",
         "description": "t:passive/snoop-alternative.features.2.description",
         "icon": "📚",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/snoop-alternative.lessons.0.title",
-        "description": "t:passive/snoop-alternative.lessons.0.description",
-        "icon": "🎯"
-      },
-      {
-        "title": "t:passive/snoop-alternative.lessons.1.title",
-        "description": "t:passive/snoop-alternative.lessons.1.description",
-        "icon": "⚖️"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2116,15 +1412,7 @@
     },
     "hero": {
       "title": "t:passive/fudget-alternative.hero.title",
-      "subtitle": "t:passive/fudget-alternative.hero.subtitle",
-      "ctaText": "t:passive/fudget-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/fudget-alternative.hero.chatSuggestions.0",
-        "t:passive/fudget-alternative.hero.chatSuggestions.1",
-        "t:passive/fudget-alternative.hero.chatSuggestions.2",
-        "t:passive/fudget-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/fudget-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2142,40 +1430,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/fudget-alternative.videoSection.title",
-      "subtitle": "t:passive/fudget-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/fudget-alternative.features.0.title",
         "description": "t:passive/fudget-alternative.features.0.description",
         "icon": "📝",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/fudget-alternative.features.1.title",
         "description": "t:passive/fudget-alternative.features.1.description",
         "icon": "💡",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/fudget-alternative.features.2.title",
         "description": "t:passive/fudget-alternative.features.2.description",
         "icon": "📊",
         "route": "/calculators"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/fudget-alternative.lessons.0.title",
-        "description": "t:passive/fudget-alternative.lessons.0.description",
-        "icon": "🧭"
-      },
-      {
-        "title": "t:passive/fudget-alternative.lessons.1.title",
-        "description": "t:passive/fudget-alternative.lessons.1.description",
-        "icon": "⚠️"
       }
     ],
     "benefits": [
@@ -2203,15 +1475,7 @@
     },
     "hero": {
       "title": "t:passive/nerdwallet-alternative.hero.title",
-      "subtitle": "t:passive/nerdwallet-alternative.hero.subtitle",
-      "ctaText": "t:passive/nerdwallet-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/nerdwallet-alternative.hero.chatSuggestions.0",
-        "t:passive/nerdwallet-alternative.hero.chatSuggestions.1",
-        "t:passive/nerdwallet-alternative.hero.chatSuggestions.2",
-        "t:passive/nerdwallet-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/nerdwallet-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2229,16 +1493,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/nerdwallet-alternative.videoSection.title",
-      "subtitle": "t:passive/nerdwallet-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/nerdwallet-alternative.features.0.title",
         "description": "t:passive/nerdwallet-alternative.features.0.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/nerdwallet-alternative.features.1.title",
@@ -2250,19 +1510,7 @@
         "title": "t:passive/nerdwallet-alternative.features.2.title",
         "description": "t:passive/nerdwallet-alternative.features.2.description",
         "icon": "🎓",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/nerdwallet-alternative.lessons.0.title",
-        "description": "t:passive/nerdwallet-alternative.lessons.0.description",
-        "icon": "🧱"
-      },
-      {
-        "title": "t:passive/nerdwallet-alternative.lessons.1.title",
-        "description": "t:passive/nerdwallet-alternative.lessons.1.description",
-        "icon": "🎯"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2290,15 +1538,7 @@
     },
     "hero": {
       "title": "t:passive/mobills-alternative.hero.title",
-      "subtitle": "t:passive/mobills-alternative.hero.subtitle",
-      "ctaText": "t:passive/mobills-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/mobills-alternative.hero.chatSuggestions.0",
-        "t:passive/mobills-alternative.hero.chatSuggestions.1",
-        "t:passive/mobills-alternative.hero.chatSuggestions.2",
-        "t:passive/mobills-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/mobills-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2316,16 +1556,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/mobills-alternative.videoSection.title",
-      "subtitle": "t:passive/mobills-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/mobills-alternative.features.0.title",
         "description": "t:passive/mobills-alternative.features.0.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/mobills-alternative.features.1.title",
@@ -2337,19 +1573,7 @@
         "title": "t:passive/mobills-alternative.features.2.title",
         "description": "t:passive/mobills-alternative.features.2.description",
         "icon": "📚",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/mobills-alternative.lessons.0.title",
-        "description": "t:passive/mobills-alternative.lessons.0.description",
-        "icon": "🔍"
-      },
-      {
-        "title": "t:passive/mobills-alternative.lessons.1.title",
-        "description": "t:passive/mobills-alternative.lessons.1.description",
-        "icon": "🧭"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2377,15 +1601,7 @@
     },
     "hero": {
       "title": "t:passive/mint-legacy-alternative.hero.title",
-      "subtitle": "t:passive/mint-legacy-alternative.hero.subtitle",
-      "ctaText": "t:passive/mint-legacy-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/mint-legacy-alternative.hero.chatSuggestions.0",
-        "t:passive/mint-legacy-alternative.hero.chatSuggestions.1",
-        "t:passive/mint-legacy-alternative.hero.chatSuggestions.2",
-        "t:passive/mint-legacy-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/mint-legacy-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2403,16 +1619,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/mint-legacy-alternative.videoSection.title",
-      "subtitle": "t:passive/mint-legacy-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/mint-legacy-alternative.features.0.title",
         "description": "t:passive/mint-legacy-alternative.features.0.description",
         "icon": "📊",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/mint-legacy-alternative.features.1.title",
@@ -2424,19 +1636,7 @@
         "title": "t:passive/mint-legacy-alternative.features.2.title",
         "description": "t:passive/mint-legacy-alternative.features.2.description",
         "icon": "📚",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/mint-legacy-alternative.lessons.0.title",
-        "description": "t:passive/mint-legacy-alternative.lessons.0.description",
-        "icon": "📦"
-      },
-      {
-        "title": "t:passive/mint-legacy-alternative.lessons.1.title",
-        "description": "t:passive/mint-legacy-alternative.lessons.1.description",
-        "icon": "🧠"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2464,15 +1664,7 @@
     },
     "hero": {
       "title": "t:passive/expense-iq-alternative.hero.title",
-      "subtitle": "t:passive/expense-iq-alternative.hero.subtitle",
-      "ctaText": "t:passive/expense-iq-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/expense-iq-alternative.hero.chatSuggestions.0",
-        "t:passive/expense-iq-alternative.hero.chatSuggestions.1",
-        "t:passive/expense-iq-alternative.hero.chatSuggestions.2",
-        "t:passive/expense-iq-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/expense-iq-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2490,40 +1682,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/expense-iq-alternative.videoSection.title",
-      "subtitle": "t:passive/expense-iq-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/expense-iq-alternative.features.0.title",
         "description": "t:passive/expense-iq-alternative.features.0.description",
         "icon": "🔐",
-        "route": "/dashboard/settings"
+        "route": "/features"
       },
       {
         "title": "t:passive/expense-iq-alternative.features.1.title",
         "description": "t:passive/expense-iq-alternative.features.1.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/expense-iq-alternative.features.2.title",
         "description": "t:passive/expense-iq-alternative.features.2.description",
         "icon": "📝",
         "route": "/calculators"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/expense-iq-alternative.lessons.0.title",
-        "description": "t:passive/expense-iq-alternative.lessons.0.description",
-        "icon": "🛡️"
-      },
-      {
-        "title": "t:passive/expense-iq-alternative.lessons.1.title",
-        "description": "t:passive/expense-iq-alternative.lessons.1.description",
-        "icon": "⚙️"
       }
     ],
     "benefits": [
@@ -2551,15 +1727,7 @@
     },
     "hero": {
       "title": "t:passive/bluecoins-alternative.hero.title",
-      "subtitle": "t:passive/bluecoins-alternative.hero.subtitle",
-      "ctaText": "t:passive/bluecoins-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/bluecoins-alternative.hero.chatSuggestions.0",
-        "t:passive/bluecoins-alternative.hero.chatSuggestions.1",
-        "t:passive/bluecoins-alternative.hero.chatSuggestions.2",
-        "t:passive/bluecoins-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/bluecoins-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2577,40 +1745,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/bluecoins-alternative.videoSection.title",
-      "subtitle": "t:passive/bluecoins-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/bluecoins-alternative.features.0.title",
         "description": "t:passive/bluecoins-alternative.features.0.description",
         "icon": "⚙️",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/bluecoins-alternative.features.1.title",
         "description": "t:passive/bluecoins-alternative.features.1.description",
         "icon": "💻",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/bluecoins-alternative.features.2.title",
         "description": "t:passive/bluecoins-alternative.features.2.description",
         "icon": "📈",
         "route": "/calculators"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/bluecoins-alternative.lessons.0.title",
-        "description": "t:passive/bluecoins-alternative.lessons.0.description",
-        "icon": "🏗️"
-      },
-      {
-        "title": "t:passive/bluecoins-alternative.lessons.1.title",
-        "description": "t:passive/bluecoins-alternative.lessons.1.description",
-        "icon": "🔍"
       }
     ],
     "benefits": [
@@ -2638,15 +1790,7 @@
     },
     "hero": {
       "title": "t:passive/andromoney-alternative.hero.title",
-      "subtitle": "t:passive/andromoney-alternative.hero.subtitle",
-      "ctaText": "t:passive/andromoney-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/andromoney-alternative.hero.chatSuggestions.0",
-        "t:passive/andromoney-alternative.hero.chatSuggestions.1",
-        "t:passive/andromoney-alternative.hero.chatSuggestions.2",
-        "t:passive/andromoney-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/andromoney-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2664,40 +1808,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/andromoney-alternative.videoSection.title",
-      "subtitle": "t:passive/andromoney-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/andromoney-alternative.features.0.title",
         "description": "t:passive/andromoney-alternative.features.0.description",
         "icon": "🧱",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/andromoney-alternative.features.1.title",
         "description": "t:passive/andromoney-alternative.features.1.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/andromoney-alternative.features.2.title",
         "description": "t:passive/andromoney-alternative.features.2.description",
         "icon": "📚",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/andromoney-alternative.lessons.0.title",
-        "description": "t:passive/andromoney-alternative.lessons.0.description",
-        "icon": "🛠️"
-      },
-      {
-        "title": "t:passive/andromoney-alternative.lessons.1.title",
-        "description": "t:passive/andromoney-alternative.lessons.1.description",
-        "icon": "🤝"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2725,15 +1853,7 @@
     },
     "hero": {
       "title": "t:passive/bills-reminder-alternative.hero.title",
-      "subtitle": "t:passive/bills-reminder-alternative.hero.subtitle",
-      "ctaText": "t:passive/bills-reminder-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/bills-reminder-alternative.hero.chatSuggestions.0",
-        "t:passive/bills-reminder-alternative.hero.chatSuggestions.1",
-        "t:passive/bills-reminder-alternative.hero.chatSuggestions.2",
-        "t:passive/bills-reminder-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/bills-reminder-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2751,40 +1871,24 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/bills-reminder-alternative.videoSection.title",
-      "subtitle": "t:passive/bills-reminder-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/bills-reminder-alternative.features.0.title",
         "description": "t:passive/bills-reminder-alternative.features.0.description",
         "icon": "📆",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/bills-reminder-alternative.features.1.title",
         "description": "t:passive/bills-reminder-alternative.features.1.description",
         "icon": "📊",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/bills-reminder-alternative.features.2.title",
         "description": "t:passive/bills-reminder-alternative.features.2.description",
         "icon": "🎯",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/bills-reminder-alternative.lessons.0.title",
-        "description": "t:passive/bills-reminder-alternative.lessons.0.description",
-        "icon": "🏠"
-      },
-      {
-        "title": "t:passive/bills-reminder-alternative.lessons.1.title",
-        "description": "t:passive/bills-reminder-alternative.lessons.1.description",
-        "icon": "📦"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2812,15 +1916,7 @@
     },
     "hero": {
       "title": "t:passive/budget-planner-alternative.hero.title",
-      "subtitle": "t:passive/budget-planner-alternative.hero.subtitle",
-      "ctaText": "t:passive/budget-planner-alternative.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/budget-planner-alternative.hero.chatSuggestions.0",
-        "t:passive/budget-planner-alternative.hero.chatSuggestions.1",
-        "t:passive/budget-planner-alternative.hero.chatSuggestions.2",
-        "t:passive/budget-planner-alternative.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/budget-planner-alternative.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2838,16 +1934,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/budget-planner-alternative.videoSection.title",
-      "subtitle": "t:passive/budget-planner-alternative.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/budget-planner-alternative.features.0.title",
         "description": "t:passive/budget-planner-alternative.features.0.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/budget-planner-alternative.features.1.title",
@@ -2859,19 +1951,7 @@
         "title": "t:passive/budget-planner-alternative.features.2.title",
         "description": "t:passive/budget-planner-alternative.features.2.description",
         "icon": "🎓",
-        "route": "/dashboard/learning"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/budget-planner-alternative.lessons.0.title",
-        "description": "t:passive/budget-planner-alternative.lessons.0.description",
-        "icon": "⚖️"
-      },
-      {
-        "title": "t:passive/budget-planner-alternative.lessons.1.title",
-        "description": "t:passive/budget-planner-alternative.lessons.1.description",
-        "icon": "📅"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2899,15 +1979,7 @@
     },
     "hero": {
       "title": "t:passive/apple-pay-expense-tracker.hero.title",
-      "subtitle": "t:passive/apple-pay-expense-tracker.hero.subtitle",
-      "ctaText": "t:passive/apple-pay-expense-tracker.hero.ctaText",
-      "ctaRoute": "/download",
-      "chatSuggestions": [
-        "t:passive/apple-pay-expense-tracker.hero.chatSuggestions.0",
-        "t:passive/apple-pay-expense-tracker.hero.chatSuggestions.1",
-        "t:passive/apple-pay-expense-tracker.hero.chatSuggestions.2",
-        "t:passive/apple-pay-expense-tracker.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/apple-pay-expense-tracker.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -2924,10 +1996,6 @@
           "description": "t:passive/apple-pay-expense-tracker.howItWorks.steps.2.description"
         }
       ]
-    },
-    "videoSection": {
-      "title": "t:passive/apple-pay-expense-tracker.videoSection.title",
-      "subtitle": "t:passive/apple-pay-expense-tracker.videoSection.subtitle"
     },
     "features": [
       {
@@ -2946,25 +2014,13 @@
         "title": "t:passive/apple-pay-expense-tracker.features.2.title",
         "description": "t:passive/apple-pay-expense-tracker.features.2.description",
         "icon": "🧠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/apple-pay-expense-tracker.features.3.title",
         "description": "t:passive/apple-pay-expense-tracker.features.3.description",
         "icon": "👥",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/apple-pay-expense-tracker.lessons.0.title",
-        "description": "t:passive/apple-pay-expense-tracker.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/apple-pay-expense-tracker.lessons.1.title",
-        "description": "t:passive/apple-pay-expense-tracker.lessons.1.description",
-        "icon": "✅"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -2972,7 +2028,8 @@
       "t:passive/apple-pay-expense-tracker.benefits.1",
       "t:passive/apple-pay-expense-tracker.benefits.2",
       "t:passive/apple-pay-expense-tracker.benefits.3"
-    ]
+    ],
+    "canonical": "/features/apple-pay-tracking"
   },
   "apple-wallet-expense-tracker": {
     "meta": {
@@ -2982,15 +2039,7 @@
     },
     "hero": {
       "title": "t:passive/apple-wallet-expense-tracker.hero.title",
-      "subtitle": "t:passive/apple-wallet-expense-tracker.hero.subtitle",
-      "ctaText": "t:passive/apple-wallet-expense-tracker.hero.ctaText",
-      "ctaRoute": "/download",
-      "chatSuggestions": [
-        "t:passive/apple-wallet-expense-tracker.hero.chatSuggestions.0",
-        "t:passive/apple-wallet-expense-tracker.hero.chatSuggestions.1",
-        "t:passive/apple-wallet-expense-tracker.hero.chatSuggestions.2",
-        "t:passive/apple-wallet-expense-tracker.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/apple-wallet-expense-tracker.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3007,10 +2056,6 @@
           "description": "t:passive/apple-wallet-expense-tracker.howItWorks.steps.2.description"
         }
       ]
-    },
-    "videoSection": {
-      "title": "t:passive/apple-wallet-expense-tracker.videoSection.title",
-      "subtitle": "t:passive/apple-wallet-expense-tracker.videoSection.subtitle"
     },
     "features": [
       {
@@ -3029,25 +2074,13 @@
         "title": "t:passive/apple-wallet-expense-tracker.features.2.title",
         "description": "t:passive/apple-wallet-expense-tracker.features.2.description",
         "icon": "🧾",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/apple-wallet-expense-tracker.features.3.title",
         "description": "t:passive/apple-wallet-expense-tracker.features.3.description",
         "icon": "🏠",
-        "route": "/dashboard/"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/apple-wallet-expense-tracker.lessons.0.title",
-        "description": "t:passive/apple-wallet-expense-tracker.lessons.0.description",
-        "icon": "🧭"
-      },
-      {
-        "title": "t:passive/apple-wallet-expense-tracker.lessons.1.title",
-        "description": "t:passive/apple-wallet-expense-tracker.lessons.1.description",
-        "icon": "⏱️"
+        "route": "/features"
       }
     ],
     "benefits": [
@@ -3055,7 +2088,8 @@
       "t:passive/apple-wallet-expense-tracker.benefits.1",
       "t:passive/apple-wallet-expense-tracker.benefits.2",
       "t:passive/apple-wallet-expense-tracker.benefits.3"
-    ]
+    ],
+    "canonical": "/features/apple-pay-tracking"
   },
   "shared-expenses-tracker": {
     "meta": {
@@ -3065,15 +2099,7 @@
     },
     "hero": {
       "title": "t:passive/shared-expenses-tracker.hero.title",
-      "subtitle": "t:passive/shared-expenses-tracker.hero.subtitle",
-      "ctaText": "t:passive/shared-expenses-tracker.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/shared-expenses-tracker.hero.chatSuggestions.0",
-        "t:passive/shared-expenses-tracker.hero.chatSuggestions.1",
-        "t:passive/shared-expenses-tracker.hero.chatSuggestions.2",
-        "t:passive/shared-expenses-tracker.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/shared-expenses-tracker.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3091,22 +2117,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/shared-expenses-tracker.videoSection.title",
-      "subtitle": "t:passive/shared-expenses-tracker.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/shared-expenses-tracker.features.0.title",
         "description": "t:passive/shared-expenses-tracker.features.0.description",
         "icon": "🏠",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/shared-expenses-tracker.features.1.title",
         "description": "t:passive/shared-expenses-tracker.features.1.description",
         "icon": "⚖️",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/shared-expenses-tracker.features.2.title",
@@ -3115,24 +2137,13 @@
         "route": "/features/whatsapp-assistant"
       }
     ],
-    "lessons": [
-      {
-        "title": "t:passive/shared-expenses-tracker.lessons.0.title",
-        "description": "t:passive/shared-expenses-tracker.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/shared-expenses-tracker.lessons.1.title",
-        "description": "t:passive/shared-expenses-tracker.lessons.1.description",
-        "icon": "🕊️"
-      }
-    ],
     "benefits": [
       "t:passive/shared-expenses-tracker.benefits.0",
       "t:passive/shared-expenses-tracker.benefits.1",
       "t:passive/shared-expenses-tracker.benefits.2",
       "t:passive/shared-expenses-tracker.benefits.3"
-    ]
+    ],
+    "canonical": "/shared-expense-tracker"
   },
   "split-expenses-app": {
     "meta": {
@@ -3142,15 +2153,7 @@
     },
     "hero": {
       "title": "t:passive/split-expenses-app.hero.title",
-      "subtitle": "t:passive/split-expenses-app.hero.subtitle",
-      "ctaText": "t:passive/split-expenses-app.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/split-expenses-app.hero.chatSuggestions.0",
-        "t:passive/split-expenses-app.hero.chatSuggestions.1",
-        "t:passive/split-expenses-app.hero.chatSuggestions.2",
-        "t:passive/split-expenses-app.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/split-expenses-app.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3168,22 +2171,18 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/split-expenses-app.videoSection.title",
-      "subtitle": "t:passive/split-expenses-app.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/split-expenses-app.features.0.title",
         "description": "t:passive/split-expenses-app.features.0.description",
         "icon": "🧾",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/split-expenses-app.features.1.title",
         "description": "t:passive/split-expenses-app.features.1.description",
         "icon": "👀",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/split-expenses-app.features.2.title",
@@ -3198,18 +2197,6 @@
         "route": "/splitwise-alternative"
       }
     ],
-    "lessons": [
-      {
-        "title": "t:passive/split-expenses-app.lessons.0.title",
-        "description": "t:passive/split-expenses-app.lessons.0.description",
-        "icon": "⚖️"
-      },
-      {
-        "title": "t:passive/split-expenses-app.lessons.1.title",
-        "description": "t:passive/split-expenses-app.lessons.1.description",
-        "icon": "🏠"
-      }
-    ],
     "benefits": [
       "t:passive/split-expenses-app.benefits.0",
       "t:passive/split-expenses-app.benefits.1",
@@ -3218,6 +2205,7 @@
     ]
   },
   "best-budgeting-app-2026": {
+    "canonical": "/budgeting-app-2026",
     "meta": {
       "title": "t:passive/best-budgeting-app-2026.meta.title",
       "description": "t:passive/best-budgeting-app-2026.meta.description",
@@ -3225,15 +2213,7 @@
     },
     "hero": {
       "title": "t:passive/best-budgeting-app-2026.hero.title",
-      "subtitle": "t:passive/best-budgeting-app-2026.hero.subtitle",
-      "ctaText": "t:passive/best-budgeting-app-2026.hero.ctaText",
-      "ctaRoute": "/dashboard/",
-      "chatSuggestions": [
-        "t:passive/best-budgeting-app-2026.hero.chatSuggestions.0",
-        "t:passive/best-budgeting-app-2026.hero.chatSuggestions.1",
-        "t:passive/best-budgeting-app-2026.hero.chatSuggestions.2",
-        "t:passive/best-budgeting-app-2026.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/best-budgeting-app-2026.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3251,10 +2231,6 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/best-budgeting-app-2026.videoSection.title",
-      "subtitle": "t:passive/best-budgeting-app-2026.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/best-budgeting-app-2026.features.0.title",
@@ -3266,25 +2242,13 @@
         "title": "t:passive/best-budgeting-app-2026.features.1.title",
         "description": "t:passive/best-budgeting-app-2026.features.1.description",
         "icon": "🧾",
-        "route": "/dashboard/"
+        "route": "/features"
       },
       {
         "title": "t:passive/best-budgeting-app-2026.features.2.title",
         "description": "t:passive/best-budgeting-app-2026.features.2.description",
         "icon": "📈",
         "route": "/calculators"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/best-budgeting-app-2026.lessons.0.title",
-        "description": "t:passive/best-budgeting-app-2026.lessons.0.description",
-        "icon": "📘"
-      },
-      {
-        "title": "t:passive/best-budgeting-app-2026.lessons.1.title",
-        "description": "t:passive/best-budgeting-app-2026.lessons.1.description",
-        "icon": "🧘"
       }
     ],
     "benefits": [
@@ -3312,15 +2276,7 @@
     },
     "hero": {
       "title": "t:passive/email-based-budgeting.hero.title",
-      "subtitle": "t:passive/email-based-budgeting.hero.subtitle",
-      "ctaText": "t:passive/email-based-budgeting.hero.ctaText",
-      "ctaRoute": "/download",
-      "chatSuggestions": [
-        "t:passive/email-based-budgeting.hero.chatSuggestions.0",
-        "t:passive/email-based-budgeting.hero.chatSuggestions.1",
-        "t:passive/email-based-budgeting.hero.chatSuggestions.2",
-        "t:passive/email-based-budgeting.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/email-based-budgeting.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3406,16 +2362,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/email-based-budgeting.videoSection.title",
-      "subtitle": "t:passive/email-based-budgeting.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/email-based-budgeting.features.0.title",
         "description": "t:passive/email-based-budgeting.features.0.description",
         "icon": "mail",
-        "route": "/budgeting-app/email-based-budgeting"
+        "route": "/features/email-forwarding"
       },
       {
         "title": "t:passive/email-based-budgeting.features.1.title",
@@ -3428,18 +2380,6 @@
         "description": "t:passive/email-based-budgeting.features.2.description",
         "icon": "wallet",
         "route": "/budgeting-app-2026"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/email-based-budgeting.lessons.0.title",
-        "description": "t:passive/email-based-budgeting.lessons.0.description",
-        "icon": "capture"
-      },
-      {
-        "title": "t:passive/email-based-budgeting.lessons.1.title",
-        "description": "t:passive/email-based-budgeting.lessons.1.description",
-        "icon": "inbox"
       }
     ],
     "benefits": [
@@ -3457,7 +2397,8 @@
         "t:passive/email-based-budgeting.article.tags.3"
       ],
       "body": "t:passive/email-based-budgeting.article.body"
-    }
+    },
+    "canonical": "/email-based-budgeting"
   },
   "best-net-worth-tracker-2026": {
     "meta": {
@@ -3467,15 +2408,7 @@
     },
     "hero": {
       "title": "t:passive/best-net-worth-tracker-2026.hero.title",
-      "subtitle": "t:passive/best-net-worth-tracker-2026.hero.subtitle",
-      "ctaText": "t:passive/best-net-worth-tracker-2026.hero.ctaText",
-      "ctaRoute": "/dashboard/net-worth-tracker",
-      "chatSuggestions": [
-        "t:passive/best-net-worth-tracker-2026.hero.chatSuggestions.0",
-        "t:passive/best-net-worth-tracker-2026.hero.chatSuggestions.1",
-        "t:passive/best-net-worth-tracker-2026.hero.chatSuggestions.2",
-        "t:passive/best-net-worth-tracker-2026.hero.chatSuggestions.3"
-      ]
+      "subtitle": "t:passive/best-net-worth-tracker-2026.hero.subtitle"
     },
     "howItWorks": {
       "steps": [
@@ -3493,16 +2426,12 @@
         }
       ]
     },
-    "videoSection": {
-      "title": "t:passive/best-net-worth-tracker-2026.videoSection.title",
-      "subtitle": "t:passive/best-net-worth-tracker-2026.videoSection.subtitle"
-    },
     "features": [
       {
         "title": "t:passive/best-net-worth-tracker-2026.features.0.title",
         "description": "t:passive/best-net-worth-tracker-2026.features.0.description",
         "icon": "📊",
-        "route": "/dashboard/net-worth-tracker"
+        "route": "/features"
       },
       {
         "title": "t:passive/best-net-worth-tracker-2026.features.1.title",
@@ -3514,19 +2443,7 @@
         "title": "t:passive/best-net-worth-tracker-2026.features.2.title",
         "description": "t:passive/best-net-worth-tracker-2026.features.2.description",
         "icon": "👥",
-        "route": "/dashboard/net-worth-tracker"
-      }
-    ],
-    "lessons": [
-      {
-        "title": "t:passive/best-net-worth-tracker-2026.lessons.0.title",
-        "description": "t:passive/best-net-worth-tracker-2026.lessons.0.description",
-        "icon": "➗"
-      },
-      {
-        "title": "t:passive/best-net-worth-tracker-2026.lessons.1.title",
-        "description": "t:passive/best-net-worth-tracker-2026.lessons.1.description",
-        "icon": "📈"
+        "route": "/features"
       }
     ],
     "benefits": [

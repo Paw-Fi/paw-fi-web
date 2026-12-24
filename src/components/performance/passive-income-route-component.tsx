@@ -1,13 +1,15 @@
 "use client";
 
-import ReusableHomePage from "@/components/index/reusable-home-page";
-import { getCanonicalUrl } from "@/utils/canonical";
+import { VariantPage } from "@/components/performance/budgeting-app-slug-route-component";
 import { Route } from "@/routes/passive-income/$slugId";
 
 export function PassiveIncomeRouteComponent() {
-  const { slugId } = Route.useParams();
-  const variant = Route.useLoaderData() as any;
-  const canonicalUrl = getCanonicalUrl(`/passive-income/${slugId}`);
+  const pageData = Route.useLoaderData();
 
-  return <ReusableHomePage variant={variant} canonicalUrl={canonicalUrl} />;
+  return (
+    <VariantPage
+      data={pageData}
+      path={`/passive-income/${pageData.slug}`}
+    />
+  );
 }

@@ -203,10 +203,13 @@ test("language URLs add and remove only the language prefix", () => {
   assert.equal(localizePath("/de/pricing", "en"), "/pricing");
   assert.equal(localizePath("/", "de"), "/de");
   assert.equal(stripLocale("/de"), "/");
+  assert.equal(
+    localizePath("/dashboard/user-settings", "de"),
+    "/de/dashboard/user-settings",
+  );
   for (const path of [
-    "/dashboard/accounts",
     "/creator",
-    "/onboarding",
+    "/avatar-customizer",
     "/plaid/oauth",
     "/robots.txt",
     "https://example.com/pricing",
@@ -248,7 +251,13 @@ test("first visits redirect to a translated browser language, never crawlers", (
     redirect("/pricing", { cookie: "moneko_lang=fr" }),
     "/fr/pricing",
   );
-  assert.equal(redirect("/de/dashboard", german), "/dashboard");
+  // Payment emails and the apps link without a language; the query is kept.
+  assert.equal(
+    redirect("/dashboard/user-settings/membership?tab=payment", german),
+    "/de/dashboard/user-settings/membership?tab=payment",
+  );
+  assert.equal(redirect("/de/dashboard", german), null);
+  assert.equal(redirect("/de/creator", german), "/creator");
   assert.equal(redirect("/fr/pricing", german), null);
 });
 
@@ -342,7 +351,14 @@ test("search engines only see languages that are translated", () => {
         tag.attrs?.name === "robots" && /noindex/.test(tag.attrs.content),
     ),
   );
-  assert.equal(head("de", ["en", "de"], "/dashboard"), tags);
+  const dashboard = head("de", ["en", "de"], "/dashboard/user-settings");
+  assert.ok(
+    dashboard.some(
+      (tag) =>
+        tag.attrs?.name === "robots" && /noindex/.test(tag.attrs.content),
+    ),
+  );
+  assert.equal(head("de", ["en", "de"], "/creator"), tags);
 
   // A page's own English alternate survives while there is nothing to add.
   const own = [

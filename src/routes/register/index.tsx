@@ -30,11 +30,11 @@ export const Route = createFileRoute("/register/")({
   const t = getT(match.context.locale, "register");
     const pageUrl = getCanonicalUrl("/register");
     const meta = seo({
-      title: t("sign_up_free_start_your_financial_journey"),
+      title: t("sign_up_free_moneko_budgeting_app"),
       description:
-        t("create_free_account_for_personalized_financial"),
+        t("create_a_free_account_log_expenses"),
       keywords:
-        t("sign_up_register_create_account_moneko_financial"),
+        t("sign_up_register_moneko_budgeting_app"),
       url: pageUrl,
     });
 
@@ -42,16 +42,16 @@ export const Route = createFileRoute("/register/")({
     const serviceSchema = {
       "@context": "https://schema.org",
       "@type": "Service",
-      name: t("moneko_financial_education_platform_registration"),
+      name: t("moneko_account_registration"),
       description:
-        t("free_registration_for_comprehensive_financial"),
+        t("create_a_free_account_for_the_app"),
       provider: {
         "@type": "Organization",
         name: "Moneko",
         url: "https://moneko.io",
         logo: "https://moneko.io/logo192.png",
       },
-      serviceType: t("financial_education_technology"),
+      serviceType: t("budgeting_app"),
       areaServed: t("united_states"),
       availableChannel: {
         "@type": "ServiceChannel",
@@ -59,15 +59,15 @@ export const Route = createFileRoute("/register/")({
         serviceSmsNumber: null,
         servicePhone: null,
       },
-      category: t("financial_education"),
+      category: t("personal_finance"),
       audience: {
         "@type": "Audience",
-        audienceType: t("individual_financial_learners"),
+        audienceType: t("individuals_couples_and_families"),
         geographicArea: t("united_states"),
       },
       offers: {
         "@type": "Offer",
-        name: t("free_financial_education_account"),
+        name: t("moneko_free"),
         price: "0",
         priceCurrency: "USD",
         availability: "https://schema.org/InStock",
@@ -125,13 +125,13 @@ function Register() {
           {
             question: t("what_do_i_get_with_a_free"),
             answer:
-              t("free_moneko_accounts_include_access_to_basic"),
+              t("moneko_free_includes"),
           },
           {
             question:
-              t("how_quickly_can_i_start_learning_about"),
+              t("how_quickly_can_i_start_budgeting"),
             answer:
-              t("immediately_after_registration_your_personalized"),
+              t("as_soon_as_your_account_is_created"),
           },
           {
             question: t("is_my_personal_information_secure_during"),
@@ -188,7 +188,7 @@ function Register() {
                 <p className="text-muted-foreground mt-1">
                   {code
                     ? t("create_your_account_to_accept_this_referral")
-                    : t("create_your_free_account_to_access_personalized")}
+                    : t("create_your_free_account_to_track_spending")}
                 </p>
               </div>
               {/* Sign Up Form */}
@@ -220,7 +220,7 @@ function Register() {
           <OptimizedImage
             src={authBgPng}
             webpSrc={authBg}
-            alt={t("start_your_financial_education_journey_with")}
+            alt={t("moneko_budgeting_app_sign_up")}
             className="absolute inset-0 h-full w-full object-cover dark:brightness-90 dark:contrast-80"
             priority={true}
             loading="eager"
@@ -231,44 +231,44 @@ function Register() {
           {/* GEO-Enhanced Success Stories & Benefits */}
           <div className="bg-overlay/80 dark:text-moneko-foreground absolute right-6 bottom-6 left-6 rounded-lg p-4 text-white backdrop-blur-sm">
             <h3 className="dark:text-moneko-foreground mb-3 font-semibold text-white">
-              {t("what_youll_get_100_free")}
+              {t("what_you_get_for_free")}
             </h3>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  {t("ai_financial_coach")}
+                  {t("ai_expense_capture")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  {t("personalized_guidance")}
+                  {t("text_voice_or_receipt_photo")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  {t("expert_courses")}
+                  {t("pockets")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  {t("practical_lessons")}
+                  {t("monthly_budgets_by_category")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  {t("smart_calculators")}
+                  {t("wallets_and_recurring")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  {t("investment_retirement")}
+                  {t("balances_bills_and_income")}
                 </p>
               </div>
               <div>
                 <p className="dark:text-moneko-foreground font-medium text-white">
-                  {t("progress_tracking")}
+                  {t("shared_spaces")}
                 </p>
                 <p className="dark:text-moneko-foreground text-xs text-white opacity-90">
-                  {t("monitor_your_wealth")}
+                  {t("with_a_partner_or_family")}
                 </p>
               </div>
             </div>
             <p className="dark:text-moneko-foreground mt-3 text-xs text-white opacity-75">
-              {t("create_an_account_to_get_started")}
+              {t("plus_adds_bank_sync_and_more")}
             </p>
           </div>
         </div>

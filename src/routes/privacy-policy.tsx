@@ -12,7 +12,7 @@ export const Route = createFileRoute("/privacy-policy")({
     const meta = seo({
       title: t("privacy_policy_moneko"),
       description:
-        t("learn_how_moneko_collects_uses_and_protects"),
+        t("learn_how_moneko_handles_your_personal_information"),
       keywords:
         t("privacy_policy_data_protection_personal"),
       image: "https://moneko.io/og-img.png",
@@ -67,7 +67,7 @@ function PrivacyPolicy() {
         <h1 className="mb-8 text-4xl font-bold">{t("privacy_policy")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">{t("last_updated_2026_09_02")}</p>
+          <p className="text-lg text-gray-700">{t("last_updated_2026_12_24")}</p>
 
           <h2 className="mt-8 text-2xl font-semibold">{t("1_introduction")}</h2>
           <p>

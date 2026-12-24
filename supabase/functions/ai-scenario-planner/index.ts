@@ -607,22 +607,15 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
         .is("household_id", null);
     }
 
-    // Run expenses, budgets, accounts, and financial profiles queries in parallel
+    // Run expenses, budgets and accounts queries in parallel
     const [
       { data: expenses, error: expensesError },
       { data: budgets, error: budgetsError },
       { data: accounts },
-      { data: finProfiles },
     ] = await Promise.all([
       expensesQuery.order("date", { ascending: true }),
       budgetsQuery.order("period_month", { ascending: true }),
       accountsQuery.order("is_default", { ascending: false }),
-      supabaseClient
-        .from("financial_health_profiles")
-        .select("*")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1),
     ]);
 
     if (expensesError) {
@@ -871,18 +864,6 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
       isDefault: account.is_default === true,
       isSystem: account.is_system === true,
     }));
-    const rawFinancialProfile = (finProfiles && finProfiles[0]) as Record<
-      string,
-      unknown
-    > | null;
-    const financialHealthProfile = rawFinancialProfile
-      ? Object.fromEntries(
-          Object.entries(rawFinancialProfile).filter(
-            ([key]) =>
-              !["id", "user_id", "created_at", "updated_at"].includes(key),
-          ),
-        )
-      : null;
 
     const advisoryPrompt = `You are Moneko's financial scenario coach. Help the user make a practical budgeting decision using ONLY the provided data. Be direct, calm, and useful for real financial stress, not harsh or moralizing.
 
@@ -902,7 +883,7 @@ HARD OUTPUT RULES (violating = failure):
 
 ANALYSIS RULES:
 - First answer the user's actual question, not only affordability.
-- Use net cashflow (income - spending), budget remaining (budget - spending), top categories, accounts, and financial health profile when relevant.
+- Use net cashflow (income - spending), budget remaining (budget - spending), top categories and accounts when relevant.
 - For purchase questions, compare the cost against projectedBudgetRemainingByTarget and projectedNetCashflowByTarget.
 - For anxiety, debt, savings, or budget-control questions, give a small next action and one guardrail metric.
 - If data is sparse or missing, state the assumption and give a safer recommendation.
@@ -944,7 +925,6 @@ USER_DATA:
 - TopSpendCategoriesInDisplayCurrency: ${JSON.stringify(topCategories)}
 - Accounts: ${JSON.stringify(accountsForPrompt)}
 - AccountBalanceNote: ${JSON.stringify("Account rows include opening balances only; do not treat them as current cash unless supported by cashflow data.")}
-- FinancialHealthProfile: ${JSON.stringify(financialHealthProfile)}
 ${mode === "household" ? `- HouseholdMembers: ${JSON.stringify(householdMembersSummary)}` : ""}
 
 LANGUAGE:

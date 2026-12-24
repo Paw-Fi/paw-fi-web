@@ -10,6 +10,7 @@ import type {
 } from "@/lib/geo-landing-pages";
 import { useT } from "@/i18n/react";
 import { LocalizedAnchor } from "@/i18n/anchor";
+import { CaptureMethods } from "@/components/marketing/topic-page";
 
 export function QueryLandingPage({
   eyebrow,
@@ -215,6 +216,10 @@ export function QueryLandingPage({
           </div>
         </div>
       </section>
+
+      <div className="container mx-auto max-w-6xl px-4 py-12 md:px-6">
+        <CaptureMethods />
+      </div>
 
       <section className="py-4 pb-20">
         <div className="container mx-auto max-w-6xl px-4 md:px-6">

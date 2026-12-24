@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from '@/lib/supabase';
+import { translateClient } from '@/i18n/client';
 
 // Define types for payment method data
 interface PaymentMethod {
@@ -12,7 +13,7 @@ interface PaymentMethod {
 
 // Fetcher function for payment methods
 const fetchPaymentMethods = async (userId: string | undefined): Promise<{ payment_methods: PaymentMethod[] }> => {
-  if (!userId) throw new Error("User ID is required");
+  if (!userId) throw new Error(translateClient("app.user_id_is_required"));
   
   const { data, error } = await supabase.functions.invoke('manage-payment-method', {
     method: 'POST',
@@ -20,7 +21,8 @@ const fetchPaymentMethods = async (userId: string | undefined): Promise<{ paymen
   });
   
   if (error) {
-    throw new Error(`Failed to fetch payment methods: ${error.message}`);
+    console.error("manage-payment-method failed:", error);
+    throw new Error(translateClient("membership.fetch_payment_methods_failed"));
   }
   
   return data as { payment_methods: PaymentMethod[] };
@@ -42,7 +44,8 @@ const managePaymentMethod = async ({
   });
 
   if (error) {
-    throw new Error(`Failed to update payment method: ${error.message}`);
+    console.error("manage-payment-method failed:", error);
+    throw new Error(translateClient("membership.update_payment_method_failed"));
   }
 
   return data;
@@ -69,7 +72,7 @@ export function useManagePaymentMethod(userId: string | undefined) {
 
   // Helper functions for payment method actions
   const createSetupIntent = async () => {
-    if (!userId) throw new Error("User ID is required");
+    if (!userId) throw new Error(translateClient("app.user_id_is_required"));
     
     const { data, error } = await supabase.functions.invoke('manage-payment-method', {
       method: 'POST',
@@ -77,14 +80,15 @@ export function useManagePaymentMethod(userId: string | undefined) {
     });
     
     if (error) {
-      throw new Error(`Failed to create setup intent: ${error.message}`);
+      console.error("manage-payment-method failed:", error);
+      throw new Error(translateClient("membership.setup_intent_failed"));
     }
     
     return data;
   };
 
   const updateDefaultPaymentMethod = async (paymentMethodId: string) => {
-    if (!userId) throw new Error("User ID is required");
+    if (!userId) throw new Error(translateClient("app.user_id_is_required"));
     
     const { data, error } = await supabase.functions.invoke('manage-payment-method', {
       method: 'POST',
@@ -92,7 +96,8 @@ export function useManagePaymentMethod(userId: string | undefined) {
     });
     
     if (error) {
-      throw new Error(`Failed to update payment method: ${error.message}`);
+      console.error("manage-payment-method failed:", error);
+      throw new Error(translateClient("membership.update_payment_method_failed"));
     }
     
     // Invalidate and refetch payment methods after successful update
@@ -102,7 +107,7 @@ export function useManagePaymentMethod(userId: string | undefined) {
   };
 
   const detachPaymentMethod = async (paymentMethodId: string) => {
-    if (!userId) throw new Error("User ID is required");
+    if (!userId) throw new Error(translateClient("app.user_id_is_required"));
     
     const { data, error } = await supabase.functions.invoke('manage-payment-method', {
       method: 'POST',
@@ -110,7 +115,8 @@ export function useManagePaymentMethod(userId: string | undefined) {
     });
     
     if (error) {
-      throw new Error(`Failed to detach payment method: ${error.message}`);
+      console.error("manage-payment-method failed:", error);
+      throw new Error(translateClient("membership.detach_payment_method_failed"));
     }
     
     // Invalidate and refetch payment methods after successful removal
@@ -120,7 +126,7 @@ export function useManagePaymentMethod(userId: string | undefined) {
   };
 
   const createPortalSession = async () => {
-    if (!userId) throw new Error("User ID is required");
+    if (!userId) throw new Error(translateClient("app.user_id_is_required"));
     
     const { data, error } = await supabase.functions.invoke('manage-payment-method', {
       method: 'POST',
@@ -128,7 +134,8 @@ export function useManagePaymentMethod(userId: string | undefined) {
     });
     
     if (error) {
-      throw new Error(`Failed to create portal session: ${error.message}`);
+      console.error("manage-payment-method failed:", error);
+      throw new Error(translateClient("membership.billing_portal_failed"));
     }
     
     return data;

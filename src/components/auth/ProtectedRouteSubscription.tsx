@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
+import { useT } from "@/i18n/react";
 import { Navigate } from "@tanstack/react-router";
-import { SkeletonDashboard } from "../profile/SkeletonDashboard";
 
 interface ProtectedRouteSubscriptionProps {
   children: React.ReactNode;
@@ -11,6 +11,7 @@ export function ProtectedRouteSubscription({
   children,
 }: ProtectedRouteSubscriptionProps) {
   const { user, isLoading } = useAuth();
+  const t = useT("account");
   const [loadingTimeout, setLoadingTimeout] = useState(false);
 
   // Failsafe: If loading takes more than 7 seconds, show error or proceed
@@ -36,17 +37,14 @@ export function ProtectedRouteSubscription({
         <div className="max-w-md space-y-4 text-center">
           <div className="text-6xl">⚠️</div>
           <h2 className="text-foreground text-2xl font-bold">
-            Connection Timeout
+            {t("connection_timeout")}
           </h2>
-          <p className="text-muted-foreground">
-            Unable to verify your authentication status. Please check your
-            internet connection and try again.
-          </p>
+          <p className="text-muted-foreground">{t("auth_check_failed")}</p>
           <button
             onClick={() => window.location.reload()}
             className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-6 py-3 transition-colors"
           >
-            Refresh Page
+            {t("refresh_page")}
           </button>
         </div>
       </div>
@@ -54,7 +52,17 @@ export function ProtectedRouteSubscription({
   }
 
   if (isLoading) {
-    return <SkeletonDashboard />;
+    return (
+      <div role="status" className="bg-moneko-background min-h-screen">
+        <span className="sr-only">{t("loading_your_account")}</span>
+        <div className="border-border bg-card h-16 border-b" />
+        <div className="mx-auto grid w-full max-w-6xl animate-pulse gap-4 px-4 py-10 sm:px-6 lg:grid-cols-12">
+          <div className="bg-muted h-24 rounded-2xl lg:col-span-12" />
+          <div className="bg-muted h-96 rounded-2xl lg:col-span-7" />
+          <div className="bg-muted h-96 rounded-2xl lg:col-span-5" />
+        </div>
+      </div>
+    );
   }
 
   if (!user) {

@@ -29,6 +29,14 @@ const BUDGETING_APP_VARIANTS_PATH = path.join(
   "home",
   "passive-income-variants.json",
 );
+const FEATURE_PAGES_PATH = path.join(
+  __dirname,
+  "..",
+  "src",
+  "data",
+  "features",
+  "feature-pages.json",
+);
 const HELP_ARTICLES_INDEX_PATH = path.join(
   __dirname,
   "..",
@@ -374,9 +382,14 @@ function loadBudgetingAppVariants() {
   const raw = fs.readFileSync(BUDGETING_APP_VARIANTS_PATH, "utf8");
   const parsed = JSON.parse(raw);
 
+  // Not listed: the retired URL that redirects, and any variant that names
+  // another canonical page.
   return Object.keys(parsed)
     .filter(
-      (slug) => slug && slug !== "main" && slug !== "best-budgeting-app-2026",
+      (slug) =>
+        slug &&
+        slug !== "best-budgeting-app-2026" &&
+        !parsed[slug].canonical,
     )
     .map((slug) => ({
       slug,
@@ -438,7 +451,14 @@ function mergeFixedPublicUrls(xmlContent) {
     ),
   );
 
+  const featurePages = JSON.parse(fs.readFileSync(FEATURE_PAGES_PATH, "utf8"));
   const fixedPages = [
+    ...["features", ...Object.keys(featurePages.pages).map((slug) => `features/${slug}`)].map(
+      (pathname) => ({
+        url: `https://moneko.io/${pathname}`,
+        page: { lastmod: "2026-12-24", changefreq: "monthly", priority: "0.8" },
+      }),
+    ),
     {
       url: "https://moneko.io/solutions",
       page: {

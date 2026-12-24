@@ -31,7 +31,8 @@ export default function FAQSection({
   const questions = useLocalized(items ?? faqItems);
   const eyebrowText = eyebrowTextProp ?? t("frequently_asked_questions");
   const title = titleProp ?? t("budgeting_app_questions_answered");
-  const subtitle = subtitleProp ?? t("quick_answers_about_tracking_expenses_shared");
+  const subtitle =
+    subtitleProp ?? t("quick_answers_about_tracking_expenses_shared");
   const [openItems, setOpenItems] = useState<Set<string>>(new Set());
   const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -124,15 +125,12 @@ export default function FAQSection({
                   </svg>
                 </div>
               </div>
-              <>
-                {openItems.has(item.id) && (
-                  <div className="mt-4">
-                    <p className="text-muted-foreground font-lato leading-relaxed">
-                      {item.answer}
-                    </p>
-                  </div>
-                )}
-              </>
+              {/* Always rendered so crawlers can read answers without a click. */}
+              <div className="mt-4" hidden={!openItems.has(item.id)}>
+                <p className="text-muted-foreground font-lato leading-relaxed">
+                  {item.answer}
+                </p>
+              </div>
             </motion.div>
           ))}
         </div>

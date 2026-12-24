@@ -47,7 +47,11 @@ export function FaqSection({ faqData, title: titleProp }: FaqSectionProps) {
                 value={`item-${index}`}
               >
                 <AccordionTrigger>{faq.question}</AccordionTrigger>
-                <AccordionContent className="text-balance">
+                {/* Always mounted so crawlers can read answers without a click. */}
+                <AccordionContent
+                  forceMount
+                  className="text-balance [[data-state=closed]_&]:hidden"
+                >
                   <p>{faq.answer}</p>
                 </AccordionContent>
               </AccordionItem>

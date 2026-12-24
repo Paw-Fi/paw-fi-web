@@ -30,6 +30,8 @@ import { Helmet } from "@dr.pogodin/react-helmet";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { HomeHeader } from "@/components/index/header";
+import { Footer } from "@/components/homepage/footer";
+import { CaptureMethods } from "@/components/marketing/topic-page";
 import { useLocalized, useT } from "@/i18n/react";
 
 const META_TITLE_MESSAGES = "t:pockets-system.digital_envelope_budgeting_app_the_moneko";
@@ -257,7 +259,11 @@ export function PocketsSystemRouteComponent() {
             </span>
           </div>
         </section>
+        <div className="bg-background mx-auto my-16 max-w-4xl rounded-3xl px-4 py-10 sm:px-6">
+          <CaptureMethods current="/features/pockets-system" />
+        </div>
       </main>
+      <Footer />
     </div>
   );
 }

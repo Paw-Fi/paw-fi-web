@@ -20,7 +20,7 @@ export const MonekoIcon = ({ href = "/" }: MonekoIconProps = {}) => {
           style={{ transform: "translateY(-1px)" }}
         />
       </div>
-      <span className="text-lg font-bold text-gray-900 sm:text-xl dark:text-white">
+      <span className="text-foreground text-lg font-bold sm:text-xl">
         Moneko
       </span>
     </Link>

@@ -5,7 +5,13 @@ import { useSubscription } from "@/hooks/use-subscription";
 import { InvoiceHistory } from "./InvoiceHistory";
 import { PaymentMethodManager } from "./PaymentMethodManager";
 import { PlanSelector } from "./PlanSelector";
-import { SubscriptionDetails } from "./SubscriptionDetails";
+import {
+  getPlanLabel,
+  getStatusLabel,
+  SubscriptionDetails,
+} from "./SubscriptionDetails";
+import { getLocaleInfo, lowerInSentence } from "@/i18n/locales";
+import { useLocale, useT } from "@/i18n/react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +37,9 @@ import {
 
 export function MembershipDashboard() {
   const { user } = useAuth();
+  const t = useT("membership");
+  const locale = useLocale();
+  const { intl, dir } = getLocaleInfo(locale);
   const [activeTab, setActiveTab] = useState<
     "overview" | "billing" | "plans" | "history"
   >("overview");
@@ -67,7 +76,7 @@ export function MembershipDashboard() {
         >
           <Loader2 className="mx-auto h-8 w-8 animate-spin text-[var(--question-text-secondary)]" />
           <p className="text-mobile-sm mt-4 font-medium text-[var(--question-text-secondary)] sm:text-sm">
-            Loading membership details...
+            {t("loading_details")}
           </p>
         </motion.div>
       </div>
@@ -85,10 +94,10 @@ export function MembershipDashboard() {
         >
           <AlertCircle className="mx-auto h-8 w-8 text-[var(--quiz-error-icon)]" />
           <h3 className="text-mobile-base mt-4 font-semibold text-[var(--question-text)] sm:text-lg">
-            Unable to load membership details
+            {t("load_error_title")}
           </h3>
           <p className="text-mobile-sm mt-2 text-[var(--question-text-secondary)] sm:text-sm">
-            Please try again later or contact support.
+            {t("load_error_description")}
           </p>
         </motion.div>
       </div>
@@ -158,22 +167,24 @@ export function MembershipDashboard() {
       await cancelSubscription();
       setIsCancelReasonDialogOpen(false);
       const effectiveDate = subscription?.current_period_end
-        ? new Date(subscription.current_period_end).toLocaleDateString(
-            undefined,
-            {
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-            },
-          )
+        ? new Date(subscription.current_period_end).toLocaleDateString(intl, {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          })
         : null;
       toast.success(
         effectiveDate
-          ? `Your subscription will change from ${subscription?.plan ?? "your current plan"} to free at the end of your billing period on ${effectiveDate}.`
-          : "Your subscription has been scheduled for cancellation. You'll retain access until the end of your billing period.",
+          ? t("cancel_scheduled_on", {
+              plan: subscription?.plan
+                ? lowerInSentence(getPlanLabel(subscription.plan, t), locale)
+                : t("your_current_plan"),
+              date: effectiveDate,
+            })
+          : t("cancel_scheduled"),
       );
     } catch {
-      toast.error("Failed to cancel subscription. Please try again.");
+      toast.error(t("cancel_failed"));
     }
   };
 
@@ -192,10 +203,10 @@ export function MembershipDashboard() {
           transition={{ delay: 0.1 }}
         >
           <h1 className="text-mobile-lg font-bold tracking-tight text-[var(--lesson-title-text)] sm:text-2xl md:text-3xl lg:text-4xl">
-            Membership
+            {t("title")}
           </h1>
           <p className="text-mobile-sm mt-1 leading-6 text-[var(--lesson-content-text)] sm:mt-2 sm:text-base md:text-lg">
-            Manage subscription & premium features
+            {t("subtitle")}
           </p>
         </motion.div>
       </div>
@@ -221,11 +232,9 @@ export function MembershipDashboard() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                     <h2 className="text-mobile-base text-foreground font-semibold sm:text-lg md:text-xl">
-                      {subscription?.plan
-                        ? subscription.plan.charAt(0).toUpperCase() +
-                          subscription.plan.slice(1)
-                        : "Free"}{" "}
-                      Plan
+                      {t("plan_title", {
+                        plan: getPlanLabel(subscription?.plan || "free", t),
+                      })}
                     </h2>
                     <Badge
                       variant={getStatusBadgeVariant(
@@ -234,19 +243,16 @@ export function MembershipDashboard() {
                       className="flex-shrink-0"
                     >
                       <span
-                        className={`mr-1.5 h-2 w-2 rounded-full ${getStatusColor(subscription?.status || "none")}`}
+                        className={`me-1.5 h-2 w-2 rounded-full ${getStatusColor(subscription?.status || "none")}`}
                       />
-                      {subscription?.status
-                        ? subscription.status.charAt(0).toUpperCase() +
-                          subscription.status.slice(1)
-                        : "None"}
+                      {getStatusLabel(subscription?.status || "none", t)}
                     </Badge>
                   </div>
                   <p className="text-mobile-xs text-muted-foreground mt-0.5 sm:mt-1 sm:text-sm">
                     {/* Lifetime Plan: Permanent access, no renewal */}
                     {subscription?.plan === "lifetime" &&
                       subscription?.status === "active" && (
-                        <>🎉 Lifetime access - Never expires</>
+                        <>{t("lifetime_never_expires")}</>
                       )}
                     {/* Recurring Plans: Show renewal info */}
                     {subscription?.plan !== "lifetime" &&
@@ -254,7 +260,9 @@ export function MembershipDashboard() {
                       !subscription?.cancel_at_period_end &&
                       subscription?.days_until_next_payment !== null && (
                         <>
-                          Renews in {subscription.days_until_next_payment} days
+                          {t("days_until_renewal", {
+                            count: subscription.days_until_next_payment,
+                          })}
                         </>
                       )}
                     {subscription?.plan !== "lifetime" &&
@@ -262,17 +270,18 @@ export function MembershipDashboard() {
                       subscription?.cancel_at_period_end &&
                       subscription?.current_period_end && (
                         <>
-                          Expires on{" "}
-                          {new Date(
-                            subscription.current_period_end,
-                          ).toLocaleDateString()}
+                          {t("expires_on", {
+                            date: new Date(
+                              subscription.current_period_end,
+                            ).toLocaleDateString(intl),
+                          })}
                         </>
                       )}
                     {/* Free/Canceled Plans */}
                     {(!subscription?.status ||
                       subscription?.status === "none" ||
                       subscription?.status === "canceled") &&
-                      "Upgrade to access premium features"}
+                      t("upgrade_for_premium")}
                   </p>
                 </div>
               </div>
@@ -290,11 +299,11 @@ export function MembershipDashboard() {
                       className="text-mobile-sm min-h-[44px] flex-1 sm:flex-initial sm:text-sm"
                     >
                       {isMutating ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="me-2 h-4 w-4 animate-spin" />
                       ) : (
-                        <RefreshCw className="mr-2 h-4 w-4" />
+                        <RefreshCw className="me-2 h-4 w-4" />
                       )}
-                      Resume
+                      {t("resume")}
                     </Button>
                   )}
 
@@ -307,8 +316,8 @@ export function MembershipDashboard() {
                     className="from-primary/90 to-primary hover:from-primary hover:to-primary/90 text-mobile-sm min-h-[44px] flex-1 bg-gradient-to-r !text-white sm:flex-initial sm:text-sm"
                     size="sm"
                   >
-                    Upgrade Now
-                    <ArrowRight className="ml-2 h-4 w-4" />
+                    {t("upgrade_now")}
+                    <ArrowRight className="ms-2 h-4 w-4 rtl:-scale-x-100" />
                   </Button>
                 )}
 
@@ -320,7 +329,7 @@ export function MembershipDashboard() {
                       className="flex min-h-[44px] items-center gap-2 border-amber-200 bg-amber-50 px-4 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
                     >
                       <Crown className="h-4 w-4" />
-                      Lifetime Member
+                      {t("lifetime_member")}
                     </Badge>
                   )}
               </div>
@@ -336,6 +345,7 @@ export function MembershipDashboard() {
         transition={{ delay: 0.3 }}
       >
         <Tabs
+          dir={dir}
           value={activeTab}
           onValueChange={(value: any) => setActiveTab(value)}
           className="w-full"
@@ -345,25 +355,25 @@ export function MembershipDashboard() {
               value="overview"
               className="text-mobile-xs min-h-[44px] rounded-lg transition-all sm:text-sm"
             >
-              Overview
+              {t("tab_overview")}
             </TabsTrigger>
             <TabsTrigger
               value="billing"
               className="text-mobile-xs min-h-[44px] rounded-lg transition-all sm:text-sm"
             >
-              Billing
+              {t("tab_billing")}
             </TabsTrigger>
             <TabsTrigger
               value="plans"
               className="text-mobile-xs min-h-[44px] rounded-lg transition-all sm:text-sm"
             >
-              Plans
+              {t("tab_plans")}
             </TabsTrigger>
             <TabsTrigger
               value="history"
               className="text-mobile-xs min-h-[44px] rounded-lg transition-all sm:text-sm"
             >
-              History
+              {t("tab_history")}
             </TabsTrigger>
           </TabsList>
 
@@ -402,11 +412,10 @@ export function MembershipDashboard() {
                       <CardContent className="flex flex-col items-center justify-center py-12">
                         <CheckCircle2 className="mb-4 h-12 w-12 text-green-500 dark:text-green-400" />
                         <p className="text-foreground text-sm font-medium">
-                          Lifetime Plan - No Billing Required
+                          {t("lifetime_no_billing_title")}
                         </p>
                         <p className="text-muted-foreground/70 mt-1 max-w-md text-center text-sm">
-                          You've made a one-time payment for lifetime access. No
-                          recurring billing or payment method needed!
+                          {t("lifetime_no_billing_description")}
                         </p>
                       </CardContent>
                     </Card>
@@ -427,10 +436,10 @@ export function MembershipDashboard() {
                       <CardContent className="flex flex-col items-center justify-center py-12">
                         <CreditCard className="text-muted-foreground/50 mb-4 h-12 w-12" />
                         <p className="text-muted-foreground text-sm font-medium">
-                          No active subscription
+                          {t("no_active_subscription")}
                         </p>
                         <p className="text-muted-foreground/70 mt-1 text-sm">
-                          Subscribe to a plan to manage payment methods
+                          {t("subscribe_to_manage_payment")}
                         </p>
                       </CardContent>
                     </Card>
@@ -478,10 +487,10 @@ export function MembershipDashboard() {
                       <CardContent className="flex flex-col items-center justify-center py-12">
                         <Calendar className="text-muted-foreground/50 mb-4 h-12 w-12" />
                         <p className="text-muted-foreground text-sm font-medium">
-                          No billing history
+                          {t("no_billing_history")}
                         </p>
                         <p className="text-muted-foreground/70 mt-1 text-sm">
-                          Subscribe to a plan to view invoices
+                          {t("subscribe_to_view_invoices")}
                         </p>
                       </CardContent>
                     </Card>

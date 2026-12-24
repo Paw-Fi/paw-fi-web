@@ -1,0 +1,902 @@
+{
+  "hub": {
+    "meta_title": "t:feature-page.hub_meta_title",
+    "meta_description": "t:feature-page.hub_meta_description",
+    "title": "t:feature-page.hub_title",
+    "intro": "t:feature-page.hub_intro",
+    "group_capture": "t:feature-page.hub_group_capture",
+    "group_plan": "t:feature-page.hub_group_plan",
+    "group_share": "t:feature-page.hub_group_share",
+    "group_data": "t:feature-page.hub_group_data",
+    "shared_name": "t:feature-page.hub_shared_name",
+    "shared_summary": "t:feature-page.hub_shared_summary"
+  },
+  "shared": {
+    "home": "t:feature-page.home",
+    "features": "t:feature-page.features",
+    "pricing": "t:feature-page.pricing",
+    "how_it_works": "t:feature-page.how_it_works",
+    "questions": "t:feature-page.questions",
+    "related": "t:feature-page.related",
+    "all_features": "t:feature-page.all_features",
+    "learn_more": "t:feature-page.learn_more",
+    "explore": "t:feature-page.explore",
+    "platforms_all": "t:feature-page.platforms_all",
+    "platforms_widgets": "t:feature-page.platforms_widgets",
+    "plan_free": "t:feature-page.plan_free",
+    "plan_bank": "t:feature-page.plan_bank",
+    "plan_wallets": "t:feature-page.plan_wallets",
+    "plan_currency": "t:feature-page.plan_currency",
+    "plan_report": "t:feature-page.plan_report",
+    "capture_heading": "t:feature-page.capture_heading",
+    "platforms_iphone27": "t:feature-page.platforms_iphone27",
+    "platforms_iphone17": "t:feature-page.platforms_iphone17",
+    "platforms_android7": "t:feature-page.platforms_android7",
+    "platforms_email": "t:feature-page.platforms_email",
+    "platforms_telegram": "t:feature-page.platforms_telegram",
+    "why": "t:feature-page.why",
+    "cta_heading": "t:feature-page.cta_heading",
+    "screenshot_alt": "t:feature-page.screenshot_alt",
+    "read_more": "t:feature-page.read_more"
+  },
+  "pages": {
+    "receipt-scanner": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_free",
+      "name": "t:feature-page.name_receipt_scanner",
+      "meta_title": "t:feature/receipt-scanner.meta_title",
+      "meta_description": "t:feature/receipt-scanner.meta_description",
+      "title": "t:feature/receipt-scanner.title",
+      "intro": "t:feature/receipt-scanner.intro",
+      "steps": [
+        {
+          "title": "t:feature/receipt-scanner.steps.0.title",
+          "description": "t:feature/receipt-scanner.steps.0.description"
+        },
+        {
+          "title": "t:feature/receipt-scanner.steps.1.title",
+          "description": "t:feature/receipt-scanner.steps.1.description"
+        },
+        {
+          "title": "t:feature/receipt-scanner.steps.2.title",
+          "description": "t:feature/receipt-scanner.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/receipt-scanner.items.0.title",
+          "description": "t:feature/receipt-scanner.items.0.description"
+        },
+        {
+          "title": "t:feature/receipt-scanner.items.1.title",
+          "description": "t:feature/receipt-scanner.items.1.description"
+        },
+        {
+          "title": "t:feature/receipt-scanner.items.2.title",
+          "description": "t:feature/receipt-scanner.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/receipt-scanner.faq.0.question",
+          "answer": "t:feature/receipt-scanner.faq.0.answer"
+        },
+        {
+          "question": "t:feature/receipt-scanner.faq.1.question",
+          "answer": "t:feature/receipt-scanner.faq.1.answer"
+        },
+        {
+          "question": "t:feature/receipt-scanner.faq.2.question",
+          "answer": "t:feature/receipt-scanner.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/voice-expense-tracker",
+        "/features/import-export",
+        "/features/pockets-system",
+        "/features/email-forwarding"
+      ]
+    },
+    "voice-expense-tracker": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_free",
+      "name": "t:feature-page.name_voice_expense_tracker",
+      "meta_title": "t:feature/voice-expense-tracker.meta_title",
+      "meta_description": "t:feature/voice-expense-tracker.meta_description",
+      "title": "t:feature/voice-expense-tracker.title",
+      "intro": "t:feature/voice-expense-tracker.intro",
+      "steps": [
+        {
+          "title": "t:feature/voice-expense-tracker.steps.0.title",
+          "description": "t:feature/voice-expense-tracker.steps.0.description"
+        },
+        {
+          "title": "t:feature/voice-expense-tracker.steps.1.title",
+          "description": "t:feature/voice-expense-tracker.steps.1.description"
+        },
+        {
+          "title": "t:feature/voice-expense-tracker.steps.2.title",
+          "description": "t:feature/voice-expense-tracker.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/voice-expense-tracker.items.0.title",
+          "description": "t:feature/voice-expense-tracker.items.0.description"
+        },
+        {
+          "title": "t:feature/voice-expense-tracker.items.1.title",
+          "description": "t:feature/voice-expense-tracker.items.1.description"
+        },
+        {
+          "title": "t:feature/voice-expense-tracker.items.2.title",
+          "description": "t:feature/voice-expense-tracker.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/voice-expense-tracker.faq.0.question",
+          "answer": "t:feature/voice-expense-tracker.faq.0.answer"
+        },
+        {
+          "question": "t:feature/voice-expense-tracker.faq.1.question",
+          "answer": "t:feature/voice-expense-tracker.faq.1.answer"
+        },
+        {
+          "question": "t:feature/voice-expense-tracker.faq.2.question",
+          "answer": "t:feature/voice-expense-tracker.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/receipt-scanner",
+        "/features/whatsapp-assistant",
+        "/features/widgets-and-siri",
+        "/features/ai-expense-logging"
+      ]
+    },
+    "bank-sync": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_bank_sync",
+      "meta_title": "t:feature/bank-sync.meta_title",
+      "meta_description": "t:feature/bank-sync.meta_description",
+      "title": "t:feature/bank-sync.title",
+      "intro": "t:feature/bank-sync.intro",
+      "steps": [
+        {
+          "title": "t:feature/bank-sync.steps.0.title",
+          "description": "t:feature/bank-sync.steps.0.description"
+        },
+        {
+          "title": "t:feature/bank-sync.steps.1.title",
+          "description": "t:feature/bank-sync.steps.1.description"
+        },
+        {
+          "title": "t:feature/bank-sync.steps.2.title",
+          "description": "t:feature/bank-sync.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/bank-sync.items.0.title",
+          "description": "t:feature/bank-sync.items.0.description"
+        },
+        {
+          "title": "t:feature/bank-sync.items.1.title",
+          "description": "t:feature/bank-sync.items.1.description"
+        },
+        {
+          "title": "t:feature/bank-sync.items.2.title",
+          "description": "t:feature/bank-sync.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/bank-sync.faq.0.question",
+          "answer": "t:feature/bank-sync.faq.0.answer"
+        },
+        {
+          "question": "t:feature/bank-sync.faq.1.question",
+          "answer": "t:feature/bank-sync.faq.1.answer"
+        },
+        {
+          "question": "t:feature/bank-sync.faq.2.question",
+          "answer": "t:feature/bank-sync.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/wallets",
+        "/features/import-export",
+        "/track-expenses-automatically",
+        "/features/pockets-system"
+      ]
+    },
+    "wallets": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_wallets",
+      "name": "t:feature-page.name_wallets",
+      "meta_title": "t:feature/wallets.meta_title",
+      "meta_description": "t:feature/wallets.meta_description",
+      "title": "t:feature/wallets.title",
+      "intro": "t:feature/wallets.intro",
+      "steps": [
+        {
+          "title": "t:feature/wallets.steps.0.title",
+          "description": "t:feature/wallets.steps.0.description"
+        },
+        {
+          "title": "t:feature/wallets.steps.1.title",
+          "description": "t:feature/wallets.steps.1.description"
+        },
+        {
+          "title": "t:feature/wallets.steps.2.title",
+          "description": "t:feature/wallets.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/wallets.items.0.title",
+          "description": "t:feature/wallets.items.0.description"
+        },
+        {
+          "title": "t:feature/wallets.items.1.title",
+          "description": "t:feature/wallets.items.1.description"
+        },
+        {
+          "title": "t:feature/wallets.items.2.title",
+          "description": "t:feature/wallets.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/wallets.faq.0.question",
+          "answer": "t:feature/wallets.faq.0.answer"
+        },
+        {
+          "question": "t:feature/wallets.faq.1.question",
+          "answer": "t:feature/wallets.faq.1.answer"
+        },
+        {
+          "question": "t:feature/wallets.faq.2.question",
+          "answer": "t:feature/wallets.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/bank-sync",
+        "/features/multi-currency",
+        "/guides/how-to-calculate-net-worth",
+        "/features/pockets-system"
+      ]
+    },
+    "recurring-bills": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_free",
+      "name": "t:feature-page.name_recurring_bills",
+      "meta_title": "t:feature/recurring-bills.meta_title",
+      "meta_description": "t:feature/recurring-bills.meta_description",
+      "title": "t:feature/recurring-bills.title",
+      "intro": "t:feature/recurring-bills.intro",
+      "steps": [
+        {
+          "title": "t:feature/recurring-bills.steps.0.title",
+          "description": "t:feature/recurring-bills.steps.0.description"
+        },
+        {
+          "title": "t:feature/recurring-bills.steps.1.title",
+          "description": "t:feature/recurring-bills.steps.1.description"
+        },
+        {
+          "title": "t:feature/recurring-bills.steps.2.title",
+          "description": "t:feature/recurring-bills.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/recurring-bills.items.0.title",
+          "description": "t:feature/recurring-bills.items.0.description"
+        },
+        {
+          "title": "t:feature/recurring-bills.items.1.title",
+          "description": "t:feature/recurring-bills.items.1.description"
+        },
+        {
+          "title": "t:feature/recurring-bills.items.2.title",
+          "description": "t:feature/recurring-bills.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/recurring-bills.faq.0.question",
+          "answer": "t:feature/recurring-bills.faq.0.answer"
+        },
+        {
+          "question": "t:feature/recurring-bills.faq.1.question",
+          "answer": "t:feature/recurring-bills.faq.1.answer"
+        },
+        {
+          "question": "t:feature/recurring-bills.faq.2.question",
+          "answer": "t:feature/recurring-bills.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/financial-health",
+        "/features/pockets-system",
+        "/features/household-mode",
+        "/budgeting-app/bills-reminder-alternative"
+      ]
+    },
+    "multi-currency": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_currency",
+      "name": "t:feature-page.name_multi_currency",
+      "meta_title": "t:feature/multi-currency.meta_title",
+      "meta_description": "t:feature/multi-currency.meta_description",
+      "title": "t:feature/multi-currency.title",
+      "intro": "t:feature/multi-currency.intro",
+      "steps": [
+        {
+          "title": "t:feature/multi-currency.steps.0.title",
+          "description": "t:feature/multi-currency.steps.0.description"
+        },
+        {
+          "title": "t:feature/multi-currency.steps.1.title",
+          "description": "t:feature/multi-currency.steps.1.description"
+        },
+        {
+          "title": "t:feature/multi-currency.steps.2.title",
+          "description": "t:feature/multi-currency.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/multi-currency.items.0.title",
+          "description": "t:feature/multi-currency.items.0.description"
+        },
+        {
+          "title": "t:feature/multi-currency.items.1.title",
+          "description": "t:feature/multi-currency.items.1.description"
+        },
+        {
+          "title": "t:feature/multi-currency.items.2.title",
+          "description": "t:feature/multi-currency.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/multi-currency.faq.0.question",
+          "answer": "t:feature/multi-currency.faq.0.answer"
+        },
+        {
+          "question": "t:feature/multi-currency.faq.1.question",
+          "answer": "t:feature/multi-currency.faq.1.answer"
+        },
+        {
+          "question": "t:feature/multi-currency.faq.2.question",
+          "answer": "t:feature/multi-currency.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/wallets",
+        "/features/household-mode",
+        "/features/receipt-scanner",
+        "/pricing"
+      ]
+    },
+    "import-export": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_free",
+      "name": "t:feature-page.name_import_export",
+      "meta_title": "t:feature/import-export.meta_title",
+      "meta_description": "t:feature/import-export.meta_description",
+      "title": "t:feature/import-export.title",
+      "intro": "t:feature/import-export.intro",
+      "steps": [
+        {
+          "title": "t:feature/import-export.steps.0.title",
+          "description": "t:feature/import-export.steps.0.description"
+        },
+        {
+          "title": "t:feature/import-export.steps.1.title",
+          "description": "t:feature/import-export.steps.1.description"
+        },
+        {
+          "title": "t:feature/import-export.steps.2.title",
+          "description": "t:feature/import-export.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/import-export.items.0.title",
+          "description": "t:feature/import-export.items.0.description"
+        },
+        {
+          "title": "t:feature/import-export.items.1.title",
+          "description": "t:feature/import-export.items.1.description"
+        },
+        {
+          "title": "t:feature/import-export.items.2.title",
+          "description": "t:feature/import-export.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/import-export.faq.0.question",
+          "answer": "t:feature/import-export.faq.0.answer"
+        },
+        {
+          "question": "t:feature/import-export.faq.1.question",
+          "answer": "t:feature/import-export.faq.1.answer"
+        },
+        {
+          "question": "t:feature/import-export.faq.2.question",
+          "answer": "t:feature/import-export.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/receipt-scanner",
+        "/features/wallets",
+        "/features/email-forwarding",
+        "/features/bank-sync"
+      ]
+    },
+    "financial-health": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_report",
+      "name": "t:feature-page.name_financial_health",
+      "meta_title": "t:feature/financial-health.meta_title",
+      "meta_description": "t:feature/financial-health.meta_description",
+      "title": "t:feature/financial-health.title",
+      "intro": "t:feature/financial-health.intro",
+      "steps": [
+        {
+          "title": "t:feature/financial-health.steps.0.title",
+          "description": "t:feature/financial-health.steps.0.description"
+        },
+        {
+          "title": "t:feature/financial-health.steps.1.title",
+          "description": "t:feature/financial-health.steps.1.description"
+        },
+        {
+          "title": "t:feature/financial-health.steps.2.title",
+          "description": "t:feature/financial-health.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/financial-health.items.0.title",
+          "description": "t:feature/financial-health.items.0.description"
+        },
+        {
+          "title": "t:feature/financial-health.items.1.title",
+          "description": "t:feature/financial-health.items.1.description"
+        },
+        {
+          "title": "t:feature/financial-health.items.2.title",
+          "description": "t:feature/financial-health.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/financial-health.faq.0.question",
+          "answer": "t:feature/financial-health.faq.0.answer"
+        },
+        {
+          "question": "t:feature/financial-health.faq.1.question",
+          "answer": "t:feature/financial-health.faq.1.answer"
+        },
+        {
+          "question": "t:feature/financial-health.faq.2.question",
+          "answer": "t:feature/financial-health.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/pockets-system",
+        "/features/recurring-bills",
+        "/features/ai-insights",
+        "/features/wallets"
+      ]
+    },
+    "widgets-and-siri": {
+      "platforms": "t:feature-page.platforms_widgets",
+      "name": "t:feature-page.name_widgets_and_siri",
+      "meta_title": "t:feature/widgets-and-siri.meta_title",
+      "meta_description": "t:feature/widgets-and-siri.meta_description",
+      "title": "t:feature/widgets-and-siri.title",
+      "intro": "t:feature/widgets-and-siri.intro",
+      "steps": [
+        {
+          "title": "t:feature/widgets-and-siri.steps.0.title",
+          "description": "t:feature/widgets-and-siri.steps.0.description"
+        },
+        {
+          "title": "t:feature/widgets-and-siri.steps.1.title",
+          "description": "t:feature/widgets-and-siri.steps.1.description"
+        },
+        {
+          "title": "t:feature/widgets-and-siri.steps.2.title",
+          "description": "t:feature/widgets-and-siri.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/widgets-and-siri.items.0.title",
+          "description": "t:feature/widgets-and-siri.items.0.description"
+        },
+        {
+          "title": "t:feature/widgets-and-siri.items.1.title",
+          "description": "t:feature/widgets-and-siri.items.1.description"
+        },
+        {
+          "title": "t:feature/widgets-and-siri.items.2.title",
+          "description": "t:feature/widgets-and-siri.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/widgets-and-siri.faq.0.question",
+          "answer": "t:feature/widgets-and-siri.faq.0.answer"
+        },
+        {
+          "question": "t:feature/widgets-and-siri.faq.1.question",
+          "answer": "t:feature/widgets-and-siri.faq.1.answer"
+        },
+        {
+          "question": "t:feature/widgets-and-siri.faq.2.question",
+          "answer": "t:feature/widgets-and-siri.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/help/ios-home-screen-widgets",
+        "/features/voice-expense-tracker",
+        "/features/apple-pay-tracking",
+        "/features/android-notification-capture"
+      ],
+      "plan": "t:feature-page.plan_free"
+    },
+    "iphone-notification-capture": {
+      "platforms": "t:feature-page.platforms_iphone27",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_iphone_notification_capture",
+      "meta_title": "t:feature/iphone-notification-capture.meta_title",
+      "meta_description": "t:feature/iphone-notification-capture.meta_description",
+      "title": "t:feature/iphone-notification-capture.title",
+      "intro": "t:feature/iphone-notification-capture.intro",
+      "steps": [
+        {
+          "title": "t:feature/iphone-notification-capture.steps.0.title",
+          "description": "t:feature/iphone-notification-capture.steps.0.description"
+        },
+        {
+          "title": "t:feature/iphone-notification-capture.steps.1.title",
+          "description": "t:feature/iphone-notification-capture.steps.1.description"
+        },
+        {
+          "title": "t:feature/iphone-notification-capture.steps.2.title",
+          "description": "t:feature/iphone-notification-capture.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/iphone-notification-capture.items.0.title",
+          "description": "t:feature/iphone-notification-capture.items.0.description"
+        },
+        {
+          "title": "t:feature/iphone-notification-capture.items.1.title",
+          "description": "t:feature/iphone-notification-capture.items.1.description"
+        },
+        {
+          "title": "t:feature/iphone-notification-capture.items.2.title",
+          "description": "t:feature/iphone-notification-capture.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/iphone-notification-capture.faq.0.question",
+          "answer": "t:feature/iphone-notification-capture.faq.0.answer"
+        },
+        {
+          "question": "t:feature/iphone-notification-capture.faq.1.question",
+          "answer": "t:feature/iphone-notification-capture.faq.1.answer"
+        },
+        {
+          "question": "t:feature/iphone-notification-capture.faq.2.question",
+          "answer": "t:feature/iphone-notification-capture.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/apple-pay-tracking",
+        "/features/android-notification-capture",
+        "/apple-wallet-budgeting-app",
+        "/help/automatically-track-transactions-from-iphone-notifications-moneko"
+      ],
+      "store": "ios"
+    },
+    "android-notification-capture": {
+      "platforms": "t:feature-page.platforms_android7",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_android_notification_capture",
+      "meta_title": "t:feature/android-notification-capture.meta_title",
+      "meta_description": "t:feature/android-notification-capture.meta_description",
+      "title": "t:feature/android-notification-capture.title",
+      "intro": "t:feature/android-notification-capture.intro",
+      "steps": [
+        {
+          "title": "t:feature/android-notification-capture.steps.0.title",
+          "description": "t:feature/android-notification-capture.steps.0.description"
+        },
+        {
+          "title": "t:feature/android-notification-capture.steps.1.title",
+          "description": "t:feature/android-notification-capture.steps.1.description"
+        },
+        {
+          "title": "t:feature/android-notification-capture.steps.2.title",
+          "description": "t:feature/android-notification-capture.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/android-notification-capture.items.0.title",
+          "description": "t:feature/android-notification-capture.items.0.description"
+        },
+        {
+          "title": "t:feature/android-notification-capture.items.1.title",
+          "description": "t:feature/android-notification-capture.items.1.description"
+        },
+        {
+          "title": "t:feature/android-notification-capture.items.2.title",
+          "description": "t:feature/android-notification-capture.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/android-notification-capture.faq.0.question",
+          "answer": "t:feature/android-notification-capture.faq.0.answer"
+        },
+        {
+          "question": "t:feature/android-notification-capture.faq.1.question",
+          "answer": "t:feature/android-notification-capture.faq.1.answer"
+        },
+        {
+          "question": "t:feature/android-notification-capture.faq.2.question",
+          "answer": "t:feature/android-notification-capture.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/iphone-notification-capture",
+        "/features/bank-sync",
+        "/android-expense-tracker",
+        "/help/automatically-track-android-notifications-moneko"
+      ],
+      "store": "android"
+    },
+    "apple-pay-tracking": {
+      "platforms": "t:feature-page.platforms_iphone17",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_apple_pay_tracking",
+      "meta_title": "t:feature/apple-pay-tracking.meta_title",
+      "meta_description": "t:feature/apple-pay-tracking.meta_description",
+      "title": "t:feature/apple-pay-tracking.title",
+      "intro": "t:feature/apple-pay-tracking.intro",
+      "steps": [
+        {
+          "title": "t:feature/apple-pay-tracking.steps.0.title",
+          "description": "t:feature/apple-pay-tracking.steps.0.description"
+        },
+        {
+          "title": "t:feature/apple-pay-tracking.steps.1.title",
+          "description": "t:feature/apple-pay-tracking.steps.1.description"
+        },
+        {
+          "title": "t:feature/apple-pay-tracking.steps.2.title",
+          "description": "t:feature/apple-pay-tracking.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/apple-pay-tracking.items.0.title",
+          "description": "t:feature/apple-pay-tracking.items.0.description"
+        },
+        {
+          "title": "t:feature/apple-pay-tracking.items.1.title",
+          "description": "t:feature/apple-pay-tracking.items.1.description"
+        },
+        {
+          "title": "t:feature/apple-pay-tracking.items.2.title",
+          "description": "t:feature/apple-pay-tracking.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/apple-pay-tracking.faq.0.question",
+          "answer": "t:feature/apple-pay-tracking.faq.0.answer"
+        },
+        {
+          "question": "t:feature/apple-pay-tracking.faq.1.question",
+          "answer": "t:feature/apple-pay-tracking.faq.1.answer"
+        },
+        {
+          "question": "t:feature/apple-pay-tracking.faq.2.question",
+          "answer": "t:feature/apple-pay-tracking.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/iphone-notification-capture",
+        "/features/widgets-and-siri",
+        "/apple-wallet-budgeting-app",
+        "/help/automatically-track-apple-pay-transactions-moneko"
+      ],
+      "store": "ios"
+    },
+    "email-forwarding": {
+      "platforms": "t:feature-page.platforms_email",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_email_forwarding",
+      "meta_title": "t:feature/email-forwarding.meta_title",
+      "meta_description": "t:feature/email-forwarding.meta_description",
+      "title": "t:feature/email-forwarding.title",
+      "intro": "t:feature/email-forwarding.intro",
+      "steps": [
+        {
+          "title": "t:feature/email-forwarding.steps.0.title",
+          "description": "t:feature/email-forwarding.steps.0.description"
+        },
+        {
+          "title": "t:feature/email-forwarding.steps.1.title",
+          "description": "t:feature/email-forwarding.steps.1.description"
+        },
+        {
+          "title": "t:feature/email-forwarding.steps.2.title",
+          "description": "t:feature/email-forwarding.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/email-forwarding.items.0.title",
+          "description": "t:feature/email-forwarding.items.0.description"
+        },
+        {
+          "title": "t:feature/email-forwarding.items.1.title",
+          "description": "t:feature/email-forwarding.items.1.description"
+        },
+        {
+          "title": "t:feature/email-forwarding.items.2.title",
+          "description": "t:feature/email-forwarding.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/email-forwarding.faq.0.question",
+          "answer": "t:feature/email-forwarding.faq.0.answer"
+        },
+        {
+          "question": "t:feature/email-forwarding.faq.1.question",
+          "answer": "t:feature/email-forwarding.faq.1.answer"
+        },
+        {
+          "question": "t:feature/email-forwarding.faq.2.question",
+          "answer": "t:feature/email-forwarding.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/receipt-scanner",
+        "/features/import-export",
+        "/email-based-budgeting",
+        "/help/how-to-track-email-receipts-and-online-purchases"
+      ]
+    },
+    "telegram-assistant": {
+      "platforms": "t:feature-page.platforms_telegram",
+      "plan": "t:feature-page.plan_bank",
+      "name": "t:feature-page.name_telegram_assistant",
+      "meta_title": "t:feature/telegram-assistant.meta_title",
+      "meta_description": "t:feature/telegram-assistant.meta_description",
+      "title": "t:feature/telegram-assistant.title",
+      "intro": "t:feature/telegram-assistant.intro",
+      "steps": [
+        {
+          "title": "t:feature/telegram-assistant.steps.0.title",
+          "description": "t:feature/telegram-assistant.steps.0.description"
+        },
+        {
+          "title": "t:feature/telegram-assistant.steps.1.title",
+          "description": "t:feature/telegram-assistant.steps.1.description"
+        },
+        {
+          "title": "t:feature/telegram-assistant.steps.2.title",
+          "description": "t:feature/telegram-assistant.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/telegram-assistant.items.0.title",
+          "description": "t:feature/telegram-assistant.items.0.description"
+        },
+        {
+          "title": "t:feature/telegram-assistant.items.1.title",
+          "description": "t:feature/telegram-assistant.items.1.description"
+        },
+        {
+          "title": "t:feature/telegram-assistant.items.2.title",
+          "description": "t:feature/telegram-assistant.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/telegram-assistant.faq.0.question",
+          "answer": "t:feature/telegram-assistant.faq.0.answer"
+        },
+        {
+          "question": "t:feature/telegram-assistant.faq.1.question",
+          "answer": "t:feature/telegram-assistant.faq.1.answer"
+        },
+        {
+          "question": "t:feature/telegram-assistant.faq.2.question",
+          "answer": "t:feature/telegram-assistant.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/whatsapp-assistant",
+        "/telegram-budgeting-app",
+        "/features/household-mode",
+        "/help/log-expenses-via-whatsapp-telegram-moneko"
+      ]
+    },
+    "ai-expense-logging": {
+      "platforms": "t:feature-page.platforms_all",
+      "plan": "t:feature-page.plan_free",
+      "name": "t:feature-page.name_ai_expense_logging",
+      "meta_title": "t:feature/ai-expense-logging.meta_title",
+      "meta_description": "t:feature/ai-expense-logging.meta_description",
+      "title": "t:feature/ai-expense-logging.title",
+      "intro": "t:feature/ai-expense-logging.intro",
+      "steps": [
+        {
+          "title": "t:feature/ai-expense-logging.steps.0.title",
+          "description": "t:feature/ai-expense-logging.steps.0.description"
+        },
+        {
+          "title": "t:feature/ai-expense-logging.steps.1.title",
+          "description": "t:feature/ai-expense-logging.steps.1.description"
+        },
+        {
+          "title": "t:feature/ai-expense-logging.steps.2.title",
+          "description": "t:feature/ai-expense-logging.steps.2.description"
+        }
+      ],
+      "items": [
+        {
+          "title": "t:feature/ai-expense-logging.items.0.title",
+          "description": "t:feature/ai-expense-logging.items.0.description"
+        },
+        {
+          "title": "t:feature/ai-expense-logging.items.1.title",
+          "description": "t:feature/ai-expense-logging.items.1.description"
+        },
+        {
+          "title": "t:feature/ai-expense-logging.items.2.title",
+          "description": "t:feature/ai-expense-logging.items.2.description"
+        }
+      ],
+      "faq": [
+        {
+          "question": "t:feature/ai-expense-logging.faq.0.question",
+          "answer": "t:feature/ai-expense-logging.faq.0.answer"
+        },
+        {
+          "question": "t:feature/ai-expense-logging.faq.1.question",
+          "answer": "t:feature/ai-expense-logging.faq.1.answer"
+        },
+        {
+          "question": "t:feature/ai-expense-logging.faq.2.question",
+          "answer": "t:feature/ai-expense-logging.faq.2.answer"
+        }
+      ],
+      "related": [
+        "/features/voice-expense-tracker",
+        "/features/receipt-scanner",
+        "/features/whatsapp-assistant",
+        "/help/how-to-log-expense-moneko"
+      ]
+    }
+  }
+}
