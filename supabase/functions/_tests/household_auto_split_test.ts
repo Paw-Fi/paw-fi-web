@@ -980,6 +980,31 @@ Deno.test(
   },
 );
 
+// The payer is who the others owe: a payer who is not in the Space is refused,
+// never replaced by the Space's first member.
+Deno.test("a payer who is not a member of the Space is refused", () => {
+  const build = (payerUserId: string) =>
+    buildHouseholdSplitRecords({
+      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      transactionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      payerUserId,
+      amountCents: 1200,
+      currency: "EUR",
+      description: null,
+      members,
+      customSplits: null,
+    });
+  const refused = build("99999999-9999-4999-8999-999999999999");
+  assertEquals(refused, {
+    ok: false,
+    code: "PAYER_NOT_MEMBER",
+    error: "Payer must be a current household member",
+  });
+  const saved = build(members[2].user_id);
+  if (!saved.ok) throw new Error(saved.error);
+  assertEquals(saved.group.payer_user_id, members[2].user_id);
+});
+
 // The lines of a deleted account are gone, and splits from before 2026 can be
 // a cent or two off their total. An edit then divides the amount among those
 // who are left, in their proportions, as households_fit_splits_to_members_v1

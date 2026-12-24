@@ -31,14 +31,18 @@ for (const fixture of fixtures) {
   });
 }
 
-test("stable rounding does not change the existing positional invalid-payer fallback", () => {
-  const result=buildHouseholdSplitRecords({householdId:"household",transactionId:"new-expense",
-    payerUserId:"not-a-member",amountCents:10,currency:"EUR",description:null,
+// A payer who is not in the Space used to become its first member (release
+// audit L-7); the rounding by stable ID never depended on who paid.
+test("stable rounding keeps the named payer, and a payer outside the Space is refused", () => {
+  const build=payerUserId=>buildHouseholdSplitRecords({householdId:"household",transactionId:"new-expense",
+    payerUserId,amountCents:10,currency:"EUR",description:null,
     members:[{user_id:"user-c"},{user_id:"user-b"},{user_id:"user-a"}],customSplits:null});
+  const result=build("user-b");
   assert.equal(result.ok,true);
-  assert.equal(result.group.payer_user_id,"user-c");
+  assert.equal(result.group.payer_user_id,"user-b");
   assert.deepEqual(Object.fromEntries(result.lines.map(line=>[line.user_id,line.amount_cents])),
     {"user-a":4,"user-b":3,"user-c":3});
+  assert.deepEqual(build("not-a-member"),{ok:false,code:"PAYER_NOT_MEMBER",error:"Payer must be a current household member"});
 });
 
 // B14: both apps show and project these splits before the server saves them.

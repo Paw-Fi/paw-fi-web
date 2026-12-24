@@ -887,6 +887,14 @@ export function buildHouseholdSplitRecords({
       error: "Household must have members before a split can be created",
     };
   }
+  // Never someone else instead: the payer is who the others owe.
+  if (!memberIds.includes(payerUserId)) {
+    return {
+      ok: false,
+      code: "PAYER_NOT_MEMBER",
+      error: "Payer must be a current household member",
+    };
+  }
 
   if (
     customSplits &&
@@ -1009,9 +1017,7 @@ export function buildHouseholdSplitRecords({
       id: splitGroupId,
       household_id: householdId,
       expense_id: transactionId,
-      payer_user_id: memberIds.includes(payerUserId)
-        ? payerUserId
-        : memberIdsFromRows(members, false)[0],
+      payer_user_id: payerUserId,
       split_type: splitType,
       currency,
       total_amount_cents: amountCents,
