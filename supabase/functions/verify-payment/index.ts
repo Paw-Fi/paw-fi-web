@@ -22,6 +22,7 @@ import {
   resolveRecurringPaymentEntitlement,
 } from "../shared/verify-payment-entitlement.ts";
 import { reconcileHouseholdSubscriptionLifecycle } from "../shared/household-subscription-lifecycle.ts";
+import { isLifetimePaymentRefunded } from "../shared/lifetime-payment-refund.ts";
 
 const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -452,6 +453,56 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           },
         );
+      }
+
+      // The checkout stays "paid" after a refund, and this link can be opened
+      // again at any time. A refunded payment must not grant Lifetime again.
+      const refundablePaymentIntentId =
+        typeof session.payment_intent === "string"
+          ? session.payment_intent
+          : session.payment_intent?.id ?? null;
+      if (refundablePaymentIntentId) {
+        let paymentRefunded: boolean;
+        try {
+          paymentRefunded = await isLifetimePaymentRefunded(
+            stripe,
+            refundablePaymentIntentId,
+          );
+        } catch (refundLookupError) {
+          // Unknown is not "refunded": a buyer who paid gets Lifetime on the
+          // next try (or from the webhook), never a final "no".
+          reportVerifyPaymentError(
+            "lookup_lifetime_payment_refund",
+            refundLookupError,
+            { sessionId, callerUserId: userId },
+            { severity: "warning" },
+          );
+          return new Response(
+            JSON.stringify({
+              error:
+                "Payment verification is temporarily unavailable. Please try again.",
+              code: "PAYMENT_VERIFICATION_UNAVAILABLE",
+              retryable: true,
+            }),
+            {
+              status: 503,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+        if (paymentRefunded) {
+          return new Response(
+            JSON.stringify({
+              verified: false,
+              error: "This payment was refunded.",
+              code: "PAYMENT_REFUNDED",
+            }),
+            {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
       }
 
       const plan = "lifetime";
