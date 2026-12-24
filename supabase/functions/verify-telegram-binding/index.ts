@@ -156,6 +156,35 @@ async function sendTelegramPhoto(
   return res.ok;
 }
 
+/**
+ * The chat's name as Telegram shows it: a person's name or a group's title.
+ * Null when Telegram does not answer or the chat has no name.
+ */
+async function loadTelegramChatName(
+  token: string,
+  chatId: number,
+): Promise<string | null> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/getChat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId }),
+    });
+    if (!res.ok) return null;
+    const chat = (await res.json())?.result;
+    const name = [chat?.title, chat?.first_name, chat?.last_name]
+      .filter((part) => typeof part === "string" && part.trim())
+      .join(" ");
+    if (name) return name;
+    return typeof chat?.username === "string" && chat.username
+      ? `@${chat.username}`
+      : null;
+  } catch (error) {
+    console.error("Failed to load Telegram chat:", error);
+    return null;
+  }
+}
+
 Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request) => {
   const cors = getCorsHeaders(req.headers.get("Origin") ?? undefined);
   if (req.method === "OPTIONS") {
@@ -174,7 +203,7 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
   const TELEGRAM_BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!;
 
   try {
-    const { code } = await req.json();
+    const { code, preview } = await req.json();
     const codeStr = code ? String(code).trim() : "";
     if (!codeStr) {
       return new Response(
@@ -236,6 +265,38 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
           headers: { ...cors, "Content-Type": "application/json" },
         },
       );
+    }
+
+    // Preview: say which chat this code would link, so the app can ask the
+    // user first. Nothing is claimed or linked, and only the chat's name
+    // leaves the server.
+    if (preview === true) {
+      const previewChatId = Number(
+        String(verification.subject || "").replace("telegram:", ""),
+      );
+      const chatName = Number.isFinite(previewChatId)
+        ? await loadTelegramChatName(TELEGRAM_BOT_TOKEN, previewChatId)
+        : null;
+      if (!chatName) {
+        await reportEdgeFunctionError({
+          functionName: "verify-telegram-binding",
+          error: new Error("Telegram chat name unavailable"),
+          phase: "preview_chat_lookup",
+          userId: user.id,
+          context: { isValidChatId: Number.isFinite(previewChatId) },
+        });
+        return new Response(
+          JSON.stringify({ error: "Failed to load Telegram chat" }),
+          {
+            status: 502,
+            headers: { ...cors, "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify({ preview: true, chatName }), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
     }
 
     const { data: claimedVerification, error: claimError } = await supabase

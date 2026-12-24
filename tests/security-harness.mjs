@@ -206,7 +206,8 @@ export function createScriptedClient(options = {}) {
  * Loads `entry` (a path under supabase/functions) and returns `send`.
  * Options: client (from createScriptedClient), env, externals (exports for
  * non-relative imports, by specifier), stubs (exports for relative modules,
- * by path under supabase/functions).
+ * by path under supabase/functions), fetch (answers network requests; without
+ * it any request fails the test).
  */
 export async function loadHandler(entry, options = {}) {
   const entryHref = href(entry);
@@ -285,9 +286,9 @@ export async function loadHandler(entry, options = {}) {
         handler = fn;
       },
     },
-    fetch: () => {
+    fetch: options.fetch ?? (() => {
       throw new Error("Unexpected network request");
-    },
+    }),
   });
 
   const instances = new Map();

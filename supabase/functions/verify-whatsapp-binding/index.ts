@@ -122,6 +122,12 @@ async function mergeContacts(
   return true;
 }
 
+/** The last four digits of a phone number: enough to recognise it by. */
+function lastDigits(phone: string): string {
+  return [...phone].filter((char) => char >= "0" && char <= "9").slice(-4)
+    .join("");
+}
+
 Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request) => {
   const cors = getCorsHeaders(req.headers.get("Origin") ?? undefined);
   if (req.method === "OPTIONS") {
@@ -148,7 +154,7 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
   const TWILIO_WHATSAPP_FROM = Deno.env.get("TWILIO_WHATSAPP_FROM");
 
   try {
-    const { code } = await req.json();
+    const { code, preview } = await req.json();
 
     // Convert code to string and validate
     const codeStr = code ? String(code).trim() : "";
@@ -278,6 +284,28 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
         status: 403,
         headers: { ...cors, "Content-Type": "application/json" },
       });
+    }
+
+    // Preview: say which number this code would link, so the app can ask
+    // the user first. Nothing is claimed or linked, and only the last digits
+    // leave the server.
+    if (preview === true) {
+      const phoneLastDigits = lastDigits(
+        String(verification.phone_e164 || verification.subject || ""),
+      );
+      if (!phoneLastDigits) {
+        return new Response(JSON.stringify({ error: "Missing phone number" }), {
+          status: 500,
+          headers: { ...cors, "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ preview: true, phoneLastDigits }),
+        {
+          status: 200,
+          headers: { ...cors, "Content-Type": "application/json" },
+        },
+      );
     }
 
     // Claim the verification atomically (idempotent / race-safe).
