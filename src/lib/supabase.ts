@@ -59,13 +59,10 @@ const getEnvVariable = (key: string): string => {
     }
   }
 
-  // Hardcoded fallbacks as absolute last resort
-  // These should match the values in your production environment
+  // Last resort for the address only. The public key has no fallback: it
+  // comes from the build (VITE_SUPABASE_ANON_KEY holds the publishable key).
   if (key === "VITE_SUPABASE_URL") {
     return "https://pbopcsmrcykdzbilpilf.supabase.co";
-  }
-  if (key === "VITE_SUPABASE_ANON_KEY") {
-    return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBib3Bjc21yY3lrZHpiaWxwaWxmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDQxODczMzAsImV4cCI6MjA1OTc2MzMzMH0.oPnodbMGz5seQf-pHIP8gtanD62d-mhRjvhRhPDYPzA";
   }
 
   return "";
