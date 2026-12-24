@@ -5,6 +5,7 @@
 // it reads or writes anything. These run the real handlers and the real caller
 // checks (shared/auth.ts, shared/notification-delivery.ts).
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { describeTrip, loadModule, scriptedSupabase } from "./verify-harness.mjs";
 
@@ -266,4 +267,37 @@ test("an import job request without the internal key is refused before anything 
   }
   // Not even with the caller's own token: a job request has no caller to read for.
   assert.deepEqual(supabase.requests.filter((request) => request.kind !== "auth").map(describeTrip), []);
+});
+
+
+// The gateway setting of every function, as supabase/config.toml states it.
+// The local stack applies it, and the release script deploys with the same list.
+function gatewayCheckSettings() {
+  const settings = {};
+  let name = null;
+  for (const line of readFileSync(new URL("../supabase/config.toml", import.meta.url), "utf8").split("\n")) {
+    const text = line.trim();
+    if (text.startsWith("[")) {
+      name = text.startsWith("[functions.") && text.endsWith("]") ? text.slice("[functions.".length, -1) : null;
+    } else if (name && text.split("=", 1)[0].trim() === "verify_jwt") {
+      settings[name] = text.split("=")[1].trim();
+    }
+  }
+  return settings;
+}
+
+test("every function that Moneko's own servers call runs without the gateway's JWT check", () => {
+  // Their callers send the internal key and no session. With the check on,
+  // the gateway refuses them before the function runs.
+  const settings = gatewayCheckSettings();
+  for (const name of Object.keys(functions)) {
+    assert.equal(settings[name], "false", `${name} needs verify_jwt = false in supabase/config.toml`);
+  }
+});
+
+test("only functions that exist are listed without the gateway's JWT check", () => {
+  for (const [name, value] of Object.entries(gatewayCheckSettings())) {
+    assert(value === "true" || value === "false", `${name}: ${value}`);
+    assert(existsSync(new URL(`../supabase/functions/${name}/index.ts`, import.meta.url)), `${name} is not a function in this repository`);
+  }
 });

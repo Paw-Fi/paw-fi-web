@@ -177,3 +177,144 @@ verify_jwt = false
 
 [functions.save-wallet-transaction]
 verify_jwt = false
+
+# Every function below, like the ones above, runs without the gateway's JWT
+# check and is deployed with --no-verify-jwt (deploy-release-6.0.5.sh carries
+# the same list). The new Supabase keys are not JWTs, so a job, the database,
+# a bot, the import worker, another function or a provider cannot pass that
+# check; each function checks its caller in its own code instead.
+# tests/server-only-callers.test.mjs holds the refusal tests.
+
+# Called by Moneko's own servers only (a scheduled job, the database, the
+# import worker, another function). They accept the internal key and nothing
+# else.
+[functions.bank-sync-processor]
+verify_jwt = false
+
+[functions.edge-error-digest]
+verify_jwt = false
+
+[functions.file-import-maintenance]
+verify_jwt = false
+
+[functions.households-process-invite-reminders]
+verify_jwt = false
+
+[functions.merchant-resolution-worker]
+verify_jwt = false
+
+[functions.plaid-maintenance]
+verify_jwt = false
+
+[functions.plaid-user-offboarding-cleanup]
+verify_jwt = false
+
+[functions.process-subscription-followup-emails]
+verify_jwt = false
+
+[functions.reset-financial-storage-cleanup]
+verify_jwt = false
+
+[functions.send-email]
+verify_jwt = false
+
+[functions.subscription-founder-followup]
+verify_jwt = false
+
+# Called by the apps with a user's session and by the WhatsApp and Telegram
+# assistants, the payment capture or the bank sync with the internal key.
+# Each verifies the session through Supabase Auth itself.
+[functions.analyze-expense]
+verify_jwt = false
+
+[functions.confirm-recurring-occurrence]
+verify_jwt = false
+
+[functions.create-wallet-transfer]
+verify_jwt = false
+
+[functions.delete-expense]
+verify_jwt = false
+
+[functions.delete-recurring-template]
+verify_jwt = false
+
+[functions.list-recurring-occurrences]
+verify_jwt = false
+
+[functions.plaid-sync-transactions]
+verify_jwt = false
+
+[functions.recurring-lifecycle]
+verify_jwt = false
+
+[functions.recurring-read]
+verify_jwt = false
+
+[functions.save-expense]
+verify_jwt = false
+
+[functions.save-income]
+verify_jwt = false
+
+[functions.save-transactions-batch]
+verify_jwt = false
+
+[functions.save-wallet]
+verify_jwt = false
+
+[functions.skip-recurring-occurrence]
+verify_jwt = false
+
+[functions.unconfirm-recurring-occurrence]
+verify_jwt = false
+
+[functions.update-expense]
+verify_jwt = false
+
+[functions.update-preferred-language]
+verify_jwt = false
+
+[functions.update-recurring-occurrence]
+verify_jwt = false
+
+[functions.update-transactions-batch]
+verify_jwt = false
+
+[functions.update-wallet]
+verify_jwt = false
+
+[functions.wallets-overview]
+verify_jwt = false
+
+# Called by a provider (signature or the provider's own lookup) or by a
+# visitor who is not signed in (a secret link, a code, a payment reference).
+[functions.app-store-notifications]
+verify_jwt = false
+
+[functions.create-checkout-session-by-email]
+verify_jwt = false
+
+[functions.households-validate-invite]
+verify_jwt = false
+
+[functions.plaid-webhook]
+verify_jwt = false
+
+[functions.resend-inbound-webhook]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.telegram-ai-bot]
+verify_jwt = false
+
+[functions.twilio-whatsapp-ai-bot]
+verify_jwt = false
+
+[functions.validate-referral-code]
+verify_jwt = false
+
+[functions.verify-payment]
+verify_jwt = false
