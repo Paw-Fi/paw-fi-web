@@ -153,6 +153,10 @@ verify_jwt = false
 [functions.pockets-month-review-notifications]
 verify_jwt = false
 
+# Called by the database (pg_net) with the internal secret only.
+[functions.stripe-user-offboarding-cleanup]
+verify_jwt = false
+
 [functions.creator-notification-delivery-health]
 verify_jwt = true
 

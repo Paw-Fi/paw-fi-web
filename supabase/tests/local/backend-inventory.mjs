@@ -111,6 +111,7 @@ export const liveSuites = {
   ],
   "internal-endpoints.local.mjs": [
     "file-import-maintenance", "reset-financial-storage-cleanup", "plaid-user-offboarding-cleanup",
+    "stripe-user-offboarding-cleanup",
     "merchant-resolution-worker", "process-subscription-followup-emails", "send-email", "expense-daily-nudges",
     "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
     "households-send-nudge", "households-process-invite-reminders",

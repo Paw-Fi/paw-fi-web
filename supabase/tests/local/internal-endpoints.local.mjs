@@ -10,6 +10,7 @@ const serviceOnly = [
   { endpoint: "file-import-maintenance", status: 403, body: {} },
   { endpoint: "reset-financial-storage-cleanup", status: 401, body: { userId: "{victim}" } },
   { endpoint: "plaid-user-offboarding-cleanup", status: 401, body: { userId: "{victim}" } },
+  { endpoint: "stripe-user-offboarding-cleanup", status: 401, body: {}, noGatewayJwt: true },
   { endpoint: "merchant-resolution-worker", status: 401, body: {} },
   { endpoint: "process-subscription-followup-emails", status: 401, body: {} },
   { endpoint: "send-email", status: 401, body: { type: "direct", to: "victim@example.test", subject: "x", html: "<b>x</b>" } },
