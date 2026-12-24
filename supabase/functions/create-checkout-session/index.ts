@@ -42,6 +42,7 @@ import {
   resolveRegionalCheckoutMarket,
 } from "../shared/regional-checkout.ts";
 import { resolveRegionalPriceId } from "../shared/regional-stripe-price.ts";
+import { hasRunningStorePurchase } from "../shared/store-managed-subscription.ts";
 import { buildCheckoutRedirectUrls } from "../shared/checkout-redirect.ts";
 import {
   checkoutVerificationPersistenceErrorResponse,
@@ -370,14 +371,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
 
     // Prevent creating a Stripe checkout when the active subscription is managed by IAP.
     // We cannot cancel App Store / Play Store subscriptions from Stripe, so this avoids double billing.
-    if (
-      existingSub &&
-      (existingSub as any).provider &&
-      (existingSub as any).provider !== "stripe" &&
-      ["active", "trialing", "past_due", "paused"].includes(
-        String((existingSub as any).status || ""),
-      )
-    ) {
+    if (hasRunningStorePurchase(existingSub)) {
       return new Response(
         JSON.stringify({
           error:

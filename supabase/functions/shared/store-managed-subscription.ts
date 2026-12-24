@@ -1,25 +1,42 @@
 import { corsHeaders } from "./cors.ts";
 
-/** Statuses in which a store purchase is still running, as checkout reads them. */
+type SubscriptionRow =
+  | { provider?: string | null; plan?: string | null; status?: string | null }
+  | null
+  | undefined;
+
+/** Statuses in which a purchase is still running. */
 const RUNNING_STATUSES = ["active", "trialing", "past_due", "paused"];
 
 /**
- * A recurring purchase made in the App Store or Play Store. Stripe has no
- * subscription for it, so it can only be cancelled or changed in the store.
- * A store Lifetime is not recurring and keeps its own answers.
+ * A purchase made in the App Store or Play Store that is still running. It is
+ * billed by the store, so a Stripe checkout next to it would bill twice.
+ *
+ * A row on the free plan holds no purchase, whichever store its last one came
+ * from: that purchase has ended or moved to another account. The Stripe
+ * webhook and verify-payment read such a row the same way.
  */
-export function isStoreManagedSubscription(
-  subscription:
-    | { provider?: string | null; plan?: string | null; status?: string | null }
-    | null
-    | undefined,
+export function hasRunningStorePurchase(
+  subscription: SubscriptionRow,
 ): boolean {
   return Boolean(
     subscription?.provider &&
       subscription.provider !== "stripe" &&
-      subscription.plan !== "lifetime" &&
+      subscription.plan !== "free" &&
       RUNNING_STATUSES.includes(String(subscription.status ?? "")),
   );
+}
+
+/**
+ * A recurring purchase made in a store. Stripe has no subscription for it, so
+ * it can only be cancelled or changed in the store. A store Lifetime is not
+ * recurring and keeps its own answers.
+ */
+export function isStoreManagedSubscription(
+  subscription: SubscriptionRow,
+): boolean {
+  return hasRunningStorePurchase(subscription) &&
+    subscription?.plan !== "lifetime";
 }
 
 /** The answer checkout gives for a store purchase, with the same code. */
