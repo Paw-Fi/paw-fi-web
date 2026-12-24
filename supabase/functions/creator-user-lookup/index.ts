@@ -14,6 +14,7 @@ import {
 import { getCorsHeaders } from "../shared/cors.ts";
 import { normalizeLookupEmail } from "../shared/creator-user-lookup.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { stripeAmountToNumber } from "../shared/stripe-amount.ts";
 
 interface LookupRequest {
   email?: string | null;
@@ -572,8 +573,8 @@ function sanitizeStripeInvoice(invoice: Stripe.Invoice) {
     id: invoice.id,
     number: invoice.number,
     status: invoice.status,
-    amountPaid: centsToMajor(invoice.amount_paid),
-    amountDue: centsToMajor(invoice.amount_due),
+    amountPaid: stripeAmountToNumber(invoice.amount_paid, invoice.currency),
+    amountDue: stripeAmountToNumber(invoice.amount_due, invoice.currency),
     currency: invoice.currency,
     created: toIsoFromStripeSeconds(invoice.created),
     hostedInvoiceUrl: invoice.hosted_invoice_url,
@@ -609,9 +610,15 @@ function sanitizeStripeCharge(charge: Stripe.Charge) {
     paid: charge.paid,
     refunded: charge.refunded,
     disputed: charge.disputed,
-    amount: centsToMajor(charge.amount),
-    amountCaptured: centsToMajor(charge.amount_captured),
-    amountRefunded: centsToMajor(charge.amount_refunded),
+    amount: stripeAmountToNumber(charge.amount, charge.currency),
+    amountCaptured: stripeAmountToNumber(
+      charge.amount_captured,
+      charge.currency,
+    ),
+    amountRefunded: stripeAmountToNumber(
+      charge.amount_refunded,
+      charge.currency,
+    ),
     currency: charge.currency,
     created: toIsoFromStripeSeconds(charge.created),
     receiptUrl: charge.receipt_url,
@@ -619,10 +626,6 @@ function sanitizeStripeCharge(charge: Stripe.Charge) {
       ? charge.payment_method
       : null,
   };
-}
-
-function centsToMajor(value: number) {
-  return value / 100;
 }
 
 function toIsoFromStripeSeconds(value: number | null | undefined) {

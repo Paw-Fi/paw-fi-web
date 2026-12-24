@@ -19,6 +19,7 @@ import {
   isStoreManagedSubscription,
   storeManagedSubscriptionResponse,
 } from "../shared/store-managed-subscription.ts";
+import { stripeAmountToFixed } from "../shared/stripe-amount.ts";
 
 // Initialize Stripe with your secret key
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -358,7 +359,7 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
           immediateCharge: price.unit_amount || 0,
           currency: price.currency,
           message: `You'll be charged ${
-            ((price.unit_amount || 0) / 100).toFixed(2)
+            stripeAmountToFixed(price.unit_amount || 0, price.currency)
           } ${price.currency.toUpperCase()} ${
             newBillingInterval === "monthly" ? "per month" : "per year"
           }`,
@@ -455,6 +456,10 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
         0,
       );
 
+      // Amounts as Stripe charges them: "10.99" for cents, "890" for yen.
+      const written = (amount: number) =>
+        stripeAmountToFixed(amount, upcomingInvoice.currency);
+
       // Determine billing behavior
       let billingBehavior = changePolicy.billingBehavior;
       let message = "";
@@ -463,18 +468,18 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
         // Upgrades: immediate charge with proration
         message = totalProration > 0
           ? `You'll be charged ${
-            (upcomingInvoice.amount_due / 100).toFixed(2)
+            written(upcomingInvoice.amount_due)
           } ${upcomingInvoice.currency.toUpperCase()} immediately (including prorated ${
-            (totalProration / 100).toFixed(2)
+            written(totalProration)
           } ${upcomingInvoice.currency.toUpperCase()} credit for unused time). Your subscription will renew at ${
-            (newRecurringAmount / 100).toFixed(2)
+            written(newRecurringAmount)
           } ${upcomingInvoice.currency.toUpperCase()} ${
             newBillingInterval === "monthly" ? "per month" : "per year"
           }.`
           : `You'll be charged ${
-            (upcomingInvoice.amount_due / 100).toFixed(2)
+            written(upcomingInvoice.amount_due)
           } ${upcomingInvoice.currency.toUpperCase()} immediately. Your subscription will renew at ${
-            (newRecurringAmount / 100).toFixed(2)
+            written(newRecurringAmount)
           } ${upcomingInvoice.currency.toUpperCase()} ${
             newBillingInterval === "monthly" ? "per month" : "per year"
           }.`;
@@ -486,14 +491,14 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
         ).toLocaleDateString();
         message = totalProration < 0
           ? `Your plan will change to ${newPlan} on ${periodEnd}. You'll receive a credit of ${
-            Math.abs(totalProration / 100).toFixed(2)
+            written(Math.abs(totalProration))
           } ${upcomingInvoice.currency.toUpperCase()} applied to your next invoice. New rate: ${
-            (newRecurringAmount / 100).toFixed(2)
+            written(newRecurringAmount)
           } ${upcomingInvoice.currency.toUpperCase()} ${
             newBillingInterval === "monthly" ? "per month" : "per year"
           }.`
           : `Your plan will change to ${newPlan} on ${periodEnd}. New rate: ${
-            (newRecurringAmount / 100).toFixed(2)
+            written(newRecurringAmount)
           } ${upcomingInvoice.currency.toUpperCase()} ${
             newBillingInterval === "monthly" ? "per month" : "per year"
           }.`;
@@ -505,9 +510,9 @@ serve(withEdgeErrorReporting("preview-subscription-change", withCors(async (req)
           // Billing interval change: immediate charge
           message =
             `Switching to ${newBillingInterval} billing. You'll be charged ${
-              (upcomingInvoice.amount_due / 100).toFixed(2)
+              written(upcomingInvoice.amount_due)
             } ${upcomingInvoice.currency.toUpperCase()} immediately (including prorated credit for unused time). New rate: ${
-              (newRecurringAmount / 100).toFixed(2)
+              written(newRecurringAmount)
             } ${upcomingInvoice.currency.toUpperCase()} ${
               newBillingInterval === "monthly" ? "per month" : "per year"
             }.`;

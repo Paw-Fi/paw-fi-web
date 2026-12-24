@@ -43,6 +43,7 @@ function subscriber({ currency = "eur", price = "price_reg_m", catalogSynced = t
       current_period_end: "2027-01-12T00:00:00+00:00", cancel_at_period_end: false,
     },
     itemPrice: price,
+    invoices: [],
     changes: [],
     saved: [],
     sessionConfig: null,
@@ -99,7 +100,7 @@ function subscriber({ currency = "eur", price = "price_reg_m", catalogSynced = t
       },
     };
     invoices = {
-      list: async () => ({ data: [] }),
+      list: async () => ({ data: structuredClone(state.invoices) }),
       // Stripe bills the new price in the subscription's own currency.
       createPreview: async ({ subscription_details }) => {
         const amount = priceFor(subscription_details.items[0].price);
@@ -267,4 +268,31 @@ test("an App Store subscriber gets no Stripe prices on the membership page", asy
   const page = await subscriber({ provider: "app_store" }).membershipPage();
   assert.equal(page.status, 200);
   assert.equal(page.body.plan_prices ?? null, null);
+});
+
+// Yen have no smaller unit: Stripe sends 890 for 890 yen, and 499 for 4.99 euros (audit L-12).
+for (const [who, currency, paid, shown, sentence] of [
+  ["a yen subscriber", "jpy", 890, 890, "You'll be charged 5100 JPY immediately (including prorated credit for unused time). New rate: 5300 JPY per year."],
+  ["a euro subscriber", "eur", 499, 4.99, "You'll be charged 27.99 EUR immediately (including prorated credit for unused time). New rate: 29.99 EUR per year."],
+]) {
+  test(`${who} sees past invoices in the amounts that were paid`, async () => {
+    const user = subscriber({ currency });
+    user.state.invoices = [{
+      id: "in_1", amount_paid: paid, currency, status: "paid", created: 1_780_000_000, hosted_invoice_url: null, invoice_pdf: null,
+    }];
+    const page = await user.membershipPage();
+    assert.deepEqual(page.body.invoices.map((invoice) => [invoice.amount_paid, invoice.currency]), [[shown, currency]]);
+  });
+
+  test(`${who} is told the amounts of a plan change as they are charged`, async () => {
+    const preview = await subscriber({ currency }).preview("yearly");
+    assert.equal(preview.body.message, `Switching to yearly billing. ${sentence}`);
+  });
+}
+
+test("someone without a running subscription is told the price of a new one as it is charged", async () => {
+  const user = subscriber({ currency: "usd" });
+  user.state.row.status = "paused";
+  const preview = await user.preview("yearly");
+  assert.deepEqual([preview.body.action, preview.body.message], ["new_subscription", "You'll be charged 34.99 USD per year"]);
 });

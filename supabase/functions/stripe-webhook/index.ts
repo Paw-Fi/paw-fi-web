@@ -5,6 +5,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import Stripe from "https://esm.sh/stripe@13.10.0";
 import { corsHeaders } from "../shared/cors.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
+import {
+  stripeAmountToFixed,
+  stripeAmountToNumber,
+} from "../shared/stripe-amount.ts";
 import { referralAcceptedTemplate } from "../shared/email-templates.ts";
 import {
   discountExpiringTemplate,
@@ -1022,7 +1026,7 @@ async function handleRefundCreatedOrUpdated(
     const name = user.full_name || "";
     const emailTemplate = refundFailedTemplate({
       name,
-      amount: refund.amount / 100,
+      amount: stripeAmountToNumber(refund.amount, refund.currency),
       currency: refund.currency.toUpperCase(),
       failureReason,
       accessRestored,
@@ -1071,7 +1075,7 @@ async function handleRefundCreatedOrUpdated(
     const name = user.full_name || "";
     const emailTemplate = refundProcessedTemplate({
       name,
-      amount: refund.amount / 100,
+      amount: stripeAmountToNumber(refund.amount, refund.currency),
       currency: refund.currency.toUpperCase(),
     });
     enqueueUserEmail(
@@ -2704,7 +2708,7 @@ async function handleInvoicePaymentSucceeded(
       const emailTemplate = invoicePaymentSucceededTemplate({
         name: user.full_name || "",
         planName,
-        amount: invoice.amount_paid / 100,
+        amount: stripeAmountToNumber(invoice.amount_paid, invoice.currency),
         currency: invoice.currency.toUpperCase(),
         invoiceNumber: invoice.number || invoice.id,
         paymentDate,
@@ -3486,7 +3490,7 @@ async function handleInvoicePaymentActionRequired(
     const emailTemplate = paymentActionRequiredTemplate({
       name,
       planName,
-      amount: invoice.amount_due / 100,
+      amount: stripeAmountToNumber(invoice.amount_due, invoice.currency),
       currency: invoice.currency.toUpperCase(),
       authenticationUrl: invoice.hosted_invoice_url ||
         `${DASHBOARD_URL}/dashboard/user-settings/membership?tab=payment`,
@@ -4403,7 +4407,7 @@ async function handleInvoiceFinalized(
     const emailTemplate = invoiceFinalizedTemplate({
       name,
       planName,
-      amount: invoice.amount_due / 100,
+      amount: stripeAmountToNumber(invoice.amount_due, invoice.currency),
       currency: invoice.currency.toUpperCase(),
       invoiceUrl: invoice.hosted_invoice_url || "#",
       invoicePdfUrl: invoice.invoice_pdf || undefined,
@@ -4572,9 +4576,7 @@ async function handleInvoiceUpcoming(
     );
     console.log(
       `Amount: ${
-        (invoice.amount_due / 100).toFixed(
-          2,
-        )
+        stripeAmountToFixed(invoice.amount_due, invoice.currency)
       } ${invoice.currency.toUpperCase()}`,
     );
 
@@ -4608,7 +4610,7 @@ async function handleInvoiceUpcoming(
     const emailTemplate = invoiceUpcomingTemplate({
       name,
       planName,
-      amount: invoice.amount_due / 100,
+      amount: stripeAmountToNumber(invoice.amount_due, invoice.currency),
       currency: invoice.currency.toUpperCase(),
       chargeDate: chargeDate.toLocaleDateString("en-US", {
         year: "numeric",

@@ -5,6 +5,7 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
 import { readPlusPlanPrices } from "../shared/regional-stripe-price.ts";
+import { stripeAmountToNumber } from "../shared/stripe-amount.ts";
 import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
@@ -250,7 +251,11 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
 
         invoices = invoiceList.data.map((invoice: Stripe.Invoice) => ({
           id: invoice.id,
-          amount_paid: invoice.amount_paid / 100, // Convert from cents
+          // In the currency's own unit: cents become dollars, yen stay yen.
+          amount_paid: stripeAmountToNumber(
+            invoice.amount_paid,
+            invoice.currency,
+          ),
           currency: invoice.currency,
           status: invoice.status,
           created: new Date(invoice.created * 1000).toISOString(),
