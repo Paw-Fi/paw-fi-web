@@ -42,7 +42,7 @@ test("stable rounding does not change the existing positional invalid-payer fall
 });
 
 // B14: both apps show and project these splits before the server saves them.
-const defaults = JSON.parse(await readFile(new URL("../../moneko-mobile/test/fixtures/space_default_split_cases.json", import.meta.url), "utf8"));
+const { cases: defaults } = JSON.parse(await readFile(new URL("./fixtures/space-default-split-cases.json", import.meta.url), "utf8"));
 for (const { name, members, cents, config, type, values, expected } of defaults) {
   test(`the Space's default split: ${name}`, async () => {
     const row = { ai_use_default_split: true, ai_default_split_config: config };
