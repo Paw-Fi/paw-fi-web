@@ -12,8 +12,7 @@ import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.
 
 // Types
 interface SetBudgetRequest {
-  phone?: string; // E.164 format (optional if userId provided)
-  userId?: string; // User ID (optional if phone provided)
+  userId?: string; // The signed-in user's own id, if sent
   currency: string; // currency code, default USD
 }
 
@@ -42,35 +41,34 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
     return errorResponse("Server not configured", 500);
   }
 
-  // If the caller provides an Authorization header, verify it and lock the
-  // request to the authenticated user. This prevents arbitrary userId updates.
+  // The caller must be signed in, and the request is locked to that user. A
+  // user id or phone number in the body is never trusted.
   const authHeader = req.headers.get("Authorization") ?? "";
   const bearerToken = authHeader.startsWith("Bearer ")
     ? authHeader.slice("Bearer ".length).trim()
     : null;
-
-  let authedUserId: string | null = null;
-  if (bearerToken) {
-    if (!SUPABASE_ANON_KEY) {
-      return errorResponse("Server not configured", 500);
-    }
-    const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-        detectSessionInUrl: false,
-      },
-      global: {
-        headers: { "X-Client-Info": "moneko-update-preferred-currency" },
-      },
-    });
-    const { data, error } = await authClient.auth.getUser(bearerToken);
-    if (error || !data?.user?.id) {
-      return errorResponse("Unauthorized", 401);
-    }
-    authedUserId = data.user.id;
-    recordEdgeErrorAffectedUser(authedUserId);
+  if (!bearerToken) {
+    return errorResponse("Unauthorized", 401);
   }
+  if (!SUPABASE_ANON_KEY) {
+    return errorResponse("Server not configured", 500);
+  }
+  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+    global: {
+      headers: { "X-Client-Info": "moneko-update-preferred-currency" },
+    },
+  });
+  const { data, error } = await authClient.auth.getUser(bearerToken);
+  if (error || !data?.user?.id) {
+    return errorResponse("Unauthorized", 401);
+  }
+  const userId: string = data.user.id;
+  recordEdgeErrorAffectedUser(userId);
 
   let payload: SetBudgetRequest;
   try {
@@ -79,25 +77,10 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
     return errorResponse("Invalid JSON body", 400);
   }
 
-  let { phone, userId, currency: inputCurrency } = payload || {};
+  const { userId: requestedUserId, currency: inputCurrency } = payload || {};
 
-  if (authedUserId) {
-    if (userId && userId !== authedUserId) {
-      return errorResponse("Forbidden", 403);
-    }
-    userId = authedUserId;
-    phone = undefined;
-  }
-
-  // Validate: either phone or userId must be provided
-  if (!phone && !userId) {
-    return errorResponse("Either 'phone' or 'userId' must be provided", 400);
-  }
-  if (phone && typeof phone !== "string") {
-    return errorResponse("'phone' must be a string", 400);
-  }
-  if (userId && typeof userId !== "string") {
-    return errorResponse("'userId' must be a string", 400);
+  if (requestedUserId && requestedUserId !== userId) {
+    return errorResponse("Forbidden", 403);
   }
 
   const providedCurrency = validateCurrency(inputCurrency);
@@ -113,31 +96,15 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
     },
   });
 
-  // Find or create contact - search by phone if provided, otherwise by userId
-  let contact: any = null;
-  let contactErr: any = null;
-
-  if (phone) {
-    // Search by phone number (handle duplicates by getting most recent)
-    const result = await supabase
-      .from("user_contacts")
-      .select("id, user_id, preferred_currency")
-      .eq("phone_e164", phone)
-      .order("id", { ascending: false })
-      .limit(1);
-    contact = result.data?.[0] ?? null;
-    contactErr = result.error;
-  } else if (userId) {
-    // Search by user_id (handle duplicates by getting most recent)
-    const result = await supabase
-      .from("user_contacts")
-      .select("id, user_id, preferred_currency, phone_e164")
-      .eq("user_id", userId)
-      .order("id", { ascending: false })
-      .limit(1);
-    contact = result.data?.[0] ?? null;
-    contactErr = result.error;
-  }
+  // Find or create the user's contact (handle duplicates by getting most recent)
+  const result = await supabase
+    .from("user_contacts")
+    .select("id, user_id, preferred_currency, phone_e164")
+    .eq("user_id", userId)
+    .order("id", { ascending: false })
+    .limit(1);
+  const contact: any = result.data?.[0] ?? null;
+  const contactErr: any = result.error;
 
   let contactId: string | null = contact?.id ?? null;
   if (contactErr) {
@@ -145,71 +112,37 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
     await reportEdgeFunctionError({
       functionName: "update-preferred-currency",
       error: contactErr,
-      context: {
-        operation: "user_contacts.select",
-        hasPhone: Boolean(phone),
-        hasUserId: Boolean(userId),
-      },
+      userId,
+      context: { operation: "user_contacts.select" },
     });
     return errorResponse("Failed to fetch contact", 500);
   }
 
   if (!contactId) {
-    // Create new contact using UPSERT to prevent duplicates
-    if (phone) {
-      // If phone provided, upsert contact with phone (prevents duplicates on phone_e164)
-      const { data: upserted, error: upsertErr } = await supabase
-        .from("user_contacts")
-        .upsert(
-          {
-            phone_e164: phone,
-            user_id: userId || null,
-            preferred_currency: providedCurrency,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: userId ? "user_id" : "phone_e164" },
-        )
-        .select("id")
-        .single();
-      if (upsertErr) {
-        console.error("contact upsert error", upsertErr);
-        await reportEdgeFunctionError({
-          functionName: "update-preferred-currency",
-          error: upsertErr,
-          context: {
-            operation: "user_contacts.upsert_by_phone",
-            hasUserId: Boolean(userId),
-          },
-        });
-        return errorResponse("Failed to create contact", 500);
-      }
-      contactId = upserted.id;
-    } else if (userId) {
-      // If only userId provided, upsert on user_id to prevent duplicate contacts.
-      const { data: inserted, error: insertErr } = await supabase
-        .from("user_contacts")
-        .upsert(
-          {
-            user_id: userId,
-            preferred_currency: providedCurrency,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" },
-        )
-        .select("id")
-        .single();
-      if (insertErr) {
-        console.error("contact insert error", insertErr);
-        await reportEdgeFunctionError({
-          functionName: "update-preferred-currency",
-          error: insertErr,
-          userId,
-          context: { operation: "user_contacts.upsert_by_user_id" },
-        });
-        return errorResponse("Failed to create contact", 500);
-      }
-      contactId = inserted.id;
+    // Upsert on user_id to prevent duplicate contacts.
+    const { data: inserted, error: insertErr } = await supabase
+      .from("user_contacts")
+      .upsert(
+        {
+          user_id: userId,
+          preferred_currency: providedCurrency,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" },
+      )
+      .select("id")
+      .single();
+    if (insertErr) {
+      console.error("contact insert error", insertErr);
+      await reportEdgeFunctionError({
+        functionName: "update-preferred-currency",
+        error: insertErr,
+        userId,
+        context: { operation: "user_contacts.upsert_by_user_id" },
+      });
+      return errorResponse("Failed to create contact", 500);
     }
+    contactId = inserted.id;
   }
 
   const updatedAt = new Date().toISOString();
