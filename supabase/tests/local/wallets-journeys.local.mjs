@@ -509,6 +509,15 @@ test("regression: in a Shared Space only a wallet's creator, the Space owner or 
   assert.deepEqual((await ok(owner, "archive-wallet", { accountId: memberEuros.id })).data, { id: memberEuros.id, archived: true });
   assert.deepEqual(await stored(memberEuros.id), [{ is_default: false, is_archived: true }]);
   assert.deepEqual(await spaceDefaults(), [], "archiving a default promotes nothing");
+  // A wallet is created, and made active again, by save-wallet and restore-wallet only, which apply
+  // the free plan's wallet limit: never by writing the table, with or without Plus (`20261228060400`).
+  const directInsert = await member.client.from("accounts").insert({
+    user_id: member.id, household_id: householdId, name: "Synthetic direct wallet", icon: "wallet", color: "#000000", currency: "EUR",
+  });
+  assert.equal(directInsert.error?.code, "42501", "a direct insert is refused");
+  const directRestore = await member.client.from("accounts").update({ is_archived: false }).eq("id", memberEuros.id);
+  assert.deepEqual([directRestore.error?.code, directRestore.error?.message], ["42501", "WALLET_RESTORE_GOES_THROUGH_SERVER"]);
+  assert.deepEqual(await stored(memberEuros.id), [{ is_default: false, is_archived: true }]);
   await remove(admin, memberSpare.id);
   const creatorSpare = await wallet(creator, { name: "Synthetic creator spare", householdId });
   const creatorOther = await wallet(creator, { name: "Synthetic creator other", householdId });
