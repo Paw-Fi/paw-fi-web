@@ -84,7 +84,7 @@ FUNCTIONS=(
 # Functions deployed with --no-verify-jwt: Production's settings of 16 December
 # 2026 and, for delete-expense, deploy-release-2026-12-transaction-loading.sh.
 # Each checks its caller itself: a user's session, an internal key, a provider's
-# signature or a secret link.
+# signature or a secret link; app-store-notifications looks the purchase up at Apple.
 NO_VERIFY_JWT=(
   app-store-notifications
   create-checkout-session-by-email
