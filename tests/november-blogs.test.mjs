@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 test("November articles publish their content, metadata, and matching covers", async () => {
   const server = await createServer({
     configFile: false,
+    // Its own cache: sharing node_modules/.vite breaks a running `vite dev`.
+    cacheDir: "node_modules/.vite-tests",
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("../src", import.meta.url)),

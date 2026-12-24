@@ -39,6 +39,8 @@ interface TopicPageProps {
   /** Short line under the download buttons, such as plan and platforms. */
   note?: string;
   store?: Store;
+  /** Replaces the screenshot beside the heading. */
+  visual?: ReactNode;
   checks?: string[];
   steps?: TopicBlock[];
   items?: TopicBlock[];
@@ -129,6 +131,7 @@ export function TopicPage({
   intro,
   note,
   store,
+  visual,
   checks,
   steps,
   items,
@@ -197,12 +200,14 @@ export function TopicPage({
               </ul>
             )}
           </div>
-          <div className="bg-primary/10 mx-auto flex h-80 w-full max-w-sm justify-center overflow-hidden rounded-3xl pt-8 lg:h-[30rem]">
-            <AppPhone
-              alt={t("screenshot_alt")}
-              className="w-56 shrink-0 self-start lg:w-64"
-            />
-          </div>
+          {visual ?? (
+            <div className="bg-primary/10 mx-auto flex h-80 w-full max-w-sm justify-center overflow-hidden rounded-3xl pt-8 lg:h-[30rem]">
+              <AppPhone
+                alt={t("screenshot_alt")}
+                className="w-56 shrink-0 self-start lg:w-64"
+              />
+            </div>
+          )}
         </header>
 
         <div className="mt-20 space-y-20">

@@ -92,7 +92,7 @@ export function MembershipDashboard() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4 }}
         >
-          <AlertCircle className="mx-auto h-8 w-8 text-[var(--quiz-error-icon)]" />
+          <AlertCircle className="mx-auto h-8 w-8 text-destructive" />
           <h3 className="text-mobile-base mt-4 font-semibold text-[var(--question-text)] sm:text-lg">
             {t("load_error_title")}
           </h3>

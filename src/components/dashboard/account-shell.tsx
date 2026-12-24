@@ -17,7 +17,6 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { useAuth } from "@/contexts/auth-context";
 import { getLocaleInfo } from "@/i18n/locales";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
-import { useClaimGuestProfiles } from "./use-claim-guest-profiles";
 
 export function AccountShell() {
   const { signOut } = useAuth();
@@ -56,7 +55,6 @@ function SignedInShell({ onSignOut }: SignedInShellProps) {
   const { dir } = getLocaleInfo(useLocale());
   const navLinks = useLocalized(NAV_LINKS);
   const menuLinks = useLocalized(MENU_LINKS);
-  useClaimGuestProfiles(user?.id);
 
   if (!user) return null;
 

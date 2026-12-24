@@ -127,7 +127,7 @@
   --lesson-progress-bg: #F3F4F6;
   --lesson-progress-text: #111827;
 
-  /* Quiz/Question colors */
+  /* Question colors */
   --question-border: #E5E7EB;
   --question-bg: #FFFFFF;
   --question-text: #374151;
@@ -135,31 +135,14 @@
   --question-hover-border: #D1D5DB;
 
   /* Success/Correct states */
-  --quiz-success-bg: #F0FDF4;
-  --quiz-success-text: #166534;
-  --quiz-success-border: #86EFAC;
-  --quiz-success-icon: #22C55E;
 
   /* Error/Incorrect states */
-  --quiz-error-bg: #FEF2F2;
-  --quiz-error-text: #991B1B;
-  --quiz-error-border: #FCA5A5;
-  --quiz-error-icon: #EF4444;
 
   /* Neutral/Unselected states */
-  --quiz-neutral-bg: #F9FAFB;
-  --quiz-neutral-border: #E5E7EB;
-  --quiz-neutral-text: #6B7280;
 
   /* Interactive states */
-  --quiz-selected-bg: #EEF2FF;
-  --quiz-selected-border: #7458FF;
-  --quiz-selected-text: #1F2937;
 
   /* Dragging states */
-  --quiz-dragging-bg: #F3F4F6;
-  --quiz-dragging-border: #9CA3AF;
-  --quiz-dragging-shadow: rgba(0, 0, 0, 0.1);
 
   /* Completion celebration */
   --completion-confetti-1: #7458FF;
@@ -294,7 +277,6 @@
   /* Dark pricing card specific colors */
   --lifetime-card-bg: #2D1B4E;
 
-
   /* AI Search animation background colors (dark) */
   --ai-search-anim-bg-1: rgba(17, 24, 39, 0.6);
   --ai-search-anim-bg-2: rgba(17, 24, 39, 0.68);
@@ -320,7 +302,7 @@
   --lesson-progress-bg: #374151;
   --lesson-progress-text: #FFFFFF;
 
-  /* Dark Quiz/Question colors */
+  /* Dark Question colors */
   --question-border: #4B5563;
   --question-bg: #1F2937;
   --question-text: #F3F4F6;
@@ -328,31 +310,14 @@
   --question-hover-border: #6B7280;
 
   /* Dark Success/Correct states */
-  --quiz-success-bg: rgba(6, 78, 59, 0.3);
-  --quiz-success-text: #86EFAC;
-  --quiz-success-border: #22C55E;
-  --quiz-success-icon: #34D399;
 
   /* Dark Error/Incorrect states */
-  --quiz-error-bg: rgba(127, 29, 29, 0.3);
-  --quiz-error-text: #FCA5A5;
-  --quiz-error-border: #EF4444;
-  --quiz-error-icon: #F87171;
 
   /* Dark Neutral/Unselected states */
-  --quiz-neutral-bg: #111827;
-  --quiz-neutral-border: #4B5563;
-  --quiz-neutral-text: #D1D5DB;
 
   /* Dark Interactive states */
-  --quiz-selected-bg: rgba(116, 88, 255, 0.2);
-  --quiz-selected-border: #8B70FF;
-  --quiz-selected-text: #FFFFFF;
 
   /* Dark Dragging states */
-  --quiz-dragging-bg: #374151;
-  --quiz-dragging-border: #6B7280;
-  --quiz-dragging-shadow: rgba(0, 0, 0, 0.5);
 
   /* Dark Completion celebration */
   --completion-confetti-1: #8B70FF;
@@ -506,7 +471,7 @@
   --lesson-progress-bg: #374151;
   --lesson-progress-text: #FFFFFF;
 
-  /* Dark Quiz/Question colors */
+  /* Dark Question colors */
   --question-border: #4B5563;
   --question-bg: #1F2937;
   --question-text: #F3F4F6;
@@ -514,31 +479,14 @@
   --question-hover-border: #6B7280;
 
   /* Dark Success/Correct states */
-  --quiz-success-bg: rgba(6, 78, 59, 0.3);
-  --quiz-success-text: #86EFAC;
-  --quiz-success-border: #22C55E;
-  --quiz-success-icon: #34D399;
 
   /* Dark Error/Incorrect states */
-  --quiz-error-bg: rgba(127, 29, 29, 0.3);
-  --quiz-error-text: #FCA5A5;
-  --quiz-error-border: #EF4444;
-  --quiz-error-icon: #F87171;
 
   /* Dark Neutral/Unselected states */
-  --quiz-neutral-bg: #111827;
-  --quiz-neutral-border: #4B5563;
-  --quiz-neutral-text: #D1D5DB;
 
   /* Dark Interactive states */
-  --quiz-selected-bg: rgba(116, 88, 255, 0.2);
-  --quiz-selected-border: #8B70FF;
-  --quiz-selected-text: #FFFFFF;
 
   /* Dark Dragging states */
-  --quiz-dragging-bg: #374151;
-  --quiz-dragging-border: #6B7280;
-  --quiz-dragging-shadow: rgba(0, 0, 0, 0.5);
 
   /* Dark Completion celebration */
   --completion-confetti-1: #8B70FF;
@@ -699,33 +647,6 @@
   --color-question-text: var(--question-text);
   --color-question-text-secondary: var(--question-text-secondary);
   --color-question-hover-border: var(--question-hover-border);
-
-  /* Quiz success states */
-  --color-quiz-success-bg: var(--quiz-success-bg);
-  --color-quiz-success-text: var(--quiz-success-text);
-  --color-quiz-success-border: var(--quiz-success-border);
-  --color-quiz-success-icon: var(--quiz-success-icon);
-
-  /* Quiz error states */
-  --color-quiz-error-bg: var(--quiz-error-bg);
-  --color-quiz-error-text: var(--quiz-error-text);
-  --color-quiz-error-border: var(--quiz-error-border);
-  --color-quiz-error-icon: var(--quiz-error-icon);
-
-  /* Quiz neutral states */
-  --color-quiz-neutral-bg: var(--quiz-neutral-bg);
-  --color-quiz-neutral-border: var(--quiz-neutral-border);
-  --color-quiz-neutral-text: var(--quiz-neutral-text);
-
-  /* Quiz selected states */
-  --color-quiz-selected-bg: var(--quiz-selected-bg);
-  --color-quiz-selected-border: var(--quiz-selected-border);
-  --color-quiz-selected-text: var(--quiz-selected-text);
-
-  /* Quiz dragging states */
-  --color-quiz-dragging-bg: var(--quiz-dragging-bg);
-  --color-quiz-dragging-border: var(--quiz-dragging-border);
-  --color-quiz-dragging-shadow: var(--quiz-dragging-shadow);
 
   /* Completion confetti */
   --color-completion-confetti-1: var(--completion-confetti-1);

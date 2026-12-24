@@ -1,6 +1,8 @@
 "use client";
 
+import { FeaturePhone } from "@/components/marketing/feature-phone";
 import { TopicPage } from "@/components/marketing/topic-page";
+import type { FeatureSlug } from "@/data/features/links";
 import { Route } from "@/routes/features/$featureId";
 
 export function FeatureRouteComponent() {
@@ -20,6 +22,7 @@ export function FeatureRouteComponent() {
         .filter(Boolean)
         .join(" · ")}
       store={"store" in page ? (page.store as "ios" | "android") : undefined}
+      visual={<FeaturePhone slug={featureId as FeatureSlug} name={page.name} />}
       steps={page.steps}
       items={page.items}
       faq={page.faq}
