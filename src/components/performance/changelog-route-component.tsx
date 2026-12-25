@@ -6,6 +6,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Entrance } from "@/components/ui/entrance";
 import { Separator } from "@/components/ui/separator";
 import { HomeHeader } from "@/components/index/header";
 import { Timeline } from "@/components/ui/timeline";
@@ -1220,13 +1221,9 @@ export function ChangelogRouteComponent() {
         </div>
 
         <div className="relative z-10 mx-auto max-w-6xl pt-20 pb-20 md:pt-24 lg:pt-28">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: prefersReducedMotion ? 0 : 0.75,
-              ease: "easeOut",
-            }}
+          <Entrance
+            y={20}
+            duration={0.75}
             className="mb-12 space-y-6 px-5 sm:px-8 lg:px-10"
           >
             <div className="mb-2 flex items-center gap-2.5">
@@ -1244,16 +1241,11 @@ export function ChangelogRouteComponent() {
             <p className="text-muted-foreground max-w-2xl text-base leading-7 sm:text-lg">
               {t("were_constantly_improving_moneko_heres_a")}
             </p>
-          </motion.div>
+          </Entrance>
 
           {/* In Progress Section — temporarily hidden */}
           {inProgressItems.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2, duration: 0.8 }}
-              className="space-y-8"
-            >
+            <Entrance y={20} duration={0.8} delay={0.2} className="space-y-8">
               <div className="flex items-center justify-between px-5 sm:px-8 lg:px-10">
                 <div className="flex items-center gap-3">
                   <div>
@@ -1269,11 +1261,10 @@ export function ChangelogRouteComponent() {
 
               <div className="no-scrollbar flex w-full snap-x snap-mandatory gap-5 overflow-x-auto px-5 sm:px-8 lg:px-10">
                 {inProgressItems.map((item, index) => (
-                  <motion.div
+                  <Entrance
                     key={item.title}
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.3 + index * 0.1 }}
+                    scale={0.95}
+                    delay={0.3 + index * 0.1}
                     className="min-w-[280px] snap-start sm:min-w-[340px]"
                   >
                     <Card className="group border-border/40 bg-card/40 hover:border-primary/30 relative h-full overflow-hidden p-6 shadow-sm backdrop-blur-xl transition-all duration-300 hover:shadow-md">
@@ -1319,13 +1310,13 @@ export function ChangelogRouteComponent() {
                         </Button>
                       </div>
                     </Card>
-                  </motion.div>
+                  </Entrance>
                 ))}
 
                 {/* Spacer for horizontal scroll padding on mobile */}
                 <div className="min-w-[20px] sm:hidden" />
               </div>
-            </motion.div>
+            </Entrance>
           )}
 
           {/* New Clean Timeline Component */}
@@ -1335,28 +1326,20 @@ export function ChangelogRouteComponent() {
               <TabsTrigger value="desktop">{t("desktop_updates")}</TabsTrigger>
             </TabsList>
             <TabsContent value="mobile">
-              <motion.div
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-              >
+              <Entrance y={8} duration={0.2}>
                 <Timeline
                   data={timelineData}
                   className="[&>div>div:first-child]:pt-6 md:[&>div>div:first-child]:pt-10"
                 />
-              </motion.div>
+              </Entrance>
             </TabsContent>
             <TabsContent value="desktop">
-              <motion.div
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-              >
+              <Entrance y={8} duration={0.2}>
                 <Timeline
                   data={timelineData}
                   className="[&>div>div:first-child]:pt-6 md:[&>div>div:first-child]:pt-10"
                 />
-              </motion.div>
+              </Entrance>
             </TabsContent>
           </Tabs>
 

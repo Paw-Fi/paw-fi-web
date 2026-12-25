@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { Entrance } from "@/components/ui/entrance";
 import { useLocalized, useT } from "@/i18n/react";
 import { getT, localizeSync } from "@/i18n/store";
 
@@ -279,29 +280,29 @@ function CoupleBudgetingPage() {
       <main className="relative z-10">
         {/* Hero Section - Exact Uninbox style */}
         <section className="px-6 py-24 pt-30">
-          <motion.div
-            className="mx-auto max-w-4xl"
-            variants={containerVariants}
-            initial="hidden"
-            animate="visible"
-          >
+          <Entrance duration={0.6} className="mx-auto max-w-4xl">
             <div className="text-center">
-              <motion.div className="mb-8" variants={itemVariants}>
+              <Entrance y={20} duration={0.6} delay={0.2} className="mb-8">
                 <h1 className="text-5xl leading-tight font-bold tracking-tight text-slate-800 sm:text-6xl lg:text-7xl dark:text-slate-200">
                   {t.rich("shared_finances_simplified_by_ai", [<br />])}{" "}
                 </h1>
-              </motion.div>
+              </Entrance>
 
-              <motion.p
+              <Entrance
+                as="p"
+                y={20}
+                duration={0.6}
+                delay={0.3}
                 className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl dark:text-slate-400"
-                variants={itemVariants}
               >
                 {t("your_ai_powered_couple_budgeting_assistant")}
-              </motion.p>
+              </Entrance>
 
-              <motion.div
+              <Entrance
+                y={20}
+                duration={0.6}
+                delay={0.4}
                 className="mx-auto flex max-w-xl flex-col items-center gap-3"
-                variants={itemVariants}
               >
                 <div className="flex flex-col justify-center gap-3 sm:flex-row">
                   <AppleDownloadButton />
@@ -310,9 +311,9 @@ function CoupleBudgetingPage() {
                 <p className="text-center text-sm text-slate-500 dark:text-slate-400">
                   {t("prefer_to_learn_more_first_see_how")}
                 </p>
-              </motion.div>
+              </Entrance>
             </div>
-          </motion.div>
+          </Entrance>
         </section>
 
         <MobileAppPreviewCarousel

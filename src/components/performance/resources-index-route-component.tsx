@@ -1,12 +1,12 @@
 "use client";
 
-import { motion } from "framer-motion";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { HomeHeader } from "@/components/index/header";
 import { resources } from "@/data/resources";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Entrance } from "@/components/ui/entrance";
 import { Link } from "@tanstack/react-router";
 import { Footer } from "@/components/homepage/footer";
 import { useLocalized, useT } from "@/i18n/react";
@@ -18,27 +18,22 @@ export function ResourcesIndexRouteComponent() {
     <AmbientHaloLayout>
       <HomeHeader />
       <div className="mx-auto mt-24 max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="mb-12 text-center"
-        >
+        <Entrance y={-20} duration={0.5} className="mb-12 text-center">
           <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
             {t("financial_resources_tools")}
           </h1>
           <p className="mx-auto max-w-2xl text-xl text-slate-600 dark:text-slate-400">
             {t("a_curated_collection_of_the_best_tools")}
           </p>
-        </motion.div>
+        </Entrance>
 
         <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
           {items.map((resource, index) => (
-            <motion.div
+            <Entrance
               key={resource.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: index * 0.1 }}
+              y={20}
+              duration={0.5}
+              delay={index * 0.1}
             >
               <Card className="flex h-full flex-col hover:shadow-lg transition-shadow duration-300">
                 <CardHeader>
@@ -71,7 +66,7 @@ export function ResourcesIndexRouteComponent() {
                   </Button>
                 </CardFooter>
               </Card>
-            </motion.div>
+            </Entrance>
           ))}
         </div>
       </div>

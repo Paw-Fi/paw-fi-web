@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { Entrance } from "@/components/ui/entrance";
 import { useState, useRef, ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Iphone } from "@/components/ui/iphone";
@@ -116,11 +117,7 @@ export function WhatsAppAssistantRouteComponent() {
         {/* Hero Section */}
         <section className="container mx-auto mb-32 px-4 md:px-6">
           <div className="mx-auto max-w-4xl space-y-8 text-center">
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6 }}
-            >
+            <Entrance y={20} duration={0.6}>
               <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
                 <Zap className="h-3 w-3 fill-current" />
                 {t("whatsapp_expense_tracking_with_ai_review")}
@@ -131,17 +128,17 @@ export function WhatsAppAssistantRouteComponent() {
               <p className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
                 {t.rich("stop_letting_receipts_pile_up_track_spending", [<strong />])}
               </p>
-            </motion.div>
+            </Entrance>
 
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.2 }}
+            <Entrance
+              y={20}
+              duration={0.6}
+              delay={0.2}
               className="flex flex-col items-center justify-center gap-4 sm:flex-row"
             >
               <AppleDownloadButton />
               <AndroidDownloadButton />
-            </motion.div>
+            </Entrance>
           </div>
         </section>
 

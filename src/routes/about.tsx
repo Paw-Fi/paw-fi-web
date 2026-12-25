@@ -9,6 +9,7 @@ import { HomeHeader } from "@/components/index/header";
 import { Footer } from "@/components/homepage/footer";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
+import { Entrance } from "@/components/ui/entrance";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { cn } from "@/lib/utils";
 import { useLocalized, useT } from "@/i18n/react";
@@ -178,21 +179,23 @@ function AboutPage() {
       <main className="min-h-screen pb-20">
         {/* Hero */}
         <section className="relative mx-auto max-w-4xl px-4 pt-24 pb-16 text-center md:pt-36 md:pb-24">
-          <motion.div
-            initial="hidden"
-            animate="visible"
-            variants={containerVariants}
-            className="flex flex-col items-center"
-          >          
-            <motion.h1
-              variants={itemVariants}
+          <Entrance className="flex flex-col items-center">          
+            <Entrance
+              as="h1"
+              y={24}
+              duration={0.6}
+              delay={0.1}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="text-foreground mb-8 text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl"
             >
               {t.rich("money_is_already_complicated_managing_it", [<span className="from-primary bg-linear-to-r to-purple-600 bg-clip-text text-transparent" />])}
-            </motion.h1>
+            </Entrance>
 
-            <motion.div
-              variants={itemVariants}
+            <Entrance
+              y={24}
+              duration={0.6}
+              delay={0.22}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="mb-10 w-full max-w-3xl"
             >
               <img
@@ -204,10 +207,13 @@ function AboutPage() {
                 width={1536}
                 height={645}
               />
-            </motion.div>
+            </Entrance>
 
-            <motion.div
-              variants={itemVariants}
+            <Entrance
+              y={24}
+              duration={0.6}
+              delay={0.34}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="text-muted-foreground max-w-3xl space-y-5 text-left text-base leading-relaxed sm:text-lg md:text-center"
             >
               <p>
@@ -216,11 +222,14 @@ function AboutPage() {
               <p>
                 {t("we_would_start_with_good_intentions_keep")}
               </p>
-            </motion.div>
+            </Entrance>
 
             {/* Pull-quote card */}
-            <motion.div
-              variants={itemVariants}
+            <Entrance
+              y={24}
+              duration={0.6}
+              delay={0.46}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="border-border/50 bg-card/60 mt-14 w-full max-w-2xl rounded-3xl border p-8 shadow-xl backdrop-blur-md md:p-10"
             >
               <p className="text-muted-foreground mb-4 text-sm font-medium">
@@ -232,8 +241,8 @@ function AboutPage() {
               <p className="text-muted-foreground mt-4 text-sm font-semibold tracking-widest uppercase">
                 {t("thats_where_moneko_began")}
               </p>
-            </motion.div>
-          </motion.div>
+            </Entrance>
+          </Entrance>
         </section>
 
         {/* Chapter: Something we'd actually use */}

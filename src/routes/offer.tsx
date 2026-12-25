@@ -14,6 +14,7 @@
 import { createFileRoute, useNavigate, useSearch, redirect } from "@tanstack/react-router";
 import { HelpCircle, Sparkles, Gift, ArrowRight, CheckCircle, Shield, Zap } from "lucide-react";
 import { motion } from "framer-motion";
+import { Entrance } from "@/components/ui/entrance";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { DotPattern } from "@/components/ui/dot-pattern";
@@ -154,10 +155,10 @@ function OfferPage() {
       >
         <section className="flex max-w-5xl flex-col items-center pt-20">
           {/* Header */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, ease: [0.25, 0.46, 0.45, 0.94] }}
+          <Entrance
+            y={20}
+            duration={0.6}
+            ease="cubic-bezier(0.25, 0.46, 0.45, 0.94)"
             className="mb-12 text-center"
           >
           
@@ -189,7 +190,7 @@ function OfferPage() {
                 </a>
               </Button>
             </div>
-          </motion.div>
+          </Entrance>
         </section>
 
         {/* Carousel Section */}

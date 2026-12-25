@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
+import { Entrance } from "@/components/ui/entrance";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faSearch,
@@ -147,11 +148,9 @@ function QuestionsIndexComponent() {
   });
 
   return (
-    <motion.div
+    <Entrance
+      duration={0.5}
       className="from-background via-background/80 to-primary/5 min-h-screen bg-gradient-to-br"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.5 }}
     >
       {/* Hero Section */}
       <section className="relative overflow-hidden px-4 pt-16 pb-12 sm:px-6 lg:px-8">
@@ -163,31 +162,26 @@ function QuestionsIndexComponent() {
         </div>
 
         <div className="relative mx-auto max-w-7xl text-center">
-          <motion.h1
+          <Entrance
+            as="h1"
+            y={20}
+            delay={0.2}
             className="text-foreground mb-6 text-4xl leading-tight font-bold md:text-5xl lg:text-6xl"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.2 }}
           >
             {t("financial_questions_hub")}
-          </motion.h1>
+          </Entrance>
 
-          <motion.p
+          <Entrance
+            as="p"
+            y={20}
+            delay={0.3}
             className="text-muted-foreground mx-auto mb-8 max-w-4xl text-xl md:text-2xl"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3 }}
           >
             {t("get_expert_answers_to_all_your_money")}
-          </motion.p>
+          </Entrance>
 
           {/* Search Bar */}
-          <motion.div
-            className="relative mx-auto max-w-2xl"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.4 }}
-          >
+          <Entrance y={20} delay={0.4} className="relative mx-auto max-w-2xl">
             <div className="relative">
               <FontAwesomeIcon
                 icon={faSearch}
@@ -201,7 +195,7 @@ function QuestionsIndexComponent() {
                 className="bg-moneko-background/90 border-border/50 w-full rounded-2xl border py-4 pr-4 pl-12 text-lg backdrop-blur-sm focus:border-purple-500/50 focus:ring-2 focus:ring-purple-500/50 focus:outline-none"
               />
             </div>
-          </motion.div>
+          </Entrance>
         </div>
       </section>
 
@@ -402,6 +396,6 @@ function QuestionsIndexComponent() {
           </motion.div>
         </div>
       </section>
-    </motion.div>
+    </Entrance>
   );
 }

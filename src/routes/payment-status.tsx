@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { seo } from "@/utils/seo";
 import { AnimatePresence, motion } from "framer-motion";
-import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { Entrance } from "@/components/ui/entrance";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "react-toastify";
 import { supabase } from "@/lib/supabase";
@@ -68,7 +68,6 @@ function PaymentStatusPage() {
   const t = useT("payment-status");
   const search = useSearch({ from: "/payment-status" });
   const navigate = useNavigate();
-  const prefersReducedMotion = usePrefersReducedMotion();
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -262,14 +261,10 @@ function PaymentStatusPage() {
   return (
     <AmbientHaloLayout>
       <div className="flex min-h-[calc(100vh-80px)] items-center justify-center px-4 py-12">
-        <motion.div
-          initial={prefersReducedMotion
-            ? undefined
-            : { opacity: 0, scale: 0.95, y: 20 }}
-          animate={prefersReducedMotion
-            ? undefined
-            : { opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: "easeOut" }}
+        <Entrance
+          y={20}
+          scale={0.95}
+          duration={0.5}
           className="relative w-full max-w-lg"
         >
           {/* Main Card */}
@@ -306,7 +301,7 @@ function PaymentStatusPage() {
                 {isLoading
                   ? (
                     <motion.div
-                      initial={{ opacity: 0 }}
+                      initial={false}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
                       key="loading"
@@ -467,7 +462,7 @@ function PaymentStatusPage() {
               </p>
             </div>
           </div>
-        </motion.div>
+        </Entrance>
       </div>
     </AmbientHaloLayout>
   );
