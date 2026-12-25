@@ -136,11 +136,6 @@ interface PocketReviewRequest {
   currency: string;
   cycleStart: string;
   locale: string | null;
-  /**
-   * Sent by clients that create the Pockets of a first plan on Apply. Older
-   * installed clients cannot, so their prompt keeps the review-only wording.
-   */
-  canApplyFirstPlan?: boolean;
 }
 
 interface AiPocketInsight {
@@ -378,7 +373,6 @@ function parseRequest(value: unknown): PocketReviewRequest | null {
     currency,
     cycleStart,
     locale,
-    canApplyFirstPlan: body.canApplyFirstPlan === true,
   };
 }
 
@@ -1185,7 +1179,6 @@ async function generate(
   context: SuggestionContext,
   locale: string | null,
   requestId: string,
-  canApplyFirstPlan = false,
 ) {
   const firstPlan = context.pockets.length === 0;
   const budgetConstraint =
@@ -1265,14 +1258,12 @@ Authoritative planning context:
 - Shared-space income may be incomplete because member privacy hides records. previous_recorded_income_cents is historical evidence only, never this month's confirmed income or proof that everyone pools earnings.
 - ${
     firstPlan
-      ? "FIRST PLAN: No current or previous pockets exist. Propose a few localized pocket names by semantically grouping spending and recurring evidence into only allowed_new_pocket_categories: the Moneko expense catalog, the user's custom categories, and every category already used in this scope's spending or recurring evidence (users keep their existing categories). Aim for 3-8 pockets, fewer when evidence is thin; never exceed 8. Each suggestion requires pocket_name and a nonempty categories array. Category keys must be copied exactly from the catalog, never invented or translated, even though pocket names and prose use the requested language. Prefer the category keys the evidence already uses, so each pocket tracks the user's existing spending. Use unique draft IDs such as draft-1, draft-2; never database UUIDs. Each category may belong to only one pocket. Never invent rollover, carry, or prior allocations." + (canApplyFirstPlan ? " Generation saves nothing; if the user applies the plan, these pockets are created with their names, categories and amounts." : " These proposals are review-only and are not saved. Existing clients can display them but CANNOT apply brand-new pockets; do not claim applying this plan will create or save them.")
+      ? "FIRST PLAN: No current or previous pockets exist. Propose a few localized pocket names by semantically grouping spending and recurring evidence into only allowed_new_pocket_categories: the Moneko expense catalog, the user's custom categories, and every category already used in this scope's spending or recurring evidence (users keep their existing categories). Aim for 3-8 pockets, fewer when evidence is thin; never exceed 8. Each suggestion requires pocket_name and a nonempty categories array. Category keys must be copied exactly from the catalog, never invented or translated, even though pocket names and prose use the requested language. Prefer the category keys the evidence already uses, so each pocket tracks the user's existing spending. Use unique draft IDs such as draft-1, draft-2; never database UUIDs. Each category may belong to only one pocket. Never invent rollover, carry, or prior allocations. Generation saves nothing; if the user applies the plan, these pockets are created with their names, categories and amounts."
       : "EXISTING PLAN: Include every listed pocket exactly once using its exact known envelope_id. Do not invent pockets or change category assignments."
   }
 - Suggestion Source: ${
     firstPlan
-      ? canApplyFirstPlan
-        ? "First plan from observed evidence"
-        : "Review-only first plan from observed evidence"
+      ? "First plan from observed evidence"
       : context.suggestion_source === "previous"
         ? "Using last month's pockets and performance as baseline"
         : "Refining existing current-month pockets"
@@ -1315,9 +1306,7 @@ Instructions for each pocket in 'suggestions':
    - Use actual_spend_cents as completed spending and projected_recurring_cents only as known upcoming commitments. Never describe future projected expenses as money already spent.
     - Split exactly total_budget_cents when it is positive. When it is zero, propose a realistic total grounded in observed performance and known commitments. ${
       firstPlan
-        ? canApplyFirstPlan
-          ? "Explain that applying the plan creates these pockets with that total as this month's budget."
-          : "Explain that this is a review-only draft; existing clients cannot apply brand-new proposals."
+        ? "Explain that applying the plan creates these pockets with that total as this month's budget."
         : "Explain that applying the plan will set that amount as this month's budget."
     }
 2. 'reason': Clear, simple 1-2 sentence explanation of why this target makes sense based on their actual habits and rollover rules.
@@ -1902,7 +1891,6 @@ const handleReviewRequest = withEdgeErrorReporting(
         context,
         locale,
         requestId,
-        input.canApplyFirstPlan === true,
       );
       logReviewEvent(requestId, "ai_review_generated", {
         model: generated.model,

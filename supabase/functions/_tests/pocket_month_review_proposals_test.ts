@@ -458,7 +458,6 @@ Deno.test(
     let scope = "personal";
     let plan = "new";
     let locale: string | undefined;
-    let canApplyFirstPlan: boolean | undefined;
     let previousRpcFails = false;
     let suppliedPrompt = "";
     let noEvidence = false;
@@ -739,14 +738,12 @@ Deno.test(
           locale,
           currency: "EUR",
           cycleStart: "2026-09-30",
-          canApplyFirstPlan,
+          canApplyFirstPlan: true,
         }),
       });
     try {
       for (const kind of ["personal", "portfolio", "household"]) {
         scope = kind;
-        // Only clients that create first-plan Pockets on Apply send the flag.
-        canApplyFirstPlan = kind === "portfolio" ? true : undefined;
         const response = await handler(request());
         const body = await response.json();
         assert(response.status === 200, JSON.stringify(body));
@@ -768,12 +765,10 @@ Deno.test(
         );
         assert(body.suggestions.can_apply_with_existing_clients === false);
         assert(
-          canApplyFirstPlan
-            ? suppliedPrompt.includes(
-              "these pockets are created with their names, categories and amounts",
-            ) && !suppliedPrompt.includes("CANNOT apply brand-new pockets")
-            : suppliedPrompt.includes("CANNOT apply brand-new pockets"),
-          "Only clients that create first-plan Pockets get the apply wording",
+          suppliedPrompt.includes(
+            "these pockets are created with their names, categories and amounts",
+          ),
+          "Applying a first plan creates its Pockets",
         );
         assert(body.usesPreviousMonthPockets === false);
         assert((suppliedContext.space as { kind: string }).kind === kind);
@@ -811,7 +806,6 @@ Deno.test(
         );
         assert(!JSON.stringify(suppliedContext).includes("hidden-rpc-"));
       }
-      canApplyFirstPlan = undefined;
       noEvidence = true;
       const response = await handler(request());
       assert(response.status === 409);

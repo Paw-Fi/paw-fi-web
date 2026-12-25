@@ -20,29 +20,6 @@ export type PocketRolloverBreakdownCents = {
   carryToNextPeriodCents: number;
 };
 
-function isMissingRolloverSchemaError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as Record<string, unknown>;
-  const message = `${record.code ?? ""} ${record.message ?? ""} ${
-    record.details ?? ""
-  } ${record.hint ?? ""}`.toLowerCase();
-  const mentionsRolloverColumn =
-    message.includes("rollover_group_id") ||
-    message.includes("rollover_enabled") ||
-    message.includes("rollover_negative") ||
-    message.includes("rollover_cap_cents") ||
-    message.includes("opening_rollover_cents");
-  const mentionsResolver = message.includes(
-    "resolve_budget_envelope_rollover_lineage_v1",
-  );
-  return (
-    (mentionsRolloverColumn &&
-      (record.code === "42703" || record.code === "PGRST204")) ||
-    (mentionsResolver &&
-      (record.code === "42883" || record.code === "PGRST202"))
-  );
-}
-
 function buildRolloverLineagePayload(
   lineage: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
@@ -422,11 +399,9 @@ export async function upsertEnvelope(
     typeof options.icon === "string" && options.icon.trim()
       ? options.icon.trim()
       : undefined;
-  const normalizedName = name.trim().toLowerCase();
   const normalizedCurrency = currency.trim().toUpperCase() || "USD";
-  let rolloverPayload: Record<string, unknown> = {};
 
-  const { data: resolvedLineage, error: resolvedLineageError } = await supabase
+  const { data: lineage, error: lineageError } = await supabase
     .rpc("resolve_budget_envelope_rollover_lineage_v1", {
       p_user_id: userId,
       p_household_id: householdId,
@@ -434,37 +409,7 @@ export async function upsertEnvelope(
       p_envelope_name: name,
     })
     .maybeSingle();
-  if (!resolvedLineageError) {
-    rolloverPayload = buildRolloverLineagePayload(
-      resolvedLineage as Record<string, unknown> | null,
-    );
-  } else if (!isMissingRolloverSchemaError(resolvedLineageError)) {
-    return { data: null, error: resolvedLineageError } as const;
-  } else if (isMissingRolloverSchemaError(resolvedLineageError)) {
-    let lineageQuery = supabase
-      .from("budget_envelopes")
-      .select(
-        "name,rollover_group_id,rollover_enabled,rollover_negative,rollover_cap_cents",
-      )
-      .eq("user_id", userId)
-      .ilike("currency", normalizedCurrency)
-      .order("updated_at", { ascending: false });
-    lineageQuery =
-      householdId == null
-        ? lineageQuery.is("household_id", null)
-        : lineageQuery.eq("household_id", householdId);
-    const { data: lineageCandidates, error: lineageError } = await lineageQuery;
-    if (!lineageError) {
-      const lineage = (lineageCandidates ?? []).find(
-        (row) =>
-          typeof row.name === "string" &&
-          row.name.trim().toLowerCase() === normalizedName,
-      );
-      rolloverPayload = buildRolloverLineagePayload(lineage);
-    } else if (!isMissingRolloverSchemaError(lineageError)) {
-      return { data: null, error: lineageError } as const;
-    }
-  }
+  if (lineageError) return { data: null, error: lineageError } as const;
 
   const payload: any = {
     budget_id: budgetId,
@@ -476,7 +421,7 @@ export async function upsertEnvelope(
     updated_at: new Date().toISOString(),
     ...(color ? { color } : {}),
     ...(icon ? { icon } : {}),
-    ...rolloverPayload,
+    ...buildRolloverLineagePayload(lineage as Record<string, unknown> | null),
     // Only include budget_amount_cents if we have a valid value
     ...(budgetAmountCents !== undefined
       ? { budget_amount_cents: budgetAmountCents }
@@ -697,7 +642,7 @@ export async function getBudgetStatusDirect(
       incomingRolloverCents = Number(e.carry_override_cents) -
         (Number(e.opening_rollover_cents) || 0);
     } else if (e.rollover_enabled === true) {
-      let { data: rolloverData, error: rolloverErr } = await supabase.rpc(
+      const { data: rolloverData, error: rolloverErr } = await supabase.rpc(
         "calculate_pocket_rollover_carry_v2",
         {
           p_user_id: userId,
@@ -709,23 +654,6 @@ export async function getBudgetStatusDirect(
           p_budget_month: budgetPeriodMonth,
         },
       );
-
-      if (rolloverErr?.code === "42883") {
-        const fallback = await supabase.rpc(
-          "calculate_pocket_rollover_carry_v1",
-          {
-            p_user_id: userId,
-            p_scope: rolloverScope,
-            p_household_id: householdId,
-            p_currency: currency,
-            p_envelope_name: e.name ?? "",
-            p_rollover_group_id: e.rollover_group_id ?? null,
-            p_period_month: monthStartStr,
-          },
-        );
-        rolloverData = fallback.data;
-        rolloverErr = fallback.error;
-      }
 
       if (!rolloverErr) {
         incomingRolloverCents = Number(rolloverData) || 0;

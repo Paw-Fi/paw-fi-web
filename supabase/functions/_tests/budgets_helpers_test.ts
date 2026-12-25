@@ -211,108 +211,70 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "upsertEnvelope fallback preserves lineage beyond the old 50 row window",
-  async () => {
-    let capturedPayload: Record<string, unknown> | null = null;
-    const lineageRows = [
-      ...Array.from({ length: 50 }, (_, index) => ({
-        name: `Other ${index}`,
-        rollover_group_id: `00000000-0000-0000-0000-${
-          index
-            .toString()
-            .padStart(12, "0")
-        }`,
-        rollover_enabled: false,
-        rollover_negative: false,
-        rollover_cap_cents: null,
-      })),
-      {
-        name: " Food ",
-        rollover_group_id: "11111111-1111-1111-1111-111111111111",
-        rollover_enabled: true,
-        rollover_negative: true,
-        rollover_cap_cents: 50000,
-      },
-    ];
-
-    const lineageQuery = {
-      _limit: null as number | null,
-      select() {
-        return this;
-      },
-      eq() {
-        return this;
-      },
-      ilike() {
-        return this;
-      },
-      is() {
-        return this;
-      },
-      order() {
-        return this;
-      },
-      limit(value: number) {
-        this._limit = value;
-        return this;
-      },
-      then(resolve: (value: unknown) => void) {
-        resolve({
-          data: this._limit == null
-            ? lineageRows
-            : lineageRows.slice(0, this._limit),
-          error: null,
-        });
-      },
-    };
-    const supabase = {
-      rpc() {
-        return {
-          maybeSingle: () =>
-            Promise.resolve({
-              data: null,
-              error: {
-                code: "PGRST202",
-                message:
-                  "Could not find the function resolve_budget_envelope_rollover_lineage_v1",
-              },
+/** The client upsertEnvelope talks to: one lookup of the lineage, one write. */
+function envelopeClient(lineage: { data: unknown; error: unknown }) {
+  const lookups: unknown[] = [];
+  const written: Record<string, unknown>[] = [];
+  const client = {
+    rpc(name: string, args: unknown) {
+      lookups.push([name, args]);
+      return { maybeSingle: () => Promise.resolve(lineage) };
+    },
+    from(table: string) {
+      if (table !== "budget_envelopes") {
+        throw new Error(`Unexpected table ${table}`);
+      }
+      return {
+        upsert(payload: Record<string, unknown>) {
+          written.push(payload);
+          return {
+            select: () => ({
+              maybeSingle: () =>
+                Promise.resolve({ data: { id: "env-1" }, error: null }),
             }),
-        };
-      },
-      from(table: string) {
-        if (table !== "budget_envelopes") {
-          throw new Error(`Unexpected table ${table}`);
-        }
-        return {
-          select: lineageQuery.select.bind(lineageQuery),
-          upsert(payload: Record<string, unknown>) {
-            capturedPayload = payload;
-            return {
-              select() {
-                return {
-                  maybeSingle: () =>
-                    Promise.resolve({ data: { id: "env-1" }, error: null }),
-                };
-              },
-            };
-          },
-        };
-      },
-    } as unknown as Parameters<typeof upsertEnvelope>[0];
-
-    await upsertEnvelope(
-      supabase,
+          };
+        },
+      };
+    },
+  } as unknown as Parameters<typeof upsertEnvelope>[0];
+  const save = () =>
+    upsertEnvelope(
+      client,
       "budget-1",
       "22222222-2222-2222-2222-222222222222",
       null,
       "food",
       40,
-      "EUR",
+      "eur",
       100000,
     );
+  return { lookups, written, save };
+}
 
-    const payload = capturedPayload as unknown as Record<string, unknown>;
+Deno.test(
+  "upsertEnvelope continues the carry-over the database finds for the name",
+  async () => {
+    const envelope = envelopeClient({
+      data: {
+        rollover_group_id: "11111111-1111-1111-1111-111111111111",
+        rollover_enabled: true,
+        rollover_negative: true,
+        rollover_cap_cents: 50000,
+      },
+      error: null,
+    });
+
+    assertEquals((await envelope.save()).data, { id: "env-1" });
+    assertEquals(envelope.lookups, [[
+      "resolve_budget_envelope_rollover_lineage_v1",
+      {
+        p_user_id: "22222222-2222-2222-2222-222222222222",
+        p_household_id: null,
+        p_currency: "EUR",
+        p_envelope_name: "food",
+      },
+    ]]);
+    const [payload] = envelope.written;
     assertEquals(
       payload["rollover_group_id"],
       "11111111-1111-1111-1111-111111111111",
@@ -320,5 +282,17 @@ Deno.test(
     assertEquals(payload["rollover_enabled"], true);
     assertEquals(payload["rollover_negative"], true);
     assertEquals(payload["rollover_cap_cents"], 50000);
+    assertEquals(payload["opening_rollover_cents"], 0);
+  },
+);
+
+Deno.test(
+  "upsertEnvelope writes nothing when the carry-over cannot be looked up",
+  async () => {
+    const error = { code: "57014", message: "canceling statement" };
+    const envelope = envelopeClient({ data: null, error });
+
+    assertEquals(await envelope.save(), { data: null, error });
+    assertEquals(envelope.written, []);
   },
 );
