@@ -53,7 +53,12 @@ test("the wallet sign-in page is gone and nothing links to it", (t) => {
 
 test("initiate-whatsapp-binding is gone, also from the deploy scripts", (t) => {
   assert.equal(exists("supabase/functions/initiate-whatsapp-binding"), false);
-  assert.deepEqual(filesWith(t, (text) => text.includes("initiate-whatsapp-binding")), []);
+  // Only the script that deletes it from the server, and that script's test,
+  // still name it.
+  assert.deepEqual(filesWith(t, (text) => text.includes("initiate-whatsapp-binding")), [
+    "delete-retired-functions-6.0.5.sh",
+    "tests/release-deploy-scripts.test.mjs",
+  ]);
 });
 
 test("no tracked file carries a key with the service_role role", (t) => {
