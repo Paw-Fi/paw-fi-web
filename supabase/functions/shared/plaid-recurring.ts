@@ -80,12 +80,13 @@ export async function refreshPlaidRecurringTemplates(params: {
   onStage?: (stage: string) => void | Promise<void>;
 }): Promise<RecurringRefreshResult> {
   if (params.accounts.length === 0) {
+    // Nothing to ask Plaid about: the refresh is done, not postponed.
     return {
       source: "pattern",
       count: 0,
       providerCount: 0,
       patternCount: 0,
-      providerAvailable: false,
+      providerAvailable: true,
       providerStreamCount: 0,
     };
   }

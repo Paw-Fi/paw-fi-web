@@ -8,7 +8,7 @@ export const JOB = "22222222-2222-4222-8222-222222222222";
 export const LINK = "77777777-7777-4777-8777-777777777777";
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-export async function processor(backend) {
+export async function processor(backend, { reply } = {}) {
   const syncs = [];
   const removals = [];
   const db = scriptedSupabase((request) => {
@@ -25,7 +25,7 @@ export async function processor(backend) {
         const { connectionId } = JSON.parse(init.body);
         syncs.push(connectionId);
         return new Response(
-          JSON.stringify({ status: "succeeded", connections: [{ connectionId, status: "succeeded" }] }),
+          JSON.stringify(reply ?? { status: "succeeded", connections: [{ connectionId, status: "succeeded" }] }),
           { status: 200 },
         );
       },
@@ -49,8 +49,14 @@ export async function processor(backend) {
   return { ...result, db, syncs, removals };
 }
 
-/** One claimed sync job of a user with this subscription; `link` changes the bank link. */
-export async function syncJobWith(subscription, { link = {}, member = true } = {}) {
+/**
+ * One claimed sync job of a user with this subscription; `link` changes the bank
+ * link, `reply` what the sync answers, `enqueue` what the queue answers.
+ */
+export async function syncJobWith(
+  subscription,
+  { link = {}, member = true, reply, enqueue = { data: { enqueued: true }, error: null } } = {},
+) {
   const run = await processor((request) => {
     if (request.name === "claim_pending_sync_jobs")
       return {
@@ -66,7 +72,8 @@ export async function syncJobWith(subscription, { link = {}, member = true } = {
     if (request.name === "subscriptions") return { data: subscription, error: null };
     if (request.name === "bank_sync_jobs" && request.operation === "update")
       return { data: [{ id: JOB }], error: null };
-  });
+    if (request.name === "enqueue_bank_sync_job_v1") return enqueue;
+  }, { reply });
   const job = run.db.requests
     .filter((request) => request.name === "bank_sync_jobs" && request.operation === "update")
     .map((request) => plain(request.value));
