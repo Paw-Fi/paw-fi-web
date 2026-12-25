@@ -34,8 +34,10 @@ export interface HouseholdAutoSplitSettings {
 // interpreted. Callers must abort the write rather than silently creating an
 // unsplit household transaction.
 export class HouseholdAutoSplitSettingsError extends Error {
+  readonly householdId: string;
+
   constructor(
-    readonly householdId: string,
+    householdId: string,
     reason: "read_failed" | "invalid_default_config",
   ) {
     super(
@@ -44,6 +46,7 @@ export class HouseholdAutoSplitSettingsError extends Error {
         : "Household split settings are invalid",
     );
     this.name = "HouseholdAutoSplitSettingsError";
+    this.householdId = householdId;
   }
 }
 
