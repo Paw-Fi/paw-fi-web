@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { FileSpreadsheet, Trash2, ShieldCheck } from "lucide-react";
+import { BACKUP_DAYS } from "@/data/legal";
 import { useT } from "@/i18n/react";
 
 export function DataOwnershipSection() {
@@ -39,7 +40,7 @@ export function DataOwnershipSection() {
             </div>
             <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-3">{t("one_click_wipe")}</h3>
             <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-              {t("if_you_decide_to_leave_you_can")}
+              {t("if_you_decide_to_leave_you_can", { days: BACKUP_DAYS })}
             </p>
           </div>
         </div>

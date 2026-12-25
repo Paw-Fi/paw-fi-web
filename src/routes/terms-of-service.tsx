@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { BACKUP_DAYS, LEGAL_TEXTS_DATE } from "@/data/legal";
 import { useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 
@@ -66,7 +67,9 @@ function TermsOfService() {
         <h1 className="mb-8 text-4xl font-bold">{t("terms_of_service")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">{t("last_updated_2026_12_24")}</p>
+          <p className="text-lg text-gray-700">
+            {t("last_updated", { date: LEGAL_TEXTS_DATE })}
+          </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
             {t("1_acceptance_of_terms")}
@@ -116,7 +119,9 @@ function TermsOfService() {
             <li>
               {t("you_can_delete_your_account_and_all")}
             </li>
-            <li>{t("we_do_not_keep_backup_copies_of")}</li>
+            <li>
+              {t("we_do_not_keep_backup_copies_of", { days: BACKUP_DAYS })}
+            </li>
             <li>
               {t("we_never_sell_your_personal_or_financial")}
             </li>

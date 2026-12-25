@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { BACKUP_DAYS, LEGAL_TEXTS_DATE } from "@/data/legal";
 import { useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 
@@ -67,7 +68,9 @@ function PrivacyPolicy() {
         <h1 className="mb-8 text-4xl font-bold">{t("privacy_policy")}</h1>
 
         <div className="prose max-w-none">
-          <p className="text-lg text-gray-700">{t("last_updated_2026_12_24")}</p>
+          <p className="text-lg text-gray-700">
+            {t("last_updated", { date: LEGAL_TEXTS_DATE })}
+          </p>
 
           <h2 className="mt-8 text-2xl font-semibold">{t("1_introduction")}</h2>
           <p>
@@ -153,13 +156,17 @@ function PrivacyPolicy() {
             <li>
               {t("immediate_removal_of_all_personal_information")}
             </li>
-            <li>{t("no_backup_copies_retained_by_moneko")}</li>
+            <li>
+              {t("no_backup_copies_retained_by_moneko", { days: BACKUP_DAYS })}
+            </li>
             <li>
               {t("irreversible_deletion_once_deleted_data_cannot")}
             </li>
           </ul>
           <p className="mt-3">
-            {t("we_implement_true_deletion_not_just_deactivation")}
+            {t("we_implement_true_deletion_not_just_deactivation", {
+              days: BACKUP_DAYS,
+            })}
           </p>
 
           <h3 className="mt-6 text-xl font-semibold">{t("our_commitment")}</h3>

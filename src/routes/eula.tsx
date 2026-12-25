@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { BACKUP_DAYS, LEGAL_TEXTS_DATE } from "@/data/legal";
 import { useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 
@@ -69,7 +70,7 @@ function EULA() {
 
         <div className="prose max-w-none">
           <p className="text-lg text-gray-700">
-            {t("last_updated_january_27_2025")}
+            {t("last_updated", { date: LEGAL_TEXTS_DATE })}
           </p>
 
           <div className="my-8 rounded-lg border border-purple-200 bg-purple-50 p-6">
@@ -176,7 +177,7 @@ function EULA() {
             {t("we_may_terminate_or_suspend_your_access")}
           </p>
           <p className="mt-4">
-            {t("you_retain_the_right_to_export_all")}
+            {t("you_retain_the_right_to_export_all", { days: BACKUP_DAYS })}
           </p>
 
           <h2 className="mt-8 text-2xl font-semibold">
