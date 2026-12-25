@@ -45,7 +45,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import {
-  hasCapturePlusEntitlement,
+  hasPlusEntitlement,
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
@@ -754,7 +754,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     );
 
     const subscription = await subscriptionRead;
-    if (!hasCapturePlusEntitlement(subscription)) {
+    if (!hasPlusEntitlement(subscription)) {
       try {
         await queueCapturePlusRequiredNotification({
           supabase,

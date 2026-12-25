@@ -40,16 +40,6 @@ export function hasPlusEntitlement(
   );
 }
 
-export function hasCapturePlusEntitlement(
-  subscription?: PlusEntitlementSubscription | null,
-): boolean {
-  const status = normalize(subscription?.status);
-  return (
-    (status === "active" || status === "trialing") &&
-    hasPlusEntitlement(subscription)
-  );
-}
-
 export function isSubscriptionRequired(
   subscription?: PlusEntitlementSubscription | null,
 ): boolean {

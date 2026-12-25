@@ -106,7 +106,7 @@ import { type AnalyzedMerchantIdentity } from "../shared/merchant-analysis.ts";
 import { enrichSourceVerifiedMerchantItems } from "../shared/merchant-source-verification.ts";
 import { merchantAutoResolutionPatch } from "../shared/merchant-auto-resolution-policy.ts";
 import {
-  hasCapturePlusEntitlement,
+  hasPlusEntitlement,
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
@@ -1321,7 +1321,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         supabase,
         userId,
       );
-      if (!hasCapturePlusEntitlement(subscription)) {
+      if (!hasPlusEntitlement(subscription)) {
         try {
           await queueCapturePlusRequiredNotification({
             supabase,

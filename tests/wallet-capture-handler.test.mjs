@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
+import * as plusEntitlement from "../supabase/functions/shared/plus-entitlement.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../supabase/functions/shared/saved-not-accessible.ts";
 import * as identity from "../supabase/functions/shared/notification-capture-identity.ts";
 import * as dates from "../supabase/functions/shared/date-normalization.ts";
@@ -288,8 +289,11 @@ async function fixture(options = {}) {
       options.internalService
         ? { success: true, isInternalService: true }
         : { success: true, userId: user },
-    loadLatestSubscriptionForUser: async () => ({}),
-    hasCapturePlusEntitlement: () => true,
+    // The real Plus rule, on the subscription the test gives the user.
+    ...plusEntitlement,
+    loadLatestSubscriptionForUser: async () =>
+      options.subscription ?? { plan: "lifetime", status: "active" },
+    queueCapturePlusRequiredNotification: async () => {},
     normalizePreferredCurrency: (value) => value,
     // Like the real check: a currency, when given, must be the wallet's.
     assertAccountInScope: async (_client, _id, scope) =>
@@ -622,6 +626,27 @@ for (const source of [
     assert.equal(f.enrichments, 0);
   });
 }
+
+test("a late payment does not stop payment capture; a period that ended unpaid does", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  for (const [periodEnd, status, saved] of [
+    [Date.now() + 20 * day, 200, 1],
+    [Date.now() - day, 403, 0],
+  ]) {
+    const f = await fixture({
+      claim: claimed,
+      reviewCategory: "groceries",
+      subscription: {
+        plan: "plus",
+        status: "past_due",
+        currentPeriodEnd: new Date(periodEnd).toISOString(),
+      },
+    });
+    const result = await f.send("ios_wallet_shortcut");
+    assert.equal(result.status, status);
+    assert.equal(f.inserts.length, saved);
+  }
+});
 
 test("processing releases only the request claim and retains retryable 409", async () => {
   const f = await fixture({

@@ -35,6 +35,7 @@ const AUTO_BANK_SYNC_ENABLED =
 
 // Fixed batch size to prevent DoS attacks
 const BATCH_SIZE = 3;
+const LATE_PAYMENT_RECHECK_MS = 15 * 60 * 1000;
 const POSTGRES_STATEMENT_TIMEOUT_CODE = "57014";
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -357,7 +358,39 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
             supabase as any,
             connection.user_id,
           );
-          if (!canUsePlaidBankSync(accessState)) {
+          if (!canUsePlaidBankSync(accessState) && accessState.isPaymentLate) {
+            // The payment may still arrive: the link stays and this job looks
+            // again later. A wait is no failed attempt.
+            console.log(
+              `[bank-sync-processor] Payment is late; job ${job.id} waits`,
+            );
+            const { data: waitingRows, error: waitError } = await supabase
+              .from("bank_sync_jobs")
+              .update({
+                status: "pending",
+                processing_started_at: null,
+                next_attempt_at: new Date(
+                  Date.now() + LATE_PAYMENT_RECHECK_MS,
+                ).toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", job.id)
+              .eq("status", "processing")
+              .contains("payload", { processor_id: processorId })
+              .select("id");
+
+            if (waitError) {
+              throw waitError;
+            }
+
+            if (!waitingRows?.length) {
+              throw new Error("Lost sync job ownership before a late payment");
+            }
+
+            results.succeeded++;
+            results.processed++;
+            continue;
+          } else if (!canUsePlaidBankSync(accessState)) {
             console.log(
               `[bank-sync-processor] Removing Plaid item without active entitlement for job ${job.id}`,
             );
@@ -557,7 +590,9 @@ async function enqueueStalePlaidRecoveryJobs(
           `needs_resync.eq.true,plaid_recurring_refresh_pending.eq.true,last_successful_sync_at.is.null,last_successful_sync_at.lt.${staleBefore}`,
         )
         .order("last_successful_sync_at", { ascending: true, nullsFirst: true })
-        .limit(BATCH_SIZE);
+        // More than one batch: links that wait (for a late payment, for Plaid
+        // or for a reconnect) must not keep the others from their turn.
+        .limit(BATCH_SIZE * 10);
       if (error) throw error;
       return data || [];
     },
@@ -570,6 +605,7 @@ async function enqueueStalePlaidRecoveryJobs(
 
   let queued = 0;
   for (const connection of connections) {
+    if (queued >= BATCH_SIZE) break;
     if (
       connection.plaid_not_ready_retry_at &&
       Date.parse(String(connection.plaid_not_ready_retry_at)) > Date.now()

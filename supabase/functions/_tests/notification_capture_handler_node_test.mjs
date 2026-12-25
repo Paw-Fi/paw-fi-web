@@ -9,6 +9,7 @@ import ts from "typescript";
 import * as recurring from "../shared/android-recurring-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import * as walletCapture from "../shared/wallet-capture.ts";
+import * as plusEntitlement from "../shared/plus-entitlement.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { getExpenseCategories, getIncomeCategories } from "../shared/category-colors.ts";
 
@@ -262,11 +263,13 @@ async function handlerFixture(options = {}) {
         markEdgeErrorReported: (response) => response,
       },
     "plus-entitlement.ts": {
-      hasCapturePlusEntitlement: () => options.entitled ?? true,
+      // The real rule, on the subscription the test gives the user.
+      ...plusEntitlement,
       loadLatestSubscriptionForUser: async () => {
         options.onContext?.();
         await options.read?.("subscription");
-        return {};
+        if (options.entitled === false) return null;
+        return options.subscription ?? { plan: "lifetime", status: "active" };
       },
       jsonSubscriptionRequired: () => ({}),
     },
@@ -1745,6 +1748,24 @@ test("a checkpoint never bypasses current Plus, Space or wallet authorization", 
     assert.equal(response.status, status);
     assert.equal(response.requests.length, 0);
     assert.equal(response.writes.length, 0);
+  }
+});
+
+test("a late payment does not stop payment capture; a period that ended unpaid does", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  for (const [periodEnd, status] of [
+    [Date.now() + 20 * day, 200],
+    [Date.now() - day, 403],
+  ]) {
+    const response = await handlerFixture({
+      subscription: {
+        plan: "plus",
+        status: "past_due",
+        currentPeriodEnd: new Date(periodEnd).toISOString(),
+      },
+      proposal: ignoredProposal,
+    });
+    assert.equal(response.status, status);
   }
 });
 

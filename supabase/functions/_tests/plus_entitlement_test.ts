@@ -3,7 +3,6 @@ import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 import {
   buildSubscriptionRequiredMessage,
-  hasCapturePlusEntitlement,
   hasPlusEntitlement,
   isSubscriptionRequired,
   PRICING_URL,
@@ -93,10 +92,10 @@ Deno.test(
 );
 
 Deno.test(
-  "capture entitlement allows current trials and active App Store or Stripe subscriptions",
+  "payment capture follows the same rule: trials, active and late-paying subscriptions, Lifetime",
   () => {
     assertEquals(
-      hasCapturePlusEntitlement({
+      hasPlusEntitlement({
         plan: "plus",
         status: "trialing",
         currentPeriodEnd: future,
@@ -104,7 +103,7 @@ Deno.test(
       true,
     );
     assertEquals(
-      hasCapturePlusEntitlement({
+      hasPlusEntitlement({
         plan: "plus",
         status: "active",
         currentPeriodEnd: future,
@@ -112,7 +111,15 @@ Deno.test(
       true,
     );
     assertEquals(
-      hasCapturePlusEntitlement({
+      hasPlusEntitlement({
+        plan: "plus",
+        status: "past_due",
+        currentPeriodEnd: future,
+      }),
+      true,
+    );
+    assertEquals(
+      hasPlusEntitlement({
         plan: "lifetime",
         status: "active",
         currentPeriodEnd: null,
@@ -123,16 +130,16 @@ Deno.test(
 );
 
 Deno.test(
-  "capture entitlement denies free, expired, past-due, and canceled access",
+  "payment capture follows the same rule: no access for free, expired, and canceled plans",
   () => {
     for (const subscription of [
       { plan: "free", status: "active", currentPeriodEnd: future },
       { plan: "plus", status: "trialing", currentPeriodEnd: past },
       { plan: "plus", status: "active", currentPeriodEnd: past },
-      { plan: "plus", status: "past_due", currentPeriodEnd: future },
+      { plan: "plus", status: "past_due", currentPeriodEnd: past },
       { plan: "plus", status: "canceled", currentPeriodEnd: future },
     ]) {
-      assertEquals(hasCapturePlusEntitlement(subscription), false);
+      assertEquals(hasPlusEntitlement(subscription), false);
     }
   },
 );

@@ -36,12 +36,12 @@ const capturePlusEventMigration = await Deno.readTextFile(
 Deno.test(
   "notification captures enforce Plus before classification and notify denied users",
   () => {
-    assertStringIncludes(classificationSource, "hasCapturePlusEntitlement");
+    assertStringIncludes(classificationSource, "hasPlusEntitlement");
     assertStringIncludes(
       classificationSource,
       "queueCapturePlusRequiredNotification",
     );
-    assertStringIncludes(saveSource, "hasCapturePlusEntitlement");
+    assertStringIncludes(saveSource, "hasPlusEntitlement");
     assertStringIncludes(saveSource, "queueCapturePlusRequiredNotification");
     assertStringIncludes(pushSource, 'case "capture_plus_required"');
     assertStringIncludes(
