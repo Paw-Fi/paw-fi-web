@@ -202,6 +202,8 @@ function StartingAmountTab() {
     const totalPeriods = n * c;
     const rp = r / 100 / c;
     const PMTper = PMT * (freq === 'year' ? 1 : 12) / c;
+    // Without a return only the contributions add up.
+    if (rp === 0) return F - PMTper * totalPeriods;
     const denom = Math.pow(1 + rp, totalPeriods);
     const requiredStart = (F - PMTper * (denom - 1) / rp) / denom;
     return requiredStart;
@@ -281,6 +283,8 @@ function InvestmentLengthTab() {
     const c = comp === 'monthly' ? 12 : 1;
     const rp = r / 100 / c;
     const PMTper = PMT * (freq === 'year' ? 1 : 12) / c;
+    // Without a return only the contributions add up.
+    if (rp === 0) return (F - P) / PMTper / c;
     // FV = P*(1+rp)^N + PMTper*((1+rp)^N - 1)/rp
     // Solve for N
     const a = Math.log((F * rp + PMTper) / (P * rp + PMTper));
@@ -298,7 +302,8 @@ function InvestmentLengthTab() {
   ), [inputs]);
   function buildSchedule(years: number) {
     const c = inputs.compound === 'monthly' ? 12 : 1;
-    const n = Math.ceil(years * c);
+    // A goal that is never reached takes endless years: the chart stops after 100.
+    const n = Math.min(Math.ceil(years * c), 100 * c);
     const r = Number(inputs.rate) / 100 / c;
     let balance = Number(inputs.startingAmount);
     const schedule: Array<{ year: number; balance: number }> = [];
@@ -325,7 +330,7 @@ function InvestmentLengthTab() {
         <div className="flex flex-col items-center justify-center">
           <div className="bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-4 w-full text-center mb-4">
             <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">{tr("required_investment_length")}</div>
-            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{tr.rich("years_2", [], { requiredYears: requiredYears.toFixed(2) })}</div>
+            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{tr.rich("years_2", [], { requiredYears: Number.isFinite(requiredYears) ? requiredYears.toFixed(2) : "–" })}</div>
             <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("needed_to_reach_your_goal")}</div>
           </div>
           <div className="w-full mt-2">

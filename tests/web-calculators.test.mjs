@@ -326,3 +326,49 @@ test("a mortgage without interest is repaid in equal parts", () => {
     assert.equal(monthly(), 0, `no loan term yet, at ${rate} %`);
   }
 });
+
+for (const [frequency, perYear] of [
+  ["month", 12],
+  ["year", 1],
+])
+  test(`without a return only a contribution every ${frequency} adds up`, () => {
+    const page = open(
+      "investment/investment-calculator.tsx",
+      "InvestmentCalculator",
+    );
+    page.press("Starting Amount");
+    page.fill("Return Rate", 0);
+    page.fill("Contribution Frequency", frequency);
+    assert.equal(
+      shown(page.text(), "Required Starting Amount$", "needed"),
+      50000 - 10 * perYear * 200,
+    );
+    close(page.line().at(-1), 50000, 0.01, "the end of the chart");
+    page.press("Time Period");
+    page.fill("Return Rate", 0);
+    page.fill("Contribution Frequency", frequency);
+    close(
+      shown(page.text(), "Required Investment Length", " years"),
+      40000 / (200 * perYear),
+      0.005,
+      "the years it takes",
+    );
+  });
+
+test("a goal that is never reached shows no number and does not stop the page", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Time Period");
+  page.fill("Contribution", 0);
+  for (const [rate, start] of [
+    [0, 10000],
+    [7, 0],
+  ]) {
+    page.fill("Return Rate", rate);
+    page.fill("Starting Amount", start);
+    assert.match(page.text(), /Required Investment Length– years/);
+    assert.equal(page.line().length, 100, "the chart ends after 100 years");
+  }
+});
