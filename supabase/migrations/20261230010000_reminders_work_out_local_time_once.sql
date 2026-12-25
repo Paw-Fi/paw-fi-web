@@ -248,8 +248,11 @@ begin
         v_local_now := (v_local_times ->> v_recipient_user_id::text)::timestamp;
         if v_local_now is null then
           v_local_now := public.recurring_recipient_wall_now_v1(v_recipient_user_id, p_now);
-          v_local_times := v_local_times
-            || jsonb_build_object(v_recipient_user_id, v_local_now);
+          -- A series saved through a contact without an account names nobody.
+          if v_recipient_user_id is not null then
+            v_local_times := v_local_times
+              || jsonb_build_object(v_recipient_user_id, v_local_now);
+          end if;
         end if;
         -- The latest date whose reminder time has come.
         v_occurrence := (v_local_now - v_offset)::date;

@@ -240,3 +240,51 @@ for (const [title, around, zones] of [
     assert.ok(total.reminders > 10, `${total.reminders} reminders`);
   });
 }
+
+test("a payment that belongs to no account stops nobody else's reminder", async (t) => {
+  const db = await fullSchema(t);
+  const { file, signature, ledger } = JOBS.reminders;
+  await db.exec(
+    previousDefinition(file, signature).replace(
+      signature,
+      "public.previous_reminders(p_now",
+    ),
+  );
+  const user = await createUser(db);
+  const { rows: contact } = await db.query(
+    "insert into public.user_contacts(phone_e164) values ('+15559990000') returning id",
+  );
+  const rule = {
+    frequency: "monthly",
+    anchor_date: "2026-11-10",
+    reminder: { enabled: true, value: 0, unit: "days" },
+  };
+  await db.exec("set session_replication_role = replica");
+  for (const [owner, through] of [
+    [null, contact[0].id],
+    [user, null],
+  ]) {
+    await db.query(
+      `insert into public.expenses(user_id, contact_id, amount_cents, currency, date, type, is_recurring, recurrence_rule)
+      values ($1, $2, 900, 'EUR', '2026-11-10', 'expense', true, $3)`,
+      [owner, through, rule],
+    );
+  }
+  await db.exec("set session_replication_role = default");
+
+  const due = "2026-11-10T09:05:00Z";
+  await db.exec("begin");
+  const expected = await run(db, "public.previous_reminders", ledger, due);
+  await db.exec("rollback");
+  assert.equal(expected.sent, 2);
+  assert.deepEqual(await run(db, JOBS.reminders.name, ledger, due), expected);
+
+  // The nudge a day later: the version before failed here, for everybody.
+  const nudges = await run(
+    db,
+    JOBS.nudges.name,
+    JOBS.nudges.ledger,
+    "2026-11-11T09:05:00Z",
+  );
+  assert.equal(nudges.sent, 1);
+});
