@@ -296,8 +296,8 @@ test("regression: an interrupted Plaid pagination persists nothing and a retry c
   assert.deepEqual(Object.values(rows).map(({ txn: id, cents, deleted }) => [id, cents, deleted]),
     [["d1", 1100, false], ["d2", 2000, false], ["d3", 3000, false], ["d4", 4000, false]]);
   connection = await connectionRow(connectionId);
-  assert.deepEqual([connection.cursor, connection.cursor_generation, connection.status, connection.item_health_state, connection.error_code],
-    [item.cursorAt(3), 2, "active", "healthy", null]);
+  assert.deepEqual([connection.cursor, connection.cursor_generation, connection.status, connection.item_status, connection.item_health_state, connection.error_code],
+    [item.cursorAt(3), 2, "active", "active", "healthy", null], "\"Sync now\" is offered again after the good sync");
 
   // Plaid reports a mutation while paginating: the batch restarts from the stored cursor within the same run.
   item.page({ added: [spend("e1", chk, 5, day(6))] });
