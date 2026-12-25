@@ -9,18 +9,14 @@ import {
 import {
   buildHouseholdSplitRecords,
   buildPreservedHistoricalSplitRecords,
-  commitHouseholdSplitRecords,
   commitHouseholdSplitRecordsWithPatch,
-  commitRecurringTemplateSplitRecords,
   commitRecurringTemplateSplitRecordsWithPatch,
-  createHouseholdAutoSplitForTransaction,
   createHouseholdTransactionWithSplit,
   type CustomSplits,
   expectedSplitParentFromTransaction,
   fetchHouseholdAutoSplitSettings,
   type HouseholdAutoSplitSettings,
   HouseholdAutoSplitSettingsError,
-  isMissingSettlementRpcError,
   parseExplicitReSplitRequested,
   removeHouseholdSplitWithPatch,
   resolveEffectiveSplit,
@@ -1217,118 +1213,6 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "new split in a household is independent of valid historical groups",
-  async () => {
-    const calls: Array<{
-      functionName: string;
-      params: Record<string, unknown>;
-    }> = [];
-    const supabase = {
-      rpc(functionName: string, params: Record<string, unknown>) {
-        calls.push({ functionName, params });
-        return { data: { committed: true }, error: null };
-      },
-    };
-
-    const result = await createHouseholdAutoSplitForTransaction({
-      supabase,
-      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      transaction: {
-        id: "77777777-7777-4777-8777-777777777777",
-        amount_cents: 1200,
-        currency: "CAD",
-        split_group_id: null,
-      },
-      actorUserId: members[0].user_id,
-      members,
-      settings: { autoSplitEnabled: true, defaultConfig: null },
-    });
-
-    assertEquals(result.kind, "created");
-    assertEquals(calls.length, 1);
-    const lines = calls[0].params.p_lines as Array<Record<string, unknown>>;
-    assertEquals(
-      lines.map((line) => line.user_id),
-      members.map((member) => member.user_id),
-    );
-  },
-);
-
-Deno.test(
-  "createHouseholdAutoSplitForTransaction fails cleanly when atomic commit fails",
-  async () => {
-    const calls: Array<{ functionName: string; params: unknown }> = [];
-    const supabase = {
-      rpc(functionName: string, params: unknown) {
-        calls.push({ functionName, params });
-        return { data: null, error: new Error("atomic commit failed") };
-      },
-    };
-
-    const result = await createHouseholdAutoSplitForTransaction({
-      supabase,
-      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      transaction: {
-        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        amount_cents: 1000,
-        currency: "USD",
-      },
-      actorUserId: members[0].user_id,
-      members,
-      settings: { autoSplitEnabled: true, defaultConfig: null },
-    });
-
-    assertEquals(result.kind, "failed");
-    assertEquals(calls.length, 1);
-    assertEquals(
-      calls[0].functionName,
-      "households_commit_expense_split_write_v3",
-    );
-  },
-);
-
-Deno.test(
-  "createHouseholdAutoSplitForTransaction returns created only after atomic commit",
-  async () => {
-    const calls: Array<{
-      functionName: string;
-      params: Record<string, unknown>;
-    }> = [];
-    const supabase = {
-      rpc(functionName: string, params: Record<string, unknown>) {
-        calls.push({ functionName, params });
-        return { data: { committed: true }, error: null };
-      },
-    };
-
-    const result = await createHouseholdAutoSplitForTransaction({
-      supabase,
-      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      transaction: {
-        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        amount_cents: 1000,
-        currency: "USD",
-      },
-      actorUserId: members[0].user_id,
-      members,
-      settings: { autoSplitEnabled: true, defaultConfig: null },
-    });
-
-    assertEquals(result.kind, "created");
-    assertEquals(calls.length, 1);
-    assertEquals(
-      calls[0].functionName,
-      "households_commit_expense_split_write_v3",
-    );
-    assertEquals(
-      (calls[0].params.p_lines as Array<Record<string, unknown>>).length,
-      members.length,
-    );
-    assertEquals(calls[0].params.p_target_account_id, null);
-  },
-);
-
 function splitCommitFixture() {
   const group = {
     id: "66666666-6666-4666-8666-666666666666",
@@ -1541,50 +1425,6 @@ const RECURRING_TEMPLATE_SPLIT_RPC_ARGS = [
 ];
 
 Deno.test(
-  "recurring template split commit sends only the deployed RPC arguments",
-  async () => {
-    const fixture = splitCommitFixture();
-    const calls: Array<{
-      functionName: string;
-      params: Record<string, unknown>;
-    }> = [];
-    const supabase = {
-      rpc(functionName: string, params: Record<string, unknown>) {
-        calls.push({ functionName, params });
-        return { data: { committed: true }, error: null };
-      },
-    };
-
-    const result = await commitRecurringTemplateSplitRecords({
-      supabase,
-      actorUserId: members[0].user_id,
-      group: fixture.group,
-      lines: fixture.lines,
-      expectedParent: fixture.expectedParent,
-      previousSplitGroupId: fixture.group.id,
-      targetAccountId: fixture.expectedParent.account_id,
-    });
-
-    assertEquals(result.error, null);
-    assertEquals(calls.length, 1);
-    assertEquals(
-      calls[0].functionName,
-      "households_commit_recurring_template_split_v1",
-    );
-    assertEquals(
-      Object.keys(calls[0].params).sort(),
-      RECURRING_TEMPLATE_SPLIT_RPC_ARGS,
-    );
-    assertEquals(calls[0].params.p_split_group_id, fixture.group.id);
-    assertEquals(calls[0].params.p_expected_parent, fixture.expectedParent);
-    assertEquals(
-      calls[0].params.p_target_account_id,
-      fixture.expectedParent.account_id,
-    );
-  },
-);
-
-Deno.test(
   "recurring template split patch sends only the deployed RPC arguments",
   async () => {
     const fixture = splitCommitFixture();
@@ -1613,51 +1453,6 @@ Deno.test(
       [...RECURRING_TEMPLATE_SPLIT_RPC_ARGS, "p_expense_patch"].sort(),
     );
     assertEquals(calls[0].params.p_expense_patch, fixture.expensePatch);
-  },
-);
-
-Deno.test(
-  "recurring template auto-split create sends only the deployed RPC arguments",
-  async () => {
-    const calls: Array<{
-      functionName: string;
-      params: Record<string, unknown>;
-    }> = [];
-    const supabase = {
-      rpc(functionName: string, params: Record<string, unknown>) {
-        calls.push({ functionName, params });
-        return { data: { committed: true }, error: null };
-      },
-    };
-
-    const result = await createHouseholdAutoSplitForTransaction({
-      supabase,
-      householdId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      transaction: {
-        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        household_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        amount_cents: 3000,
-        currency: "EUR",
-        split_group_id: null,
-        account_id: null,
-        raw_text: "Rent",
-      },
-      actorUserId: members[0].user_id,
-      members,
-      settings: { autoSplitEnabled: true, defaultConfig: null },
-      isRecurringTemplate: true,
-    });
-
-    assertEquals(result.kind, "created");
-    assertEquals(calls.length, 1);
-    assertEquals(
-      calls[0].functionName,
-      "households_commit_recurring_template_split_v1",
-    );
-    assertEquals(
-      Object.keys(calls[0].params).sort(),
-      RECURRING_TEMPLATE_SPLIT_RPC_ARGS,
-    );
   },
 );
 
@@ -1752,56 +1547,6 @@ Deno.test(
 );
 
 Deno.test(
-  "brand-new split writer keeps the bounded rollout fallback",
-  async () => {
-    const fixture = splitCommitFixture();
-    for (const missingCode of ["42883", "PGRST202"]) {
-      const stub = createSplitCommitFallbackStub([{ code: missingCode }]);
-      const result = await commitHouseholdSplitRecords({
-        supabase: stub.supabase,
-        actorUserId: members[0].user_id,
-        group: fixture.group,
-        lines: fixture.lines,
-        expectedParent: fixture.expectedParent,
-        targetAccountId: fixture.expectedParent.account_id,
-      });
-
-      assertEquals(result.error, null);
-      assertEquals(stub.rpcCalls.length, 1);
-      assertEquals(
-        stub.rpcCalls[0].functionName,
-        "households_commit_expense_split_write_v3",
-      );
-      assertEquals(
-        stub.writes.some(
-          (write) =>
-            write.table === "expense_split_groups" && write.action === "insert",
-        ),
-        true,
-      );
-      assertEquals(
-        stub.writes.some(
-          (write) =>
-            write.table === "expense_split_lines" && write.action === "insert",
-        ),
-        true,
-      );
-      const parentWrite = stub.writes.find(
-        (write) => write.table === "expenses" && write.action === "update",
-      );
-      assertExists(parentWrite);
-      assertEquals(parentWrite.payload, {
-        amount_cents: fixture.group.total_amount_cents,
-        currency: fixture.group.currency,
-        household_id: fixture.group.household_id,
-        split_group_id: fixture.group.id,
-        account_id: fixture.expectedParent.account_id,
-      });
-    }
-  },
-);
-
-Deno.test(
   "atomic split errors never fall through to a less strict writer",
   async () => {
     const fixture = splitCommitFixture();
@@ -1828,11 +1573,6 @@ Deno.test(
     assertEquals((second.error as { code: string }).code, "PGRST202");
     assertEquals(missingWrapper.rpcCalls.length, 1);
     assertEquals(missingWrapper.writes.length, 0);
-
-    assertEquals(isMissingSettlementRpcError({ code: "42883" }), true);
-    assertEquals(isMissingSettlementRpcError({ code: "PGRST202" }), true);
-    assertEquals(isMissingSettlementRpcError({ code: "PGRST203" }), false);
-    assertEquals(isMissingSettlementRpcError({ code: "P0001" }), false);
   },
 );
 
