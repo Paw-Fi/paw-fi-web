@@ -19,15 +19,6 @@ export function buildProcessingFailureMessage(
   return botMessage("temporaryIssue", language);
 }
 
-export function runBackgroundTask(task: Promise<unknown>): void {
-  const edgeRuntime = (globalThis as any)?.EdgeRuntime;
-  if (edgeRuntime?.waitUntil) {
-    edgeRuntime.waitUntil(task);
-    return;
-  }
-  void task;
-}
-
 export function decodeBase64(data: string): Uint8Array {
   const cleaned = data.replace(/^data:.*;base64,/, "");
   const bin = atob(cleaned);

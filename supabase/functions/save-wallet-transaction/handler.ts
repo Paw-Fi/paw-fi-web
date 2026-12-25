@@ -102,7 +102,10 @@ import {
   getVertexAiConfigFromEnv,
 } from "../shared/vertex-ai-chat.ts";
 import { normalizePreferredCurrency } from "../shared/user-preferred-currency.ts";
-import { type AnalyzedMerchantIdentity } from "../shared/merchant-analysis.ts";
+import {
+  addIdentityToSavedTransaction,
+  type AnalyzedMerchantIdentity,
+} from "../shared/merchant-analysis.ts";
 import { enrichSourceVerifiedMerchantItems } from "../shared/merchant-source-verification.ts";
 import { merchantAutoResolutionPatch } from "../shared/merchant-auto-resolution-policy.ts";
 import {
@@ -1015,44 +1018,6 @@ async function identifyCaptureMerchant(params: {
         : { captureSource },
     );
     return null;
-  }
-}
-
-/**
- * Gives a saved capture the identity that was not known yet when it was
- * saved. Only while the transaction is as it was saved: one whose merchant
- * was edited, that has an identity by now or that was deleted stays as it is.
- * The database lifts the capture's abstention together with this change.
- */
-async function addMerchantIdentity(params: {
-  supabase: any;
-  userId: string;
-  expenseId: string;
-  merchant: string;
-  identity: AnalyzedMerchantIdentity;
-  structuredName: string;
-  captureSource: string;
-}): Promise<void> {
-  try {
-    const { error } = await params.supabase
-      .from("expenses")
-      .update({
-        merchant_id: params.identity.merchantId,
-        merchant_structured_name: params.structuredName,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", params.expenseId)
-      .eq("user_id", params.userId)
-      .eq("merchant", params.merchant)
-      .eq("user_overrides->>merchant_auto_resolution_blocked", "true")
-      .is("merchant_id", null)
-      .is("deleted_at", null);
-    if (error) throw error;
-  } catch (_) {
-    console.warn(
-      "[save-wallet-transaction] Optional merchant identity not stored; capture remains saved",
-      { captureSource: params.captureSource },
-    );
   }
 }
 
@@ -2875,20 +2840,27 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     const afterAnswer: Promise<unknown>[] = [];
     if (merchantLookup && !resolvedMerchantIdentity) {
       afterAnswer.push(
-        merchantLookup.then(
-          (identity) =>
-            identity &&
-            addMerchantIdentity({
-              supabase,
-              userId,
-              expenseId: transactionId,
-              merchant: expense.merchant ?? merchantForStorage,
-              identity,
-              structuredName:
-                identity.merchantStructuredName ?? structuredMerchantForStorage!,
-              captureSource,
-            }),
-        ),
+        merchantLookup
+          .then(
+            (identity) =>
+              identity &&
+              addIdentityToSavedTransaction({
+                supabase,
+                userId,
+                transactionId,
+                merchant: expense.merchant ?? merchantForStorage,
+                merchantId: identity.merchantId,
+                structuredName:
+                  identity.merchantStructuredName ??
+                  structuredMerchantForStorage!,
+              }),
+          )
+          .catch(() =>
+            console.warn(
+              "[save-wallet-transaction] Optional merchant identity not stored; capture remains saved",
+              { captureSource },
+            ),
+          ),
       );
     }
 

@@ -7,6 +7,16 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+/** Work the answer does not wait for. */
+export function runBackgroundTask(task: Promise<unknown>): void {
+  const edgeRuntime = (globalThis as any)?.EdgeRuntime;
+  if (edgeRuntime?.waitUntil) {
+    edgeRuntime.waitUntil(task);
+    return;
+  }
+  void task;
+}
+
 export function hasExpiredSubscriptionAccess(
   subscription?: {
     status?: string | null;

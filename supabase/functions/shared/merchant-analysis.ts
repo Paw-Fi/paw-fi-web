@@ -493,6 +493,37 @@ export async function recordAnalyzedMerchantEvidence(params: {
 }
 
 /**
+ * Gives a saved transaction the identity that was not known yet when it was
+ * saved with an abstention. Only while the transaction is as it was saved: one
+ * whose merchant was edited, that has an identity by now or that was deleted
+ * stays as it is. The database lifts the abstention together with this change.
+ */
+export async function addIdentityToSavedTransaction(params: {
+  supabase: MerchantAnalysisContext["supabase"];
+  userId: string;
+  transactionId: string;
+  /** The merchant text the transaction was stored with. */
+  merchant: string;
+  merchantId: string;
+  structuredName: string;
+}): Promise<void> {
+  const { error } = await params.supabase
+    .from("expenses")
+    .update({
+      merchant_id: params.merchantId,
+      merchant_structured_name: params.structuredName,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", params.transactionId)
+    .eq("user_id", params.userId)
+    .eq("merchant", params.merchant)
+    .eq("user_overrides->>merchant_auto_resolution_blocked", "true")
+    .is("merchant_id", null)
+    .is("deleted_at", null);
+  if (error) throw error;
+}
+
+/**
  * Applies a finished background analysis to this user's own saved rows for
  * the same merchant text. Ownership is part of the job query itself, so
  * another user's jobs for a popular merchant are never read or counted.
