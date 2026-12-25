@@ -368,13 +368,26 @@ test("a reset requested in the Web settings returns to the reset page", async (t
   });
 });
 
-test("the address of the checkout page never signs anyone in", async (t) => {
-  // Whoever follows such a link would pay for somebody else's account.
+test("only the pages a sign-in returns to take a session from the address", async (t) => {
+  // Whoever follows such a link would be in somebody else's account, and on
+  // checkout would pay for it.
   const tokens = ({ access_token, refresh_token, expires_in, expires_at }) =>
     new URLSearchParams({ access_token, refresh_token, expires_in, expires_at, token_type: "bearer" });
   const signedIn = async (page) =>
     (await page.supabase.auth.getSession()).data.session?.user.id;
-  for (const address of ["/checkout#", "/checkout?plan=plus&", "/de/checkout#", "/checkout/success#"]) {
+  for (const address of [
+    "/checkout#",
+    "/checkout?plan=plus&",
+    "/de/checkout#",
+    "/checkout/success#",
+    // The router opens checkout for these too.
+    "/Checkout#",
+    "/de/Checkout#",
+    "/%63heckout#",
+    `${ORIGIN}//checkout#`,
+    "/pricing#",
+    "/dashboard#",
+  ]) {
     await cases(t, `${address}…, opened by a signed-in user`, async (open) => {
       const page = await open(newTab(signIn("alice", "alice-session")), address + tokens(bob()), { page: false });
       assert.equal(await signedIn(page), "alice");
@@ -384,8 +397,17 @@ test("the address of the checkout page never signs anyone in", async (t) => {
       assert.equal(await signedIn(page), undefined);
     });
   }
-  await cases(t, "a sign-in still returns to its own page", async (open) => {
-    const page = await open(newTab(), "/auth/callback?next=%2Fcheckout#" + tokens(bob()), { page: false });
-    assert.equal(await signedIn(page), "bob");
-  });
+  for (const address of [
+    "/auth/callback?next=%2Fcheckout#",
+    "/de/auth/callback?next=%2Fcheckout#",
+    "/auth/confirm?next=%2Fdashboard#",
+    // Mails sent from the Supabase dashboard open the home page.
+    "/#",
+    "/de#",
+  ]) {
+    await cases(t, `${address}… signs in`, async (open) => {
+      const page = await open(newTab(), address + tokens(bob()), { page: false });
+      assert.equal(await signedIn(page), "bob");
+    });
+  }
 });

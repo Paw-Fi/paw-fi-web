@@ -28,6 +28,20 @@ function captureImportReviewSecret(): void {
 
 captureImportReviewSecret();
 
+/**
+ * The pages that sign-in, confirmation and reset links open; mails sent from
+ * the Supabase dashboard open the home page. No other page takes a session from
+ * its address: the link would put the visitor into the account of its maker.
+ */
+function isSignInReturnPage(): boolean {
+  const path = stripLocale(window.location.pathname);
+  return (
+    path === "/" ||
+    path.startsWith("/auth/") ||
+    path.startsWith("/reset-password")
+  );
+}
+
 // Get environment variables with fallbacks for different environments
 const getEnvVariable = (key: string): string => {
   // For client-side in Vite
@@ -124,11 +138,8 @@ const createSafeClient = () => {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        // Sign-in, confirmation and reset links open their own pages. A link to
-        // checkout never signs anyone in: they would pay for its maker's account.
         detectSessionInUrl:
-          typeof window === "undefined" ||
-          !stripLocale(window.location.pathname).startsWith("/checkout"),
+          typeof window === "undefined" || isSignInReturnPage(),
         // Add storage key to prevent conflicts between multiple apps
         storageKey: "moneko-supabase-auth-token",
       },
