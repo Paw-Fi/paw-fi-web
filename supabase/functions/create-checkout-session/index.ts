@@ -47,6 +47,7 @@ import {
   persistCheckoutSessionVerificationOrExpire,
 } from "../shared/checkout-session-security.ts";
 import { findReusableLifetimeCheckoutSession } from "../shared/lifetime-checkout-session-reuse.ts";
+import { startRead } from "../shared/round-trips.ts";
 
 // Validate environment on startup
 const env = validateEnvironment();
@@ -80,9 +81,9 @@ async function assertSessionPricingOrExpire(
 ): Promise<void> {
   try {
     assertCheckoutSessionCurrency(session.currency, expected.currency);
-    const lineItems = await stripe.checkout.sessions.listLineItems(session.id, {
-      limit: 2,
-    });
+    // A new session brings its items (see `expand`), a reused one is asked.
+    const lineItems = session.line_items ??
+      await stripe.checkout.sessions.listLineItems(session.id, { limit: 2 });
     const lineItem = lineItems.data[0];
     assertCheckoutLineItem(
       {
@@ -222,16 +223,46 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
       }
     }
 
-    // Get the price ID based on plan and billing interval (with validation)
-    let priceId: string;
-    try {
+    // Asked together; each answer is checked below in its own place.
+    const priceRead = startRead(() =>
       // Lifetime doesn't use billing interval
-      priceId = await resolveRegionalPriceId(
+      resolveRegionalPriceId(
         stripe,
         plan as PlanType,
         billingInterval as BillingInterval | undefined,
         regionalMarket,
-      );
+      )
+    );
+    const existingSubRead = startRead(() =>
+      supabase
+        .from("subscriptions")
+        .select(
+          "id, provider, bound_to_user_id, bound_to_household_id, plan, status, stripe_subscription_id",
+        )
+        .eq("user_id", userId)
+        .maybeSingle()
+    );
+    // Basic info from auth.users
+    const userRead = startRead(() =>
+      supabase
+        .from("users")
+        .select("email, full_name")
+        .eq("id", userId)
+        .single()
+    );
+    // The user_stripe_mapping table stores the Stripe customer ID
+    const mappingRead = startRead(() =>
+      supabase
+        .from("user_stripe_mapping")
+        .select("stripe_customer_id")
+        .eq("user_id", userId)
+        .single()
+    );
+
+    // Get the price ID based on plan and billing interval (with validation)
+    let priceId: string;
+    try {
+      priceId = await priceRead;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("Error getting price ID:", message);
@@ -278,13 +309,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
 
     // SECURITY: Check if user is bound to a household subscription
     // Bound users cannot create their own subscriptions - they must unbind first
-    const { data: existingSub } = await supabase
-      .from("subscriptions")
-      .select(
-        "id, provider, bound_to_user_id, bound_to_household_id, plan, status, stripe_subscription_id",
-      )
-      .eq("user_id", userId)
-      .maybeSingle();
+    const { data: existingSub } = await existingSubRead;
 
     // CRITICAL: Prevent bound users from subscribing directly
     if (existingSub?.bound_to_user_id) {
@@ -390,12 +415,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
       isBound: !!existingSub?.bound_to_user_id,
     });
 
-    // Get user details from auth.users (basic info)
-    const { data: userData, error: userError } = await supabase
-      .from("users")
-      .select("email, full_name")
-      .eq("id", userId)
-      .single();
+    const { data: userData, error: userError } = await userRead;
 
     if (userError || !userData) {
       console.error("Error fetching user:", userError);
@@ -406,14 +426,40 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     }
 
     // Get or create Stripe customer
-    // Use user_stripe_mapping table to store customer ID
-    const { data: mappingData } = await supabase
-      .from("user_stripe_mapping")
-      .select("stripe_customer_id")
-      .eq("user_id", userId)
-      .single();
+    const { data: mappingData } = await mappingRead;
 
     let customerId = mappingData?.stripe_customer_id;
+    // What Stripe knows about the stored customer comes while the customer is
+    // verified. One created below has no subscription and no open session yet.
+    const storedCustomerId = customerId;
+    const subscriptionsRead = storedCustomerId && plan !== "lifetime"
+      ? startRead<Stripe.ApiList<Stripe.Subscription>>(() =>
+        stripe.subscriptions.list({
+          customer: storedCustomerId,
+          status: "all",
+          limit: 100,
+        })
+      )
+      : null;
+    const openSessionsRead = storedCustomerId
+      ? startRead<Stripe.ApiList<Stripe.Checkout.Session>>(() =>
+        stripe.checkout.sessions.list({
+          customer: storedCustomerId,
+          status: "open",
+          limit: 100,
+        })
+      )
+      : null;
+    // The promotion code by its customer-facing name
+    const promoCodesRead = promoCode
+      ? startRead<Stripe.ApiList<Stripe.PromotionCode>>(() =>
+        stripe.promotionCodes.list({
+          code: promoCode,
+          active: true,
+          limit: 1,
+        })
+      )
+      : null;
 
     if (!customerId) {
       console.log("Creating new Stripe customer for user:", userId);
@@ -477,15 +523,13 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     if (plan !== "lifetime") {
       // Stripe is authoritative. A stale local trial/subscription row must not
       // block checkout after Stripe has already ended or paused it.
-      const stripeSubscriptions = await stripe.subscriptions.list({
-        customer: customerId,
-        status: "all",
-        limit: 100,
-      });
+      const stripeSubscriptions = customerId === storedCustomerId
+        ? (await subscriptionsRead!).data
+        : [];
       // A paused trial (it ended without a card) does not block: it gives no
       // access and bills nothing. stripe-webhook ends it once the new
       // checkout has completed.
-      const existingLiveStripeSubscription = stripeSubscriptions.data.find(
+      const existingLiveStripeSubscription = stripeSubscriptions.find(
         (candidate: Stripe.Subscription) =>
           ["active", "trialing", "past_due", "incomplete"].includes(
             candidate.status,
@@ -520,12 +564,10 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
 
       // Reuse an open session only after proving that no live subscription
       // exists, otherwise a stale session could create a duplicate.
-      const openCheckoutSessions = await stripe.checkout.sessions.list({
-        customer: customerId,
-        status: "open",
-        limit: 100,
-      });
-      const matchingOpenSession = openCheckoutSessions.data.find(
+      const openCheckoutSessions = customerId === storedCustomerId
+        ? (await openSessionsRead!).data
+        : [];
+      const matchingOpenSession = openCheckoutSessions.find(
         (candidate: Stripe.Checkout.Session) =>
           candidate.mode === "subscription" &&
           candidate.metadata?.user_id === userId &&
@@ -563,14 +605,12 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     }
 
     if (plan === "lifetime") {
-      const openCheckoutSessions = await stripe.checkout.sessions.list({
-        customer: customerId,
-        status: "open",
-        limit: 100,
-      });
+      const openCheckoutSessions = customerId === storedCustomerId
+        ? (await openSessionsRead!).data
+        : [];
       const matchingOpenSession =
         findReusableLifetimeCheckoutSession<Stripe.Checkout.Session>(
-          openCheckoutSessions.data,
+          openCheckoutSessions,
           {
             userId,
             pricingCountry: requestedCountry ?? "US",
@@ -641,12 +681,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
         let promotionCodeId: string | null = null;
         if (promoCode) {
           try {
-            // List promotion codes by the customer-facing code
-            const promoCodes = await stripe.promotionCodes.list({
-              code: promoCode,
-              active: true,
-              limit: 1,
-            });
+            const promoCodes = await promoCodesRead!;
 
             if (promoCodes.data.length > 0) {
               promotionCodeId = promoCodes.data[0].id;
@@ -688,6 +723,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
         const sessionConfig: Stripe.Checkout.SessionCreateParams = {
           customer: customerId, // CRITICAL: Always attach customer (email is already on customer)
           client_reference_id: userId, // CRITICAL: User ID for verification after checkout
+          expand: ["line_items"],
           currency: checkoutCurrency,
           payment_method_types: ["card"],
           line_items: [
@@ -847,12 +883,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
       let subscriptionPromotionCodeId: string | null = null;
       if (promoCode) {
         try {
-          // List promotion codes by the customer-facing code
-          const promoCodes = await stripe.promotionCodes.list({
-            code: promoCode,
-            active: true,
-            limit: 1,
-          });
+          const promoCodes = await promoCodesRead!;
 
           if (promoCodes.data.length > 0) {
             subscriptionPromotionCodeId = promoCodes.data[0].id;
@@ -892,6 +923,7 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
       const sessionConfig: Stripe.Checkout.SessionCreateParams = {
         customer: customerId, // CRITICAL: Always attach customer
         client_reference_id: userId, // CRITICAL: User ID for verification after checkout
+        expand: ["line_items"],
         currency: checkoutCurrency,
         payment_method_types: ["card"],
         line_items: [
