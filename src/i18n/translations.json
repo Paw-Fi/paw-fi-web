@@ -132990,6 +132990,23 @@
     "zh_TW": "已儲存",
     "vi": "Đã lưu rồi"
   },
+  "import-review_reviewId.check_your_connection_and_try_again": {
+    "en": "Check your connection and try again.",
+    "de": "Prüfe deine Verbindung und versuche es erneut.",
+    "es": "Revisa tu conexión e inténtalo de nuevo.",
+    "fr": "Vérifiez votre connexion et réessayez.",
+    "it": "Controlla la connessione e riprova.",
+    "ja": "接続を確認して、もう一度お試しください。",
+    "ko": "연결을 확인하고 다시 시도해 주세요.",
+    "nl": "Controleer je verbinding en probeer het opnieuw.",
+    "ur": "اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
+    "ru": "Проверьте подключение и повторите попытку.",
+    "th": "ตรวจการเชื่อมต่อแล้วลองอีกครั้ง",
+    "uk": "Перевірте з’єднання та спробуйте ще раз.",
+    "zh": "请检查网络连接，然后重试。",
+    "zh_TW": "請檢查網路連線，然後再試一次。",
+    "vi": "Kiểm tra kết nối và thử lại."
+  },
   "import-review_reviewId.choose_where_to_save": {
     "en": "Choose where to save",
     "de": "Speicherort wählen",
@@ -133125,6 +133142,23 @@
     "zh": "无法保存",
     "zh_TW": "無法儲存",
     "vi": "Không lưu được"
+  },
+  "import-review_reviewId.could_not_load_this_import": {
+    "en": "Could not load this import",
+    "de": "Dieser Import konnte nicht geladen werden",
+    "es": "No se pudo cargar esta importación",
+    "fr": "Impossible de charger cet import",
+    "it": "Impossibile caricare questo import",
+    "ja": "この取り込みを読み込めませんでした",
+    "ko": "이 가져오기를 불러오지 못했습니다",
+    "nl": "Kon deze import niet laden",
+    "ur": "یہ امپورٹ لوڈ نہ ہو سکا",
+    "ru": "Не удалось загрузить этот импорт",
+    "th": "โหลดการนำเข้านี้ไม่ได้",
+    "uk": "Не вдалося завантажити цей імпорт",
+    "zh": "无法加载此导入",
+    "zh_TW": "無法載入這次匯入",
+    "vi": "Không tải được lần nhập này"
   },
   "import-review_reviewId.could_not_log": {
     "en": "Could not log",

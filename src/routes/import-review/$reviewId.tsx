@@ -96,8 +96,15 @@ function openDesktopApp(reviewId: string, secret: string) {
   window.location.href = `moneko://import-review/${reviewId}#${secret}`;
 }
 
+/** The server answers 404 for a link that is wrong or has run out. Any other
+ * failure (no connection, a server error) says nothing about the link. */
+function isDeadLink(error: { context?: { status?: number } } | null) {
+  return error?.context?.status === 404;
+}
+
 function ImportReviewPage() {
   const t = useT("import-review_reviewId");
+  const tCommon = useT("common");
   const { reviewId } = Route.useParams();
   const [review, setReview] = useState<Review | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -106,6 +113,7 @@ function ImportReviewPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasLoadedToken, setHasLoadedToken] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
+  const [isLinkDead, setIsLinkDead] = useState(false);
   const isActiveRef = useRef(true);
   const activeReviewIdRef = useRef(reviewId);
   const pollTimeoutRef = useRef<number | null>(null);
@@ -122,6 +130,7 @@ function ImportReviewPage() {
     setDestinationId(null);
     setIsSubmitting(false);
     setRequestError(null);
+    setIsLinkDead(false);
     const cleanup = () => {
       isActiveRef.current = false;
       if (pollTimeoutRef.current != null) {
@@ -165,7 +174,12 @@ function ImportReviewPage() {
     if (!isCurrentReview()) return;
     if (error || !data) {
       setIsSubmitting(false);
-      setRequestError(t("this_review_link_is_unavailable_or_has"));
+      setIsLinkDead(isDeadLink(error));
+      setRequestError(
+        isDeadLink(error)
+          ? t("this_review_link_is_unavailable_or_has")
+          : t("check_your_connection_and_try_again"),
+      );
       return;
     }
     if (data.status === "processing") {
@@ -217,7 +231,9 @@ function ImportReviewPage() {
       if (!isCurrentReview()) return;
       if (error || !data) {
         setRequestError(
-          t("we_could_not_confirm_this_import_your"),
+          isDeadLink(error)
+            ? t("this_review_link_is_unavailable_or_has")
+            : t("we_could_not_confirm_this_import_your"),
         );
         return;
       }
@@ -278,7 +294,9 @@ function ImportReviewPage() {
     );
   }
 
-  if (!token || requestError) {
+  // Once the review is shown it stays, with the choices made in it; a later
+  // failure is shown below them.
+  if (!token || (requestError && !review)) {
     return (
       <ReviewShell>
         <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
@@ -286,12 +304,25 @@ function ImportReviewPage() {
             <AlertCircle className="h-10 w-10 text-slate-500" strokeWidth={2} />
           </div>
           <h1 className="mb-4 text-4xl font-medium tracking-tight text-slate-900 dark:text-slate-50">
-            {requestError ? t("link_unavailable") : t("invalid_link")}
+            {!requestError
+              ? t("invalid_link")
+              : isLinkDead
+                ? t("link_unavailable")
+                : t("could_not_load_this_import")}
           </h1>
           <p className="max-w-md text-lg leading-relaxed text-slate-500 dark:text-slate-400">
             {requestError ??
               t("this_secure_link_is_invalid_or_has")}
           </p>
+          {token && !isLinkDead && (
+            <Button
+              size="lg"
+              className="mt-8 rounded-full px-8 py-6 text-base font-medium"
+              onClick={() => void inspect(token)}
+            >
+              {tCommon("try_again")}
+            </Button>
+          )}
         </div>
       </ReviewShell>
     );
