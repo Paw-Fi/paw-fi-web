@@ -160,6 +160,15 @@ test("app-start: a returning Plus owner, the Space members it shares Plus with, 
   for (const user of [freeOwner, freeMember]) {
     assert.deepEqual(await seats(user), [{ seat_limit: 5, remaining_seats: null }]);
   }
+
+  // The free owner subscribes later. The payment functions call this cascade when a plan starts, and the member
+  // who joined before shares the plan from then on (20261228040000).
+  await grantPlus(freeOwner.id);
+  await sql(`select public.cascade_subscription_upgrade(${literal(freeOwner.id)}, 'plus', 'active')`);
+  const lateBoot = await bootstrap(freeMember);
+  assert.deepEqual([lateBoot.subscription.plan, lateBoot.subscription.bound_to_user_id, lateBoot.subscription.bound_to_household_id],
+    ["plus", freeOwner.id, freeHome]);
+  assert.deepEqual(await seats(freeOwner), [{ seat_limit: 5, remaining_seats: 4 }]);
 });
 
 test("app-start: trial, expired and lifetime plans report seat pools exactly as the entitlement rules define", { timeout: 180_000 }, async () => {
