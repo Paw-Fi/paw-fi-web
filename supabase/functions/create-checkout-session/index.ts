@@ -14,11 +14,9 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
-import { validate as validateUuid } from "https://deno.land/std@0.177.0/uuid/mod.ts";
 import { validatePriceId } from "../shared/stripe-subscription-prices.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { validateEnvironment } from "../shared/env-validation.ts";
-import { generateIdempotencyKey } from "../shared/idempotency.ts";
 import {
   createCheckoutSessionWithRetry,
   createCustomerWithRetry,
@@ -120,30 +118,6 @@ function appendNonceToUrl(url: string, nonce: string): string {
   } catch {
     return url;
   }
-}
-
-function safeParseUrl(value: string | null): URL | null {
-  if (!value) return null;
-  try {
-    return new URL(value);
-  } catch {
-    return null;
-  }
-}
-
-function sanitizeRedirectUrl(
-  value: string | null,
-  allowedHosts: Set<string>,
-): string | null {
-  const parsed = safeParseUrl(value);
-  if (!parsed) return null;
-
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-  if (!allowedHosts.has(parsed.hostname)) return null;
-
-  // Return the original value to preserve Stripe placeholders like {CHECKOUT_SESSION_ID}
-  // URL.toString() would URL-encode the curly braces, breaking Stripe's placeholder replacement
-  return value;
 }
 
 serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => {

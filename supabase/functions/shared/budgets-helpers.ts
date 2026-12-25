@@ -1,7 +1,4 @@
-import {
-  createClient,
-  type SupabaseClient as SupabaseJsClient,
-} from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import type { SupabaseClient as SupabaseJsClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 

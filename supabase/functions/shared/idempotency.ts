@@ -5,10 +5,7 @@
  * Prevents duplicate operations and race conditions
  */
 
-import {
-  createClient,
-  SupabaseClient,
-} from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 /**
  * Generate an idempotency key for Stripe API requests

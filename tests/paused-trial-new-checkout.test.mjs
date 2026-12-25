@@ -112,7 +112,6 @@ function account({ row = pausedTrial, oldStatus = "paused" } = {}) {
         "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handlers[entry] = run; } },
         "https://deno.land/std@0.177.0/uuid/mod.ts": { validate: (value) => value === USER },
         "https://esm.sh/stripe@13.10.0": { default: Stripe },
-        "https://esm.sh/stripe@14.21.0": { default: Stripe },
         "shared/email-service.ts": {
           sendUserEmail: async (_to, _name, template) => { emails.push(template.subject); return { success: true }; },
         },

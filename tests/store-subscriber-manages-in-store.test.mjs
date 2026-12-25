@@ -66,7 +66,6 @@ function account(row) {
         "https://esm.sh/@supabase/supabase-js@2.49.4": { createClient: db.createClient },
         "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handler = run; } },
         "https://esm.sh/stripe@13.10.0": { default: Stripe },
-        "https://esm.sh/stripe@14.21.0": { default: Stripe },
         "shared/edge-error-alert.ts": {
           reportEdgeFunctionError: async () => true,
           reportEdgeFunctionErrorInBackground: () => {},

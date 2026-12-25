@@ -1,4 +1,3 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { supabaseSecretKey } from "./supabase-keys.ts";
 import {
   currentEdgeErrorScope,
@@ -675,6 +674,9 @@ async function databaseTransport(record: EdgeErrorRecord): Promise<void> {
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error("Supabase configuration missing");
   }
+  // Loaded with the first report: every function has this file, few starts ever
+  // report anything, and some functions bring another version of the client.
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2.39.7");
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
