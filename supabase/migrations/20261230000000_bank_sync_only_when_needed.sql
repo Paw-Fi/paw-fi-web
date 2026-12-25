@@ -467,12 +467,15 @@ begin
         )
         and (
           e.analytics_class = 'transfer_in'
+            and e.provider_pfc_primary = 'TRANSFER_IN'
             and starts_with(e.provider_pfc_detailed, 'TRANSFER_IN_')
           or e.analytics_class = 'transfer_out'
+            and e.provider_pfc_primary = 'TRANSFER_OUT'
             and starts_with(e.provider_pfc_detailed, 'TRANSFER_OUT_')
           or e.analytics_class in ('consumer_spend', 'refund_or_reversal')
             and e.provider_pfc_confidence in ('LOW', 'UNKNOWN')
-        ) as bank_decides
+        ) as bank_decides,
+      e.analytics_class in ('consumer_spend', 'refund_or_reversal') as is_purchase
     from public.expenses e
     where e.user_id = p_user_id
       and e.provider = 'plaid'
@@ -489,6 +492,7 @@ begin
       candidate.id,
       candidate.classification_source,
       candidate.bank_decides,
+      candidate.is_purchase,
       count(*) over same_amount
         - count(*) over same_direction
         - count(*) over same_account
@@ -516,7 +520,19 @@ begin
     from counted_expenses counted
     where counted.partners > 0
       and counted.classification_source <> 'user_override'
-      and not coalesce(counted.bank_decides, false)
+      -- A purchase needs a merchant in the bank's own data. That data is large,
+      -- so only rows with a partner are looked up.
+      and not (coalesce(counted.bank_decides, false) and (
+        not counted.is_purchase
+        or exists (
+          select 1
+          from public.expenses purchase
+          where purchase.id = counted.id
+            and public.plaid_classification_details_v1(
+              purchase.raw_provider_payload, purchase.provider_fields
+            ) @? '$.counterparty_types[*] ? (@ == "merchant" || @ == "marketplace" || @ == "payment_terminal")'
+        )
+      ))
   ), affected_expenses as materialized (
     select candidate.id, true as is_transfer_candidate
     from transfer_candidates candidate

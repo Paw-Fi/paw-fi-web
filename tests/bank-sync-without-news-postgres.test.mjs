@@ -276,7 +276,43 @@ const OLDER = [
   ["income", {}, "transfer_in", "plaid_pfc_v1"],
   ["expense", {}, "debt_payment", "plaid_pfc_v2", "LOW"],
   ["expense", {}, "unknown", "plaid_pfc_v2", "UNKNOWN"],
+  // A purchase the bank is not sure about, with and without a merchant.
+  [
+    "expense",
+    { counterparty_types: [] },
+    "consumer_spend",
+    "plaid_pfc_v2",
+    "LOW",
+  ],
+  [
+    "expense",
+    { counterparty_types: ["financial_institution"] },
+    "consumer_spend",
+    "plaid_pfc_v2",
+    "UNKNOWN",
+  ],
+  [
+    "expense",
+    { counterparty_types: ["merchant"] },
+    "consumer_spend",
+    "plaid_pfc_v2",
+    "LOW",
+  ],
+  [
+    "income",
+    { counterparty_types: [] },
+    "refund_or_reversal",
+    "plaid_pfc_v2",
+    "LOW",
+  ],
+  // The two words of the bank contradict each other.
+  ["income", { primary: "INCOME" }, "transfer_in", "plaid_pfc_v2"],
 ];
+const PRIMARY = {
+  debt_payment: "LOAN_PAYMENTS",
+  consumer_spend: "GENERAL_MERCHANDISE",
+  refund_or_reversal: "GENERAL_MERCHANDISE",
+};
 
 test("rows older releases stored are treated as before", async (t) => {
   const db = await fullSchema(t);
@@ -287,14 +323,18 @@ test("rows older releases stored are treated as before", async (t) => {
   await db.exec("alter table public.expenses disable trigger user");
   let changed = 0;
   for (const { id, type, raw_provider_payload: payload } of inserts) {
-    const [direction, details, analyticsClass, source, confidence = "HIGH"] =
-      OLDER[random(OLDER.length)];
+    const [
+      direction,
+      { primary: word, ...details },
+      analyticsClass,
+      source,
+      confidence = "HIGH",
+    ] = OLDER[random(OLDER.length)];
     if (direction !== type) continue;
     const incoming = type === "income" ? "TRANSFER_IN" : "TRANSFER_OUT";
-    const primary =
-      analyticsClass === "debt_payment" ? "LOAN_PAYMENTS" : incoming;
+    const primary = PRIMARY[analyticsClass] ?? incoming;
     const category = {
-      primary,
+      primary: word ?? primary,
       detailed: `${primary}_ACCOUNT_TRANSFER`,
       confidence_level: confidence,
       version: "v2",
@@ -322,6 +362,16 @@ test("rows older releases stored are treated as before", async (t) => {
         analyticsClass,
         source,
       ],
+    );
+    // The numbers that belong to the kind, as every release stores them.
+    await db.query(
+      `update public.expenses stored
+      set analytics_direction = kind.analytics_direction,
+        analytics_spending_multiplier = kind.analytics_spending_multiplier,
+        analytics_counts_toward_income = kind.analytics_counts_toward_income
+      from public.classify_plaid_transaction_v1($2, false, $3, null, 'depository') kind
+      where stored.id = $1 and kind.analytics_class = stored.analytics_class`,
+      [id, payload.amount, category.primary],
     );
     changed += 1;
   }
