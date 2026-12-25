@@ -324,3 +324,59 @@ test("a summary is refused and fails as before, in the same order", async () => 
   })).call(month);
   assert.deepEqual([single.status, single.body.balances], [200, {}]);
 });
+
+// ── email-import-settings ───────────────────────────────────────────────────
+
+const WALLET = "66666666-6666-4666-8666-666666666666";
+const mailContact = {
+  id: "contact", email_import_enabled: true, email_import_household_id: SPACE, email_import_is_portfolio: false,
+  email_import_account_id: WALLET,
+};
+const mailSettings = (replies = {}) =>
+  countRoundTrips(
+    "email-import-settings/index.ts",
+    answers({
+      "auth getUser": ok({ user: { id: USER, email: "me@example.invalid" } }),
+      "select user_contacts": ok(mailContact),
+      "select email_import_sender_whitelist": ok([
+        { id: "sender", sender_email: "a@example.invalid", normalized_sender_email: "a@example.invalid", created_at: "x", verified_at: null },
+      ]),
+      "select households": ok({ name: "Home" }),
+      "select accounts": ok({ name: "Bank" }),
+      "delete email_import_sender_whitelist": ok(null),
+      ...replies,
+    }),
+  );
+const CONTACT = ["select email_import_sender_whitelist", "select user_contacts"];
+
+test("the settings of the email import open after two or three waits", async () => {
+  const shared = await (await mailSettings()).call({ action: "get" });
+  assert.deepEqual([shared.status, shared.body.data.scopeName, shared.body.data.accountName], [200, "Home", "Bank"]);
+  assert.equal(shared.body.data.whitelistEmails.length, 1);
+  assert.deepEqual(shared.steps, [SIGN_IN, CONTACT, ["select accounts", "select households"]]);
+  const personal = await (await mailSettings({ "select user_contacts": ok(null) })).call({ action: "get" });
+  assert.deepEqual([personal.body.data.scopeName, personal.body.data.accountName, personal.body.data.enabled], ["Personal", null, false]);
+  assert.deepEqual(personal.steps, [SIGN_IN, CONTACT]);
+});
+
+test("after a change of the email import its settings are read again", async () => {
+  let changed = false;
+  const settings = await mailSettings({
+    "delete email_import_sender_whitelist": () => ((changed = true), ok(null)),
+    "select user_contacts": () => ok({ ...mailContact, email_import_enabled: !changed }),
+    "select email_import_sender_whitelist": () => ok(changed ? [] : null),
+  });
+  const { status, body, steps } = await settings.call({ action: "remove_whitelist", email: "a@example.invalid" });
+  assert.deepEqual([status, body.data.enabled, body.data.whitelistEmails], [200, false, []]);
+  assert.deepEqual(steps.slice(0, 3), [SIGN_IN, ["select user_contacts"], ["delete email_import_sender_whitelist"]]);
+  assert.deepEqual(steps.at(-1), ["select accounts", "select households"]);
+});
+
+test("settings of the email import that can't be read fail as before; a name that is missing doesn't matter", async () => {
+  for (const trip of ["select user_contacts", "select email_import_sender_whitelist"]) {
+    const { status, body } = await (await mailSettings({ [trip]: failed })).call({ action: "get" });
+    assert.deepEqual([status, body.code], [500, "SERVER_ERROR"], trip);
+  }
+  const { status, body } = await (await mailSettings({ "select households": failed, "select accounts": failed })).call({ action: "get" });
+  assert.deepEqual([status, body.data.scopeName, body.data.accountName], [200, "Shared space", null]);
+});

@@ -8,6 +8,7 @@ import { normalizeEmailAddress } from "../supabase/functions/shared/email-import
 import * as verification from "../supabase/functions/shared/email-sender-verification.ts";
 import * as verificationEmail from "../supabase/functions/shared/email-sender-verification-email.ts";
 import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
+import * as roundTrips from "../supabase/functions/shared/round-trips.ts";
 import {
   hasPlusEntitlement,
   jsonSubscriptionRequired,
@@ -137,6 +138,7 @@ function harness(options = {}) {
       if (specifier === "../shared/supabase-keys.ts")
         return supabaseKeysModule(deno);
       if (specifier === "../shared/cors.ts") return { corsHeaders: {}, withCors: (handler) => handler };
+      if (specifier === "../shared/round-trips.ts") return roundTrips;
       if (specifier === "../shared/accounts.ts")
         return {
           assertAccountInScope: async () => options.accountInScope !== false,
