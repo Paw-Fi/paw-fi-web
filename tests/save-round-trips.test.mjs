@@ -47,7 +47,7 @@ function database(overrides = {}) {
       case "rpc create_transaction_save_v1":
         return ok({ outcome: "created", expense: { ...stored, ...request.args.p_expense } });
       case "rpc households_create_transaction_with_split_v1":
-        return ok({ expense: { ...stored, ...request.args.p_transaction } });
+        return ok({ expense: { ...stored, ...request.args.p_expense } });
       case "insert expenses":
       case "update expenses":
         return ok({ ...stored, ...request.value });
@@ -140,11 +140,7 @@ test("saving an expense in a shared Space waits three times; the others are told
     ["rpc lookup_transaction_save_v1", "select accounts", "select household_members (all)", "select households", "select user_contacts"],
     CREATE,
   ]);
-  assert.deepEqual(afterwards, [
-    ["select expense_split_groups", "select household_members (all)", "select users"],
-    ["select expense_split_lines"],
-    ["insert notification_events"],
-  ]);
+  assert.deepEqual(afterwards, [["select household_members (all)", "select users"], ["insert notification_events"]]);
 });
 
 test("only a category of the user's own costs a save one more wait", async () => {
@@ -358,4 +354,51 @@ test("without a background runtime the others are told before the answer", async
   const { steps, afterwards } = await measure("save-expense/index.ts", inSpace, { walletSpace: SPACE }, { background: false });
   assert.deepEqual(steps.at(-1), ["insert notification_events"]);
   assert.deepEqual(afterwards, NOTHING);
+});
+
+test("whoever has a share hears about it, even when the entry changes right after the answer", async () => {
+  const OTHER = "88888888-8888-4888-8888-888888888888";
+  const shares = [[USER, 700], [PARTNER, 550], [OTHER, 0]];
+  const database3 = {
+    walletSpace: SPACE,
+    "select household_members": ({ single }) => {
+      const all = shares.map(([user_id]) => ({ user_id, role: user_id === USER ? "owner" : "member", household_id: SPACE }));
+      return ok(single ? all[0] : all);
+    },
+    "select expense_split_lines": ok(shares.map(([user_id, amount_cents]) => ({ split_group_id: GROUP, user_id, amount_cents }))),
+  };
+  const customSplits = { splitType: "amount", memberSplits: shares.map(([userId, cents]) => ({ userId, amount: cents / 100 })) };
+  const entry = { ...inSpace, type: "expense", customSplits };
+  const saves = {
+    "save-expense": [entry],
+    "save-transactions-batch": [{ householdId: SPACE, transactions: [entry] }, { main: true }],
+    // The entry had no split until now.
+    "update-expense": [
+      { expenseId: EXPENSE, householdId: SPACE, updates: { raw_text: "for two" }, customSplits }, {},
+      { expense: { household_id: SPACE }, "rpc households_commit_expense_split_write_with_patch_v3": ok({}) },
+    ],
+  };
+  const told = async (name, splitAfterwards) => {
+    const [body, options, replies] = saves[name];
+    let isSaved = false;
+    const answer = database({ ...database3, ...replies });
+    const counted = await countRoundTrips(`${name}/index.ts`, (request) => {
+      const trip = describeTrip(request);
+      if (/^rpc (create_transaction_save|households_c)/.test(trip)) isSaved = true;
+      if (trip !== "select expense_split_groups") return answer(request);
+      const [expense_id] = request.filters.find(([, column]) => column === "expense_id")[2];
+      return ok(isSaved ? splitAfterwards.map((group) => ({ ...group, expense_id })) : []);
+    }, options);
+    const { status, body: reply } = await counted.call(body);
+    assert.equal(status, 200, `${name} ${JSON.stringify(reply)}`);
+    assert.ok(isSaved, `${name} stores the split`);
+    return counted.requests.filter(({ name: table }) => table === "notification_events")
+      .flatMap(({ value }) => value.map((row) => row.user_id));
+  };
+  const split = { id: GROUP, payer_user_id: USER, total_amount_cents: 1250, currency: "EUR" };
+  for (const name of Object.keys(saves)) {
+    assert.deepEqual(await told(name, [split]), [PARTNER], name);
+    assert.deepEqual(await told(name, []), [PARTNER], `${name}, deleted at once`);
+    assert.deepEqual(await told(name, [{ ...split, total_amount_cents: 1300 }]), [PARTNER], `${name}, amount changed at once`);
+  }
 });

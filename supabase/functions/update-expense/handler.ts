@@ -2,6 +2,7 @@ import {
   notifyHouseholdTransactionMembers,
   loadHouseholdExpenseNotificationAudiences,
   type ExpenseNotificationAudience,
+  type StoredSplit,
 } from "../shared/household-expense-notifications.ts";
 import { afterAnswer, startRead } from "../shared/round-trips.ts";
 // Supabase Edge Function: update-expense
@@ -2613,6 +2614,7 @@ const updateExpenseHandler = withCors(
       }
 
       let updatedExpense: unknown = null;
+      let storedSplit: StoredSplit | undefined;
       if (splitWriteNeedsFinalization && pendingSplitCommit) {
         const splitCommit = pendingSplitCommit;
         const isRecurringTemplate =
@@ -2675,6 +2677,7 @@ const updateExpenseHandler = withCors(
             ),
           );
         }
+        storedSplit = splitCommit;
       } else if (shouldCleanupPreviousSplitGroup && existingSplitGroupId) {
         const targetAmountCents =
           typeof updates.amount_cents === "number"
@@ -2940,6 +2943,7 @@ const updateExpenseHandler = withCors(
               supabase,
               notification,
               previousNotificationAudience,
+              storedSplit,
             );
           if (notifyError) {
             console.error(

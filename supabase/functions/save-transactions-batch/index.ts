@@ -2,6 +2,7 @@ import {
   notifyHouseholdTransactionMembers,
   notifyHouseholdExpenseBatch,
   readActorName,
+  type StoredSplit,
 } from "../shared/household-expense-notifications.ts";
 import { afterAnswer, startRead } from "../shared/round-trips.ts";
 import {
@@ -1489,6 +1490,7 @@ export async function saveTransactionsBatchInternal(
   const successfulHouseholdRows: Array<{
     type: "expense" | "income";
     row: any;
+    storedSplit: StoredSplit | null;
   }> = [];
   // Database failures of individual rows (not series-guard refusals). The
   // reply lists them per row with HTTP 200, so they are reported once below.
@@ -1532,6 +1534,7 @@ export async function saveTransactionsBatchInternal(
 
     await runWithConcurrencyLimit(records, 8, async (record, index) => {
       const meta = metadata[index];
+      let storedSplit: StoredSplit | null = null;
       try {
         let writeResult: { data: any; error: any };
         if (
@@ -1595,6 +1598,7 @@ export async function saveTransactionsBatchInternal(
               });
               return;
             }
+            storedSplit = buildResult;
             writeResult = await createHouseholdTransactionWithSplit({
               supabase,
               actorUserId: resolvedUserId,
@@ -1665,7 +1669,7 @@ export async function saveTransactionsBatchInternal(
           data: saved,
         });
         if (resolvedHouseholdId && !isPortfolio) {
-          successfulHouseholdRows.push({ type, row: saved });
+          successfulHouseholdRows.push({ type, row: saved, storedSplit });
         }
       } catch (error) {
         rowWriteFailureCodes.push("exception");
@@ -1693,7 +1697,7 @@ export async function saveTransactionsBatchInternal(
     transactionId: string,
     amountCents: number,
   ):
-    | { ok: true; split: { group: unknown; lines: unknown[] } | null }
+    | { ok: true; split: StoredSplit | null }
     | { ok: false; error: string } {
     if (!(resolvedHouseholdId && !isPortfolio && householdMembers.length > 0)) {
       return { ok: true, split: null };
@@ -1804,6 +1808,7 @@ export async function saveTransactionsBatchInternal(
           : null;
       const rows: unknown[] = [];
       const sentNew: PreparedTransactionRecord[] = [];
+      const sentSplits = new Map<number, StoredSplit | null>();
       for (const prepared of work.newRows) {
         const split = seriesSplitFor(
           prepared,
@@ -1822,6 +1827,7 @@ export async function saveTransactionsBatchInternal(
           continue;
         }
         sentNew.push(prepared);
+        sentSplits.set(prepared.index, split.split);
         rows.push({
           index: prepared.index,
           kind: "new",
@@ -1845,7 +1851,7 @@ export async function saveTransactionsBatchInternal(
 
       // A new series takes the terms of its latest payment in this request.
       let template: Record<string, unknown> | null = null;
-      let templateSplit: { group: unknown; lines: unknown[] } | null = null;
+      let templateSplit: StoredSplit | null = null;
       if (!spec.existingRecurringId) {
         const latest = [
           ...work.newRows,
@@ -2048,6 +2054,7 @@ export async function saveTransactionsBatchInternal(
           successfulHouseholdRows.push({
             type: prepared.type,
             row: transaction,
+            storedSplit: sentSplits.get(index) ?? null,
           });
         }
       }
@@ -2119,10 +2126,9 @@ export async function saveTransactionsBatchInternal(
     for (const type of ["income", "expense"] as const) {
       const savedRows = successfulHouseholdRows
         .filter((saved) => saved.type === type)
-        .map((saved) => saved.row)
-        .filter((row) => !isRestrictedTransaction(row.privacy_scope));
+        .filter(({ row }) => !isRestrictedTransaction(row.privacy_scope));
       if (savedRows.length === 1) {
-        const row = savedRows[0];
+        const { row, storedSplit } = savedRows[0];
         const { error: notifyError } = await notifyHouseholdTransactionMembers(
           supabase,
           {
@@ -2141,6 +2147,8 @@ export async function saveTransactionsBatchInternal(
               is_recurring: row.is_recurring === true,
             },
           },
+          null,
+          storedSplit,
         );
         if (notifyError) {
           console.error(
@@ -2155,8 +2163,9 @@ export async function saveTransactionsBatchInternal(
             householdId,
             actorUserId: resolvedUserId,
             eventType: "expense_added",
-            expenses: savedRows.map((row) => ({
+            expenses: savedRows.map(({ row, storedSplit }) => ({
               id: row.id,
+              storedSplit,
               data: {
                 amount_cents: row.amount_cents,
                 currency: row.currency,
@@ -2184,7 +2193,7 @@ export async function saveTransactionsBatchInternal(
             actor_user_id: resolvedUserId,
             batch_count: savedRows.length,
             recurring_count: savedRows.filter(
-              (row) => row.is_recurring === true,
+              ({ row }) => row.is_recurring === true,
             ).length,
             household_id: householdId,
           };

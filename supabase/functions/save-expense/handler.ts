@@ -1029,19 +1029,24 @@ export const handler = withEdgeErrorReporting<void>(
         const notifiedHouseholdId = resolvedSharedHouseholdId;
         await afterAnswer("save-expense", async () => {
           const { error: notifyError } =
-            await notifyHouseholdTransactionMembers(supabase, {
-              p_household_id: notifiedHouseholdId,
-              p_expense_id: expense.id,
-              p_actor_user_id: savingUserId,
-              p_event_type: "expense_added",
-              p_expense_data: {
-                amount_cents: amountCents,
-                currency,
-                category: expense.category ?? effectiveCategory,
-                note: body.description || "",
-                is_recurring: body.isRecurring === true,
+            await notifyHouseholdTransactionMembers(
+              supabase,
+              {
+                p_household_id: notifiedHouseholdId,
+                p_expense_id: expense.id,
+                p_actor_user_id: savingUserId,
+                p_event_type: "expense_added",
+                p_expense_data: {
+                  amount_cents: amountCents,
+                  currency,
+                  category: expense.category ?? effectiveCategory,
+                  note: body.description || "",
+                  is_recurring: body.isRecurring === true,
+                },
               },
-            });
+              null,
+              preparedHouseholdSplit,
+            );
           if (notifyError) {
             console.error(
               "[save-expense] Error creating notifications:",
