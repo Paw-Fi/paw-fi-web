@@ -484,12 +484,15 @@ async function validateTwilioRequest(
   if (!signatureHeader) return false;
 
   const url = Deno.env.get("TWILIO_WEBHOOK_URL") || req.url;
+  // Twilio signs the address it calls. That may name the region to run in.
+  const regionalUrl = new URL(url);
+  regionalUrl.searchParams.set("forceFunctionRegion", "us-east-2");
   const rawBody = await req.clone().text();
   const params = new URLSearchParams(rawBody);
 
   const keys = Array.from(params.keys()).sort();
-  let concatenated = url;
-  for (const k of keys) concatenated += k + (params.get(k) ?? "");
+  let signedFields = "";
+  for (const k of keys) signedFields += k + (params.get(k) ?? "");
 
   const enc = new TextEncoder();
   const cryptoKey = await crypto.subtle.importKey(
@@ -499,26 +502,29 @@ async function validateTwilioRequest(
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    cryptoKey,
-    enc.encode(concatenated),
-  );
-  const bytes = new Uint8Array(signature);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const expected = btoa(binary);
+  const isSignatureOf = async (address: string) => {
+    const signature = await crypto.subtle.sign(
+      "HMAC",
+      cryptoKey,
+      enc.encode(address + signedFields),
+    );
+    const bytes = new Uint8Array(signature);
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const expected = btoa(binary);
 
-  const expectedBytes = enc.encode(expected);
-  const actualBytes = enc.encode(signatureHeader);
-  if (expectedBytes.length !== actualBytes.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < expectedBytes.length; i++) {
-    mismatch |= expectedBytes[i] ^ actualBytes[i];
-  }
-  return mismatch === 0;
+    const expectedBytes = enc.encode(expected);
+    const actualBytes = enc.encode(signatureHeader);
+    if (expectedBytes.length !== actualBytes.length) return false;
+    let mismatch = 0;
+    for (let i = 0; i < expectedBytes.length; i++) {
+      mismatch |= expectedBytes[i] ^ actualBytes[i];
+    }
+    return mismatch === 0;
+  };
+  return await isSignatureOf(url) || await isSignatureOf(regionalUrl.href);
 }
 
 // --- Main Handler ---

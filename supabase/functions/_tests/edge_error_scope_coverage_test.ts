@@ -535,7 +535,12 @@ async function twilioSignature(url: string, params: URLSearchParams) {
   return btoa(String.fromCharCode(...bytes));
 }
 
-async function runWhatsAppWebhook(messageSid: string, signed: boolean) {
+async function runWhatsAppWebhook(
+  messageSid: string,
+  signed: boolean,
+  { signedUrl = "https://bot.test.invalid/twilio-whatsapp-ai-bot", status = 200 } =
+    {},
+) {
   return await captured(async () => {
     await withBotBackend({
       model: [],
@@ -562,16 +567,41 @@ async function runWhatsAppWebhook(messageSid: string, signed: boolean) {
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
             ...(signed
-              ? { "X-Twilio-Signature": await twilioSignature(url, params) }
+              ? { "X-Twilio-Signature": await twilioSignature(signedUrl, params) }
               : {}),
           },
           body: params.toString(),
         }),
       );
-      assertEquals(response.status, 200);
+      assertEquals(response.status, status);
     });
   });
 }
+
+Deno.test({
+  name:
+    "twilio-whatsapp-ai-bot: Twilio's address may name the database's region, and nothing else may differ",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const url = "https://bot.test.invalid/twilio-whatsapp-ai-bot";
+    await runWhatsAppWebhook(`SM${"a".repeat(31)}3`, true, {
+      signedUrl: `${url}?forceFunctionRegion=us-east-2`,
+    });
+    for (
+      const signedUrl of [
+        `${url}?forceFunctionRegion=eu-west-1`,
+        `${url}?other=us-east-2`,
+        "https://elsewhere.test.invalid/twilio-whatsapp-ai-bot",
+      ]
+    ) {
+      await runWhatsAppWebhook(`SM${"a".repeat(31)}4`, true, {
+        signedUrl,
+        status: 403,
+      });
+    }
+  },
+});
 
 Deno.test({
   name:
