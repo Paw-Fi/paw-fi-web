@@ -84,6 +84,17 @@ Deno.test("plaid update mode classifies missing webhook handlers", () => {
     classifyPlaidItemWebhook({ webhookCode: "PENDING_DISCONNECT" }),
     {
       shouldEnqueueSync: false,
+      status: null,
+      itemStatus: null,
+      itemHealthState: null,
+      relinkState: PLAID_REQUIRED_RELINK_STATE,
+    },
+  );
+
+  assertEquals(
+    classifyPlaidItemWebhook({ webhookCode: "USER_PERMISSION_REVOKED" }),
+    {
+      shouldEnqueueSync: false,
       status: "needs_reauth",
       itemStatus: "pending_relink",
       itemHealthState: "unhealthy",

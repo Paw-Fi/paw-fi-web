@@ -412,9 +412,11 @@ Deno.serve(withEdgeErrorReporting("plaid-webhook", async (req) => {
         let itemUpdateQuery = supabase
           .from("bank_connections")
           .update({
-            status: action.status,
-            item_status: action.itemStatus,
-            item_health_state: action.itemHealthState,
+            ...(action.status != null && {
+              status: action.status,
+              item_status: action.itemStatus,
+              item_health_state: action.itemHealthState,
+            }),
             relink_state: action.relinkState,
             error_code:
               action.relinkState == null

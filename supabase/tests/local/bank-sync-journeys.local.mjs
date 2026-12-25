@@ -437,6 +437,31 @@ test("regression: a login-required Item keeps its rows and cursor, is skipped by
   assert.equal((await jobs(connectionId)).length, before);
 });
 
+test("regression: a bank's seven-day notice keeps the link syncing and the request to sign in again", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk, connectionId } = await linkedRows(owner, ["n1"]);
+  assert.equal((await deliver({ webhook_type: "ITEM", webhook_code: "PENDING_DISCONNECT", item_id: item.itemId })).status, 200);
+  const state = async () => {
+    const { status, item_status, item_health_state, relink_state, error_code } = await connectionRow(connectionId);
+    return [status, item_status, item_health_state, relink_state, error_code];
+  };
+  const noticed = ["active", "active", "healthy", "required", "PENDING_DISCONNECT"];
+  assert.deepEqual(await state(), noticed);
+  item.page({ added: [spend("n2", chk, 12, day(5), groceries)] });
+  assert.equal((await deliver(transactionsWebhook(item))).status, 200);
+  await drainJobs(connectionId);
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["n1", "n2"]);
+  assert.deepEqual(await state(), noticed, "a good sync does not clear the bank's notice");
+
+  const link = await ok(owner, "plaid-create-link-token", { platform: "ios", countryCode: "US", mode: "reconnect", connectionId });
+  await ok(owner, "plaid-item-control", {
+    action: "update_mode_complete", connectionId, mode: link.modeUsed, updateCompletionNonce: link.updateCompletionNonce,
+  });
+  await drainJobs(connectionId);
+  assert.deepEqual(await state(), ["active", "active", "healthy", null, null]);
+});
+
 test("regression: after a new bank sign-in the account of a deleted wallet stays off and is not offered to the apps", { timeout: 300_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);

@@ -26,6 +26,7 @@ export interface PlaidSelectedAccountMetadata {
 
 export interface PlaidItemWebhookAction {
   shouldEnqueueSync: boolean;
+  /** Null (also in the next two): the link keeps the state it has. */
   status: string | null;
   itemStatus: string | null;
   itemHealthState: string | null;
@@ -184,11 +185,22 @@ export function classifyPlaidItemWebhook(params: {
     };
   }
 
+  // The bank will end the connection in seven days and answers until then: the
+  // apps ask for a new sign-in, and the link goes on syncing.
   if (
     webhookCode === "PENDING_EXPIRATION" ||
-    webhookCode === "PENDING_DISCONNECT" ||
-    webhookCode === "USER_PERMISSION_REVOKED"
+    webhookCode === "PENDING_DISCONNECT"
   ) {
+    return {
+      shouldEnqueueSync: false,
+      status: null,
+      itemStatus: null,
+      itemHealthState: null,
+      relinkState: PLAID_REQUIRED_RELINK_STATE,
+    };
+  }
+
+  if (webhookCode === "USER_PERMISSION_REVOKED") {
     return {
       shouldEnqueueSync: false,
       status: "needs_reauth",
