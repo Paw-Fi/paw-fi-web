@@ -170,6 +170,47 @@ Deno.test("the bot sets the limit it is asked for", async () => {
   );
 });
 
+// Making room for a percentage changes only Pockets that have one themselves.
+// The limit of a Pocket made in the apps is an amount: it was set to 0
+// (second review of 6.0.5, point 2).
+Deno.test("a percentage for one Pocket leaves the limits given as an amount alone", async () => {
+  for (const [percentage, rent] of [[40, 60], [100, 0]]) {
+    const envelope = (
+      id: string,
+      name: string,
+      budget_percentage: unknown,
+      budget_amount_cents: number,
+    ) => ({ id, name, budget_id: "budget", budget_percentage, budget_amount_cents });
+    const db = fakeDb({
+      budgets: [{ id: "budget", total_budget_cents: 100000, currency: "EUR" }],
+      budget_envelopes: [
+        envelope("food", "Food", 0, 40000),
+        envelope("rent", "Miete", 70, 70000),
+        envelope("fun", "Freizeit", 0, 15000),
+        envelope("travel", "旅行", null, 5000),
+      ],
+    });
+    const { result } = await setPocket(db, { name: "Food", percentage });
+    assertEquals(result.success, true, JSON.stringify(result));
+    assertEquals(
+      limitWrites(db)
+        .filter(({ table }) => table === "budget_envelopes")
+        .map(({ row }) => [row.budget_percentage, row.budget_amount_cents]),
+      [[percentage, percentage * 1000], [rent, rent * 1000]],
+    );
+    assertEquals(
+      limitWrites(db)
+        .filter(({ table }) => table === "envelope_allocations")
+        .map(({ row }) => [row.envelope_id, row.amount_cents]),
+      [["food", percentage * 1000], ["rent", rent * 1000]],
+    );
+    assertEquals(
+      (result.updated_pockets as Array<{ id: string }>).map(({ id }) => id),
+      ["food", "rent"],
+    );
+  }
+});
+
 // A month has one budget per currency (release audit M-30).
 const inTwoCurrencies = () =>
   fakeDb({

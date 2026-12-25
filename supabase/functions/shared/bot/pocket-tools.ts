@@ -298,12 +298,16 @@ export async function setBotPocketFromToolCall(params: {
   // are reported, never listed as updated.
   const notSaved: string[] = [];
   if (hasPercentageArg) {
+    // Only Pockets with a percentage make room. The limit of a Pocket made in
+    // the apps is an amount with percentage 0, and it stays as it is.
     const others = (envelopeRows || [])
-      .filter((p: any) => p.id !== pocketId)
+      .filter((p: any) =>
+        p.id !== pocketId && Number(p.budget_percentage) > 0
+      )
       .map((p: any) => ({
         id: p.id as string,
         name: String(p.name || "Pocket"),
-        percentage: Number(p.budget_percentage) || 0,
+        percentage: Number(p.budget_percentage),
       }));
     const adjustedOthers =
       percentage >= 100
