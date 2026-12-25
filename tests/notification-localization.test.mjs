@@ -100,7 +100,7 @@ export function loadEndpoint(name, {
     },
   };
   const expose =
-    `\nglobalThis.render = typeof buildNotificationMessage === "function" ? buildNotificationMessage : typeof buildQueuedNotificationMessage === "function" ? buildQueuedNotificationMessage : typeof buildBudgetNudgeMessage === "function" ? buildBudgetNudgeMessage : createReminderNotifications;\n${
+    `\nglobalThis.render = typeof buildNotificationMessage === "function" ? buildNotificationMessage : typeof buildQueuedNotificationMessage === "function" ? buildQueuedNotificationMessage : createReminderNotifications;\n${
       text.includes("function getAccessToken")
         ? 'getAccessToken = () => Promise.resolve("test-token");'
         : ""
@@ -118,7 +118,6 @@ export function loadEndpoint(name, {
 }
 const primary = loadEndpoint("households-send-push-notification");
 const queued = loadEndpoint("households-process-notifications");
-const nudge = loadEndpoint("households-send-nudge");
 const events = [
   "expense_added",
   "expense_edited",
@@ -275,12 +274,6 @@ for (
         value,
         new Date("2099-01-01T00:00:00Z"),
       )],
-    [
-      "nudge",
-      ["warn", "alert"],
-      (type) =>
-        nudge.render(type, { name: payload.household_name }, 125, "EUR"),
-    ],
   ]
 ) {
   test(`${name}: English copy and routing data match the original implementation`, (context) => {
@@ -292,14 +285,14 @@ for (
       now: new Date("2026-10-16T12:00:00Z"),
     });
     // Endpoint renderers run in VM contexts; use the same clock as their imports.
-    for (const scope of [primary, queued, nudge]) scope.Date = Date;
+    for (const scope of [primary, queued]) scope.Date = Date;
     try {
       assert.deepEqual(
         cases.map((value) => hash(render(value))),
         baseline[name],
       );
     } finally {
-      for (const scope of [primary, queued, nudge]) scope.Date = originalDate;
+      for (const scope of [primary, queued]) scope.Date = originalDate;
       if (originalTimezone === undefined) delete process.env.TZ;
       else process.env.TZ = originalTimezone;
     }
@@ -536,7 +529,7 @@ function deliveryHarness(
           }
           reads.push({ table, filters });
           let data = table === "notification_events"
-            ? (kind === "nudge" ? [] : [event])
+            ? [event]
             : table === "household_members"
             ? users.map((user_id) => ({ user_id }))
             : table === "devices"
@@ -570,7 +563,6 @@ function deliveryHarness(
   const names = {
     primary: "households-send-push-notification",
     queue: "households-process-notifications",
-    nudge: "households-send-nudge",
   };
   const scope = loadEndpoint(names[kind], {
     client,
@@ -594,16 +586,6 @@ function deliveryHarness(
           body: JSON.stringify(
             kind === "primary"
               ? { notification_event_id: "event-id" }
-              : kind === "nudge"
-              ? {
-                household_id: payload.household_id,
-                budget_id: "budget-id",
-                currency: "EUR",
-                nudge_type: "warn",
-                spent_cents: 12500,
-                budget_cents: 10000,
-                percentage_used: 125,
-              }
               : {},
           ),
         }),
@@ -745,19 +727,15 @@ for (const kind of ["primary", "queue"]) {
   });
 }
 
-for (const kind of ["primary", "queue", "nudge"]) {
+for (const kind of ["primary", "queue"]) {
   test(`${kind}: actual delivery selects each recipient's current language`, async () => {
     const savedFr = notificationCatalogs.fr,
       savedZh = notificationCatalogs["zh-TW"];
     notificationCatalogs.fr = {
       "🎉 New Member!": "Nouveau membre !",
       "joined {0}": "a rejoint {0}",
-      "Budget Boop! 🐾": "Petit rappel du budget 🐾",
     };
-    notificationCatalogs["zh-TW"] = {
-      "🎉 New Member!": "新成員！",
-      "Budget Boop! 🐾": "預算提醒 🐾",
-    };
+    notificationCatalogs["zh-TW"] = { "🎉 New Member!": "新成員！" };
     try {
       const harness = deliveryHarness(kind), response = await harness.invoke();
       assert.equal(response.status, 200);
@@ -772,19 +750,16 @@ for (const kind of ["primary", "queue", "nudge"]) {
         );
         assert.equal(harness.sent.length, 1);
       } else {
-        assert.equal(
-          fr.notification.title,
-          kind === "queue" ? "Nouveau membre !" : "Petit rappel du budget 🐾",
-        );
+        assert.equal(fr.notification.title, "Nouveau membre !");
         assert.equal(
           harness.sent.find((x) => x.token === "en-user-token").notification
             .title,
-          kind === "queue" ? "🎉 New Member!" : "Budget Boop! 🐾",
+          "🎉 New Member!",
         );
         assert.equal(
           harness.sent.find((x) => x.token === "zh-user-token").notification
             .title,
-          kind === "queue" ? "新成員！" : "預算提醒 🐾",
+          "新成員！",
         );
       }
       assert.ok(
@@ -911,7 +886,6 @@ test("every authored translation lookup in these notification builders exists in
         "households-process-notifications/index.ts",
         "buildQueuedNotificationMessage",
       ],
-      ["households-send-nudge/index.ts", "buildBudgetNudgeMessage"],
       [
         "shared/notification-special-messages.ts",
         "buildSpecialNotificationMessage",

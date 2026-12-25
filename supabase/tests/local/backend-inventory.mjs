@@ -114,7 +114,7 @@ export const liveSuites = {
     "stripe-user-offboarding-cleanup",
     "merchant-resolution-worker", "process-subscription-followup-emails", "send-email", "expense-daily-nudges",
     "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
-    "households-send-nudge", "households-process-invite-reminders",
+    "households-process-invite-reminders",
     "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
     "save-expense", "save-wallet", "households-create-invite", "households-accept-invite", "update-preferred-timezone",
   ],
@@ -215,7 +215,7 @@ export const isolatedSuites = {
     "households-process-invite-reminders", "households-process-notifications", "households-send-push-notification",
   ],
   "tests/notification-localization.test.mjs": [
-    "households-process-notifications", "households-send-nudge", "households-send-push-notification",
+    "households-process-notifications", "households-send-push-notification",
   ],
   "tests/subscription-founder-followup.test.mjs": ["subscription-founder-followup"],
   "tests/ticket-closed-email.test.mjs": ["send-email-raw"],

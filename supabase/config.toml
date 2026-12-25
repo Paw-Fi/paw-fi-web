@@ -144,9 +144,6 @@ verify_jwt = false
 [functions.households-process-notifications]
 verify_jwt = false
 
-[functions.households-send-nudge]
-verify_jwt = false
-
 [functions.expense-daily-nudges]
 verify_jwt = false
 

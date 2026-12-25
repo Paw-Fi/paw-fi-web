@@ -174,50 +174,6 @@ Deno.test("register-device: upserts existing devices", async () => {
 });
 
 // ====================
-// HOUSEHOLDS-SEND-NUDGE TESTS
-// ====================
-
-Deno.test("send-nudge: requires valid request body", async () => {
-  const response = await makeRequest('households-send-nudge', {}, true);
-
-  assertEquals(response.status, 400);
-});
-
-Deno.test("send-nudge: validates nudge type enum", async () => {
-  const response = await makeRequest('households-send-nudge', {
-    household_id: crypto.randomUUID(),
-    budget_id: crypto.randomUUID(),
-    nudge_type: 'invalid-type',  // Should be 'warn' or 'alert'
-    currency: 'USD',
-    spent_cents: 9000,
-    budget_cents: 10000,
-    percentage_used: 90
-  }, true);
-
-  // Function should validate nudge_type
-  assertExists(response);
-});
-
-Deno.test("send-nudge: respects rate limiting (24 hours)", async () => {
-  // This test validates the rate limiting fix
-  // 1. Send nudge (should succeed)
-  // 2. Send same nudge type immediately (should return 429)
-  // 3. Wait 24 hours or use different nudge type (should succeed)
-  // Skipping implementation as it requires time manipulation or real wait
-});
-
-Deno.test("send-nudge: respects quiet hours", async () => {
-  // Test that nudges are not sent during user's quiet hours
-  // Validates quiet hours logic in send-nudge function
-  // Skipping implementation as it requires user preference setup
-});
-
-Deno.test("send-nudge: creates notification event", async () => {
-  // Verify that notification_event record is created with correct payload
-  // Skipping implementation as it requires database access
-});
-
-// ====================
 // HOUSEHOLDS-PROCESS-NOTIFICATIONS TESTS
 // ====================
 
@@ -256,7 +212,6 @@ Deno.test("CORS: all functions support OPTIONS preflight", async () => {
     'households-validate-invite',
     'households-accept-invite',
     'households-register-device',
-    'households-send-nudge',
     'households-process-notifications'
   ];
 
