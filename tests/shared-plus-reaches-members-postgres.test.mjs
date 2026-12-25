@@ -525,6 +525,32 @@ test("the repair also binds a member who is still bound to a plan that has ended
   assert.deepEqual((await db.query("select * from public.subscriptions order by user_id")).rows, once);
 });
 
+test("the repair brings a member's copy up to date when the owner got Lifetime by hand", async (t) => {
+  const db = await fullSchema(t, { until: MIGRATION });
+  const [owner, member] = await users(db, 2);
+  await plan(
+    db,
+    owner,
+    { plan: "plus", status: "trialing", provider: "stripe" },
+    { trial_end: SOON, current_period_end: SOON },
+  );
+  const space = await createSpace(db, owner, [member]);
+  assert.equal(await bind(db, member, space), true);
+  await trialEndsSilently(db, owner);
+  // Written in the database: no function passes it on to the members.
+  await db.query(
+    `update public.subscriptions set plan = 'lifetime', status = 'active', lifetime_source = 'manual',
+      trial_end = null, current_period_end = null where user_id = $1`,
+    [owner],
+  );
+  assert.equal(await call(db, "public.user_has_plus_entitlement($1)", [member]), false);
+
+  await applyMigration(db, MIGRATION);
+
+  assert.equal(await call(db, "public.user_has_plus_entitlement($1)", [member]), true);
+  assert.deepEqual(await own(db, member), { ...shared(owner, space), plan: "lifetime" });
+});
+
 test("the repair respects a Space that is already full", async (t) => {
   const db = await fullSchema(t, { until: MIGRATION });
   const [owner, ...members] = await users(db, 8);

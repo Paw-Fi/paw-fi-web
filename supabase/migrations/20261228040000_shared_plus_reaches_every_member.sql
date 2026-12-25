@@ -38,7 +38,10 @@
 --   5. Repair, once: members of Spaces whose owner has Plus today, who borrow no
 --      plan that runs and have none of their own, are bound in the order they
 --      joined. Nobody with a running plan or trial is touched, and a full Space
---      (5 seats) stays as it is. Running it again changes nothing.
+--      (5 seats) stays as it is. Running it again changes nothing. A member
+--      whose copy of a running plan has ended gets a new one: a plan given by
+--      hand in the database is not passed on by itself (one member on
+--      Production; afterwards run cascade_subscription_upgrade for its owner).
 --   6. revoke_lifetime_entitlement_v1 leaves a shared Lifetime alone. Stripe
 --      sends several notices for one refund. The first ends the member's own
 --      Lifetime, and with (3) the member shares the owner's plan at once; the
@@ -1196,8 +1199,12 @@ begin
                         )
                     )
                   -- The member borrows no plan that runs, and has no running plan
-                  -- or trial (the row of a bound member is a copy, not their own).
-                  and not public.user_has_plus_entitlement(own.bound_to_user_id)
+                  -- or trial (the row of a bound member is a copy, not their own:
+                  -- an old copy of a plan that runs gives no Plus either).
+                  and not (
+                        public.user_has_plus_entitlement(own.bound_to_user_id)
+                        and public.user_has_plus_entitlement(own.user_id)
+                    )
                   and (
                         own.bound_to_user_id is not null
                         or not coalesce(
