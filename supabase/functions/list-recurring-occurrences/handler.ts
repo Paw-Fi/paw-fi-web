@@ -12,8 +12,8 @@ const FUNCTION_NAME = "list-recurring-occurrences";
 interface RequestBody {
   userId?: string;
   recurringId?: string;
-  // Several series in one request. Each is read exactly as a single request
-  // would read it; the reply holds one result per series.
+  // Several series in one request, read with one database call. Each is read
+  // exactly as a single request would; the reply holds one result per series.
   recurringIds?: string[];
   beforeScheduledDate?: string;
   limit?: number;
@@ -109,16 +109,8 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
       );
     }
     let readFailureReported = false;
-    const readSeries = async (id: string) => {
-      const { data, error } = await supabase.rpc(
-        "list_recurring_occurrences_v2",
-        {
-          p_actor_user_id: actorUserId,
-          p_recurring_id: id,
-          p_before_scheduled_date: beforeDate,
-          p_limit: limit,
-        },
-      );
+    // deno-lint-ignore no-explicit-any
+    const seriesReply = async ({ data, error }: { data?: any; error?: any }) => {
       if (error) {
         const code =
           String(error.message).match(/OCCURRENCE_[A-Z_]+/)?.[0] ??
@@ -157,7 +149,17 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
 
     if (batch !== null) {
       const ids = batch as string[];
-      const results = await Promise.all(ids.map(readSeries));
+      const { data, error } = await supabase.rpc(
+        "list_recurring_occurrences_batch_v1",
+        {
+          p_actor_user_id: actorUserId,
+          p_recurring_ids: ids,
+          p_limit: limit,
+        },
+      );
+      const results = await Promise.all(
+        ids.map((_, index) => seriesReply(error ? { error } : data[index])),
+      );
       return json({
         success: true,
         data: {
@@ -167,7 +169,14 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
         },
       });
     }
-    const single = await readSeries(recurringId);
+    const single = await seriesReply(
+      await supabase.rpc("list_recurring_occurrences_v2", {
+        p_actor_user_id: actorUserId,
+        p_recurring_id: recurringId,
+        p_before_scheduled_date: beforeDate,
+        p_limit: limit,
+      }),
+    );
     return json(single.body, single.status);
   } catch (error) {
     if (validated) {
