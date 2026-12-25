@@ -17,7 +17,7 @@ const backgroundSources = await Promise.all(
     "../plaid-sync-transactions/index.ts",
     "../shared/plaid-recurring.ts",
     "../save-transactions-batch/index.ts",
-    "../save-wallet-transaction/index.ts",
+    "../save-wallet-transaction/handler.ts",
     "../classify-notification-capture/index.ts",
     "../analyze-expense/index.ts",
     "../shared/analyze-core.ts",
@@ -52,7 +52,7 @@ const merchantAnalysis = await Deno.readTextFile(
   new URL("../shared/merchant-analysis.ts", import.meta.url),
 );
 const walletCapture = await Deno.readTextFile(
-  new URL("../save-wallet-transaction/index.ts", import.meta.url),
+  new URL("../save-wallet-transaction/handler.ts", import.meta.url),
 );
 const categoryClassifier = await Deno.readTextFile(
   new URL("../shared/ai-category-classifier.ts", import.meta.url),

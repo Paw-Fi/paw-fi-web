@@ -10,8 +10,8 @@ import { invokeTransactionSave } from "../shared/bot/transaction-tool.ts";
 const read = (path: string) =>
   Deno.readTextFile(new URL(path, import.meta.url));
 
-const saveExpense = await read("../save-expense/index.ts");
-const saveIncome = await read("../save-income/index.ts");
+const saveExpense = await read("../save-expense/handler.ts");
+const saveIncome = await read("../save-income/handler.ts");
 const saveBatch = await read("../save-transactions-batch/index.ts");
 const telegram = await read("../telegram-ai-bot/index.ts");
 const whatsapp = await read("../twilio-whatsapp-ai-bot/index.ts");

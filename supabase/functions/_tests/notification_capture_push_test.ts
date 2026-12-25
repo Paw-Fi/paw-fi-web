@@ -10,7 +10,7 @@ const classificationSource = await Deno.readTextFile(
   new URL("../classify-notification-capture/index.ts", import.meta.url),
 );
 const walletCaptureSource = await Deno.readTextFile(
-  new URL("../save-wallet-transaction/index.ts", import.meta.url),
+  new URL("../save-wallet-transaction/handler.ts", import.meta.url),
 );
 const walletPocketNotificationSource = await Deno.readTextFile(
   new URL("../shared/wallet-pocket-notification.ts", import.meta.url),

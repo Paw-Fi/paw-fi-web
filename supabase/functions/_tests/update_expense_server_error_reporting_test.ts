@@ -138,7 +138,7 @@ Deno.test(
 );
 
 const updateExpenseSource = await Deno.readTextFile(
-  new URL("../update-expense/index.ts", import.meta.url),
+  new URL("../update-expense/handler.ts", import.meta.url),
 );
 
 Deno.test("update-expense wires handled 5xx reporting inside CORS", () => {

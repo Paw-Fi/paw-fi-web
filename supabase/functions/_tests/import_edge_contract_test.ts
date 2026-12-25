@@ -10,7 +10,7 @@ Deno.test(
   "import contract: mobile save-expense payload fields are supported",
   async () => {
     const source = await Deno.readTextFile(
-      new URL("../save-expense/index.ts", import.meta.url),
+      new URL("../save-expense/handler.ts", import.meta.url),
     );
 
     assertStringIncludes(source, "amount");
@@ -36,7 +36,7 @@ Deno.test(
   "import contract: mobile save-income payload fields are supported",
   async () => {
     const source = await Deno.readTextFile(
-      new URL("../save-income/index.ts", import.meta.url),
+      new URL("../save-income/handler.ts", import.meta.url),
     );
 
     assertStringIncludes(source, "amount");

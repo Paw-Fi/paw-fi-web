@@ -11,7 +11,7 @@ const syncSourceUrl = new URL(
 );
 const bankSyncSourceUrl = new URL("../shared/bank-sync.ts", import.meta.url);
 const walletsOverviewSourceUrl = new URL(
-  "../wallets-overview/index.ts",
+  "../wallets-overview/handler.ts",
   import.meta.url,
 );
 const processorSourceUrl = new URL(

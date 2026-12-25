@@ -2766,133 +2766,133 @@ function createSSEStream(
   });
 }
 
-if (import.meta.main) {
-  Deno.serve(
-    withEdgeErrorReporting(
-      "save-transactions-batch",
-      withCors(async (req: Request) => {
-        if (req.method === "OPTIONS") {
-          return new Response("ok", { headers: corsHeaders });
-        }
+export const handler = withEdgeErrorReporting<void>(
+  "save-transactions-batch",
+  withCors(async (req: Request) => {
+    if (req.method === "OPTIONS") {
+      return new Response("ok", { headers: corsHeaders });
+    }
 
-        if (req.method !== "POST") {
-          return errorResponse("Method not allowed. Use POST.", 405);
-        }
+    if (req.method !== "POST") {
+      return errorResponse("Method not allowed. Use POST.", 405);
+    }
 
-        const url = new URL(req.url);
-        const isStreamMode = url.searchParams.get("stream") === "true";
+    const url = new URL(req.url);
+    const isStreamMode = url.searchParams.get("stream") === "true";
 
-        let body: RequestBody;
-        try {
-          body = await req.json();
-        } catch (_error) {
-          return errorResponse("Invalid JSON body", 400);
-        }
+    let body: RequestBody;
+    try {
+      body = await req.json();
+    } catch (_error) {
+      return errorResponse("Invalid JSON body", 400);
+    }
 
-        if (body?.planRecurringSeries === true) {
-          try {
-            const plan = await planRecurringSeriesInternal(req, body);
-            return new Response(JSON.stringify(plan), {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
-          } catch (error) {
-            if (error instanceof SaveTransactionsBatchError) {
-              const response = errorResponse(
-                error.message,
-                error.status,
-                error.code,
-              );
-              return error.reported
-                ? markEdgeErrorReported(response)
-                : response;
-            }
-            throw error;
-          }
-        }
-
-        console.log("[save-transactions-batch] Incoming request:", {
-          debugTraceId: body.debugTraceId,
-          transactionCount: body.transactions?.length || 0,
-          householdId: body.householdId,
-          isPortfolio: body.isPortfolio,
-          progressOffset: body.progressOffset,
-          progressTotal: body.progressTotal,
-          stream: isStreamMode,
-          splitFields: body.fileImportLease
-            ? undefined
-            : body.transactions?.map((transaction, index) => ({
-                index,
-                type: transaction.type,
-                amount: transaction.amount,
-                category: transaction.category,
-                payerUserId: transaction.payerUserId,
-                customSplits: summarizeCustomSplits(transaction.customSplits),
-              })),
+    if (body?.planRecurringSeries === true) {
+      try {
+        const plan = await planRecurringSeriesInternal(req, body);
+        return new Response(JSON.stringify(plan), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
-
-        if (
-          !Array.isArray(body.transactions) ||
-          body.transactions.length === 0
-        ) {
-          return errorResponse(
-            "transactions array is required and must not be empty",
-            400,
+      } catch (error) {
+        if (error instanceof SaveTransactionsBatchError) {
+          const response = errorResponse(
+            error.message,
+            error.status,
+            error.code,
           );
+          return error.reported
+            ? markEdgeErrorReported(response)
+            : response;
         }
+        throw error;
+      }
+    }
 
-        const MAX_BATCH_SIZE = 500;
-        if (body.transactions.length > MAX_BATCH_SIZE) {
-          return errorResponse(
-            `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
-            400,
-          );
-        }
+    console.log("[save-transactions-batch] Incoming request:", {
+      debugTraceId: body.debugTraceId,
+      transactionCount: body.transactions?.length || 0,
+      householdId: body.householdId,
+      isPortfolio: body.isPortfolio,
+      progressOffset: body.progressOffset,
+      progressTotal: body.progressTotal,
+      stream: isStreamMode,
+      splitFields: body.fileImportLease
+        ? undefined
+        : body.transactions?.map((transaction, index) => ({
+            index,
+            type: transaction.type,
+            amount: transaction.amount,
+            category: transaction.category,
+            payerUserId: transaction.payerUserId,
+            customSplits: summarizeCustomSplits(transaction.customSplits),
+          })),
+    });
 
-        if (isStreamMode) {
-          const stream = createSSEStream(req, body);
-          return new Response(stream, {
-            status: 200,
-            headers: {
-              ...corsHeaders,
-              "Content-Type": "text/event-stream",
-              "Cache-Control": "no-cache",
-              Connection: "keep-alive",
-            },
-          });
-        }
+    if (
+      !Array.isArray(body.transactions) ||
+      body.transactions.length === 0
+    ) {
+      return errorResponse(
+        "transactions array is required and must not be empty",
+        400,
+      );
+    }
 
-        try {
-          const result = await saveTransactionsBatchInternal(req, body);
-          return new Response(JSON.stringify(result), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
-        } catch (error) {
-          if (error instanceof SaveTransactionsBatchError) {
-            const response = errorResponse(
-              error.message,
-              error.status,
-              error.code,
-            );
-            return error.reported ? markEdgeErrorReported(response) : response;
-          }
+    const MAX_BATCH_SIZE = 500;
+    if (body.transactions.length > MAX_BATCH_SIZE) {
+      return errorResponse(
+        `Batch size exceeds maximum of ${MAX_BATCH_SIZE} transactions`,
+        400,
+      );
+    }
 
-          console.error("[save-transactions-batch] Error:", error);
-          await reportEdgeFunctionError({
-            functionName: "save-transactions-batch",
-            error,
-            context: {
-              step: "unhandled",
-            },
-          });
-          return errorResponse(
-            "Failed to save transactions batch",
-            500,
-            "SERVER_ERROR",
-          );
-        }
-      }),
-    ),
-  );
+    if (isStreamMode) {
+      const stream = createSSEStream(req, body);
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        },
+      });
+    }
+
+    try {
+      const result = await saveTransactionsBatchInternal(req, body);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    } catch (error) {
+      if (error instanceof SaveTransactionsBatchError) {
+        const response = errorResponse(
+          error.message,
+          error.status,
+          error.code,
+        );
+        return error.reported ? markEdgeErrorReported(response) : response;
+      }
+
+      console.error("[save-transactions-batch] Error:", error);
+      await reportEdgeFunctionError({
+        functionName: "save-transactions-batch",
+        error,
+        context: {
+          step: "unhandled",
+        },
+      });
+      return errorResponse(
+        "Failed to save transactions batch",
+        500,
+        "SERVER_ERROR",
+      );
+    }
+  }),
+);
+
+if (import.meta.main) {
+  Deno.serve((req) => handler(req));
 }

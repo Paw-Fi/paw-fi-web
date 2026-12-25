@@ -20,7 +20,7 @@ import baselines from "./wallet-notification-english-baselines.json" with {
   type: "json",
 };
 
-const file = "../supabase/functions/save-wallet-transaction/index.ts";
+const file = "../supabase/functions/save-wallet-transaction/handler.ts";
 const source = readFileSync(new URL(file, import.meta.url), "utf8");
 const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const names = new Set([

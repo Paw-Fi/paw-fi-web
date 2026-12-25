@@ -25,13 +25,13 @@ const user = "11111111-1111-4111-8111-111111111111";
 const wallet = "22222222-2222-4222-8222-222222222222";
 const source = await readFile(
   new URL(
-    "../supabase/functions/save-wallet-transaction/index.ts",
+    "../supabase/functions/save-wallet-transaction/handler.ts",
     import.meta.url,
   ),
   "utf8",
 );
 const ast = ts.createSourceFile(
-  "index.ts",
+  "handler.ts",
   source,
   ts.ScriptTarget.Latest,
   true,
@@ -48,7 +48,6 @@ const importNames = new Map(
 );
 
 async function fixture(options = {}) {
-  let handler;
   const rpcCalls = [],
     inserts = [],
     releases = [],
@@ -364,9 +363,6 @@ async function fixture(options = {}) {
                 ? options.resolverMode
                 : undefined,
       },
-      serve(fn) {
-        handler = fn;
-      },
     },
     fetch: () => {
       throw new Error("Unexpected network request");
@@ -400,6 +396,7 @@ async function fixture(options = {}) {
     );
   });
   await module.evaluate();
+  const { handler } = module.namespace;
   return {
     rpcCalls,
     inserts,

@@ -156,7 +156,7 @@ for (const [name, outputs, expected, reviewed = true] of [
 ]) {
   test(`wallet categorization: ${name}`, async () => {
     const { categorizeWithAI } = functionsFrom(
-      "save-wallet-transaction/index.ts",
+      "save-wallet-transaction/handler.ts",
       ["categorizeWithAI"],
     );
     const expectedCalls = outputs.length;
@@ -179,7 +179,7 @@ for (const [name, outputs, expected, reviewed = true] of [
 
 test("notification hints are verified by a different model before reuse", async () => {
   const { categorizeWithAI } = functionsFrom(
-    "save-wallet-transaction/index.ts",
+    "save-wallet-transaction/handler.ts",
     ["categorizeWithAI"],
   );
   for (const owner of GEMINI_MODEL_FALLBACKS) {
@@ -199,7 +199,7 @@ test("notification hints are verified by a different model before reuse", async 
 
 test("unproven hints and wrong hints cannot bypass classification", async () => {
   const { categorizeWithAI } = functionsFrom(
-    "save-wallet-transaction/index.ts",
+    "save-wallet-transaction/handler.ts",
     ["categorizeWithAI"],
   );
   for (const initialCategoryModel of [undefined, GEMINI_MODEL_FALLBACKS[0]]) {

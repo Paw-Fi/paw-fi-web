@@ -28,6 +28,24 @@ export const href = (path) => new URL(path, functionsDir).href;
 const resolveSpecifier = (specifier, from) =>
   specifier.startsWith(".") ? new URL(specifier, from).href : specifier;
 
+/** The relative modules a file loads while it runs: `import("./fixed.ts")`. */
+export function runtimeImports(ast) {
+  const found = [];
+  const visit = (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length &&
+      ts.isStringLiteralLike(node.arguments[0]) &&
+      node.arguments[0].text.startsWith(".")
+    )
+      found.push(node.arguments[0].text);
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return found;
+}
+
 const graphs = new Map();
 
 /** Transpile `entry` and everything it imports that is not stubbed. */
@@ -37,23 +55,29 @@ async function compileGraph(entry, stubbed) {
   const compiled = new Map();
   const importedNames = new Map();
   const pending = [entry];
-  while (pending.length) {
-    const module = pending.pop();
+  // What only a run-time import reaches, after everything loaded at the start.
+  const later = [];
+  while (pending.length || later.length) {
+    const atRunTime = !pending.length;
+    const module = atRunTime ? later.pop() : pending.pop();
     if (compiled.has(module)) continue;
-    if (!module.startsWith("file:"))
+    if (!module.startsWith("file:")) {
+      // A test that gets that far fails when the module is loaded.
+      if (atRunTime) continue;
       throw new Error(`Import that must be stubbed: ${module}`);
+    }
     const source = await readFile(new URL(module), "utf8");
     if (module.endsWith(".json")) {
       compiled.set(module, { json: JSON.parse(source) });
       continue;
     }
     const ast = ts.createSourceFile(module, source, ts.ScriptTarget.Latest, true);
-    const note = (specifier, names) => {
+    const note = (specifier, names, runTimeImport = false) => {
       const key = resolveSpecifier(specifier, module);
       const known = importedNames.get(key) ?? new Set();
       for (const name of names) known.add(name);
       importedNames.set(key, known);
-      if (!stubbed.has(key)) pending.push(key);
+      if (!stubbed.has(key)) (atRunTime || runTimeImport ? later : pending).push(key);
     };
     for (const node of ast.statements) {
       if (ts.isImportDeclaration(node)) {
@@ -84,6 +108,7 @@ async function compileGraph(entry, stubbed) {
         note(node.moduleSpecifier.text, names);
       }
     }
+    for (const specifier of runtimeImports(ast)) note(specifier, [], true);
     compiled.set(
       module,
       ts.transpileModule(source, {
@@ -247,11 +272,18 @@ export async function loadModule(entryPath, options = {}) {
 
   const unexpected = [];
   const instances = new Map();
-  const importModuleDynamically = async (specifier, referencing) => {
-    const module = link(specifier, referencing);
-    if (module.status === "unlinked") await module.link(link);
-    if (module.status !== "evaluated") await module.evaluate();
-    return module;
+  // One after the other: modules that share a dependency cannot be linked at
+  // the same time.
+  let runtimeImport = Promise.resolve();
+  const importModuleDynamically = (specifier, referencing) => {
+    const loaded = runtimeImport.then(async () => {
+      const module = link(specifier, referencing);
+      if (module.status === "unlinked") await module.link(link);
+      if (module.status !== "evaluated") await module.evaluate();
+      return module;
+    });
+    runtimeImport = loaded.catch(() => {});
+    return loaded;
   };
   const link = (specifier, referencing) => {
     const key = resolveSpecifier(specifier, referencing.identifier);

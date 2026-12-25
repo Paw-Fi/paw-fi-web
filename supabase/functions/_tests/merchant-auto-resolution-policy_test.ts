@@ -80,14 +80,14 @@ Deno.test(
   "every save writer validates and applies abstention after canonical defaults",
   async () => {
     for (
-      const endpoint of [
-        "save-expense",
-        "save-income",
-        "save-transactions-batch",
+      const file of [
+        "save-expense/handler.ts",
+        "save-income/handler.ts",
+        "save-transactions-batch/index.ts",
       ]
     ) {
       const source = await Deno.readTextFile(
-        new URL(`../${endpoint}/index.ts`, import.meta.url),
+        new URL(`../${file}`, import.meta.url),
       );
       assertStringIncludes(source, "merchantAutoResolutionBlocked?: boolean;");
       assertStringIncludes(source, "merchantAutoResolutionValidationError(");

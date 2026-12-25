@@ -32,6 +32,7 @@ const REAL_MODULES = [
   "shared/household-auto-split.ts",
   "shared/recurring-occurrence-errors.ts",
   "shared/recurring-lifecycle-context.ts",
+  "update-expense/handler.ts",
   "update-expense/replay-detection.ts",
   "shared/transaction-edit-baseline.ts",
   "shared/semi-monthly-recurrence.ts",

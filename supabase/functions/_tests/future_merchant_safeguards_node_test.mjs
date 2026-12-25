@@ -466,7 +466,7 @@ test("every future email/wallet/bot save branch carries the logo decision", () =
     "review saves must map abstention",
   );
   const wallet = readFileSync(
-    new URL("../save-wallet-transaction/index.ts", import.meta.url),
+    new URL("../save-wallet-transaction/handler.ts", import.meta.url),
     "utf8",
   );
   assert.equal(

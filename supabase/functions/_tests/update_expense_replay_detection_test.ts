@@ -73,7 +73,7 @@ Deno.test("split, payer and empty requests always notify", () => {
 });
 
 const updateExpenseSource = await Deno.readTextFile(
-  new URL("../update-expense/index.ts", import.meta.url),
+  new URL("../update-expense/handler.ts", import.meta.url),
 );
 
 Deno.test(

@@ -9,10 +9,10 @@ const migration = await Deno.readTextFile(
   ),
 );
 const functionSource = await Deno.readTextFile(
-  new URL("../confirm-recurring-occurrence/index.ts", import.meta.url),
+  new URL("../confirm-recurring-occurrence/handler.ts", import.meta.url),
 );
 const updateFunctionSource = await Deno.readTextFile(
-  new URL("../update-recurring-occurrence/index.ts", import.meta.url),
+  new URL("../update-recurring-occurrence/handler.ts", import.meta.url),
 );
 const optionalWalletMigration = await Deno.readTextFile(
   new URL(

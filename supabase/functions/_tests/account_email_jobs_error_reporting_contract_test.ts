@@ -9,8 +9,11 @@ import {
 // scheduled-job functions. The handlers start Deno.serve at import, so their
 // reporting is pinned at the source level.
 
+// A function that others call directly has its code in handler.ts.
 const source = (name: string) =>
-  Deno.readTextFile(new URL(`../${name}/index.ts`, import.meta.url));
+  Deno.readTextFile(new URL(`../${name}/handler.ts`, import.meta.url)).catch(
+    () => Deno.readTextFile(new URL(`../${name}/index.ts`, import.meta.url)),
+  );
 
 const wrapped = [
   "accept-referral",
@@ -39,6 +42,7 @@ Deno.test(
       const code = await source(name);
       assert(
         code.includes(`withEdgeErrorReporting("${name}"`) ||
+          code.includes(`withEdgeErrorReporting<void>("${name}"`) ||
           code.includes(`withEdgeErrorReporting('${name}'`),
         `${name} must wrap its Deno.serve handler`,
       );

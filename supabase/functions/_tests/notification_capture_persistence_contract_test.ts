@@ -3,7 +3,7 @@
 import { assertStringIncludes } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 const saveSource = await Deno.readTextFile(
-  new URL("../save-wallet-transaction/index.ts", import.meta.url),
+  new URL("../save-wallet-transaction/handler.ts", import.meta.url),
 );
 const classificationSource = await Deno.readTextFile(
   new URL("../classify-notification-capture/index.ts", import.meta.url),
