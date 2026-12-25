@@ -40,7 +40,7 @@ const BATCH_SIZE = 3;
 const LATE_PAYMENT_RECHECK_MS = 15 * 60 * 1000;
 // Plaid reports news by a notice. A link is read again after this time without
 // one, because a notice can get lost and a balance can change without one.
-const RECOVERY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const RECOVERY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 const RECURRING_REFRESH_RETRY_MS = 20 * 60 * 1000;
 const POSTGRES_STATEMENT_TIMEOUT_CODE = "57014";
 
