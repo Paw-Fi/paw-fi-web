@@ -437,6 +437,36 @@ test("regression: a login-required Item keeps its rows and cursor, is skipped by
   assert.equal((await jobs(connectionId)).length, before);
 });
 
+test("regression: after a new bank sign-in the account of a deleted wallet stays off and is not offered to the apps", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk, card } = bankItem({ card: 80 });
+  item.page({ added: [spend("o1", chk, 10, day(3), groceries), spend("o2", card, 20, day(3), groceries)] });
+  const { connectionId } = await connect(owner, item);
+  const ids = Object.fromEntries((await bankAccounts(connectionId)).map((row) => [row.provider_account_id, row.id]));
+  const wallet = async (name, linkedBankAccountId) => (await ok(owner, "save-wallet", {
+    name, currency: "USD", openingBalanceCents: 0, linkedBankAccountId,
+  })).data.id;
+  const checking = await wallet("Synthetic checking", ids[chk]);
+  await ok(owner, "delete-wallet", { accountId: await wallet("Synthetic card", ids[card]), confirmDestructiveDelete: true });
+  const states = async () => Object.fromEntries((await bankAccounts(connectionId)).map((row) => [row.provider_account_id, row.status]));
+  assert.deepEqual(await states(), { [chk]: "active", [card]: "disabled" });
+
+  // The bank asks for a sign-in; the app reports every account Plaid Link names.
+  assert.equal((await deliver({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: item.itemId,
+    error: { error_code: "ITEM_LOGIN_REQUIRED", error_type: "ITEM_ERROR", error_message: "synthetic" } })).status, 200);
+  const link = await ok(owner, "plaid-create-link-token", { platform: "ios", countryCode: "US", mode: "reconnect", connectionId });
+  const done = await ok(owner, "plaid-item-control", {
+    action: "update_mode_complete", connectionId, mode: link.modeUsed, updateCompletionNonce: link.updateCompletionNonce,
+    selectedAccounts: [{ id: chk }, { id: card }],
+  });
+  assert.deepEqual(done.accounts.map(({ id, linkedWallet }) => [id, linkedWallet?.id ?? null]), [[ids[chk], checking]]);
+  await drainJobs(connectionId);
+  assert.deepEqual(await states(), { [chk]: "active", [card]: "disabled" });
+  assert.equal((await connectionRow(connectionId)).status, "active");
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["o1"]);
+});
+
 // Pocket spend as both app readers report it (Desktop v3, Mobile v4).
 async function pocketSpend(user, name) {
   const args = { p_user_id: user.id, p_scope: "personal", p_budget_month: MONTH, p_household_id: null, p_currency: "USD",

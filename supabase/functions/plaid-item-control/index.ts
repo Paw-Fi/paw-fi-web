@@ -521,7 +521,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
       const { data: existingBankAccounts, error: existingBankAccountsError } =
         await supabase
           .from("bank_accounts")
-          .select("provider_account_id, plaid_account_id")
+          .select("id, provider_account_id, plaid_account_id, status")
           .eq("bank_connection_id", connection.id)
           .eq("provider", PLAID_PROVIDER);
 
@@ -588,6 +588,21 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
         accounts: accountsToUpsert,
         reactivateExistingAccounts: true,
       });
+      // A new sign-in repairs the link, nobody chooses accounts in it. The
+      // account of a deleted wallet stays off: the apps create a wallet for
+      // every account they get without one.
+      const deletedWalletAccountIds = requiresAccountSelection
+        ? new Set<string>()
+        : await loadAccountsOfDeletedWallets(
+            supabase,
+            (existingBankAccounts || []) as BankAccountState[],
+          );
+      const accountsPayload = preparedAccounts.payload.filter(
+        (row) => !deletedWalletAccountIds.has(String(row.id)),
+      );
+      const accountRecords = preparedAccounts.records.filter(
+        (record) => !deletedWalletAccountIds.has(record.id),
+      );
       const accountIdsToDisable = resolvePlaidAccountsToDisableAfterUpdate({
         requiresAccountSelection,
         existingAccountIds,
@@ -614,7 +629,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
         supabase,
         userId: connection.user_id,
         targetHouseholdId: connectionHouseholdId,
-        bankAccountIds: preparedAccounts.records.map((record) => record.id),
+        bankAccountIds: accountRecords.map((record) => record.id),
       });
       const { data: completionResult, error: completionError } =
         await supabase.rpc("complete_plaid_update_mode_v2", {
@@ -623,7 +638,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
           p_link_session_id: updateSession.id,
           p_mode: body.mode === "reconnect" ? "reconnect" : "update",
           p_household_id: connectionHouseholdId,
-          p_account_upserts: preparedAccounts.payload,
+          p_account_upserts: accountsPayload,
           p_disabled_provider_account_ids: accountIdsToDisable,
           p_metadata: nextMetadata,
           p_item_status: requiresAccountSelection
@@ -643,7 +658,7 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
           action: body.action,
           connectionId: connection.id,
           targetHouseholdId: connectionHouseholdId,
-          accounts: preparedAccounts.records.map((record) => ({
+          accounts: accountRecords.map((record) => ({
             ...record,
             institutionLogoUrl,
             institutionPrimaryColor,
@@ -895,6 +910,35 @@ Deno.serve(withCors(withEdgeErrorReporting<void>("plaid-item-control", async (re
     );
   }
 })));
+
+interface BankAccountState {
+  id: string;
+  status?: string | null;
+}
+
+/** Switched-off accounts that no wallet is linked to: their wallet was deleted. */
+async function loadAccountsOfDeletedWallets(
+  supabase: any,
+  bankAccounts: BankAccountState[],
+): Promise<Set<string>> {
+  const switchedOffIds = bankAccounts
+    .filter((account) => account.status === "disabled")
+    .map((account) => account.id);
+  if (switchedOffIds.length === 0) return new Set();
+
+  const { data, error } = await supabase
+    .from("accounts")
+    .select("linked_bank_account_id")
+    .in("linked_bank_account_id", switchedOffIds);
+  if (error) throw error;
+
+  const withWallet = new Set(
+    ((data || []) as Array<{ linked_bank_account_id: string }>).map(
+      (wallet) => wallet.linked_bank_account_id,
+    ),
+  );
+  return new Set(switchedOffIds.filter((id) => !withWallet.has(id)));
+}
 
 function serializeErrorForLog(error: unknown): Record<string, unknown> {
   if (error instanceof Error) {
