@@ -940,7 +940,6 @@ function deduplicateImportedTransactions(params: {
   return [...params.fileItems, ...ownBodyItems];
 }
 
-/** The request key the import saves item `index` of one delivery under. */
 /**
  * The keys the transactions of a mail are saved under. A retry analyses the
  * mail again and may list its transactions differently, so a key says what the
