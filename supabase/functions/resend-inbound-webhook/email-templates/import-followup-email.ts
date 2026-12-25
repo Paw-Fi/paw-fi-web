@@ -30,6 +30,8 @@ export interface FollowupEmailParams {
   savedCount: number;
   duplicateCount: number;
   failedCount: number;
+  /** Entries of the email's text that were left out (rejectedText). */
+  rejectedCount: number;
   failureReasons?: string[];
   transactions: Array<Record<string, unknown>>;
   attachmentResults: FollowupAttachmentResult[];
@@ -173,6 +175,7 @@ function renderImportSummary(
   }</p>
     <p><strong>Duplicates skipped:</strong> ${params.duplicateCount}</p>
     <p><strong>Failed:</strong> ${params.failedCount}</p>
+    ${renderRejected(params.rejectedCount, language)}
     ${renderFailureReasons(params.failureReasons, language)}
   `;
 }
@@ -218,6 +221,19 @@ export function notImportedText(
     .join("; ");
   if (!names) return "";
   return t`Not imported: ${names.endsWith(".") ? names : `${names}.`}`;
+}
+
+/** How many entries of the email's text were left out, because they could not
+ * be confirmed as a transaction. Empty when there are none. */
+export function rejectedText(rejectedCount: number, language = "en"): string {
+  if (rejectedCount === 0) return "";
+  const { t } = createEmailTranslator(language);
+  return t`Not imported from the email text: ${rejectedCount} (could not be confirmed as a transaction). If something is missing, add it in the app.`;
+}
+
+export function renderRejected(rejectedCount: number, language = "en"): string {
+  const text = rejectedText(rejectedCount, language);
+  return text && `<p>${escapeHtml(text)}</p>`;
 }
 
 export function renderAttachmentLines(
@@ -328,13 +344,16 @@ function buildTextEmail(
         .filter((reason) => reason.length > 0),
     ),
   );
-  const notImported = notImportedText(params.attachmentResults, language);
-  // Both in one value: the sentence around it is a translation key.
-  const failureText = (failureReasons.length > 0
-    ? t` Failure ${
-      localizedPluralize(failureReasons.length, "reason", undefined, language)
-    }: ${failureReasons.join("; ")}.`
-    : "") + (notImported ? ` ${notImported}` : "");
+  // All in one value: the sentence around it is a translation key.
+  const failureText = [
+    failureReasons.length > 0
+      ? t`Failure ${
+        localizedPluralize(failureReasons.length, "reason", undefined, language)
+      }: ${failureReasons.join("; ")}.`
+      : "",
+    notImportedText(params.attachmentResults, language),
+    rejectedText(params.rejectedCount, language),
+  ].filter(Boolean).map((part) => ` ${part}`).join("");
 
   const statusText = didSkipDuplicatesOnly
     ? t("Moneko skipped this duplicate import")

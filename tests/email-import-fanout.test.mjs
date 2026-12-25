@@ -245,7 +245,11 @@ function harness(options = {}) {
       candidate: { ...transaction, amount: 500 + index },
       issues: [],
     })),
-    ...(options.review === "only" ? [] : [
+    ...Array.from({ length: options.rejected ?? 0 }, () => ({
+      kind: "reject",
+      reasons: ["AMOUNT_NOT_VERIFIABLE"],
+    })),
+    ...(options.review === "only" || options.rejectedOnly ? [] : [
       {
         kind: "accept",
         transaction: {
@@ -1086,4 +1090,27 @@ test("a mail the webhook names no files for is imported although the list cannot
   const app = harness({ recipients: [userA], namedFiles: [], attachmentListFails: true });
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.deepEqual(storedAmounts(app), [12.5]);
+});
+
+// Entries of the mail's text that were left out: the reply says how many.
+test("the reply and the review email say how many entries of the text were left out", async () => {
+  const stated = async (options) => {
+    const app = harness({ recipients: [userA], ...options });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    const [reply] = [...app.followupEmails, ...app.reviewEmails];
+    const { status, result } = app.events[0];
+    return [status, reply.savedCount, reply.rejectedCount, result.rejectedCount];
+  };
+  assert.deepEqual(await stated({}), ["processed", 1, 0, 0]);
+  assert.deepEqual(await stated({ rejected: 2 }), ["processed", 1, 2, 2]);
+  assert.deepEqual(await stated({ rejected: 2, review: "mixed" }), ["awaiting_review", 1, 2, 2]);
+  assert.deepEqual(await stated({ rejected: 2, headers: strangerHeaders }), ["awaiting_review", 0, 2, 2]);
+  assert.deepEqual(await stated({ rejected: 2, rejectedOnly: true }), ["failed", 0, 2, 2], "nothing imported at all");
+});
+
+test("a note sent along with a file is no transaction that was left out", async () => {
+  const app = harness({ recipients: [userA], files: [{ filename: "a.pdf", items: [ticket] }],
+    nothingExtracted: true, rejected: 1, rejectedOnly: true });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual([app.followupEmails[0].savedCount, app.followupEmails[0].rejectedCount], [1, 0]);
 });

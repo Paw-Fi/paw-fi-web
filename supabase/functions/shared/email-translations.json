@@ -6679,5 +6679,22 @@
     "zh": "",
     "zh_TW": "",
     "vi": ""
+  },
+  "notImportedFromTheEmailText": {
+    "en": "Not imported from the email text: {0} (could not be confirmed as a transaction). If something is missing, add it in the app.",
+    "de": "Nicht aus dem E-Mail-Text importiert: {0} (konnte nicht als Transaktion bestätigt werden). Falls etwas fehlt, füge es in der App hinzu.",
+    "es": "No importado del texto del correo: {0} (no se pudo confirmar como transacción). Si falta algo, añádelo en la app.",
+    "fr": "Non importé depuis le texte de l’e-mail : {0} (n’a pas pu être confirmé comme transaction). S’il manque quelque chose, ajoutez-le dans l’application.",
+    "it": "Non importato dal testo dell’email: {0} (non è stato possibile confermarlo come transazione). Se manca qualcosa, aggiungilo nell’app.",
+    "ja": "メール本文からインポートしなかった項目: {0}件（取引として確認できませんでした）。不足しているものがあれば、アプリで追加してください。",
+    "ko": "이메일 본문에서 가져오지 않은 항목: {0}건(거래로 확인할 수 없음). 빠진 내용이 있으면 앱에서 추가해 주세요.",
+    "nl": "Niet geïmporteerd uit de e-mailtekst: {0} (kon niet als transactie worden bevestigd). Voeg het toe in de app als er iets ontbreekt.",
+    "ur": "ای میل کے متن سے درآمد نہیں ہوا: {0} (ٹرانزیکشن کے طور پر تصدیق نہیں ہو سکی)۔ اگر کچھ رہ گیا ہو تو اسے ایپ میں شامل کریں۔",
+    "ru": "Не импортировано из текста письма: {0} (не удалось подтвердить, что это операция). Если чего-то не хватает, добавьте это в приложении.",
+    "th": "ไม่ได้นำเข้าจากข้อความในอีเมล: {0} รายการ (ไม่สามารถยืนยันได้ว่าเป็นธุรกรรม) หากมีรายการใดขาดหายไป ให้เพิ่มในแอป",
+    "uk": "Не імпортовано з тексту листа: {0} (не вдалося підтвердити, що це операція). Якщо чогось бракує, додайте це в застосунку.",
+    "zh": "未从邮件正文导入: {0} 项（无法确认为交易）。如有遗漏，请在应用中添加。",
+    "zh_TW": "未從電子郵件內文匯入: {0} 項（無法確認為交易）。如有遺漏，請在 App 中新增。",
+    "vi": "Không nhập từ nội dung email: {0} (không thể xác nhận là giao dịch). Nếu thiếu mục nào, hãy thêm trong ứng dụng."
   }
 }

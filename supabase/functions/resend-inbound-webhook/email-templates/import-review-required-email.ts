@@ -9,13 +9,17 @@ import { escapeHtml, sanitizeSubject } from "../../shared/email-utils.ts";
 import {
   type FollowupAttachmentResult,
   notImportedText,
+  rejectedText,
   renderAttachmentLines,
+  renderRejected,
 } from "./import-followup-email.ts";
 
 export function buildImportReviewRequiredEmail(params: {
   reviewUrl: string;
   savedCount: number;
   reviewCount: number;
+  /** Entries of the email's text that were left out (rejectedText). */
+  rejectedCount: number;
   attachmentResults: FollowupAttachmentResult[];
   /** The From address, when nothing shows that the email came from it. */
   unconfirmedSender?: string;
@@ -39,6 +43,7 @@ export function buildImportReviewRequiredEmail(params: {
       localizedPluralize(params.savedCount, "transaction", undefined, language)
     }.</p>
     ${notImportedSection}
+    ${renderRejected(params.rejectedCount, language)}
     <p>${escapeHtml(reviewLine)}</p>
     <p>Loading this page does not import anything. Review the available choices before confirming.</p>
     <p><a class="button" href="${
@@ -60,8 +65,10 @@ export function buildImportReviewRequiredEmail(params: {
       localizedPluralize(params.savedCount, "transaction", undefined, language)
     }.\n\n${
       // In one value: the sentence around it is a translation key.
-      [notImportedText(notImported, language), reviewLine]
-        .filter(Boolean)
-        .join("\n\n")}\n\nLoading this page does not import anything. Review the available choices before confirming:\n${params.reviewUrl}\n\nThis secure link expires in 72 hours. If you did not request this import, you can decline it.`,
+      [
+        notImportedText(notImported, language),
+        rejectedText(params.rejectedCount, language),
+        reviewLine,
+      ].filter(Boolean).join("\n\n")}\n\nLoading this page does not import anything. Review the available choices before confirming:\n${params.reviewUrl}\n\nThis secure link expires in 72 hours. If you did not request this import, you can decline it.`,
   }, (locale) => buildImportReviewRequiredEmail(params, locale));
 }

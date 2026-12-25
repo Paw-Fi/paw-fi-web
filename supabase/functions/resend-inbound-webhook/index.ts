@@ -2404,11 +2404,16 @@ export async function handleResendInboundWebhook(
                   });
                 } else {
                   decisionCounts.reject += 1;
-                  rejectedItemCount += 1;
                 }
               }
-              if (aiDecisions.length === 0) {
-                rejectedItemCount += Math.max(1, unresolvedAiItems.length);
+              // Where the extractor proposed nothing and the reviewer found
+              // nothing, a rejection only says that the text holds no
+              // transaction (a note sent along with a file).
+              if (
+                unresolvedAiItems.length > 0 ||
+                decisionCounts.reject < aiDecisions.length
+              ) {
+                rejectedItemCount = decisionCounts.reject;
               }
               console.info(
                 "[resend-inbound-webhook] email import AI review classified",
@@ -2593,6 +2598,7 @@ export async function handleResendInboundWebhook(
             savedCount: 0,
             duplicateCount: 0,
             failedCount: attachmentResults.length,
+            rejectedCount: rejectedItemCount,
             transactions: [],
             attachmentResults,
           });
@@ -2610,6 +2616,7 @@ export async function handleResendInboundWebhook(
                 recipients: Array.isArray(emailData.to) ? emailData.to : [],
                 receivedAt: emailData.created_at || event.created_at || null,
               },
+              rejectedCount: rejectedItemCount,
               attachmentResults,
             },
           });
@@ -2873,6 +2880,7 @@ export async function handleResendInboundWebhook(
             reviewUrl: `${APP_URL}/import-review/${review.reviewId}#${review.token}`,
             savedCount: 0,
             reviewCount: reviewCandidates.length,
+            rejectedCount: rejectedItemCount,
             attachmentResults,
             ...(isSenderConfirmed ? {} : { unconfirmedSender: senderEmail }),
           });
@@ -3014,6 +3022,7 @@ export async function handleResendInboundWebhook(
           savedCount,
           duplicateCount,
           failedCount,
+          rejectedCount: rejectedItemCount,
           failureReasons,
           transactions: savedTransactions,
           attachmentResults,
@@ -3081,6 +3090,7 @@ export async function handleResendInboundWebhook(
             }`,
             savedCount,
             reviewCount: reviewCandidates.length,
+            rejectedCount: rejectedItemCount,
             attachmentResults,
           });
           try {

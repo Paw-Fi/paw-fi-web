@@ -2,6 +2,7 @@
 
 import {
   assertEquals,
+  assertMatch,
   assertStringIncludes,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import { createFollowupEmailBuilder } from "../resend-inbound-webhook/email-templates/import-followup-email.ts";
@@ -33,6 +34,7 @@ Deno.test("the reply to an import names what was not imported, and why", () => {
       savedCount: 2,
       duplicateCount: 0,
       failedCount: 0,
+      rejectedCount: 0,
       transactions: [],
       attachmentResults,
     }),
@@ -40,6 +42,7 @@ Deno.test("the reply to an import names what was not imported, and why", () => {
       reviewUrl: "https://moneko.io/import-review/1",
       savedCount: 2,
       reviewCount: 1,
+      rejectedCount: 0,
       attachmentResults,
     }),
   ];
@@ -62,10 +65,70 @@ Deno.test("the reply to an import names what was not imported, and why", () => {
     reviewUrl: "https://moneko.io/import-review/1",
     savedCount: 2,
     reviewCount: 1,
+    rejectedCount: 0,
     attachmentResults: attachmentResults.slice(0, 1),
   });
   assertEquals(complete.html.includes("Not imported"), false);
   assertEquals(complete.text.includes("Not imported"), false);
+});
+
+Deno.test("the reply says how many entries of the email's text were left out", () => {
+  const replies = (rejectedCount: number) => [
+    createFollowupEmailBuilder({
+      appTransactionsUrl: "moneko://home",
+      importInboxEmail: "files@inbound.moneko.io",
+      supportEmail: "hello@moneko.io",
+    })({
+      senderEmail: "user@example.com",
+      subjectLine: "",
+      savedCount: 7,
+      duplicateCount: 0,
+      failedCount: 0,
+      rejectedCount,
+      transactions: [],
+      attachmentResults: [],
+    }),
+    buildImportReviewRequiredEmail({
+      reviewUrl: "https://moneko.io/import-review/1",
+      savedCount: 7,
+      reviewCount: 1,
+      rejectedCount,
+      attachmentResults: [],
+    }),
+  ];
+  const label = "Not imported from the email text: ";
+  for (const reply of replies(4)) {
+    assertStringIncludes(reply.html, `${label}4 (`);
+    assertStringIncludes(reply.text, `${label}4 (`);
+    for (
+      // deno-fmt-ignore
+      const language of [
+        "de",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "ur",
+        "ru",
+        "th",
+        "uk",
+        "zh",
+        "zh-TW",
+        "vi",
+      ]
+    ) {
+      const { html, text } = reply.localize!(language);
+      for (const part of [html, text]) {
+        assertEquals(part.includes(label), false, language);
+        assertMatch(part, /: ?4(?!\d)|：4(?!\d)/, language);
+      }
+    }
+  }
+  for (const reply of replies(0)) {
+    assertEquals(`${reply.html}${reply.text}`.includes(label), false);
+  }
 });
 
 Deno.test("the review email of an unconfirmed sender says why nothing was saved", () => {
@@ -73,6 +136,7 @@ Deno.test("the review email of an unconfirmed sender says why nothing was saved"
     reviewUrl: "https://moneko.io/import-review/1",
     savedCount: 0,
     reviewCount: 2,
+    rejectedCount: 0,
     attachmentResults: [],
   };
   const sender = "user+<b>@example.com";
