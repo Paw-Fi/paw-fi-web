@@ -161,6 +161,24 @@ test("the old financial health profile is never read or sent to the AI", async (
   }
 });
 
+// What a wallet held when it was created says nothing about the money there is now.
+test("the AI gets the wallets without their opening balance", async () => {
+  const wallet = { name: "Everyday", opening_balance_cents: 123456, currency: "EUR", is_default: true, is_system: false, is_archived: false };
+  for (const [body, scope] of [
+    [personal, { user_id: USER, household_id: null }],
+    [space, { household_id: SPACE }],
+  ]) {
+    const { send, prompts } = await planner({ subscription: plus, rows: { accounts: [{ ...wallet, ...scope }] } });
+    await send(body);
+    assert.ok(prompts.length > 0);
+    for (const prompt of prompts) {
+      const accounts = JSON.parse(prompt.split("\n").find((line) => line.startsWith("- Accounts: ")).slice("- Accounts: ".length));
+      assert.deepEqual(accounts, [{ name: "Everyday", currency: "EUR", isDefault: true, isSystem: false }]);
+      assert.doesNotMatch(prompt, /opening/i);
+    }
+  }
+});
+
 test("an entitlement lookup failure is a reported, retryable server error, never a refusal or a free plan", async () => {
   const { send, client, aiCalls, reports } = await planner({ subscriptionError: { message: "private database details" } });
   const response = await send(personal);

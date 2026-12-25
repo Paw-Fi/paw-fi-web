@@ -598,7 +598,7 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
 
     let accountsQuery = supabaseClient
       .from("accounts")
-      .select("name, opening_balance_cents, currency, is_default, is_system")
+      .select("name, currency, is_default, is_system")
       .eq("is_archived", false)
       .in("currency", selectedCurrencies);
     if (mode === "household") {
@@ -848,7 +848,6 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
     const missingRates = Array.from(missingRateCurrencies).sort();
     const accountsForPrompt = (accounts || []).map((account) => ({
       name: account.name ?? null,
-      openingBalance: centsToAmount(account.opening_balance_cents as number),
       currency: normalizeCurrencyCode(account.currency) || displayCurrency,
       isDefault: account.is_default === true,
       isSystem: account.is_system === true,
@@ -913,7 +912,7 @@ USER_DATA:
 - MonthlyDisplayCurrency: ${JSON.stringify(monthly)}
 - TopSpendCategoriesInDisplayCurrency: ${JSON.stringify(topCategories)}
 - Accounts: ${JSON.stringify(accountsForPrompt)}
-- AccountBalanceNote: ${JSON.stringify("Account rows include opening balances only; do not treat them as current cash unless supported by cashflow data.")}
+- AccountBalanceNote: ${JSON.stringify("Account balances are not included; do not state or assume any.")}
 ${mode === "household" ? `- HouseholdMembers: ${JSON.stringify(householdMembersSummary)}` : ""}
 
 LANGUAGE:
