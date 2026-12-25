@@ -786,13 +786,9 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
     let totalSpent = 0;
     let totalBudget = 0;
     let totalIncome = 0;
-    const budgetDeltas: number[] = [];
-    const cashflowDeltas: number[] = [];
     for (const d of sortedDates) {
       const budgetRemaining = (daily[d].budget || 0) - (daily[d].spent || 0);
       const netCashflow = (daily[d].income || 0) - (daily[d].spent || 0);
-      budgetDeltas.push(budgetRemaining);
-      cashflowDeltas.push(netCashflow);
       budgetRemainingToDate += budgetRemaining;
       netCashflowToDate += netCashflow;
       totalSpent += daily[d].spent || 0;
@@ -800,16 +796,18 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
       totalIncome += daily[d].income || 0;
     }
 
-    const days = sortedDates.length || 1;
+    // The averages and the projection both count calendar days: from the first
+    // entry until today, and from today until the target date.
+    const dayMs = 1000 * 60 * 60 * 24;
+    const todayMs = Date.parse(toStr);
+    const days = sortedDates.length
+      ? (todayMs - Date.parse(sortedDates[0])) / dayMs + 1
+      : 1;
     const avgDailySpent = totalSpent / days;
     const avgDailyBudget = totalBudget / days;
     const avgDailyIncome = totalIncome / days;
-    const avgDailyBudgetRemaining = budgetDeltas.length
-      ? budgetDeltas.reduce((a, b) => a + b, 0) / budgetDeltas.length
-      : 0;
-    const avgDailyNetCashflow = cashflowDeltas.length
-      ? cashflowDeltas.reduce((a, b) => a + b, 0) / cashflowDeltas.length
-      : 0;
+    const avgDailyBudgetRemaining = budgetRemainingToDate / days;
+    const avgDailyNetCashflow = netCashflowToDate / days;
 
     const topCategories = Object.entries(categoryTotals)
       .sort((a, b) => b[1] - a[1])
@@ -817,20 +815,9 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
       .map(([category, amount]) => ({ category, amount }));
 
     // Projection to target date (linear baseline)
-    const lastDate = sortedDates.length
-      ? new Date(sortedDates[sortedDates.length - 1])
-      : today;
     const daysUntilTarget = Math.max(
       0,
-      Math.ceil(
-        (targetDate.getTime() -
-          new Date(
-            lastDate.getFullYear(),
-            lastDate.getMonth(),
-            lastDate.getDate(),
-          ).getTime()) /
-          (1000 * 60 * 60 * 24),
-      ),
+      Math.ceil((targetDate.getTime() - todayMs) / dayMs),
     );
     const projectedBudgetRemainingByTarget =
       budgetRemainingToDate + avgDailyBudgetRemaining * daysUntilTarget;
@@ -956,7 +943,7 @@ LANGUAGE:
       stats: {
         windowFrom: fromStr,
         windowTo: toStr,
-        daysWithData: days,
+        daysWithData: sortedDates.length || 1,
         avgDailyNetCashflow,
         avgDailyBudgetRemaining,
         netCashflowToDate,

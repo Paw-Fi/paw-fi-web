@@ -12,7 +12,7 @@ const SPACE = "22222222-2222-4222-8222-222222222222";
 const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
 const past = new Date(Date.now() - 86_400_000).toISOString();
 
-async function planner({ subscription = null, subscriptionError = null } = {}) {
+async function planner({ subscription = null, subscriptionError = null, rows = {} } = {}) {
   const aiCalls = [];
   const prompts = [];
   const reports = [];
@@ -25,6 +25,11 @@ async function planner({ subscription = null, subscriptionError = null } = {}) {
           : { data: subscription, error: null };
       }
       if (q.table === "household_members") return { data: { user_id: USER }, error: null };
+      if (rows[q.table]) {
+        const matches = (row) =>
+          Object.entries(q.filters).every(([column, value]) => !(column in row) || row[column] === value);
+        return { data: rows[q.table].filter(matches), error: null };
+      }
       return undefined;
     },
   });
@@ -78,6 +83,27 @@ async function planner({ subscription = null, subscriptionError = null } = {}) {
   };
   return { send, client, aiCalls, prompts, reports };
 }
+
+const plus = { plan: "plus_monthly", status: "active", current_period_end: future };
+const dayKey = (offset) => {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0")).join("-");
+};
+const entry = (offset, amount, extra = {}) => ({
+  user_id: USER,
+  household_id: null,
+  date: dayKey(offset),
+  amount_cents: amount,
+  currency: "EUR",
+  category: "groceries",
+  analytics_spending_multiplier: amount < 0 ? 1 : 0,
+  analytics_counts_toward_income: amount > 0,
+  ...extra,
+});
+const statsOf = (response) =>
+  JSON.parse(response.body.split("\n").find((line) => line.includes('"type":"meta"'))).meta.stats;
 
 const personal = { question: "Can I afford a new laptop?", targetDate: "2027-03-01", language: "en", currency: "EUR" };
 const space = { ...personal, mode: "household", householdId: SPACE };
@@ -144,4 +170,19 @@ test("an entitlement lookup failure is a reported, retryable server error, never
   assert.deepEqual(client.queries.map((q) => q.table), ["subscriptions"]);
   assert.deepEqual(aiCalls, []);
   assert.deepEqual(reports.map(({ code, userId }) => [code, userId]), [["SUBSCRIPTION_CHECK_FAILED", USER]]);
+});
+
+test("the projection spreads the past over all its days, not only over days with entries", async () => {
+  const { send, prompts } = await planner({
+    subscription: plus,
+    rows: { expenses: [entry(-99, 100000), entry(-50, -40000), entry(-10, -10000)] },
+  });
+  // 500 EUR are left after 100 days: 5 EUR a day, 150 EUR in the next 30 days.
+  const stats = statsOf(await send({ ...personal, targetDate: dayKey(30) }));
+  assert.equal(stats.netCashflowToDate, 500);
+  assert.equal(stats.avgDailyNetCashflow, 5);
+  assert.equal(stats.projectedNetCashflowByTarget, 650);
+  assert.equal(stats.projectedBudgetRemainingByTarget, -650);
+  assert.equal(stats.daysWithData, 3);
+  assert.match(prompts[0], /"projectedNetCashflowByTarget":650,/);
 });
