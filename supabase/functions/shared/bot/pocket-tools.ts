@@ -200,6 +200,10 @@ export async function setBotPocketFromToolCall(params: {
   }
 
   let pocketId = canonical?.id as string | undefined;
+  // A rename or a change of categories says nothing about the limit, so the
+  // stored one stays. It cannot be worked out from the stored percentage:
+  // Pockets made in the apps store an amount and percentage 0.
+  const keepsStoredLimit = Boolean(pocketId) && !hasPercentageArg;
   let savedPocket: Record<string, unknown> | null = null;
   if (pocketId) {
     const { data, error } = await params.supabase
@@ -207,8 +211,12 @@ export async function setBotPocketFromToolCall(params: {
       .update({
         name: nameToUse,
         budget_id: budgetId,
-        budget_percentage: percentage,
-        budget_amount_cents: amountCents,
+        ...(keepsStoredLimit
+          ? {}
+          : {
+            budget_percentage: percentage,
+            budget_amount_cents: amountCents,
+          }),
         updated_at: new Date().toISOString(),
         ...(color ? { color } : {}),
         ...(icon ? { icon } : {}),
@@ -266,12 +274,14 @@ export async function setBotPocketFromToolCall(params: {
     }
   }
 
-  await upsertEnvelopeAllocation(
-    params.supabase,
-    pocketId,
-    periodMonth,
-    amountCents,
-  );
+  if (!keepsStoredLimit) {
+    await upsertEnvelopeAllocation(
+      params.supabase,
+      pocketId,
+      periodMonth,
+      amountCents,
+    );
+  }
 
   const updatedPockets: Array<{
     id: string;

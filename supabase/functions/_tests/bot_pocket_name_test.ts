@@ -96,3 +96,76 @@ Deno.test("the bot renames a Pocket to a free name or its own", async () => {
     assertEquals(db.writes[0].row.name, newName);
   }
 });
+
+// A Pocket's limit changes only when the user asks for it. Pockets made in
+// the apps store an amount and no percentage: working the amount out from the
+// stored percentage set their limit to 0 on a rename (release audit H-5).
+function monthMadeInTheApp() {
+  const envelope = (id: string, name: string, cents: number) => ({
+    id,
+    name,
+    budget_id: "budget",
+    budget_percentage: 0,
+    budget_amount_cents: cents,
+    updated_at: "2026-12-01T00:00:00Z",
+  });
+  return fakeDb({
+    budgets: [{ id: "budget", total_budget_cents: 100000, currency: "EUR" }],
+    budget_envelopes: [
+      envelope("food", "Food", 40000),
+      envelope("fun", "Fun", 15000),
+    ],
+  });
+}
+
+/** Every write that says what a Pocket's limit is. */
+const limitWrites = (db: ReturnType<typeof fakeDb>) =>
+  db.writes.filter(
+    ({ table, row }) =>
+      table === "envelope_allocations" ||
+      "budget_amount_cents" in row ||
+      "budget_percentage" in row,
+  );
+
+Deno.test("the bot keeps a Pocket's limit when it is not asked to change it", async () => {
+  const requests: Row[] = [
+    { name: "Food", new_name: "食品" },
+    { name: "Food", categories: ["groceries", "dining"] },
+    { name: "Food", color: "#22c55e", icon: "cart" },
+  ];
+  for (const made of [monthMadeInTheApp, month]) {
+    for (const args of requests) {
+      const db = made();
+      const { result } = await setPocket(db, args);
+      assertEquals(result.success, true, JSON.stringify(result));
+      assertEquals(limitWrites(db), [], JSON.stringify(args));
+      // The rest of the request is still stored.
+      assertEquals(db.writes[0].row.name, args.new_name ?? "Food");
+    }
+  }
+});
+
+Deno.test("a new Pocket has no limit to keep and needs one", async () => {
+  const db = monthMadeInTheApp();
+  const { result } = await setPocket(db, { name: "Reisen" });
+  assertEquals(result.error_kind, "refusal", JSON.stringify(result));
+  assertEquals(db.writes, []);
+});
+
+Deno.test("the bot sets the limit it is asked for", async () => {
+  const db = monthMadeInTheApp();
+  const { result } = await setPocket(db, { name: "Food", percentage: 30 });
+  assertEquals(result.success, true, JSON.stringify(result));
+  const pocket = db.writes.find(({ table }) => table === "budget_envelopes")!
+    .row;
+  assertEquals(
+    [pocket.budget_percentage, pocket.budget_amount_cents],
+    [30, 30000],
+  );
+  assertEquals(
+    db.writes
+      .filter(({ table }) => table === "envelope_allocations")
+      .map(({ row }) => [row.envelope_id, row.amount_cents]),
+    [["food", 30000]],
+  );
+});
