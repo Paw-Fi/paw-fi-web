@@ -7,6 +7,7 @@ import { loopbackDockerArgs } from "../supabase/tests/local/loopback-docker.mjs"
 import { edgeInventory, liveSuites } from "../supabase/tests/local/backend-inventory.mjs";
 import {
   isolatedConfig, isolatedEnvironment, localConnections, localEdgeSecretNames, localSecretValues, plaidStubPort,
+  retiredLegacyKeyNames, retireLegacyKeyNames,
 } from "../supabase/tests/local/stack-config.mjs";
 
 const config = await readFile(new URL("../supabase/config.toml", import.meta.url), "utf8");
@@ -56,14 +57,37 @@ test("staged Edge secrets are per-run synthetic values and the Plaid stub stays 
   assert.equal(first.MONEKO_LOCAL_PLAID_STUB_URL, "http://host.docker.internal:41009");
 });
 
+test("staged functions cannot read a working legacy key", () => {
+  const source = [
+    'Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")', 'Deno.env.get("SUPABASE_ANON_KEY")',
+    'Deno.env.get("SUPABASE_SECRET_KEYS")', 'Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")',
+    'Deno.env.get("SECRET_SUPABASE_SERVICE_ROLE_API_KEY")',
+  ].join("\n");
+  assert.equal(retireLegacyKeyNames(source), [
+    'Deno.env.get("MONEKO_RETIRED_SERVICE_ROLE_KEY")', 'Deno.env.get("MONEKO_RETIRED_ANON_KEY")',
+    'Deno.env.get("SUPABASE_SECRET_KEYS")', 'Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")',
+    'Deno.env.get("SECRET_SUPABASE_SERVICE_ROLE_API_KEY")',
+  ].join("\n"));
+  // Both retired names are staged with one per-run value that is no key.
+  for (const retired of Object.values(retiredLegacyKeyNames)) {
+    assert.equal(localEdgeSecretNames[retired], "MONEKO_LOCAL_RETIRED_KEY", retired);
+  }
+  const value = localSecretValues(41000, randomBytes).MONEKO_LOCAL_RETIRED_KEY;
+  assert(value.startsWith("retired-legacy-key-"), "not a key of either kind");
+});
+
 test("only the runner's allocated loopback API and database URLs are accepted", () => {
   const status = {
     API_URL: "http://127.0.0.1:41000",
     DB_URL: "postgresql://postgres:fixture@127.0.0.1:41001/postgres",
-    ANON_KEY: "synthetic-anon-key",
+    ANON_KEY: "synthetic-legacy-anon-key",
+    SERVICE_ROLE_KEY: "synthetic-legacy-service-key",
+    PUBLISHABLE_KEY: "sb_publishable_synthetic",
+    SECRET_KEY: "sb_secret_synthetic",
   };
+  // Clients and suites get the new keys; the legacy ones are never handed on.
   assert.deepEqual(localConnections(status, 41000), {
-    api: status.API_URL, db: status.DB_URL, anonKey: status.ANON_KEY,
+    api: status.API_URL, db: status.DB_URL, anonKey: status.PUBLISHABLE_KEY, secretKey: status.SECRET_KEY,
   });
   for (const [field, value] of [
     ["API_URL", "https://project.supabase.co"],
@@ -72,6 +96,10 @@ test("only the runner's allocated loopback API and database URLs are accepted", 
     ["DB_URL", "postgresql://project.example.org:5432/postgres"],
     ["DB_URL", `${status.DB_URL}?host=project.example.org`],
     ["DB_URL", `${status.DB_URL}#localhost`],
+    ["PUBLISHABLE_KEY", undefined],
+    ["PUBLISHABLE_KEY", status.ANON_KEY],
+    ["SECRET_KEY", undefined],
+    ["SECRET_KEY", status.SERVICE_ROLE_KEY],
   ]) {
     assert.throws(() => localConnections({ ...status, [field]: value }, 41000), undefined, field);
   }

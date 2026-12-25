@@ -71,7 +71,29 @@ export const localEdgeSecretNames = {
   RESEND_API_KEY: "MONEKO_LOCAL_RESEND_API_KEY",
   RESEND_WEBHOOK_SECRET: "MONEKO_LOCAL_RESEND_WEBHOOK_SECRET",
   MONEKO_LOCAL_RESEND_STUB_URL: "MONEKO_LOCAL_RESEND_STUB_URL",
+  // The legacy keys are retired. The staged functions read these two names
+  // wherever the source names a legacy key variable (retireLegacyKeyNames),
+  // and both hold a value no service accepts.
+  MONEKO_RETIRED_SERVICE_ROLE_KEY: "MONEKO_LOCAL_RETIRED_KEY",
+  MONEKO_RETIRED_ANON_KEY: "MONEKO_LOCAL_RETIRED_KEY",
 };
+
+// The runtime always sets the legacy key variables itself, to working legacy
+// keys. Staging the functions with other names in their place is how every
+// run proves that nothing still depends on a legacy key: a function that
+// reads one gets the retired value and its requests are refused.
+export const retiredLegacyKeyNames = {
+  SUPABASE_SERVICE_ROLE_KEY: "MONEKO_RETIRED_SERVICE_ROLE_KEY",
+  SUPABASE_ANON_KEY: "MONEKO_RETIRED_ANON_KEY",
+};
+
+export function retireLegacyKeyNames(source) {
+  let staged = source;
+  for (const [name, retired] of Object.entries(retiredLegacyKeyNames)) {
+    staged = staged.replaceAll(name, retired);
+  }
+  return staged;
+}
 
 // The stubs listen on the host loopback in the run's private port block
 // (the stack uses basePort..basePort+7; the file-import worker basePort+11);
@@ -98,6 +120,7 @@ export function localSecretValues(basePort, random) {
     MONEKO_LOCAL_RESEND_API_KEY: `local-${random(24).toString("hex")}`,
     MONEKO_LOCAL_RESEND_WEBHOOK_SECRET: `whsec_${random(24).toString("base64")}`,
     MONEKO_LOCAL_RESEND_STUB_URL: `http://host.docker.internal:${providerStubPort(basePort)}`,
+    MONEKO_LOCAL_RETIRED_KEY: `retired-legacy-key-${random(16).toString("hex")}`,
   };
 }
 
@@ -111,9 +134,14 @@ export function localConnections(status, basePort) {
   assert.equal(db.pathname, "/postgres");
   assert.equal(db.search, "", "Database URL cannot override connection settings");
   assert.equal(db.hash, "");
-  const anonKey = status.ANON_KEY;
-  assert(typeof anonKey === "string" && anonKey.length > 0, "Local legacy anon key is required");
-  return { api: api.origin, db: db.href, anonKey };
+  // The public key every client uses. It is the publishable key; "anon key"
+  // stays its name here because the apps' own build settings keep that name.
+  const anonKey = status.PUBLISHABLE_KEY;
+  assert(typeof anonKey === "string" && anonKey.startsWith("sb_publishable_"), "Local publishable key is required");
+  // Server-side callers only (the import worker, a database webhook).
+  const secretKey = status.SECRET_KEY;
+  assert(typeof secretKey === "string" && secretKey.startsWith("sb_secret_"), "Local secret key is required");
+  return { api: api.origin, db: db.href, anonKey, secretKey };
 }
 
 export function isolatedEnvironment(source, home) {

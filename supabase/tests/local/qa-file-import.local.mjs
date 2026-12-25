@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,20 +27,10 @@ const workerSecret = randomBytes(24).toString("hex");
 let worker;
 let workerLog = "";
 
-// The worker reads PostgREST and Storage with the service role. The disposable
-// stack signs its legacy keys with the CLI's documented local JWT secret;
-// verify that on the anon key before signing the service key the same way.
-function localServiceRoleKey() {
-  const [header, payload, signature] = anonKey.split(".");
-  const secret = "super-secret-jwt-token-with-at-least-32-characters-long";
-  const sign = (text) => createHmac("sha256", secret).update(text).digest("base64url");
-  assert.equal(JSON.parse(Buffer.from(header, "base64url")).alg, "HS256", "legacy HS256 anon key expected");
-  assert.equal(signature, sign(`${header}.${payload}`), "the disposable stack must use the CLI's local JWT secret");
-  const claims = { ...JSON.parse(Buffer.from(payload, "base64url")), role: "service_role" };
-  const body = `${Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")}.${
-    Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
-  return `${body}.${sign(body)}`;
-}
+// The worker reads PostgREST and Storage with the stack's secret key, the
+// setting it gets when deployed (SUPABASE_SECRET_KEY).
+const workerSecretKey = process.env.MONEKO_LOCAL_SECRET_KEY;
+assert(workerSecretKey, "the disposable stack's secret key is required to run the import worker");
 
 function dartBinary() {
   const found = process.env.PATH.split(delimiter).map((directory) => join(directory, "dart")).find(existsSync);
@@ -69,7 +59,7 @@ before(async () => {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
-      PORT: String(workerPort), SUPABASE_URL: api.origin, SUPABASE_SERVICE_ROLE_KEY: localServiceRoleKey(),
+      PORT: String(workerPort), SUPABASE_URL: api.origin, SUPABASE_SECRET_KEY: workerSecretKey,
       INTERNAL_SERVICE_SECRET: process.env.MONEKO_LOCAL_INTERNAL_SECRET, FILE_IMPORT_WORKER_SECRET: workerSecret,
     },
   });

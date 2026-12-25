@@ -6,7 +6,7 @@ export const api = new URL(process.env.MONEKO_LOCAL_API);
 assert(api.protocol === "http:" && api.hostname === "127.0.0.1" && api.port && api.href === `${api.origin}/`,
   "A disposable loopback Supabase API is required");
 export const anonKey = process.env.MONEKO_LOCAL_ANON_KEY;
-assert(anonKey, "The disposable stack's anon key is required");
+assert(anonKey, "The disposable stack's public key is required");
 
 export function localPsqlArgs() {
   const db = new URL(process.env.MONEKO_LOCAL_DB);

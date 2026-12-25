@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort } from "./stack-config.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort, retireLegacyKeyNames } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 import { missingMobileBuildInputs } from "./mobile-build-inputs.mjs";
 
@@ -197,6 +197,14 @@ try {
       },
     });
   }
+  // No staged function can read a working legacy key (see stack-config.mjs).
+  for (const entry of readdirSync(join(staged, "functions"), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || ![".ts", ".tsx", ".js", ".mjs"].some((suffix) => entry.name.endsWith(suffix))) continue;
+    const file = join(entry.parentPath, entry.name);
+    const text = readFileSync(file, "utf8");
+    const retired = retireLegacyKeyNames(text);
+    if (retired !== text) writeFileSync(file, retired);
+  }
   writeFileSync(join(staged, "config.toml"), isolatedConfig(
     readFileSync(join(source, "config.toml"), "utf8"),
     projectId,
@@ -213,10 +221,11 @@ try {
   await run("supabase", ["start"], { capture: true });
   await verifyLoopbackBindings();
   const status = JSON.parse(await run("supabase", ["status", "-o", "json"], { capture: true }));
-  const { api, db, anonKey } = localConnections(status, basePort);
+  const { api, db, anonKey, secretKey } = localConnections(status, basePort);
   const connectionEnv = { MONEKO_LOCAL_API: api, MONEKO_LOCAL_ANON_KEY: anonKey };
+  // Suites act as server-side callers too; client contracts never get this key.
   const suiteEnv = {
-    ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db,
+    ...connectionEnv, ...localSecrets, MONEKO_LOCAL_DB: db, MONEKO_LOCAL_SECRET_KEY: secretKey,
     MONEKO_LOCAL_PLAID_STUB_PORT: String(plaidStubPort(basePort)),
     MONEKO_LOCAL_PROVIDER_STUB_PORT: String(providerStubPort(basePort)),
   };
