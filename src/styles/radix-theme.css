@@ -1,0 +1,25 @@
+/*
+ * The website uses only <Theme> of Radix Themes (purple and slate, see
+ * __root.tsx). Its whole style sheet is 660 kB, nearly all of it for components
+ * and colors no page shows, so this takes the theme alone. Whoever uses more of
+ * Radix Themes adds the rules for it: tests/website-styles.test.mjs says so.
+ *
+ * Menus and dialogs stand outside of the theme and take their gray from :root.
+ */
+@import "@radix-ui/themes/tokens/colors/gray.css";
+@import "@radix-ui/themes/tokens/colors/purple.css";
+@import "@radix-ui/themes/tokens/colors/slate.css";
+@import "@radix-ui/themes/tokens/base.css";
+
+/* From @radix-ui/themes/components.css. */
+.radix-themes:where([data-is-root-theme="true"]) {
+  position: relative;
+  z-index: 0;
+  min-height: 100vh;
+}
+
+@supports (min-height: 100dvh) {
+  .radix-themes:where([data-is-root-theme="true"]) {
+    min-height: 100dvh;
+  }
+}
