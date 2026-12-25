@@ -116,7 +116,7 @@ const ACCOUNT = ["select subscriptions", "select user_stripe_mapping", "select u
 const CREATE = ["stripe checkout.sessions.create"];
 const KEEP = ["upsert stripe_checkout_session_verifications"];
 
-test("the payment page opens after five or six waits", async () => {
+test("the payment page opens after five waits, for a first purchase after seven", async () => {
   const known = await checkout();
   assert.deepEqual([known.status, known.body], [200, { clientSecret: null, checkoutUrl: URL_, sessionId: "cs_new" }]);
   assert.deepEqual(known.steps, [
@@ -130,7 +130,9 @@ test("the payment page opens after five or six waits", async () => {
   assert.deepEqual(promo.sent("stripe checkout.sessions.create")[0][0].discounts, [{ promotion_code: "promo_1" }]);
   // The first purchase: the customer is new at Stripe, there is nothing to look up.
   const first = await checkout({}, { "select user_stripe_mapping": ok(null) });
-  assert.deepEqual(first.steps, [SIGN_IN, ACCOUNT, ["stripe customers.create"], ["upsert user_stripe_mapping"], CREATE, KEEP]);
+  assert.deepEqual(first.steps, [
+    SIGN_IN, ACCOUNT, ["select user_stripe_mapping"], ["stripe customers.create"], ["upsert user_stripe_mapping"], CREATE, KEEP,
+  ]);
   assert.equal(first.sent("stripe checkout.sessions.create")[0][0].customer, "cus_new");
   const lifetime = await checkout({ ...LIFETIME, billingInterval: undefined });
   assert.deepEqual(lifetime.steps, [
@@ -223,6 +225,28 @@ const verify = (session, replies = {}, options = {}) =>
     { env: { STRIPE_LIFETIME_PRICE_ID: "price_life" } },
   );
 const SAVE = [["select subscriptions"], ["upsert subscriptions"], ["rpc cascade_subscription_upgrade"]];
+
+test("two tabs that open a first purchase together share one Stripe customer", async () => {
+  const secondTab = (replies) => {
+    let stored = null;
+    return checkout({}, {
+      // While this tab looks up the price, the other one stores its customer.
+      "stripe prices.list": () => {
+        queueMicrotask(() => (stored = { stripe_customer_id: "cus_other_tab" }));
+        return { data: [{ id: "price_eur", currency: "eur", unit_amount: 499 }] };
+      },
+      "select user_stripe_mapping": () => ok(stored),
+      ...replies,
+    });
+  };
+  const second = await secondTab();
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.sent("stripe customers.create"), []);
+  assert.equal(second.sent("stripe checkout.sessions.create")[0][0].customer, "cus_other_tab");
+  // What was paid there is found: no second subscription.
+  const paid = await secondTab({ "stripe subscriptions.list": { data: [{ id: "sub_1", status: "active" }] } });
+  assert.deepEqual([paid.status, paid.body.code], [409, "ACTIVE_STRIPE_SUBSCRIPTION_EXISTS"]);
+});
 
 test("a payment is confirmed after one question to Stripe for Plus and two for Lifetime", async () => {
   const plus = await verify(plusSession);

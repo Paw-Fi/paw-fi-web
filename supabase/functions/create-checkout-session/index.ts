@@ -251,13 +251,13 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
         .single()
     );
     // The user_stripe_mapping table stores the Stripe customer ID
-    const mappingRead = startRead(() =>
-      supabase
+    const readMapping = async () =>
+      await supabase
         .from("user_stripe_mapping")
         .select("stripe_customer_id")
         .eq("user_id", userId)
-        .single()
-    );
+        .single();
+    const mappingRead = startRead(readMapping);
 
     // Get the price ID based on plan and billing interval (with validation)
     let priceId: string;
@@ -426,7 +426,13 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     }
 
     // Get or create Stripe customer
-    const { data: mappingData } = await mappingRead;
+    let { data: mappingData } = await mappingRead;
+    // Asked again directly before a customer is created: a second tab may have
+    // created one while the price was looked up, and two customers could end
+    // in two subscriptions.
+    if (!mappingData?.stripe_customer_id) {
+      ({ data: mappingData } = await readMapping());
+    }
 
     let customerId = mappingData?.stripe_customer_id;
     // What Stripe knows about the stored customer comes while the customer is
