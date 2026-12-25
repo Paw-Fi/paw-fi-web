@@ -11,7 +11,7 @@
 @import "@radix-ui/themes/tokens/colors/slate.css";
 @import "@radix-ui/themes/tokens/base.css";
 
-/* From @radix-ui/themes/components.css. */
+/* From components.css of @radix-ui/themes. */
 .radix-themes:where([data-is-root-theme="true"]) {
   position: relative;
   z-index: 0;
