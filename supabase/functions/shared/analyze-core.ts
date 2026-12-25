@@ -2838,7 +2838,7 @@ async function analyzeFromPdf(
   categoryPreferences: UserCategoryPreferenceRow[] = [],
   categoryRemaps: UserCategoryRemapRow[] = [],
   onProgress?: ProgressCallback,
-  execution: AnalysisExecutionOptions = {},
+  execution: AnalyzeExpenseExecutionOptions = {},
   unattended = false,
 ): Promise<{
   items: ExpenseItem[];
@@ -3002,6 +3002,7 @@ async function analyzeFromPdf(
     };
   }
 
+  execution.onExtracted?.(extractedItems);
   console.log("[analyze-expense] PDF categorization start", {
     itemCount: extractedItems.length,
     expenseCategoryCount: pdfExpenseCategories.length,
@@ -3470,6 +3471,13 @@ export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
    * allowed-category validation still apply. Never set from a request body.
    */
   skipCategoryRecheck?: boolean;
+  /**
+   * Told the transactions as soon as they are read, before their categories
+   * are decided: what reads nothing of a category can start then. Only an
+   * item's category, split and review marks change afterwards. Called again
+   * for a document whose categories took a step of their own.
+   */
+  onExtracted?: (items: ExpenseItem[]) => void;
 };
 
 /**
@@ -4907,6 +4915,7 @@ export async function runAnalyzeExpense(
       };
     }
 
+    execution.onExtracted?.(items);
     // The verifier uses the original text, image, or audio when available.
     // Attachments without a directly replayable source fail closed to the
     // household default instead of accepting an unverified allocation.

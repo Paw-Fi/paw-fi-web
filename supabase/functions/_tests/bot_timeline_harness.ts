@@ -1,8 +1,9 @@
 /// <reference lib="deno.ns" />
 
-// One message to a bot on a simulated clock: the real webhook handler, where
-// each database call, model call and request takes the time a test gives it.
-// A test reads off when the save was sent and stored and when the reply left.
+// One message to a bot, or one analysis, on a simulated clock: the real
+// handler, where each database call, model call and request takes the time a
+// test gives it. A test reads off when the save was sent and stored and when
+// the reply left.
 // With only `db` given, a milestone / db is the longest chain of database
 // calls that wait for each other.
 
@@ -29,7 +30,9 @@ export interface Takes {
   replyCheck?: number;
   merchantSource?: number;
   merchantChoice?: number;
+  /** Reading the transactions from an attachment, and their categories. */
   analysis?: number;
+  categories?: number;
 }
 
 export interface TimelineEvent {
@@ -141,9 +144,9 @@ function modelQuestion(body: Json): keyof Takes & string {
   const system = JSON.stringify(body.systemInstruction ?? "");
   if (system.includes("independent fact-checker")) return "replyCheck";
   if (system.includes("You are Moneko")) return "chat";
-  if (JSON.stringify(body.tools ?? "").includes("choose_merchant_candidate")) {
-    return "merchantChoice";
-  }
+  const tools = JSON.stringify(body.tools ?? "");
+  if (tools.includes("choose_merchant_candidate")) return "merchantChoice";
+  if (tools.includes("categorize_transactions")) return "categories";
   const schema = JSON.stringify(
     (body.generationConfig as Json | undefined)?.responseSchema ?? "",
   );
@@ -151,7 +154,8 @@ function modelQuestion(body: Json): keyof Takes & string {
 }
 
 const loaded = new Map<string, Promise<WebhookHandler>>();
-const handlerOf = (name: string) => {
+/** The handler of one function; its module registers it only once. */
+export const handlerOf = (name: string) => {
   let handler = loaded.get(name);
   if (!handler) {
     handler = loadWebhookHandler(`../${name}/index.ts`);
@@ -211,28 +215,49 @@ function messageRequest(
       });
 }
 
-/**
- * Runs one message until its reply and everything after it are done.
- *
- * `intercept` answers a request instead of the faked backend; it takes the
- * same time as the request it replaces.
- */
-export async function botTimeline(params: {
-  channel?: "telegram" | "whatsapp";
-  text?: string;
-  photo?: boolean;
+export interface TimelineParams {
   scenario: Scenario;
   takes: Takes;
   approvesMerchant?: MerchantAnswer;
+  /**
+   * Answers a request instead of the faked backend; it takes the same time as
+   * the request it replaces.
+   */
   intercept?: (
     url: URL,
     init: { method: string; body: Json },
   ) => Response | undefined;
-}): Promise<Timeline> {
+}
+
+/** Runs one message until its reply and everything after it are done. */
+export async function botTimeline(
+  params: TimelineParams & {
+    channel?: "telegram" | "whatsapp";
+    text?: string;
+    photo?: boolean;
+  },
+): Promise<Timeline> {
   const channel = params.channel ?? "telegram";
   const handler = await handlerOf(
     channel === "telegram" ? "telegram-ai-bot" : "twilio-whatsapp-ai-bot",
   );
+  return await timeline(params, async (mark) => {
+    const response = await handler(
+      messageRequest(channel, params.text ?? "Baluard 1,45 €", params.photo),
+    );
+    await response.text();
+    if (response.status !== 200) {
+      throw new Error(`The webhook answered ${response.status}`);
+    }
+    mark("webhook answered");
+  });
+}
+
+/** Runs `run` until everything it started is done. */
+export async function timeline(
+  params: TimelineParams,
+  run: (mark: (name: string) => void) => Promise<void>,
+): Promise<Timeline> {
   const clock = simulatedClock();
   const events: TimelineEvent[] = [];
   let startedAt = 0;
@@ -317,14 +342,7 @@ export async function botTimeline(params: {
       clock.install();
       startedAt = clock.now();
       globalThis.fetch = timed(globalThis.fetch);
-      const response = await handler(
-        messageRequest(channel, params.text ?? "Baluard 1,45 €", params.photo),
-      );
-      await response.text();
-      if (response.status !== 200) {
-        throw new Error(`The webhook answered ${response.status}`);
-      }
-      mark("webhook answered");
+      await run(mark);
     }),
   );
   return {

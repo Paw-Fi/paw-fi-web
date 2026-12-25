@@ -15,7 +15,6 @@ import {
 } from "./ai/orchestrator.ts";
 import type { PdfPromptContext } from "./ai/prompts.ts";
 import { normalizePdfAnalysisResult } from "./ai/parser.ts";
-import { extractNativeTextFromPdf } from "./extractors/native.ts";
 import { extractOcrTextFromPdf } from "./extractors/ocr.ts";
 import { detectExtractionStrategy } from "./extractors/router.ts";
 import { buildVisionDocumentsFromPdf } from "./extractors/vision.ts";
@@ -27,6 +26,7 @@ import { cleanExtractedText } from "./utils/cleaner.ts";
 import { hashPdfBytes, hashPdfCacheKey } from "./utils/hasher.ts";
 import { detectDocumentLanguageHint } from "./utils/language.ts";
 import { resolveGeminiModelFallbacks } from "../gemini-models.ts";
+import { runBackgroundTask } from "../bot/http-utils.ts";
 
 const PDF_ANALYSIS_CACHE_VERSION = "2026-12-16-v4";
 
@@ -50,6 +50,7 @@ function getProviderFingerprint(): string {
 }
 
 interface PdfPipelineExtractors {
+  /** The text written into the PDF itself. No reader for it runs here. */
   native(base64Pdf: string): Promise<PdfNativeExtractionResult | null>;
   ocr(base64Pdf: string): Promise<PdfOcrExtractionResult | null>;
   vision(base64Pdf: string): Promise<{ documents: any[]; pageCount: number }>;
@@ -68,7 +69,7 @@ function createExtractors(
   overrides?: Partial<PdfPipelineExtractors>,
 ): PdfPipelineExtractors {
   return {
-    native: overrides?.native || extractNativeTextFromPdf,
+    native: overrides?.native || (() => Promise.resolve(null)),
     ocr: overrides?.ocr || extractOcrTextFromPdf,
     vision: overrides?.vision || buildVisionDocumentsFromPdf,
   };
@@ -99,6 +100,15 @@ function pickPreferredText(
     text: cleanExtractedText(nativeResult?.text || ocrResult?.text || ""),
     pages: nativeResult?.pages || ocrResult?.pages || [],
   };
+}
+
+/** The cache and the log of analyses are written behind the answer. */
+function storeBehindAnswer(writes: Promise<void>[]): void {
+  runBackgroundTask(
+    Promise.all(writes).catch((error) =>
+      console.warn("[pdf-analysis] cache or log not written", error),
+    ),
+  );
 }
 
 export async function runPdfAnalysisPipeline(
@@ -148,18 +158,20 @@ export async function runPdfAnalysisPipeline(
       requiresReview: cached.requires_review === true,
       completenessSuspect: cached.metadata.completeness_suspect === true,
     });
-    await storage.log({
-      requestId,
-      hash,
-      documentType: cached.document_type,
-      pageCount: cached.metadata.page_count,
-      extractionStrategy: cached.metadata.extraction_strategy,
-      aiProvider: cached.metadata.ai_provider,
-      inputTokens: cached.metadata.input_tokens,
-      outputTokens: cached.metadata.output_tokens,
-      latencyMs: Date.now() - startedAt,
-      cacheHit: true,
-    });
+    storeBehindAnswer([
+      storage.log({
+        requestId,
+        hash,
+        documentType: cached.document_type,
+        pageCount: cached.metadata.page_count,
+        extractionStrategy: cached.metadata.extraction_strategy,
+        aiProvider: cached.metadata.ai_provider,
+        inputTokens: cached.metadata.input_tokens,
+        outputTokens: cached.metadata.output_tokens,
+        latencyMs: Date.now() - startedAt,
+        cacheHit: true,
+      }),
+    ]);
     return {
       items: cached.items,
       analysis: cached,
@@ -198,89 +210,40 @@ export async function runPdfAnalysisPipeline(
     elapsedMs: Date.now() - startedAt,
   });
   options.signal?.throwIfAborted();
-  const ocrResult =
-    strategy === PDF_EXTRACTION_STRATEGY.native
-      ? null
-      : await (async () => {
-          console.log("[pdf-analysis] ocr extraction start", {
-            requestId,
-            hash,
-            strategy,
-          });
-          const result = await extractors.ocr(options.base64Pdf);
-          console.log("[pdf-analysis] ocr extraction complete", {
-            requestId,
-            hash,
-            pageCount: result?.pageCount ?? null,
-            textLength: result?.text.length ?? 0,
-            pageTextCount: result?.pages.length ?? 0,
-            elapsedMs: Date.now() - startedAt,
-          });
-          return result;
-        })();
+  let ocrResult: PdfOcrExtractionResult | null = null;
+  let vision: { documents: any[]; pageCount: number } | null = null;
+  if (strategy !== PDF_EXTRACTION_STRATEGY.native) {
+    console.log("[pdf-analysis] ocr extraction and page documents start", {
+      requestId,
+      hash,
+      strategy,
+    });
+    // The pages are split here while the text service reads the document.
+    [ocrResult, vision] = await Promise.all([
+      extractors.ocr(options.base64Pdf),
+      extractors.vision(options.base64Pdf),
+    ]);
+    console.log("[pdf-analysis] ocr extraction and page documents complete", {
+      requestId,
+      hash,
+      textLength: ocrResult?.text.length ?? 0,
+      pageTextCount: ocrResult?.pages.length ?? 0,
+      pageCount: vision.pageCount,
+      documentCount: vision.documents.length,
+      elapsedMs: Date.now() - startedAt,
+    });
+  }
 
   options.signal?.throwIfAborted();
-  let content: PdfDocumentContent;
-  if (strategy === PDF_EXTRACTION_STRATEGY.native) {
-    const preferred = pickPreferredText(strategy, nativeResult, ocrResult);
-    content = {
-      text: preferred.text,
-      pages: preferred.pages,
-      pageCount,
-      languageHint: detectDocumentLanguageHint(preferred.text),
-      extractionStrategy: strategy,
-    };
-  } else if (strategy === PDF_EXTRACTION_STRATEGY.hybrid) {
-    const preferred = pickPreferredText(strategy, nativeResult, ocrResult);
-    console.log("[pdf-analysis] vision document build start", {
-      requestId,
-      hash,
-      strategy,
-    });
-    const vision = await extractors.vision(options.base64Pdf);
-    console.log("[pdf-analysis] vision document build complete", {
-      requestId,
-      hash,
-      pageCount: vision.pageCount,
-      documentCount: Array.isArray(vision.documents)
-        ? vision.documents.length
-        : 0,
-      elapsedMs: Date.now() - startedAt,
-    });
-    content = {
-      text: preferred.text,
-      pages: preferred.pages,
-      documents: vision.documents,
-      pageCount: vision.pageCount,
-      extractionStrategy: strategy,
-    };
-    content.languageHint = detectDocumentLanguageHint(content.text || "");
-  } else {
-    const preferred = pickPreferredText(strategy, nativeResult, ocrResult);
-    console.log("[pdf-analysis] vision document build start", {
-      requestId,
-      hash,
-      strategy,
-    });
-    const vision = await extractors.vision(options.base64Pdf);
-    console.log("[pdf-analysis] vision document build complete", {
-      requestId,
-      hash,
-      pageCount: vision.pageCount,
-      documentCount: Array.isArray(vision.documents)
-        ? vision.documents.length
-        : 0,
-      elapsedMs: Date.now() - startedAt,
-    });
-    content = {
-      text: preferred.text,
-      pages: preferred.pages,
-      documents: vision.documents,
-      pageCount: vision.pageCount,
-      languageHint: detectDocumentLanguageHint(preferred.text),
-      extractionStrategy: strategy,
-    };
-  }
+  const preferred = pickPreferredText(strategy, nativeResult, ocrResult);
+  const content: PdfDocumentContent = {
+    text: preferred.text,
+    pages: preferred.pages,
+    ...(vision && { documents: vision.documents }),
+    pageCount: vision?.pageCount ?? pageCount,
+    languageHint: detectDocumentLanguageHint(preferred.text),
+    extractionStrategy: strategy,
+  };
 
   const rawText = cleanExtractedText(content.text || "");
   console.log("[pdf-analysis] orchestrator start", {
@@ -368,14 +331,9 @@ export async function runPdfAnalysisPipeline(
       analysis.document_type === "bank_statement" &&
       analysis.requires_review === true
     );
-    if (
-      analysis.items.length > 0 &&
-      !analysis.error &&
-      cacheableBankStatement
-    ) {
-      await storage.set(hash, analysis);
-    }
-    await storage.log({
+    const cacheable =
+      analysis.items.length > 0 && !analysis.error && cacheableBankStatement;
+    const logEntry = {
       requestId,
       hash,
       documentType: analysis.document_type,
@@ -386,23 +344,14 @@ export async function runPdfAnalysisPipeline(
       outputTokens: analysis.metadata.output_tokens,
       latencyMs: analysis.metadata.latency_ms,
       cacheHit: false,
-    });
-
-    for (const anomaly of analysis.anomalies) {
-      await storage.log({
-        requestId,
-        hash,
-        documentType: analysis.document_type,
-        pageCount: analysis.metadata.page_count,
-        extractionStrategy: analysis.metadata.extraction_strategy,
-        aiProvider: analysis.metadata.ai_provider,
-        inputTokens: analysis.metadata.input_tokens,
-        outputTokens: analysis.metadata.output_tokens,
-        latencyMs: analysis.metadata.latency_ms,
-        cacheHit: false,
-        anomaly,
-      });
-    }
+    };
+    storeBehindAnswer([
+      ...(cacheable ? [storage.set(hash, analysis)] : []),
+      storage.log(logEntry),
+      ...analysis.anomalies.map((anomaly) =>
+        storage.log({ ...logEntry, anomaly }),
+      ),
+    ]);
 
     return {
       items: analysis.items,
@@ -422,17 +371,19 @@ export async function runPdfAnalysisPipeline(
       requestId,
     });
 
-    await storage.log({
-      requestId,
-      hash,
-      documentType: analysis.document_type,
-      pageCount: analysis.metadata.page_count,
-      extractionStrategy: analysis.metadata.extraction_strategy,
-      aiProvider: analysis.metadata.ai_provider,
-      latencyMs: analysis.metadata.latency_ms,
-      cacheHit: false,
-      anomaly: error instanceof Error ? error.message : String(error),
-    });
+    storeBehindAnswer([
+      storage.log({
+        requestId,
+        hash,
+        documentType: analysis.document_type,
+        pageCount: analysis.metadata.page_count,
+        extractionStrategy: analysis.metadata.extraction_strategy,
+        aiProvider: analysis.metadata.ai_provider,
+        latencyMs: analysis.metadata.latency_ms,
+        cacheHit: false,
+        anomaly: error instanceof Error ? error.message : String(error),
+      }),
+    ]);
 
     return {
       items: [],

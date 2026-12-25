@@ -17,6 +17,7 @@ import {
   encodeBase64,
 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
 import { sourceHasNumber } from "../source-number-provenance.ts";
+import { getVertexAccessToken } from "../vertex-ai-chat.ts";
 
 // ---------------------------------------------------------------------------
 // Configuration (read from environment)
@@ -65,123 +66,27 @@ export const DEFAULT_PDF_CONFIG: PdfParseConfig = {
 };
 
 // ---------------------------------------------------------------------------
-// Google Cloud OAuth2 — JWT-based service account authentication
+// Google Cloud access
 // ---------------------------------------------------------------------------
 
 /**
- * Generates an OAuth2 access token from Google Cloud service account credentials.
- * Uses JWT signing to authenticate with Google's OAuth2 endpoint.
+ * The access token of the model calls: the same account and scope, so a
+ * document that is read here and by a model needs one token, not two.
  */
 async function getGoogleCloudAccessToken(
   signal?: AbortSignal,
 ): Promise<string | null> {
   signal?.throwIfAborted();
+  const serviceAccountJson = getGoogleCloudServiceAccount();
   try {
-    const rawServiceAccount = getGoogleCloudServiceAccount();
-    let serviceAccount;
-    try {
-      serviceAccount = JSON.parse(rawServiceAccount);
-    } catch {
-      console.log("[pdf] Service account JSON parse error, checking format");
-      return null;
-    }
-
+    const serviceAccount = JSON.parse(serviceAccountJson);
     if (!serviceAccount.private_key || !serviceAccount.client_email) {
       console.log(
         "[pdf] Service account missing required fields (private_key or client_email)",
       );
       return null;
     }
-
-    const now = Math.floor(Date.now() / 1000);
-    const header = { alg: "RS256", typ: "JWT" };
-    const claims = {
-      iss: serviceAccount.client_email,
-      scope: "https://www.googleapis.com/auth/cloud-platform",
-      aud: "https://oauth2.googleapis.com/token",
-      exp: now + 3600,
-      iat: now,
-    };
-
-    const encodedHeader = btoa(JSON.stringify(header))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-    const encodedClaims = btoa(JSON.stringify(claims))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-    const signatureInput = `${encodedHeader}.${encodedClaims}`;
-
-    // Import and sign with private key
-    const privateKey = serviceAccount.private_key;
-    const pemHeader = "-----BEGIN PRIVATE KEY-----";
-    const pemFooter = "-----END PRIVATE KEY-----";
-
-    let pemContents = privateKey;
-    if (pemContents.includes(pemHeader)) {
-      pemContents = pemContents.split(pemHeader)[1];
-    }
-    if (pemContents.includes(pemFooter)) {
-      pemContents = pemContents.split(pemFooter)[0];
-    }
-    pemContents = pemContents.replace(/\s+/g, "");
-
-    let binaryKey;
-    try {
-      binaryKey = Uint8Array.from(atob(pemContents), (c) => c.charCodeAt(0));
-    } catch (decodeError) {
-      console.log(
-        "[pdf] Failed to decode base64 private key:",
-        decodeError instanceof Error
-          ? decodeError.message
-          : String(decodeError),
-      );
-      return null;
-    }
-
-    const cryptoKey = await crypto.subtle.importKey(
-      "pkcs8",
-      binaryKey,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-
-    const signature = await crypto.subtle.sign(
-      "RSASSA-PKCS1-v1_5",
-      cryptoKey,
-      new TextEncoder().encode(signatureInput),
-    );
-
-    const signatureArray = new Uint8Array(signature);
-    const signatureChars: string[] = [];
-    for (let i = 0; i < signatureArray.length; i++) {
-      signatureChars.push(String.fromCharCode(signatureArray[i]));
-    }
-    const encodedSignature = btoa(signatureChars.join(""))
-      .replace(/=/g, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-
-    const jwt = `${signatureInput}.${encodedSignature}`;
-
-    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-      signal,
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body:
-        `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
-    });
-
-    if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text();
-      console.log(`[pdf] Failed to get access token: ${errorText}`);
-      return null;
-    }
-
-    const tokenData = await tokenResponse.json();
-    return tokenData.access_token;
+    return await getVertexAccessToken(serviceAccountJson, signal);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.log(`[pdf] Error generating access token: ${errorMessage}`);

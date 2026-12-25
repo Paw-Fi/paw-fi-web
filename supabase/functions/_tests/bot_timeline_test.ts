@@ -298,6 +298,103 @@ e2e(
   },
 );
 
+const modelCall = (name: string, args: Json) =>
+  Response.json({
+    candidates: [
+      {
+        content: { role: "model", parts: [{ functionCall: { name, args } }] },
+      },
+    ],
+  });
+
+for (const channel of channels) {
+  e2e(
+    `${channel}: a photo's shop is checked while its category is decided, with the same draft`,
+    async () => {
+      let draft = "";
+      const run = await botTimeline({
+        channel,
+        text: "",
+        photo: true,
+        scenario: scenario({
+          model: [
+            {
+              calls: [
+                {
+                  name: "analyze_expense",
+                  args: { media: { kind: "image", index: 0 } },
+                },
+              ],
+            },
+            { reply: { kind: "clarification", text: "¿Lo guardo?" } },
+          ],
+          verifier: [{ action: false, record: false }],
+        }),
+        takes: {
+          ...ONE_SECOND,
+          analysis: 4000,
+          categories: 1500,
+          merchantSource: 2000,
+        },
+        approvesMerchant: () => true,
+        intercept: (url, { body }) => {
+          if (/^\/file\/bot|\/Media\//.test(url.pathname)) {
+            return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+              headers: { "Content-Type": "image/jpeg" },
+            });
+          }
+          if (JSON.stringify(body.contents ?? "").includes("functionResponse")) {
+            draft = JSON.stringify(body.contents);
+          }
+          const tools = JSON.stringify(body.tools ?? "");
+          if (tools.includes('"categorize_transactions"')) {
+            return modelCall("categorize_transactions", {
+              categories: ["groceries"],
+            });
+          }
+          if (
+            tools.includes('"add_transactions"') &&
+            !tools.includes('"add_transactions_batch"')
+          ) {
+            return modelCall("add_transactions", {
+              items: [
+                {
+                  type: "expense",
+                  amount: 12.4,
+                  category: "other",
+                  currency: "EUR",
+                  currencySource: "stated",
+                  date: "2026-11-17",
+                  description: "Compra",
+                  // The chat remembers what it checked, and the tests above
+                  // and below are about "Baluard".
+                  merchant: "Forn Baluard",
+                },
+              ],
+            });
+          }
+          return shopKey(url);
+        },
+      });
+      assertEquals(
+        ["analysis", "categories", "merchantSource"].map((question) =>
+          run.count(`model ${question}`),
+        ),
+        [1, 1, 1],
+      );
+      const categoriesAt = run.at("model categories")!;
+      assertEquals(run.at("model merchantSource"), categoriesAt);
+      // The shop check takes longer; the bot reads the draft right after it.
+      const chats = run.events.filter(({ name }) => name === "model chat");
+      assertEquals(chats.length, 2);
+      assert(chats[1].at < categoriesAt + 2000 + 1500);
+      for (const known of ["12.4", "groceries", "Baluard Barceloneta"]) {
+        assert(draft.includes(known), `${known} is missing in the draft`);
+      }
+    },
+  );
+}
+
 const ids = [1, 2, 3, 4, 5].map(
   (n) => `${n}0000000-0000-4000-8000-000000000000`,
 );
