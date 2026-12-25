@@ -19,6 +19,7 @@ import {
   hashEmailImportReviewToken,
   isEmailImportDestinationAvailable,
   loadEmailImportSpaceIsPortfolio,
+  loadSavedEmailImportRows,
   isHeldEmailImportReviewItem,
   isValidReviewToken,
   resolveStoredReviewDecision,
@@ -112,6 +113,21 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
     }
     // A review never holds more; refused whole, as a final answer.
     if (items.length > MAX_REVIEW_ITEMS) return invalid(headers, 422);
+    // The answer of an interrupted save stands only if its transaction was
+    // stored. Otherwise the answer given now counts.
+    const interruptedItems = items.filter(
+      (item: any) =>
+        item.save_status === "processing" &&
+        body.decisions.some((decision: any) => decision?.itemId === item.id),
+    );
+    const storedRows = await loadSavedEmailImportRows({
+      supabase,
+      userId: existing.user_id,
+      requestKeys: interruptedItems.map((item: any) => item.save_idempotency_key),
+    });
+    for (const item of interruptedItems) {
+      if (!storedRows.has(item.save_idempotency_key)) item.save_status = "pending";
+    }
     const validatedDecisions = validateStoredReviewDecisions(
       items as Array<any>,
       body.decisions,

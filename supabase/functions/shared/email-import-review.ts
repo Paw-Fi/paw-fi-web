@@ -488,20 +488,8 @@ export function validateStoredReviewDecisions(
     );
   }
 
-  const actionableItems = items.filter(
-    (item) =>
-      !terminalStatuses.has(String(item.save_status ?? "pending")) &&
-      !resolvedProcessing.has(item.id),
-  );
-  // Mobile/Web legacy clients send one decision per item. Desktop may omit
-  // decisions already owned by a terminal or persisted processing result.
-  if (
-    decisions.length !== actionableItems.length &&
-    decisions.length !== items.length
-  ) {
-    return null;
-  }
-
+  // Every open item needs a decision. Clients may also send decisions for items
+  // that are settled by now; those are ignored.
   const validated: ValidatedReviewDecision[] = [];
   for (const item of items) {
     if (terminalStatuses.has(String(item.save_status ?? "pending"))) continue;

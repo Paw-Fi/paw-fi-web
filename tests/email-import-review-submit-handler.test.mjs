@@ -294,6 +294,46 @@ for (const [what, isStored] of [["was not stored", false], ["was stored and only
   });
 }
 
+for (const [what, isStored, second, expected] of [
+  ["skipped now", false, "decline", { statuses: ["saved", "declined"], rows: [["EUR", 1250]] }],
+  ["answered differently now", false, ["issue:0:EUR"], { statuses: ["saved", "saved"], rows: [["EUR", 1250], ["EUR", 128_000]] }],
+  ["skipped now, but already stored", true, "decline", { statuses: ["saved", "saved"], rows: [["EUR", 1250], ["JPY", 128_000]] }],
+]) {
+  test(`after a short database error the newest answer counts, unless the transaction is stored (${what})`, async () => {
+    let failures = 1;
+    const state = database({
+      items: [bakery, konbini],
+      failRead: ({ operation, value }) => {
+        if (operation !== "insert" || value.currency !== "JPY" || failures-- <= 0) return false;
+        if (isStored) state.tables.expenses.push({ ...value, deleted_at: null });
+        return true;
+      },
+    });
+    const submit = await submitter(state);
+    assert.equal((await submit(decide(state.tables, [["issue:0:EUR"], ["issue:0:JPY"]]))).status, 503);
+
+    const reply = await submit(decide(state.tables, [["issue:0:EUR"], second]));
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.deepEqual(reply.body.items.map(({ saveStatus }) => saveStatus), expected.statuses);
+    assert.deepEqual(saved(state.tables).map(({ currency, amount_cents }) => [currency, amount_cents]).sort(), expected.rows);
+  });
+}
+
+test("after a short database error the same answers can be sent again, also without those settled before (Desktop)", async () => {
+  let failures = 1;
+  const state = database({
+    items: [{ ...bakery, save_status: "saved" }, bakery, konbini],
+    failRead: ({ operation, value }) => operation === "insert" && value.currency === "JPY" && failures-- > 0,
+  });
+  const submit = await submitter(state);
+  const body = { decisions: decide(state.tables, [[], ["issue:0:EUR"], ["issue:0:JPY"]]).decisions.slice(1) };
+  assert.equal((await submit(body)).status, 503);
+  const reply = await submit(body);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.deepEqual(reply.body.items.map(({ saveStatus }) => saveStatus), ["saved", "saved", "saved"]);
+  assert.deepEqual(saved(state.tables).map(({ currency, amount_cents }) => [currency, amount_cents]).sort(), [["EUR", 1250], ["JPY", 128_000]]);
+});
+
 test("simultaneous submissions of one review save once; the second is told it is processing", async () => {
   const gate = deferred();
   const state = database({ items: [bakery, konbini], holdFirstInsert: gate.promise });
