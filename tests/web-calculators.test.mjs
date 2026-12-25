@@ -1,7 +1,7 @@
 // The public calculators show numbers people plan with. These fill in the
 // production forms the way a visitor does, read the number that is shown, and
 // check by saving or paying it period by period that it does what it says
-// (audit M-33).
+// (audit M-33, S-W4).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -307,3 +307,22 @@ for (const compounding of ["annually", "quarterly", "monthly", "daily"])
       const interest = shown(text, "Total Interest: $", "Investment");
       close(20000 + paidIn + interest, 1000000, 1, "the goal");
     });
+
+test("a mortgage without interest is repaid in equal parts", () => {
+  const page = open("mortgage/mortgage.tsx", "MortgageCalculator");
+  const monthly = () =>
+    shown(page.text(), "Total Monthly Payment", "Loan Summary");
+  assert.equal(monthly(), 1216, "the example on the page");
+  page.fill("Interest Rate", 0);
+  assert.equal(monthly(), 667, "$240,000 in 360 payments");
+  assert.equal(shown(page.text(), "Total Interest Paid", "Total Cost"), 0);
+  page.press("Show Amortization Schedule");
+  // Month 12 of the schedule, and nothing is owed after the last one.
+  assert.match(page.text(), /12[A-Z][a-z]+ \d{4}\$667\$667\$0\$232,000/);
+  assert.match(page.text(), /360[A-Z][a-z]+ \d{4}\$667\$667\$0\$0/);
+  for (const rate of [0, 4.5]) {
+    page.fill("Interest Rate", rate);
+    page.fill("Loan Term", "");
+    assert.equal(monthly(), 0, `no loan term yet, at ${rate} %`);
+  }
+});

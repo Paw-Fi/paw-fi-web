@@ -120,9 +120,12 @@ export const MortgageCalculator = () => {
     // P = loan amount
     // i = monthly interest rate
     // n = number of payments
-    const monthlyPayment = _loanAmount * 
-      (monthlyRate * Math.pow(1 + monthlyRate, totalPayments)) / 
-      (Math.pow(1 + monthlyRate, totalPayments) - 1) || 0;
+    // Without interest it divides zero by zero: the loan is repaid in equal parts.
+    const monthlyPayment = totalPayments <= 0 ? 0
+      : monthlyRate === 0 ? _loanAmount / totalPayments
+      : _loanAmount * 
+        (monthlyRate * Math.pow(1 + monthlyRate, totalPayments)) / 
+        (Math.pow(1 + monthlyRate, totalPayments) - 1) || 0;
     // Calculate additional costs
     const monthlyPropertyTax = includePropertyTax ? 
       (_homePrice * (_propertyTaxRate / 100)) / 12 : 0;
