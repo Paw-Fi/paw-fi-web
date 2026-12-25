@@ -707,7 +707,7 @@ function normalizeShares(value: unknown): number | undefined {
   return shares > 0 ? shares : undefined;
 }
 
-function allocateCentsByWeights(
+export function allocateCentsByWeights(
   totalCents: number,
   weights: number[],
 ): number[] {

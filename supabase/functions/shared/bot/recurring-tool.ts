@@ -16,7 +16,6 @@ import {
 } from "./date-utils.ts";
 import {
   type BotSpaceMeta,
-  ensureHouseholdMember,
   hasExplicitBotSpaceScope,
   hasSplitRequest,
   listBotSpaceIds,
@@ -44,7 +43,14 @@ import {
   resolveWalletForTransactionToolCall,
   resolveWalletTransactionCurrency,
 } from "./wallet-scope.ts";
-import { toolErrorOf, toolFailure, toolRefusal } from "./tool-errors.ts";
+import type { CustomSplits } from "../expenses-helpers.ts";
+import { allocateCentsByWeights } from "../household-auto-split.ts";
+import {
+  type BotToolError,
+  toolErrorOf,
+  toolFailure,
+  toolRefusal,
+} from "./tool-errors.ts";
 
 function refusal(code: string, error: string): Record<string, unknown> {
   return { ...toolRefusal(code, error) };
@@ -483,6 +489,79 @@ async function loadPendingOccurrenceChoices(
       .filter((row) =>
         /^\d{4}-\d{2}-\d{2}$/.test(row.scheduled_occurrence_date),
       ),
+  };
+}
+
+/** A split that is not equal, in amounts of a payment. */
+function splitInAmounts(
+  { splitType, memberSplits }: CustomSplits,
+  amountCents: number,
+): CustomSplits {
+  if (splitType === "equal") return { splitType, memberSplits };
+  const cents = allocateCentsByWeights(
+    amountCents,
+    memberSplits.map((member) => member[splitType] ?? 0),
+  );
+  return {
+    splitType: "amount",
+    memberSplits: memberSplits.map(({ userId }, index) => ({
+      userId,
+      amount: cents[index] / 100,
+    })),
+  };
+}
+
+/**
+ * Who paid one payment of a series and how it is split: as the user said,
+ * otherwise as the series is. The confirmation creates only the split it is
+ * sent, and the apps send the series' own. If the series' payer has left the
+ * Space, the confirmation takes the user as payer.
+ */
+async function resolvePaymentSplit(
+  params: ExecuteManageRecurringParams,
+  series: Record<string, any>,
+  amountCents: number,
+  said: { payerUserId?: string; customSplits?: CustomSplits },
+): Promise<
+  { payerUserId?: string; customSplits?: CustomSplits } | BotToolError
+> {
+  if (
+    !series.split_group_id ||
+    series.type === "income" ||
+    params.spaceMap.get(series.household_id)?.isPortfolio === true ||
+    (said.payerUserId && said.customSplits)
+  ) {
+    return said;
+  }
+  const unavailable = toolFailure(
+    "SPLIT_LOOKUP_FAILED",
+    "Unable to load how this recurring transaction is split right now. Nothing was changed.",
+  );
+  const { data: group, error: groupError } = await params.supabase
+    .from("expense_split_groups")
+    .select("split_type, payer_user_id")
+    .eq("id", series.split_group_id)
+    .maybeSingle();
+  if (groupError || !group) return unavailable;
+  const payerUserId = said.payerUserId ?? group.payer_user_id ?? undefined;
+  if (said.customSplits) return { ...said, payerUserId };
+
+  const { data: lines, error: linesError } = await params.supabase
+    .from("expense_split_lines")
+    .select("user_id, amount_cents")
+    .eq("split_group_id", series.split_group_id)
+    .order("user_id");
+  if (linesError || !lines?.length) return unavailable;
+  const isEqual = group.split_type === "equal";
+  return {
+    payerUserId,
+    customSplits: splitInAmounts({
+      splitType: isEqual ? "equal" : "amount",
+      memberSplits: lines.map((line: any) => ({
+        userId: line.user_id,
+        ...(isEqual ? {} : { amount: Number(line.amount_cents) / 100 }),
+      })),
+    }, amountCents),
   };
 }
 
@@ -1013,37 +1092,14 @@ export async function executeManageRecurringTool(
             )
           : {};
       if ("error" in splitConfig) return forwardedError(splitConfig);
-      // The confirmation takes the confirming user as payer when none is
-      // given, so a new split carries the series' own payer.
-      let payerUserId = splitConfig.payerUserId;
-      if (!payerUserId && splitConfig.customSplits && series.split_group_id) {
-        const { data: seriesSplit, error: seriesSplitError } =
-          await params.supabase
-            .from("expense_split_groups")
-            .select("payer_user_id")
-            .eq("id", series.split_group_id)
-            .maybeSingle();
-        if (seriesSplitError) {
-          return {
-            ...toolFailure(
-              "PAYER_LOOKUP_FAILED",
-              "Unable to load who pays this recurring transaction right now. Nothing was changed.",
-            ),
-            action,
-          };
-        }
-        const seriesPayerId = seriesSplit?.payer_user_id;
-        if (
-          seriesPayerId &&
-          (await ensureHouseholdMember(
-            params.supabase,
-            series.household_id,
-            seriesPayerId,
-          ))
-        ) {
-          payerUserId = seriesPayerId;
-        }
-      }
+      const paymentSplit = await resolvePaymentSplit(
+        params,
+        series,
+        Math.round(validAmount! * 100),
+        splitConfig,
+      );
+      if ("error" in paymentSplit) return { ...paymentSplit, action };
+      const { payerUserId, customSplits } = paymentSplit;
       return await invokeRecurringFunction(
         params,
         action,
@@ -1075,9 +1131,7 @@ export async function executeManageRecurringTool(
             ? { updateFutureAmount: params.args.update_future_amount === true }
             : {}),
           ...(payerUserId ? { payerUserId } : {}),
-          ...(splitConfig.customSplits
-            ? { customSplits: splitConfig.customSplits }
-            : {}),
+          ...(customSplits ? { customSplits } : {}),
         },
         "Failed to confirm recurring occurrence",
         false,
