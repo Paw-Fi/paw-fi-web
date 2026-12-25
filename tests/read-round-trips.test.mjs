@@ -380,3 +380,90 @@ test("settings of the email import that can't be read fail as before; a name tha
   const { status, body } = await (await mailSettings({ "select households": failed, "select accounts": failed })).call({ action: "get" });
   assert.deepEqual([status, body.data.scopeName, body.data.accountName], [200, "Shared space", null]);
 });
+
+// ── merchant-user-search: while someone types the name of a shop ────────────
+
+const ENTRY = "77777777-7777-4777-8777-777777777777";
+const lidl = { id: "88888888-8888-4888-8888-888888888888", canonical_name: "Lidl", domain: "lidl.example" };
+const shops = (replies = {}) =>
+  countRoundTrips(
+    "merchant-user-search/index.ts",
+    answers({
+      "rpc merchant_resolution_descriptor_key": ({ args }) => ok(args.p_merchant?.toLowerCase() || null),
+      "select expenses": ok({ id: ENTRY, user_id: USER, household_id: null, merchant: "Lidl Berlin", raw_text: "x", merchant_structured_name: "Lidl GmbH" }),
+      "select merchant_user_overrides": ok(null),
+      "select merchant_aliases": ok([]),
+      "select merchants": ({ single }) => ok(single ? null : []),
+      "select merchant_search_cache": ok(null),
+      "rpc claim_merchant_search_refresh": ok(true),
+      "rpc consume_merchant_search_quota": ok(true),
+      "rpc complete_merchant_search_refresh": ok(true),
+      "rpc release_merchant_search_refresh": ok(true),
+      "rpc apply_merchant_user_evidence": ok(true),
+      "insert merchants": ({ value }) => ok({ ...lidl, canonical_name: value.canonical_name }),
+      "logo.dev": [{ name: "Lidl", domain: "lidl.example" }],
+      ...replies,
+    }),
+    {
+      env: { LOGO_DEV_SECRET_KEY: "key" },
+      services: (ask) => ({ stubs: { "shared/logo-dev-discovery.ts": { searchLogoDevCandidates: () => ask("logo.dev") } } }),
+    },
+  );
+const KEY = "rpc merchant_resolution_descriptor_key";
+const OUTSIDE = [
+  ["rpc claim_merchant_search_refresh"], ["rpc consume_merchant_search_quota"], ["logo.dev"],
+  ["rpc complete_merchant_search_refresh"],
+];
+/** The calls of one step without counting how often each is made. */
+const kinds = (steps) => steps.map((step) => [...new Set(step)]);
+
+test("a shop is looked up in our own data after three waits", async () => {
+  const own = ["select merchant_aliases", "select merchant_search_cache", "select merchant_user_overrides", "select merchants"];
+  const cached = await (await shops({ "select merchant_search_cache": ok({ candidates: [{ name: "Lidl", domain: "lidl.example" }] }) }))
+    .call({ action: "search", query: "Lidl" });
+  assert.deepEqual(cached.body, { success: true, candidates: [{ name: "Lidl", domain: "lidl.example", source: "logo_dev" }], cacheHit: true, suppressed: false });
+  assert.deepEqual(kinds(cached.steps), [SIGN_IN, [KEY], own]);
+  const known = await (await shops({ "select merchants": ({ single }) => ok(single ? null : [lidl]) })).call({ action: "search", query: "Lidl" });
+  assert.deepEqual(known.body.candidates, [{ id: lidl.id, name: "Lidl", domain: "lidl.example", source: "moneko" }]);
+  assert.deepEqual(kinds(known.steps), [SIGN_IN, [KEY], own]);
+  const outside = await (await shops()).call({ action: "search", query: "Lidl" });
+  assert.equal(outside.body.candidates.length, 1);
+  assert.deepEqual(kinds(outside.steps), [SIGN_IN, [KEY], own, ...OUTSIDE]);
+  const forEntry = await (await shops()).call({ action: "search", query: "Lidl", transactionId: ENTRY });
+  assert.deepEqual(kinds(forEntry.steps), [SIGN_IN, [KEY, "select expenses"], [KEY], own, ...OUTSIDE]);
+});
+
+test("the shop somebody chose is stored after six waits", async () => {
+  const chosen = { query: "Lidl", selectedName: "Lidl", selectedDomain: "lidl.example", transactionId: ENTRY };
+  const picked = await (await shops({ "select merchant_search_cache": ok({ candidates: [{ name: "Lidl", domain: "lidl.example" }] }), "select merchants": ok(lidl) }))
+    .call({ ...chosen, action: "select" });
+  assert.deepEqual([picked.status, picked.steps.length], [200, 6]);
+  assert.deepEqual(picked.steps[1], [KEY, KEY, "select expenses"]);
+  const own = await (await shops()).call({ ...chosen, action: "manual", selectedSource: "manual" });
+  assert.equal(own.status, 200);
+  assert.ok(own.steps.flat().includes("insert merchants"));
+});
+
+test("a search finds, refuses and fails in the same order as before", async () => {
+  const search = async (replies, body = {}) => {
+    const { status, body: answer, steps } = await (await shops(replies)).call({ action: "search", query: "Lidl", ...body });
+    return [status, answer.candidates?.map(({ source }) => source).join() ?? answer.error, steps.flat().includes("logo.dev")];
+  };
+  const override = (row) => ({ filters }) => ok(JSON.stringify(filters).includes("merchant_text") ? row : null);
+  const mapped = { action: "map", merchant_id: lidl.id, evidence_type: "user" };
+  const LOST = [503, "Merchant search is temporarily unavailable", false];
+  const inCache = { "select merchant_search_cache": ok({ candidates: [{ name: "Lidl", domain: "lidl.example" }] }) };
+  // The user's own choice, then our merchants, then the cache, then Logo.dev.
+  assert.deepEqual(await search({ ...inCache, "select merchant_user_overrides": override(mapped), "select merchants": ({ single }) => ok(single ? lidl : [lidl, lidl]) }), [200, "moneko", false]);
+  assert.deepEqual(await search({ ...inCache, "select merchants": ({ single }) => ok(single ? null : [lidl, lidl]) }), [200, "moneko,moneko", false]);
+  assert.deepEqual(await search(inCache), [200, "logo_dev", false]);
+  // Switched off by the user: an explicit search still finds the shop outside.
+  assert.deepEqual(await search({ "select merchant_user_overrides": override({ action: "suppress" }), "select merchants": ({ single }) => ok(single ? null : [lidl]) }), [200, "logo_dev", true]);
+  assert.deepEqual(await search({ [KEY]: ok(null) }), [200, "", false]);
+  assert.deepEqual(await search({ "rpc consume_merchant_search_quota": ok(false) }), [200, "", false]);
+  assert.deepEqual(await search({ [KEY]: failed }), LOST);
+  assert.deepEqual(await search({ "select expenses": failed }, { transactionId: ENTRY }), LOST);
+  assert.deepEqual(await search({ "select merchants": failed }), LOST);
+  // What a found answer never looked at may fail.
+  assert.deepEqual(await search({ "select merchant_user_overrides": override(mapped), "select merchants": ({ single }) => (single ? ok(lidl) : failed) }), [200, "moneko", false]);
+});

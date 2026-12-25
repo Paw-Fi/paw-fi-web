@@ -1,5 +1,6 @@
 import { type LogoDevCandidate } from "./merchant-resolution.ts";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
+import { startRead } from "./round-trips.ts";
 
 export type MerchantResolutionMode =
   | "INTERNAL_ONLY"
@@ -309,17 +310,15 @@ export async function cachedLogoDevCandidates(params: {
   mode: MerchantResolutionMode;
   beforeExternalFetch?: () => Promise<void>;
   fetchCandidates: () => Promise<LogoDevCandidate[]>;
+  /** The cache's answer when the caller has already asked for it. */
+  cachedRead?: Promise<LogoDevCandidate[] | null>;
 }): Promise<{ candidates: LogoDevCandidate[]; cacheHit: boolean }> {
   if (params.mode === "INTERNAL_ONLY") {
     return { candidates: [], cacheHit: false };
   }
-  const { data: cached } = await params.supabase
-    .from("merchant_search_cache")
-    .select("candidates")
-    .eq("normalized_query", params.normalizedQuery)
-    .eq("provider", "logo_dev")
-    .gt("expires_at", new Date().toISOString())
-    .maybeSingle();
+  const readCache = () =>
+    readCachedLogoDevCandidates(params.supabase, params.normalizedQuery);
+  const cached = await (params.cachedRead ?? readCache());
   if (cached) {
     console.log(
       "[merchant-resolution]",
@@ -328,10 +327,7 @@ export async function cachedLogoDevCandidates(params: {
         provider: "logo_dev",
       }),
     );
-    return {
-      candidates: sanitizeLogoDevCandidates(cached.candidates),
-      cacheHit: true,
-    };
+    return { candidates: cached, cacheHit: true };
   }
   const leaseToken = crypto.randomUUID();
   const { data: claimed, error: claimError } = await params.supabase.rpc(
@@ -347,19 +343,8 @@ export async function cachedLogoDevCandidates(params: {
   if (claimed !== true) {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const { data: refreshed } = await params.supabase
-        .from("merchant_search_cache")
-        .select("candidates")
-        .eq("normalized_query", params.normalizedQuery)
-        .eq("provider", "logo_dev")
-        .gt("expires_at", new Date().toISOString())
-        .maybeSingle();
-      if (refreshed) {
-        return {
-          candidates: sanitizeLogoDevCandidates(refreshed.candidates),
-          cacheHit: true,
-        };
-      }
+      const refreshed = await readCache();
+      if (refreshed) return { candidates: refreshed, cacheHit: true };
     }
     throw new Error("MERCHANT_SEARCH_IN_PROGRESS");
   }
@@ -483,16 +468,31 @@ export async function searchMerchantCandidates(params: {
   cacheHit: boolean;
   suppressed: boolean;
 }> {
+  // Asked together and used in the order below: an answer counts only when
+  // everything before it found nothing.
+  const resolvedRead = startRead(() =>
+    resolveMerchantInternally(params.supabase, params.input)
+  );
+  const directRead = startRead<{ data: any; error: any }>(() =>
+    params.supabase
+      .from("merchants")
+      .select("id, canonical_name, domain")
+      .eq("normalized_name", params.normalizedQuery)
+      .not("domain", "is", null)
+      .limit(10)
+  );
+  const cachedRead = params.discover && params.input.mode !== "INTERNAL_ONLY"
+    ? startRead(() =>
+      readCachedLogoDevCandidates(params.supabase, params.normalizedQuery)
+    )
+    : undefined;
   const suppression = params.suppressionInput
     ? await resolveMerchantInternally(params.supabase, params.suppressionInput)
     : null;
   if (suppression?.suppressed && !params.allowDiscoveryWhenSuppressed) {
     return { candidates: [], cacheHit: false, suppressed: true };
   }
-  const resolved = await resolveMerchantInternally(
-    params.supabase,
-    params.input,
-  );
+  const resolved = await resolvedRead;
   // An identity analysis only inferred must never narrow the user's own
   // search to that one merchant: searching is how they correct it.
   const known: InternalMerchantResolution = resolved.source === "auto_analysis"
@@ -512,12 +512,7 @@ export async function searchMerchantCandidates(params: {
     return { candidates: [], cacheHit: false, suppressed: true };
   }
   if (!known.suppressed) {
-    const { data: direct, error } = await params.supabase
-      .from("merchants")
-      .select("id, canonical_name, domain")
-      .eq("normalized_name", params.normalizedQuery)
-      .not("domain", "is", null)
-      .limit(10);
+    const { data: direct, error } = await directRead;
     if (error) throw error;
     const internal = (direct ?? []).flatMap((merchant: any) => {
       const domain = canonicalMerchantDomain(merchant.domain);
@@ -549,6 +544,7 @@ export async function searchMerchantCandidates(params: {
     mode: params.input.mode,
     beforeExternalFetch: params.beforeExternalFetch,
     fetchCandidates: params.discover,
+    cachedRead,
   });
   return {
     candidates: discovered.candidates.map((candidate) => ({
