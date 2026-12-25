@@ -1,30 +1,20 @@
 -- Scheduled jobs: three bank jobs that never worked are switched off, bank
--- removals that waited past their time limit are closed, and the history of the
--- jobs keeps seven days. (Release audit M-2, owner decision)
+-- removals that waited past their time limit get seven more days, and the
+-- history of the jobs keeps seven days. (Release audit M-2, owner decision)
 --
 --   1. plaid-lifecycle-enforcer, plaid-lifecycle-enforcer-month-end and
 --      trial-cost-guard call the Edge Function plaid-lifecycle-enforcer. It does
 --      not exist: every run was answered with 404. The jobs go. They must NOT be
 --      pointed at plaid-maintenance: its rules would remove most live bank links.
---   2. plaid_offboarding_jobs: rows still 'pending' after their 30 days (the
---      function that works on them was not deployed, so none was ever tried) are
---      closed the way plaid-maintenance closes them: 'failed', without token.
---      A row stays open when its token still has something to do, because a bank
---      can only be removed at Plaid with its token, and Plaid charges for it
---      every month until then:
---        - Plaid still sent notices for the bank after the row was made,
---        - the bank accounts of the link were never taken off (our own clean-up
---          stopped halfway; wallets may still be marked as linked),
---        - the link is live ('failed' would delete the token of a live link).
---      Production on 2026-12-25: 12 rows closed, 9 kept (4 still connected at
---      Plaid, 5 stopped halfway). Dev: 2 closed, 3 kept. The kept rows change
---      nothing by themselves. plaid-user-offboarding-cleanup finishes them when
---      they get a new time limit:
---        update public.plaid_offboarding_jobs job
---        set token_expires_at = now() + interval '2 days'
---        from public.bank_connections connection
---        where connection.id = job.connection_id and connection.removed_at is not null
---          and job.status = 'pending' and job.token_expires_at <= now();
+--   2. plaid_offboarding_jobs: rows still 'pending' after their 30 days get
+--      seven more days and all their tries. None was ever tried, because the
+--      function that works on them, plaid-user-offboarding-cleanup, was not
+--      deployed. They are not closed: closing deletes the token, a bank can
+--      only be removed at Plaid with its token, and Plaid charges for it every
+--      month until then. The job that runs every 15 minutes tries them once the
+--      function is deployed, and closes a row itself after 8 failed tries
+--      (about 3 days). A row whose bank link is in use stays as it is.
+--      Production on 2026-12-25: 21 rows, none of a link in use. Dev: 5, none.
 --   3. cron.job_run_details was never cleaned: 1,006,275 rows (835 MB) on
 --      Production, 737,746 on Dev. A new job removes the oldest rows older than
 --      seven days, at most 5,000 every ten minutes, by run number (the only
@@ -35,8 +25,8 @@
 -- A database without cron skips the jobs. Every step can run again.
 --
 -- Rollback: cron.unschedule('prune-job-history') and drop the function. The
--- three jobs ran at '15 2 * * *', '0 */6 28-31 * *' and '30 3 * * *'. Closed rows
--- cannot get their token back.
+-- three jobs ran at '15 2 * * *', '0 */6 28-31 * *' and '30 3 * * *'. The bank
+-- removals need nothing: untried rows are past their limit again after a week.
 
 begin;
 set local lock_timeout = '5s';
@@ -74,48 +64,29 @@ set local statement_timeout = '60s';
 
 do $$
 declare
-  v_closed integer;
-  v_open integer;
+  v_extended integer;
+  v_left integer;
 begin
-  update public.plaid_offboarding_jobs expired
-  set status = 'failed',
-      access_token_encrypted = null,
-      plaid_access_token_encrypted = null,
+  update public.plaid_offboarding_jobs job
+  set token_expires_at = now() + interval '7 days',
       next_attempt_at = null,
-      processing_started_at = null,
-      last_error = 'Plaid removal credential reached its retention limit.',
-      last_error_at = now(),
-      processed_at = now(),
+      -- A row without a try left would be closed by the next run of the job.
+      attempt_count = 0,
       updated_at = now()
-  where expired.id in (
-    select job.id
-    from public.plaid_offboarding_jobs job
-    left join public.bank_connections connection on connection.id = job.connection_id
-    where job.status = 'pending'
-      and job.token_expires_at <= now()
-      and (connection.id is null or connection.removed_at is not null)
-      and not exists (
-        select 1
-        from public.bank_webhook_events event
-        where event.provider = 'plaid'
-          and event.received_at > job.created_at + interval '1 day'
-          and event.provider_item_id in (
-            job.provider_item_id,
-            connection.provider_item_id,
-            connection.plaid_item_id
-          )
-      )
-      and not exists (
-        select 1
-        from public.bank_accounts account
-        where account.bank_connection_id = job.connection_id
-      )
-  );
-  get diagnostics v_closed = row_count;
-  select count(*) into v_open
+  where job.status = 'pending'
+    and job.token_expires_at <= now()
+    and not exists (
+      select 1
+      from public.bank_connections connection
+      where connection.id = job.connection_id
+        and connection.removed_at is null
+        and coalesce(connection.item_status, '') not in ('removed', 'pending_removal')
+    );
+  get diagnostics v_extended = row_count;
+  select count(*) into v_left
   from public.plaid_offboarding_jobs
   where status = 'pending' and token_expires_at <= now();
-  raise notice 'bank removals past their limit: % closed, % kept', v_closed, v_open;
+  raise notice 'bank removals past their limit: % get seven more days, % left (link in use)', v_extended, v_left;
 end;
 $$;
 

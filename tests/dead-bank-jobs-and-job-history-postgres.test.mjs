@@ -4,6 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  internalHeaders,
+  loadE2EHandler,
+  runOnPostgres,
+} from "./e2e-harness.mjs";
+import {
   applyMigration,
   createUser,
   fullSchema,
@@ -29,7 +34,7 @@ async function removal(db, { link = {}, linkRow = true, job = {} } = {}) {
         user,
         `item-${id}`,
         removed ? "disabled" : "active",
-        removed ? "removed" : "active",
+        link.item_status ?? (removed ? "removed" : "active"),
         removed ? "removed" : "healthy",
         removed ? "2026-10-02T00:00:00Z" : null,
         removed ? null : "live-token",
@@ -45,8 +50,8 @@ async function removal(db, { link = {}, linkRow = true, job = {} } = {}) {
   }
   await db.query(
     `insert into public.plaid_offboarding_jobs(id, user_id, connection_id, provider_item_id, access_token_encrypted,
-       reason, status, created_at, token_expires_at)
-     values ($1, $2, $3, $4, 'token', $5, $6, $7, $8)`,
+       reason, status, created_at, token_expires_at, attempt_count, next_attempt_at)
+     values ($1, $2, $3, $4, $9, $5, $6, $7, $8, $10, $11)`,
     [
       id,
       user,
@@ -56,23 +61,22 @@ async function removal(db, { link = {}, linkRow = true, job = {} } = {}) {
       job.status ?? "pending",
       job.created_at ?? "2026-10-01T00:00:00Z",
       job.token_expires_at ?? "2026-10-31T00:00:00Z",
+      `token-${id}`,
+      job.attempt_count ?? 0,
+      job.next_attempt_at ?? null,
     ],
   );
   return id;
 }
 
-const notice = (db, id, received) =>
-  db.query(
-    `insert into public.bank_webhook_events(provider, event_type, event_code, provider_item_id, payload, received_at)
-     values ('plaid', 'TRANSACTIONS', 'SYNC_UPDATES_AVAILABLE', $1, '{}', $2)`,
-    [`item-${id}`, received],
-  );
-
+/** `days`: whole days until the token's time limit, null once it has passed. */
 const job = async (db, id) =>
   (
     await rows(
       db,
-      "select status, access_token_encrypted as token, last_error from public.plaid_offboarding_jobs where id = $1",
+      `select status, access_token_encrypted is not null as token, attempt_count as attempts, next_attempt_at as next,
+         case when token_expires_at > now() then round(extract(epoch from token_expires_at - now()) / 86400)::int end as days
+       from public.plaid_offboarding_jobs where id = $1`,
       [id],
     )
   )[0];
@@ -134,73 +138,47 @@ test("only the three jobs that call a function that does not exist are switched 
   );
 });
 
-test("a row that waited past its limit is closed, unless its token still has something to do", async (t) => {
+test("a bank removal that waited past its limit gets seven more days and all its tries", async (t) => {
   const db = await fullSchema(t, { until: MIGRATION });
-  const closed = [
+  const later = new Date(Date.now() + 86_400_000).toISOString();
+  const waited = [
     await removal(db),
+    await removal(db, { link: { account: true } }),
     await removal(db, { linkRow: false }),
     await removal(db, {
       link: null,
       job: { reason: "orphan_exchange_escrow" },
     }),
+    // The user's own removal did not get through at Plaid.
+    await removal(db, {
+      link: { removed: false, item_status: "pending_removal" },
+    }),
+    // Without a try left the next run of the job would close it untried.
+    await removal(db, { job: { attempt_count: 8, next_attempt_at: later } }),
   ];
-  // A notice that was on its way when the bank was removed proves nothing.
-  await notice(db, closed[0], "2026-10-01T00:05:00Z");
-
-  const connected = await removal(db, {
-    job: { reason: "reset_financial_data" },
-  });
-  await notice(db, connected, "2026-12-24T09:00:00Z");
-  const halfway = await removal(db, { link: { account: true } });
-  const live = await removal(db, { link: { removed: false } });
-  const later = new Date(Date.now() + 86_400_000).toISOString();
-  const waiting = await removal(db, {
-    job: { token_expires_at: later, created_at: new Date().toISOString() },
+  const inUse = await removal(db, { link: { removed: false } });
+  const inTime = await removal(db, {
+    job: {
+      token_expires_at: later,
+      created_at: new Date().toISOString(),
+      attempt_count: 3,
+    },
   });
   const done = await removal(db, { job: { status: "completed" } });
 
   await applyMigration(db, MIGRATION);
-  for (const id of closed) {
-    assert.deepEqual(await job(db, id), {
-      status: "failed",
-      token: null,
-      last_error: "Plaid removal credential reached its retention limit.",
-    });
-  }
-  for (const [id, status] of [
-    [connected, "pending"],
-    [halfway, "pending"],
-    [live, "pending"],
-    [waiting, "pending"],
-    [done, "completed"],
-  ]) {
-    assert.deepEqual(await job(db, id), {
-      status,
-      token: "token",
-      last_error: null,
-    });
-  }
-  // Marking a row as failed also deletes the token of the bank link it names.
-  assert.deepEqual(
-    await rows(
-      db,
-      "select access_token_encrypted as token from public.bank_connections where removed_at is null",
-    ),
-    [{ token: "live-token" }],
-  );
+  const open = { status: "pending", token: true, attempts: 0, next: null };
+  for (const id of waited)
+    assert.deepEqual(await job(db, id), { ...open, days: 7 });
+  assert.deepEqual(await job(db, inUse), { ...open, days: null });
+  assert.deepEqual(await job(db, inTime), { ...open, attempts: 3, days: 1 });
+  assert.equal((await job(db, done)).status, "completed");
 
   const all = () =>
     rows(db, "select * from public.plaid_offboarding_jobs order by id");
   const first = await all();
   await applyMigration(db, MIGRATION);
   assert.deepEqual(await all(), first, "a second run changes nothing");
-
-  // With a new limit the clean-up function finishes what was kept (release step).
-  await db.exec(`update public.plaid_offboarding_jobs job
-    set token_expires_at = now() + interval '2 days'
-    from public.bank_connections connection
-    where connection.id = job.connection_id and connection.removed_at is not null
-      and job.status = 'pending' and job.token_expires_at <= now()`);
   assert.deepEqual(
     (
       await rows(
@@ -210,8 +188,68 @@ test("a row that waited past its limit is closed, unless its token still has som
     )
       .map(({ id }) => id)
       .sort(),
-    [connected, halfway, waiting].sort(),
+    [...waited, inTime].sort(),
+    "the clean-up takes all of them, and never a bank in use",
   );
+});
+
+test("the clean-up removes those banks at Plaid, and closes one itself after eight failed tries within the seven days", async (t) => {
+  const db = await fullSchema(t, { until: MIGRATION });
+  const [gone, refused] = [await removal(db), await removal(db)];
+  await applyMigration(db, MIGRATION);
+
+  const asked = [];
+  const reports = [];
+  class PlaidError extends Error {}
+  const { send } = await loadE2EHandler(
+    "plaid-user-offboarding-cleanup/index.ts",
+    db,
+    {
+      script: (request) => runOnPostgres(db, request),
+      stubs: {
+        "shared/edge-error-alert.ts": {
+          reportEdgeFunctionError: async ({ code }) => reports.push(code),
+          withEdgeErrorReporting: (_name, handler) => handler,
+        },
+        "shared/token-encryption.ts": { decryptSecret: async (token) => token },
+        "shared/plaid-client.ts": {
+          PlaidError,
+          removePlaidItem: async (token) => {
+            asked.push(token);
+            if (token === `token-${refused}`)
+              throw new PlaidError("INSTITUTION_DOWN");
+            return { request_id: "r" };
+          },
+        },
+      },
+    },
+  );
+  let waited = 0;
+  for (let run = 1; run <= 9; run += 1) {
+    assert.equal((await send({}, internalHeaders)).status, 200);
+    const { status, attempts, next } = await job(db, refused);
+    assert.deepEqual(
+      [status, attempts],
+      run < 8 ? ["pending", run] : ["failed", 8],
+    );
+    if (next) waited += next - Date.now();
+    // The time until the next try passes.
+    await db.exec(
+      "update public.plaid_offboarding_jobs set next_attempt_at = now() where next_attempt_at is not null",
+    );
+  }
+  assert.deepEqual(asked, [
+    `token-${gone}`,
+    ...Array(8).fill(`token-${refused}`),
+  ]);
+  assert.deepEqual(
+    [(await job(db, gone)).status, (await job(db, gone)).token],
+    ["completed", false],
+  );
+  assert.equal((await job(db, refused)).token, false);
+  assert.deepEqual(reports, ["PLAID_OFFBOARDING_REMOVAL_EXHAUSTED"]);
+  const days = waited / 86_400_000;
+  assert.ok(days > 2 && days < 4, `eight tries take ${days} days`);
 });
 
 test("the job history keeps seven days and is cleaned a few thousand rows at a time", async (t) => {
