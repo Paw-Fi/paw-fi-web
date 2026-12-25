@@ -8,7 +8,7 @@ import {
   parseActorNotificationRequest,
   scheduleActorNotification,
   sendActorTransactionSummaryBestEffort,
-} from "../shared/actor-transaction-notification.ts";
+} from "../shared/actor-notification-request.ts";
 // Supabase Edge Function: save-transactions-batch
 // Saves multiple transactions (expenses/income) in a single database transaction
 // Designed for AI-extracted bulk imports (PDFs, bank statements, etc.)

@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { createHouseholdInvite } from "../supabase/functions/shared/household-invites.ts";
-import * as emailLocalization from "../supabase/functions/shared/automated-email-localization.ts";
+import * as subscriptionBindingEmails from "../supabase/functions/households-accept-invite/subscription-binding-emails.ts";
 import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
 
@@ -254,7 +254,6 @@ function harness(endpoint, options = {}) {
   const dependencies = {
     "../shared/auth.ts": realAuth(),
     "../shared/supabase-keys.ts": supabaseKeysModule({ env: environment }),
-    "../shared/automated-email-localization.ts": emailLocalization,
     "../shared/cors.ts": { getCorsHeaders: () => ({}) },
     "../shared/household-invites.ts": { createHouseholdInvite },
     "../shared/invite-reminders.ts": inviteReminders,
@@ -267,16 +266,7 @@ function harness(endpoint, options = {}) {
     "../shared/email-service.ts": {
       sendEmail: options.sendEmail ?? (async () => ({ success: true })),
     },
-    "../shared/email-html-to-text.ts": { htmlToText: (value) => value },
-    "../shared/email-layout.ts": {
-      baseTemplate: (value) => value,
-      renderFooter: () => "",
-      mobileDownloadCtasHtml: () => "",
-    },
-    "../shared/email-utils.ts": {
-      escapeHtml: (value) => value,
-      sanitizeSubject: (value) => value,
-    },
+    "./subscription-binding-emails.ts": subscriptionBindingEmails,
     "../shared/household-subscription-sharing.ts": {
       hasActiveHouseholdSubscriptionAccess: () => !!options.activeSubscription,
       hasReachedHouseholdSubscriptionGrantLimit: () => false,

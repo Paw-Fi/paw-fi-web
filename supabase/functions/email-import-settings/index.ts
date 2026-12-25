@@ -7,7 +7,6 @@ import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import {
-  buildSenderVerificationEmail,
   createSenderVerificationToken,
   hashSenderVerificationToken,
   isValidSenderEmailAddress,
@@ -491,6 +490,7 @@ async function handleRequest(req: Request): Promise<Response> {
       request?.status === "pending" &&
       typeof request.verificationId === "string"
     ) {
+      const { buildSenderVerificationEmail } = await import("../shared/email-sender-verification-email.ts");
       const email = buildSenderVerificationEmail({
         accountEmail: authEmail,
         token,

@@ -12,7 +12,7 @@ import {
   notifyActorAfterSave,
   parseActorNotificationRequest,
   scheduleActorNotification,
-} from "../shared/actor-transaction-notification.ts";
+} from "../shared/actor-notification-request.ts";
 // Supabase Edge Function: save-expense
 // Saves confirmed expense to database
 // Optionally creates household split if householdId provided

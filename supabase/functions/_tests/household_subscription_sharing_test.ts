@@ -85,7 +85,10 @@ Deno.test("household purchase guards use period-aware access checks", async () =
 
 Deno.test("trial household-sharing emails explain automatic paid-plan sharing", async () => {
   const source = await Deno.readTextFile(
-    new URL("../households-accept-invite/index.ts", import.meta.url),
+    new URL(
+      "../households-accept-invite/subscription-binding-emails.ts",
+      import.meta.url,
+    ),
   );
 
   assertStringIncludes(source, "isOwnerTrialing");

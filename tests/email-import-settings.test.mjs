@@ -6,6 +6,7 @@ import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import { normalizeEmailAddress } from "../supabase/functions/shared/email-import.ts";
 import * as verification from "../supabase/functions/shared/email-sender-verification.ts";
+import * as verificationEmail from "../supabase/functions/shared/email-sender-verification-email.ts";
 import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 import {
   hasPlusEntitlement,
@@ -144,6 +145,8 @@ function harness(options = {}) {
         return { normalizeEmailAddress };
       if (specifier === "../shared/email-sender-verification.ts")
         return verification;
+      if (specifier === "../shared/email-sender-verification-email.ts")
+        return verificationEmail;
       if (specifier === "../shared/plus-entitlement.ts")
         return {
           hasPlusEntitlement,

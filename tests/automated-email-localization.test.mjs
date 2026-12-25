@@ -713,12 +713,12 @@ test("every authored email copy lookup matches the translation catalog", () => {
   const sourceFiles = [
     ["supabase/functions/shared/email-templates.ts"],
     ["supabase/functions/shared/email-layout.ts"],
-    ["supabase/functions/shared/email-sender-verification.ts"],
+    ["supabase/functions/shared/email-sender-verification-email.ts"],
     ["supabase/functions/shared/ticket-closed-email.ts"],
     ["supabase/functions/resend-inbound-webhook/email-templates/import-followup-email.ts"],
     ["supabase/functions/resend-inbound-webhook/email-templates/import-review-required-email.ts"],
     ["supabase/functions/resend-inbound-webhook/email-templates/import-unavailable-email.ts"],
-    ["supabase/functions/households-accept-invite/index.ts"],
+    ["supabase/functions/households-accept-invite/subscription-binding-emails.ts"],
     [
       "supabase/functions/households-send-push-notification/index.ts",
       "sendPocketsMonthReviewEmail",

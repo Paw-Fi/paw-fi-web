@@ -7,12 +7,14 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   actorNotificationTransactionFromRow,
+  notifyActorAfterSave,
+  parseActorNotificationRequest,
+} from "../shared/actor-notification-request.ts";
+import {
   buildIncomeNotificationMessage,
   buildTransactionSummaryMessage,
   claimActorNotificationGroup,
   loadCompletedActorNotificationGroup,
-  notifyActorAfterSave,
-  parseActorNotificationRequest,
   readMonthIncomeCents,
 } from "../shared/actor-transaction-notification.ts";
 import notificationMessages from "../shared/notification-translations.json" with {

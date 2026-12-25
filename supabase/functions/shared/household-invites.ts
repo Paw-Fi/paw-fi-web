@@ -1,5 +1,4 @@
 import { loadRecipientEmailLanguageWithClient } from "./email-language.ts";
-import { householdInviteTemplate } from "./email-templates.ts";
 import { resolveResendApiBaseUrl } from "./resend-api.ts";
 
 type SupabaseLike = {
@@ -216,6 +215,8 @@ async function sendInviteEmail(params: {
   } catch {
     return failure(502, "Failed to resolve invitation recipient language");
   }
+  // Most invitations are links: only a mailed one needs the mail texts.
+  const { householdInviteTemplate } = await import("./email-templates.ts");
   const template = householdInviteTemplate({
     inviteUrl: params.inviteUrl,
     personalMessage: params.personalMessage,

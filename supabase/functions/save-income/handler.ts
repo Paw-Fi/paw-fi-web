@@ -11,7 +11,7 @@ import {
   notifyActorAfterSave,
   parseActorNotificationRequest,
   scheduleActorNotification,
-} from "../shared/actor-transaction-notification.ts";
+} from "../shared/actor-notification-request.ts";
 // Supabase Edge Function: save-income
 // Saves income transaction to database with privacy controls and household sharing
 // Extends unified transaction system (expenses table with type='income')
