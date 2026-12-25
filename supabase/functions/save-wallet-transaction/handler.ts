@@ -2621,14 +2621,16 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         );
       }
     }
+    const storedSplit =
+      preparedHouseholdSplit?.ok === true ? preparedHouseholdSplit : null;
     const atomicResult =
-      preparedHouseholdSplit?.ok === true
+      storedSplit != null
         ? await createHouseholdTransactionWithSplit({
             supabase,
             actorUserId: userId,
             transaction: transactionRecord,
-            group: preparedHouseholdSplit.group,
-            lines: preparedHouseholdSplit.lines,
+            group: storedSplit.group,
+            lines: storedSplit.lines,
             targetAccountId: accountId,
             isRecurringTemplate: isRecurring,
           })
@@ -2907,6 +2909,8 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
                 is_recurring: isRecurring,
               },
             },
+            null,
+            storedSplit,
           );
 
           if (notifyError) {

@@ -72,6 +72,46 @@ test("the phone is told once about a saved expense, not about an income or when 
   }
 });
 
+test("the people in the split stored with a payment hear about it, even when it is deleted at once", async () => {
+  const [ben, cat] = ["88888888-8888-4888-8888-888888888888", "99999999-9999-4999-8999-999999999999"];
+  const ok = (data) => ({ data, error: null });
+  const told = async (config) => {
+    const people = [];
+    const app = await captureTimeline({
+      db: 10,
+      householdId: HOUSEHOLD,
+      intercept: ({ name, args, value, single }) => {
+        switch (name) {
+          case "household_members": {
+            const members = [USER, ben, cat].map((user_id) => ({ id: user_id, user_id, role: "member", household_id: HOUSEHOLD }));
+            return ok(single ? members[0] : members);
+          }
+          case "households":
+            return ok({ id: HOUSEHOLD, name: "Family", is_portfolio: false, ai_use_default_split: config !== undefined, ai_default_split_config: config });
+          case "households_create_transaction_with_split_v1":
+            return ok({ expense: args.p_expense });
+          case "expense_split_groups":
+            return ok([]);
+          case "notification_events":
+            people.push(...value.map((row) => row.user_id));
+            return ok(null);
+        }
+      },
+    });
+    const run = await app.applePay();
+    assert.equal(run.status, 200, run.logText());
+    assert.ok(!run.requests.some(({ name }) => name === "expense_split_groups"));
+    return people;
+  };
+  const twoOfThree = {
+    splitType: "percentage",
+    memberSplits: [[USER, 50], [ben, 50], [cat, 0]].map(([userId, percentage]) => ({ userId, percentage })),
+  };
+  assert.deepEqual(await told(twoOfThree), [ben]);
+  assert.deepEqual(await told(null), [ben, cat], "split between all");
+  assert.deepEqual(await told(undefined), [ben, cat], "not split");
+});
+
 test("a slow merchant lookup holds up neither the save, the answer nor the push", async () => {
   const app = await captureTimeline({
     db: 10,

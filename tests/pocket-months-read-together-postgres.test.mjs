@@ -5,8 +5,18 @@ import { test } from "node:test";
 import { asUser, fullSchema, newId } from "./full-schema-postgres.mjs";
 import { MONTHS, pocketWorld, readMonth } from "./pocket-month-world.mjs";
 
-const together = async (db, user, months, as = user) => (await asUser(db, as,
+const call = async (db, user, months, as = user) => (await asUser(db, as,
   "select public.read_pocket_months_v1($1, $2) reply", [user, JSON.stringify(months)]))[0].reply;
+/** Like the apps: what a slow computer left for later is asked for again. */
+const together = async (db, user, months, as = user) => {
+  const replies = await call(db, user, months, as);
+  const later = replies.flatMap((reply, index) => (reply.later ? [index] : []));
+  if (later.length === 0) return replies;
+  assert.ok(later.length < months.length, "every call reads at least one month");
+  const rest = await together(db, user, later.map((index) => months[index]), as);
+  for (const [position, index] of later.entries()) replies[index] = rest[position];
+  return replies;
+};
 const ask = ({ scope, household }, month, currency, more = {}) =>
   ({ scope, household_id: household, budget_month: month, currency, ...more });
 
@@ -139,6 +149,6 @@ test("a slow month leaves the rest for the next call", async (t) => {
       return jsonb_build_object('budget_month', p_budget_month);
     end $$`);
   const mine = { scope: "personal", household: null };
-  const replies = await together(db, ana, ["2026-12-01", "2026-11-01", "2026-10-01", "2026-09-01"].map((month) => ask(mine, month, "EUR")));
+  const replies = await call(db, ana, ["2026-12-01", "2026-11-01", "2026-10-01", "2026-09-01"].map((month) => ask(mine, month, "EUR")));
   assert.deepEqual(replies.map((reply) => reply.month?.budget_month ?? reply), ["2026-12-01", "2026-11-01", { later: true }, { later: true }]);
 });
