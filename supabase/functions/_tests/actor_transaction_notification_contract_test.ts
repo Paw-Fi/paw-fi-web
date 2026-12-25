@@ -41,8 +41,8 @@ Deno.test("save-expense confirms only new saves, after the replay exit", () => {
 
   // Every successful response after the insert confirms the save.
   const afterInsert = saveExpense.slice(insert);
-  assertEquals(count(afterInsert, "return await respondSaved("), 5);
-  assertEquals(count(afterInsert, "success: true,"), 5);
+  assertEquals(count(afterInsert, "return await respondSaved("), 3);
+  assertEquals(count(afterInsert, "success: true,"), 3);
 });
 
 Deno.test("save-income confirms only new saves, after the replay exit", () => {

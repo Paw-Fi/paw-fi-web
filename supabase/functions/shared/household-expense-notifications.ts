@@ -10,6 +10,7 @@ export interface ExpenseNotificationAudience {
 
 interface ExpenseNotificationItem {
   id: string;
+  /** Without an `actor_name` it is looked up here. */
   data: Record<string, unknown>;
   previousAudience?: ExpenseNotificationAudience | null;
 }
@@ -30,6 +31,26 @@ interface SplitLineRow {
 }
 
 const pageSize = 200;
+
+/** The name a notification shows for the person who made the change. */
+export async function readActorName(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<string> {
+  try {
+    const { data } = await supabase
+      .from("users")
+      .select("full_name")
+      .eq("id", userId)
+      .maybeSingle();
+    if (data?.full_name && String(data.full_name).trim().length > 0) {
+      return data.full_name as string;
+    }
+  } catch (_) {
+    // The members still hear about the change.
+  }
+  return "Someone";
+}
 
 async function readAllRows<T>(
   query: (from: number, to: number) => PromiseLike<{
@@ -137,13 +158,24 @@ export async function notifyHouseholdExpenseBatch({
     ) {
       throw new Error("Previous notification audience is unavailable");
     }
-    const current = eventType === "expense_deleted"
-      ? new Map<string, ExpenseNotificationAudience>()
-      : await loadHouseholdExpenseNotificationAudiences(
-        supabase,
-        householdId,
-        expenses.map((expense) => expense.id),
-      );
+    const [current, members, actorName] = await Promise.all([
+      eventType === "expense_deleted"
+        ? new Map<string, ExpenseNotificationAudience>()
+        : loadHouseholdExpenseNotificationAudiences(
+          supabase,
+          householdId,
+          expenses.map((expense) => expense.id),
+        ),
+      readAllRows<{ user_id: string }>((from, to) =>
+        supabase.from("household_members").select("user_id")
+          .eq("household_id", householdId)
+          .order("user_id")
+          .range(from, to)
+      ),
+      Object.hasOwn(expenses[0].data, "actor_name")
+        ? expenses[0].data.actor_name
+        : readActorName(supabase, actorUserId),
+    ]);
     const audiences = new Map(expenses.map((expense) => {
       const before = expense.previousAudience;
       const after = current.get(expense.id);
@@ -169,12 +201,6 @@ export async function notifyHouseholdExpenseBatch({
         }
       }
     }
-    const members = await readAllRows<{ user_id: string }>((from, to) =>
-      supabase.from("household_members").select("user_id")
-        .eq("household_id", householdId)
-        .order("user_id")
-        .range(from, to)
-    );
     const rows = [];
     for (const userId of new Set(members.map((member) => member.user_id))) {
       if (userId === actorUserId) continue;
@@ -193,7 +219,7 @@ export async function notifyHouseholdExpenseBatch({
         ? {
           expense_id: included[0].id,
           actor_user_id: actorUserId,
-          expense_data: included[0].data,
+          expense_data: { actor_name: actorName, ...included[0].data },
           ...(addedAudience
             ? {
               recipient_split: {
@@ -208,7 +234,7 @@ export async function notifyHouseholdExpenseBatch({
             : {}),
         }
         : {
-          actor_name: included[0].data.actor_name,
+          actor_name: actorName,
           actor_user_id: actorUserId,
           batch_count: included.length,
           recurring_count: included.filter((expense) =>
@@ -254,7 +280,15 @@ export async function notifyHouseholdTransactionMembers(
     params.p_event_type !== "expense_edited" &&
     params.p_event_type !== "expense_deleted"
   ) {
-    return await supabase.rpc("notify_household_members_expense", params);
+    return await supabase.rpc("notify_household_members_expense", {
+      ...params,
+      p_expense_data: {
+        ...(!Object.hasOwn(params.p_expense_data, "actor_name") && {
+          actor_name: await readActorName(supabase, params.p_actor_user_id),
+        }),
+        ...params.p_expense_data,
+      },
+    });
   }
   if (!params.p_household_id) {
     return { error: new Error("Notification household is unavailable") };

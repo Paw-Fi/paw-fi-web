@@ -34,6 +34,8 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
+import { afterAnswer, startRead } from "../shared/round-trips.ts";
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   normalizeCategoryForStorage,
@@ -45,7 +47,6 @@ import {
   fetchUserCategoryRemaps,
   fetchConfirmedCategoryPreferences,
   matchConfirmedCategoryPreference,
-  learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
   isUserCategorySource,
@@ -57,7 +58,8 @@ import {
   resolveModelChosenCategory,
 } from "../shared/category-resolution.ts";
 import {
-  assertAccountInScope,
+  isAccountInScope,
+  readAccountScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
 import {
@@ -67,6 +69,7 @@ import {
   fetchHouseholdAutoSplitSettings,
   type HouseholdAutoSplitSettings,
   type HouseholdMemberRow,
+  includesMember,
   resolveEffectiveSplit,
   type SplitGroupRecord,
   type SplitLineRecord,
@@ -471,8 +474,95 @@ export const handler = withEdgeErrorReporting<void>(
         },
         body,
       );
-      if (receiptRequest) {
-        const prior = await transactionSaveReceipt(supabase, receiptRequest);
+      // A bot sends a category its model chose. With the category resolver
+      // on it is resolved once the space is verified below. A signed-in
+      // user's own request never takes this path.
+      const modelChoseCategory =
+        !isAuthenticatedUserRequest &&
+        !isUserCategorySource(body.categorySource);
+
+      const bodyRecord = body as unknown as Record<string, unknown>;
+      const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
+        bodyRecord,
+        "accountId",
+      );
+      const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
+        bodyRecord,
+        "account_id",
+      );
+      const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
+      const requestedAccountIdRaw = hasCamelAccountId
+        ? bodyRecord.accountId
+        : hasSnakeAccountId
+          ? bodyRecord.account_id
+          : undefined;
+      const requestedAccountId =
+        requestedAccountIdRaw == null ||
+        String(requestedAccountIdRaw).trim().length === 0
+          ? null
+          : sanitizeUuid(String(requestedAccountIdRaw));
+
+      // None of these reads needs the answer of another, so they are waited
+      // for once. Each answer is checked further below, in the order the
+      // checks always had.
+      const priorSaveRead = receiptRequest
+        ? startRead(() => transactionSaveReceipt(supabase, receiptRequest))
+        : null;
+      const resolverRead = modelChoseCategory
+        ? startRead(() => isCategoryResolverEnabledFor({ supabase, userId }))
+        : null;
+      // A category the user picked themselves is stored as chosen: no
+      // remembered description or category rule replaces it.
+      const categoryRulesRead =
+        (body.categoryAlreadyResolved !== true || modelChoseCategory) &&
+        !isUserCategorySource(body.categorySource)
+          ? startRead(async () => {
+              // With the resolver on, that one decides further below.
+              if (await resolverRead) return null;
+              return await Promise.all([
+                fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
+                fetchConfirmedCategoryPreferences({ supabase, userId }),
+              ]);
+            })
+          : null;
+      const contactRead = startRead(() =>
+        supabase
+          .from("user_contacts")
+          .select("id, preferred_currency")
+          .eq("user_id", userId)
+          .order("id", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      );
+      const membersRead = requestedHouseholdId
+        ? startRead(() =>
+            supabase
+              .from("household_members")
+              .select("user_id")
+              .eq("household_id", requestedHouseholdId),
+          )
+        : null;
+      const autoSplitSettingsRead =
+        requestedHouseholdId && !isPortfolio && !isReminder
+          ? startRead(() =>
+              fetchHouseholdAutoSplitSettings(supabase, requestedHouseholdId),
+            )
+          : null;
+      const accountRead = requestedAccountId
+        ? startRead(() => readAccountScope(supabase, requestedAccountId))
+        : null;
+      const defaultAccountRead = hasRequestedAccountId
+        ? null
+        : startRead(() =>
+            resolveDefaultAccountId(supabase, {
+              userId,
+              householdId: requestedHouseholdId,
+              currency,
+            }),
+          );
+
+      if (priorSaveRead) {
+        const prior = await priorSaveRead;
         if (prior.response) return prior.response;
       }
 
@@ -488,28 +578,12 @@ export const handler = withEdgeErrorReporting<void>(
         );
       }
 
-      // A bot sends a category its model chose. With the category resolver
-      // on it is resolved once the space is verified below. A signed-in
-      // user's own request never takes this path.
-      const modelChoseCategory =
-        !isAuthenticatedUserRequest &&
-        !isUserCategorySource(body.categorySource);
-      const resolveModelCategory =
-        modelChoseCategory &&
-        (await isCategoryResolverEnabledFor({ supabase, userId }));
+      const resolveModelCategory = (await resolverRead) === true;
 
-      // A category the user picked themselves is stored as chosen: no
-      // remembered description or category rule replaces it.
-      if (
-        !resolveModelCategory &&
-        (body.categoryAlreadyResolved !== true || modelChoseCategory) &&
-        !isUserCategorySource(body.categorySource)
-      ) {
-        try {
-          const [remaps, confirmedPreferences] = await Promise.all([
-            fetchUserCategoryRemaps({ supabase, userId, limit: 120 }),
-            fetchConfirmedCategoryPreferences({ supabase, userId }),
-          ]);
+      try {
+        const categoryRules = await categoryRulesRead;
+        if (categoryRules) {
+          const [remaps, confirmedPreferences] = categoryRules;
           const confirmed = matchConfirmedCategoryPreference({
             description: body.merchant ?? body.description ?? null,
             transactionType: "income",
@@ -532,13 +606,10 @@ export const handler = withEdgeErrorReporting<void>(
             ))
               ? "other"
               : remapped);
-        } catch (error) {
-          console.error(
-            "[save-income] Failed to apply category remaps:",
-            error,
-          );
-          throw error;
         }
+      } catch (error) {
+        console.error("[save-income] Failed to apply category remaps:", error);
+        throw error;
       }
 
       console.log("[save-income] Effective category after remaps:", {
@@ -549,13 +620,7 @@ export const handler = withEdgeErrorReporting<void>(
       // Resolve user contact
       let contactId: string | null = null;
 
-      const { data: contact, error: contactError } = await supabase
-        .from("user_contacts")
-        .select("id, preferred_currency")
-        .eq("user_id", userId)
-        .order("id", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: contact, error: contactError } = await contactRead;
 
       if (contactError) {
         console.error(
@@ -585,47 +650,24 @@ export const handler = withEdgeErrorReporting<void>(
 
       let resolvedHouseholdId: string | null = null;
       let householdMembers: HouseholdMemberRow[] = [];
-      let householdAutoSplitSettings: HouseholdAutoSplitSettings = {
-        autoSplitEnabled: true,
-        defaultConfig: null,
-      };
+      // Null where nothing is split: Personal, a portfolio, a reminder.
+      let autoSplitSettings: HouseholdAutoSplitSettings | null = null;
 
       // Household mode requires membership.
-      if (requestedHouseholdId) {
-        const { data: membership, error: membershipError } = await supabase
-          .from("household_members")
-          .select("id")
-          .eq("household_id", requestedHouseholdId)
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (membershipError) {
+      if (membersRead) {
+        const { data: members, error: membersError } = await membersRead;
+        if (membersError || !members) {
           console.error(
             "[save-income] Failed to verify household membership:",
-            membershipError,
+            membersError,
           );
           return errorResponse("Failed to verify household membership", 500);
         }
 
-        if (membership) {
+        if (includesMember(members, userId)) {
           resolvedHouseholdId = requestedHouseholdId;
-
-          const { data: members, error: membersError } = await supabase
-            .from("household_members")
-            .select("user_id")
-            .eq("household_id", requestedHouseholdId);
-          if (membersError) {
-            console.error(
-              "[save-income] Failed to load household members:",
-              membersError,
-            );
-          } else if (Array.isArray(members)) {
-            householdMembers = members;
-            householdAutoSplitSettings = await fetchHouseholdAutoSplitSettings(
-              supabase,
-              requestedHouseholdId,
-            );
-          }
+          householdMembers = members;
+          autoSplitSettings = await autoSplitSettingsRead;
         } else {
           // Keyed or not, a Space the caller does not belong to is refused;
           // the income is never filed as Personal instead.
@@ -669,29 +711,7 @@ export const handler = withEdgeErrorReporting<void>(
         });
       }
 
-      // Convert amount to cents
-
       let accountId: string | null = null;
-      const bodyRecord = body as unknown as Record<string, unknown>;
-      const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
-        bodyRecord,
-        "accountId",
-      );
-      const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
-        bodyRecord,
-        "account_id",
-      );
-      const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
-      const requestedAccountIdRaw = hasCamelAccountId
-        ? bodyRecord.accountId
-        : hasSnakeAccountId
-          ? bodyRecord.account_id
-          : undefined;
-      const requestedAccountId =
-        requestedAccountIdRaw == null ||
-        String(requestedAccountIdRaw).trim().length === 0
-          ? null
-          : sanitizeUuid(String(requestedAccountIdRaw));
       if (
         hasRequestedAccountId &&
         requestedAccountIdRaw != null &&
@@ -700,16 +720,13 @@ export const handler = withEdgeErrorReporting<void>(
         if (!requestedAccountId) {
           return errorResponse("Invalid accountId", 400, "VALIDATION_ERROR");
         }
-        const isInScope = await assertAccountInScope(
-          supabase,
-          requestedAccountId,
-          {
+        if (
+          !isAccountInScope(await accountRead, {
             userId,
             householdId: resolvedHouseholdId,
             currency,
-          },
-        );
-        if (!isInScope) {
+          })
+        ) {
           return errorResponse(
             "Provided accountId does not belong to this scope or currency",
             400,
@@ -718,12 +735,8 @@ export const handler = withEdgeErrorReporting<void>(
         } else {
           accountId = requestedAccountId;
         }
-      } else if (!hasRequestedAccountId) {
-        accountId = await resolveDefaultAccountId(supabase, {
-          userId,
-          householdId: resolvedHouseholdId,
-          currency,
-        });
+      } else {
+        accountId = await defaultAccountRead;
       }
 
       // Build income record
@@ -779,47 +792,32 @@ export const handler = withEdgeErrorReporting<void>(
         }
       }
 
-      const shouldFinalizeHouseholdSplit =
-        !isReminder &&
-        resolvedHouseholdId != null &&
-        !isPortfolio &&
-        resolveEffectiveSplit(body.customSplits, householdAutoSplitSettings)
-          .kind === "customSplits";
-
       let preparedHouseholdSplit: {
         group: SplitGroupRecord;
         lines: SplitLineRecord[];
       } | null = null;
-      if (shouldFinalizeHouseholdSplit) {
-        if (householdMembers.length === 0) {
-          return errorResponse(
-            "Unable to load household members for split",
-            500,
-            "SERVER_ERROR",
-          );
-        }
+      if (resolvedHouseholdId != null && autoSplitSettings) {
         const effectiveSplit = resolveEffectiveSplit(
           body.customSplits,
-          householdAutoSplitSettings,
+          autoSplitSettings,
         );
-        if (effectiveSplit.kind !== "customSplits") {
-          return errorResponse("Unable to prepare household split", 500);
+        if (effectiveSplit.kind === "customSplits") {
+          const buildResult = buildHouseholdSplitRecords({
+            householdId: resolvedHouseholdId,
+            transactionId: incomeRecord.id,
+            payerUserId: body.payerUserId ?? userId,
+            amountCents,
+            currency,
+            description: body.description || null,
+            members: householdMembers,
+            customSplits: effectiveSplit.customSplits,
+            reconcileMemberChanges: effectiveSplit.source === "default",
+          });
+          if (!buildResult.ok) {
+            return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
+          }
+          preparedHouseholdSplit = buildResult;
         }
-        const buildResult = buildHouseholdSplitRecords({
-          householdId: resolvedHouseholdId!,
-          transactionId: incomeRecord.id,
-          payerUserId: body.payerUserId ?? userId,
-          amountCents,
-          currency,
-          description: body.description || null,
-          members: householdMembers,
-          customSplits: effectiveSplit.customSplits,
-          reconcileMemberChanges: effectiveSplit.source === "default",
-        });
-        if (!buildResult.ok) {
-          return errorResponse(buildResult.error, 400, "VALIDATION_ERROR");
-        }
-        preparedHouseholdSplit = buildResult;
       }
 
       // deno-lint-ignore no-explicit-any
@@ -887,46 +885,41 @@ export const handler = withEdgeErrorReporting<void>(
 
       console.log("[save-income] Income saved successfully:", income.id);
 
-      if (
-        typeof body.merchantEvidenceDescriptor === "string" &&
-        body.merchantEvidenceDescriptor.trim().length > 0 &&
-        income.merchant_id
-      ) {
+      const merchantDescriptor =
+        typeof body.merchantEvidenceDescriptor === "string"
+          ? body.merchantEvidenceDescriptor.trim()
+          : "";
+      if (merchantDescriptor.length > 0 && income.merchant_id) {
         // The selected merchant is already on the committed ledger row.
-        try {
+        await afterAnswer("save-income", async () => {
           const { error } = await supabase.rpc(
             "record_confirmed_merchant_descriptor",
             {
               p_user_id: userId,
               p_merchant_id: income.merchant_id,
-              p_descriptor: body.merchantEvidenceDescriptor.trim(),
+              p_descriptor: merchantDescriptor,
               p_allow_structured_learning:
                 body.merchantEvidenceAllowStructured === true,
             },
           );
-          if (error) throw error;
-        } catch {
-          console.error(
-            "[save-income] Failed to learn merchant descriptor after save",
-          );
-        }
+          if (error) {
+            console.error(
+              "[save-income] Failed to learn merchant descriptor after save",
+            );
+          }
+        });
       }
 
-      let responseIncome = income;
-      let splitSkipped = false;
-      if (
-        resolvedHouseholdId &&
+      // Settings and custom allocations were evaluated before insertion. An
+      // unsplit save is intentional; never re-evaluate settings after the
+      // parent is visible, because a later change could retroactively split an
+      // idempotent transaction.
+      const splitSkipped =
+        resolvedHouseholdId != null &&
         !isPortfolio &&
-        !shouldFinalizeHouseholdSplit
-      ) {
-        // Settings and custom allocations were evaluated before insertion.  This
-        // path is an intentional unsplit save; never re-evaluate settings after
-        // the parent is visible, because a later change could retroactively
-        // split an idempotent transaction.
-        splitSkipped = true;
-      }
+        preparedHouseholdSplit == null;
 
-      // Learn/ensure custom category + preference mapping for future AI categorization
+      // Ensure the custom category for future AI categorization
       try {
         // A resolved model label is already in the user's list; a model's
         // label is never what creates a category.
@@ -934,20 +927,12 @@ export const handler = withEdgeErrorReporting<void>(
           await ensureUserCategory({
             supabase,
             userId,
-            categoryName: responseIncome.category ?? body.category,
+            categoryName: income.category ?? body.category,
             transactionType: "income",
           });
-        await learnUserCategoryPreference({
-          supabase,
-          userId,
-          transactionType: "income",
-          categoryName: responseIncome.category ?? body.category,
-          sourceText: normalizedMerchant,
-          descriptionText: body.description || responseIncome.raw_text || null,
-        });
       } catch (e) {
         console.error(
-          "[save-income] Failed to learn category preference (non-blocking):",
+          "[save-income] Failed to ensure the category (non-blocking):",
           e,
         );
       }
@@ -961,7 +946,7 @@ export const handler = withEdgeErrorReporting<void>(
         isAssistantRequest: false,
         userId,
         transactionType: "income",
-        savedTransaction: responseIncome as Record<string, unknown> | null,
+        savedTransaction: income as Record<string, unknown> | null,
       });
       // Without a background runtime the write would be cut off, so wait.
       if (
@@ -979,56 +964,34 @@ export const handler = withEdgeErrorReporting<void>(
         !isPortfolio &&
         !isRestrictedTransaction(privacyScope)
       ) {
-        console.log(
-          "[save-income] Creating household notifications for income:",
-          resolvedHouseholdId,
-        );
-
-        // Resolve actor display name for notification
-        let actorName = "Someone";
-        const { data: appUser } = await supabase
-          .from("users")
-          .select("full_name")
-          .eq("id", userId)
-          .maybeSingle();
-        if (appUser?.full_name && String(appUser.full_name).trim().length > 0) {
-          actorName = appUser.full_name as string;
-        }
-
-        // Create notifications for all household members EXCEPT the creator
-        // Note: Using notify_household_members_expense function which works for both expenses and income
-        const { error: notifyError } = await supabase.rpc(
-          "notify_household_members_expense",
-          {
-            p_household_id: resolvedHouseholdId,
-            p_expense_id: income.id,
-            p_actor_user_id: userId,
-            p_event_type: "income_added", // New event type for income
-            p_expense_data: {
-              actor_name: actorName,
-              amount_cents: amountCents,
-              currency: currency,
-              category: responseIncome.category ?? effectiveCategory,
-              source: normalizedMerchant || "",
-              note: body.description || "",
-              privacy_scope: privacyScope,
-              owner_type: ownerType,
-              is_recurring: body.isRecurring === true,
-            },
-          },
-        );
-
-        if (notifyError) {
-          console.error(
-            "[save-income] Error creating notifications:",
-            notifyError,
-          );
-          // Don't fail the request, just log the error
-        } else {
-          console.log(
-            "[save-income] Notifications created for household members",
-          );
-        }
+        // The answer doesn't wait for it.
+        const notifiedHouseholdId = resolvedHouseholdId;
+        await afterAnswer("save-income", async () => {
+          // Create notifications for all household members EXCEPT the creator
+          const { error: notifyError } =
+            await notifyHouseholdTransactionMembers(supabase, {
+              p_household_id: notifiedHouseholdId,
+              p_expense_id: income.id,
+              p_actor_user_id: userId,
+              p_event_type: "income_added", // New event type for income
+              p_expense_data: {
+                amount_cents: amountCents,
+                currency: currency,
+                category: income.category ?? effectiveCategory,
+                source: normalizedMerchant || "",
+                note: body.description || "",
+                privacy_scope: privacyScope,
+                owner_type: ownerType,
+                is_recurring: body.isRecurring === true,
+              },
+            });
+          if (notifyError) {
+            console.error(
+              "[save-income] Error creating notifications:",
+              notifyError,
+            );
+          }
+        });
       }
 
       // Only the person who saved receives this push. Space members keep their
@@ -1044,7 +1007,7 @@ export const handler = withEdgeErrorReporting<void>(
           ),
           isRecurring: body.isRecurring === true,
           transaction: actorNotificationTransactionFromRow(
-            responseIncome,
+            income,
             isPortfolio,
           ),
         }),
@@ -1055,7 +1018,7 @@ export const handler = withEdgeErrorReporting<void>(
       return new Response(
         JSON.stringify({
           success: true,
-          data: responseIncome,
+          data: income,
           shared: !!resolvedHouseholdId && !isPortfolio,
           splitSkipped,
           privacyScope: privacyScope,

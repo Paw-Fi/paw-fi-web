@@ -493,33 +493,48 @@ test("(d) delete before migration 20261209130000 still completes the user's dele
 
 // ── (e) categorySource on manual saves, recording off ───────────────────────
 
+// The same reads as production, now sent at once (save-round-trips.test.mjs).
+// Only the name of the person who saved is no longer read for a personal save,
+// which tells nobody.
+const READS_TOGETHER = [
+  "auth getUser",
+  "select user_contacts",
+  "rpc resolve_default_account",
+  "select user_category_remaps",
+  "select user_category_preferences",
+  "insert expenses",
+];
 const SAVES = {
   "save-expense": {
     body: { amount: 12.99, category: "Groceries", currency: "MYR", date: "2026-10-21" },
     picked: "groceries",
     type: "expense",
-    trips: [
-      "auth getUser",
-      "select user_contacts",
-      "select user_category_remaps",
-      "select user_category_preferences",
-      "rpc resolve_default_account",
-      "insert expenses",
-      "select users",
-    ],
+    trips: PRODUCTION
+      ? [
+          "auth getUser",
+          "select user_contacts",
+          "select user_category_remaps",
+          "select user_category_preferences",
+          "rpc resolve_default_account",
+          "insert expenses",
+          "select users",
+        ]
+      : READS_TOGETHER,
   },
   "save-income": {
     body: { amount: 2500, category: "Salary", currency: "MYR", date: "2026-10-21" },
     picked: "salary",
     type: "income",
-    trips: [
-      "auth getUser",
-      "select user_category_remaps",
-      "select user_category_preferences",
-      "select user_contacts",
-      "rpc resolve_default_account",
-      "insert expenses",
-    ],
+    trips: PRODUCTION
+      ? [
+          "auth getUser",
+          "select user_category_remaps",
+          "select user_category_preferences",
+          "select user_contacts",
+          "rpc resolve_default_account",
+          "insert expenses",
+        ]
+      : READS_TOGETHER,
   },
 };
 const OVERRIDE_READS = ["select user_category_remaps", "select user_category_preferences"];

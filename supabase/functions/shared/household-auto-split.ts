@@ -54,6 +54,14 @@ export interface HouseholdMemberRow {
   user_id: string;
 }
 
+/** Whether the user is one of the Space's members, as the database compares. */
+export function includesMember(
+  members: HouseholdMemberRow[],
+  userId: string,
+): boolean {
+  return members.some((member) => member.user_id === userId.toLowerCase());
+}
+
 export type EffectiveSplit =
   | { kind: "skip" }
   | {
