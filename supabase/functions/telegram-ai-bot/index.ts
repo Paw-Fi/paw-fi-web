@@ -73,6 +73,7 @@ import {
 import {
   buildInterruptedTurnText,
 } from "../shared/bot/save-receipt.ts";
+import { botFunctionFetch } from "../shared/bot/bot-functions.ts";
 import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
 import { jsonResponse } from "../shared/bot/http-utils.ts";
@@ -573,7 +574,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
 
   // Watches the requests each tool call sends, so a change that got no
   // definite answer is reported as unknown, never as failed.
-  const writeTransport = createWriteTransport();
+  const writeTransport = createWriteTransport(botFunctionFetch);
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     global: { fetch: writeTransport.fetch },
   });

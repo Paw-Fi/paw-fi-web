@@ -5,7 +5,15 @@
 // functions, Google auth and the Vertex model endpoints. Everything between
 // the incoming webhook and the outgoing message is production code.
 
+import { BOT_FUNCTIONS } from "../shared/bot/bot-functions.ts";
 import { isWriteMutationToolName } from "../shared/bot/mutation-claim-guard.ts";
+
+// The functions the bots call are scripted here as well (`Scenario`): their
+// requests go to the faked network edge instead of the real handlers.
+for (const name of Object.keys(BOT_FUNCTIONS)) {
+  BOT_FUNCTIONS[name] = () =>
+    Promise.resolve({ handler: (request) => fetch(request) });
+}
 
 export type Json = Record<string, unknown>;
 
