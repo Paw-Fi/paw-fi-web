@@ -56,14 +56,27 @@ const bodies = {
 };
 
 // name: who may call it. "internal" = the internal key only; "user or internal"
-// = a signed-in user or the internal key.
+// = a signed-in user or the internal key; "server key" = the server's secret
+// key in `apikey`, as the database's jobs and triggers send it; "user" = a
+// signed-in user only.
 const functions = {
   // Scheduled jobs and database functions.
   "households-process-invite-reminders": "internal",
   "reset-financial-storage-cleanup": "internal",
   "plaid-user-offboarding-cleanup": "internal",
+  "stripe-user-offboarding-cleanup": "internal",
   "edge-error-digest": "internal",
   "bank-sync-processor": "internal",
+  "plaid-maintenance": "internal",
+  "merchant-resolution-worker": "internal",
+  "households-send-push-notification": "server key",
+  "households-process-notifications": "server key",
+  "expense-daily-nudges": "server key",
+  "pockets-month-review-notifications": "server key",
+  "send-email": "server key",
+  "subscription-founder-followup": "server key",
+  "process-subscription-followup-emails": "server key",
+  "households-send-nudge": "user or server key",
   // The import worker.
   "file-import-maintenance": "internal",
   "analyze-expense": "user or internal",
@@ -90,7 +103,22 @@ const functions = {
   "wallets-overview": "user or internal",
   // Bank sync, called by bank-sync-processor.
   "plaid-sync-transactions": "user or internal",
+  "plaid-webhook": "internal",
+  // Already without the gateway check: the apps call it with a session.
+  "update-transactions-batch": "user",
 };
+
+// What the caller a function is made for sends.
+const internalKeyHeaders = { "X-Moneko-Internal-Key": INTERNAL_KEY, "X-Internal-Service-Secret": INTERNAL_KEY };
+const acceptedHeaders = (name, callers) =>
+  // The follow-up email job sends the server key in the internal header.
+  name === "process-subscription-followup-emails"
+    ? { "X-Moneko-Internal-Key": SECRET_KEY }
+    : callers.endsWith("server key")
+      ? { apikey: SECRET_KEY }
+      : callers.endsWith("internal")
+        ? internalKeyHeaders
+        : null;
 
 /**
  * The real function with a scripted database. `legacyKeys` are the values of
@@ -116,6 +144,8 @@ async function loadFunction(name, backend, legacyKeys = {}) {
           SUPABASE_SERVICE_ROLE_KEY: legacyKeys.service ?? "invalid-legacy-service-role-key",
           SUPABASE_ANON_KEY: legacyKeys.anon ?? "invalid-legacy-anon-key",
           INTERNAL_SERVICE_SECRET: INTERNAL_KEY,
+          MONEKO_INTERNAL_API_KEY: INTERNAL_KEY,
+          SECRET_SUPABASE_SERVICE_ROLE_API_KEY: SECRET_KEY,
           GEMINI_API_KEY: "synthetic-model-key",
         },
         stubs: { "shared/edge-error-alert.ts": {}, ...stubs },
@@ -159,7 +189,12 @@ const send = (handler, name, headers) => handler(new Request("https://example.in
 }));
 
 for (const [name, callers] of Object.entries(functions)) {
-  test(`${name} refuses every caller except ${callers === "internal" ? "the internal key" : "a signed-in user or the internal key"}`, async () => {
+  const allowed = {
+    internal: "the internal key", "user or internal": "a signed-in user or the internal key",
+    "server key": "the server's key", "user or server key": "a signed-in user or the server's key", user: "a signed-in user",
+  }[callers];
+  assert(allowed, `${name}: unknown kind of caller "${callers}"`);
+  test(`${name} refuses every caller except ${allowed}`, async () => {
     const { handler, supabase, state } = await load(name);
     assert.equal(typeof handler, "function", "the function registers a handler");
     for (const [who, headers] of strangers) {
@@ -176,18 +211,19 @@ for (const [name, callers] of Object.entries(functions)) {
       assert.deepEqual(supabase.requests.filter((request) => request.kind !== "auth").map(describeTrip), []);
     }
 
-    // The same request with the internal key gets past the caller check.
+    // The same request from the caller the function is made for gets past
+    // the caller check.
+    const accepted = acceptedHeaders(name, callers);
+    if (!accepted) return;
     state.callerChecked = true;
     let status;
     try {
-      status = (await send(handler, name, {
-        "X-Moneko-Internal-Key": INTERNAL_KEY, "X-Internal-Service-Secret": INTERNAL_KEY,
-      })).status;
+      status = (await send(handler, name, accepted)).status;
     } catch {
       status = 500; // The scripted database failed after the check.
     }
     if (callers === "internal" || name !== "analyze-expense") {
-      assert(status !== 401 && status !== 403, `the internal key was refused: ${status}`);
+      assert(status !== 401 && status !== 403, `${allowed} was refused: ${status}`);
     }
   });
 }
@@ -337,3 +373,21 @@ test("only functions that exist are listed without the gateway's JWT check", () 
     assert(existsSync(new URL(`../supabase/functions/${name}/index.ts`, import.meta.url)), `${name} is not a function in this repository`);
   }
 });
+
+// Called by another company's servers. Each checks the sender's signature or
+// secret itself (Apple's signed payload, Svix, Stripe, Telegram, Twilio) and
+// has its own tests.
+const signedByTheSender = [
+  "app-store-notifications", "resend-inbound-webhook", "stripe-webhook", "telegram-ai-bot", "twilio-whatsapp-ai-bot",
+];
+// Open to everyone on purpose: it starts a checkout for an email address.
+const openToEveryone = ["create-checkout-session-by-email"];
+
+test("every function without the gateway's JWT check is one of the kinds above", () => {
+  // A function added to config.toml with verify_jwt = false has to be put in
+  // one of these lists, and in the first one it gets the refusal test.
+  const known = new Set([...Object.keys(functions), ...beforeLogin, ...signedByTheSender, ...openToEveryone]);
+  const settings = gatewayCheckSettings();
+  assert.deepEqual(Object.keys(settings).filter((name) => settings[name] === "false" && !known.has(name)), []);
+});
+
