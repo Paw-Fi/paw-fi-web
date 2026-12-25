@@ -63,6 +63,7 @@ import {
   resolveWalletCaptureAccountForCurrency,
   unavailableCaptureWallet,
 } from "../shared/wallet-capture.ts";
+import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const MAX_FIELD_LENGTH = 2_000;
 const MAX_TEXT_LINES = 20;
@@ -328,7 +329,7 @@ async function invokeWalletCapture(params: {
   // The destination is the requested one: save-wallet-transaction resolves a
   // Space or wallet that is gone the same way, at the moment it saves.
   const authorization = params.request.headers.get("Authorization") || "";
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+  const anonKey = supabasePublishableKey() || "";
   const internalKey = resolveAnyInternalFunctionKey();
   const url = `${Deno.env.get(
     "SUPABASE_URL",
@@ -455,7 +456,7 @@ async function invokeNotificationRecurringConfirmation(params: {
           ? buildInternalInvokeHeaders(internalKey)
           : {
               Authorization: params.request.headers.get("Authorization") || "",
-              apikey: Deno.env.get("SUPABASE_ANON_KEY") || "",
+              apikey: supabasePublishableKey() || "",
             }),
       },
       body: JSON.stringify({
@@ -670,7 +671,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleKey = supabaseSecretKey();
     if (!supabaseUrl || !serviceRoleKey) {
       return respond(
         { success: false, error: "Server configuration error" },

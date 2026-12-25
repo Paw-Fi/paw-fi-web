@@ -15,9 +15,10 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const supabaseServiceRoleKey = supabaseSecretKey() ?? "";
 const firebaseServiceAccount = Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON");
 const firebaseProjectId = Deno.env.get("FIREBASE_PROJECT_ID");
 

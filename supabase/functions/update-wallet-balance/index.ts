@@ -7,6 +7,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface RequestBody {
   accountId: string;
@@ -55,7 +56,7 @@ Deno.serve(withEdgeErrorReporting("update-wallet-balance", withCors(async (req: 
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return jsonResponse(
       {

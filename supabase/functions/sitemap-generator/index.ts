@@ -1,3 +1,4 @@
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 // Sitemap Generator Supabase Function
 // This function handles the generation of XML sitemaps for the Moneko website
 // including all programmatic SEO pages.
@@ -35,7 +36,7 @@ interface StaticRoute {
 // Create a Supabase client
 const getSupabaseClient = () => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseServiceKey = supabaseSecretKey() || "";
 
   return createClient(supabaseUrl, supabaseServiceKey);
 };

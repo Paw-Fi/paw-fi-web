@@ -12,6 +12,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { resolveBodyNamedCaller } from "../shared/body-named-caller.ts";
 import { isPrivateToAnotherMember } from "../shared/transaction-privacy.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -75,7 +76,7 @@ Deno.serve(withEdgeErrorReporting('acknowledge-income', withCors(async (req: Req
 
     // Get environment variables
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
       return new Response(

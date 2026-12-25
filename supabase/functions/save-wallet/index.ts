@@ -17,6 +17,7 @@ import {
   FREE_WALLET_LIMIT,
   walletLimitReachedBody,
 } from "../shared/free-wallet-limit.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -151,7 +152,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet", withCors(async (req: Request) =
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return jsonResponse(
       {

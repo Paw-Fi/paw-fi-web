@@ -10,10 +10,11 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+  supabaseSecretKey() ?? "",
   {
     auth: {
       autoRefreshToken: false,

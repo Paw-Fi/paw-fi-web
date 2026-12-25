@@ -8,6 +8,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const RATE_BASE_CURRENCY = "USD";
 const RATE_TTL_HOURS = 12;
@@ -234,7 +235,7 @@ Deno.serve(withEdgeErrorReporting(
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleKey = supabaseSecretKey();
     if (!supabaseUrl || !serviceRoleKey) {
       return errorResponse("Server not configured", 500);
     }

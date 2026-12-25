@@ -72,6 +72,7 @@ import {
   type SplitLineRecord,
 } from "../shared/household-auto-split.ts";
 import { normalizeClientCreatedAt } from "../shared/transaction-request-validation.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -267,9 +268,7 @@ Deno.serve(
 
       // Get environment variables
       const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get(
-        "SUPABASE_SERVICE_ROLE_KEY",
-      );
+      const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
       if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
         return errorResponse("Server configuration error", 500);

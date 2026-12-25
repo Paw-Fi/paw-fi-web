@@ -12,9 +12,10 @@ import {
   buildBudgetNudgeData,
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const supabaseServiceRoleKey = supabaseSecretKey()!;
 const supabaseSecretKeys = Deno.env.get("SUPABASE_SECRET_KEYS");
 
 // Firebase Cloud Messaging V1 API - Modern approach (2025)

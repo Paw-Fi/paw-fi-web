@@ -14,6 +14,7 @@ import {
   generateNextActions,
 } from "./function-registry.ts";
 import { GoalType } from "../shared/goals-questionnaire-templates.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
 const genAI = new GoogleGenerativeAI(GEMINI_API_KEY || "");
@@ -21,7 +22,7 @@ const genAI = new GoogleGenerativeAI(GEMINI_API_KEY || "");
 // Initialize Supabase client
 const supabaseClient = createClient(
   Deno.env.get("SUPABASE_URL") || "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+  supabaseSecretKey() || "",
 );
 
 interface GoalTrackerRequest {

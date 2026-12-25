@@ -40,6 +40,7 @@ import {
   type AppStoreCandidateUserSource,
   shouldReportMissingCandidateUser,
 } from "../shared/app-store-user-resolution.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 type AppStoreEnvironment = "sandbox" | "production";
 
@@ -54,7 +55,7 @@ interface AppStoreNotificationDecodedPayload {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const supabaseServiceRoleKey = supabaseSecretKey() || "";
 const appStoreBundleId = Deno.env.get("APPLE_BUNDLE_ID") || "";
 const appStoreAppId = Deno.env.get("APPLE_APP_ID") || "";
 const appStoreIssuerId = Deno.env.get("APPLE_APP_STORE_ISSUER_ID") || "";

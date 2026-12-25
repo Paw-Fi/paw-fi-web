@@ -81,6 +81,7 @@ import {
   hasPlusEntitlement,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const APP_URL = Deno.env.get("APP_URL") || "https://moneko.io";
 const DEFAULT_IMPORT_INBOX_EMAIL = "files@inbound.moneko.io";
@@ -1445,14 +1446,14 @@ export async function handleResendInboundWebhook(
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
   const RESEND_WEBHOOK_SECRET = Deno.env.get("RESEND_WEBHOOK_SECRET");
   const LOGO_DEV_SECRET_KEY = Deno.env.get("LOGO_DEV_SECRET_KEY") ?? "";
 
   const missingConfig = [
     !SUPABASE_URL ? "SUPABASE_URL" : null,
-    !SUPABASE_SERVICE_ROLE_KEY ? "SUPABASE_SERVICE_ROLE_KEY" : null,
+    !SUPABASE_SERVICE_ROLE_KEY ? "SUPABASE_SECRET_KEYS" : null,
     !GEMINI_API_KEY ? "GEMINI_API_KEY" : null,
     !RESEND_WEBHOOK_SECRET ? "RESEND_WEBHOOK_SECRET" : null,
     !RESEND_API_KEY ? "RESEND_API_KEY" : null,

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { supabaseSecretKey } from "./supabase-keys.ts";
 
 export function resolveEmailLanguage(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) return "en";
@@ -58,7 +59,7 @@ export async function loadRecipientEmailLanguage(
   userId?: string,
 ): Promise<string> {
   const baseUrl = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = supabaseSecretKey();
   if (!baseUrl || !key) {
     throw new Error("Email language lookup is not configured");
   }

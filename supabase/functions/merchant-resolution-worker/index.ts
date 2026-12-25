@@ -7,6 +7,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface ResolutionJob {
   id: string;
@@ -58,7 +59,7 @@ Deno.serve(withEdgeErrorReporting("merchant-resolution-worker", async (req) => {
   }
 
   const url = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = supabaseSecretKey();
   const internalKey = Deno.env.get("MONEKO_INTERNAL_API_KEY");
   if (!url || !serviceRoleKey || !internalKey) {
     return response({ error: "Server configuration error" }, 500);

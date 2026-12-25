@@ -15,6 +15,7 @@ import {
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
+import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface UpdateWalletCaptureRequest {
   enabled: boolean;
@@ -38,8 +39,8 @@ Deno.serve(withEdgeErrorReporting("update-wallet-capture-setting", withCors(asyn
   if (req.method !== "POST") return errorResponse("Method not allowed", 405);
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_ANON_KEY = supabasePublishableKey();
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
     return errorResponse("Server not configured", 500);

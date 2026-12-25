@@ -88,6 +88,7 @@ import {
   loadUserCurrency,
   normalizePreferredCurrency,
 } from "../shared/user-preferred-currency.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // The model that answers a turn, shared with every other chat channel. The
 // fallback and the time limits live with it in shared/bot/chat-turn.ts.
@@ -484,7 +485,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
   const TELEGRAM_BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!;
   const TELEGRAM_WEBHOOK_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET")!;
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey()!;
   const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
   const internalFunctionKey = resolveInternalFunctionKey();
   let vertexConfig: ReturnType<typeof getVertexAiConfigFromEnv>;
@@ -493,7 +494,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
   if (!TELEGRAM_BOT_TOKEN) missingEnv.push("TELEGRAM_BOT_TOKEN");
   if (!TELEGRAM_WEBHOOK_SECRET) missingEnv.push("TELEGRAM_WEBHOOK_SECRET");
   if (!SUPABASE_URL) missingEnv.push("SUPABASE_URL");
-  if (!SUPABASE_SERVICE_ROLE_KEY) missingEnv.push("SUPABASE_SERVICE_ROLE_KEY");
+  if (!SUPABASE_SERVICE_ROLE_KEY) missingEnv.push("SUPABASE_SECRET_KEYS");
 
   if (missingEnv.length) {
     console.error(

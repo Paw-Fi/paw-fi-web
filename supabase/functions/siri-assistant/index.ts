@@ -29,6 +29,7 @@ import {
   type SiriPeriod,
   SiriResolutionError,
 } from "./request-resolution.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -587,7 +588,7 @@ Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = supabaseSecretKey();
   if (!supabaseUrl || !serviceRoleKey) {
     return errorResponse("Server not configured", 500);
   }

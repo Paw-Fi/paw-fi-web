@@ -22,6 +22,7 @@ import {
   SPACE_EXPENSE_EDIT_FORBIDDEN_MESSAGE,
   SPACE_ROLE_REQUIRED_CODE,
 } from "../shared/space-expense-permissions.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -262,7 +263,7 @@ Deno.serve(
     if (req.method !== "POST")
       return json({ error: "Method not allowed" }, 405);
     const url = Deno.env.get("SUPABASE_URL");
-    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const key = supabaseSecretKey();
     if (!url || !key) return json({ error: "Server configuration error" }, 500);
     const supabase = createClient(url, key, {
       auth: { autoRefreshToken: false, persistSession: false },

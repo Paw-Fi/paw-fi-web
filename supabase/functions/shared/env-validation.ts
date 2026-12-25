@@ -8,6 +8,8 @@
  * - STRIPE_WEBHOOK_SECRET: Required only for stripe-webhook function
  */
 
+import { supabaseSecretKey } from './supabase-keys.ts';
+
 interface EnvironmentConfig {
   // Supabase
   supabaseUrl: string;
@@ -65,10 +67,19 @@ export function validateEnvironment(options: ValidationOptions = {}): Environmen
     return value || '';
   };
   
+  // A required value that is not read from one variable.
+  const required = (label: string, value: string | undefined): string => {
+    if (!value || value.trim() === '') {
+      missingVars.push(label);
+      return '';
+    }
+    return value;
+  };
+
   const config: EnvironmentConfig = {
     // Supabase
     supabaseUrl: getEnvVar('SUPABASE_URL'),
-    supabaseServiceRoleKey: getEnvVar('SUPABASE_SERVICE_ROLE_KEY'),
+    supabaseServiceRoleKey: required('SUPABASE_SECRET_KEYS', supabaseSecretKey()),
     
     // Stripe Core
     stripeSecretKey: getEnvVar('STRIPE_SECRET_KEY'),

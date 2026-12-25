@@ -22,9 +22,10 @@ import {
 } from "../shared/notification-delivery.ts";
 import { buildSpecialNotificationMessage } from "../shared/notification-special-messages.ts";
 import { formatMoney } from "../shared/currency-symbols.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const supabaseServiceRoleKey = supabaseSecretKey()!;
 const supabaseSecretKeys = Deno.env.get("SUPABASE_SECRET_KEYS");
 const iosBundleId = Deno.env.get("IOS_BUNDLE_ID") || "com.moneko.mobile";
 

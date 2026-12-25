@@ -21,11 +21,12 @@ import {
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Initialize Supabase client with service role key for DB access
 const supabaseClient = createClient(
   Deno.env.get("SUPABASE_URL") || "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+  supabaseSecretKey() || "",
 );
 
 interface ScenarioRequestBody {

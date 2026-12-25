@@ -16,10 +16,11 @@ import {
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const supabaseKey = supabaseSecretKey() || "";
 const supabase = createClient(supabaseUrl, supabaseKey);
 const PLUS_FEATURE_SUMMARY =
   "WhatsApp Capture, Email Receipt Capture, advanced budgeting tools, and Bank Sync where supported";

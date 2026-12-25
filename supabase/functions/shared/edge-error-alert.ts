@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import { supabaseSecretKey } from "./supabase-keys.ts";
 import {
   currentEdgeErrorScope,
   isUuid,
@@ -670,7 +671,7 @@ function normalizeError(error: unknown): {
 
 async function databaseTransport(record: EdgeErrorRecord): Promise<void> {
   const supabaseUrl = readEnv("SUPABASE_URL");
-  const serviceRoleKey = readEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = readSecretKey();
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error("Supabase configuration missing");
   }
@@ -764,6 +765,14 @@ function cleanLabel(value: unknown): string | null {
 function readEnv(name: string): string | null {
   try {
     return Deno.env.get(name)?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function readSecretKey(): string | null {
+  try {
+    return supabaseSecretKey() ?? null;
   } catch {
     return null;
   }

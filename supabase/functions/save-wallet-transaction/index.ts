@@ -113,6 +113,7 @@ import {
 import { queueCapturePlusRequiredNotification } from "../shared/capture-plus-notification.ts";
 import { sendWalletPocketNotificationBestEffort } from "../shared/wallet-pocket-notification.ts";
 import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1220,7 +1221,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
 
     // ── Environment ───────────────────────────────────────────────────
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
       await reportEdgeFunctionError({
         functionName: "save-wallet-transaction",
@@ -2872,13 +2873,13 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     });
     if (
       typeof Deno.env.get("SUPABASE_URL") === "string" &&
-      typeof Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") === "string" &&
+      typeof supabaseSecretKey() === "string" &&
       idempotencyClaimId
     ) {
       try {
         const cleanupClient = createClient(
           Deno.env.get("SUPABASE_URL")!,
-          Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+          supabaseSecretKey()!,
           {
             auth: {
               autoRefreshToken: false,

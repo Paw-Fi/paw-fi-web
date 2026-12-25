@@ -28,9 +28,10 @@ import {
   shouldEnablePlaidAccountSelection,
 } from "../shared/plaid-update-mode.ts";
 import { decryptSecret } from "../shared/token-encryption.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error("Supabase credentials missing for plaid-create-link-token");

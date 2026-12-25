@@ -16,6 +16,7 @@ import {
   persistConservativeDomainMerchant,
   searchMerchantCandidates,
 } from "../shared/merchant-resolver.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 function json(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -78,7 +79,7 @@ Deno.serve(withEdgeErrorReporting("merchant-user-search", withCors(async (req) =
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = supabaseSecretKey();
   const logoDevSecretKey = Deno.env.get("LOGO_DEV_SECRET_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ error: "Server configuration error" }, 500);

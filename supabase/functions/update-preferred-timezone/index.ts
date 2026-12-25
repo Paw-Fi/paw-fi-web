@@ -9,6 +9,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface RequestBody {
   phone?: string;
@@ -92,7 +93,7 @@ Deno.serve(withEdgeErrorReporting("update-preferred-timezone", withCors(async (r
   if (req.method !== "POST") return error("Method not allowed", 405);
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return error("Server not configured", 500);
   }

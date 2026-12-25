@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 
 import type { PdfAnalysisResult } from "./types.ts";
+import { supabaseSecretKey } from "../supabase-keys.ts";
 
 function getCacheTtlHours(): number {
   try {
@@ -35,7 +36,7 @@ function getSupabaseAdminClient() {
   let key: string | undefined;
   try {
     url = Deno.env.get("SUPABASE_URL");
-    key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    key = supabaseSecretKey();
   } catch {
     url = undefined;
     key = undefined;

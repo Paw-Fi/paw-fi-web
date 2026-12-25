@@ -10,6 +10,7 @@ import { VALID_CURRENCIES } from "../shared/currency-validator.ts";
 import { walletLedgerToday } from "../shared/wallet-ledger-today.ts";
 import { readWalletLedgerPages } from "../shared/wallet-ledger-pages.ts";
 import { bankWalletHistoryStarts } from "../shared/bank-wallet-history-start.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface RequestBody {
   householdId?: string;
@@ -342,7 +343,7 @@ Deno.serve(withEdgeErrorReporting("wallets-overview", withCors(async (req: Reque
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = supabaseSecretKey();
   if (!supabaseUrl || !serviceRoleKey) {
     return jsonResponse(
       { success: false, error: "Server configuration error" },

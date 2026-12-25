@@ -8,6 +8,7 @@ import {
 import { recurringOccurrenceDatabaseFailure } from "../shared/recurring-occurrence-errors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { recurringFailureResponse } from "../shared/recurring-failure-reporting.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const FUNCTION_NAME = "recurring-lifecycle";
 
@@ -26,7 +27,7 @@ const handleRequest = withEdgeErrorReporting(
       return json({ success: false, code: "METHOD_NOT_ALLOWED" }, 405);
     }
     const url = Deno.env.get("SUPABASE_URL");
-    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const key = supabaseSecretKey();
     if (!url || !key)
       return json({ success: false, code: "SERVER_ERROR" }, 503);
     const db = createClient(url, key, {

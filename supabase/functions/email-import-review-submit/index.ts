@@ -32,9 +32,10 @@ import {
 import { sanitizeTransactionSourceGrounding } from "../shared/analyze-core.ts";
 import { createEmailImportAccountResolver } from "../shared/email-import-account.ts";
 import { saveTransactionsBatchInternal } from "../save-transactions-batch/index.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const url = Deno.env.get("SUPABASE_URL") || "";
-const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const serviceKey = supabaseSecretKey() || "";
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_REVIEW_ITEMS = EMAIL_IMPORT_REVIEW_MAX_ITEMS;
 

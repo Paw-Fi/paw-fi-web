@@ -81,6 +81,7 @@ import {
   rowSeriesId,
   seriesKey,
 } from "./recurring-series-import.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -389,7 +390,7 @@ export async function saveTransactionsBatchInternal(
   onProgress?: SaveBatchProgressCallback,
 ): Promise<SaveTransactionsBatchSuccess> {
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new SaveTransactionsBatchError("Server configuration error", 500);
@@ -2305,7 +2306,7 @@ export async function planRecurringSeriesInternal(
   body: RequestBody,
 ): Promise<RecurringSeriesPlan> {
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new SaveTransactionsBatchError("Server configuration error", 500);
   }

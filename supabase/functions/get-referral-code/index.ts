@@ -7,11 +7,12 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 // Trial eligibility is determined by presence of an existing subscription row
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+  supabaseSecretKey() ?? "",
   {
     auth: {
       autoRefreshToken: false,

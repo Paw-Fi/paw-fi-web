@@ -12,6 +12,7 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 import { getLocalDate, getLocalTimeMinutes } from "../shared/timezone.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface ContactRow {
   user_id: string;
@@ -172,7 +173,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   const SUPABASE_SECRET_KEYS = Deno.env.get("SUPABASE_SECRET_KEYS");
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return new Response(JSON.stringify({ error: "Server not configured" }), {

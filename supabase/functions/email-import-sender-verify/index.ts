@@ -5,6 +5,7 @@ import {
   hashSenderVerificationToken,
   isValidSenderVerificationToken,
 } from "../shared/email-sender-verification.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -74,7 +75,7 @@ export async function handleSenderVerification(
       400,
     );
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = supabaseSecretKey();
   if (!url || !key) {
     await reportEdgeFunctionError({
       functionName: "email-import-sender-verify",

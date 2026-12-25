@@ -8,6 +8,7 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 import { buildFounderFollowupEmail } from "./email-copy.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface SubscriptionRecord {
   id?: string | null;
@@ -58,7 +59,7 @@ interface QueueEnqueueResult {
 }
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
+const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey() ??
   "";
 const QUEUE_TABLE = "subscription_followup_email_queue";
 const DEFAULT_SEND_DELAY_MINUTES = 4 * 60;

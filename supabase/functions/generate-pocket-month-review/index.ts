@@ -69,6 +69,7 @@ import {
   formatPocketReviewMoneyTokens,
   roundPocketReviewPlan,
 } from "./review-currency.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const MAX_REQUEST_BYTES = 2_000;
 const MAX_SUGGESTIONS = 30;
@@ -1534,7 +1535,7 @@ const handleReviewRequest = withEdgeErrorReporting(
       has_household_id: input.householdId !== null,
     });
     const url = Deno.env.get("SUPABASE_URL");
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceKey = supabaseSecretKey();
     const authorization = req.headers.get("Authorization");
     if (!url || !serviceKey) {
       logReviewEvent(requestId, "configuration_error");

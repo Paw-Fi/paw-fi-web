@@ -15,6 +15,7 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { normalizeLookupEmail } from "../shared/creator-user-lookup.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { stripeAmountToNumber } from "../shared/stripe-amount.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface LookupRequest {
   email?: string | null;
@@ -62,7 +63,7 @@ function isSectionName(value: unknown): value is SectionName {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const supabaseServiceRoleKey = supabaseSecretKey() ?? "";
 const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {

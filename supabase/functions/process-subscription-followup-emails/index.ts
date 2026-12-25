@@ -9,6 +9,7 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import { sanitizeUrl } from "../shared/email-security.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface FollowupQueueRow {
   id: string;
@@ -34,7 +35,7 @@ interface FollowupQueueRow {
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
 const SUPABASE_SERVICE_ROLE_KEY =
-  (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+  (supabaseSecretKey() ?? "").trim();
 const SERVICE_ROLE_KEY = (Deno.env.get("SERVICE_ROLE_KEY") ?? "").trim();
 const SECRET_SUPABASE_SERVICE_ROLE_API_KEY =
   (Deno.env.get("SECRET_SUPABASE_SERVICE_ROLE_API_KEY") ?? "").trim();

@@ -14,9 +14,10 @@ import {
   isEmailImportDestinationAvailable,
   isValidReviewToken,
 } from "../shared/email-import-review.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const url = Deno.env.get("SUPABASE_URL") || "";
-const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const serviceKey = supabaseSecretKey() || "";
 const MAX_REQUEST_BYTES = 4 * 1024;
 
 serve(withEdgeErrorReporting("email-import-review-inspect", async (request) => {

@@ -12,6 +12,7 @@ import {
   normalizeCategoryForStorage,
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
+import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -77,8 +78,8 @@ Deno.serve(withCors(async (req: Request) => {
     const offset = Number.isFinite(body.offset) ? Math.max(0, body.offset!) : 0;
 
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+    const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
+    const SUPABASE_ANON_KEY = supabasePublishableKey();
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
       await reportEdgeFunctionError({

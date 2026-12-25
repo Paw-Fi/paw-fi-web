@@ -5,6 +5,7 @@ import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import { legacyReminderOccurrence } from "../shared/recurring-lifecycle-context.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { reportRecurringFailure } from "../shared/recurring-failure-reporting.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const FUNCTION_NAME = "list-recurring-occurrences";
 
@@ -44,7 +45,7 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
     );
   }
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = supabaseSecretKey();
   if (!url || !key) {
     return json(
       {

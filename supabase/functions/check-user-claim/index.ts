@@ -3,9 +3,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseServiceRoleKey = supabaseSecretKey()!;
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 

@@ -9,6 +9,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { handleUpdateFinancialMonthStartDayRequest } from "../shared/financial-month-start-day.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 Deno.serve(withEdgeErrorReporting("update-financial-month-start-day", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -19,7 +20,7 @@ Deno.serve(withEdgeErrorReporting("update-financial-month-start-day", withCors(a
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return new Response(JSON.stringify({ error: "Server not configured" }), {
       status: 500,

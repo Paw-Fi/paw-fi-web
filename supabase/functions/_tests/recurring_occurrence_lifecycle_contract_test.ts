@@ -93,7 +93,7 @@ Deno.test(
   () => {
     for (const source of [updateFunction, unconfirmFunction, listFunction]) {
       assertStringIncludes(source, "authenticateUserOrInternalSecret");
-      assertStringIncludes(source, "SUPABASE_SERVICE_ROLE_KEY");
+      assertStringIncludes(source, "supabaseSecretKey()");
     }
     assertStringIncludes(updateFunction, "update_recurring_occurrence_v1");
     assertStringIncludes(

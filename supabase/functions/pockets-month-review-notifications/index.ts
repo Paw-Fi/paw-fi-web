@@ -7,6 +7,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 Deno.serve(withEdgeErrorReporting("pockets-month-review-notifications", async (req) => {
   if (req.method === "OPTIONS") {
@@ -19,7 +20,7 @@ Deno.serve(withEdgeErrorReporting("pockets-month-review-notifications", async (r
     });
   }
   const url = Deno.env.get("SUPABASE_URL");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceKey = supabaseSecretKey();
   if (!url || !serviceKey) {
     return new Response(
       JSON.stringify({ error: "Server configuration error" }),

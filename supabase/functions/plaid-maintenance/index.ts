@@ -16,9 +16,10 @@ import {
   shouldKeepPlaidItemBeyondSecondMonth,
   shouldRemovePlaidItemForNonPayingInactivity,
 } from "../shared/plaid-lifecycle.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 const INTERNAL_SERVICE_SECRET = Deno.env.get("INTERNAL_SERVICE_SECRET");
 const LEGACY_INTERNAL_SECRET = Deno.env.get(
   "SECRET_SUPABASE_SERVICE_ROLE_API_KEY",

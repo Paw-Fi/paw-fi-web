@@ -6,6 +6,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 if (import.meta.main) {
   Deno.serve(withEdgeErrorReporting("file-import-maintenance", async (req) => {
@@ -14,7 +15,7 @@ if (import.meta.main) {
     ) return new Response(null, { status: 403 });
     const db = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      supabaseSecretKey()!,
       {
         auth: {
           persistSession: false,

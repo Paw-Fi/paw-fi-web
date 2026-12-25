@@ -28,6 +28,10 @@ const strangers = [
     Authorization: `Bearer ${forgedJwt({ sub: VICTIM, role: "authenticated", exp: 4102444800 })}` }],
   ["a forged service token", { Authorization: `Bearer ${forgedJwt({ role: "service_role", exp: 4102444800 })}` }],
   ["a wrong internal key", { "X-Moneko-Internal-Key": `${INTERNAL_KEY}x`, "X-Internal-Service-Secret": `${INTERNAL_KEY}x` }],
+  ["the old service key itself, wherever a caller can put it", {
+    Authorization: "Bearer invalid-legacy-service-role-key", apikey: "invalid-legacy-service-role-key",
+    "X-Moneko-Internal-Key": "invalid-legacy-service-role-key", "X-Internal-Service-Secret": "invalid-legacy-service-role-key",
+  }],
 ];
 
 const OTHER = "22222222-2222-4222-8222-222222222222";

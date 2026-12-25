@@ -15,6 +15,7 @@ import {
   returnBotLinkAttempt,
   tooManyBotLinkAttemptsResponse,
 } from "../shared/bot-link-attempts.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface UserContactRow {
   id: string;
@@ -147,7 +148,7 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
   }
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey()!;
   const TWILIO_ACCOUNT_SID = Deno.env.get("TWILIO_ACCOUNT_SID")!;
   const TWILIO_AUTH_TOKEN = Deno.env.get("TWILIO_AUTH_TOKEN")!;
   const TWILIO_MESSAGING_SERVICE_SID = Deno.env.get(

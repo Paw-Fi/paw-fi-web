@@ -1,3 +1,4 @@
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 // pSEO Manager Supabase Function
 // This function handles programmatic SEO data operations including:
 // - Reading SEO page data by slug
@@ -32,7 +33,7 @@ import {
 // Create a single Supabase client for all functions
 const getSupabaseClient = () => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const supabaseServiceKey = supabaseSecretKey() || '';
   
   console.log('🔧 Creating Supabase client with URL:', supabaseUrl.substring(0, 20) + '...');
   

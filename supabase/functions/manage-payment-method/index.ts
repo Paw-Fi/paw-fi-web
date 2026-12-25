@@ -4,6 +4,7 @@ import Stripe from "https://esm.sh/stripe@13.10.0";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Initialize Stripe with your secret key - using latest API version
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
@@ -12,7 +13,7 @@ const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const supabaseKey = supabaseSecretKey() || "";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 serve(withEdgeErrorReporting("manage-payment-method", withCors(async (req) => {

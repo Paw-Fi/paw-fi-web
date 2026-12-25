@@ -10,6 +10,7 @@ import {
   persistCanonicalMerchant,
   resolveMerchant,
 } from "../shared/merchant-resolver.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 function response(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -27,7 +28,7 @@ Deno.serve(withEdgeErrorReporting("merchant-logo-bootstrap", async (req) => {
     return response({ error: "Method not allowed" }, 405);
   }
   const url = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = supabaseSecretKey();
   const logoKey = Deno.env.get("LOGO_DEV_SECRET_KEY");
   if (!url || !serviceRoleKey || !logoKey) {
     return response({ error: "Server configuration error" }, 500);

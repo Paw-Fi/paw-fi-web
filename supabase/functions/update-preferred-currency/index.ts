@@ -9,6 +9,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
+import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Types
 interface SetBudgetRequest {
@@ -34,8 +35,8 @@ Deno.serve(withEdgeErrorReporting("update-preferred-currency", withCors(async (r
   if (req.method !== "POST") return errorResponse("Method not allowed", 405);
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const SUPABASE_ANON_KEY = supabasePublishableKey();
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return errorResponse("Server not configured", 500);

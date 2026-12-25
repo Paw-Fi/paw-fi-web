@@ -44,6 +44,7 @@ import {
   purchaseOwnershipConflictMessage,
   shouldEnforceAppStoreOwnershipBinding,
 } from "../shared/iap-ownership.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 type Platform = "ios" | "android";
 
@@ -306,7 +307,7 @@ function isFreeTrialTransaction(
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const supabaseServiceRoleKey = supabaseSecretKey() || "";
 if (!supabaseUrl || !supabaseServiceRoleKey) {
   throw new Error("Missing required SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY");
 }

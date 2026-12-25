@@ -84,6 +84,7 @@ import {
   loadUserCurrency,
   normalizePreferredCurrency,
 } from "../shared/user-preferred-currency.ts";
+import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // --- Constants & Types ---
 
@@ -536,8 +537,8 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
     "TWILIO_MESSAGING_SERVICE_SID",
   );
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+  const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
+  const SUPABASE_ANON_KEY = supabasePublishableKey();
   const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
   const WHATSAPP_DEBUG =
     (Deno.env.get("WHATSAPP_DEBUG") || "").toUpperCase() === "TRUE";

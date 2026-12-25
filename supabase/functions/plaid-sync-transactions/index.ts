@@ -44,9 +44,10 @@ import {
   requiresPlaidRelinkForError,
   resolvePlaidRelinkStateForError,
 } from "../shared/plaid-update-mode.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const SUPABASE_SERVICE_ROLE_KEY = supabaseSecretKey();
 const MANUAL_SYNC_COOLDOWN_HOURS = 24;
 const POSTGRES_STATEMENT_TIMEOUT_CODE = "57014";
 const SYNC_LOCK_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;

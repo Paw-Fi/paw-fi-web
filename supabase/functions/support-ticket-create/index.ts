@@ -7,6 +7,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface AttachmentPayload {
   base64: string;
@@ -32,7 +33,7 @@ const BUCKET_ID = "support-attachments";
 const RETRY_WINDOW_MS = 30 * 60 * 1000;
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const supabaseServiceRoleKey = supabaseSecretKey() ?? "";
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 

@@ -6,6 +6,7 @@ import { authenticateUser } from "../shared/auth.ts";
 import { type EmailOptions, sendEmail } from "../shared/email-service.ts";
 import { buildTicketClosedEmail } from "../shared/ticket-closed-email.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface SendEmailRawRequest {
   template?: "ticket_closed";
@@ -22,7 +23,7 @@ interface SendEmailRawRequest {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const supabaseServiceRoleKey = supabaseSecretKey() ?? "";
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
   auth: {

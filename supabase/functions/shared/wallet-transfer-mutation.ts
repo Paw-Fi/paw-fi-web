@@ -9,6 +9,7 @@ import {
   reportEdgeFunctionError,
   reportEdgeFunctionErrorInBackground,
 } from "./edge-error-alert.ts";
+import { supabaseSecretKey } from "./supabase-keys.ts";
 
 // create-, update- and delete-wallet-transfer validate the request here and
 // write through `mutate_wallet_transfer_v2`: both legs and the optional fee
@@ -467,7 +468,7 @@ export async function handleWalletTransferMutation(
     );
   }
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = supabaseSecretKey();
   if (!url || !key) {
     return jsonResponse(
       {

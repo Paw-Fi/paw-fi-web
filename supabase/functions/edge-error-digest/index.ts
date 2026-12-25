@@ -8,6 +8,7 @@ import {
 import { runEdgeErrorDigest } from "./digest.ts";
 import { readAlertPolicy } from "./policy.ts";
 import { createSupabaseDigestStore } from "./store.ts";
+import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Scheduled every minute by the edge-error-digest cron job with the internal
 // service secret (20261220090000). The digest's own failures are recorded as
@@ -28,7 +29,7 @@ Deno.serve(
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleKey = supabaseSecretKey();
     if (!supabaseUrl || !serviceRoleKey) {
       console.error("[edge-error-digest] Missing Supabase config");
       return json({ error: "Server not configured" }, 500);
