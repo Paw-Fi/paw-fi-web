@@ -14,10 +14,18 @@ import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
 import { getLocalDate, getLocalTimeMinutes } from "../shared/timezone.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
-interface ContactRow {
+/** Somebody who may be reminded, with everything the rules below ask for. */
+interface ReminderPerson {
   user_id: string;
   preferred_timezone: string | null;
-  created_at?: string;
+  last_created_at: string | null;
+  last_amount_cents: number | null;
+  last_currency: string | null;
+  last_category: string | null;
+  last_source: string | null;
+  last_raw_text: string | null;
+  reminder_count: number | string | null;
+  last_reminder_at: string | null;
 }
 
 function sleep(ms: number) {
@@ -37,13 +45,6 @@ function isTransientTransportError(error: unknown) {
     message.includes("error code 502") ||
     message.includes("cloudflare")
   );
-}
-
-function isMissingFunctionError(error: unknown) {
-  const errorLike = error as { code?: string; message?: string };
-  if (errorLike?.code === "PGRST202") return true;
-  const message = String(errorLike?.message || "").toLowerCase();
-  return message.includes("could not find the function");
 }
 
 async function runWithRetry<T>(
@@ -72,31 +73,6 @@ async function runWithRetry<T>(
   }
 
   return lastResult;
-}
-
-interface LastExpenseRow {
-  user_id: string;
-  last_created_at: string | null;
-  last_amount_cents: number | null;
-  last_currency: string | null;
-  last_category: string | null;
-  last_source: string | null;
-  last_raw_text: string | null;
-}
-
-interface ReminderStats {
-  count: number;
-  last_at: string;
-}
-
-interface ReminderUserRow {
-  user_id: string | null;
-}
-
-interface ReminderStatsRow {
-  user_id: string | null;
-  reminder_count: number | string | null;
-  last_at: string | null;
 }
 
 interface RetryResult<T> {
@@ -256,51 +232,9 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
     const slotMins = Math.min(60, Math.max(1, Number(body.slotMins ?? 60))); // 60 = top-of-hour, set 15/30 if cron supports
     const slotCount = Math.max(1, Math.floor(60 / slotMins));
 
-    // Fetch latest contact per user (to get timezone)
-    const { data: contactRows, error: contactErr } = await supabase
-      .from("user_contacts")
-      .select("user_id, preferred_timezone, created_at")
-      .not("user_id", "is", null)
-      .order("created_at", { ascending: false })
-      .limit(10000);
-
-    if (contactErr) {
-      console.error(
-        "[expense-daily-nudges] user_contacts select error",
-        contactErr,
-      );
-      await reportEdgeFunctionError({
-        functionName: "expense-daily-nudges",
-        error: contactErr,
-        code: "NUDGE_CONTACTS_LOAD_FAILED",
-        phase: "load_user_contacts",
-        context: {
-          step: "load_user_contacts",
-        },
-      });
-      return new Response(
-        JSON.stringify({ error: "Failed to load contacts" }),
-        {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
-    // Deduplicate by user_id, keep most recent
-    const latestByUser = new Map<string, ContactRow>();
-    for (const row of (contactRows || []) as ContactRow[]) {
-      if (!row.user_id) continue;
-      if (!latestByUser.has(row.user_id)) latestByUser.set(row.user_id, row);
-    }
-
-    const last24hIso = new Date(
+    const quietSinceIso = new Date(
       now.getTime() - minHoursBetween * 60 * 60 * 1000,
     ).toISOString();
-    const userIds = Array.from(latestByUser.keys());
-    const recentReminderUsers = new Set<string>();
-    const lastExpenseByUser = new Map<string, LastExpenseRow>();
-    const reminderStatsByUser = new Map<string, ReminderStats>();
     const statsLookbackDays = 30;
     const softPauseAfter = 4;
     const softPauseDays = 7;
@@ -308,267 +242,56 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
     const statsSinceIso = new Date(
       now.getTime() - statsLookbackDays * 24 * 60 * 60 * 1000,
     ).toISOString();
-    // Keep PostgREST `in(...)` query strings small to avoid transport/proxy URL limits.
-    const chunkSize = 120;
-    let recentReminderGuardFailed = false;
-    // Optional inputs: a failed chunk is used without them, which can nudge a
-    // user who logged recently or ignore the reminder pause. Aggregated into
-    // one report per run.
-    let lastExpenseFailedChunks = 0;
-    let reminderStatsFailedChunks = 0;
-    let firstDegradedError: unknown = null;
+
+    // Everybody who neither logged an expense nor got this reminder since
+    // `quietSinceIso`: the only ones who can be due now. Only the 5,000 newest
+    // accounts, as before: the API never answered with more contacts.
+    const {
+      data: people,
+      error: peopleErr,
+      attempts: peopleAttempts,
+    } = await runWithRetry<ReminderPerson[]>(
+      () =>
+        supabase.rpc("get_log_expense_reminder_people_v1", {
+          p_people: 5000,
+          p_quiet_since: quietSinceIso,
+          p_stats_since: statsSinceIso,
+        }),
+      3,
+    );
     const runContext = {
       runStartedAt,
-      userIdsCount: userIds.length,
+      peopleCount: people?.length ?? 0,
       minHoursBetween,
       slotMins,
-      chunkSize,
       quietStart,
       quietEnd,
       allowedHoursCount: allowedHours.length,
-      last24hIso,
+      quietSinceIso,
       statsSinceIso,
     };
 
-    for (let i = 0; i < userIds.length; i += chunkSize) {
-      const chunk = userIds.slice(i, i + chunkSize);
-      const chunkContext = {
-        chunkStart: i,
-        chunkLength: chunk.length,
-        chunkSize,
-      };
-
-      let reminderRows: ReminderUserRow[] = [];
-      let reminderErr: unknown = null;
-
-      const reminderRpcResult = await runWithRetry<ReminderUserRow[]>(
-        () =>
-          supabase.rpc("get_recent_log_expense_reminder_users", {
-            p_user_ids: chunk,
-            p_since: last24hIso,
-          }),
-        3,
-      );
-
-      const reminderFallbackReason = reminderRpcResult.error
-        ? isMissingFunctionError(reminderRpcResult.error)
-          ? "rpc_missing"
-          : isTransientTransportError(reminderRpcResult.error)
-            ? "rpc_transient"
-            : "rpc_error"
-        : null;
-
-      if (reminderRpcResult.error) {
-        const fallbackChunkSize = 25;
-        const fallbackRows: ReminderUserRow[] = [];
-        let fallbackChunksTried = 0;
-
-        for (let j = 0; j < chunk.length; j += fallbackChunkSize) {
-          fallbackChunksTried++;
-          const fallbackChunk = chunk.slice(j, j + fallbackChunkSize);
-          const fallbackResult = await runWithRetry<ReminderUserRow[]>(() =>
-            supabase
-              .from("notification_events")
-              .select("user_id")
-              .eq("event_type", "log_expense_reminder")
-              .gte("created_at", last24hIso)
-              .in("user_id", fallbackChunk),
-          );
-          if (fallbackResult.error) {
-            reminderErr = {
-              cause: fallbackResult.error,
-              mode: "fallback_get",
-              fallbackChunkStart: j,
-              fallbackChunkLength: fallbackChunk.length,
-              fallbackChunkSize,
-              fallbackChunksTried,
-              fallbackAttempts: fallbackResult.attempts,
-            };
-            break;
-          }
-          fallbackRows.push(
-            ...((fallbackResult.data || []) as ReminderUserRow[]),
-          );
-        }
-
-        reminderRows = fallbackRows;
-      } else {
-        reminderErr = reminderRpcResult.error;
-        reminderRows = (reminderRpcResult.data || []) as ReminderUserRow[];
-      }
-
-      if (reminderErr) {
-        // If this guard is incomplete, we can create duplicates on the next cron tick.
-        // Fail the run so the next invocation can retry with complete data.
-        const reminderErrObject =
-          reminderErr && typeof reminderErr === "object"
-            ? (reminderErr as Record<string, unknown>)
-            : null;
-        const reminderRootError = reminderErrObject?.cause || reminderErr;
-        console.error(
-          "[expense-daily-nudges] recent reminder batch error",
-          reminderErr,
-        );
-        // Transport failures after retries recover on the next hourly run.
-        const isTransient = isTransientTransportError(reminderRootError);
-        await reportEdgeFunctionError({
-          functionName: "expense-daily-nudges",
-          error: reminderRootError,
-          severity: isTransient ? "warning" : "error",
-          code: "RECENT_REMINDER_GUARD_FAILED",
-          phase: "load_recent_reminders",
-          retryable: isTransient,
-          persistence: "not_persisted",
-          context: {
-            step: "load_recent_reminders",
-            operation: "recent_reminder_guard",
-            lookupMode: reminderRpcResult.error ? "fallback_get" : "rpc",
-            fallbackReason: reminderFallbackReason,
-            rpcAttempts: reminderRpcResult.attempts,
-            isRpcMissingFunctionError:
-              !!reminderRpcResult.error &&
-              isMissingFunctionError(reminderRpcResult.error),
-            isTransportError: isTransientTransportError(reminderRootError),
-            fallbackChunkStart: reminderErrObject?.fallbackChunkStart,
-            fallbackChunkLength: reminderErrObject?.fallbackChunkLength,
-            fallbackChunkSize: reminderErrObject?.fallbackChunkSize,
-            fallbackChunksTried: reminderErrObject?.fallbackChunksTried,
-            fallbackAttempts: reminderErrObject?.fallbackAttempts,
-            ...runContext,
-            ...chunkContext,
-          },
-        });
-        recentReminderGuardFailed = true;
-        break;
-      }
-
-      (reminderRows || []).forEach((row: { user_id: string | null }) => {
-        if (row?.user_id) recentReminderUsers.add(row.user_id);
+    if (peopleErr) {
+      // Nobody is reminded without knowing about recent reminders. The next run
+      // tries again: everybody's time matches two runs.
+      console.error("[expense-daily-nudges] people load error", peopleErr);
+      const isTransient = isTransientTransportError(peopleErr);
+      await reportEdgeFunctionError({
+        functionName: "expense-daily-nudges",
+        error: peopleErr,
+        severity: isTransient ? "warning" : "error",
+        code: "NUDGE_PEOPLE_LOAD_FAILED",
+        phase: "load_people",
+        retryable: isTransient,
+        persistence: "not_persisted",
+        context: {
+          step: "load_people",
+          attempts: peopleAttempts,
+          ...runContext,
+        },
       });
-
-      const {
-        data: lastExpenseRows,
-        error: lastExpenseErr,
-        attempts: lastExpenseAttempts,
-      } = await runWithRetry<LastExpenseRow[]>(() =>
-        supabase.rpc("get_last_expense_per_user", { p_user_ids: chunk }),
-      );
-
-      if (lastExpenseErr) {
-        console.warn(
-          "[expense-daily-nudges] last expense batch error",
-          lastExpenseErr,
-        );
-        lastExpenseFailedChunks++;
-        firstDegradedError ??= lastExpenseErr;
-      }
-
-      (lastExpenseRows || []).forEach((row: LastExpenseRow) => {
-        if (row?.user_id) {
-          lastExpenseByUser.set(row.user_id, row);
-        }
-      });
-
-      let reminderStatsRows: ReminderStatsRow[] = [];
-      let reminderStatsErr: unknown = null;
-
-      const reminderStatsRpcResult = await runWithRetry<ReminderStatsRow[]>(
-        () =>
-          supabase.rpc("get_log_expense_reminder_stats", {
-            p_user_ids: chunk,
-            p_since: statsSinceIso,
-          }),
-      );
-
-      if (reminderStatsRpcResult.error) {
-        const fallbackChunkSize = 25;
-        const statsAccumulator = new Map<string, ReminderStats>();
-        let fallbackChunksTried = 0;
-
-        for (let j = 0; j < chunk.length; j += fallbackChunkSize) {
-          fallbackChunksTried++;
-          const fallbackChunk = chunk.slice(j, j + fallbackChunkSize);
-          const fallbackResult = await runWithRetry<
-            Array<{ user_id: string | null; created_at: string | null }>
-          >(() =>
-            supabase
-              .from("notification_events")
-              .select("user_id, created_at")
-              .eq("event_type", "log_expense_reminder")
-              .gte("created_at", statsSinceIso)
-              .in("user_id", fallbackChunk),
-          );
-
-          if (fallbackResult.error) {
-            reminderStatsErr = {
-              cause: fallbackResult.error,
-              mode: "fallback_get",
-              fallbackChunkStart: j,
-              fallbackChunkLength: fallbackChunk.length,
-              fallbackChunkSize,
-              fallbackChunksTried,
-              fallbackAttempts: fallbackResult.attempts,
-            };
-            break;
-          }
-
-          (fallbackResult.data || []).forEach(
-            (row: { user_id: string | null; created_at: string | null }) => {
-              if (!row?.user_id || !row?.created_at) return;
-              const existing = statsAccumulator.get(row.user_id) || {
-                count: 0,
-                last_at: row.created_at,
-              };
-              existing.count += 1;
-              if (!existing.last_at || row.created_at > existing.last_at) {
-                existing.last_at = row.created_at;
-              }
-              statsAccumulator.set(row.user_id, existing);
-            },
-          );
-        }
-
-        reminderStatsRows = Array.from(statsAccumulator.entries()).map(
-          ([userId, stats]) => ({
-            user_id: userId,
-            reminder_count: stats.count,
-            last_at: stats.last_at,
-          }),
-        );
-      } else {
-        reminderStatsErr = reminderStatsRpcResult.error;
-        reminderStatsRows = (reminderStatsRpcResult.data ||
-          []) as ReminderStatsRow[];
-      }
-
-      if (reminderStatsErr) {
-        console.warn(
-          "[expense-daily-nudges] reminder stats batch error",
-          reminderStatsErr,
-        );
-        reminderStatsFailedChunks++;
-        const statsErrObject = typeof reminderStatsErr === "object"
-          ? (reminderStatsErr as Record<string, unknown>)
-          : null;
-        firstDegradedError ??= statsErrObject?.cause ?? reminderStatsErr;
-      }
-
-      (reminderStatsRows || []).forEach((row: ReminderStatsRow) => {
-        if (!row?.user_id || !row?.last_at) return;
-        const parsedCount = Number(row.reminder_count || 0);
-        reminderStatsByUser.set(row.user_id, {
-          count: Number.isFinite(parsedCount) ? parsedCount : 0,
-          last_at: row.last_at,
-        });
-      });
-    }
-
-    if (recentReminderGuardFailed) {
       return new Response(
-        JSON.stringify({
-          error:
-            "Failed to load recent reminders; aborting to avoid duplicates",
-        }),
+        JSON.stringify({ error: "Failed to load the people to remind" }),
         {
           status: 500,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -576,54 +299,28 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
       );
     }
 
-    if (firstDegradedError) {
-      await reportEdgeFunctionError({
-        functionName: "expense-daily-nudges",
-        error: firstDegradedError,
-        code: "NUDGE_INPUTS_DEGRADED",
-        phase: "load_nudge_inputs",
-        recovery: "degraded",
-        context: {
-          lastExpenseFailedChunks,
-          reminderStatsFailedChunks,
-          ...runContext,
-        },
-      });
-    }
-
     let toInsert: any[] = [];
     let scanned = 0;
     let skippedHour = 0;
-    let skippedRecentExpense = 0;
-    let skippedRecentReminder = 0;
     let cadenceSkipped = 0;
     let softPauseSkipped = 0;
 
-    for (const [userId, contact] of latestByUser.entries()) {
+    for (const person of people ?? []) {
       scanned++;
-      const tz = contact.preferred_timezone || "UTC";
+      const userId = person.user_id;
+      const tz = person.preferred_timezone || "UTC";
       const { hour: localHour, minute: localMinute } = getLocalHM(tz, now);
 
-      // Skip if a reminder was sent in last 24h
-      if (recentReminderUsers.has(userId)) {
-        skippedRecentReminder++;
-        continue;
-      }
-
       let inactivityDays = 9999;
-      let recentWithin24h = false;
       let anchorHour: number | null = null;
       let anchorSlot: number = 0;
-      const lastExpense = lastExpenseByUser.get(userId);
-      const lastExpenseAt = lastExpense?.last_created_at || null;
+      const lastExpenseAt = person.last_created_at;
       if (lastExpenseAt) {
         const lastTs = new Date(lastExpenseAt).getTime();
         inactivityDays = Math.max(
           1,
           Math.floor((now.getTime() - lastTs) / (1000 * 60 * 60 * 24)),
         );
-        recentWithin24h =
-          now.getTime() - lastTs < minHoursBetween * 60 * 60 * 1000;
         // derive local hour/min from last expense
         const lastHM = getLocalHM(tz, new Date(lastExpenseAt));
         anchorHour = findNearestAllowedHour(lastHM.hour, allowedHours);
@@ -633,18 +330,9 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
         anchorSlot = (baseSlot + jitterSlots) % slotCount;
       }
 
-      if (recentWithin24h) {
-        skippedRecentExpense++;
-        continue;
-      }
-
-      const reminderStats = reminderStatsByUser.get(userId);
-      if (
-        reminderStats &&
-        reminderStats.count >= softPauseAfter &&
-        reminderStats.last_at
-      ) {
-        const lastReminderTs = new Date(reminderStats.last_at).getTime();
+      const reminderCount = Number(person.reminder_count || 0);
+      if (reminderCount >= softPauseAfter && person.last_reminder_at) {
+        const lastReminderTs = new Date(person.last_reminder_at).getTime();
         const lastExpenseTs = lastExpenseAt
           ? new Date(lastExpenseAt).getTime()
           : null;
@@ -652,7 +340,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
           lastExpenseTs !== null && lastExpenseTs > lastReminderTs;
         if (!hasPostReminderExpense) {
           // Stop sending entirely after repeated ignored reminders.
-          if (reminderStats.count >= hardPauseAfter) {
+          if (reminderCount >= hardPauseAfter) {
             softPauseSkipped++;
             continue;
           }
@@ -720,16 +408,12 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
         quiet_end: quietEnd,
       };
 
-      if (lastExpense?.last_amount_cents != null)
-        payload.last_amount_cents = lastExpense.last_amount_cents;
-      if (lastExpense?.last_currency)
-        payload.last_currency = lastExpense.last_currency;
-      if (lastExpense?.last_category)
-        payload.last_category = lastExpense.last_category;
-      if (lastExpense?.last_source)
-        payload.last_source = lastExpense.last_source;
-      if (lastExpense?.last_raw_text)
-        payload.last_raw_text = lastExpense.last_raw_text;
+      if (person.last_amount_cents != null)
+        payload.last_amount_cents = person.last_amount_cents;
+      if (person.last_currency) payload.last_currency = person.last_currency;
+      if (person.last_category) payload.last_category = person.last_category;
+      if (person.last_source) payload.last_source = person.last_source;
+      if (person.last_raw_text) payload.last_raw_text = person.last_raw_text;
 
       toInsert.push({
         user_id: userId,
@@ -762,8 +446,6 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
             toInsertCount: toInsert.length,
             scanned,
             skippedHour,
-            skippedRecentExpense,
-            skippedRecentReminder,
             cadenceSkipped,
             softPauseSkipped,
             ...runContext,
@@ -781,8 +463,6 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
         inserted,
         skipped: {
           hour: skippedHour,
-          recentExpense: skippedRecentExpense,
-          recentReminder: skippedRecentReminder,
           cadence: cadenceSkipped,
           softPause: softPauseSkipped,
         },

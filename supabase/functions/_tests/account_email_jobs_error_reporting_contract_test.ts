@@ -80,11 +80,9 @@ Deno.test("financial reset storage cleanup failure is reported", async () => {
   assertStringIncludes(code, '"CLEANUP_JOB_NOT_CLAIMABLE" },\n      409');
 });
 
-Deno.test("daily nudges report degraded inputs once per run", async () => {
+Deno.test("daily nudges report once when the people cannot be loaded", async () => {
   const code = await source("expense-daily-nudges");
-  assertStringIncludes(code, '"NUDGE_INPUTS_DEGRADED"');
-  assertStringIncludes(code, "lastExpenseFailedChunks++");
-  assertStringIncludes(code, "reminderStatsFailedChunks++");
+  assert(code.split('"NUDGE_PEOPLE_LOAD_FAILED"').length === 2);
 });
 
 Deno.test("send-email logs no recipient addresses", async () => {
