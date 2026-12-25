@@ -490,8 +490,8 @@ async function handleRequest(req: Request): Promise<Response> {
       request?.status === "pending" &&
       typeof request.verificationId === "string"
     ) {
-      const { buildSenderVerificationEmail } = await import("../shared/email-sender-verification-email.ts");
-      const email = buildSenderVerificationEmail({
+      const mail = await import("../shared/email-sender-verification-email.ts");
+      const email = mail.buildSenderVerificationEmail({
         accountEmail: authEmail,
         token,
       });

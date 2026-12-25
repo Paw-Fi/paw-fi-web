@@ -42,6 +42,7 @@ const REAL_MODULES = [
   "shared/recurrence-anchor.ts",
   "shared/edge-error-request-scope.ts",
   "shared/supabase-keys.ts",
+  "shared/native-fetch.ts",
 ].map((path) => new URL(path, functionsDir).href);
 
 /** Never reached by a personal, manually entered, non-recurring edit. */

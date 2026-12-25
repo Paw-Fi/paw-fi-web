@@ -90,22 +90,56 @@ test("the fetch replacement of the Supabase client stays away", () => {
   for (const [from, to] of replaced) assert.equal(to, "./shared/native-fetch.ts", from);
 });
 
-test("every import that waits until it is needed is part of the deployed function", () => {
-  // How `supabase functions deploy` finds the files to upload (importPathPattern
-  // in the CLI): it only sees a path written directly between the parentheses.
-  const deployed = /import\(\s*['"](.*?)['"]\)/;
-  let count = 0;
-  for (const name of functions) loadedAtStart(name);
-  for (const [file, { later }] of parsed) {
-    for (const { specifier, code } of later) {
-      const place = `${relative(root, file)}: ${code}`;
-      assert.ok(specifier, `${place} has no fixed path`);
-      if (!specifier.startsWith(".")) continue;
-      count += 1;
-      assert.equal(code.match(deployed)?.[1], specifier, place);
-      assert.ok(existsSync(join(dirname(file), specifier)), place);
-      if (specifier.endsWith(".ts")) importsOf(join(dirname(file), specifier));
+test("the deploy tool uploads every file a function needs", () => {
+  // It finds them by text, starting at the entry point (importPathPattern and
+  // WalkImportPaths in the Supabase CLI): a later import only when `)` directly
+  // follows its path, and nothing that only import_map.json or a remote module
+  // names. A file it misses makes the deployment fail, or the function later on.
+  const importPath =
+    /(?:import|export)\s+(?:type\s+)?(?:{[^{}]+}|.*?)\s*(?:from)?\s*['"](.*?)['"]|import\(\s*['"](.*?)['"]\)/gi;
+  const { imports } = JSON.parse(readFileSync(join(root, "import_map.json"), "utf8"));
+  const mapped = (specifier, file) => {
+    const target = Object.entries(imports).find(([from]) => specifier.startsWith(from));
+    if (target) specifier = target[1] + specifier.slice(target[0].length);
+    if (!specifier.startsWith(".")) return null;
+    return target ? join(root, specifier) : join(dirname(file), specifier);
+  };
+  const walk = (name, filesOf) => {
+    const seen = new Set();
+    const todo = [join(root, name, "index.ts")];
+    while (todo.length) {
+      const file = todo.pop();
+      if (seen.has(file)) continue;
+      seen.add(file);
+      if (file.endsWith(".ts")) todo.push(...filesOf(file));
     }
+    return seen;
+  };
+  const remembered = (filesOf, known = new Map()) => (file) => {
+    if (!known.has(file)) known.set(file, filesOf(file));
+    return known.get(file);
+  };
+  const foundByText = remembered((file) =>
+    [...readFileSync(file, "utf8").matchAll(importPath)]
+      .map((match) => mapped((match[1] || match[2] || "").trim(), file))
+      .filter((path) => path && existsSync(path)));
+  let laterImports = 0;
+  const needed = remembered((file) => {
+    const { atStart, later } = importsOf(file);
+    for (const { specifier, code } of later) assert.ok(specifier, `${relative(root, file)}: ${code} has no fixed path`);
+    const specifiers = [...atStart, ...later.map(({ specifier }) => specifier)];
+    laterImports += later.filter(({ specifier }) => specifier.startsWith(".")).length;
+    // The client itself names the package import_map.json replaces with a file.
+    if (specifiers.some((specifier) => specifier.startsWith("https://esm.sh/@supabase/supabase-js@")))
+      specifiers.push(Object.keys(imports).find((from) => from.startsWith("https://esm.sh/@supabase/node-fetch@")));
+    return specifiers.map((specifier) => mapped(specifier, file)).filter(Boolean);
+  });
+  const missing = {};
+  for (const name of functions) {
+    const uploaded = walk(name, foundByText);
+    for (const file of walk(name, needed))
+      if (!uploaded.has(file)) (missing[relative(root, file)] ??= []).push(name);
   }
-  assert.ok(count >= 5, `${count} later imports`);
+  assert.deepEqual(missing, {});
+  assert.ok(laterImports >= 5, `${laterImports} later imports`);
 });
