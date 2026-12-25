@@ -3,6 +3,7 @@
 // so the lines no longer add up to the expense; update-expense then refused
 // every change of amount, currency or payer with a server error. The edit now
 // divides the amount among those who are left, as when a member leaves.
+// Someone who only left the Space keeps their part (20261228160000).
 // The whole shipped schema runs in-process, with the real split helper.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -109,6 +110,26 @@ test("an expense that included a deleted account: an amount edit divides it amon
   assert.deepEqual(await linesOf(db, untouched), { [ana]: 300, [ben]: 300 }, "an expense nobody edits keeps its lines");
   assert.equal(await owes(db, space, ben, ana), 4500 + 267 + 3000 + 400 + parts[ben] - 300);
   assert.equal(await owes(db, space, ana, ben), -(4500 + 267 + 3000 + 400 + parts[ben] - 300), "both see the same");
+});
+
+test("an expense that included someone who left the Space: an amount edit keeps their part and who paid", async (t) => {
+  const { db, ana, ben, cat, space } = await world(t);
+  const equal = await save(db, space, ana, "equal", [[ana, 3000], [ben, 3000], [cat, 3000]]);
+  const percent = await save(db, space, ana, "percentage", [[ana, 3000, 50], [ben, 1500, 25], [cat, 1500, 25]]);
+  const shares = await save(db, space, ana, "shares", [[ana, 400, 2], [ben, 200, 1], [cat, 200, 1]]);
+  const paidByCat = await save(db, space, cat, "amount", [[ana, 1000], [ben, 2000], [cat, 3000]]);
+  await db.query("delete from public.household_members where household_id = $1 and user_id = $2", [space, cat]);
+
+  for (const [saved, cents, payer, expected] of [
+    [equal, 12000, ana, { [ana]: 4000, [ben]: 4000, [cat]: 4000 }],
+    [percent, 9000, ana, { [ana]: [4500, 50], [ben]: [2250, 25], [cat]: [2250, 25] }],
+    [shares, 1200, ana, { [ana]: [600, 2], [ben]: [300, 1], [cat]: [300, 1] }],
+    [paidByCat, 12000, cat, { [ana]: 2000, [ben]: 4000, [cat]: 6000 }],
+  ]) {
+    assert.equal((await editAmount(db, ana, saved, cents)).ok, true);
+    assert.deepEqual(await linesOf(db, saved), expected);
+    assert.equal((await stored(db, saved)).split.payer_user_id, payer);
+  }
 });
 
 test("a settled expense that included a deleted account stays locked, and what was paid stays paid", async (t) => {

@@ -752,6 +752,42 @@ test("regression: a removed member loses Space access while their expenses, spli
   assert.deepEqual(unwrap(await leaver.client.from("expenses").select("id").eq("id", after.id)), []);
 });
 
+test("regression: only a new amount keeps the stored split of someone who left the Space, paid and left, or deleted the account", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const leaver = await actor();
+  const stayer = await actor();
+  const householdId = await space(owner, [{ who: leaver }, { who: stayer }]);
+  const thirds = (payer) => saveShared(owner, householdId, 9000, {
+    payerUserId: payer.id,
+    customSplits: { splitType: "equal", memberSplits: [owner, leaver, stayer].map(({ id }) => ({ userId: id })) },
+  });
+  const paidByOwner = await thirds(owner);
+  const paidByLeaver = await thirds(leaver);
+  assert.deepEqual(unwrap(await owner.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", leaver.id).select("user_id")), [{ user_id: leaver.id }]);
+
+  const partsAre = async (expense, parts, payer) => assert.deepEqual(
+    (await splitLines(expense.id)).map((line) => [line.user_id, line.cents, line.payer_user_id, line.split_type]),
+    parts.map(([who, cents]) => [who.id, cents, payer.id, "equal"]).sort(([a], [b]) => a < b ? -1 : 1));
+  // Desktop sends the new amount alone. The phone also sends the parts it shows
+  // until then, and says that nobody changed them.
+  const fromPhone = (parts) => ({ reSplitRequested: false, splitUpdate: {
+    splitType: "amount", memberSplits: parts.map(([who, cents]) => ({ userId: who.id, amount: cents / 100 })),
+  } });
+  for (const [expense, payer] of [[paidByOwner, owner], [paidByLeaver, leaver]]) {
+    const fourths = [owner, leaver, stayer].map((who) => [who, 4000]);
+    await ok(owner, "update-expense", { expenseId: expense.id, updates: { amount_cents: 12000 }, ...fromPhone(fourths) });
+    await partsAre(expense, fourths, payer);
+    await ok(owner, "update-expense", { expenseId: expense.id, updates: { amount_cents: 15000 } });
+    await partsAre(expense, [owner, leaver, stayer].map((who) => [who, 5000]), payer);
+  }
+
+  assert.equal(unwrap(await leaver.client.rpc("delete_user_account")).success, true);
+  const halves = [owner, stayer].map((who) => [who, 6000]);
+  await ok(owner, "update-expense", { expenseId: paidByOwner.id, updates: { amount_cents: 12000 }, ...fromPhone(halves) });
+  await partsAre(paidByOwner, halves, owner);
+});
+
 test("regression: households-compute-splits lets only the expense's owner or a Space owner/admin split it, and a refused split writes nothing", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const admin = await actor();
