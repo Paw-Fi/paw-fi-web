@@ -20,24 +20,29 @@
 --      exists on Dev only. Production replaced it long ago by
 --      dispatch_notification_event_v1, which Dev never got; Dev gets it here.
 --
--- 2. Scheduled jobs. Only their command changes; schedule and on/off stay:
+-- 2. Scheduled jobs. Only their command changes, except for the reminders:
 --    - edge-error-digest and plaid-offboarding-cleanup sent the internal key
 --      and, on top, the old key as Bearer. The Bearer goes.
---    - process-invite-reminders sent only the old key. It now sends the
+--    - process-invite-reminders sent only the old key. This job has never
+--      worked on Production (every run was refused), so no reminder has ever
+--      been sent. Reminders start with this release (owner decision): the job
+--      is switched on, and created where it is missing (Dev). It sends the
 --      internal key, which households-process-invite-reminders checks from
---      this release on. This job has never worked on Production (every run
---      was refused), so no reminder has ever been sent. Whether reminders are
---      to start is the owner's decision: until then the job is switched off,
---      which leaves what users see exactly as it is today.
---      Switch on: select cron.alter_job((select jobid from cron.job
---        where jobname = 'process-invite-reminders'), active := true);
+--      this release on; until that function is deployed every run is refused
+--      as before. It runs every hour, not every six: a reminder leaves only
+--      between 8:00 and 22:00 for both sides, and two far time zones share
+--      only two such hours a day. It waits 30 seconds for the answer: a
+--      reminder is counted before it is sent, so a run that is cut off in
+--      between would lose it.
+--      Switch off: select cron.alter_job((select jobid from cron.job
+--        where jobname = 'process-invite-reminders'), active := false);
 --
 --    - bank-sync-processor: Production's job sends the internal key alone
 --      and stays as it is. Dev's own version of that job adds the Vault's
 --      service_role_key as Bearer; it gets Production's headers.
 --
--- A job or webhook that does not exist in a database is left out there (Dev
--- has only one of the three jobs). Without the Vault entries a webhook does
+-- Any other job or webhook that does not exist in a database is left out there
+-- (Dev has only one of the three jobs). Without the Vault entries a webhook does
 -- nothing and writes a warning; it never stops the insert or update.
 --
 -- No row of any table is changed. Each table gets its own short transaction,
@@ -46,7 +51,8 @@
 --
 -- Rollback: drop the two triggers and the function below; the dashboard
 -- webhooks would have to be made again by hand (Database > Webhooks). For the
--- jobs: cron.alter_job with the previous command.
+-- jobs: cron.alter_job with the previous command; the reminders are switched
+-- off as described above.
 
 -- ---------------------------------------------------------------------------
 -- 1. Webhooks
@@ -233,6 +239,26 @@ set local statement_timeout = '60s';
 do $$
 declare
   v_job_id bigint;
+  v_reminders constant text := $command$
+      select
+        case
+          when (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) is null
+            or (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1) is null
+          then null
+          else net.http_post(
+            url := (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) || '/functions/v1/households-process-invite-reminders',
+            headers := jsonb_build_object(
+              'X-Moneko-Internal-Key', (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1),
+              'Content-Type', 'application/json'
+            ),
+            body := jsonb_build_object(
+              'source', 'cron',
+              'max_batch_size', 100
+            ),
+            timeout_milliseconds := 30000
+          )
+        end;
+    $command$;
 begin
   if to_regnamespace('cron') is null then
     raise notice 'cron unavailable; scheduled jobs unchanged';
@@ -284,30 +310,14 @@ begin
   end if;
 
   select jobid into v_job_id from cron.job where jobname = 'process-invite-reminders';
-  if v_job_id is not null then
+  if v_job_id is null then
+    perform cron.schedule('process-invite-reminders', '0 * * * *', v_reminders);
+  else
     perform cron.alter_job(
       job_id := v_job_id,
-      command := $command$
-      select
-        case
-          when (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) is null
-            or (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1) is null
-          then null
-          else net.http_post(
-            url := (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) || '/functions/v1/households-process-invite-reminders',
-            headers := jsonb_build_object(
-              'X-Moneko-Internal-Key', (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1),
-              'Content-Type', 'application/json'
-            ),
-            body := jsonb_build_object(
-              'source', 'cron',
-              'max_batch_size', 100
-            )
-          )
-        end;
-    $command$,
-      -- Never worked so far; stays off until the owner decides (see the top).
-      active := false
+      schedule := '0 * * * *',
+      command := v_reminders,
+      active := true
     );
   end if;
 

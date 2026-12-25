@@ -160,22 +160,25 @@ test("a failing request never stops the sign-up", async (t) => {
   assert.equal((await db.query("select count(*)::int as n from public.users where id = $1", [user])).rows[0].n, 1);
 });
 
-test("the three jobs keep their schedule and stop reading the old key; invite reminders stay off", async (t) => {
+test("the three jobs stop reading the old key; two keep their schedule, invite reminders run every hour", async (t) => {
   const db = await production(t);
+  // Also where somebody had switched it off.
+  await db.exec("update cron.job set active = false where jobname = 'process-invite-reminders'");
   const commandsBefore = (await db.query("select jobname, schedule, active, command from cron.job order by jobname")).rows;
-  const before = commandsBefore.map(({ jobname, schedule, active }) => ({ jobname, schedule, active }));
   await applyMigration(db, MIGRATION);
 
   const after = (await db.query("select jobname, schedule, active, command from cron.job order by jobname")).rows;
-  assert.deepEqual(after.map(({ jobname, schedule }) => [jobname, schedule]), before.map(({ jobname, schedule }) => [jobname, schedule]));
+  // A reminder leaves only when it is between 8:00 and 22:00 for both sides: two far time zones may
+  // share two hours a day, which a run every six hours would miss.
+  assert.deepEqual(after.map(({ jobname, schedule }) => [jobname, schedule]), commandsBefore.map(({ jobname, schedule }) =>
+    [jobname, jobname === "process-invite-reminders" ? "0 * * * *" : schedule]));
   for (const { jobname, command, active } of after) {
     if (!(jobname in oldJobs)) continue;
     assert(!command.includes("service_role_key"), `${jobname} still reads the old key`);
     assert(!command.includes("Authorization"), `${jobname} still sends a Bearer`);
     assert(command.includes("'internal_service_secret'"), `${jobname} sends the internal key`);
     assert(command.includes("X-Moneko-Internal-Key"), jobname);
-    // The job that never worked is not switched on by the way.
-    assert.equal(active, jobname !== "process-invite-reminders", jobname);
+    assert.equal(active, true, jobname);
   }
   // Every other job is untouched, also the bank job, which already sends the internal key alone.
   const others = async (list) => list.filter(({ jobname }) => !(jobname in oldJobs));
@@ -215,23 +218,34 @@ test("a database like Dev's (one job, the old push webhook, no push function) ge
   const [schedule, command] = oldJobs["plaid-offboarding-cleanup"];
   await db.query("select cron.schedule('plaid-offboarding-cleanup', $1, $2)", [schedule, command]);
   await db.query("select cron.schedule('bank-sync-processor', $1, $2)", bankJob.dev);
-  const jobsBefore = (await db.query("select jobname from cron.job order by 1")).rows;
+  const jobs = async () => (await db.query("select jobname from cron.job order by 1")).rows.map(({ jobname }) => jobname);
+  const jobsBefore = await jobs();
   // Dev's Vault today.
   await vault(db, { supabase_url: BASE, service_role_key: SECRET_KEY });
 
   await applyMigration(db, MIGRATION);
 
   for (const def of await triggerDefinitions(db)) assert(!def.includes(OLD_KEY) && !def.includes("supabase_functions.http_request"), def);
-  assert.deepEqual((await db.query("select jobname from cron.job order by 1")).rows, jobsBefore, "no job is created");
+  assert.deepEqual(await jobs(), [...jobsBefore, "process-invite-reminders"].sort(), "only the invite reminders are created");
   const { rows: [job] } = await db.query("select command, active from cron.job where jobname = 'plaid-offboarding-cleanup'");
   assert(!job.command.includes("service_role_key") && job.active);
+  const { rows: [invites] } = await db.query("select schedule, command, active from cron.job where jobname = 'process-invite-reminders'");
+  assert.deepEqual([invites.schedule, invites.active], ["0 * * * *", true]);
+  // Longer than the usual 5 seconds: several reminders in one run take longer than that.
+  assert.match(invites.command, /timeout_milliseconds := 30000/);
   // Dev's bank job keeps its schedule and sends what Production's sends.
   const { rows: [bank] } = await db.query("select schedule, command, active from cron.job where jobname = 'bank-sync-processor'");
   assert.deepEqual([bank.schedule, bank.active], [bankJob.dev[0], true]);
   assert(!/service_role_key|authorization|apikey/i.test(bank.command), bank.command);
   await db.exec(bank.command);
+  await db.exec(invites.command);
   assert.deepEqual(await requests(db), [], "nothing is sent while Dev's Vault has no internal key");
   await vault(db, { internal_service_secret: INTERNAL_KEY });
+  await db.exec(invites.command);
+  const [reminders] = await requests(db);
+  assert.equal(reminders.url, `${BASE}/functions/v1/households-process-invite-reminders`);
+  assert.deepEqual(reminders.headers, { "Content-Type": "application/json", "X-Moneko-Internal-Key": INTERNAL_KEY });
+  await clear(db);
   await db.exec(bank.command);
   const [call] = await requests(db);
   assert.equal(call.url, `${BASE}/functions/v1/bank-sync-processor`);
@@ -255,14 +269,30 @@ test("a database like Dev's (one job, the old push webhook, no push function) ge
   assert.deepEqual(sent[0].body, { notification_event_id: id });
 });
 
-test("applying the migration a second time changes nothing", async (t) => {
-  const db = await production(t);
-  await applyMigration(db, MIGRATION);
-  const snapshot = async () => ({
-    triggers: (await triggerDefinitions(db)).sort(),
-    jobs: (await db.query("select jobname, schedule, command, active from cron.job order by 1")).rows,
+for (const [name, prepare] of [
+  ["", () => {}],
+  [", also where it created the invite reminders", (db) => db.exec("select cron.unschedule('process-invite-reminders')")],
+]) {
+  test(`applying the migration a second time changes nothing${name}`, async (t) => {
+    const db = await production(t);
+    await prepare(db);
+    await applyMigration(db, MIGRATION);
+    const snapshot = async () => ({
+      triggers: (await triggerDefinitions(db)).sort(),
+      jobs: (await db.query("select jobid, jobname, schedule, command, active from cron.job order by 1")).rows,
+    });
+    const first = await snapshot();
+    assert.equal(first.jobs.filter(({ jobname }) => jobname === "process-invite-reminders").length, 1);
+    await applyMigration(db, MIGRATION);
+    assert.deepEqual(await snapshot(), first);
   });
-  const first = await snapshot();
-  await applyMigration(db, MIGRATION);
-  assert.deepEqual(await snapshot(), first);
-});
+}
+
+for (const missing of ["cron", "vault"]) {
+  test(`the migration passes in a database without ${missing}`, async (t) => {
+    const db = await fullSchema(t, { until: MIGRATION });
+    await db.exec(`drop schema ${missing} cascade`);
+    await applyMigration(db, MIGRATION);
+    assert.equal((await triggerDefinitions(db)).filter((def) => def.includes("send-email")).length, 1);
+  });
+}
