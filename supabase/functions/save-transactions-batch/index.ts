@@ -201,8 +201,8 @@ interface PreparedTransactionRecord {
   payerUserId?: string | null;
   importRequestKey: string | null;
   seriesId?: string | null;
-  /** An expense whose file states no category (CATEGORIES_GUESSED_BY_6_0_3). */
-  statesNoCategory?: boolean;
+  /** Other categories an earlier import can have stored this row with. */
+  earlierCategories: string[];
 }
 
 export interface SaveTransactionsBatchSuccess {
@@ -743,6 +743,13 @@ export async function saveTransactionsBatchInternal(
     throw error;
   }
 
+  const untaughtCategoryContext = {
+    ...categoryContext,
+    preferences: [],
+    confirmedPreferences: [],
+    remaps: [],
+  };
+
   emitProgress("validating", "Checking transactions...", 0);
   const shouldRecoverManualImportDates = body.manualImportMode === true;
 
@@ -889,6 +896,18 @@ export async function saveTransactionsBatchInternal(
       resolvedCategory = resolveBatchCategoryForStorage(categoryInput);
     }
     const effectiveCategory = resolvedCategory.category;
+    // The category is part of the key stored duplicates are found by, and the
+    // row can be from before the user taught this one, or from 6.0.3.
+    const earlierCategories = [
+      resolveBatchCategoryForStorage({
+        ...categoryInput,
+        ctx: untaughtCategoryContext,
+      }).category,
+      ...(tx.type !== "income" &&
+      normalizeBatchCategory(tx.category).category === "uncategorized"
+        ? CATEGORIES_GUESSED_BY_6_0_3
+        : []),
+    ].filter((category) => category !== effectiveCategory);
     if (resolvedCategory.usedFallback && rawCategory.trim().length > 0) {
       // The saved category is a fallback; the user's text never leaves here.
       reportEdgeFunctionErrorInBackground({
@@ -1054,6 +1073,7 @@ export async function saveTransactionsBatchInternal(
         payerUserId: tx.payerUserId,
         importRequestKey,
         seriesId,
+        earlierCategories,
       });
     } else {
       preparedRecords.push({
@@ -1067,8 +1087,7 @@ export async function saveTransactionsBatchInternal(
         payerUserId: tx.payerUserId,
         importRequestKey,
         seriesId,
-        statesNoCategory:
-          normalizeBatchCategory(tx.category).category === "uncategorized",
+        earlierCategories,
       });
     }
 
@@ -1123,7 +1142,7 @@ export async function saveTransactionsBatchInternal(
   const duplicateSemanticKeyCounts = new Map<string, number>();
   // The semantic key of each row, as the database will store it.
   const semanticKeyOf = new Map<PreparedTransactionRecord, string>();
-  // The other keys Moneko 6.0.3 may have stored a row under.
+  // The other keys a row may be stored under (its earlierCategories).
   const earlierKeysOf = new Map<PreparedTransactionRecord, string[]>();
   const storedCountKey = (prepared: PreparedTransactionRecord, key: string) =>
     `${prepared.record.is_recurring === true ? "template" : "ordinary"}:${key}`;
@@ -1184,14 +1203,12 @@ export async function saveTransactionsBatchInternal(
     );
   const earlierKeyRows =
     body.skipSemanticDuplicates === true
-      ? preparedRecords
-          .filter((prepared) => prepared.statesNoCategory)
-          .flatMap((prepared) =>
-            CATEGORIES_GUESSED_BY_6_0_3.map((category) => ({
-              prepared,
-              category,
-            })),
-          )
+      ? preparedRecords.flatMap((prepared) =>
+          prepared.earlierCategories.map((category) => ({
+            prepared,
+            category,
+          })),
+        )
       : [];
   const storedSemanticKeysRead =
     body.skipSemanticDuplicates === true

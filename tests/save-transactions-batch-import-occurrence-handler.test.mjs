@@ -31,7 +31,7 @@ const databaseKey = (row) =>
 // lists the stored rows instead, with the rows and request keys asked.
 const earlierAttempt = (rows, keys) => [{ user_id: OWNER, import_request_key: keys[0], semantic_key: databaseKey(rows[0]) }];
 
-async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0 } = {}) {
+async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0, taught = [] } = {}) {
   let next = 500;
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: OWNER } }, error: null };
@@ -63,6 +63,7 @@ async function resend(body, headers, { calls = [], stored = earlierAttempt, rece
     }
     if (request.kind === "rpc") return { data: null, error: null };
     if (request.name === "users") return { data: { full_name: "Ana" }, error: null };
+    if (request.name === "user_category_preferences") return { data: taught, error: null };
     if (request.name === "user_contacts" && request.operation === "select")
       return { data: { id: "contact-1", user_id: OWNER, preferred_currency: "KRW" }, error: null };
     if (request.name === "expenses" && request.operation === "select") {
@@ -180,6 +181,45 @@ test("a row without a category is recognised under the category 6.0.3 guessed fo
     [2, true, "-"],
     [3, false, "semantic"],
     [4, true, "-"],
+    [5, true, "-"],
+  ]);
+});
+
+// The category is part of the stored key. Between two overlapping files the
+// user can teach one for a shop, and the server gives it to the rows of the
+// second: what the first file saved must still be found, once each.
+test("a payment saved before the user taught a category for its shop is recognised in the next file", async () => {
+  const shop = { ...ride, amount: 12, currency: "EUR", date: "2026-11-03", description: "Kita Löwenzahn" };
+  const refund = { ...shop, type: "income", amount: 7 };
+  const storedAs = (row, category) => ({ user_id: OWNER, import_request_key: null, semantic_key: databaseKey({ ...row, category }) });
+  const verdicts = await resend({
+    ...workerBody,
+    transactions: [
+      { ...ride, date: "2026-11-01" }, // the harness answers the first row as a replay
+      shop,
+      shop, // bought twice that day; one was stored
+      refund, // an income without a category is stored as "other"
+      { ...shop, amount: 30, category: "groceries" }, // the file states a category
+      { ...shop, amount: 40 }, // never stored
+    ].map((row, index) => ({ ...row, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
+  }, workerHeaders, {
+    taught: ["expense", "income"].map((transaction_type) => ({
+      transaction_type, match_key: "kita löwenzahn", category_name: transaction_type === "income" ? "refunds" : "childcare",
+      use_count: 1, last_used_at: "2026-11-04T00:00:00Z", is_user_confirmed: true,
+    })),
+    stored: (rows) => {
+      const asked = (type, cents) => rows.find((row) => row.type === type && row.amount_cents === cents);
+      return asked("expense", 1200)
+        ? [storedAs(asked("expense", 1200), "uncategorized"), storedAs(asked("income", 700), "other"), storedAs(asked("expense", 3000), "groceries")]
+        : [];
+    },
+  });
+  assert.deepEqual(verdicts, [
+    [0, false, "request"],
+    [1, false, "semantic"],
+    [2, true, "-"],
+    [3, false, "semantic"],
+    [4, false, "semantic"],
     [5, true, "-"],
   ]);
 });
