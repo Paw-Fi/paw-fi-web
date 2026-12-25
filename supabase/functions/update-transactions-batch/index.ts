@@ -26,6 +26,17 @@ import {
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// A list of ids is part of the request's address, and the database API
+// refuses an address longer than about 16 KB: a long list is read in parts.
+const ID_LIST_PART = 100;
+function idListParts(ids: string[]): string[][] {
+  const parts: string[][] = [];
+  for (let start = 0; start < ids.length; start += ID_LIST_PART) {
+    parts.push(ids.slice(start, start + ID_LIST_PART));
+  }
+  return parts;
+}
+
 function json(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -70,11 +81,17 @@ async function enrichMerchantDomains(
   ];
   if (merchantIds.length === 0) return transactions;
 
-  const { data, error } = await supabase
-    .from("merchants")
-    .select("id, domain, logo_identifier")
-    .in("id", merchantIds);
+  const answers = await Promise.all(
+    idListParts(merchantIds).map((part) =>
+      supabase
+        .from("merchants")
+        .select("id, domain, logo_identifier")
+        .in("id", part)
+    ),
+  );
+  const error = answers.find((answer) => answer.error)?.error;
   if (error) throw error;
+  const data = answers.flatMap((answer) => answer.data ?? []);
   const merchantsById = new Map<
     string,
     { domain: string | null; logo_identifier: string | null }
@@ -354,21 +371,26 @@ Deno.serve(
             .eq("household_id", householdId)
             .eq("user_id", auth.userId)
             .maybeSingle(),
-          supabase
-            .from("expenses")
-            .select("id")
-            .in("id", ids)
-            .eq("household_id", householdId)
-            .neq("user_id", auth.userId)
-            // Another member's restricted row stays "out of scope" (RPC).
-            .eq("privacy_scope", "full")
-            .limit(1),
+          Promise.all(
+            idListParts(ids).map((part) =>
+              supabase
+                .from("expenses")
+                .select("id")
+                .in("id", part)
+                .eq("household_id", householdId)
+                .neq("user_id", auth.userId)
+                // Another member's restricted row stays "out of scope" (RPC).
+                .eq("privacy_scope", "full")
+                .limit(1)
+            ),
+          ),
         ]);
-      const readError = membershipError ?? othersRows.error;
+      const readError = membershipError ??
+        othersRows.find((rows) => rows.error)?.error;
       if (readError) return batchRpcError(readError, auth.userId);
       if (
         membership &&
-        (othersRows.data ?? []).length > 0 &&
+        othersRows.some((rows) => (rows.data ?? []).length > 0) &&
         !isSpaceManagerRole(membership.role)
       ) {
         return json(
@@ -387,18 +409,25 @@ Deno.serve(
         UUID.test(targetHouseholdId) &&
         targetHouseholdId.toLowerCase() !== householdId.toLowerCase()
       ) {
-        const { data: othersExpenses, error: othersError } = await supabase
-          .from("expenses")
-          .select("user_id")
-          .in("id", ids)
-          .eq("household_id", householdId)
-          .neq("user_id", auth.userId)
-          // Another member's restricted row stays "out of scope" (RPC).
-          .eq("privacy_scope", "full");
+        const othersExpenses = await Promise.all(
+          idListParts(ids).map((part) =>
+            supabase
+              .from("expenses")
+              .select("user_id")
+              .in("id", part)
+              .eq("household_id", householdId)
+              .neq("user_id", auth.userId)
+              // Another member's restricted row stays "out of scope" (RPC).
+              .eq("privacy_scope", "full")
+          ),
+        );
+        const othersError = othersExpenses.find((rows) => rows.error)?.error;
         if (othersError) return batchRpcError(othersError, auth.userId);
         const creators = [
           ...new Set(
-            (othersExpenses ?? []).map((row: { user_id: string }) => row.user_id),
+            othersExpenses.flatMap((rows) =>
+              (rows.data ?? []).map((row: { user_id: string }) => row.user_id)
+            ),
           ),
         ];
         if (creators.length > 0) {
