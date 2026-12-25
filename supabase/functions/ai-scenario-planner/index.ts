@@ -563,7 +563,9 @@ serve(withEdgeErrorReporting("ai-scenario-planner", async (req: Request): Promis
         .eq("household_id", householdId)
         .or(`user_id.eq.${userId},privacy_scope.eq.full`);
     } else {
-      expensesQuery = expensesQuery.eq("user_id", userId);
+      expensesQuery = expensesQuery
+        .eq("user_id", userId)
+        .is("household_id", null);
     }
 
     // Budgets are now stored as monthly totals in the budgets table.

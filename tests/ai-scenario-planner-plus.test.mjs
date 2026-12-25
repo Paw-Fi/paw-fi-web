@@ -186,3 +186,15 @@ test("the projection spreads the past over all its days, not only over days with
   assert.equal(stats.daysWithData, 3);
   assert.match(prompts[0], /"projectedNetCashflowByTarget":650,/);
 });
+
+test("a Personal question counts Personal entries only, a Space question the Space's", async () => {
+  const rows = {
+    expenses: [entry(-9, 100000), entry(-5, -20000), entry(-3, -50000, { household_id: SPACE })],
+  };
+  const own = await planner({ subscription: plus, rows });
+  assert.equal(statsOf(await own.send(personal)).netCashflowToDate, 800);
+  assert.match(own.prompts[0], /NativeCurrencyTotals: {"EUR":{"income":1000,"spent":200,/);
+
+  const shared = await planner({ subscription: plus, rows });
+  assert.equal(statsOf(await shared.send(space)).netCashflowToDate, -500);
+});
