@@ -176,7 +176,7 @@ verify_jwt = false
 verify_jwt = false
 
 # Every function below, like the ones above, runs without the gateway's JWT
-# check and is deployed with --no-verify-jwt (deploy-release-6.0.5.sh carries
+# check and is deployed with --no-verify-jwt (deploy-release.sh carries
 # the same list). The new Supabase keys are not JWTs, so a job, the database,
 # a bot, the import worker, another function or a provider cannot pass that
 # check; each function checks its caller in its own code instead.

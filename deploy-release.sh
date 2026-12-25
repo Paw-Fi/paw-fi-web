@@ -1,21 +1,20 @@
 #!/bin/bash
 
-# Edge Functions of release 6.0.5: every function the release needs.
+# Edge Functions of a release: every function of the product.
 #
 # Run from the moneko-web repository root at the release commit, right AFTER
 # every migration of the repository is applied (LOCAL and REMOTE identical):
 #
-#   ./deploy-release-6.0.5.sh --prod --dry-run
-#   ./deploy-release-6.0.5.sh --prod
+#   ./deploy-release.sh --prod --dry-run
+#   ./deploy-release.sh --prod
 #   (--dev targets the development project instead)
 #
-# All 109 functions are deployed, not only the changed ones: from this release
-# on every function reads the Supabase keys through shared/supabase-keys.ts,
-# so every one of them is new. Left out on purpose, although they are in the
-# repository: the abandoned Goals functions, associate-recurring-series,
-# app-store-reviews and twilio-sms-receiver. The functions this release
-# retires are removed by ./delete-retired-functions-6.0.5.sh, once the apps
-# are updated.
+# All 104 functions are deployed, not only the changed ones: they share the
+# files in supabase/functions/shared and the import map. Left out on purpose,
+# although they are in the repository: the abandoned Goals functions,
+# associate-recurring-series, app-store-reviews and twilio-sms-receiver.
+# Retired functions are removed by ./delete-retired-functions-6.0.5.sh, once
+# the apps are updated.
 #
 # The script deploys functions only, authenticating through the Supabase CLI's
 # own login like every other deploy script of the repository; no Management
@@ -40,13 +39,11 @@ PROD_PROJECT_REF="pbopcsmrcykdzbilpilf"
 
 FUNCTIONS=(
   accept-referral
-  acknowledge-income
   ai-scenario-planner
   analyze-expense
   app-store-notifications
   archive-wallet
   categories
-  check-user-claim
   confirm-recurring-occurrence
   create-checkout-session
   create-checkout-session-by-email
@@ -64,7 +61,6 @@ FUNCTIONS=(
   email-import-sender-verify
   email-import-settings
   expense-daily-nudges
-  feature-flags-check
   file-import-maintenance
   generate-pocket-month-review
   get-referral-code
@@ -78,7 +74,6 @@ FUNCTIONS=(
   households-register-device
   households-remind-member
   households-revoke-invite
-  households-send-nudge
   households-send-push-notification
   households-summary
   households-validate-invite
@@ -89,7 +84,6 @@ FUNCTIONS=(
   list-wallets
   manage-payment-method
   manage-user-categories
-  merchant-logo-bootstrap
   merchant-resolution-worker
   merchant-user-search
   plaid-create-link-token
@@ -172,7 +166,6 @@ NO_VERIFY_JWT=(
   file-import-maintenance
   households-process-invite-reminders
   households-process-notifications
-  households-send-nudge
   households-send-push-notification
   households-validate-invite
   list-recurring-occurrences

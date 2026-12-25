@@ -85,7 +85,6 @@ fi
 
 # JWT-verified app/API entrypoints.
 deploy_function "analyze-expense"
-deploy_function "merchant-logo-bootstrap"
 deploy_function "merchant-user-search"
 
 # Internal or hybrid entrypoints. Gateway JWT verification is disabled because

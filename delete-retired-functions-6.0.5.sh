@@ -1,10 +1,11 @@
 #!/bin/bash
 
-# Removes the 24 Edge Functions that release 6.0.5 retires.
+# Removes the Edge Functions that release 6.0.5 (24) and the release after it
+# (5) retire.
 #
-# Run it last: after the migrations, after ./deploy-release-6.0.5.sh, and
-# after the website and the apps are updated (an old app or page may still
-# call one of them until then).
+# Run it last: after the migrations, after ./deploy-release.sh, and after the
+# website and the apps are updated (an old app or page may still call one of
+# them until then).
 #
 #   ./delete-retired-functions-6.0.5.sh --prod --dry-run
 #   ./delete-retired-functions-6.0.5.sh --prod
@@ -53,6 +54,12 @@ RETIRED=(
   store-course-from-ai
   unlock-next-lesson
   update_guest_session
+  # After 6.0.5: no app from 6.0.1 on calls them.
+  acknowledge-income
+  check-user-claim
+  feature-flags-check
+  households-send-nudge
+  merchant-logo-bootstrap
 )
 
 TARGET=""

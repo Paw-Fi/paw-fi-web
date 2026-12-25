@@ -26,7 +26,6 @@ PROD_PROJECT_REF="pbopcsmrcykdzbilpilf"
 # changed: the transaction-loading release and the integration audit (closure
 # audited from git; runbook appendix A4).
 FUNCTIONS=(
-  acknowledge-income
   analyze-expense
   archive-wallet
   bank-sync-processor
@@ -40,13 +39,11 @@ FUNCTIONS=(
   email-import-review-inspect
   email-import-review-submit
   email-import-settings
-  feature-flags-check
   file-import-maintenance
   generate-pocket-month-review
   get-subscription
   households-compute-splits
   households-process-notifications
-  households-send-nudge
   households-send-push-notification
   list-expenses
   list-income
@@ -98,7 +95,6 @@ NO_VERIFY_JWT=(
   email-import-review-inspect
   email-import-review-submit
   households-process-notifications
-  households-send-nudge
   households-send-push-notification
   list-wallets
   save-wallet-transaction

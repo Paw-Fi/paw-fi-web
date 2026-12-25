@@ -82,7 +82,6 @@ deploy_internal_function() {
 
 # Internal notification endpoints only. Producers and device registration are
 # deliberately not redeployed by this auth-only correction.
-deploy_internal_function "households-send-nudge"
 
 # Primary Database Webhook consumer and delayed fallback worker.
 deploy_internal_function "households-send-push-notification"

@@ -1,4 +1,4 @@
-// The two operator scripts of release 6.0.5, run for real against a stand-in
+// The two operator scripts of a release, run for real against a stand-in
 // `supabase` command: what they would deploy and delete, with which gateway
 // setting, in which order, and what they do when the operator says no.
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const functionsDir = join(root, "supabase/functions");
-const DEPLOY = join(root, "deploy-release-6.0.5.sh");
+const DEPLOY = join(root, "deploy-release.sh");
 const DELETE = join(root, "delete-retired-functions-6.0.5.sh");
 const [DEV, PROD] = ["qbuynyxyemigtnvdujts", "pbopcsmrcykdzbilpilf"];
 
@@ -27,6 +27,7 @@ const RETIRED = [
   "goal-progress-tracker", "goal-timeline-manager", "chat_stream", "chat_sessions", "chat_messages", "dashboard-views",
   "dashboard-templates", "early-access", "newsletter-subscription", "predict-user-responses", "store-course-from-ai",
   "unlock-next-lesson", "update_guest_session",
+  "acknowledge-income", "check-user-claim", "feature-flags-check", "households-send-nudge", "merchant-logo-bootstrap",
 ];
 
 const repoFunctions = readdirSync(functionsDir).filter((name) => existsSync(join(functionsDir, name, "index.ts"))).sort();
