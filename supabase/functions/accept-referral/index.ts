@@ -208,9 +208,11 @@ serve(withEdgeErrorReporting("accept-referral", async (req) => {
     }
 
     // The 7-day trial Moneko gives every new account is no purchase, so it
-    // does not count as premium access here.
+    // does not count as premium access here. Neither does the free plan: a row
+    // stays "active" after the Plus somebody shared has ended.
     if (
       existingSub &&
+      existingSub.plan !== "free" &&
       !isSystemGrantedTrial(existingSub) &&
       (existingSub.plan === "lifetime" ||
         ["active", "trialing"].includes((existingSub as any).status))

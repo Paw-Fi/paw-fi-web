@@ -358,6 +358,7 @@ serve(withEdgeErrorReporting("create-checkout-session-by-email", async (req: Req
     if (
       plan !== "lifetime" &&
       existingSub?.provider === "stripe" &&
+      existingSub.plan !== "free" &&
       ["active", "trialing", "past_due", "incomplete"].includes(
         String(existingSub.status || ""),
       )

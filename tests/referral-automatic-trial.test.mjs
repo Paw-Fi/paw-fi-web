@@ -102,6 +102,14 @@ test("an account without any subscription row can accept a referral, as before",
   assert.equal((await referral({ subscription: null })).status, 200);
 });
 
+// Second review of 6.0.5, point 6: 39 accounts that once shared somebody's Plus.
+test("an account that is back on the free plan can accept a referral", async () => {
+  for (const provider of ["stripe", "app_store"]) {
+    const { status, body, saved } = await referral({ subscription: { ...automaticTrial, provider, plan: "free", status: "active" } });
+    assert.deepEqual([status, body.error, saved.length], [200, undefined, 1], provider);
+  }
+});
+
 for (const [name, subscription] of Object.entries({
   "a paid Plus plan": { ...automaticTrial, status: "active", stripe_subscription_id: "sub_1", stripe_customer_id: "cus_1" },
   "a Stripe trial that was started at checkout": { ...automaticTrial, stripe_subscription_id: "sub_trial", stripe_customer_id: "cus_1" },

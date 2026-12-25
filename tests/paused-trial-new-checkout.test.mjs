@@ -173,6 +173,13 @@ for (const entry of ["create-checkout-session/index.ts", "create-checkout-sessio
   assert.deepEqual([user.events, user.stripeStatus("sub_old")], [[], "paused"]);
   });
 
+  // An account that once shared somebody's Plus: "free", "active", nothing at Stripe.
+  test(`an account that is back on the free plan can start a checkout (${name})`, async () => {
+    const user = account({ row: { ...pausedTrial, plan: "free", status: "active", stripe_subscription_id: null }, oldStatus: null });
+    const reply = await user.startCheckout(entry);
+    assert.deepEqual([reply.status, reply.body.code], [200, undefined]);
+  });
+
   for (const status of ["active", "trialing", "past_due", "incomplete"]) {
     test(`a Stripe subscription that is ${status} still blocks a second checkout (${name})`, async () => {
       const user = account({ row: { ...pausedTrial, status }, oldStatus: status });
