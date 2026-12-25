@@ -28,6 +28,11 @@ test("everybody sees the same wallets under the rule that looks up Spaces once",
   const home = await createSpace(db, person.ana, [person.ben, person.cem]);
   const trip = await createSpace(db, person.ben, [person.dee]);
   const gone = await createSpace(db, person.ana, [person.eva]);
+  const portfolio = await createSpace(db, person.ana, [person.ben]);
+  await db.query(
+    "update public.households set is_portfolio = true where id = $1",
+    [portfolio],
+  );
   await db.query(
     "update public.household_members set role = 'admin' where household_id = $1 and user_id = $2",
     [home, person.cem],
@@ -39,6 +44,7 @@ test("everybody sees the same wallets under the rule that looks up Spaces once",
   await wallet("home, by the owner", person.ana, home);
   await wallet("home, by a member", person.ben, home);
   await wallet("home, archived", person.ben, home, true);
+  await wallet("portfolio", person.ana, portfolio);
   await wallet("trip", person.dee, trip);
   await wallet("trip, by somebody who left", person.eva, trip);
   await wallet("gone", person.eva, gone);
@@ -91,6 +97,7 @@ test("everybody sees the same wallets under the rule that looks up Spaces once",
     "home, archived",
     "home, by a member",
     "home, by the owner",
+    "portfolio",
     "trip",
     "trip, by somebody who left",
   ]);
