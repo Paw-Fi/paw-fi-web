@@ -46,6 +46,8 @@ const FOUNDER_FROM = "Yifan from Moneko <yifan.lim@moneko.io>";
 const FOUNDER_REPLY_TO = "yifan.lim@moneko.io";
 const MAX_BATCH_SIZE = 50;
 const RETRY_DELAY_MINUTES = 15;
+// Longer than a run can last: an email claimed before that was cut off.
+const CLAIM_TIMEOUT_MINUTES = 30;
 
 function reportProcessSubscriptionFollowupEmailsError(
   phase: string,
@@ -217,6 +219,20 @@ async function processDueEmails(): Promise<{
 }> {
   const nowIso = new Date().toISOString();
 
+  // A run that was cut off left its email "processing": hand it back.
+  const { error: cutOffError } = await supabase
+    .from(QUEUE_TABLE)
+    .update({ status: "retrying", updated_at: nowIso })
+    .eq("status", "processing")
+    .lt(
+      "last_attempt_at",
+      new Date(Date.now() - CLAIM_TIMEOUT_MINUTES * 60 * 1000).toISOString(),
+    );
+
+  if (cutOffError) {
+    throw new Error(`Failed to hand back queue rows: ${cutOffError.message}`);
+  }
+
   const { data: dueRows, error: dueRowsError } = await supabase
     .from(QUEUE_TABLE)
     .select("*")
@@ -246,16 +262,20 @@ async function processDueEmails(): Promise<{
 
     claimed += 1;
 
-    const emailResult = await sendEmail({
-      to: claimedRow.recipient_email,
-      subject: claimedRow.subject,
-      text: claimedRow.body_text,
-      html: textToSimpleHtml(claimedRow.body_text),
-      from: FOUNDER_FROM,
-      replyTo: FOUNDER_REPLY_TO,
-      // The queue retries; this job reports an email it gives up on.
-      failureReport: "caller",
-    });
+    const emailResult = claimedRow.attempt_count > claimedRow.max_attempts
+      ? { success: false, error: "The last attempt was cut off" }
+      : await sendEmail({
+        to: claimedRow.recipient_email,
+        subject: claimedRow.subject,
+        text: claimedRow.body_text,
+        html: textToSimpleHtml(claimedRow.body_text),
+        from: FOUNDER_FROM,
+        replyTo: FOUNDER_REPLY_TO,
+        // A run may be cut off after sending: the provider then drops the copy.
+        idempotencyKey: `subscription-followup/${claimedRow.id}`,
+        // The queue retries; this job reports an email it gives up on.
+        failureReport: "caller",
+      });
 
     if (emailResult.success) {
       await markQueueRowSent(claimedRow.id);
