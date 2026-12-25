@@ -327,6 +327,27 @@ Deno.test(
   },
 );
 
+Deno.test("budget tools name the currency of the budget they mean", () => {
+  const tools = twilioWhatsAppTools();
+  const tool = (name: string) => tools.find((item) => item.name === name)!;
+  for (const name of ["draft_budget", "confirm_budget", "set_budget"]) {
+    for (const field of ["currency", "currency_source", "currency_evidence"]) {
+      assertEquals(
+        properties(tool(name))[field],
+        properties(tool("add_transaction"))[field],
+        `${name}.${field}`,
+      );
+    }
+    assert(
+      (tool(name).parameters as any).required.includes("currency_source"),
+      `${name} always says how it knows the currency`,
+    );
+  }
+  for (const name of ["get_budget", "set_pocket", "delete_pocket"]) {
+    assert("currency" in properties(tool(name)), `${name} exposes currency`);
+  }
+});
+
 Deno.test("tool declarations are cloned before SDK usage", () => {
   const source = twilioWhatsAppTools();
   const cloned = cloneBotToolDeclarations(source);

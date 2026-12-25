@@ -5,6 +5,8 @@ import {
   type PendingBudgetDraft,
   type SessionState,
 } from "./session-state.ts";
+import type { BotToolError } from "./tool-errors.ts";
+import { resolveTransactionUpdateCurrency } from "./transaction-tool.ts";
 
 // Budget drafts the chat bots keep between messages, and the lookups their
 // budget and pocket tools share.
@@ -143,6 +145,23 @@ export function clearPendingBudget(state: SessionState | null): SessionState {
     return withoutState;
   }
   return { ...base, moneko_state: rest };
+}
+
+/**
+ * The currency of the budget a Pocket call means (a month has one budget per
+ * currency): the one it names, otherwise the user's own. One that cannot be
+ * told is asked about, never replaced.
+ */
+export function resolveBudgetCurrency(
+  named: unknown,
+  userCurrency: string,
+): { currency: string } | BotToolError {
+  return named == null || named === ""
+    ? { currency: userCurrency }
+    : resolveTransactionUpdateCurrency({
+      currency: named,
+      contextCurrency: userCurrency,
+    });
 }
 
 export async function resolveBudgetForScope(

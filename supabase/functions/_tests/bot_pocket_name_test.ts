@@ -169,3 +169,81 @@ Deno.test("the bot sets the limit it is asked for", async () => {
     [["food", 30000]],
   );
 });
+
+// A month has one budget per currency (release audit M-30).
+const inTwoCurrencies = () =>
+  fakeDb({
+    budgets: ["USD", "EUR"].map((currency) => ({
+      id: `budget-${currency}`,
+      total_budget_cents: 100000,
+      currency,
+    })),
+    budget_envelopes: ["USD", "EUR"].map((currency) => ({
+      id: `food-${currency}`,
+      name: "食費",
+      budget_id: `budget-${currency}`,
+      budget_percentage: 0,
+      budget_amount_cents: 40000,
+      updated_at: "2026-12-01T00:00:00Z",
+    })),
+  });
+
+Deno.test("a Pocket is made in the budget of the currency the user names", async () => {
+  for (
+    const [named, currency] of [
+      [{}, "EUR"],
+      [{ currency: "USD" }, "USD"],
+      [{ currency: "US$" }, "USD"],
+      [{ currency: "€" }, "EUR"],
+    ] as const
+  ) {
+    const db = inTwoCurrencies();
+    const { result } = await setPocket(db, {
+      name: "旅行",
+      percentage: 30,
+      ...named,
+    });
+    assertEquals(result.success, true, JSON.stringify(result));
+    const { row } = db.writes.find(({ table }) =>
+      table === "budget_envelopes"
+    )!;
+    assertEquals(
+      [row.budget_id, row.currency, row.budget_amount_cents],
+      [`budget-${currency}`, currency, 30000],
+    );
+  }
+});
+
+Deno.test("a currency several budgets could be written in is asked about", async () => {
+  // "$" is not how the user's euros are written, so it names no budget.
+  const db = inTwoCurrencies();
+  const { result } = await setPocket(db, {
+    name: "旅行",
+    percentage: 30,
+    currency: "$",
+  });
+  assertEquals(
+    [result.code, result.error_kind],
+    ["CURRENCY_UNRESOLVED", "refusal"],
+  );
+  assertEquals(db.writes, []);
+});
+
+Deno.test("changing a Pocket does not rewrite its currency or its Space", async () => {
+  for (const args of [{ new_name: "食品" }, { percentage: 30 }]) {
+    const db = inTwoCurrencies();
+    const { result } = await setPocket(db, {
+      name: "食費",
+      currency: "USD",
+      ...args,
+    });
+    assertEquals(result.success, true, JSON.stringify(result));
+    const { row } = db.writes.find(({ table }) =>
+      table === "budget_envelopes"
+    )!;
+    assertEquals(
+      ["currency", "household_id", "budget_id"].filter((name) => name in row),
+      [],
+    );
+  }
+});

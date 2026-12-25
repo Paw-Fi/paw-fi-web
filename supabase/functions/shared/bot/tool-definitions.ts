@@ -143,6 +143,12 @@ const defaultSplitConfigSchema = {
   },
   required: ["split_type"],
 };
+// A month has one budget per currency.
+const budgetCurrencySchema = {
+  type: "STRING",
+  description:
+    "ISO 4217 code of the budget the user means, when they name a currency. Omit it for their own currency.",
+};
 const ownerTypeSchema = {
   type: "STRING",
   enum: ["me", "partner", "space"],
@@ -986,6 +992,15 @@ function buildScopeProperties(mode: DescriptionMode): Record<string, unknown> {
   };
 }
 
+/** A budget's currency is stated the way a transaction's is. */
+function buildBudgetCurrencyProperties(
+  mode: DescriptionMode,
+): Record<string, unknown> {
+  const { currency, currency_source, currency_evidence } =
+    buildTransactionProperties({ descriptionMode: mode });
+  return { currency, currency_source, currency_evidence };
+}
+
 function buildBudgetPocketsSchema(
   options: BudgetToolOptions,
 ): BotToolDeclaration {
@@ -1026,6 +1041,7 @@ export function buildGetBudgetTool(
     parameters: {
       type: "OBJECT",
       properties: {
+        currency: budgetCurrencySchema,
         date: mode === "rich"
           ? { type: "STRING", description: "YYYY-MM-DD" }
           : stringSchema,
@@ -1060,13 +1076,14 @@ export function buildDraftBudgetTool(
       type: "OBJECT",
       properties: {
         amount: numberSchema,
+        ...buildBudgetCurrencyProperties(mode),
         date: mode === "rich"
           ? { type: "STRING", description: "YYYY-MM-DD" }
           : stringSchema,
         ...buildScopeProperties(mode),
         pockets: buildBudgetPocketsSchema(options),
       },
-      required: ["amount"],
+      required: ["amount", "currency_source"],
     },
   };
 }
@@ -1087,13 +1104,17 @@ export function buildConfirmBudgetTool(
           ? { type: "BOOLEAN", description: "Set true to confirm" }
           : booleanSchema,
         amount: numberSchema,
+        ...buildBudgetCurrencyProperties(mode),
         date: mode === "rich"
           ? { type: "STRING", description: "YYYY-MM-DD" }
           : stringSchema,
         ...buildScopeProperties(mode),
         pockets: buildBudgetPocketsSchema(options),
       },
-      ...(options.requireAmountOnConfirm ? { required: ["amount"] } : {}),
+      required: [
+        ...(options.requireAmountOnConfirm ? ["amount"] : []),
+        "currency_source",
+      ],
     },
   };
 }
@@ -1111,13 +1132,14 @@ export function buildSetBudgetTool(
       type: "OBJECT",
       properties: {
         amount: numberSchema,
+        ...buildBudgetCurrencyProperties(mode),
         date: mode === "rich"
           ? { type: "STRING", description: "YYYY-MM-DD" }
           : stringSchema,
         ...buildScopeProperties(mode),
         pockets: buildBudgetPocketsSchema(options),
       },
-      required: ["amount"],
+      required: ["amount", "currency_source"],
     },
   };
 }
@@ -1137,6 +1159,7 @@ export function buildSetPocketTool(
         name: mode === "rich"
           ? { type: "STRING", description: "Pocket name to create/update" }
           : stringSchema,
+        currency: budgetCurrencySchema,
         ...(options.includeNewName
           ? { new_name: { type: "STRING", description: "Optional new name" } }
           : {}),
@@ -1185,6 +1208,7 @@ export function buildDeletePocketTool(
         name: mode === "rich"
           ? { type: "STRING", description: "Pocket name to delete" }
           : stringSchema,
+        currency: budgetCurrencySchema,
         date: mode === "rich"
           ? { type: "STRING", description: "YYYY-MM-DD" }
           : stringSchema,

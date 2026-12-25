@@ -8,6 +8,7 @@ import {
   upsertEnvelopeCategoryLink,
 } from "../budgets-helpers.ts";
 import { formatInvokeError } from "../formatting-helpers.ts";
+import { resolveBudgetCurrency } from "./budget-draft.ts";
 import {
   consolidateDuplicateEnvelopesForBudget,
   normalizeEnvelopeName,
@@ -101,6 +102,12 @@ export async function setBotPocketFromToolCall(params: {
   if (!name) {
     return refused("INVALID_ARGUMENT", "Pocket name is required");
   }
+  const budgetCurrency = resolveBudgetCurrency(
+    args.currency,
+    params.userCurrency,
+  );
+  if ("error" in budgetCurrency) return { result: { ...budgetCurrency } };
+  const { currency } = budgetCurrency;
 
   const dateStr = normalizeDateInput(args.date, params.currentDate);
   const periodMonth = await resolveFinancialPeriodStartForUser(
@@ -127,7 +134,7 @@ export async function setBotPocketFromToolCall(params: {
     params.userId,
     householdId,
     periodMonth,
-    params.userCurrency,
+    currency,
     spaceMeta?.isPortfolio ?? args.is_portfolio === true,
     params.contactId,
   );
@@ -143,7 +150,7 @@ export async function setBotPocketFromToolCall(params: {
   if (!budgetId) {
     return refused(
       "BUDGET_REQUIRED",
-      "Please set a budget first for this month",
+      `Please set a ${currency} budget first for this month`,
     );
   }
 
@@ -210,7 +217,6 @@ export async function setBotPocketFromToolCall(params: {
       .from("budget_envelopes")
       .update({
         name: nameToUse,
-        budget_id: budgetId,
         ...(keepsStoredLimit
           ? {}
           : {
@@ -220,8 +226,6 @@ export async function setBotPocketFromToolCall(params: {
         updated_at: new Date().toISOString(),
         ...(color ? { color } : {}),
         ...(icon ? { icon } : {}),
-        household_id: householdId,
-        currency: params.userCurrency,
       })
       .eq("id", pocketId)
       .select()
@@ -241,7 +245,7 @@ export async function setBotPocketFromToolCall(params: {
       householdId,
       nameToUse,
       percentage,
-      params.userCurrency,
+      currency,
       totalBudgetCents,
       { color, icon },
     );

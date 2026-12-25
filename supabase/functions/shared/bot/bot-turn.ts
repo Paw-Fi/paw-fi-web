@@ -61,6 +61,7 @@ import {
   merchantIdentitySaveFields,
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
+  resolveTransactionToolCurrency,
   resolveTransactionUpdateCurrency,
   savedNotAccessibleInvokeResult,
 } from "./transaction-tool.ts";
@@ -155,6 +156,7 @@ import {
   coerceNumber,
   getPendingBudget,
   normalizePockets,
+  resolveBudgetCurrency,
   resolveBudgetForScope,
   resolveEnvelopeByName,
   setPendingBudget,
@@ -395,6 +397,20 @@ export async function runBotTurn(
         failure: toolRefusal("INVALID_ARGUMENT", "Invalid budget amount"),
       };
     }
+    // Read as a transaction's currency is. A draft keeps its own until the
+    // user names another, also when the model fills in their default one.
+    const currency = resolveTransactionToolCurrency(
+      fallback && !hasExplicitTransactionCurrency(args)
+        ? { ...args, currency: undefined }
+        : args,
+      {
+        currency: fallback?.currency ?? userCurrency,
+        currencyEvidenceText: userMessageContent,
+      },
+    );
+    if ("error" in currency) {
+      return { error: currency.error, failure: currency };
+    }
     const rawDate = typeof args.date === "string" && args.date.trim()
       ? args.date.trim()
       : fallback?.date || formatDateInTimeZone(userTimezone);
@@ -417,7 +433,7 @@ export async function runBotTurn(
     );
     const draft: PendingBudgetDraft = {
       amount: amountMajor,
-      currency: userCurrency,
+      currency: currency.currency ?? userCurrency,
       date: dateStr,
       period_month,
       household_id: householdId,
@@ -2052,9 +2068,11 @@ export async function runBotTurn(
               null;
           }
         } else if (call.name === "draft_budget") {
-          const { draft, error } = await buildBudgetDraftFromArgs(call.args);
+          const { draft, error, failure } = await buildBudgetDraftFromArgs(
+            call.args,
+          );
           if (!draft || error) {
-            toolResult = toolRefusal(
+            toolResult = failure ?? toolRefusal(
               "INVALID_ARGUMENT",
               error || "Invalid budget draft",
             );
@@ -2086,13 +2104,16 @@ export async function runBotTurn(
             );
           } else {
             const pending = getPendingBudget(sessionState);
-            const { draft, error } = await buildBudgetDraftFromArgs(
+            const { draft, error, failure } = await buildBudgetDraftFromArgs(
               call.args,
               pending,
             );
             if (!draft || error) {
-              toolResult = pending
-                ? toolRefusal("INVALID_ARGUMENT", error || "Invalid budget draft")
+              toolResult = pending || failure?.code !== "INVALID_ARGUMENT"
+                ? failure ?? toolRefusal(
+                  "INVALID_ARGUMENT",
+                  error || "Invalid budget draft",
+                )
                 : toolRefusal("NOT_FOUND", "No pending budget to confirm");
             } else {
               const res = await applyBudgetDraft(draft);
@@ -2127,12 +2148,12 @@ export async function runBotTurn(
         } else if (call.name === "set_budget") {
           // Create or update budget + envelopes/pockets
           const pending = getPendingBudget(sessionState);
-          const { draft, error } = await buildBudgetDraftFromArgs(
+          const { draft, error, failure } = await buildBudgetDraftFromArgs(
             call.args,
             pending,
           );
           if (!draft || error) {
-            toolResult = toolRefusal(
+            toolResult = failure ?? toolRefusal(
               "INVALID_ARGUMENT",
               error || "Invalid budget amount",
             );
@@ -2179,6 +2200,14 @@ export async function runBotTurn(
           });
           toolResult = pocketResult.result;
         } else if (call.name === "delete_pocket") {
+          const budgetCurrency = resolveBudgetCurrency(
+            call.args.currency,
+            userCurrency,
+          );
+          if ("error" in budgetCurrency) {
+            toolResult = budgetCurrency;
+            break toolDispatch;
+          }
           const dateStr = normalizeDateInput(
             call.args.date,
             formatDateInTimeZone(userTimezone),
@@ -2204,7 +2233,7 @@ export async function runBotTurn(
                 userId,
                 householdId,
                 period_month,
-                userCurrency,
+                budgetCurrency.currency,
                 isPortfolio,
               );
             if (budgetErr) {
@@ -2215,7 +2244,7 @@ export async function runBotTurn(
             } else if (!budgetRow) {
               toolResult = toolRefusal(
                 "BUDGET_REQUIRED",
-                "Please set a budget first for this month",
+                `Please set a ${budgetCurrency.currency} budget first for this month`,
               );
             } else {
               const name = (call.args.name || "").toString().trim();

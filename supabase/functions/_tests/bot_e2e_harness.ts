@@ -78,6 +78,9 @@ export interface Scenario {
   transactionsById?: Json[];
   // Rows a search for a described transaction finds, newest first.
   searchedTransactions?: Json[];
+  // Tables whose writes are recorded (`Outcome.rowWrites`) and answered with
+  // the stored row, and whose scripted rows are read under `eq` filters.
+  storedTables?: string[];
 }
 
 export interface Outcome {
@@ -103,6 +106,14 @@ export interface Outcome {
   analysisRequests: Array<{ texts: string[]; inlineMimeTypes: string[] }>;
   // Each state the turn wrote to its chat session, in order.
   sessionWrites: Json[];
+  // Writes to `Scenario.storedTables`, in order. `where` holds the `eq`
+  // filters of the request.
+  rowWrites: Array<{
+    table: string;
+    method: string;
+    row: Json;
+    where: Record<string, string>;
+  }>;
   unusedModelTurns: number;
 }
 
@@ -246,6 +257,7 @@ export async function withBotBackend(
     functionCalls: [],
     analysisRequests: [],
     sessionWrites: [],
+    rowWrites: [],
     unusedModelTurns: 0,
   };
   const modelQueue = [...scenario.model];
@@ -639,6 +651,18 @@ export async function withBotBackend(
       }
       if (url.pathname.startsWith("/rest/v1/")) {
         const table = url.pathname.slice("/rest/v1/".length);
+        const isStored = scenario.storedTables?.includes(table) === true;
+        const where = Object.fromEntries(
+          [...url.searchParams]
+            .filter(([, value]) => value.startsWith("eq."))
+            .map(([column, value]) => [column, value.slice(3)]),
+        );
+        if (isStored && method !== "GET") {
+          outcome.rowWrites.push({ table, method, row: body, where });
+          return method === "DELETE"
+            ? json(undefined, 204)
+            : json({ id: where.id ?? `new-${table}`, ...body });
+        }
         if (method === "GET" && scenario.failingReads?.includes(table)) {
           return json({ code: "XX000", message: "read failed" }, 500);
         }
@@ -699,6 +723,12 @@ export async function withBotBackend(
             .filter((row) =>
               !memberId?.startsWith("eq.") || row.user_id === undefined ||
               row.user_id === memberId.slice(3)
+            )
+            .filter((row) =>
+              !isStored ||
+              Object.entries(where).every(([column, value]) =>
+                row[column] === undefined || String(row[column]) === value
+              )
             );
           const wantsObject = (headers.get("Accept") ?? "").includes(
             "vnd.pgrst.object",

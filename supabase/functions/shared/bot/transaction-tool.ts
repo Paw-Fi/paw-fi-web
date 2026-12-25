@@ -238,7 +238,8 @@ export function resolveTransactionUpdateCurrency(params: {
     );
 }
 
-function resolveTransactionToolCurrency(
+/** Also reads the currency of a budget, which is stated the same way. */
+export function resolveTransactionToolCurrency(
   input: Record<string, any>,
   fallback: TransactionToolFallback,
 ): { currency?: string; currencyIsFallback?: true } | BotToolError {
@@ -264,7 +265,7 @@ function resolveTransactionToolCurrency(
       ? { currency: named }
       : toolRefusal(
         "CURRENCY_UNRESOLVED",
-        "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean.",
+        "The currency could not be determined, so nothing was saved. Ask the user which currency they mean.",
       );
   }
 
@@ -290,7 +291,7 @@ function resolveTransactionToolCurrency(
   if (!reading.resolved) {
     return toolRefusal(
       "CURRENCY_UNRESOLVED",
-      "The currency for this transaction could not be determined, so nothing was saved. Ask the user which currency they mean; do not assume their default currency.",
+      "The currency could not be determined, so nothing was saved. Ask the user which currency they mean; do not assume their default currency.",
     );
   }
   if (reading.contested) {
