@@ -62,7 +62,7 @@ Deno.test(
 
 Deno.test(
   "Plaid stores only its explicit merchant_name as structured evidence",
-  () => {
+  async () => {
     assertStringIncludes(plaid, "merchant_structured_name?: string | null");
     assertStringIncludes(
       plaid,
@@ -79,7 +79,10 @@ Deno.test(
       ),
       true,
     );
-    assertStringIncludes(bank, "record.merchant_structured_name ?? null");
+    assertStringIncludes(
+      await read("../shared/plaid-recurring.ts"),
+      "structuredMerchant: stream.merchant_name?.trim() || null",
+    );
     assertStringIncludes(
       bank,
       "merchant_structured_name: candidate.structuredMerchant",
