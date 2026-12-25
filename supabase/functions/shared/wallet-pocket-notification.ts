@@ -476,7 +476,7 @@ async function buildWalletPocketInsight(params: {
   let envelopeQuery = supabase
     .from("budget_envelopes")
     .select(
-      "id,name,budget_amount_cents,budget_percentage,rollover_enabled,rollover_group_id,opening_rollover_cents",
+      "id,name,budget_amount_cents,budget_percentage,rollover_enabled,rollover_group_id,opening_rollover_cents,carry_override_cents",
     )
     .eq("budget_id", budget.id)
     .eq("currency", budgetCurrency);
@@ -585,7 +585,13 @@ async function buildWalletPocketInsight(params: {
     );
     let incomingRolloverCents = 0;
     const rolloverEnabled = row.rollover_enabled === true;
-    if (rolloverEnabled) {
+    if (rolloverEnabled && row.carry_override_cents != null) {
+      // A carry-over the user set replaces the calculated one and the
+      // opening, as in the month the apps show.
+      incomingRolloverCents =
+        requireWalletNotificationCents(row.carry_override_cents) -
+        requireWalletNotificationCents(row.opening_rollover_cents);
+    } else if (rolloverEnabled) {
       const { data, error } = await supabase.rpc(
         "calculate_pocket_rollover_carry_v2",
         {

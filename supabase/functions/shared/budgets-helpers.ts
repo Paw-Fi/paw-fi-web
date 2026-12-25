@@ -967,7 +967,7 @@ export async function getBudgetStatusDirect(
   const { data: envelopes, error: envErr } = await supabase
     .from("budget_envelopes")
     .select(
-      "id, name, budget_percentage, budget_amount_cents, currency, rollover_group_id, rollover_enabled, rollover_negative, rollover_cap_cents, opening_rollover_cents",
+      "id, name, budget_percentage, budget_amount_cents, currency, rollover_group_id, rollover_enabled, rollover_negative, rollover_cap_cents, opening_rollover_cents, carry_override_cents",
     )
     .eq("budget_id", budget.id);
   if (envErr) return { error: envErr };
@@ -1075,7 +1075,12 @@ export async function getBudgetStatusDirect(
     const spent = spentMap[e.id] != null ? spentMap[e.id] : 0;
     let incomingRolloverCents = 0;
 
-    if (e.rollover_enabled === true) {
+    if (e.rollover_enabled === true && e.carry_override_cents != null) {
+      // A carry-over the user set replaces the calculated one and the
+      // opening, as in the month the apps show.
+      incomingRolloverCents = Number(e.carry_override_cents) -
+        (Number(e.opening_rollover_cents) || 0);
+    } else if (e.rollover_enabled === true) {
       let { data: rolloverData, error: rolloverErr } = await supabase.rpc(
         "calculate_pocket_rollover_carry_v2",
         {

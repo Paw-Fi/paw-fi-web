@@ -204,6 +204,58 @@ Deno.test(
 );
 
 Deno.test(
+  "bots and Siri count the carry-over the user set",
+  async () => {
+    const tables = budgetTables();
+    Object.assign(tables.budget_envelopes[0], {
+      rollover_enabled: true,
+      opening_rollover_cents: 1000,
+      carry_override_cents: 2500,
+    });
+    // Without rollover there is no carry-over to set.
+    Object.assign(tables.budget_envelopes[1], { carry_override_cents: 2500 });
+    const calls: string[] = [];
+    const status = await getBudgetStatusDirect(
+      fakeClient(tables, {
+        ensure_pocket_months_for_space_v1: 0,
+        get_pocket_month_for_actor_v1: month([
+          { id: "groceries", spent_cents: 4200 },
+          { id: "dining", spent_cents: 0 },
+        ]),
+        calculate_pocket_rollover_carry_v2: 9999,
+      }, calls),
+      "u1",
+      null,
+      "2026-12-20",
+      "EUR",
+      false,
+      undefined,
+      resolved,
+    );
+    // deno-lint-ignore no-explicit-any
+    const envelopes = (status as any).envelopes as Record<string, unknown>[];
+    assertEquals(
+      envelopes.map((e) => [
+        e.id,
+        e.rollover_from_previous_cents,
+        e.opening_rollover_cents,
+        e.available_budget_cents,
+        e.remaining_cents,
+      ]),
+      [
+        ["groceries", 1500, 1000, 32500, 28300],
+        ["dining", 0, 0, 10000, 10000],
+      ],
+    );
+    // The calculated carry-over is not used, so it is not asked for.
+    assertEquals(
+      calls.filter((call) => call.includes("rollover_carry")),
+      [],
+    );
+  },
+);
+
+Deno.test(
   "unavailable Pocket spending is an error for the reader",
   async () => {
     const status = await getBudgetStatusDirect(

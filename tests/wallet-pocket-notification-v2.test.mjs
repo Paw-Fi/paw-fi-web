@@ -244,6 +244,28 @@ test("a Pocket with an exclusion no longer counts the removed transaction", asyn
   assert.equal((await insight()).pocket.spentCents, 25000);
 });
 
+// A carry-over the user sets replaces the calculated one and the opening, as
+// in the month the apps show.
+test("a carry-over the user set is part of what remains", async () => {
+  const remaining = async (pocket) => {
+    const { insight } = fixture({
+      pocket: { opening_rollover_cents: 1000, ...pocket },
+      members: [{ envelope_id: "pocket", contribution_cents: 29000 }],
+    });
+    return (await insight()).pocket.remainingCents;
+  };
+  const carried = (cents) =>
+    remaining({ rollover_enabled: true, carry_override_cents: cents });
+  assert.equal(await carried(7000), 28000);
+  assert.equal(await carried(-5000), 16000);
+  assert.equal(await carried(0), 21000);
+  // Without rollover there is no carry-over to set.
+  assert.equal(
+    await remaining({ rollover_enabled: false, carry_override_cents: 7000 }),
+    21000,
+  );
+});
+
 test("a failed month read leaves the Pocket out instead of guessing", async () => {
   const { insight } = fixture({ membersError: true });
   const result = await insight();
