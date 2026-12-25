@@ -186,10 +186,6 @@ function parseMsToIso(ms: string | null): string | null {
   return d.toISOString();
 }
 
-function toIso(date: Date): string {
-  return date.toISOString();
-}
-
 function nowIso(): string {
   return new Date().toISOString();
 }

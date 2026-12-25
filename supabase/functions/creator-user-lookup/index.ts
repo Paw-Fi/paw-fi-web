@@ -42,12 +42,6 @@ type SectionName =
   | "chat-sessions"
   | "email-import";
 
-const PAGINATED_SECTIONS: Set<SectionName> = new Set([
-  "transactions",
-  "recurring",
-  "chat-sessions",
-]);
-
 function isSectionName(value: unknown): value is SectionName {
   return typeof value === "string" && [
     "transactions",

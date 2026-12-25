@@ -51,7 +51,6 @@ import {
 import { computeBankExpenseUserOverrides } from "../shared/bank-expense-projection.ts";
 import { classifyUserCategoryOverride } from "../shared/plaid-transaction-classification.ts";
 import {
-  getAllCategories,
   normalizeCategoryForStorage,
   sanitizeCategoryName,
 } from "../shared/category-colors.ts";
@@ -288,10 +287,6 @@ function errorResponse(
 ): Response {
   return jsonResponse({ success: false, error: message, code }, status);
 }
-
-// Allowed categories (must match frontend categories)
-// Using getAllCategories() for consistency with other functions
-const ALLOWED_CATEGORIES = getAllCategories();
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
