@@ -718,10 +718,13 @@ test("clients can only read their own preferences; everything else is server-onl
       for (const [sql, args] of calls) await db.query(sql, args);
     });
     // The server role did run them: the owner's category was renamed, so the
-    // delete that followed found nothing left under the old name.
+    // delete that followed found nothing left under the old name. (Rows saved
+    // in the same moment come back in the order of their random ids, so the
+    // three rows are compared without their order.)
+    const unordered = (rows) => rows.map((row) => JSON.stringify(row)).sort();
     assert.deepEqual(
-      (await preferences(db)).map((row) => [row.id === mine.id, row.user_id, row.category_name]),
-      [[true, owner, "food"], [false, owner, "food"], [false, member, "groceries"]],
+      unordered((await preferences(db)).map((row) => [row.id === mine.id, row.user_id, row.category_name])),
+      unordered([[true, owner, "food"], [false, owner, "food"], [false, member, "groceries"]]),
     );
   }));
 
