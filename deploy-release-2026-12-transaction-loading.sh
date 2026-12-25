@@ -40,7 +40,6 @@ FUNCTIONS=(
   email-import-review-inspect
   email-import-review-submit
   email-import-settings
-  expenses-summary
   feature-flags-check
   file-import-maintenance
   generate-pocket-month-review

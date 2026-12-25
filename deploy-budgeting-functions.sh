@@ -25,12 +25,6 @@ supabase functions deploy verify-whatsapp-binding --project-ref "$PROJECT_REF"
 echo "✅ verify-whatsapp-binding deployed"
 echo ""
 
-# Step 5: Deploy set-budget
-echo "📦 [3/22] Deploying set-budget function..."
-supabase functions deploy set-budget --project-ref "$PROJECT_REF"
-echo "✅ set-budget deployed"
-echo ""
-
 # Step 6: Deploy update-preferred-currency
 echo "📦 [4/22] Deploying update-preferred-currency function..."
 supabase functions deploy update-preferred-currency --project-ref "$PROJECT_REF"
