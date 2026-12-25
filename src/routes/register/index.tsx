@@ -277,8 +277,6 @@ function Register() {
   );
 }
 
-export default Register;
-
 // Search params callers may pass when navigating to /register. The URL can still
 // carry arbitrary values, so validateSearch keeps normalizing them at runtime.
 interface RegisterSearchInput {

@@ -3,7 +3,7 @@
 // one of them.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -90,4 +90,37 @@ test("libraries of a few pages do not hold what other pages need", () => {
 test("a calculator does not load the charts of the creator pages", () => {
   assert.notEqual(chunkOf("chart.js"), chunkOf("recharts"));
   assert.equal(chunkOf("react-chartjs-2"), chunkOf("chart.js"));
+});
+
+test("a route file exports its route and nothing else", () => {
+  // The router splits the page off into a file of its own only then. With a
+  // second export the forms of all sign-in pages were in every visitor's
+  // first download.
+  for (const file of filesOf(join(root, "src/routes"))) {
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(file, "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const exported = source.statements.flatMap((statement) => {
+      if (ts.isExportAssignment(statement)) return ["default"];
+      if (ts.isExportDeclaration(statement)) {
+        return statement.isTypeOnly ? [] : ["export …"];
+      }
+      const isExported = statement.modifiers?.some(
+        ({ kind }) => kind === ts.SyntaxKind.ExportKeyword,
+      );
+      if (
+        !isExported ||
+        ts.isInterfaceDeclaration(statement) ||
+        ts.isTypeAliasDeclaration(statement)
+      ) {
+        return [];
+      }
+      return ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map(({ name }) => name.text)
+        : [statement.name?.text ?? "default"];
+    });
+    assert.deepEqual(exported, ["Route"], file.slice(root.length));
+  }
 });
