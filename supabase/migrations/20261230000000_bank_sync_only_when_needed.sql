@@ -1,4 +1,5 @@
--- A bank link syncs when there is something new, not around the clock.
+-- A bank link syncs when there is something new, not around the clock, and a
+-- sync without news costs next to nothing.
 --
 -- needs_resync asks for one more sync of a link: news arrived while a sync was
 -- running and that sync may not have seen it. Two things went wrong with it.
@@ -19,10 +20,21 @@
 -- started yet needs no mark, because that job will see its news. A job that runs,
 -- or that waits after a failed attempt, leaves the mark as before.
 --
+-- Every sync also looks for possible transfers: the same amount in two accounts
+-- of the link, in opposite directions, at most three days apart. This took 1.2 s
+-- on average and 8 s for the largest link, for two reasons.
+--
+-- 3. It compared every row of the link with every other one (33 million times).
+--    It now counts the matching rows with window functions, in one pass.
+-- 4. It marked each such row as a possible transfer, also where the bank itself
+--    names the transfer. There a trigger puts the bank's word back at once, so
+--    every sync wrote the same rows again without changing them, and every phone
+--    downloaded them again. Those rows are now left out.
+--
 -- apply_plaid_sync_batch_v1 is the definition of 20261228133000 and
--- enqueue_bank_sync_job_v1 the one of the baseline, each with the change named in
--- its comment. CREATE OR REPLACE keeps owner and grants. No stored row changes:
--- the marks that stand today go away with the next sync of each link.
+-- enqueue_bank_sync_job_v1 the one of the baseline, each with the changes named
+-- in its comments. CREATE OR REPLACE keeps owner and grants. No stored row
+-- changes: the marks that stand today go away with the next sync of each link.
 --
 -- Older functions work with this database: the previous bank-sync-processor
 -- keeps its endless syncs until it is replaced, no worse than today.
@@ -433,7 +445,7 @@ begin
   )
   select count(*)::integer into v_removed from removed;
 
-  with candidate_expenses as materialized (
+  with candidate_expenses as (
     select
       e.id,
       e.bank_account_id,
@@ -441,7 +453,26 @@ begin
       abs(e.amount_cents) as absolute_amount_cents,
       e.date,
       e.type,
-      e.classification_source
+      e.classification_source,
+      -- The bank itself names a transfer, or a merchant it is not sure about.
+      -- zy_apply_correlated_plaid_classification_v1 keeps the bank's word over
+      -- a possible transfer, so writing such a row changes nothing.
+      e.classification_source = 'plaid_pfc_' || e.provider_pfc_version
+        and e.classification_review_state = 'not_required'
+        and not e.provider_pending
+        and coalesce(e.provider_transaction_code, '') not in (
+          'atm', 'cash', 'cash advance', 'cashback', 'transfer', 'refund',
+          'bank charge', 'late fee', 'membership fee', 'returned item fee',
+          'adjustment', 'purchase'
+        )
+        and (
+          e.analytics_class = 'transfer_in'
+            and starts_with(e.provider_pfc_detailed, 'TRANSFER_IN_')
+          or e.analytics_class = 'transfer_out'
+            and starts_with(e.provider_pfc_detailed, 'TRANSFER_OUT_')
+          or e.analytics_class in ('consumer_spend', 'refund_or_reversal')
+            and e.provider_pfc_confidence in ('LOW', 'UNKNOWN')
+        ) as bank_decides
     from public.expenses e
     where e.user_id = p_user_id
       and e.provider = 'plaid'
@@ -449,29 +480,43 @@ begin
       and e.analytics_is_final
       and e.bank_account_id = any(coalesce(p_processed_bank_account_ids, '{}'::uuid[]))
       and e.household_id is not distinct from v_connection.household_id
-  ), matching_pairs as (
+  ), counted_expenses as (
+    -- How many rows have the same amount, at most three days away, in another
+    -- account and the other direction: all of them, less those of the same
+    -- direction, less those of the same account, plus those taken off twice.
+    -- Comparing every row with every other one took seconds for a large link.
     select
-      left_candidate.id as left_id,
-      left_candidate.classification_source as left_classification_source,
-      right_candidate.id as right_id,
-      right_candidate.classification_source as right_classification_source
-    from candidate_expenses left_candidate
-    join candidate_expenses right_candidate
-      on left_candidate.id < right_candidate.id
-      and left_candidate.bank_account_id is distinct from right_candidate.bank_account_id
-      and left_candidate.normalized_currency = right_candidate.normalized_currency
-      and left_candidate.absolute_amount_cents = right_candidate.absolute_amount_cents
-      and left_candidate.type is distinct from right_candidate.type
-      and abs(left_candidate.date - right_candidate.date) <= 3
+      candidate.id,
+      candidate.classification_source,
+      candidate.bank_decides,
+      count(*) over same_amount
+        - count(*) over same_direction
+        - count(*) over same_account
+        + count(*) over same_both as partners
+    from candidate_expenses candidate
+    window
+      same_amount as (
+        partition by normalized_currency, absolute_amount_cents
+        order by date range between interval '3 days' preceding and interval '3 days' following
+      ),
+      same_direction as (
+        partition by normalized_currency, absolute_amount_cents, type
+        order by date range between interval '3 days' preceding and interval '3 days' following
+      ),
+      same_account as (
+        partition by normalized_currency, absolute_amount_cents, bank_account_id
+        order by date range between interval '3 days' preceding and interval '3 days' following
+      ),
+      same_both as (
+        partition by normalized_currency, absolute_amount_cents, type, bank_account_id
+        order by date range between interval '3 days' preceding and interval '3 days' following
+      )
   ), transfer_candidates as (
-    select distinct candidate_side.id
-    from matching_pairs pair
-    cross join lateral (
-      values
-        (pair.left_id, pair.left_classification_source),
-        (pair.right_id, pair.right_classification_source)
-    ) as candidate_side(id, classification_source)
-    where candidate_side.classification_source <> 'user_override'
+    select counted.id
+    from counted_expenses counted
+    where counted.partners > 0
+      and counted.classification_source <> 'user_override'
+      and not coalesce(counted.bank_decides, false)
   ), affected_expenses as materialized (
     select candidate.id, true as is_transfer_candidate
     from transfer_candidates candidate
