@@ -339,9 +339,10 @@ async function manageCategories({ learningFunctions }) {
       return { data: { color_argb: 4278190080, icon_key: "tag" }, error: null };
     if (
       !learningFunctions &&
-      (request.name === "rename_user_category_learning" || request.name === "delete_user_category_learning")
+      ["rename_user_category_v1", "rename_user_category_learning", "delete_user_category_learning"].includes(request.name)
     )
       return missingFunction(request.name);
+    if (request.name === "rename_user_category_v1") return { data: true, error: null };
   });
   const f = await loadModule("manage-user-categories/index.ts", {
     stubs: { [SUPABASE_JS]: { createClient: db.createClient } },
@@ -382,58 +383,53 @@ const RECURRING_RELABEL = PRODUCTION ? [] : ["rpc relabel_recurring_category_v1"
 // listed the user's envelope ids in a request URL ("URI too long" for a long
 // Pocket history, migration 20261219102000).
 const ENVELOPE_RELINK = PRODUCTION ? ["select budget_envelopes"] : ["rpc remap_envelope_category_links_v1"];
-const RENAME_BEFORE_LEARNING = [
-  "select user_transaction_categories where name,transaction_type",
-  "upsert user_transaction_categories",
-  ...RECURRING_RELABEL,
-  "update expenses set category where category,type",
-  "update expenses set category where category,type",
-];
-const RENAME_AFTER_LEARNING = [
-  "update user_category_preferences set category_name where transaction_type,category_name",
-  "update user_category_remaps set to_category_name where transaction_type,to_category_name",
-  "update user_category_remaps set from_category_name where transaction_type,from_category_name",
-  "update user_hidden_transaction_categories set category_name,transaction_type where category_name,transaction_type",
-  ...ENVELOPE_RELINK,
-  "delete user_transaction_categories where name,transaction_type",
-];
+// The learning, the rules, the hidden mark and the Pocket links follow in one
+// database transaction (migration 20261228140000); production sent one
+// statement after another and could stop between them.
+const RENAME_STATEMENTS = PRODUCTION
+  ? [
+      "select user_transaction_categories where name,transaction_type",
+      "upsert user_transaction_categories",
+      "update expenses set category where category,type",
+      "update expenses set category where category,type",
+      "update user_category_preferences set category_name where transaction_type,category_name",
+      "update user_category_remaps set to_category_name where transaction_type,to_category_name",
+      "update user_category_remaps set from_category_name where transaction_type,from_category_name",
+      "update user_hidden_transaction_categories set category_name,transaction_type where category_name,transaction_type",
+      ...ENVELOPE_RELINK,
+      "delete user_transaction_categories where name,transaction_type",
+    ]
+  : ["rpc rename_user_category_v1"];
 
-test("(d) rename: completes when the learning functions exist", async () => {
+test("(d) rename: completes when the database functions exist", async () => {
   const f = await manageCategories({ learningFunctions: true });
   const result = await f.send(RENAME);
   assert.deepEqual(result, { status: 200, body: { success: true } });
-  assert.deepEqual(f.statements(), [
-    ...RENAME_BEFORE_LEARNING,
-    // The one statement production did not have.
-    ...(PRODUCTION ? [] : ["rpc rename_user_category_learning"]),
-    ...RENAME_AFTER_LEARNING,
-  ]);
+  assert.deepEqual(f.statements(), RENAME_STATEMENTS);
   if (!PRODUCTION)
-    assert.deepEqual(plain(f.db.requests.find((request) => request.name === "rename_user_category_learning").args), {
+    assert.deepEqual(plain(f.db.requests.find((request) => request.name === "rename_user_category_v1").args), {
       p_user_id: USER,
-      p_transaction_type: "expense",
-      p_old: "café crème",
-      p_new: "コーヒー",
+      p_old_name: "café crème",
+      p_old_type: "expense",
+      p_new_name: "コーヒー",
+      p_new_type: "expense",
     });
 });
 
-test("(d) rename before migration 20261209130000 still completes the user's rename", async (t) => {
-  if (PRODUCTION) return t.skip("production makes no learning call");
-  // Deployed before the migration, the learning function does not exist yet.
-  // There is no learning data to rename, so the rename must run to the end
-  // exactly as it does once the migration is applied, not half-apply.
+test("(d) rename before migration 20261228140000 is refused as a whole, not half-applied", async (t) => {
+  if (PRODUCTION) return t.skip("production has no rename function");
   const missing = await manageCategories({ learningFunctions: false });
-  const installed = await manageCategories({ learningFunctions: true });
-  const withoutMigration = await missing.send(RENAME);
-  const withMigration = await installed.send(RENAME);
-  assert.equal(withoutMigration.status, 200);
-  assert.deepEqual(withoutMigration, withMigration);
-  assert.deepEqual(missing.statements(), installed.statements());
+  assert.deepEqual(await missing.send(RENAME), {
+    status: 500,
+    body: { success: false, error: "Error: category rename failed (PGRST202)" },
+  });
+  // Only the error report follows the refused call.
+  assert.deepEqual(missing.statements(), [...RENAME_STATEMENTS, "rpc record_edge_error_aggregate_v2"]);
   assert.ok(!missing.logText().includes("コーヒー") && !missing.logText().includes("café"));
 });
 
 test("(d) rename of the type only, with the same name, makes no learning call", async () => {
-  const f = await manageCategories({ learningFunctions: false });
+  const f = await manageCategories({ learningFunctions: true });
   const result = await f.send({ ...RENAME, newName: RENAME.oldName, newTransactionType: "income" });
   assert.equal(result.status, 200);
   assert.ok(!f.statements().includes("rpc rename_user_category_learning"));

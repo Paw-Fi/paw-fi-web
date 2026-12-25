@@ -83,10 +83,11 @@ export const ROUTED_RPCS = new Set([
   "match_user_category_choices",
   "rename_user_category_learning",
   "delete_user_category_learning",
+  "rename_user_category_v1",
 ]);
 /** What only the classification work added; touching it with switches off is a regression. */
 export const NEW_TABLES = ["user_category_choices", "user_classification_preferences"];
-export const NEW_RPCS = [...ROUTED_RPCS];
+export const NEW_RPCS = [...ROUTED_RPCS].filter((name) => name !== "rename_user_category_v1");
 
 const migration = (name) =>
   readFile(migrationFixtureURL(name), "utf8");
@@ -200,6 +201,15 @@ export async function learningDatabase({ hold = true } = {}) {
     ...(hold ? [HOLD] : []),
   ])
     await db.exec(await migration(name));
+  // A rename also relabels recurring terms and Pocket links, which this
+  // fixture does not have; tests/category-rename-postgres.test.mjs covers them.
+  await db.exec(`
+    create function public.relabel_recurring_category_v1(uuid, text, text, text) returns jsonb
+      language sql as $$ select '{}'::jsonb $$;
+    create function public.remap_envelope_category_links_v1(uuid, text, text) returns integer
+      language sql as $$ select 0 $$;
+  `);
+  await db.exec(await migration("20261228140000_category_rename_is_one_step.sql"));
   // This fixture has expenses only. Install its production revision trigger
   // without the transfer and delta machinery from the same migration.
   const revisions = await migration("20261212130000_mobile_sync_revisions.sql");

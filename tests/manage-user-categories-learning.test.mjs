@@ -752,53 +752,41 @@ test("existing category actions keep their behaviour and response shape", async 
     status: 404,
     body: { success: false, error: "Source category not found" },
   });
-  assert.deepEqual(fixture.rpcCalls(), []);
+  assert.deepEqual(fixture.rpcCalls().map((call) => call.table), ["rename_user_category_v1"]);
 });
 
-test("rename carries the user's learning over to the new name", async () => {
-  const fixture = harness(categorySeed());
+// One database function renames everything the category is used in, or nothing:
+// tests/category-rename-postgres.test.mjs checks the rows.
+const renamed = { rpc: { rename_user_category_v1: () => ({ data: true, error: null }) } };
+
+test("rename is one database call with the checked names", async () => {
+  const fixture = harness(categorySeed(), renamed);
   assert.deepEqual(
     await fixture.call(alice, { action: "rename", oldName: "Coffee", oldTransactionType: "expense", newName: " Cafés ", newTransactionType: "expense" }),
     { status: 200, body: { success: true } },
   );
-  assert.deepEqual(fixture.rpcCalls(), [{
-    table: "relabel_recurring_category_v1",
-    op: "rpc",
-    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "cafés", p_transaction_type: "expense" },
-  }, {
-    table: "rename_user_category_learning",
-    op: "rpc",
-    values: { p_user_id: alice, p_transaction_type: "expense", p_old: "coffee", p_new: "cafés" },
-  }, {
-    table: "remap_envelope_category_links_v1",
-    op: "rpc",
-    values: { p_user_id: alice, p_old_category: "coffee", p_new_category: "cafés" },
-  }]);
-  // Everything the action already did is unchanged.
-  assert.deepEqual(fixture.tables.expenses.map((row) => row.category), ["cafés", "coffee", "coffee", "coffee"]);
-  assert.deepEqual(fixture.tables.user_category_preferences.map((row) => row.category_name), ["cafés", "cafés", "coffee", "groceries", "coffee"]);
-  assert.deepEqual(
-    fixture.tables.user_category_remaps.map((row) => `${row.from_category_name}>${row.to_category_name}`),
-    ["dining>cafés", "cafés>groceries", "dining>coffee"],
-  );
-  assert.deepEqual(
-    fixture.tables.user_transaction_categories.map((row) => [row.user_id, row.name, row.icon_key]),
-    [[bob, "coffee", "tag"], [alice, "cafés", "cup"]],
-  );
+  const call = (name, args) => ({ table: name, op: "rpc", values: args });
+  const names = { p_user_id: alice, p_old_name: "coffee", p_old_type: "expense", p_new_name: "cafés", p_new_type: "expense" };
+  assert.deepEqual(fixture.rpcCalls(), [call("rename_user_category_v1", names)]);
+  // The function itself writes nothing next to that call.
+  assert.deepEqual(fixture.tables, copy(categorySeed()));
 
-  // Changing only the type has no learning to rename.
-  const typeOnly = harness(categorySeed());
+  const typeOnly = harness(categorySeed(), renamed);
   await typeOnly.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "coffee", newTransactionType: "income" });
-  assert.deepEqual(typeOnly.rpcCalls(), []);
+  assert.deepEqual(typeOnly.rpcCalls(), [
+    call("rename_user_category_v1", { ...names, p_new_name: "coffee", p_new_type: "income" }),
+  ]);
 });
 
-test("a failed learning rename fails the request and leaves it retryable", async () => {
-  const fixture = harness(categorySeed(), {
-    rpc: { rename_user_category_learning: () => ({ data: null, error: { code: "57014", message: "timeout near coffee" } }) },
-  });
+const renameFails = (code) => ({
+  rpc: { rename_user_category_v1: () => ({ data: null, error: { code, message: "timeout near coffee" } }) },
+});
+
+test("a failed rename fails the request and leaves it retryable", async () => {
+  const fixture = harness(categorySeed(), renameFails("57014"));
   assert.deepEqual(
     await fixture.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" }),
-    { status: 500, body: { success: false, error: "Error: learning rename failed (57014)" } },
+    { status: 500, body: { success: false, error: "Error: category rename failed (57014)" } },
   );
   // The source category is still there, so the same request can run again.
   assert.ok(fixture.tables.user_transaction_categories.some((row) => row.user_id === alice && row.name === "coffee"));
@@ -845,9 +833,8 @@ test("delete removes what was remembered for the category instead of repointing 
 
 // Recurring templates and the terms their due slots keep are relabelled
 // first (relabel_recurring_category_v1, migration 20261217141000).
-test("a failed recurring relabel fails the request before any row changes; a missing function is tolerated", async () => {
+test("a failed recurring relabel fails the delete before any row changes; a missing function is tolerated", async () => {
   for (const body of [
-    { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" },
     { action: "delete", name: "coffee", transactionType: "expense", fallbackCategory: "dining" },
   ]) {
     const failing = harness(categorySeed(), {
@@ -890,26 +877,21 @@ function onlyReport(fixture) {
   return report;
 }
 
-test("a rename step that fails after the first write fails the request and is reported as a partial change", async () => {
-  for (const [failure, error] of [
-    ["user_category_preferences.update", "Error: remembered description rename failed (57014)"],
-    ["user_category_remaps.update", "Error: rule rename failed (57014)"],
-    ["user_hidden_transaction_categories.update", "Error: hidden category rename failed (57014)"],
-    ["user_transaction_categories.delete", "Error: source category delete failed (57014)"],
-  ]) {
-    const fixture = harness(categorySeed(), { failures: { [failure]: { code: "57014", message: "timeout near coffee" } } });
+test("a rename that fails changed nothing, and is not reported as a partial change", async () => {
+  for (const failure of ["57014", "40001", "23505"]) {
+    const fixture = harness(categorySeed(), renameFails(failure));
+    const error = `Error: category rename failed (${failure})`;
     assert.deepEqual(
       await fixture.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" }),
       { status: 500, body: { success: false, error } },
       failure,
     );
     const report = onlyReport(fixture);
-    assert.equal(report.code, "CATEGORY_CHANGE_PARTIAL", failure);
-    assert.equal(report.persistence, "unknown", failure);
-    assert.equal(report.context?.partialChange, true, failure);
+    assert.equal(report.code, "CATEGORY_ACTION_FAILED", failure);
+    assert.equal(report.persistence, undefined, failure);
+    assert.equal(report.context?.partialChange, undefined, failure);
     assert.equal(report.phase, "rename");
-    // The source category is still there, so the same request can run again.
-    assert.ok(fixture.tables.user_transaction_categories.some((row) => row.user_id === alice && row.name === "coffee"));
+    assert.deepEqual(fixture.tables, copy(categorySeed()), failure);
   }
 });
 
@@ -945,13 +927,13 @@ test("a failure before any write is reported without claiming a partial change; 
 
   // A raw database error is reported by its code only.
   const unreadable = harness(categorySeed(), {
-    failures: { "user_transaction_categories.select": { code: "57014", message: "timeout near coffee" } },
+    failures: { "user_transaction_categories.update": { code: "57014", message: "timeout near coffee" } },
   });
   assert.equal(
-    (await unreadable.call(alice, { action: "rename", oldName: "coffee", oldTransactionType: "expense", newName: "cafés", newTransactionType: "expense" })).status,
+    (await unreadable.call(alice, { action: "style", name: "coffee", transactionType: "expense", iconKey: "cup", colorArgb: 6 })).status,
     500,
   );
-  assert.equal(String(onlyReport(unreadable).error), "Error: rename failed (57014)");
+  assert.equal(String(onlyReport(unreadable).error), "Error: style failed (57014)");
 
   const fine = harness(categorySeed());
   assert.equal((await fine.call(alice, { action: "delete", name: "coffee", transactionType: "expense" })).status, 200);

@@ -227,8 +227,8 @@ Deno.serve(withCors(async (req: Request) => {
   const action = String(body.action ?? "")
     .trim()
     .toLowerCase();
-  // Set once a rename or delete has changed rows: a later failure leaves the
-  // change half-applied until the user retries it (every step is repeatable).
+  // Set once a delete has changed rows: a later failure leaves the change
+  // half-applied until the user retries it (every step is repeatable).
   let hasWrittenRows = false;
 
   try {
@@ -248,130 +248,23 @@ Deno.serve(withCors(async (req: Request) => {
         return json({ success: false, error: "Invalid transaction type" }, 400);
       }
 
-      const { data: oldRow, error: oldRowError } = await supabase
-        .from("user_transaction_categories")
-        .select("color_argb,icon_key")
-        .eq("user_id", userId)
-        .eq("name", oldName)
-        .eq("transaction_type", oldType)
-        .maybeSingle();
-      if (oldRowError) throw oldRowError;
-      if (!oldRow) {
+      // One database transaction: a rename that stops anywhere changed nothing.
+      const { data: renamed, error: renameError } = await supabase.rpc(
+        "rename_user_category_v1",
+        {
+          p_user_id: userId,
+          p_old_name: oldName,
+          p_old_type: oldType,
+          p_new_name: newName,
+          p_new_type: newType,
+        },
+      );
+      if (renameError) throw stepFailure("category rename", renameError);
+      if (!renamed) {
         return json(
           { success: false, error: "Source category not found" },
           404,
         );
-      }
-
-      const { error: upsertError } = await supabase
-        .from("user_transaction_categories")
-        .upsert(
-          {
-            user_id: userId,
-            name: newName,
-            transaction_type: newType,
-            color_argb: oldRow.color_argb,
-            icon_key: oldRow.icon_key ?? "tag",
-          },
-          { onConflict: "user_id,name,transaction_type" },
-        );
-      if (upsertError) throw upsertError;
-      hasWrittenRows = true;
-
-      await relabelRecurringCategory(supabase, userId, oldName, newName, oldType);
-      if (oldType === "income") {
-        const { error } = await supabase
-          .from("expenses")
-          .update({ category: newName })
-          .eq("user_id", userId)
-          .eq("category", oldName)
-          .eq("type", "income")
-          .is("deleted_at", null);
-        if (error) throw error;
-      } else {
-        const { error: expenseError } = await supabase
-          .from("expenses")
-          .update({ category: newName })
-          .eq("user_id", userId)
-          .eq("category", oldName)
-          .eq("type", "expense")
-          .is("deleted_at", null);
-        if (expenseError) throw expenseError;
-
-        const { error: nullTypeError } = await supabase
-          .from("expenses")
-          .update({ category: newName })
-          .eq("user_id", userId)
-          .eq("category", oldName)
-          .is("type", null)
-          .is("deleted_at", null);
-        if (nullTypeError) throw nullTypeError;
-      }
-
-      if (oldName !== newName) {
-        const { error: learningError } = await supabase.rpc(
-          "rename_user_category_learning",
-          {
-            p_user_id: userId,
-            p_transaction_type: oldType,
-            p_old: oldName,
-            p_new: newName,
-          },
-        );
-        if (learningError && !isMissingLearningFunction(learningError))
-          throw stepFailure("learning rename", learningError);
-      }
-
-      // Every step below is checked: a rename that reports success must not
-      // leave remembered descriptions, rules or the hidden flag on the old name.
-      const { error: rememberedError } = await supabase
-        .from("user_category_preferences")
-        .update({ category_name: newName })
-        .eq("user_id", userId)
-        .eq("transaction_type", oldType)
-        .eq("category_name", oldName);
-      if (rememberedError) {
-        throw stepFailure("remembered description rename", rememberedError);
-      }
-
-      const { error: ruleTargetError } = await supabase
-        .from("user_category_remaps")
-        .update({ to_category_name: newName })
-        .eq("user_id", userId)
-        .eq("transaction_type", oldType)
-        .eq("to_category_name", oldName);
-      if (ruleTargetError) throw stepFailure("rule rename", ruleTargetError);
-
-      const { error: ruleSourceError } = await supabase
-        .from("user_category_remaps")
-        .update({ from_category_name: newName })
-        .eq("user_id", userId)
-        .eq("transaction_type", oldType)
-        .eq("from_category_name", oldName);
-      if (ruleSourceError) throw stepFailure("rule rename", ruleSourceError);
-
-      const { error: hiddenError } = await supabase
-        .from("user_hidden_transaction_categories")
-        .update({ category_name: newName, transaction_type: newType })
-        .eq("user_id", userId)
-        .eq("category_name", oldName)
-        .eq("transaction_type", oldType);
-      if (hiddenError) throw stepFailure("hidden category rename", hiddenError);
-
-      if (oldType === "expense" && oldName !== newName) {
-        await remapEnvelopeCategoryLinks(supabase, userId, oldName, newName);
-      }
-
-      if (oldName !== newName || oldType !== newType) {
-        const { error: oldRowDeleteError } = await supabase
-          .from("user_transaction_categories")
-          .delete()
-          .eq("user_id", userId)
-          .eq("name", oldName)
-          .eq("transaction_type", oldType);
-        if (oldRowDeleteError) {
-          throw stepFailure("source category delete", oldRowDeleteError);
-        }
       }
 
       return json({ success: true });
@@ -864,8 +757,8 @@ Deno.serve(withCors(async (req: Request) => {
       code: hasWrittenRows ? "CATEGORY_CHANGE_PARTIAL" : "CATEGORY_ACTION_FAILED",
       phase: action || "unknown",
       retryable: true,
-      // Part of the change is stored and a retry completes it (the old row is
-      // deleted last): an error to investigate, not a critical page.
+      // Part of the change is stored and a retry completes it: an error to
+      // investigate, not a critical page.
       ...(hasWrittenRows
         ? {
           persistence: "unknown" as const,
