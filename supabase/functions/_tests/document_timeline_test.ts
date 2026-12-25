@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 
-// What a person waits for between sending a document and its transactions. The
-// real analyze-expense handler runs on a simulated clock
+// What a person waits for between sending an entry or a document and its
+// transactions. The real analyze-expense handler runs on a simulated clock
 // (bot_timeline_harness.ts).
 
 import {
@@ -119,7 +119,8 @@ async function send(
   extra?: Partial<TimelineParams>,
 ): Promise<{ run: Timeline; items: Json[] }> {
   const handler = await handlerOf("analyze-expense");
-  const token = [{ alg: "none" }, { sub: USER_ID, exp: 4102444800 }, {}]
+  const claims = { sub: USER_ID, role: "authenticated", exp: 4102444800 };
+  const token = [{ alg: "none" }, claims, {}]
     .map((part) => btoa(JSON.stringify(part)).replaceAll("=", ""))
     .join(".");
   let items: Json[] = [];
@@ -243,6 +244,72 @@ e2e(
       assertEquals([response.status, await response.text()], [200, "ok"]);
     });
     assertEquals(run.events, []);
+  },
+);
+
+e2e(
+  "typed entry: its Spaces, wallets and categories are read while the sign-in is checked",
+  async () => {
+    const HOUSE = "33333333-3333-4333-8333-333333333333";
+    const reads: Record<string, Json[]> = {
+      household_members: [{ household_id: HOUSE }],
+      households: [{ id: HOUSE, name: "Casa", is_portfolio: false }],
+      get_household_home_members_v1: [
+        { user_id: USER_ID, users: { full_name: "Ana" } },
+      ],
+      accounts: [],
+    };
+    const { run, items } = await send(
+      {
+        text: "Baluard 12,40 EUR",
+        captureContext: {
+          version: 1,
+          capturedAt: "2026-11-17T10:00:00.000Z",
+          date: "2026-11-17",
+          currency: "EUR",
+        },
+        interactive: { version: 1, answers: [] },
+      },
+      {
+        intercept: (url, { body }) => {
+          const rows = reads[url.pathname.split("/").pop()!];
+          if (rows) {
+            const range = rows.length ? `0-${rows.length - 1}` : "*";
+            return Response.json(rows, {
+              headers: { "Content-Range": `${range}/${rows.length}` },
+            });
+          }
+          return url.hostname !== "aiplatform.googleapis.com"
+            ? model(url, { method: "POST", body })
+            : modelText({
+                decision: "ready",
+                sourceReview: { transactionCount: 1, unrepresented: [] },
+                items: [
+                  {
+                    type: "expense",
+                    amount: 12.4,
+                    currency: "EUR",
+                    category: "groceries",
+                    merchant: "Baluard",
+                    description: "Baluard",
+                    explicitFields: ["merchant", "amount", "currency"],
+                  },
+                ],
+              });
+        },
+      },
+    );
+    assertEquals(items.length, 1);
+    const signIn = run.at("GET /auth/v1/user")!;
+    for (const read of [
+      "household_members",
+      "accounts",
+      "user_category_remaps",
+    ]) {
+      assertEquals([read, run.at(`GET ${read}`)], [read, signIn]);
+    }
+    // A Space, its name and its members are three reads in a row.
+    assertEquals(run.at("model analysis"), signIn + 3 * TAKES.db);
   },
 );
 
