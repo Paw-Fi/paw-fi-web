@@ -388,6 +388,48 @@ Deno.test(
 );
 
 Deno.test(
+  "a refund keeps being a refund in another category, unless the category says what it is",
+  () => {
+    for (const category of ["clothing", "shopping", "salary", ""]) {
+      assertEquals(
+        classifyUserCategoryOverride(category, "income", "refund_or_reversal"),
+        "refund_or_reversal",
+        category,
+      );
+    }
+    assertEquals(
+      classifyUserCategoryOverride("transfers", "income", "refund_or_reversal"),
+      "transfer_in",
+    );
+    assertEquals(
+      classifyUserCategoryOverride(
+        "fees & charges",
+        "income",
+        "refund_or_reversal",
+      ),
+      "bank_fee",
+    );
+    // Every other class follows the row's type, as before.
+    for (const current of [
+      "income",
+      "unknown",
+      "consumer_spend",
+      null,
+      undefined,
+    ]) {
+      assertEquals(
+        classifyUserCategoryOverride("clothing", "income", current),
+        "income",
+      );
+      assertEquals(
+        classifyUserCategoryOverride("clothing", "expense", current),
+        "consumer_spend",
+      );
+    }
+  },
+);
+
+Deno.test(
   "REGULAR SAVINGS text cannot turn ambiguous movement into spending",
   () => {
     const result = classifyPlaidTransaction({

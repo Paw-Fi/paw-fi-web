@@ -197,6 +197,7 @@ export function classifyPlaidTransaction(
 export function classifyUserCategoryOverride(
   category: string | null | undefined,
   transactionType: string | null | undefined,
+  currentClass?: string | null,
 ): PlaidAnalyticsClass {
   const normalizedCategory = category?.trim().toLowerCase() ?? "";
   const normalizedType = transactionType?.trim().toLowerCase() ?? "expense";
@@ -212,6 +213,9 @@ export function classifyUserCategoryOverride(
   ) {
     return "bank_fee";
   }
+  // A refund keeps being a refund in another category (owner decision
+  // 2026-12-24): it lowers spending and is not income.
+  if (currentClass === "refund_or_reversal") return "refund_or_reversal";
   return normalizedType === "income" ? "income" : "consumer_spend";
 }
 

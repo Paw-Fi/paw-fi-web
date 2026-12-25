@@ -2550,6 +2550,7 @@ Deno.serve(
             analytics_class: classifyUserCategoryOverride(
               String(updates.category ?? ""),
               String(expenseRecord["type"] ?? "expense"),
+              expenseRecord["analytics_class"] as string | null | undefined,
             ),
             classification_source: "user_override",
           };
