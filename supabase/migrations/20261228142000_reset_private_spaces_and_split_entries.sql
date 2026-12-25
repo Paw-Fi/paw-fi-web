@@ -1,31 +1,87 @@
--- A reset also removes the wallets and bank connections of a Private Space
--- (owner decision 16 of 2026-12-24).
+-- "Reset my data": two corrections. It clears Personal and the Spaces nobody
+-- else is in (20261226030000).
 --
--- "Reset my data" clears Personal and the Spaces nobody else is in. In those
--- Spaces it left the wallets and the bank connections: the wallet kept its
--- opening balance without a single entry, and the bank went on importing.
--- In a Private Space (households.is_portfolio) that nobody else is in, both
--- now go as they do in Personal: the bank is ended at Plaid, its stored
--- transactions, tokens and jobs are removed, then the wallets.
+-- 1. A Private Space loses its wallets and bank connections too (owner
+--    decision 16 of 2026-12-24). The wallet kept its opening balance without a
+--    single entry, and the bank went on importing. In a cleared Private Space
+--    (households.is_portfolio) both now go as they do in Personal: the bank is
+--    ended at Plaid, its stored transactions, tokens and jobs are removed,
+--    then the wallets. A wallet stays while something in it stays: an entry of
+--    a debt or a settlement with somebody who left, their entry, or their
+--    transfer.
+--    As before: a Space that others may join keeps its wallets and banks, also
+--    while nobody else is in it; a Private Space somebody else is in (old
+--    data) is not cleared at all; an account deletion ends every bank here and
+--    leaves the wallets of a Space to delete_user_account().
+-- 2. A Personal entry stays when a debt is calculated from it (F-14). Some old
+--    entries are Personal but have their split in a Space, and count in what
+--    its members owe each other; others were settled there and lost the split.
+--    A reset deleted them, which changed a shared Space and removed settled
+--    entries. The rule is the one for the cleared Spaces: somebody owes a
+--    part, or a settlement is recorded. The Personal wallets go all the same,
+--    so such an entry stays without one.
 --
--- What stays as it was:
--- - a Space that others may join keeps its wallets and banks, also while
---   nobody else is in it;
--- - a Private Space somebody else is in (old data) is not cleared at all;
--- - account deletion: this helper ends every bank and removes the Personal
---   wallets; the wallets of a Space are left to delete_user_account().
--- A wallet of a Private Space stays while something in it stays: an entry of a
--- debt or a settlement with somebody who left, their entry, or their transfer.
---
--- Both functions are the ones of 20261226030000, word for word, with these
--- changes only. 20261228221000 repeats them without the old Vault key and has
--- to be written again after this file (it is generated from the functions as
--- they stand).
+-- The three functions are the ones of 20261226030000, word for word, with
+-- these changes only. 20261228221000 repeats the two long ones without the old
+-- Vault key and has to be written again after this file (it is generated from
+-- the functions as they stand).
 -- No stored row is changed by this migration.
--- Rollback: run the two definitions of 20261226030000 again.
+-- Rollback: run the three definitions of 20261226030000 again.
 
 begin;
 set local lock_timeout = '5s';
+
+-- The user's entries in Personal and in the cleared Spaces that a debt is
+-- calculated from: somebody owes the payer a part of it, or a settlement is
+-- recorded for it, in whichever Space. Everyone in the Space has a line in
+-- every split, so a part of 0.00 is no debt; nor is the split of a series,
+-- which is a plan, or a part of an income.
+create or replace function public.financial_reset_kept_expense_ids_v1(p_actor uuid, p_space_ids uuid[])
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with own as (
+    select expense.id, expense.deleted_at is null and expense.type <> 'income' and exists (
+      select 1
+      from public.expense_split_groups split_group
+      join public.expense_split_lines split_line on split_line.split_group_id = split_group.id
+      where split_group.expense_id = expense.id
+        and split_group.is_recurring_template is false
+        and split_line.user_id <> split_group.payer_user_id
+        and coalesce(split_line.amount_cents, 1) > 0
+    ) as is_owed
+    from public.expenses expense
+    where expense.user_id = p_actor
+      and (expense.household_id is null
+        or expense.household_id = any(p_space_ids))
+  )
+  select coalesce(array_agg(own.id), '{}'::uuid[])
+  from own
+  where own.is_owed
+    or own.id = any(public.expenses_with_settlement_activity_v1(array(
+      -- Only these can have any.
+      select other.id
+      from own other
+      where not other.is_owed and (
+        exists (select 1 from public.expense_split_groups split_group where split_group.expense_id = other.id)
+        or other.id in (
+          select allocation.expense_id from public.household_settlement_event_allocations_v2 allocation
+          where allocation.expense_id is not null
+          union
+          select baseline.expense_id from public.household_settlement_cycle_baseline_lines baseline
+          where baseline.expense_id is not null
+          union
+          select cutover.expense_id from public.household_settlement_legacy_cutover_lines_v3 cutover
+          where cutover.expense_id is not null
+        )
+      )
+    )));
+$$;
+revoke all on function public.financial_reset_kept_expense_ids_v1(uuid, uuid[])
+  from public, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.perform_user_financial_data_reset_for_actor(p_actor uuid, p_space_ids uuid[]) RETURNS jsonb
     LANGUAGE plpgsql
@@ -369,11 +425,13 @@ begin
        or transfer.from_account_id = any(deletable_account_ids)
        or transfer.to_account_id = any(deletable_account_ids);
 
-    -- An old Space entry may still sit in a Personal wallet; it stays, unassigned.
+    -- An old Space entry may still sit in a Personal wallet; it stays,
+    -- unassigned, and so does a Personal entry that is kept.
     update public.expenses expense
     set account_id = null
     where expense.account_id = any(deletable_account_ids)
-      and expense.household_id is not null;
+      and (expense.household_id is not null
+        or expense.id = any(v_kept_expense_ids));
 
     with removed_wallets as (
       delete from public.accounts account

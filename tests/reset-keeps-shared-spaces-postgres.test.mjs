@@ -414,6 +414,54 @@ test("a wallet of a Private Space stays when something in it stays", async (t) =
   assert.deepEqual(await debt(db, space, U, F), before);
 });
 
+test("a reset keeps a Personal entry whose split counts in a Space, without its wallet (F-14)", async (t) => {
+  const db = await fullSchema(t, RESET);
+  const [U, M] = [await createUser(db), await createUser(db)];
+  for (const user of [U, M]) await grantPlus(db, user);
+  const space = await createSpace(db, U, [M], "Ours");
+  const [personal, spare] = [await wallet(db, U, null), await wallet(db, U, null, { is_default: true })];
+  // U paid 30.00 each time. M's part is 20.00, of which M paid the first and 5.00 of the second.
+  const shared = async (date, theirs, extra = {}) => {
+    const id = await expense(db, U, space, { date, ...extra });
+    await split(db, space, id, U, { [U]: 3000 - theirs, [M]: theirs });
+    return id;
+  };
+  const entries = { paid: await shared("2026-12-01", 2000), partlyPaid: await shared("2026-12-02", 2000) };
+  await settle(db, space, M, U, 2500);
+  entries.open = await shared("2026-12-03", 2000);
+  // Nobody owes a part of these two.
+  entries.onlyMine = await shared("2026-12-04", 0);
+  entries.income = await shared("2026-12-05", 2000, { type: "income" });
+  const plain = await expense(db, U, null, { account_id: personal });
+  const moved = await transfer(db, U, null, personal, spare);
+  // Old data: today an entry loses its split when it moves to Personal. One
+  // lost it after it was settled, one is the fee of a Personal transfer.
+  const triggers = (state) => db.exec(`alter table public.expenses ${state} trigger user; alter table public.expense_split_groups ${state} trigger user`);
+  await triggers("disable");
+  await db.query("update public.expenses set household_id = null, account_id = $1 where id = any($2)", [personal, Object.values(entries)]);
+  await db.query("delete from public.expense_split_groups where expense_id = $1", [entries.paid]);
+  await db.query("update public.expenses set transfer_fee_transfer_id = $1 where id = $2", [moved, entries.open]);
+  await triggers("enable");
+  const before = await debt(db, space, U, M);
+  assert.deepEqual(before.own.map((row) => Number(row.net_cents)), [-1500], "M owes U 15.00: 20.00 twice, less what M paid");
+
+  // Repeated: the second reset finds the same entries.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+    assert.equal(reset.success, true, JSON.stringify(reset));
+    assert.deepEqual(reset.cleared_space_ids, []);
+    assert.deepEqual(await rows(db, "select id, account_id, deleted_at from public.expenses order by id"),
+      [entries.paid, entries.partlyPaid, entries.open].sort().map((id) => ({ id, account_id: null, deleted_at: null })));
+    assert.equal(await count(db, "accounts", [personal, spare]) + await count(db, "account_transfers", [moved]) + await count(db, "expenses", [plain]), 0);
+    assert.deepEqual(await debt(db, space, U, M), before);
+  }
+  await settle(db, space, M, U, 1500);
+  // Deleting the account still removes them.
+  const [{ deleted }] = await asUser(db, U, "select public.delete_user_account() deleted");
+  assert.equal(deleted.success, true, JSON.stringify(deleted));
+  assert.equal(await count(db, "expenses", Object.values(entries)), 0);
+});
+
 test("deleting an account removes the user's entries also where a former member owes them", async (t) => {
   const { db, U, F, leave } = await formerMemberWorld(t);
   await leave();
