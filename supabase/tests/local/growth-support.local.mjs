@@ -75,6 +75,10 @@ test("regression: support tickets belong to the caller and invalid attachments n
     userId: other.id,
   });
   assert.equal(created.success, true);
+  const again = await ok(user, "support-ticket-create", {
+    message: "The wallet total looks wrong after a transfer", type: "bug", platform: "ios", source: "mobile",
+  });
+  assert.equal(again.ticketId, created.ticketId, "sending it again answers with the stored ticket");
   assert.deepEqual(await tickets(), [{ type: "bug", message: "The wallet total looks wrong after a transfer", source: "mobile", platform: "ios" }]);
   assert.deepEqual(await sqlJson(`select id from public.support_tickets where user_id = ${literal(other.id)}`), [],
     "a body user id cannot file a ticket for someone else");

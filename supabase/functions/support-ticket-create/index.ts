@@ -28,6 +28,8 @@ interface SupportTicketRequest {
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
 const BUCKET_ID = "support-attachments";
+// Sending the same report again within this time is a retry, not a new ticket.
+const RETRY_WINDOW_MS = 30 * 60 * 1000;
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -72,29 +74,44 @@ serve(withEdgeErrorReporting("support-ticket-create", async (req: Request) => {
 
     reportUserId = authResult.userId;
     phase = "insert_ticket";
-    const { data: ticket, error: insertError } = await supabase
-      .from("support_tickets")
-      .insert({
-        user_id: authResult.userId,
-        type: body.type ?? "bug",
-        message: body.message!.trim(),
-        diagnostics: body.diagnostics ?? null,
-        metadata: body.metadata ?? {},
-        app_version: body.appVersion ?? null,
-        platform: body.platform ?? null,
-        source: body.source ?? "mobile",
-      })
-      .select("*")
-      .single();
+    const type = body.type ?? "bug";
+    const message = body.message!.trim();
+    const attachments = body.attachments ?? [];
+    let ticket = await findStoredAttempt(
+      authResult.userId,
+      type,
+      message,
+      attachments,
+    );
+    if (!ticket) {
+      const { data: inserted, error: insertError } = await supabase
+        .from("support_tickets")
+        .insert({
+          user_id: authResult.userId,
+          type,
+          message,
+          diagnostics: body.diagnostics ?? null,
+          metadata: body.metadata ?? {},
+          app_version: body.appVersion ?? null,
+          platform: body.platform ?? null,
+          source: body.source ?? "mobile",
+        })
+        .select("*")
+        .single();
 
-    if (insertError || !ticket) {
-      console.error("Failed to create support ticket", insertError);
-      throw new Error("Unable to create ticket");
+      if (insertError || !inserted) {
+        console.error("Failed to create support ticket", insertError);
+        throw new Error("Unable to create ticket");
+      }
+      ticket = {
+        id: inserted.id,
+        status: inserted.status,
+        hasAttachments: false,
+      };
     }
     ticketId = ticket.id;
 
-    const attachments = body.attachments ?? [];
-    if (attachments.length > 0) {
+    if (attachments.length > 0 && !ticket.hasAttachments) {
       phase = "upload_attachments";
       const uploadResults = await uploadAttachments(
         attachments,
@@ -123,7 +140,8 @@ serve(withEdgeErrorReporting("support-ticket-create", async (req: Request) => {
   } catch (error) {
     console.error("[support-ticket-create] Unexpected error", error);
     // After the ticket row exists, the failure response makes the user
-    // resubmit, so the report says whether the ticket itself was stored.
+    // resubmit (which completes that ticket), so the report says whether the
+    // ticket itself was stored.
     await reportEdgeFunctionError({
       functionName: "support-ticket-create",
       error,
@@ -166,6 +184,52 @@ function validateRequest(payload: SupportTicketRequest): string | null {
   }
 
   return null;
+}
+
+/**
+ * The ticket an earlier attempt of the same report already stored, when its
+ * reply was lost or its attachments failed. Null for a new report, and when
+ * this cannot be read: filing twice is better than losing a report.
+ */
+async function findStoredAttempt(
+  userId: string,
+  type: string,
+  message: string,
+  attachments: AttachmentPayload[],
+): Promise<{ id: string; status: string; hasAttachments: boolean } | null> {
+  const { data: recent } = await supabase
+    .from("support_tickets")
+    .select("id,status,type,message")
+    .eq("user_id", userId)
+    .eq("is_resolved", false)
+    .gte("created_at", new Date(Date.now() - RETRY_WINDOW_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(20);
+  const stored = recent?.find((ticket) =>
+    ticket.type === type && ticket.message === message
+  );
+  if (!stored) return null;
+
+  const { data: files, error } = await supabase
+    .from("support_ticket_attachments")
+    .select("file_size_bytes")
+    .eq("ticket_id", stored.id);
+  if (error) return null;
+  const sizes = (values: number[]) => values.sort((a, b) => a - b).join();
+  const hasAttachments = files.length > 0;
+  // The same text with other pictures is another report.
+  if (
+    hasAttachments &&
+    sizes(files.map((file) => Number(file.file_size_bytes))) !==
+      sizes(
+        attachments
+          .filter((file) => file.base64 && typeof file.base64 === "string")
+          .map((file) => decodeBase64(file.base64).byteLength),
+      )
+  ) {
+    return null;
+  }
+  return { id: stored.id, status: stored.status, hasAttachments };
 }
 
 async function uploadAttachments(
