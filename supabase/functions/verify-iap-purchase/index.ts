@@ -13,11 +13,8 @@ import {
 import { hasActiveHouseholdSubscriptionAccess } from "../shared/household-subscription-sharing.ts";
 import { cancelReplacedStripeSubscription } from "../shared/replaced-stripe-subscription.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
-import {
-  Environment,
-  type JWSTransactionDecodedPayload,
-  Status,
-} from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+import type { JWSTransactionDecodedPayload } from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+import { Environment, Status } from "../shared/app-store-values.ts";
 import { getGoogleAccessToken } from "../shared/google-auth.ts";
 import {
   AppStoreApiError,

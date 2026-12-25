@@ -1,11 +1,13 @@
+import type {
+  JWSRenewalInfoDecodedPayload,
+  JWSTransactionDecodedPayload,
+} from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
 import {
   Environment,
   GetTransactionHistoryVersion,
-  type JWSRenewalInfoDecodedPayload,
-  type JWSTransactionDecodedPayload,
   Order,
   ProductType,
-} from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+} from "./app-store-values.ts";
 
 interface AppStoreStatusResponse {
   environment?: Environment | string;

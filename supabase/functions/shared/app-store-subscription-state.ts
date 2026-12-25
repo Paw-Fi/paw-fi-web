@@ -1,8 +1,8 @@
-import {
-  type JWSRenewalInfoDecodedPayload,
-  type JWSTransactionDecodedPayload,
-  Status,
+import type {
+  JWSRenewalInfoDecodedPayload,
+  JWSTransactionDecodedPayload,
 } from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+import { Status } from "./app-store-values.ts";
 
 export type AppStoreSubscriptionLifecycleStatus =
   | "active"
@@ -31,7 +31,7 @@ export function resolveAppStoreSubscriptionLifecycle(params: {
       "autoRenewStatus" | "gracePeriodExpiresDate" | "renewalDate"
     >
     | null;
-  subscriptionStatus?: Status | number | null;
+  subscriptionStatus?: number | null;
   nowMs: number;
 }): {
   status: AppStoreSubscriptionLifecycleStatus;

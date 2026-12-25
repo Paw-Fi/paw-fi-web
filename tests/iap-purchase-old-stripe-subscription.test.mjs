@@ -8,7 +8,6 @@ import { loadModule, scriptedSupabase, SUPABASE_JS } from "./verify-harness.mjs"
 const USER = "11111111-1111-4111-8111-111111111111";
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const PRODUCT = "io.moneko.plus.monthly";
-const APPLE = "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
 const STRIPE = "https://esm.sh/stripe@13.10.0";
 const DAY = 86_400_000;
 const pausedTrial = {
@@ -82,12 +81,6 @@ function account(subscription, { cancel = () => ({}), saveFails = false, owner =
         "https://esm.sh/@supabase/supabase-js@2.49.4": { createClient: db.createClient },
         "https://deno.land/std@0.177.0/http/server.ts": { serve: (handler) => { load.handler = handler; } },
         [STRIPE]: { default: Stripe },
-        "https://esm.sh/stripe@14.21.0": { default: Stripe },
-        [APPLE]: {
-          Environment: { SANDBOX: "Sandbox", PRODUCTION: "Production" },
-          Status: { ACTIVE: 1, EXPIRED: 2, BILLING_RETRY: 3, BILLING_GRACE_PERIOD: 4, REVOKED: 5 },
-          GetTransactionHistoryVersion: {}, Order: {}, ProductType: {},
-        },
         "shared/app-store-api.ts": () => ({
           getValidatedAppStorePrivateKey: (value) => value,
           findAppStoreTransactionWithEnvironmentFallback: async () => ({ transaction, environment: "Production" }),

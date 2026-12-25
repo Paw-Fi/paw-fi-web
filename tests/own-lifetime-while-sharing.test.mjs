@@ -121,12 +121,6 @@ function account(row, owner = ownerLifetime) {
         "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handler = run; } },
         "https://deno.land/std@0.177.0/uuid/mod.ts": { validate: (value) => value === USER },
         "https://esm.sh/stripe@13.10.0": { default: Stripe },
-        "https://esm.sh/stripe@14.21.0": { default: Stripe },
-        "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno": {
-          Environment: { SANDBOX: "Sandbox", PRODUCTION: "Production" },
-          Status: { ACTIVE: 1, EXPIRED: 2, BILLING_RETRY: 3, BILLING_GRACE_PERIOD: 4, REVOKED: 5 },
-          GetTransactionHistoryVersion: {}, Order: {}, ProductType: {},
-        },
         "shared/app-store-api.ts": () => ({
           getValidatedAppStorePrivateKey: (value) => value,
           findAppStoreTransactionWithEnvironmentFallback: async () => ({ transaction: applePurchase, environment: "Production" }),

@@ -66,7 +66,6 @@ const subscriberAtStripe = (() => {
             "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handler = run; } },
             "https://deno.land/std@0.177.0/uuid/mod.ts": { validate: (value) => value === USER },
             "https://esm.sh/stripe@13.10.0": { default: Stripe },
-            "https://esm.sh/stripe@14.21.0": { default: Stripe },
             "shared/email-service.ts": {
               sendUserEmail: async (_to, _name, template) => { emails.push(template); return { success: true }; },
             },
@@ -177,7 +176,6 @@ async function supportLookup(currency, amount) {
       "https://esm.sh/@supabase/supabase-js@2.49.4": { createClient: db.createClient },
       "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handler = run; } },
       "https://esm.sh/stripe@13.10.0": { default: Stripe },
-      "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno": { Environment: { PRODUCTION: "Production", SANDBOX: "Sandbox" } },
       "shared/edge-error-alert.ts": errorAlerts,
     },
   });
