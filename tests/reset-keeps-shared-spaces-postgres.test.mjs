@@ -326,6 +326,94 @@ test("a kept entry stays when its series, its transfer or its split is cleared, 
   assert.deepEqual((await one(db, "select public.storage_objects_in_use_v1($1) paths", [U])).paths, [`expense-receipts/receipts/${U}/kept.jpg`]);
 });
 
+// The file after them writes the reset functions once more, word for word but
+// for a key (reset-cleanup-internal-key-postgres.test.mjs compares the two).
+const RESET = { until: "20261228221000_reset_cleanup_calls_use_internal_key.sql" };
+
+/** A Private Space; the apps let nobody else into one. */
+async function privateSpace(db, owner, members = []) {
+  const space = await createSpace(db, owner, members, "Private");
+  await db.query("update public.households set is_portfolio = true where id = $1", [space]);
+  return space;
+}
+
+test("a reset removes the wallets and bank connections of a Private Space too, and of no other Space", async (t) => {
+  const db = await fullSchema(t, RESET);
+  const [U, M] = [await createUser(db), await createUser(db)];
+  for (const user of [U, M]) await grantPlus(db, user);
+  const scopes = {
+    personal: null, private: await privateSpace(db, U),
+    alone: await createSpace(db, U, [], "Mine"), shared: await createSpace(db, U, [M], "Ours"),
+  };
+  const made = {};
+  for (const [name, household] of Object.entries(scopes)) {
+    const connection = await bank(db, U, household);
+    const account = await insert(db, "bank_accounts", {
+      bank_connection_id: connection, user_id: U, plaid_account_id: name, name, currency: "EUR",
+    });
+    const wallets = [
+      await wallet(db, U, household, { linked_bank_account_id: account }),
+      await wallet(db, U, household, { is_system: true, name: "Spending" }),
+    ];
+    await expense(db, U, household, { account_id: wallets[0], bank_account_id: account });
+    await transfer(db, U, household, ...wallets);
+    const raw = await insert(db, "bank_transaction_raw", { bank_connection_id: connection, bank_account_id: account, provider: "plaid", payload: {} });
+    // A sign-in at the bank that was not finished: once for a new bank, once for this one.
+    const signIns = [];
+    for (const target of [{ target_household_id: household }, { connection_id: connection }]) signIns.push(await insert(db, "plaid_link_update_sessions", {
+      user_id: U, nonce: newId(), mode: "create", expires_at: "2099-01-01T00:00:00Z", ...target,
+    }));
+    made[name] = { connection, account, wallets, raw, signIns };
+  }
+
+  const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+  assert.equal(reset.success, true, JSON.stringify(reset));
+  assert.deepEqual(reset.cleared_space_ids, [scopes.private, scopes.alone].sort());
+  const found = {};
+  for (const [name, { connection, account, wallets, raw, signIns }] of Object.entries(made)) found[name] = {
+    wallets: await count(db, "accounts", wallets),
+    bankAccounts: await count(db, "bank_accounts", [account]),
+    bank: (await one(db, "select status from public.bank_connections where id = $1", [connection])).status,
+    raw: await count(db, "bank_transaction_raw", [raw]),
+    signIns: await count(db, "plaid_link_update_sessions", signIns),
+    endAtPlaid: (await rows(db, "select 1 from public.plaid_offboarding_jobs where connection_id = $1 and access_token_encrypted is not null", [connection])).length,
+  };
+  const removed = { wallets: 0, bankAccounts: 0, bank: "disabled", raw: 0, signIns: 0, endAtPlaid: 1 };
+  const kept = { wallets: 2, bankAccounts: 1, bank: "active", raw: 1, signIns: 2, endAtPlaid: 0 };
+  assert.deepEqual(found, { personal: removed, private: removed, alone: kept, shared: kept });
+  assert.equal(reset.removed_wallets, 4);
+});
+
+test("a wallet of a Private Space stays when something in it stays", async (t) => {
+  // Old data: today nobody else can join a Private Space.
+  const db = await fullSchema(t, RESET);
+  const [U, F] = [await createUser(db), await createUser(db)];
+  for (const user of [U, F]) await grantPlus(db, user);
+  const space = await createSpace(db, U, [F], "Private");
+  const names = ["own", "debt", "theirEntry", "theirTransferFrom", "theirTransferTo"];
+  const wallets = {};
+  for (const name of names) wallets[name] = await wallet(db, U, space, { name });
+  const theirs = await wallet(db, F, space, { name: "theirs" });
+  const owed = await expense(db, U, space, { account_id: wallets.debt });
+  await split(db, space, owed, U, { [U]: 1000, [F]: 2000 });
+  const theirEntry = await expense(db, F, space, { account_id: wallets.theirEntry });
+  const theirTransfer = await transfer(db, F, space, wallets.theirTransferFrom, wallets.theirTransferTo);
+  for (const name of names) await expense(db, U, space, { account_id: wallets[name] });
+  await db.query("delete from public.household_members where user_id = $1", [F]);
+  await db.query("update public.households set is_portfolio = true where id = $1", [space]);
+  const before = await debt(db, space, U, F);
+
+  const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+  assert.equal(reset.success, true, JSON.stringify(reset));
+  assert.deepEqual((await rows(db, "select name from public.accounts order by name")).map((row) => row.name),
+    [...names.slice(1), "theirs"].sort());
+  assert.deepEqual(await rows(db, "select id, account_id from public.expenses order by id"),
+    [{ id: owed, account_id: wallets.debt }, { id: theirEntry, account_id: wallets.theirEntry }].sort((a, b) => a.id.localeCompare(b.id)));
+  assert.equal(await count(db, "account_transfers", [theirTransfer]), 1);
+  assert.equal(await count(db, "accounts", [theirs]), 1);
+  assert.deepEqual(await debt(db, space, U, F), before);
+});
+
 test("deleting an account removes the user's entries also where a former member owes them", async (t) => {
   const { db, U, F, leave } = await formerMemberWorld(t);
   await leave();

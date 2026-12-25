@@ -15,8 +15,9 @@ import { actor, grantPlus, literal, ok, sql, sqlJson, unwrap } from "./edge-http
 //   the way the 'process-financial-data-reset' cron job runs it (the database
 //   owner, statement_timeout 0). Desktop's synchronous reset_user_financial_data
 //   (account-settings.ts) runs against the same data. A reset clears Personal
-//   and private Spaces, except entries of a debt with someone who left;
-//   everything in a shared Space stays.
+//   and Spaces nobody else is in, except entries of a debt with someone who
+//   left, and removes the wallets of a Private Space too; everything in a
+//   shared Space stays.
 // - Every split-creating write leaves its split group finalized, so the
 //   settlement reads never raise settlement_data_incomplete_split_group.
 
@@ -302,7 +303,7 @@ test("space-lifecycle: deleting a Space whose transactions sit on wallets of ano
 // ---------------------------------------------------------------------------
 // B. Financial-data reset
 
-// U (resets) and M (Space owner). U has Personal data of every kind, a private
+// U (resets) and M (Space owner). U has Personal data of every kind, a Private
 // Space, a Space M has left with a debt, and is a member of M's Space with
 // split, settled and open expenses, plus a Space transfer. M's own rows and
 // all of the shared Space are the bystanders.
@@ -331,13 +332,16 @@ async function seedResetWorld(label) {
   })).success, true);
 
   const privateSpace = await space(U, [], `Synthetic ${label} private Space`);
-  const alone = (await ok(U, "save-expense", entry({ amount: 9, householdId: privateSpace }))).data.id;
+  await sql(`update public.households set is_portfolio = true where id = ${literal(privateSpace)}`);
+  const privateWallet = await wallet(U, { name: "Synthetic reset private wallet", householdId: privateSpace, openingBalanceCents: 5000 });
+  const alone = (await ok(U, "save-expense", entry({ amount: 9, householdId: privateSpace, isPortfolio: true, accountId: privateWallet.id }))).data.id;
   await planPockets(U, privateSpace, `Synthetic ${label} private`);
 
   // M's part of the 20.00 U paid is 10.00; M pays 4.00 of it and leaves. The
   // other entry is only U's.
   const formerSpace = await space(U, [{ who: M }], `Synthetic ${label} left Space`);
-  const owed = await saveShared(U, formerSpace, 2000, equal([U, M]));
+  const formerWallet = await wallet(U, { name: "Synthetic reset left wallet", householdId: formerSpace });
+  const owed = await saveShared(U, formerSpace, 2000, equal([U, M]), { accountId: formerWallet.id });
   await saveShared(U, formerSpace, 500, amounts([[U, 500], [M, 0]]));
   await settleAmount(M, formerSpace, U, "to_member", 400);
   assert.ifError((await M.client.from("household_members").delete().eq("household_id", formerSpace).eq("user_id", M.id)).error);
@@ -365,7 +369,7 @@ async function seedResetWorld(label) {
   await settleAmount(M, householdId, U, "to_member", 1000);
   assert.deepEqual(await settlementReads(M, householdId, [U]), { [U.id]: 1500 });
   assert.deepEqual(await unfinalized(householdId), []);
-  return { U, M, householdId, privateSpace, formerSpace, owed, alone, main, side, personalTransfer, groceries, salary, rent, spaceWallet, spaceSavings, spaceTransfer, M1, U1, U2 };
+  return { U, M, householdId, privateSpace, formerSpace, privateWallet, formerWallet, owed, alone, main, side, personalTransfer, groceries, salary, rent, spaceWallet, spaceSavings, spaceTransfer, M1, U1, U2 };
 }
 
 // Everything of M (the bystander) and all of M's Space, also what U recorded.
@@ -384,16 +388,18 @@ const bystanderState = async ({ M, householdId, spaceWallet, spaceSavings }) => 
 });
 
 // What the reset removes: what U recorded in Personal and in Spaces nobody
-// else is in, except what M still owes a part of, and U's Personal wallets.
+// else is in, except what M still owes a part of, and U's wallets in Personal
+// and in the Private Space.
 async function assertReset(world, label) {
-  const { U, M, householdId, formerSpace, owed, main, side, personalTransfer, rent } = world;
-  assert.deepEqual(await sqlJson(`select id from public.expenses where user_id = ${literal(U.id)}
-    and household_id is distinct from ${literal(householdId)}`), [{ id: owed }], `${label}: U's own transactions`);
+  const { U, M, householdId, formerSpace, privateWallet, formerWallet, owed, main, side, personalTransfer, rent } = world;
+  assert.deepEqual(await sqlJson(`select id, account_id from public.expenses where user_id = ${literal(U.id)}
+    and household_id is distinct from ${literal(householdId)}`), [{ id: owed, account_id: formerWallet.id }], `${label}: U's own transactions`);
   assert.deepEqual(unwrap(await M.client.rpc("households_get_former_space_balances_v1"))
     .map(({ household_id, other_user_id, net_cents }) => ({ household_id, other_user_id, net_cents: Number(net_cents) })),
   [{ household_id: formerSpace, other_user_id: U.id, net_cents: 600 }], `${label}: M still owes U 6.00 in the Space M left`);
   assert.deepEqual(await personalWalletIds(U), [], `${label}: U's Personal wallets`);
-  assert.deepEqual(await sqlJson(`select id from public.accounts where id in (${literal(main.id)}, ${literal(side.id)})`), []);
+  assert.deepEqual(await sqlJson(`select id from public.accounts where id in (${literal(main.id)}, ${literal(side.id)},
+    ${literal(privateWallet.id)}, ${literal(formerWallet.id)})`), [{ id: formerWallet.id }], `${label}: only the wallet of the Space M left stays`);
   assert.deepEqual(await sqlJson(`select id from public.account_transfers
     where id = ${literal(personalTransfer.id)}`), []);
   assert.deepEqual(await sqlJson(`select id from public.recurring_occurrences where recurring_id = ${literal(rent)}`), []);
