@@ -65,6 +65,7 @@ import {
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
 import {
+  allocateCentsByWeights,
   buildHouseholdSplitRecords,
   buildPreservedHistoricalSplitRecords,
   commitHouseholdSplitRecordsWithPatch,
@@ -296,55 +297,6 @@ function sanitizeUuid(value?: string | null): string | null {
   if (!value) return null;
   const trimmed = value.trim();
   return UUID_REGEX.test(trimmed) ? trimmed : null;
-}
-
-function allocateCentsByWeights(
-  totalCents: number,
-  weights: number[],
-): number[] {
-  const safeTotal = Number.isFinite(totalCents)
-    ? Math.max(0, Math.trunc(totalCents))
-    : 0;
-  const safeWeights = weights.map((w) => (Number.isFinite(w) && w > 0 ? w : 0));
-  const totalWeight = safeWeights.reduce((sum, w) => sum + w, 0);
-
-  if (safeTotal === 0 || totalWeight <= 0 || safeWeights.length === 0) {
-    return safeWeights.map(() => 0);
-  }
-
-  const floors: number[] = [];
-  const fracs: { idx: number; frac: number }[] = [];
-  let sumFloors = 0;
-
-  for (let i = 0; i < safeWeights.length; i++) {
-    const weight = safeWeights[i];
-    if (weight <= 0) {
-      floors.push(0);
-      continue;
-    }
-    const raw = safeTotal * (weight / totalWeight);
-    const floored = Math.floor(raw);
-    const frac = raw - floored;
-    floors.push(floored);
-    sumFloors += floored;
-    fracs.push({ idx: i, frac });
-  }
-
-  let remainder = safeTotal - sumFloors;
-  if (remainder <= 0) return floors;
-
-  fracs.sort((a, b) => b.frac - a.frac);
-  if (fracs.length === 0) return floors;
-
-  let cursor = 0;
-  while (remainder > 0) {
-    const target = fracs[cursor % fracs.length].idx;
-    floors[target] += 1;
-    remainder -= 1;
-    cursor += 1;
-  }
-
-  return floors;
 }
 
 function buildProviderFieldsFromExpenseRow(
@@ -2085,8 +2037,13 @@ Deno.serve(
           }
         }
 
-        // Build replacement split lines based on the updated configuration
+        // Build replacement split lines based on the updated configuration, in
+        // the order of the member IDs: it decides who gets the odd cents, and
+        // new splits and both apps go by it.
         let updatedSplitLines: any[] = [];
+        const memberSplits = splitUpdate.memberSplits
+          .slice()
+          .sort((a, b) => (a.userId < b.userId ? -1 : 1));
 
         if (splitType === "equal") {
           const amountPerMember =
@@ -2097,16 +2054,16 @@ Deno.serve(
             members.length > 0
               ? effectiveAmountCents - amountPerMember * members.length
               : 0;
-          updatedSplitLines = members.map((member: any, index: number) => ({
+          updatedSplitLines = allUserIds.map((userId, index) => ({
             split_group_id: existingSplitGroupId,
-            user_id: member.user_id,
+            user_id: userId,
             amount_cents: amountPerMember + (index === 0 ? remainder : 0),
             is_settled: false,
             settled_at: null,
             created_at: new Date().toISOString(),
           }));
         } else if (splitType === "amount") {
-          const cents = splitUpdate.memberSplits.map((split) =>
+          const cents = memberSplits.map((split) =>
             Math.max(0, Math.round((split.amount || 0) * 100)),
           );
           const sumCents = cents.reduce((sum, v) => sum + v, 0);
@@ -2117,7 +2074,7 @@ Deno.serve(
               cents[cents.length - 1] + diff,
             );
           }
-          updatedSplitLines = splitUpdate.memberSplits.map((split, index) => ({
+          updatedSplitLines = memberSplits.map((split, index) => ({
             split_group_id: existingSplitGroupId,
             user_id: split.userId,
             amount_cents: cents[index] ?? 0,
@@ -2126,14 +2083,14 @@ Deno.serve(
             created_at: new Date().toISOString(),
           }));
         } else if (splitType === "percentage") {
-          const weights = splitUpdate.memberSplits.map(
+          const weights = memberSplits.map(
             (split) => split.percentage || 0,
           );
           const allocatedCents = allocateCentsByWeights(
             effectiveAmountCents,
             weights,
           );
-          updatedSplitLines = splitUpdate.memberSplits.map((split, index) => ({
+          updatedSplitLines = memberSplits.map((split, index) => ({
             split_group_id: existingSplitGroupId,
             user_id: split.userId,
             amount_cents: allocatedCents[index] ?? 0,
@@ -2143,7 +2100,7 @@ Deno.serve(
             created_at: new Date().toISOString(),
           }));
         } else if (splitType === "shares") {
-          const weights = splitUpdate.memberSplits.map((split) => {
+          const weights = memberSplits.map((split) => {
             const shares =
               typeof split.shares === "number" ? Math.trunc(split.shares) : 0;
             return shares > 0 ? shares : 0;
@@ -2153,7 +2110,7 @@ Deno.serve(
             weights,
           );
           if (weights.reduce((sum, v) => sum + v, 0) > 0) {
-            updatedSplitLines = splitUpdate.memberSplits.map((split, index) => {
+            updatedSplitLines = memberSplits.map((split, index) => {
               const shares =
                 typeof split.shares === "number" ? Math.trunc(split.shares) : 0;
               return {
