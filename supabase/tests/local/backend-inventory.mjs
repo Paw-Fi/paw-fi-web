@@ -84,7 +84,7 @@ export const liveSuites = {
     "update-wallet-capture-setting",
   ],
   "public-growth-content.local.mjs": [
-    "check-user-claim", "sitemap-generator", "pseo-manager",
+    "sitemap-generator", "pseo-manager",
   ],
   "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
   "edge-error-reporting.local.mjs": ["edge-error-digest"],

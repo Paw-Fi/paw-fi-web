@@ -32,7 +32,6 @@ const wrapped = [
   "update-preferred-language",
   "update-preferred-platform",
   "update-preferred-timezone",
-  "check-user-claim",
 ];
 
 Deno.test(
