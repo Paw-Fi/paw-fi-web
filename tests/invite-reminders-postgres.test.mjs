@@ -428,6 +428,9 @@ const REMINDED = {
     w.wait(MINUTE);
     await w.db.query("update public.invites set created_at = now() where id = $1", [s.id]);
   },
+  // Also what trying it out looks like: a new Space, only its invitation moved into the past.
+  "the inviter themselves is in the Space only since then": (w, s) => w.db.query(
+    "update public.household_members set created_at = now() + interval '1 day' where household_id = $1 and user_id = $2", [s.space, s.host]),
   "somebody joined since through an invitation to another address": async (w, s) => {
     w.wait(DAY);
     await w.accept(await w.invite(s.space, s.host, "colleague@example.test"), await w.person("other"));

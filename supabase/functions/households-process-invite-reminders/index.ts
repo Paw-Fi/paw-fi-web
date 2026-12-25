@@ -360,7 +360,8 @@ async function findReasonForSilence(
     return "There is a newer open invite to this address";
   }
 
-  // Joined since through a link that names nobody: it may have been them.
+  // Joined since through a link that names nobody: it may have been them. The
+  // inviter's own membership says nothing, whenever it began.
   const named = accepted.filter(
     (other: any) => normalizeAddress(other.invited_email) !== null,
   );
@@ -373,7 +374,9 @@ async function findReasonForSilence(
   if (
     (members.data || []).some(
       (member: any) =>
-        Date.parse(member.created_at) > sentAt && !isNamed(member),
+        member.user_id !== invite.inviter_id &&
+        Date.parse(member.created_at) > sentAt &&
+        !isNamed(member),
     ) ||
     (acceptances.data || []).some(
       (event: any) =>
