@@ -416,21 +416,6 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
       );
     }
 
-    const canAccess = await assertScopeAccessStrict(
-      supabase,
-      userId,
-      householdId,
-    );
-    if (!canAccess) {
-      return jsonResponse({ success: false, error: "Forbidden scope" }, 403);
-    }
-
-    // "Today" is the user's own day (their preferred time zone), as in the
-    // apps: rows dated after it do not count yet.
-    const userToday = await walletLedgerToday(supabase, userId);
-    const now = parseDateOnly(userToday);
-    if (now == null) throw new Error("The user's today is unavailable");
-
     let accountsQuery = supabase
       .from("accounts")
       .select(
@@ -451,7 +436,27 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
 
     accountsQuery = accountsQuery.eq("currency", selectedCurrency);
 
-    const { data: accounts, error: accountsError } = await accountsQuery;
+    // None of these waits for another. What was read is only answered to
+    // someone who may see the Space.
+    const [access, today, accountRows] = await Promise.allSettled([
+      assertScopeAccessStrict(supabase, userId, householdId),
+      walletLedgerToday(supabase, userId),
+      accountsQuery,
+    ]);
+    if (access.status === "rejected") throw access.reason;
+    if (!access.value) {
+      return jsonResponse({ success: false, error: "Forbidden scope" }, 403);
+    }
+
+    // "Today" is the user's own day (their preferred time zone), as in the
+    // apps: rows dated after it do not count yet.
+    if (today.status === "rejected") throw today.reason;
+    const userToday = today.value;
+    const now = parseDateOnly(userToday);
+    if (now == null) throw new Error("The user's today is unavailable");
+
+    if (accountRows.status === "rejected") throw accountRows.reason;
+    const { data: accounts, error: accountsError } = accountRows.value;
     if (accountsError) {
       throw accountsError;
     }
@@ -460,13 +465,37 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
       ...wallet,
     }));
     const accountIds = wallets.map((wallet) => wallet.id);
+    const linkedWallets = wallets.filter((wallet) =>
+      Boolean(wallet.linked_bank_account_id)
+    );
 
-    const transfers: WalletTransfer[] = [];
-    if (accountIds.length > 0) {
+    // Everything else is read side by side.
+    const noRows = { data: [], error: null };
+    const readTransfers = (column: string) =>
+      accountIds.length === 0
+        ? Promise.resolve([])
+        : readWalletLedgerPages((afterId) => {
+          let page = supabase
+            .from("account_transfers")
+            .select(
+              "id, from_account_id, to_account_id, amount_cents, to_amount_cents, date",
+            )
+            .in(column, accountIds);
+          if (afterId) page = page.gt("id", afterId);
+          return page.order("id", { ascending: true });
+        });
+    const [
+      { data: ledgerRows, error: ledgerError },
+      sentTransfers,
+      receivedTransfers,
+      { data: providerBalanceRows, error: providerBalanceError },
+      historyStarts,
+      actualRows,
+    ] = await Promise.all([
       // Current balances come from the wallet ledger that list-wallets reads,
       // so both apply the same row rules, including which rows of other
       // Space members count.
-      const { data: ledgerRows, error: ledgerError } = await supabase.rpc(
+      accountIds.length === 0 ? noRows : supabase.rpc(
         "get_wallet_ledger_totals_v1",
         {
           p_user_id: userId,
@@ -475,7 +504,38 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
           p_selected_currency: selectedCurrency,
           p_today: userToday,
         },
-      );
+      ),
+      readTransfers("from_account_id"),
+      readTransfers("to_account_id"),
+      linkedWallets.length === 0 ? noRows : supabase
+        .from("bank_accounts")
+        .select("id, type, provider_balance_current_cents")
+        .in("id", linkedWallets.map((wallet) => wallet.linked_bank_account_id)),
+      bankWalletHistoryStarts(
+        supabase,
+        linkedWallets.map((wallet) => wallet.id),
+      ),
+      // Only recorded rows: a recurring payment counts once it is confirmed.
+      readWalletLedgerPages((afterId) => {
+        let page = supabase
+          .from("expenses")
+          .select(
+            "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, bank_account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
+          )
+          .eq("is_recurring", false)
+          .is("deleted_at", null)
+          .eq("currency", selectedCurrency)
+          .lte("date", userToday);
+        page = householdId
+          ? page.eq("household_id", householdId)
+          : page.eq("user_id", userId).is("household_id", null);
+        if (afterId) page = page.gt("id", afterId);
+        return page.order("id", { ascending: true });
+      }),
+    ]);
+
+    const transfers: WalletTransfer[] = [];
+    if (accountIds.length > 0) {
       if (ledgerError) throw ledgerError;
       const ledgerByWallet = new Map(
         ((ledgerRows ?? []) as Array<Record<string, unknown>>).map(
@@ -495,16 +555,8 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
       // Dated transfers for the month-end balances. A transfer between two
       // listed wallets is returned by both reads.
       const transferRows = new Map<string, Record<string, unknown>>();
-      for (const column of ["from_account_id", "to_account_id"]) {
-        const rows = await readWalletLedgerPages((afterId) => {
-          let page = supabase
-            .from("account_transfers")
-            .select("id, from_account_id, to_account_id, amount_cents, to_amount_cents, date")
-            .in(column, accountIds);
-          if (afterId) page = page.gt("id", afterId);
-          return page.order("id", { ascending: true });
-        });
-        for (const row of rows) transferRows.set(row.id, row);
+      for (const row of [...sentTransfers, ...receivedTransfers]) {
+        transferRows.set(row.id, row);
       }
       // Only wallets of the selected currency are listed and each leg is in
       // its own wallet's currency: the source wallet sends amount_cents, the
@@ -522,15 +574,7 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
         });
       }
 
-      const linkedBankAccountIds = wallets
-        .map((wallet) => wallet.linked_bank_account_id)
-        .filter((id): id is string => Boolean(id));
-      if (linkedBankAccountIds.length > 0) {
-        const { data: providerBalanceRows, error: providerBalanceError } =
-          await supabase
-            .from("bank_accounts")
-            .select("id, type, provider_balance_current_cents")
-            .in("id", linkedBankAccountIds);
+      if (linkedWallets.length > 0) {
         if (providerBalanceError) throw providerBalanceError;
         const providerBalances = new Map(
           ((providerBalanceRows ?? []) as Array<Record<string, unknown>>)
@@ -556,34 +600,13 @@ export const handler = withEdgeErrorReporting<void>("wallets-overview", withCors
             wallet.has_provider_balance = true;
           }
         }
-        const historyStarts = await bankWalletHistoryStarts(
-          supabase,
-          wallets.filter((wallet) => wallet.has_provider_balance)
-            .map((wallet) => wallet.id),
-        );
         for (const wallet of wallets) {
-          wallet.bank_history_start = historyStarts.get(wallet.id) ?? null;
+          wallet.bank_history_start = wallet.has_provider_balance
+            ? historyStarts.get(wallet.id) ?? null
+            : null;
         }
       }
     }
-
-    // Only recorded rows: a recurring payment counts once it is confirmed.
-    const actualRows = await readWalletLedgerPages((afterId) => {
-      let page = supabase
-        .from("expenses")
-        .select(
-          "id, user_id, household_id, date, amount_cents, currency, category, raw_text, split_group_id, account_id, bank_account_id, type, analytics_is_final, analytics_spending_multiplier, analytics_counts_toward_income, privacy_scope",
-        )
-        .eq("is_recurring", false)
-        .is("deleted_at", null)
-        .eq("currency", selectedCurrency)
-        .lte("date", userToday);
-      page = householdId
-        ? page.eq("household_id", householdId)
-        : page.eq("user_id", userId).is("household_id", null);
-      if (afterId) page = page.gt("id", afterId);
-      return page.order("id", { ascending: true });
-    });
 
     // The wallet ledger's rule: in a Shared Space, the caller's own rows and
     // other members' rows that are not private.

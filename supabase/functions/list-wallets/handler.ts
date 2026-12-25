@@ -12,6 +12,9 @@ import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface RequestBody {
   householdId?: string;
+  // Several Spaces in one request; null is Personal. The reply holds, per
+  // Space, the status and the answer a request for it alone would get.
+  householdIds?: Array<string | null>;
   userId?: string;
   includeArchived?: boolean;
   currency?: string;
@@ -111,6 +114,194 @@ function normalizeDate(value?: string | null): string | null {
   return trimmed;
 }
 
+const maxSpacesPerRequest = 50;
+
+function isSpaceList(values: unknown): values is Array<string | null> {
+  return Array.isArray(values) && values.length > 0 &&
+    values.length <= maxSpacesPerRequest &&
+    values.every((value) => value === null || typeof value === "string");
+}
+
+interface WalletListReply {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const invalidSpace: WalletListReply = {
+  status: 400,
+  body: {
+    success: false,
+    error: "Invalid householdId",
+    code: "VALIDATION_ERROR",
+  },
+};
+
+const listFailure: WalletListReply = {
+  status: 500,
+  body: {
+    success: false,
+    error: "Failed to list accounts",
+    code: "SERVER_ERROR",
+  },
+};
+
+/** The balance the bank reports, per linked bank account that has one. */
+async function readBankBalances(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  bankAccountIds: string[],
+): Promise<Map<string, number>> {
+  const balances = new Map<string, number>();
+  if (bankAccountIds.length === 0) return balances;
+  const { data, error } = await supabase
+    .from("bank_accounts")
+    .select("id, type, provider_balance_current_cents")
+    .in("id", bankAccountIds);
+  if (error) throw error;
+  // deno-lint-ignore no-explicit-any
+  for (const bankAccount of (data ?? []) as any[]) {
+    if (bankAccount.provider_balance_current_cents == null) continue;
+    const current = Number(bankAccount.provider_balance_current_cents);
+    const type = String(bankAccount.type ?? "").toLowerCase();
+    // Plaid reports what is owed as positive and an overpaid card as
+    // negative.
+    balances.set(
+      bankAccount.id,
+      type === "credit" || type === "loan" ? -current : current,
+    );
+  }
+  return balances;
+}
+
+/** What a request for the wallets of one Space gets. */
+async function listSpaceWallets({
+  supabase,
+  userId,
+  householdId,
+  today,
+  selectedCurrency,
+  selectedCurrencies,
+  includeArchived,
+}: {
+  // deno-lint-ignore no-explicit-any
+  supabase: any;
+  userId: string;
+  householdId: string | null;
+  today: Promise<string>;
+  selectedCurrency: string | null;
+  selectedCurrencies: string[] | null;
+  includeArchived: boolean;
+}): Promise<WalletListReply> {
+  let accountsQuery = supabase
+    .from("accounts")
+    .select(
+      "id, user_id, household_id, name, icon, color, logo_url, currency, opening_balance_cents, goal_amount_cents, is_default, is_system, is_archived, exclude_from_analytics, linked_bank_account_id, created_at, updated_at",
+    )
+    .order("is_default", { ascending: false })
+    .order("is_system", { ascending: false })
+    .order("name", { ascending: true });
+
+  if (!includeArchived) {
+    accountsQuery = accountsQuery.eq("is_archived", false);
+  }
+
+  if (householdId) {
+    accountsQuery = accountsQuery.eq("household_id", householdId);
+  } else {
+    accountsQuery = accountsQuery
+      .eq("user_id", userId)
+      .is("household_id", null);
+  }
+
+  if (selectedCurrencies != null) {
+    accountsQuery = accountsQuery.in("currency", selectedCurrencies);
+  }
+
+  // None of these waits for another. What was read is only answered to
+  // someone who may see the Space.
+  const [access, wallets, day] = await Promise.allSettled([
+    assertScopeAccessStrict(supabase, userId, householdId),
+    accountsQuery,
+    today,
+  ]);
+  if (access.status === "rejected") throw access.reason;
+  if (!access.value) {
+    return {
+      status: 403,
+      body: { success: false, error: "Forbidden scope", code: "UNAUTHORIZED" },
+    };
+  }
+  if (wallets.status === "rejected") throw wallets.reason;
+  const { data: accounts, error: accountsError } = wallets.value;
+  if (accountsError) {
+    await reportEdgeFunctionError({
+      functionName: "list-wallets",
+      error: accountsError,
+      code: "WALLET_LIST_READ_FAILED",
+      phase: "read_accounts",
+      retryable: true,
+      userId,
+    });
+    return listFailure;
+  }
+
+  const accountIds = (accounts ?? []).map((row: any) => row.id as string);
+  if (accountIds.length === 0) {
+    return { status: 200, body: { success: true, data: [] } };
+  }
+  if (day.status === "rejected") throw day.reason;
+
+  const linked = (accounts ?? []).filter((row: any) =>
+    Boolean(row.linked_bank_account_id)
+  );
+  const [ledger, bankBalances, historyStarts] = await Promise.all([
+    readWalletLedgerTotals({
+      supabase,
+      userId,
+      householdId,
+      accountIds,
+      today: day.value,
+      selectedCurrency,
+    }),
+    readBankBalances(
+      supabase,
+      linked.map((row: any) => row.linked_bank_account_id as string),
+    ),
+    bankWalletHistoryStarts(supabase, linked.map((row: any) => row.id)),
+  ]);
+  const { expenseOut, incomeIn, transferOut, transferIn } = ledger;
+
+  const data = (accounts ?? []).map((row: any) => {
+    const accountId = row.id as string;
+    const opening = Number(row.opening_balance_cents || 0);
+    const fallbackBalanceCents = opening +
+      (incomeIn[accountId] ?? 0) -
+      (expenseOut[accountId] ?? 0) +
+      (transferIn[accountId] ?? 0) -
+      (transferOut[accountId] ?? 0);
+    const bankBalanceCents = row.linked_bank_account_id
+      ? bankBalances.get(row.linked_bank_account_id)
+      : undefined;
+
+    return {
+      ...row,
+      current_balance_cents: bankBalanceCents ?? fallbackBalanceCents,
+      has_provider_balance: bankBalanceCents !== undefined,
+      // Past balances are worked out backwards from the bank's; before this
+      // day they are unknown.
+      bank_history_start: bankBalanceCents === undefined
+        ? null
+        : historyStarts.get(accountId) ?? null,
+      transfer_summary: {
+        total_in_cents: transferIn[accountId] ?? 0,
+        total_out_cents: transferOut[accountId] ?? 0,
+      },
+    };
+  });
+
+  return { status: 200, body: { success: true, data } };
+}
+
 export const handler = withEdgeErrorReporting<void>("list-wallets", withCors(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -151,10 +342,14 @@ export const handler = withEdgeErrorReporting<void>("list-wallets", withCors(asy
     }
     const householdId = sanitizeUuid(body.householdId ?? null);
     if (body.householdId && !householdId) {
+      return jsonResponse(invalidSpace.body, invalidSpace.status);
+    }
+    const householdIds = body.householdIds;
+    if (householdIds != null && !isSpaceList(householdIds)) {
       return jsonResponse(
         {
           success: false,
-          error: "Invalid householdId",
+          error: "Invalid householdIds",
           code: "VALIDATION_ERROR",
         },
         400,
@@ -236,137 +431,55 @@ export const handler = withEdgeErrorReporting<void>("list-wallets", withCors(asy
       );
     }
 
-    const canAccess = await assertScopeAccessStrict(
-      supabase,
-      userId,
-      householdId,
-    );
-    if (!canAccess) {
-      return jsonResponse(
-        { success: false, error: "Forbidden scope", code: "UNAUTHORIZED" },
-        403,
-      );
-    }
-
-    const includeArchived = body.includeArchived === true;
-
-    let accountsQuery = supabase
-      .from("accounts")
-      .select(
-        "id, user_id, household_id, name, icon, color, logo_url, currency, opening_balance_cents, goal_amount_cents, is_default, is_system, is_archived, exclude_from_analytics, linked_bank_account_id, created_at, updated_at",
-      )
-      .order("is_default", { ascending: false })
-      .order("is_system", { ascending: false })
-      .order("name", { ascending: true });
-
-    if (!includeArchived) {
-      accountsQuery = accountsQuery.eq("is_archived", false);
-    }
-
-    if (householdId) {
-      accountsQuery = accountsQuery.eq("household_id", householdId);
-    } else {
-      accountsQuery = accountsQuery
-        .eq("user_id", userId)
-        .is("household_id", null);
-    }
-
-    if (selectedCurrencies != null) {
-      accountsQuery = accountsQuery.in("currency", selectedCurrencies);
-    }
-
-    const { data: accounts, error: accountsError } = await accountsQuery;
-    if (accountsError) {
-      await reportEdgeFunctionError({
-        functionName: "list-wallets",
-        error: accountsError,
-        code: "WALLET_LIST_READ_FAILED",
-        phase: "read_accounts",
-        retryable: true,
-        userId,
-      });
-      return jsonResponse(
-        {
-          success: false,
-          error: "Failed to list accounts",
-          code: "SERVER_ERROR",
-        },
-        500,
-      );
-    }
-
-    const accountIds = (accounts ?? []).map((row: any) => row.id as string);
-    if (accountIds.length === 0) {
-      return jsonResponse({ success: true, data: [] });
-    }
-
-    const today = await walletLedgerToday(supabase, userId);
-    const ledger = { supabase, userId, householdId, accountIds, today };
-    const { expenseOut, incomeIn, transferOut, transferIn } =
-      await readWalletLedgerTotals({ ...ledger, selectedCurrency });
-
-    const linkedBankAccountIds = (accounts ?? [])
-      .map((row: any) => row.linked_bank_account_id as string | null)
-      .filter((id: string | null): id is string => Boolean(id));
-    const providerBalanceByBankAccountId = new Map<string, number>();
-    if (linkedBankAccountIds.length > 0) {
-      const { data: bankAccountRows, error: bankAccountError } = await supabase
-        .from("bank_accounts")
-        .select("id, type, provider_balance_current_cents")
-        .in("id", linkedBankAccountIds);
-      if (bankAccountError) throw bankAccountError;
-      for (const bankAccount of (bankAccountRows ?? []) as any[]) {
-        if (bankAccount.provider_balance_current_cents == null) continue;
-        const current = Number(bankAccount.provider_balance_current_cents);
-        const type = String(bankAccount.type ?? "").toLowerCase();
-        // Plaid reports what is owed as positive and an overpaid card as
-        // negative.
-        providerBalanceByBankAccountId.set(
-          bankAccount.id,
-          type === "credit" || type === "loan" ? -current : current,
-        );
+    const today = walletLedgerToday(supabase, userId);
+    let failureReported = false;
+    const listSpace = async (householdId: string | null) => {
+      try {
+        return await listSpaceWallets({
+          supabase,
+          userId: userId!,
+          householdId,
+          today,
+          selectedCurrency,
+          selectedCurrencies,
+          includeArchived: body.includeArchived === true,
+        });
+      } catch (error) {
+        console.error("[list-accounts]", error);
+        if (!failureReported) {
+          failureReported = true;
+          await reportEdgeFunctionError({
+            functionName: "list-wallets",
+            error,
+            code: "WALLET_LIST_FAILED",
+            phase: "list_wallets",
+            retryable: true,
+            userId,
+          });
+        }
+        return listFailure;
       }
+    };
+
+    if (householdIds != null) {
+      // One Space that cannot be read does not take the others with it.
+      const replies = await Promise.all(householdIds.map((value) => {
+        const householdId = sanitizeUuid(value);
+        return value && !householdId
+          ? invalidSpace
+          : listSpace(householdId);
+      }));
+      return jsonResponse({
+        success: true,
+        data: replies.map(({ status, body }, index) => ({
+          householdId: householdIds[index],
+          status,
+          ...body,
+        })),
+      });
     }
-
-    const historyStarts = await bankWalletHistoryStarts(
-      supabase,
-      (accounts ?? [])
-        .filter((row: any) =>
-          providerBalanceByBankAccountId.has(row.linked_bank_account_id)
-        )
-        .map((row: any) => row.id as string),
-    );
-
-    const payload = (accounts ?? []).map((row: any) => {
-      const accountId = row.id as string;
-      const opening = Number(row.opening_balance_cents || 0);
-      const fallbackBalanceCents = opening +
-        (incomeIn[accountId] ?? 0) -
-        (expenseOut[accountId] ?? 0) +
-        (transferIn[accountId] ?? 0) -
-        (transferOut[accountId] ?? 0);
-      const currentBalanceCents = row.linked_bank_account_id
-        ? (providerBalanceByBankAccountId.get(row.linked_bank_account_id) ??
-          fallbackBalanceCents)
-        : fallbackBalanceCents;
-
-      return {
-        ...row,
-        current_balance_cents: currentBalanceCents,
-        has_provider_balance: row.linked_bank_account_id
-          ? providerBalanceByBankAccountId.has(row.linked_bank_account_id)
-          : false,
-        // Past balances are worked out backwards from the bank's; before this
-        // day they are unknown.
-        bank_history_start: historyStarts.get(accountId) ?? null,
-        transfer_summary: {
-          total_in_cents: transferIn[accountId] ?? 0,
-          total_out_cents: transferOut[accountId] ?? 0,
-        },
-      };
-    });
-
-    return jsonResponse({ success: true, data: payload });
+    const reply = await listSpace(householdId);
+    return jsonResponse(reply.body, reply.status);
   } catch (error) {
     console.error("[list-accounts]", error);
     await reportEdgeFunctionError({
