@@ -773,11 +773,16 @@ test("no entry skips its independent reading, however short the input", async ()
   }
 });
 
+// The amount one reading gets wrong. Five digits that no request id, time or
+// count in the log holds by chance: with a short number like 500 the search
+// below also found the random request id now and then.
+const MISREAD_AMOUNT = 73519;
+
 test("approval diagnostics log field names only, never a value from the input", async () => {
   const { handler, logs, models } = fixture({
     reading: (slot, attempt) =>
       slot === "second" && attempt === 1
-        ? { ...defaultReading, items: [{ ...defaultReading.items[0], amount: 500 }] }
+        ? { ...defaultReading, items: [{ ...defaultReading.items[0], amount: MISREAD_AMOUNT }] }
         : defaultReading,
   });
   const result = await (await handler(textRequest())).json();
@@ -795,7 +800,7 @@ test("approval diagnostics log field names only, never a value from the input", 
   assert.equal(completeLog(logs).approvalPath, "quorum_second_look");
   assert.equal(completeLog(logs).modelCalls, 4);
   const logged = JSON.stringify(logs);
-  for (const secret of ["小商店", "500", "\"amount\":50"]) {
+  for (const secret of ["小商店", String(MISREAD_AMOUNT), "\"amount\":50"]) {
     assert.ok(!logged.includes(secret), secret);
   }
 });
