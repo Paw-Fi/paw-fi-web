@@ -52,7 +52,7 @@ import {
   loadSavedEmailImportRows,
   recordHeldEmailImportReviewItems,
 } from "../shared/email-import-review.ts";
-import { localDateTimeToUtcIso } from "../shared/timezone.ts";
+import { getLocalDate, localDateTimeToUtcIso } from "../shared/timezone.ts";
 import {
   fetchUserCategoryPreferences,
   fetchUserCategoryRemaps,
@@ -1938,6 +1938,12 @@ export async function handleResendInboundWebhook(
           preferenceCount: categoryContext.categoryPreferences.length,
         });
 
+        // The day of a transaction whose text names none: the day the mail
+        // arrived in the user's calendar.
+        const receivedDate = getLocalDate(
+          owner.preferredTimezone,
+          new Date(receivedAt),
+        );
         const attachmentResults: AttachmentProcessingResult[] = [];
         const analyzedItems: Array<Record<string, unknown>> = [];
         let rejectedItemCount = 0;
@@ -2052,11 +2058,7 @@ export async function handleResendInboundWebhook(
             }
             const analyzeBody: AnalyzeRequestBody = {
               userId: owner.userId,
-              date: (
-                emailData.created_at ||
-                event.created_at ||
-                new Date().toISOString()
-              ).slice(0, 10),
+              date: receivedDate,
               currency: owner.preferredCurrency,
               attachments: [
                 {
@@ -2260,11 +2262,7 @@ export async function handleResendInboundWebhook(
             const result = await runEnrichedTransactionAnalysis({
               body: {
                 userId: owner.userId,
-                date: (
-                  emailData.created_at ||
-                  event.created_at ||
-                  new Date().toISOString()
-                ).slice(0, 10),
+                date: receivedDate,
                 currency: owner.preferredCurrency,
                 text: emailBodyText,
                 allowDeterministicTextFallback: false,
@@ -2349,10 +2347,7 @@ export async function handleResendInboundWebhook(
               try {
                 aiDecisions = await classifyEmailImportWithAi({
                   sourceText: emailBodyText,
-                  receivedDate:
-                    emailData.created_at ||
-                    event.created_at ||
-                    new Date().toISOString(),
+                  receivedDate,
                   preferredCurrency: owner.preferredCurrency,
                   allowedExpenseCategories:
                     categoryContext.allowedExpenseCategories,

@@ -9,6 +9,7 @@ import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
 import * as eventState from "../supabase/functions/shared/email-import-event-state.ts";
 import * as senderAlignment from "../supabase/functions/shared/email-sender-alignment.ts";
 import * as senderVerification from "../supabase/functions/shared/email-sender-verification.ts";
+import * as timezone from "../supabase/functions/shared/timezone.ts";
 import * as merchantPolicy from "../supabase/functions/shared/merchant-auto-resolution-policy.ts";
 import * as reviewTokens from "../supabase/functions/shared/email-import-review.ts";
 import { resolveResendApiBaseUrl } from "../supabase/functions/shared/resend-api.ts";
@@ -67,6 +68,7 @@ function harness(options = {}) {
   const reviewEmails = []; // parameters of each review-required email
   const unavailableEmails = []; // parameters of each import-unavailable email
   const followupEmails = []; // parameters of each follow-up email
+  const receivedDays = []; // the day given to each analysis for undated text
   const failedEmails = new Set(options.failedEmails ?? []);
   const failUsers = new Set(options.failUsers ?? []);
   let authorizationReads = 0;
@@ -182,7 +184,7 @@ function harness(options = {}) {
               email_import_is_portfolio: id === userB,
               email_import_account_id: id === userB ? walletB : walletA,
               preferred_currency: id === userB ? "EUR" : "USD",
-              preferred_timezone: "UTC",
+              preferred_timezone: options.timezone === undefined ? "UTC" : options.timezone,
             },
             error: null,
           };
@@ -290,6 +292,7 @@ function harness(options = {}) {
     "../shared/email-import-review.ts": reviewTokens,
     "../shared/email-sender-alignment.ts": senderAlignment,
     "../shared/email-sender-verification.ts": senderVerification,
+    "../shared/timezone.ts": timezone,
     "../shared/email-import-event-state.ts": eventState,
     "../shared/email-import-account.ts": {
       createEmailImportAccountResolver: ({ userId }) => async () =>
@@ -297,8 +300,9 @@ function harness(options = {}) {
       EmailImportAccountLookupError: class extends Error {},
     },
     "../shared/analyzed-merchant-enrichment.ts": {
-      runEnrichedTransactionAnalysis: async ({ body }) =>
-        failUsers.has(body.userId)
+      runEnrichedTransactionAnalysis: async ({ body }) => {
+        receivedDays.push(body.date);
+        return failUsers.has(body.userId)
           ? { success: false, status: 503, error: "AI_TEMPORARILY_UNAVAILABLE" }
           : {
             success: true,
@@ -310,12 +314,14 @@ function harness(options = {}) {
               : options.nothingExtracted
               ? []
               : [{ ...transaction }],
-          },
+          };
+      },
       preserveAnalyzedMerchantIdentity: ({ items }) => items,
     },
     "../shared/email-import-ai-decision.ts": {
       EmailImportTooManyTransactionsError,
-      classifyEmailImportWithAi: async () => {
+      classifyEmailImportWithAi: async ({ receivedDate }) => {
+        receivedDays.push(receivedDate);
         if (options.tooManyInText) {
           throw new EmailImportTooManyTransactionsError("Too many in the text");
         }
@@ -519,6 +525,7 @@ function harness(options = {}) {
     reviewEmails,
     unavailableEmails,
     followupEmails,
+    receivedDays,
     events,
     saves,
     emails,
@@ -543,7 +550,7 @@ function harness(options = {}) {
               email_id: emailId,
               from: options.from ?? "sender@example.com",
               to: ["files@inbound.moneko.io"],
-              created_at: "2026-10-03T12:00:00Z",
+              created_at: options.receivedAt ?? "2026-10-03T12:00:00Z",
               ...(options.subject ? { subject: options.subject } : {}),
               // The files the webhook names; without the option it does not say.
               ...(options.namedFiles
@@ -1113,4 +1120,19 @@ test("a note sent along with a file is no transaction that was left out", async 
     nothingExtracted: true, rejected: 1, rejectedOnly: true });
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.deepEqual([app.followupEmails[0].savedCount, app.followupEmails[0].rejectedCount], [1, 0]);
+});
+
+test("a transaction without a date is dated by the user's own day, not by the UTC day", async () => {
+  for (const [timezone, receivedAt, day] of [
+    ["Asia/Tokyo", "2026-10-03T22:30:00.123456+00:00", "2026-10-04"],
+    ["America/Los_Angeles", "2026-10-03T03:00:00Z", "2026-10-02"],
+    ["UTC+05:30", "2026-10-03T19:00:00Z", "2026-10-04"], // offsets are positive to the east
+    ["UTC-08:00", "2026-10-03T03:00:00Z", "2026-10-02"],
+    ["Europe/Berlin", "2026-12-31T23:30:00Z", "2027-01-01"],
+    [null, "2026-10-03T23:30:00Z", "2026-10-03"],
+  ]) {
+    const app = harness({ recipients: [userA], files: [{ filename: "a.pdf", items: [ticket] }], timezone, receivedAt });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.deepEqual(app.receivedDays, [day, day, day], `file, text and review of the text in ${timezone}`);
+  }
 });
