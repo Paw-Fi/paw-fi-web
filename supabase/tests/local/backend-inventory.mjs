@@ -29,7 +29,7 @@ export const liveSuites = {
   ],
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
-    "acknowledge-income", "confirm-recurring-occurrence", "create-wallet-transfer",
+    "confirm-recurring-occurrence", "create-wallet-transfer",
     "delete-expense", "households-accept-invite", "households-create-invite",
     "households-summary", "income-summary", "list-expenses",
     "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
@@ -191,7 +191,6 @@ export const isolatedSuites = {
   "tests/public-endpoint-exposure.test.mjs": ["send-email"],
   "tests/email-import-review-submit-handler.test.mjs": ["email-import-review-submit"],
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
-  "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
   "tests/security-bot-link-handler.test.mjs": ["verify-whatsapp-binding", "verify-telegram-binding"],
   "tests/security-preferred-currency-handler.test.mjs": ["update-preferred-currency"],
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],

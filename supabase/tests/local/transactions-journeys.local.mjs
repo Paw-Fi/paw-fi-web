@@ -12,7 +12,7 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // the legacy list/summary endpoints. Edge calls in this file: "save-expense",
 // "save-income", "update-expense", "delete-expense", "update-transactions-batch",
 // "save-transactions-batch", "manage-user-categories", "list-expenses",
-// "list-income", "income-summary", "acknowledge-income",
+// "list-income", "income-summary",
 // "save-wallet", "list-wallets", "households-summary". The file-import tests
 // call "save-transactions-batch" with the payload Mobile's import wizard sends.
 // The "No wallet" contract also uses "confirm-recurring-occurrence" and
@@ -271,10 +271,9 @@ test("regression: income credits its wallet, stays out of spending and Pockets, 
   assert.deepEqual(await feedIds(owner, july, { p_type: "income" }), []);
 });
 
-test("regression: a private Space income stays invisible to members through save, acknowledgement, edits and deletion", { timeout: 300_000 }, async () => {
+test("regression: a private Space income stays invisible to members through save, edits and deletion", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const member = await actor();
-  const outsider = await actor();
   const householdId = await sharedSpace(owner, [member]);
   const shared = await saveIncome(owner, { amount: 50, householdId, privacyScope: "full" });
   const hidden = await saveIncome(owner, { amount: 70, householdId, privacyScope: "private" });
@@ -304,13 +303,6 @@ test("regression: a private Space income stays invisible to members through save
     [shared.id, hidden.id, privateExpense].sort());
   assert.equal((await summary(owner, { start: day, end: day }, spaceArgs)).income_total_cents, 12_000);
 
-  await refused(member, "acknowledge-income", { incomeId: hidden.id }, 404);
-  await refused(outsider, "acknowledge-income", { incomeId: shared.id }, 404);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const acknowledged = await ok(member, "acknowledge-income", { incomeId: shared.id });
-    assert.deepEqual(acknowledged.data.acknowledgedBy, [member.id], "acknowledging twice records one member");
-  }
-
   // The private row cannot be reached by id either.
   const before = await row(owner, hidden.id);
   assert.equal((await refused(member, "update-expense", {
@@ -328,7 +320,6 @@ test("regression: a private Space income stays invisible to members through save
 
   await ok(owner, "delete-expense", { expenseId: shared.id });
   assert.deepEqual(await memberView(), { feed: [], income: 0, listed: [], incomeSummary: 0, expenses: [] });
-  await refused(member, "acknowledge-income", { incomeId: shared.id }, 404);
   assert.deepEqual(await feedIds(owner, { start: day, end: day }, spaceArgs), [hidden.id, privateExpense].sort());
 });
 
