@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { ShadcnSignInForm } from "@/components/auth/shadcn-sign-in-form";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";

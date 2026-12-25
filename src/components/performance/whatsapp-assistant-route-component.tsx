@@ -25,7 +25,7 @@ import { getCurrencySymbolBasedOnTimeZone } from "@/utils/currency-symbols";
 import { BentoCard } from "@/components/ui/bento-card";
 
 // SEO Imports
-import { Helmet } from "@dr.pogodin/react-helmet";
+import { Helmet } from "@/components/seo/helmet";
 import {
   createMonekoFreeOffer,
   monekoAvailableLanguages,

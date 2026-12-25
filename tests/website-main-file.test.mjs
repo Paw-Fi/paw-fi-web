@@ -145,3 +145,24 @@ test("the menu of every page brings no page's data along", () => {
   const menu = join(src, "components/index/header.tsx");
   assert.ok(dataBytes(menu) <= LARGEST_DATA, String(dataBytes(menu)));
 });
+
+test("only pages that use them load the toasts and Helmet", () => {
+  const users = (library) =>
+    filesOf(src)
+      .filter((file) =>
+        parse(file).statements.some(
+          (statement) =>
+            ts.isImportDeclaration(statement) &&
+            statement.moduleSpecifier.text === library,
+        ),
+      )
+      .map((file) => file.slice(src.length + 1));
+  // Without lib/toast.ts the place where toasts appear would never load.
+  assert.deepEqual(users("react-toastify"), ["lib/toast.ts"]);
+  assert.deepEqual(users("@dr.pogodin/react-helmet"), [
+    "components/seo/helmet.tsx",
+  ]);
+  const frame = parse(join(src, "routes/__root.tsx"));
+  for (const file of importsOf(frame).values())
+    assert.doesNotMatch(file, /lib\/toast\.ts$|seo\/helmet\.tsx$/);
+});

@@ -1,6 +1,6 @@
 import { Copy } from "lucide-react";
 import { motion } from "framer-motion";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { getLocaleInfo } from "@/i18n/locales";

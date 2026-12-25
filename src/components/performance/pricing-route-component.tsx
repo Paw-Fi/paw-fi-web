@@ -4,7 +4,7 @@ import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
 import { useEffect, useMemo, useState } from "react";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";

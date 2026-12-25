@@ -29,7 +29,7 @@ import monekoAnimate from "@/assets/copies/logo-moneko-avatar.webp";
 import { BentoCard } from "@/components/ui/bento-card";
 
 // SEO & Meta Imports
-import { Helmet } from "@dr.pogodin/react-helmet";
+import { Helmet } from "@/components/seo/helmet";
 import {
   createMonekoFreeOffer,
   monekoAvailableLanguages,

@@ -6,7 +6,7 @@ import { seo } from "@/utils/seo";
 import { AnimatePresence, motion } from "framer-motion";
 import { Entrance } from "@/components/ui/entrance";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";

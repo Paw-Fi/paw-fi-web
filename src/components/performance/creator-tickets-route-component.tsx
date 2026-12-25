@@ -83,7 +83,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Separator } from "@/components/ui/separator";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import {
   ColumnDef,
   ColumnFiltersState,

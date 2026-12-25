@@ -16,7 +16,7 @@ import {
   Shield,
   ArrowRight,
 } from "lucide-react";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { getRegionalPricingMarket } from "@/data/regional-pricing.generated";
 import { detectRegionalPricingCountry } from "@/lib/regional-pricing";
 import { useT } from "@/i18n/react";

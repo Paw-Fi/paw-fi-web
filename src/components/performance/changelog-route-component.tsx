@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import { formatDate } from "@/lib/utils";
-import { Helmet } from "@dr.pogodin/react-helmet";
+import { Helmet } from "@/components/seo/helmet";
 import { motion, useReducedMotion } from "framer-motion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

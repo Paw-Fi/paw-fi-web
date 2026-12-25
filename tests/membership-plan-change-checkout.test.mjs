@@ -83,7 +83,7 @@ function planCards({ status = "active", previewAnswer, changeAnswer, waitingAnsw
     },
     "react/jsx-runtime": { jsx: (type, p) => ({ type, props: p }), jsxs: (type, p) => ({ type, props: p }), Fragment: "fragment" },
     "framer-motion": { AnimatePresence: "presence", motion: { div: "div" } },
-    "react-toastify": { toast },
+    "@/lib/toast": { toast },
     "@tanstack/react-router": { useNavigate: () => (target) => seen.navigations.push(JSON.parse(JSON.stringify(target))) },
     "@/data/pricing-plans": { getPlanOptions: () => [{ id: "plus", name: "Plus", description: "", features: [], popular: true }] },
     "@/lib/regional-pricing": { detectRegionalPricingCountry: () => "US", getMembershipPriceLabels: () => ({}) },

@@ -2,7 +2,7 @@ import logo from "@assets/images/icon.svg";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { CreditCard, LogOut, Settings } from "lucide-react";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { ProtectedRouteSubscription } from "@/components/auth/ProtectedRouteSubscription";
 import {
   DropdownMenu,

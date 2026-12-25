@@ -73,7 +73,7 @@ async function open(answers) {
     "@/hooks/use-prefers-reduced-motion": { usePrefersReducedMotion: () => false },
     "@/i18n/react": { useT: translator },
     "@/utils/seo": { seo: () => ({}) },
-    "react-toastify": { toast: { success() {}, error() {} } },
+    "@/lib/toast": { toast: { success() {}, error() {} } },
     "@/lib/supabase": {
       supabase: {
         functions: {

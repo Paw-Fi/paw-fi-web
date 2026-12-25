@@ -154,7 +154,7 @@ function harness({
         },
       },
     },
-    "react-toastify": {
+    "@/lib/toast": {
       toast: {
         success: (text) => notifications.push({ kind: "success", text }),
         error: (text) => notifications.push({ kind: "error", text }),
