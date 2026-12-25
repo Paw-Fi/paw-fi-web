@@ -92,6 +92,25 @@ test("a calculator does not load the charts of the creator pages", () => {
   assert.equal(chunkOf("react-chartjs-2"), chunkOf("chart.js"));
 });
 
+test("form parts of Radix stay out of the chunk every page loads", () => {
+  const imported = [...importedPackages()].filter(
+    (name) => name.startsWith("@radix-ui/") && name !== "@radix-ui/themes",
+  );
+  const isForm = (name) => chunkOf(name) === "vendor-ui-forms";
+  for (const part of ["alert-dialog", "dropdown-menu", "select", "tabs"]) {
+    assert.ok(isForm(`@radix-ui/react-${part}`), part);
+  }
+  // Every page needs the others, and <Theme> the tooltip. If they needed a form
+  // part, the two chunks would import each other and no page would open.
+  const others = imported.filter((name) => !isForm(name));
+  assert.deepEqual(
+    [...withDependencies([...others, "@radix-ui/react-tooltip"])].filter(
+      isForm,
+    ),
+    [],
+  );
+});
+
 test("a route file exports its route and nothing else", () => {
   // The router splits the page off into a file of its own only then. With a
   // second export the forms of all sign-in pages were in every visitor's

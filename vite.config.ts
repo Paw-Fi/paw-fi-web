@@ -149,6 +149,17 @@ export default defineConfig(({ command, isSsrBuild }) => {
                   return "vendor-map";
                 }
 
+                // Only the creator, account and sign-in pages use these. Radix
+                // Themes imports every part there is, so without a place of
+                // their own they end up in the chunk of all pages.
+                if (
+                  /\/@radix-ui\/react-(alert-dialog|checkbox|dropdown-menu|menu|roving-focus|select|switch|tabs)\//.test(
+                    id,
+                  )
+                ) {
+                  return "vendor-ui-forms";
+                }
+
                 if (id.includes("/@radix-ui/")) {
                   return "vendor-ui";
                 }
