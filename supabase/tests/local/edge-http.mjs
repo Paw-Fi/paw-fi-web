@@ -46,8 +46,12 @@ export async function refused(caller, name, body, status, options) {
 // Database access is limited to the disposable stack. Suites use it to seed
 // state owned by an external authority (a store or payment provider) and to
 // read state that no ordinary user may read.
+// The limit only ends a statement that hangs, like the limit of a request
+// above. It covers starting psql and connecting too, which alone took more
+// than 10 seconds now and then on a busy machine.
+export const SQL_LIMIT_MS = 45_000;
 export async function sql(text) {
-  const { stdout } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", text], { timeout: 10_000 });
+  const { stdout } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", text], { timeout: SQL_LIMIT_MS });
   return stdout.trim();
 }
 

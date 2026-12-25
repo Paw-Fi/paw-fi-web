@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { localPsqlArgs } from "./actors.mjs";
-import { actor, call, grantPlus, ok, refused, sharedSpace, sql, sqlJson, literal, unwrap } from "./edge-http.mjs";
+import { actor, call, grantPlus, ok, refused, sharedSpace, sql, sqlJson, literal, unwrap, SQL_LIMIT_MS } from "./edge-http.mjs";
 
 // Journeys across save, occurrence, lifecycle and read endpoints. Fixed dates
 // are either wholly in the past (bounded by end_date, so their due slots never
@@ -2794,7 +2794,7 @@ test("regression: the one-time repair (20261222167000) makes slots due since 202
 
   const repair = await readFile(new URL("../../migrations/20261222167000_repair_deleted_recurring_payments.sql", import.meta.url), "utf8");
   for (const notice of ["3 (2 unpaid, 1 skipped)", "0 (0 unpaid, 0 skipped)"]) {
-    const { stderr } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", repair], { timeout: 10_000 });
+    const { stderr } = await promisify(execFile)("psql", [...localPsqlArgs(), "-c", repair], { timeout: SQL_LIMIT_MS });
     assert(stderr.includes(`Recurring slots repaired: ${notice}`), stderr);
     assert.deepEqual(await slotRow(recent.id, "2026-09-23"), unpaidRow);
     assert.deepEqual(await slotRow(upcoming.id, early), unpaidRow);
