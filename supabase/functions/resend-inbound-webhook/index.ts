@@ -941,12 +941,30 @@ function deduplicateImportedTransactions(params: {
 }
 
 /** The request key the import saves item `index` of one delivery under. */
-function emailImportRequestKey(
+/**
+ * The keys the transactions of a mail are saved under. A retry analyses the
+ * mail again and may list its transactions differently, so a key says what the
+ * transaction is, never where it stands in the list: the retry finds what an
+ * earlier attempt saved, and takes no other transaction for it. Equal
+ * transactions are counted.
+ */
+function emailImportRequestKeys(
   emailId: string,
   userId: string,
-  index: number,
-): string {
-  return `email-import:${emailId}:${userId}:${index}`;
+  items: Array<Record<string, unknown>>,
+): string[] {
+  const equalItems = new Map<string, number>();
+  return items.map((item) => {
+    const transaction = [
+      item.type === "income" ? "income" : "expense",
+      Math.round(Number(item.amount) * 100),
+      String(item.currency ?? "").toUpperCase(),
+      item.date,
+    ].join(":");
+    const count = equalItems.get(transaction) ?? 0;
+    equalItems.set(transaction, count + 1);
+    return `email-import:${emailId}:${userId}:${transaction}:${count}`;
+  });
 }
 
 async function createInboundReview(params: {
@@ -2664,24 +2682,22 @@ export async function handleResendInboundWebhook(
         // transactions in the review.
         const isSenderConfirmed = senderCheck === "aligned";
         const isHeld = !isDestinationAvailable || !isSenderConfirmed;
-        const sortedAnalyzedItems = isHeld
-          ? []
-          : sortImportedTransactions(uniqueAnalyzedItems);
+        const sortedItems = sortImportedTransactions(uniqueAnalyzedItems);
+        const requestKeys = emailImportRequestKeys(
+          emailData.email_id,
+          owner.userId,
+          sortedItems,
+        );
+        const sortedAnalyzedItems = isHeld ? [] : sortedItems;
         // Held items keep the request key the save below would use. An
         // earlier attempt may already have saved some of them (into the Space,
         // before the user left): those are recorded as saved and are never
         // saved again.
         const heldItems = isHeld
-          ? sortImportedTransactions(uniqueAnalyzedItems).map(
-              (item, index) => ({
-                item,
-                requestKey: emailImportRequestKey(
-                  emailData.email_id,
-                  owner.userId,
-                  index,
-                ),
-              }),
-            )
+          ? sortedItems.map((item, index) => ({
+              item,
+              requestKey: requestKeys[index],
+            }))
           : [];
         const savedHeldRows = await loadSavedEmailImportRows({
           supabase,
@@ -2949,11 +2965,7 @@ export async function handleResendInboundWebhook(
             ...(owner.householdId ? { isPortfolio: owner.isPortfolio } : {}),
             transactions: sortedAnalyzedItems.map((item, index) => ({
               ...item,
-              idempotencyKey: emailImportRequestKey(
-                emailData.email_id,
-                owner.userId,
-                index,
-              ),
+              idempotencyKey: requestKeys[index],
             })) as any,
           },
         );

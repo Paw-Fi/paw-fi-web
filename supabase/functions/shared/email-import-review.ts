@@ -170,7 +170,7 @@ export async function loadSavedEmailImportRows(params: {
   requestKeys: string[];
 }): Promise<Map<string, string>> {
   const saved = new Map<string, string>();
-  // Keys travel in the request URL (~100 encoded characters each); one filter
+  // Keys travel in the request URL (~140 encoded characters each); one filter
   // with a whole statement's keys exceeds the gateway's URI limit.
   for (
     let start = 0;

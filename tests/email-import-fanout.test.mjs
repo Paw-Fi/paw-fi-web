@@ -35,6 +35,10 @@ const transaction = {
 // From address, and from a stranger who only wrote that address in From.
 const receivedResults = (domain, dmarc) =>
   `amazonses.com; spf=pass (spfCheck: domain of ${domain} designates 203.0.113.9 as permitted sender) client-ip=203.0.113.9; envelope-from=bounce@${domain}; helo=mail.${domain}; dkim=pass header.i=@${domain}; dmarc=${dmarc} header.from=example.com;`;
+// The key a transaction of mail "receipt-1" is stored under.
+const requestKey = (userId, { type, amount, currency, date }, equalBefore = 0) =>
+  `email-import:receipt-1:${userId}:${type}:${Math.round(amount * 100)}:${currency}:${date}:${equalBefore}`;
+const extraAccepted = { ...transaction, amount: 100 }; // the first of options.extraAccepted
 const genuineHeaders = {
   "authentication-results": receivedResults("example.com", "pass"),
 };
@@ -706,7 +710,7 @@ test("an import partly saved into a Space before the user left keeps that save; 
   assert.equal((await app.deliver()).status, 503, "the partial save is retryable");
   const spaceRows = app.storedRows.filter((row) => row.user_id === userB);
   assert.deepEqual(spaceRows.map(({ household_id, import_request_key }) => [household_id, import_request_key]),
-    [[spaceB, `email-import:receipt-1:${userB}:0`]]);
+    [[spaceB, requestKey(userB, transaction)]]);
 
   app.options.leftSpace = true; // the user leaves the Space before the retry
   app.options.failSave = undefined;
@@ -718,8 +722,8 @@ test("an import partly saved into a Space before the user left keeps that save; 
   assert.equal(app.events.find((event) => event.id === review.eventId).delivery_user_id, userB);
   assert.deepEqual(review.rows.map(({ save_status, save_result, save_idempotency_key }) =>
     [save_status, save_result?.id ?? null, save_idempotency_key]), [
-    ["saved", spaceRows[0].id, `email-import:receipt-1:${userB}:0`],
-    ["pending", null, `email-import:receipt-1:${userB}:1`],
+    ["saved", spaceRows[0].id, requestKey(userB, transaction)],
+    ["pending", null, requestKey(userB, extraAccepted)],
   ], "the saved item is recorded with its transaction; the other keeps the key it would have been saved under");
 });
 
@@ -738,7 +742,7 @@ test("a retry after a partial save reports every item of the import as saved, no
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   const stored = app.storedRows.filter((row) => row.user_id === userA);
   assert.deepEqual(stored.map((row) => row.import_request_key),
-    [`email-import:receipt-1:${userA}:0`, `email-import:receipt-1:${userA}:1`], "each item is stored exactly once");
+    [requestKey(userA, transaction), requestKey(userA, extraAccepted)], "each item is stored exactly once");
   const event = app.events.find((row) => row.delivery_user_id === userA);
   assert.equal(event.status, "processed");
   assert.deepEqual([event.result.savedCount, event.result.duplicateCount, event.result.failedCount], [2, 0, 0],
@@ -761,7 +765,7 @@ test("a held review whose saved items could not be recorded is released, never s
 test("an import the earlier attempt saved completely is finished, not held for a destination", async () => {
   const app = harness({ leftSpace: true });
   app.storedRows.push({ id: "row-earlier", user_id: userB, household_id: spaceB,
-    import_request_key: `email-import:receipt-1:${userB}:0` });
+    import_request_key: requestKey(userB, transaction) });
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.deepEqual(app.saves.map((save) => save.userId), [userA]);
   assert.equal(app.reviews.length, 0);
@@ -798,9 +802,9 @@ test("an import held for a left Space with more than 100 transactions is rejecte
 
 test("rejecting an oversized held import leaves an earlier attempt's saves untouched and reports them", async () => {
   const app = harness({ leftSpace: true, extraAccepted: 101 });
-  for (const index of [0, 101]) {
-    app.storedRows.push({ id: `row-earlier-${index}`, user_id: userB, household_id: spaceB,
-      import_request_key: `email-import:receipt-1:${userB}:${index}` });
+  for (const amount of [12.5, 200]) {
+    app.storedRows.push({ id: `row-earlier-${amount}`, user_id: userB, household_id: spaceB,
+      import_request_key: requestKey(userB, { ...transaction, amount }) });
   }
   const before = structuredClone(app.storedRows);
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
@@ -1007,7 +1011,7 @@ for (const [what, options] of [
       assert.deepEqual(Array.from(review.items).map(({ candidate, issues }) => [candidate.amount, issues.length]),
         [[2.5, 0], [12.5, 0], [12.5, 0]], "the file's, the text's and the uncertain transaction, none dropped");
       assert.deepEqual(review.rows.slice(0, 2).map((row) => row.save_idempotency_key),
-        [0, 1].map((index) => `email-import:receipt-1:${userId}:${index}`));
+        [ticket, transaction].map((item) => requestKey(userId, item)));
       const event = app.events.find((row) => row.delivery_user_id === userId);
       assert.deepEqual([event.status, event.result.savedCount, event.result.needsReviewCount], ["awaiting_review", 0, 3]);
       assert.deepEqual({ ...event.result.importContext }, importContext, "the user's confirmation saves where the import would have");
@@ -1135,4 +1139,50 @@ test("a transaction without a date is dated by the user's own day, not by the UT
     assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
     assert.deepEqual(app.receivedDays, [day, day, day], `file, text and review of the text in ${timezone}`);
   }
+});
+
+// A retry analyses the mail again. Its list can differ from the first one, so
+// a transaction is recognized by what it is, never by its place in the list.
+const spent = (date, amount, extra = {}) => ({ ...transaction, date, amount, ...extra });
+const bread = spent("2026-10-01", 1), milk = spent("2026-10-02", 2), tea = spent("2026-10-03", 3);
+const storedOf = (app, userId) => app.storedRows.filter((row) => row.user_id === userId)
+  .map(({ semanticKey }) => JSON.parse(semanticKey)).map(([, amount, , date]) => [date, amount]).sort();
+
+for (const [what, second] of [
+  ["leaves out one that is saved", [milk, tea]],
+  ["finds one more", [bread, spent("2026-10-01", 9), milk, tea]],
+  ["words them differently", [bread, milk, tea].map((item) => ({ ...item, description: "Einkauf", category: "food" }))],
+]) {
+  test(`a retry after a partial save loses no transaction and stores none twice when the new analysis ${what}`, async () => {
+    const app = harness({ recipients: [userA], textItems: [bread, milk, tea], failSave: (_, index) => index === 1 });
+    assert.equal((await app.deliver()).status, 503);
+    assert.deepEqual(storedOf(app, userA), [["2026-10-01", 1], ["2026-10-03", 3]]);
+
+    app.options.failSave = undefined;
+    app.options.textItems = second;
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    const all = [bread, milk, tea, ...second.filter(({ amount }) => amount === 9)];
+    assert.deepEqual(storedOf(app, userA), all.map(({ date, amount }) => [date, amount]).sort());
+    const { result } = app.events[0];
+    assert.deepEqual([result.savedCount, result.duplicateCount], [second.length, 0], "and the reply counts what is stored");
+  });
+}
+
+test("equal transactions of one mail are each stored once, also when the retry finds another one", async () => {
+  const app = harness({ recipients: [userA], textItems: [milk, milk], failSave: (_, index) => index === 1 });
+  assert.equal((await app.deliver()).status, 503);
+  app.options.failSave = undefined;
+  app.options.textItems = [bread, milk, milk];
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(storedOf(app, userA), [["2026-10-01", 1], ["2026-10-02", 2], ["2026-10-02", 2]]);
+});
+
+test("a transaction the first attempt did not save waits for a destination, although the saved one is no longer listed", async () => {
+  const app = harness({ recipients: [userB], textItems: [bread, milk], failSave: (_, index) => index === 1 });
+  assert.equal((await app.deliver()).status, 503);
+  app.options.leftSpace = true;
+  app.options.textItems = [milk];
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.reviews.map(({ rows }) => rows.map(({ save_status }) => save_status)), [["pending"]]);
+  assert.deepEqual(storedOf(app, userB), [["2026-10-01", 1]]);
 });
