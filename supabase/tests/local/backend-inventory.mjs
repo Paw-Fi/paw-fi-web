@@ -61,7 +61,8 @@ export const liveSuites = {
   ],
   "spaces-journeys.local.mjs": [
     "delete-expense", "households-accept-invite", "households-create-invite",
-    "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
+    "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-transactions-batch", "save-wallet",
+    "update-expense",
   ],
   "spaces-boundaries.local.mjs": [
     "delete-expense", "delete-wallet", "households-accept-invite", "households-create-invite", "households-revoke-invite",

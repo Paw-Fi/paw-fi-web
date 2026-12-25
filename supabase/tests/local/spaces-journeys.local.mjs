@@ -317,6 +317,53 @@ test("regression: equal, amount, percentage and shares splits assign every cent 
   await assertPairAgreement(householdId, owner, second, expectedNet(allLines, owner, second), "other pair unchanged");
 });
 
+test("regression: only the people in a split hear about a shared expense, with their stored share, also when it is deleted right after the answer", { timeout: 240_000 }, async () => {
+  const owner = await actor();
+  const member = await actor();
+  const third = await actor();
+  const householdId = await space(owner, [{ who: member }, { who: third }]);
+  const names = new Map([[member.id, "member"], [third.id, "third"], [owner.id, "owner"]]);
+  // As the apps send it: everyone in the Space, the others with nothing.
+  const paidFor = (who, cents) => ({ splitType: "amount",
+    memberSplits: [owner, member, third].map(({ id }) => ({ userId: id, amount: id === who.id ? cents / 100 : 0 })) });
+  // Told in the background: poll until as many messages are there.
+  const messages = async (count) => {
+    let rows = [];
+    for (let attempt = 0; attempt < 60 && rows.length < count; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 250));
+      rows = await sqlJson(`select user_id, event_type, payload from public.notification_events
+        where household_id = ${literal(householdId)} and event_type in ('expense_added', 'expense_edited', 'expense_deleted')`);
+    }
+    return rows.map(({ user_id, event_type, payload }) =>
+      [event_type, titles.get(payload.expense_id), names.get(user_id), payload.recipient_split?.share_cents ?? null].join(" ")).sort();
+  };
+
+  const dinner = await saveShared(owner, householdId, 1000, { customSplits: paidFor(member, 1000) });
+  const titles = new Map([[dinner.id, "dinner"]]);
+  const saved = await ok(owner, "save-transactions-batch", {
+    householdId,
+    transactions: [[member, 700], [third, 900]].map(([who, cents]) => ({
+      type: "expense", amount: cents / 100, currency, category: "groceries", categoryAlreadyResolved: true, date: today,
+      description: "Synthetic item", accountId: null, customSplits: paidFor(who, cents),
+    })),
+  });
+  for (const { id, index } of saved.results) titles.set(id, ["lunch", "taxi"][index]);
+  const added = ["expense_added dinner member 1000", "expense_added lunch member 700", "expense_added taxi third 900"];
+  assert.deepEqual(await messages(3), added);
+
+  // The third member takes over the dinner: both hear about that change.
+  await ok(owner, "update-expense", {
+    expenseId: dinner.id, updates: {}, reSplitRequested: true, splitUpdate: paidFor(third, 1000),
+  });
+  const edited = ["expense_edited dinner member ", "expense_edited dinner third "];
+  assert.deepEqual(await messages(5), [...added, ...edited]);
+
+  const mistake = await saveShared(owner, householdId, 500, { customSplits: paidFor(member, 500) });
+  titles.set(mistake.id, "mistake");
+  await ok(owner, "delete-expense", { expenseId: mistake.id });
+  assert.deepEqual(await messages(7), [...added, "expense_added mistake member 500", "expense_deleted mistake member ", ...edited].sort());
+});
+
 test("regression: partial, full, replayed, reused and stale settlements keep both members' balances, history and notifications in step", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const member = await actor();
