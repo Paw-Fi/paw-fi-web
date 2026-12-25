@@ -40,6 +40,7 @@ declare
   v_deletable_expense_ids uuid[] := '{}'::uuid[];
   v_kept_expense_ids uuid[] := '{}'::uuid[];
   v_legacy_expense_ids uuid[] := '{}'::uuid[];
+  v_private_space_ids uuid[] := '{}'::uuid[];
   v_existing_deleting_user_ids text;
   v_plaid_connection_payload jsonb := '[]'::jsonb;
   v_plaid_connection_ids uuid[] := '{}'::uuid[];
@@ -70,11 +71,19 @@ begin
     true
   );
 
+  -- The cleared Spaces whose wallets and banks go as well.
+  v_private_space_ids := array(
+    select household.id
+    from public.households household
+    where household.id = any(p_space_ids) and household.is_portfolio
+  );
+
   perform 1
   from public.bank_connections bc
   where bc.user_id = current_user_id
     and bc.provider = 'plaid'
-    and (bc.household_id is null or p_space_ids is null)
+    and (bc.household_id is null or p_space_ids is null
+      or bc.household_id = any(v_private_space_ids))
     and bc.removed_at is null
   for update;
 
@@ -101,7 +110,8 @@ begin
     and bct.token_type = 'access'
   where bc.user_id = current_user_id
     and bc.provider = 'plaid'
-    and (bc.household_id is null or p_space_ids is null)
+    and (bc.household_id is null or p_space_ids is null
+      or bc.household_id = any(v_private_space_ids))
     and bc.removed_at is null;
 
   select coalesce(array_agg(ba.id), '{}'::uuid[])
@@ -111,7 +121,8 @@ begin
     on account_connection.id = ba.bank_connection_id
   where account_connection.user_id = current_user_id
     and account_connection.provider = 'plaid'
-    and (account_connection.household_id is null or p_space_ids is null);
+    and (account_connection.household_id is null or p_space_ids is null
+      or account_connection.household_id = any(v_private_space_ids));
 
   insert into public.plaid_offboarding_jobs as existing (
     user_id,
@@ -195,7 +206,8 @@ begin
     updated_at = now()
   where bc.user_id = current_user_id
     and bc.provider = 'plaid'
-    and (bc.household_id is null or p_space_ids is null)
+    and (bc.household_id is null or p_space_ids is null
+      or bc.household_id = any(v_private_space_ids))
     and bc.removed_at is null;
 
   if array_length(v_plaid_connection_ids, 1) is not null then
@@ -219,14 +231,16 @@ begin
   perform 1
   from public.accounts account
   where account.user_id = current_user_id
-    and account.household_id is null
+    and (account.household_id is null
+      or account.household_id = any(v_private_space_ids))
   for update;
 
   select coalesce(array_agg(account.id), '{}'::uuid[])
   into deletable_account_ids
   from public.accounts account
   where account.user_id = current_user_id
-    and account.household_id is null;
+    and (account.household_id is null
+      or account.household_id = any(v_private_space_ids));
 
   v_legacy_expense_ids := public.financial_reset_legacy_contact_expense_ids_v1(
     current_user_id
@@ -328,6 +342,24 @@ begin
     and (budget.household_id is null or p_space_ids is null
       or budget.household_id = any(p_space_ids));
 
+  -- The entries that go are gone. A wallet of a Private Space stays while
+  -- another entry, or someone else's transfer, is in it.
+  select coalesce(array_agg(account.id), '{}'::uuid[])
+  into deletable_account_ids
+  from public.accounts account
+  where account.id = any(deletable_account_ids)
+    and (account.household_id is null or (
+      not exists (
+        select 1 from public.expenses expense
+        where expense.account_id = account.id
+      )
+      and not exists (
+        select 1 from public.account_transfers transfer
+        where (transfer.from_account_id = account.id
+            or transfer.to_account_id = account.id)
+          and transfer.created_by_user_id is distinct from current_user_id
+      )));
+
   if array_length(deletable_account_ids, 1) is not null then
     delete from public.account_transfers transfer
     where (transfer.created_by_user_id = current_user_id
@@ -336,11 +368,13 @@ begin
        or transfer.from_account_id = any(deletable_account_ids)
        or transfer.to_account_id = any(deletable_account_ids);
 
-    -- An old Space entry may still sit in a Personal wallet; it stays, unassigned.
+    -- An old Space entry may still sit in a Personal wallet; it stays,
+    -- unassigned, and so does a Personal entry that is kept.
     update public.expenses expense
     set account_id = null
     where expense.account_id = any(deletable_account_ids)
-      and expense.household_id is not null;
+      and (expense.household_id is not null
+        or expense.id = any(v_kept_expense_ids));
 
     with removed_wallets as (
       delete from public.accounts account
@@ -384,6 +418,8 @@ declare
   v_plaid_provider_item_ids text[] := '{}'::text[];
   -- The Spaces whose entries go as well; null: every Space (account deletion).
   v_space_ids uuid[];
+  -- Those of them whose wallets and banks go too.
+  v_private_space_ids uuid[] := '{}'::uuid[];
 begin
   current_user_id := p_actor;
   if current_user_id is null then
@@ -397,6 +433,11 @@ begin
 
   if not p_account_deletion then
     v_space_ids := public.financial_reset_space_ids_v1(current_user_id);
+    v_private_space_ids := array(
+      select household.id
+      from public.households household
+      where household.id = any(v_space_ids) and household.is_portfolio
+    );
     v_kept_expense_ids := public.financial_reset_kept_expense_ids_v1(current_user_id, v_space_ids);
   end if;
 
@@ -425,7 +466,8 @@ begin
   from public.bank_connections bc
   where bc.user_id = current_user_id
     and bc.provider = 'plaid'
-    and (bc.household_id is null or v_space_ids is null);
+    and (bc.household_id is null or v_space_ids is null
+      or bc.household_id = any(v_private_space_ids));
 
   v_phase := 'core_reset_v3';
   v_result := public.perform_user_financial_data_reset_for_actor(p_actor, v_space_ids);
@@ -499,11 +541,13 @@ begin
   v_phase := 'plaid_link_update_sessions';
   delete from public.plaid_link_update_sessions session
   where session.user_id = current_user_id
-    and (v_space_ids is null or (session.target_household_id is null
+    and (v_space_ids is null or ((session.target_household_id is null
+        or session.target_household_id = any(v_private_space_ids))
       and not exists (
         select 1 from public.bank_connections connection
         where connection.id = session.connection_id
           and connection.household_id is not null
+          and connection.household_id <> all(v_private_space_ids)
       )));
 
   if array_length(v_plaid_connection_ids, 1) is not null then
