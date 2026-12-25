@@ -1833,13 +1833,14 @@ export async function handleResendInboundWebhook(
         } | null;
 
         const senderCheck = checkInboundSender({
-          senderEmail,
+          from: emailData.from,
           headers: emailContent?.headers,
           authentication: emailContent?.authentication,
         });
         console.log("[resend-inbound-webhook] sender check", {
           emailId: emailData.email_id,
           senderCheck,
+          verdicts: emailContent?.authentication ?? null,
         });
         if (senderCheck === "failed") {
           const unavailable = buildUnavailableEmail({

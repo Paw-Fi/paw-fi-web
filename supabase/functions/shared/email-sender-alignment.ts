@@ -11,45 +11,49 @@ export type InboundSenderCheck = "aligned" | "unaligned" | "failed";
 
 const SENDER_CHECKS = ["spf", "dkim", "dmarc"];
 
-interface AuthenticationResult {
-  method: string;
-  result: string;
-  properties: Map<string, string>;
+interface AuthenticationResults {
+  /** The servers the value names as the author of its results. */
+  servers: string[];
+  checks: Array<{
+    method: string;
+    result: string;
+    properties: Map<string, string>;
+  }>;
 }
 
 /**
  * Compares the passing checks of an email with the domain of its From address
- * (DMARC alignment). Resend's own verdicts (`authentication`) come from the
- * receiving server; the sender can write any header, so with those verdicts a
- * header alone never confirms a sender.
+ * (DMARC alignment). Only Resend's own verdicts (`authentication`) confirm a
+ * sender: they come from the receiving server, while the sender can write any
+ * header.
  *
- * Domains must be equal. That `mail.example.com` and `example.com` are one
- * organisation can only be told with the public suffix list, which the
- * receiving server uses for its DMARC result: such mail is `aligned` when
- * DMARC passed and `unaligned` otherwise.
+ * A passed DMARC is this comparison, organisational domains included. For a
+ * domain without a DMARC record a signature of exactly that domain counts. SPF
+ * alone does not: its verdict leaves out which domain passed.
  */
 export function checkInboundSender(params: {
-  /** The From address the account was found by. */
-  senderEmail: string;
+  /** The From value the account was found by (`senderAddress`). */
+  from: unknown;
   headers?: Record<string, unknown> | null;
   /** `authentication` of Resend's received email: spf, dkim, dmarc. */
   authentication?: Record<string, unknown> | null;
 }): InboundSenderCheck {
-  const { senderEmail, headers, authentication } = params;
-  const servers: string[] = [];
-  const results = headerValues(headers, "authentication-results").flatMap(
-    (value) => parseAuthenticationResults(value, servers),
+  const { headers, authentication } = params;
+  const results = headerValues(headers, "authentication-results").map(
+    parseAuthenticationResults,
   );
   const relayedResults = headerValues(
     headers,
     "arc-authentication-results",
-  ).flatMap((value) => parseAuthenticationResults(value));
+  ).map(parseAuthenticationResults);
   const receivedSpf = headerValues(headers, "received-spf").map((value) =>
     headerWords(value, ";")[0]?.toLowerCase()
   );
   if (
     ![
-      ...[...results, ...relayedResults].map(({ result }) => result),
+      ...[...results, ...relayedResults].flatMap(({ checks }) =>
+        checks.map(({ result }) => result)
+      ),
       ...receivedSpf,
       ...Object.values(authentication ?? {}),
     ].includes("pass")
@@ -57,114 +61,95 @@ export function checkInboundSender(params: {
     return "failed";
   }
 
-  // The header has the address the checks were about.
-  const senderDomain = dnsName(senderEmail);
-  const [fromHeader = senderEmail] = headerValues(headers, "from");
-  const from = senderAddress(fromHeader);
-  if (
-    senderDomain === null ||
-    from === null ||
-    dnsName(from) !== senderDomain ||
-    localPart(from) !== localPart(senderEmail)
-  ) {
-    return "unaligned";
-  }
-
-  /** Whether one of these checks gave `result` for the From domain. */
-  const hasResult = (result: string, ...methods: string[]) =>
-    results.some((check) =>
-      check.result === result &&
-      methods.includes(check.method) &&
-      checkedDomain(check) === senderDomain
+  const sender = senderAddress(params.from) ?? "";
+  const senderDomain = dnsName(sender);
+  // The name in From is free text. Another address in it may be the real one.
+  const hasOtherAddress = [params.from, ...headerValues(headers, "from")]
+    .flatMap(addressWords)
+    .some((word) =>
+      dnsName(word) !== senderDomain || localPart(word) !== localPart(sender)
     );
-  if (authentication) {
-    if (authentication.dmarc === "pass") return "aligned";
-    // Without a DMARC record DMARC is "gray", and Resend passes DKIM only for
-    // the From domain. "gray" can also mean several From addresses, so the
-    // header must name the same signer.
-    return authentication.dmarc !== "fail" &&
-        authentication.dkim === "pass" &&
-        hasResult("pass", "dkim")
-      ? "aligned"
-      : "unaligned";
-  }
-  // Of two servers' results the sender may have written one.
-  return servers.length <= 1 &&
-      !hasResult("fail", "dmarc") &&
-      hasResult("pass", "dmarc", "dkim", "spf")
+  if (senderDomain === null || hasOtherAddress) return "unaligned";
+
+  if (authentication?.dmarc === "pass") return "aligned";
+  // Resend passes DKIM only for the From domain. But a DMARC result is also
+  // missing for a mail with several From addresses, and then the signer may be
+  // another one of them.
+  return authentication?.dkim === "pass" &&
+      authentication.dmarc !== "fail" &&
+      confirmedSigners(results).includes(senderDomain)
     ? "aligned"
     : "unaligned";
 }
 
 /**
- * The address of a From value with one mailbox, null otherwise. Quoted names
- * and comments are text, never an address.
+ * The address of a From value: the last "<...>", or the whole value. What
+ * stands before it is the name, also when it looks like an address.
  */
 export function senderAddress(from: unknown): string | null {
   if (typeof from !== "string") return null;
-  const bracketed: string[] = [];
-  const bare: string[] = [];
-  let address: string | null = null; // inside "<...>"
-  for (const word of headerWords(from, "<>,;:")) {
-    if (word === "<") address = "";
-    else if (word === ">") {
-      if (address !== null) bracketed.push(address);
-      address = null;
-    } else if (address !== null) address += word;
-    else if (!word.endsWith('"') && normalizeEmailAddress(word)) {
-      bare.push(word);
-    }
-  }
-  const addresses = bracketed.length > 0 ? bracketed : bare;
-  return addresses.length === 1 ? normalizeEmailAddress(addresses[0]) : null;
+  return normalizeEmailAddress(
+    from.slice(Math.max(0, from.lastIndexOf("<"))),
+  ) ??
+    normalizeEmailAddress(from);
 }
 
-/** The domain a result is about; null when it names none. */
-function checkedDomain({ method, properties }: AuthenticationResult) {
-  const value = method === "dmarc"
-    ? properties.get("header.from")
-    : method === "dkim"
-    ? (properties.get("header.d") ?? properties.get("header.i"))
-    : (properties.get("smtp.mailfrom") ?? properties.get("envelope-from"));
-  return value === undefined ? null : dnsName(value);
+/** Every word of a From value with an "@", also in its name or a comment. */
+function addressWords(from: unknown): string[] {
+  const text = String(from).toLowerCase()
+    .replaceAll('"', " ")
+    .replaceAll("(", " ")
+    .replaceAll(")", " ");
+  return headerWords(text, "<>[],;:").filter((word) => word.includes("@"));
 }
 
-/** Reads an Authentication-Results value (RFC 8601), one entry per check. */
-function parseAuthenticationResults(
-  value: string,
-  servers: string[] = [],
-): AuthenticationResult[] {
+/**
+ * The domains whose signature the receiving server confirmed. Its value names
+ * the server. The sender can add values too: of two that name a server nothing
+ * says which is the receiving one's.
+ */
+function confirmedSigners(
+  results: AuthenticationResults[],
+): Array<string | null> {
+  const named = results.filter(({ servers }) => servers.length > 0);
+  if (named.flatMap(({ servers }) => servers).length !== 1) return [];
+  return named[0].checks
+    .filter(({ method, result }) => method === "dkim" && result === "pass")
+    .map(({ properties }) =>
+      dnsName(properties.get("header.d") ?? properties.get("header.i") ?? "")
+    );
+}
+
+/** Reads an Authentication-Results value (RFC 8601). */
+function parseAuthenticationResults(value: string): AuthenticationResults {
   const parts: string[][] = [[]];
   for (const word of headerWords(value, ";")) {
     if (word === ";") parts.push([]);
     else parts.at(-1)!.push(word);
   }
-  const results: AuthenticationResult[] = [];
+  const servers: string[] = [];
+  const checks: AuthenticationResults["checks"] = [];
   for (const words of parts) {
-    const pairs = keyValuePairs(words);
-    if (pairs.length === 0) {
-      // A part without a result names the server that did the checks.
-      const [server] = words;
-      if (server && !server.includes("=") && server.toLowerCase() !== "none") {
-        servers.push(server);
-      }
+    const [check, ...properties] = keyValuePairs(words);
+    if (check) {
+      const [key, result] = check;
+      checks.push({
+        method: key.split("/")[0],
+        result: result.toLowerCase(),
+        properties: new Map(properties),
+      });
       continue;
     }
-    const [[key, result], ...properties] = pairs;
-    const previous = results.at(-1);
-    // Amazon SES, which receives for Resend, gives the SPF domain as a part of
-    // its own: "spf=pass (...) client-ip=...; envelope-from=...; helo=...".
-    if (key === "envelope-from" && previous?.method === "spf") {
-      previous.properties.set(key, result);
-      continue;
+    // A part without a result names the server that did the checks.
+    const [server] = words;
+    if (server && !server.includes("=") && server.toLowerCase() !== "none") {
+      servers.push(server);
     }
-    results.push({
-      method: key.split("/")[0],
-      result: result.toLowerCase(),
-      properties: new Map(properties),
-    });
   }
-  return results.filter(({ method }) => SENDER_CHECKS.includes(method));
+  return {
+    servers,
+    checks: checks.filter(({ method }) => SENDER_CHECKS.includes(method)),
+  };
 }
 
 /** `key=value` words, also with spaces around the equals sign. */

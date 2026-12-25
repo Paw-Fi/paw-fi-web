@@ -28,14 +28,21 @@ function received(params: {
   ].join(";");
 }
 
-const fromHeader = (value: string, senderEmail = SENDER) =>
+/**
+ * Resend's verdicts on a signed mail whose domain has no DMARC record. The
+ * receiving server's header must then name the signer.
+ */
+const SIGNED = { spf: "pass", dkim: "pass", dmarc: "gray" };
+
+const fromHeader = (value: string, from = SENDER) =>
   checkInboundSender({
-    senderEmail,
+    from,
     headers: { "authentication-results": value },
+    authentication: SIGNED,
   });
 
 Deno.test(
-  "email sender: a passing check counts only for the domain of the From address",
+  "email sender: a signature counts only for the domain of the From address",
   () => {
     const cases: Array<[string, string, string]> = [
       // [what, header, expected]
@@ -54,9 +61,9 @@ Deno.test(
         "aligned",
       ],
       [
-        "only SPF of the From domain",
+        "only SPF of the From domain: the sender can write that header",
         received({ mailFrom: SENDER, dkim: ["fail header.i=@example.com"] }),
-        "aligned",
+        "unaligned",
       ],
       [
         "header.d, folded over lines, spaces around the equals sign",
@@ -129,51 +136,39 @@ Deno.test(
         'mx.test; spf=pass smtp.mailfrom="a; dkim=pass header.d=example.com; b"@attacker.test',
         "unaligned",
       ],
-      [
-        "DMARC of the From domain failed",
-        "mx.test; dmarc=fail header.from=example.com; dkim=pass header.d=example.com",
-        "unaligned",
-      ],
-      [
-        "nothing passed",
-        received({
-          spf: "softfail",
-          dkim: ["fail header.i=@example.com"],
-          dmarc: "fail header.from=example.com",
-        }),
-        "failed",
-      ],
-      ["not checked", "mx.test; none", "failed"],
-      [
-        "only checks that say nothing about the sender",
-        "mx.test; spf=fail smtp.mailfrom=example.com; iprev=pass; helo=pass",
-        "failed",
-      ],
-      [
-        "only a comment says pass",
-        "mx.test; dkim=fail (was dkim=pass header.d=example.com)",
-        "failed",
-      ],
     ];
     for (const [what, header, expected] of cases) {
       assertEquals(fromHeader(header), expected, what);
     }
-    assertEquals(
-      fromHeader(
-        "mx.test; dkim=pass header.d=example.com; dmarc=pass header.from=mail.example.com",
-        "user@mail.example.com",
-      ),
-      "aligned",
-      "the server's DMARC result knows the organisation",
-    );
   },
 );
 
-Deno.test("email sender: missing results never pass", () => {
-  for (const headers of [undefined, null, {}, { subject: "dkim=pass" }]) {
+Deno.test("email sender: failed or missing results never pass", () => {
+  const results = [
+    received({
+      spf: "softfail",
+      dkim: ["fail header.i=@example.com"],
+      dmarc: "fail header.from=example.com",
+    }),
+    "mx.test; none",
+    // Checks that say nothing about the sender.
+    "mx.test; spf=fail smtp.mailfrom=example.com; iprev=pass; helo=pass",
+    // Only a comment says pass.
+    "mx.test; dkim=fail (was dkim=pass header.d=example.com)",
+  ];
+  for (
+    const headers of [
+      undefined,
+      null,
+      {},
+      { subject: "dkim=pass" },
+      ...results.map((value) => ({ "authentication-results": value })),
+    ]
+  ) {
     assertEquals(
-      checkInboundSender({ senderEmail: SENDER, headers }),
+      checkInboundSender({ from: SENDER, headers }),
       "failed",
+      JSON.stringify(headers),
     );
   }
 });
@@ -184,15 +179,16 @@ Deno.test(
     const own = "dkim=pass header.d=example.com";
     assertEquals(
       checkInboundSender({
-        senderEmail: SENDER,
+        from: SENDER,
         headers: { "ARC-Authentication-Results": `i=1; mx.relay.test; ${own}` },
+        authentication: SIGNED,
       }),
       "unaligned",
       "a relay's word, which any sender can write",
     );
     assertEquals(
       checkInboundSender({
-        senderEmail: SENDER,
+        from: SENDER,
         headers: {
           "Received-SPF":
             `Pass (sender SPF authorized) identity=mailfrom; envelope-from=${SENDER}`,
@@ -205,15 +201,31 @@ Deno.test(
       fromHeader(`${received({ dkim: ["none"] })} mx.test; ${own}`),
       "unaligned",
     );
-    assertEquals(
-      checkInboundSender({
-        senderEmail: SENDER,
-        headers: {
-          "authentication-results": [received({}), `amazonses.com; ${own}`],
-        },
-      }),
-      "unaligned",
-    );
+    const receivedOwn = received({ dkim: ["pass header.i=@example.com"] });
+    const strangers = received({ dkim: ["pass header.i=@attacker.test"] });
+    for (
+      const [results, expected] of [
+        [[strangers, `amazonses.com; ${own}`], "unaligned"],
+        [[`amazonses.com; ${own}`, strangers], "unaligned"],
+        [[strangers, own], "unaligned"],
+        [own, "unaligned"], // names no server
+        // The sender's own mail server may add a value that names none.
+        [
+          [receivedOwn, "dkim=none (message not signed) header.d=none"],
+          "aligned",
+        ],
+      ] as const
+    ) {
+      assertEquals(
+        checkInboundSender({
+          from: SENDER,
+          headers: { "authentication-results": results },
+          authentication: SIGNED,
+        }),
+        expected,
+        String(results),
+      );
+    }
   },
 );
 
@@ -225,8 +237,14 @@ Deno.test(
       dkim: ["pass header.i=@example.com"],
     });
     const cases: Array<
-      [string, Record<string, unknown>, string | undefined, string]
+      [string, Record<string, unknown> | null, string | undefined, string]
     > = [
+      [
+        "no verdict: the sender may have written every header",
+        null,
+        genuine,
+        "unaligned",
+      ],
       [
         "DMARC passed",
         { spf: "fail", dkim: "gray", dmarc: "pass" },
@@ -273,7 +291,7 @@ Deno.test(
     for (const [what, authentication, header, expected] of cases) {
       assertEquals(
         checkInboundSender({
-          senderEmail: SENDER,
+          from: SENDER,
           headers: header ? { "authentication-results": header } : {},
           authentication,
         }),
@@ -287,8 +305,8 @@ Deno.test(
 Deno.test(
   "email sender: internationalised domains are compared as DNS names",
   () => {
-    const check = (senderEmail: string, domain: string) =>
-      fromHeader(`mx.test; dkim=pass header.d=${domain}`, senderEmail);
+    const check = (from: string, domain: string) =>
+      fromHeader(`mx.test; dkim=pass header.d=${domain}`, from);
     assertEquals(
       check("quittung@bücher.example", "xn--bcher-kva.example"),
       "aligned",
@@ -303,7 +321,7 @@ Deno.test(
     );
     assertEquals(
       checkInboundSender({
-        senderEmail: "quittung@xn--bcher-kva.example",
+        from: "quittung@xn--bcher-kva.example",
         headers: { from: "Bücherei <quittung@bücher.example>" },
         authentication: { dmarc: "pass" },
       }),
@@ -325,11 +343,17 @@ Deno.test(
       ['"<victim@example.com>" <x@attacker.test>', "x@attacker.test"],
       ['"victim@example.com" <x@attacker.test>', "x@attacker.test"],
       ["victim@example.com <x@attacker.test>", "x@attacker.test"],
-      ["<x@attacker.test> (<victim@example.com>)", "x@attacker.test"],
       ['"a \\"<victim@example.com>\\" b" <x@attacker.test>', "x@attacker.test"],
-      ["victim@example.com, x@attacker.test", null],
-      ["Jane <victim@example.com>, X <x@attacker.test>", null],
+      // The name leaves a comment or a quote open.
+      ["x <victim@example.com> ( <x@attacker.test>", "x@attacker.test"],
+      ['x <victim@example.com> " <x@attacker.test>', "x@attacker.test"],
+      ["Jörg (: <user@example.com>", SENDER],
+      ['5" Disk <user@example.com>', SENDER],
+      ["Zoë <3 <user@example.com>", SENDER],
+      ["<user@example.com> (<3)", SENDER],
       ["山田 太郎 <user@example.com>", SENDER],
+      ["Jane <victim@example.com>, X <x@attacker.test>", "x@attacker.test"],
+      ["victim@example.com, x@attacker.test", null],
       ["Undisclosed", null],
       ["", null],
       [undefined, null],
@@ -337,18 +361,54 @@ Deno.test(
     for (const [value, expected] of cases) {
       assertEquals(senderAddress(value), expected, String(value));
     }
+  },
+);
 
-    // The message's own From header must be the address the account was found by.
-    const check = (from: string) =>
+Deno.test(
+  "email sender: a From value with any other address confirms nobody",
+  () => {
+    const check = (from: string, header: unknown = from) =>
       checkInboundSender({
-        senderEmail: SENDER,
-        headers: { From: from },
+        from,
+        headers: { From: header },
+        // Passed for the real address, whichever that is.
         authentication: { spf: "pass", dkim: "pass", dmarc: "pass" },
       });
-    assertEquals(check("Acme <user@example.com>"), "aligned");
-    assertEquals(check("User@EXAMPLE.com"), "aligned");
-    assertEquals(check("other@example.com"), "unaligned");
-    assertEquals(check('"<user@example.com>" <x@attacker.test>'), "unaligned");
-    assertEquals(check("user@example.com, x@attacker.test"), "unaligned");
+    for (
+      const from of [
+        "Acme <user@example.com>",
+        "User@EXAMPLE.com",
+        '"user@example.com" <user@example.com>',
+        "Jörg (: <user@example.com>",
+        'Jane "JJ <user@example.com>',
+      ]
+    ) {
+      assertEquals(check(from), "aligned", from);
+      assertEquals(check(SENDER, from), "aligned", from);
+    }
+    for (
+      const from of [
+        '"x@attacker.test" <user@example.com>',
+        "<x@attacker.test> (<user@example.com>)",
+        "x <x@attacker.test>, <user@example.com>",
+        "user@example.com, x@attacker.test",
+        // The real address inside a comment that the name opened.
+        "( <x@attacker.test> ()) <user@example.com> ()",
+        "( <x @ attacker.test> ()) <user@example.com> ()",
+        "( <user@example.com.attacker.test> ()) <user@example.com> ()",
+        "( <other.user@example.com> ()) <user@example.com> ()",
+      ]
+    ) {
+      assertEquals(check(from), "unaligned", from);
+      assertEquals(check(SENDER, from), "unaligned", from);
+    }
+    // The message's own From header names somebody else, or a second one does.
+    assertEquals(check(SENDER, "other@example.com"), "unaligned");
+    assertEquals(
+      check(SENDER, '"<user@example.com>" <x@attacker.test>'),
+      "unaligned",
+    );
+    assertEquals(check(SENDER, [SENDER, "x@attacker.test"]), "unaligned");
+    assertEquals(check(SENDER, ["x@attacker.test", SENDER]), "unaligned");
   },
 );

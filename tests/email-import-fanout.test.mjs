@@ -45,6 +45,10 @@ const genuineHeaders = {
 const strangerHeaders = {
   "authentication-results": receivedResults("attacker.test", "fail"),
 };
+// The provider's own verdicts on the same two mails.
+const genuineVerdicts = { spf: "pass", dkim: "pass", dmarc: "pass" };
+const strangerVerdicts = { spf: "pass", dkim: "gray", dmarc: "fail" };
+const strangersMail = { headers: strangerHeaders, authentication: strangerVerdicts };
 const source = readFileSync(
   new URL(
     "../supabase/functions/resend-inbound-webhook/index.ts",
@@ -489,9 +493,9 @@ function harness(options = {}) {
           } : {
             text: "超市購物：USD 12.50，2026年10月3日",
             headers: options.headers ?? genuineHeaders,
-            ...(options.authentication
-              ? { authentication: options.authentication }
-              : {}),
+            authentication: options.authentication === undefined
+              ? genuineVerdicts
+              : options.authentication,
           },
         ),
         { headers: { "content-type": "application/json" } },
@@ -991,11 +995,10 @@ const reviewOf = (app, userId) =>
     app.events.find((event) => event.id === row.eventId).delivery_user_id === userId
   );
 for (const [what, options] of [
-  ["the header names a stranger's domain", { headers: strangerHeaders }],
-  [
-    "the provider refuses it and only the message's header claims a pass",
-    { headers: genuineHeaders, authentication: { spf: "pass", dkim: "gray", dmarc: "fail" } },
-  ],
+  ["it is a stranger's", strangersMail],
+  ["only the message's header claims a pass", { headers: genuineHeaders, authentication: strangerVerdicts }],
+  ["the provider gives no verdict, and the sender can write any header", { headers: genuineHeaders, authentication: null }],
+  ["the name in From holds another address", { from: '"x@attacker.test" <sender@example.com>' }],
 ]) {
   test(`mail whose passing check is not for the From domain saves nothing by itself: everything waits in review (${what})`, async () => {
     const files = [{ filename: "a.pdf", items: [ticket] }];
@@ -1036,8 +1039,8 @@ test("mail the provider confirms for the From domain is saved, whatever its head
 
 test("mail whose checks all fail, or that has none, is still answered as not verified", async () => {
   for (const options of [
-    { headers: { "authentication-results": "amazonses.com; spf=fail; dkim=none; dmarc=fail header.from=example.com;" } },
-    { headers: {} },
+    { headers: { "authentication-results": "amazonses.com; spf=fail; dkim=none; dmarc=fail header.from=example.com;" }, authentication: null },
+    { headers: {}, authentication: null },
     { headers: {}, authentication: { spf: "fail", dkim: "gray", dmarc: "fail" } },
   ]) {
     const app = harness({ ...options, recipients: [userA] });
@@ -1049,7 +1052,7 @@ test("mail whose checks all fail, or that has none, is still answered as not ver
 });
 
 test("an unconfirmed mail with more than 100 transactions is rejected whole", async () => {
-  const app = harness({ recipients: [userA], headers: strangerHeaders, extraAccepted: 100 }); // 101 transactions
+  const app = harness({ recipients: [userA], ...strangersMail, extraAccepted: 100 }); // 101 transactions
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.deepEqual([app.saves.length, app.reviews.length], [0, 0]);
   const event = rejected(app, userA);
@@ -1059,10 +1062,28 @@ test("an unconfirmed mail with more than 100 transactions is rejected whole", as
 });
 
 test("the account is found by the mailbox of From, not by an address in its display name", async () => {
-  const looked = [];
-  const app = harness({ from: '"<sender@example.com>" <x@attacker.test>', onSenderLookup: (email) => looked.push(email) });
-  await app.deliver();
-  assert.deepEqual([...new Set(looked)], ["x@attacker.test"]);
+  // The provider confirms attacker.test, the domain of the real address. The
+  // name may leave a comment or a quote open, or look like another sender.
+  for (const from of [
+    '"<sender@example.com>" <x@attacker.test>',
+    "x <sender@example.com> ( <x@attacker.test>",
+    'x <sender@example.com> " <x@attacker.test>',
+    "x <sender@example.com>, y <x@attacker.test>",
+  ]) {
+    const looked = [];
+    const app = harness({ from, onSenderLookup: (email) => looked.push(email) });
+    assert.equal((await app.deliver()).status, 200, from);
+    assert.deepEqual([...new Set(looked)], ["x@attacker.test"], from);
+    assert.equal(app.saves.length, 0, from);
+  }
+});
+
+test("an odd name in From is only a name", async () => {
+  for (const name of ["Jörg (:", '5" Disk', "Zoë <3", "Müller, Jörg", '"sender@example.com"']) {
+    const app = harness({ from: `${name} <sender@example.com>` });
+    assert.equal((await app.deliver()).status, 200, name);
+    assert.deepEqual([app.saves.length, app.reviews.length], [2, 0], name);
+  }
 });
 
 // Files that cannot be listed: finishing with the mail's text would lose them.
@@ -1115,7 +1136,7 @@ test("the reply and the review email say how many entries of the text were left 
   assert.deepEqual(await stated({}), ["processed", 1, 0, 0]);
   assert.deepEqual(await stated({ rejected: 2 }), ["processed", 1, 2, 2]);
   assert.deepEqual(await stated({ rejected: 2, review: "mixed" }), ["awaiting_review", 1, 2, 2]);
-  assert.deepEqual(await stated({ rejected: 2, headers: strangerHeaders }), ["awaiting_review", 0, 2, 2]);
+  assert.deepEqual(await stated({ rejected: 2, ...strangersMail }), ["awaiting_review", 0, 2, 2]);
   assert.deepEqual(await stated({ rejected: 2, rejectedOnly: true }), ["failed", 0, 2, 2], "nothing imported at all");
 });
 
