@@ -21,6 +21,11 @@
 --      bind_user_to_household_subscription. Sharing here never shortens what an
 --      account has: a running trial of its own gives way only to a plan that
 --      lasts at least as long (joining a Space keeps its old rule). Server only.
+--      Someone still bound to a plan that has ended borrows no plan: a trial can
+--      end without any notice, and a paused one keeps its members bound. "Ended"
+--      is user_has_plus_entitlement of the account the plan belongs to. That
+--      function is created here with Production's text and rights, because Dev
+--      gets it only with 20261228132000 and the repair needs it.
 --   3. cascade_subscription_upgrade and cascade_subscription_cancellation call
 --      it. The payment functions already call one of the two every time an
 --      account's plan starts, changes, pauses or ends.
@@ -31,11 +36,11 @@
 --      exist; without the trigger the notice would fail on
 --      check_bound_user_no_stripe each time Stripe repeats it.
 --   5. Repair, once: members of Spaces whose owner has Plus today, who borrow no
---      plan and have no running plan of their own, are bound in the order they
+--      plan that runs and have none of their own, are bound in the order they
 --      joined. Nobody with a running plan or trial is touched, and a full Space
 --      (5 seats) stays as it is. Running it again changes nothing.
 --
--- The three existing definitions start from the baseline (20261205000000), the
+-- The three redefined functions start from the baseline (20261205000000), the
 -- only place that defines them. CREATE OR REPLACE keeps owner and grants.
 -- Rollback: drop the trigger and its function, re-create the three functions
 -- from the baseline and drop share_plus_with_space_members_v1. The repaired
@@ -43,6 +48,29 @@
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
+
+create or replace function public.user_has_plus_entitlement(p_user_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+  select exists (
+    select 1
+    from public.subscriptions s
+    where s.user_id = p_user_id
+      and coalesce(s.plan, 'free') <> 'free'
+      and (
+        (s.plan = 'lifetime' and s.status = 'active')
+        or (
+          s.status in ('trialing', 'active', 'past_due')
+          and s.current_period_end is not null
+          and s.current_period_end > now()
+        )
+      )
+  );
+$$;
+
+revoke all on function public.user_has_plus_entitlement(uuid) from public, anon, authenticated;
+grant execute on function public.user_has_plus_entitlement(uuid) to service_role;
 
 create or replace function public.bind_user_to_household_subscription(p_user_id uuid, p_household_id uuid)
 returns boolean
@@ -733,12 +761,13 @@ begin
     end if;
 
     -- This account itself, newest Space first, as when a shared plan is removed.
-    -- An account with a running plan of its own is refused by the binding.
+    -- An account with a running plan of its own is refused by the binding, and
+    -- a binding to a plan that has ended counts as none.
     if not exists (
         select 1
         from public.subscriptions own
         where own.user_id = p_user_id
-          and own.bound_to_user_id is not null
+          and public.user_has_plus_entitlement(own.bound_to_user_id)
     ) then
         for v_candidate in
             select member.household_id
@@ -816,7 +845,7 @@ begin
                     )
                   and member.user_id <> space.owner_id
                   and member.user_id <> p_user_id
-                  and borrowed.bound_to_user_id is null
+                  and not public.user_has_plus_entitlement(borrowed.bound_to_user_id)
                   -- Sharing never shortens what an account has: a running trial
                   -- of its own gives way only to a plan that lasts as long.
                   and not exists (
@@ -1033,8 +1062,9 @@ commit;
 
 -- The repair. It reads the members who should share a plan today and asks the
 -- binding for each of them; the binding decides and writes. It changes only
--- subscription rows of members who borrow no plan and have no running plan or
--- trial of their own (and user_stripe_mapping, which keeps their customer id).
+-- subscription rows of members who borrow no plan that runs and have no running
+-- plan or trial of their own (and user_stripe_mapping, which keeps their
+-- customer id).
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
@@ -1085,17 +1115,21 @@ begin
                             ) > now()
                         )
                     )
-                  -- The member borrows no plan and has no running plan or trial.
-                  and own.bound_to_user_id is null
-                  and not coalesce(
-                        (own.plan = 'lifetime' and own.status = 'active')
-                        or (
-                            own.plan <> 'free'
-                            and own.status in ('active', 'trialing', 'past_due')
-                            and coalesce(own.current_period_end, own.trial_end)
-                                > now()
-                        ),
-                        false
+                  -- The member borrows no plan that runs, and has no running plan
+                  -- or trial (the row of a bound member is a copy, not their own).
+                  and not public.user_has_plus_entitlement(own.bound_to_user_id)
+                  and (
+                        own.bound_to_user_id is not null
+                        or not coalesce(
+                            (own.plan = 'lifetime' and own.status = 'active')
+                            or (
+                                own.plan <> 'free'
+                                and own.status in ('active', 'trialing', 'past_due')
+                                and coalesce(own.current_period_end, own.trial_end)
+                                    > now()
+                            ),
+                            false
+                        )
                     )
                 order by member.user_id, member.joined_at, member.created_at,
                     member.household_id
