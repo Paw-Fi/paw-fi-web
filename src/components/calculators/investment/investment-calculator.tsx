@@ -201,7 +201,7 @@ function StartingAmountTab() {
     const c = comp === 'monthly' ? 12 : 1;
     const totalPeriods = n * c;
     const rp = r / 100 / c;
-    const PMTper = freq === 'year' ? PMT / c : PMT;
+    const PMTper = PMT * (freq === 'year' ? 1 : 12) / c;
     const denom = Math.pow(1 + rp, totalPeriods);
     const requiredStart = (F - PMTper * (denom - 1) / rp) / denom;
     return requiredStart;
@@ -221,8 +221,8 @@ function StartingAmountTab() {
     let balance = start;
     const schedule: Array<{ year: number; balance: number }> = [];
     for (let i = 1; i <= n; i++) {
-      balance += Number(inputs.contribution);
       balance *= 1 + r;
+      balance += contributionPerPeriod(inputs);
       if (i % c === 0) schedule.push({ year: i / c, balance });
     }
     return schedule;
@@ -280,7 +280,7 @@ function InvestmentLengthTab() {
   function solveYears(P: number, F: number, r: number, PMT: number, freq: string, comp: string) {
     const c = comp === 'monthly' ? 12 : 1;
     const rp = r / 100 / c;
-    const PMTper = freq === 'year' ? PMT / c : PMT;
+    const PMTper = PMT * (freq === 'year' ? 1 : 12) / c;
     // FV = P*(1+rp)^N + PMTper*((1+rp)^N - 1)/rp
     // Solve for N
     const a = Math.log((F * rp + PMTper) / (P * rp + PMTper));
@@ -303,8 +303,8 @@ function InvestmentLengthTab() {
     let balance = Number(inputs.startingAmount);
     const schedule: Array<{ year: number; balance: number }> = [];
     for (let i = 1; i <= n; i++) {
-      balance += Number(inputs.contribution);
       balance *= 1 + r;
+      balance += contributionPerPeriod(inputs);
       if (i % c === 0) schedule.push({ year: i / c, balance });
     }
     return schedule;
@@ -565,7 +565,7 @@ function calculateAdditionalContribution(inputs: AdditionalContributionInputs): 
     if (i % n === 0 || i === periods) {
       schedule.push({
         year: Math.ceil(i / n),
-        deposit: totalContrib * (n / contribPeriods), // user-expected total
+        deposit: totalContrib,
         interest: totalInterest,
         endingBalance: balance,
       });
@@ -575,7 +575,7 @@ function calculateAdditionalContribution(inputs: AdditionalContributionInputs): 
     requiredContribution: userPmt,
     endBalance: balance,
     startingAmount: inputs.startingAmount,
-    totalContributions: totalContrib * (n / contribPeriods),
+    totalContributions: totalContrib,
     totalInterest,
     schedule,
   };

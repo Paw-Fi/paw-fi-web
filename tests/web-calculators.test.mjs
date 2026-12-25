@@ -242,3 +242,68 @@ test("an amount per month is never shown as an amount per year", () => {
     page.text().slice(0, 900),
   );
 });
+
+const INVESTMENT = [
+  "investment/investment-calculator.tsx",
+  "InvestmentCalculator",
+];
+for (const [compounding, compoundings] of [
+  ["monthly", 12],
+  ["annually", 1],
+])
+  for (const [frequency, payments] of [
+    ["month", 12],
+    ["year", 1],
+  ]) {
+    const with200 = (tab) => {
+      const page = open(...INVESTMENT);
+      page.press(tab);
+      page.fill("Contribution", 200);
+      page.fill("Contribution Frequency", frequency);
+      page.fill("Compounding", compounding);
+      return page;
+    };
+    const growth = 1 + 0.07 / compoundings;
+    const deposit = (200 * payments) / compoundings;
+
+    test(`the required starting amount reaches the goal with a contribution every ${frequency} and ${compounding} compounding`, () => {
+      const page = with200("Starting Amount");
+      let balance = shown(page.text(), "Required Starting Amount$", "needed");
+      for (let i = 0; i < 10 * compoundings; i++)
+        balance = balance * growth + deposit;
+      close(balance, 50000, 1, "the goal");
+      close(page.line().at(-1), 50000, 1, "the end of the chart");
+    });
+
+    test(`the required time reaches the goal with a contribution every ${frequency} and ${compounding} compounding`, () => {
+      const page = with200("Time Period");
+      const years = shown(page.text(), "Required Investment Length", " years");
+      const grown = growth ** (years * compoundings);
+      const balance = 10000 * grown + (deposit * (grown - 1)) / (growth - 1);
+      close(balance, 50000, 50, `the goal after ${years} years`);
+      // The chart has one point per full year.
+      let line = 10000;
+      for (let i = 0; i < Math.floor(years) * compoundings; i++)
+        line = line * growth + deposit;
+      close(
+        page.line()[Math.floor(years) - 1],
+        line,
+        0.01,
+        "the last full year in the chart",
+      );
+    });
+  }
+
+for (const compounding of ["annually", "quarterly", "monthly", "daily"])
+  for (const frequency of ["month", "year"])
+    test(`start, contributions and interest add up to the goal with a contribution every ${frequency} and ${compounding} compounding`, () => {
+      const page = open(...INVESTMENT);
+      page.press("Contribution");
+      page.fill("Compound", compounding);
+      page.fill("Contribution Frequency", frequency);
+      page.submit();
+      const text = page.text();
+      const paidIn = shown(text, "Total Contributions: $", "Total");
+      const interest = shown(text, "Total Interest: $", "Investment");
+      close(20000 + paidIn + interest, 1000000, 1, "the goal");
+    });
