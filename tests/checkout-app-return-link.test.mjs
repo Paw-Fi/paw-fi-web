@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
+import * as functionRegion from "../src/lib/function-region.ts";
 import { translator } from "./support/i18n.mjs";
 
 const compiled = ts
@@ -100,6 +101,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
     "@/data/regional-pricing.generated": {
       getRegionalPricingMarket: () => ({ currencyCode: "EUR" }),
     },
+    "@/lib/function-region": functionRegion,
     "@/lib/supabase": {
       supabaseUrl: "https://api.example",
       supabase: {
@@ -275,7 +277,7 @@ test("a checkout on the Web keeps its own return pages", async () => {
 test("a payment is started in the project the website is built for", async () => {
   const { addresses } = await open({ plan: "plus" });
   assert.deepEqual(addresses, [
-    "https://api.example/functions/v1/create-checkout-session",
+    "https://api.example/functions/v1/create-checkout-session?forceFunctionRegion=us-east-2",
   ]);
 });
 

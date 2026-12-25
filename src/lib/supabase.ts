@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { functionRegionFetch } from "@/lib/function-region";
 import { trackPasswordRecovery } from "@/lib/password-recovery";
 import type { Database } from "@/types/database.types";
 import { translateClient } from "@/i18n/client";
@@ -144,6 +145,9 @@ const createSafeClient = () => {
         storageKey: "moneko-supabase-auth-token",
       },
       // Removed global Content-Type header to allow proper MIME types for file uploads
+      global: {
+        fetch: (input, init) => functionRegionFetch(fetch, input, init),
+      },
     });
     if (typeof window !== "undefined") {
       trackPasswordRecovery(supabaseInstance.auth);

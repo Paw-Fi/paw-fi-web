@@ -5,6 +5,7 @@ import { seo } from "@/utils/seo";
 import { motion, Variants } from "framer-motion";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { functionRegionFetch } from "@/lib/function-region";
 import { supabase, supabaseUrl } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
@@ -379,7 +380,7 @@ function CheckoutPage() {
         // Use raw fetch to have full control over error response handling
         const functionUrl = `${supabaseUrl}/functions/v1/create-checkout-session`;
 
-        const fetchResponse = await fetch(functionUrl, {
+        const fetchResponse = await functionRegionFetch(fetch, functionUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
