@@ -1,9 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import {
-  getGeoLandingPage,
-  getGeoLandingPageSlugs,
-} from "@/lib/geo-landing-pages";
+import type { GeoLandingPage } from "@/lib/geo-landing-pages";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { useT } from "@/i18n/react";
@@ -18,8 +15,11 @@ const META_KEYWORDS_MESSAGES =
 
 export const Route = createFileRoute("/geo")({
   component: GeoHubPage,
-  loader: ({ context }) =>
-    context.i18n.localize(context.locale, {
+  loader: async ({ context }) => {
+    const { getGeoLandingPage, getGeoLandingPageSlugs } = await import(
+      "@/lib/geo-landing-pages"
+    );
+    return context.i18n.localize(context.locale, {
       // Only what the hub shows, so the page payload stays small.
       pages: getGeoLandingPageSlugs()
         .map((slug) => getGeoLandingPage(slug))
@@ -33,7 +33,8 @@ export const Route = createFileRoute("/geo")({
           pageDescription: page.pageDescription,
           keyTakeaways: page.keyTakeaways,
         })),
-    }),
+    });
+  },
   head: ({ match, loaderData }) => {
   const META_TITLE = localizeSync(match.context.locale, META_TITLE_MESSAGES);
   const META_DESCRIPTION = localizeSync(match.context.locale, META_DESCRIPTION_MESSAGES);
@@ -139,7 +140,7 @@ function GeoHubPage() {
 }
 
 function isGeoLandingPage(
-  page: ReturnType<typeof getGeoLandingPage>,
-): page is NonNullable<ReturnType<typeof getGeoLandingPage>> {
+  page: GeoLandingPage | null,
+): page is GeoLandingPage {
   return page !== null;
 }

@@ -6,6 +6,7 @@ import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { HomeHeader } from "@/components/index/header";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
+import { solutionLinks } from "@/data/solution-links";
 import {
   solutionCategorySummaries,
   solutionGuideSummaries,
@@ -31,10 +32,7 @@ export const Route = createFileRoute("/solutions/")({
       url: pageUrl,
     });
 
-    const overview = localizeSync(
-      match.context.locale,
-      solutionCategorySummaries,
-    );
+    const overview = localizeSync(match.context.locale, solutionLinks);
 
     const structuredData = {
       "@context": "https://schema.org",

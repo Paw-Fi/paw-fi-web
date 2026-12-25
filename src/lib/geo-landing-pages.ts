@@ -4,24 +4,15 @@ export function getGeoLandingPage(slug: string): GeoLandingPage | null {
   return geoLandingPages[slug] ?? null;
 }
 
-export function getMainGeoLandingPage(): GeoLandingPage {
-  return geoLandingPages.main;
-}
-
 export function getGeoLandingPageSlugs(): string[] {
   return Object.keys(geoLandingPages).filter(
-    (key) => key !== "main" && !retiredGeoLandingPageSlugs.has(key),
+    (key) => !retiredGeoLandingPageSlugs.has(key),
   );
 }
 
 const retiredGeoLandingPageSlugs = new Set(["best-budgeting-app"]);
 
-const geoLandingPages = geoLandingPagesData as GeoLandingPagesMap;
-
-interface GeoLandingPagesMap {
-  [key: string]: GeoLandingPage;
-  main: GeoLandingPage;
-}
+const geoLandingPages = geoLandingPagesData as Record<string, GeoLandingPage>;
 
 export interface GeoLandingPage {
   slug: string;

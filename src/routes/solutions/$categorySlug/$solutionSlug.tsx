@@ -7,19 +7,19 @@ import { Markdown } from "@/components/ui/markdown";
 import { StructuredData } from "@/components/seo/structured-data";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
-import {
-  findSolutionCategory,
-  findSolutionGuide,
-  getSolutionGuidesByCategory,
-  summarizeSolutionCategory,
-  summarizeSolutionGuide,
-} from "@/data/solutions";
 import { useLocale, useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 import { countWords } from "@/i18n/format";
 
 export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
   loader: async ({ params, context }) => {
+    const {
+      findSolutionCategory,
+      findSolutionGuide,
+      getSolutionGuidesByCategory,
+      summarizeSolutionCategory,
+      summarizeSolutionGuide,
+    } = await import("@/data/solutions");
     const category = findSolutionCategory(params.categorySlug);
     const guide = findSolutionGuide(params.categorySlug, params.solutionSlug);
 

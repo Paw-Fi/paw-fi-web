@@ -37,7 +37,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { solutionCategories } from "@/data/solutions";
+import { solutionLinks } from "@/data/solution-links";
 import { useLocalized, useT } from "@/i18n/react";
 import { LanguageSwitcher } from "@/components/language-switcher";
 
@@ -117,7 +117,7 @@ const solutionsMessages = [
     description: "t:common.browse_all_budgeting_solution_guides",
     icon: BookOpen,
   },
-  ...solutionCategories.map((category) => ({
+  ...solutionLinks.map((category) => ({
     title: category.title,
     href: `/solutions/${category.slug}`,
     description: category.description,

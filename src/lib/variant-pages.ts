@@ -4,8 +4,6 @@
  */
 import { notFound } from "@tanstack/react-router";
 
-import featurePages from "@/data/features/feature-pages.json";
-import { pageLink } from "@/data/features/links";
 import type { Locale } from "@/i18n/locales";
 import type { RouterI18n } from "@/i18n/router";
 import { getPassiveIncomePage } from "@/lib/passive-income-pages";
@@ -27,6 +25,7 @@ export async function loadVariantPage(
   const page = await getPassiveIncomePage(slug);
   if (!page) throw notFound();
 
+  const { featurePages, pageLink } = await import("@/data/features/links");
   const data = await context.i18n.localize(context.locale, {
     ...page,
     related: RELATED.map(pageLink),

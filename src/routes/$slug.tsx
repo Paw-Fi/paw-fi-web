@@ -8,10 +8,7 @@ import { HomeHeader } from "@/components/index/header";
 import { Footer } from "@/components/homepage/footer";
 import { MobileAppPreviewCarousel } from "@/components/shared/mobile-app-preview-carousel";
 import AmbientHalo from "@/components/ui/ambient-halo";
-import {
-  getGeoLandingPage,
-  type GeoLandingPage,
-} from "@/lib/geo-landing-pages";
+import type { GeoLandingPage } from "@/lib/geo-landing-pages";
 import {
   createMonekoFreeOffer,
   monekoAlternateNames,
@@ -41,7 +38,7 @@ const FeaturesSection = lazy(() =>
 );
 
 export const Route = createFileRoute("/$slug")({
-  loader: ({ params, context }) => {
+  loader: async ({ params, context }) => {
     if (params.slug === "best-budgeting-app") {
       throw redirect({
         to: "/$slug",
@@ -50,9 +47,10 @@ export const Route = createFileRoute("/$slug")({
       });
     }
 
+    const { getGeoLandingPage } = await import("@/lib/geo-landing-pages");
     const page = getGeoLandingPage(params.slug);
 
-    if (!page || params.slug === "main") {
+    if (!page) {
       throw notFound();
     }
 

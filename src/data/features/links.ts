@@ -4,6 +4,8 @@
  */
 import featurePages from "./feature-pages.json";
 
+export { featurePages };
+
 export interface PageLink {
   name: string;
   summary?: string;

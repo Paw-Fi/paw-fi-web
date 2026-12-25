@@ -7,26 +7,25 @@ import { FaqSection } from "@/components/ui/faq-section";
 import { StructuredData } from "@/components/seo/structured-data";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
-import {
-  findSolutionCategory,
-  getSolutionGuidesByCategory,
-  summarizeSolutionGuide,
-} from "@/data/solutions";
 import { lowerInSentence } from "@/i18n/locales";
 import { useT } from "@/i18n/react";
 import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/solutions/$categorySlug/")({
   loader: async ({ params, context }) => {
+    const {
+      findSolutionCategory,
+      getSolutionGuidesByCategory,
+      summarizeSolutionGuide,
+    } = await import("@/data/solutions");
     const category = findSolutionCategory(params.categorySlug);
 
     if (!category) {
       throw new Response("Not Found", { status: 404 });
     }
 
-    const { sourceMarkdown, ...shown } = category;
     return context.i18n.localize(context.locale, {
-      category: shown,
+      category,
       guides: getSolutionGuidesByCategory(category.slug).map(
         summarizeSolutionGuide,
       ),

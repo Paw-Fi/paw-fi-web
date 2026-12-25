@@ -9,7 +9,7 @@ import {
   monekoContentDates,
   monekoProductAreas,
 } from "@/data/home/moneko-product-summary";
-import { getMainGeoLandingPage } from "@/lib/geo-landing-pages";
+import mainLandingPage from "@/data/landing-pages/geo-main.json";
 import {
   createMonekoFreeOffer,
   monekoAlternateNames,
@@ -22,8 +22,6 @@ import { seo } from "@/utils/seo";
 import { getT, localizeSync } from "@/i18n/store";
 
 const DISCORD_URL = "https://discord.gg/M2Dgujvtze";
-
-const mainLandingPage = getMainGeoLandingPage();
 
 export const Route = createFileRoute("/")({
   component: HomePageRouteComponent,
