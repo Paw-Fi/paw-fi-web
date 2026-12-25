@@ -1,5 +1,4 @@
 import { createNotificationTranslator } from "./notification-localization.ts";
-import { formatMoney } from "./currency-symbols.ts";
 
 interface PickIndexOptions {
   recipientKey: string;
@@ -36,56 +35,6 @@ function getLocalDateKey(d = new Date()) {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
-
-function truncateLabel(value: string, maxLength = 36) {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  if (trimmed.length <= maxLength) return trimmed;
-  return `${trimmed.slice(0, Math.max(1, maxLength - 1)).trim()}…`;
-}
-
-function buildExpenseContext(payload: Record<string, any>) {
-  const amountCents = Number(payload.last_amount_cents);
-  const hasAmount = Number.isFinite(amountCents) && amountCents > 0;
-  const currency = payload.last_currency as string | undefined;
-  const source = payload.last_source as string | undefined;
-  const category = payload.last_category as string | undefined;
-  const rawText = payload.last_raw_text as string | undefined;
-
-  let label = "";
-  let labelType: "source" | "category" | "raw" | null = null;
-  if (source) {
-    label = source;
-    labelType = "source";
-  } else if (category) {
-    label = category;
-    labelType = "category";
-  } else if (rawText) {
-    label = rawText;
-    labelType = "raw";
-  }
-
-  const trimmedLabel = label ? truncateLabel(label) : "";
-  const amountText = hasAmount ? formatMoney(amountCents, currency) : "";
-
-  if (!trimmedLabel && !amountText) return "";
-
-  if (trimmedLabel && amountText) {
-    const isAt = labelType === "source";
-    return isAt
-      ? `You recently spent ${amountText} at ${trimmedLabel}.`
-      : `You recently spent ${amountText} on ${trimmedLabel}.`;
-  }
-
-  if (trimmedLabel) {
-    const isAt = labelType === "source";
-    return isAt
-      ? `You recently added a purchase at ${trimmedLabel}.`
-      : `You recently added a purchase for ${trimmedLabel}.`;
-  }
-
-  return `You recently logged an expense for ${amountText}.`;
 }
 
 export function buildLogExpenseReminderMessage(

@@ -5,8 +5,6 @@ import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   normalizeAiToolAmount,
   normalizeAiToolMoneyCents,
-  normalizeAiToolPercentage,
-  normalizeAiToolTransactionFields,
   normalizeAiToolTransactionType,
   normalizeRequiredAiToolString,
 } from "../shared/bot/ai-tool-validation.ts";
@@ -45,73 +43,6 @@ Deno.test(
         `expected invalid amount for ${String(value)}`,
       );
     }
-  },
-);
-
-Deno.test(
-  "AI tool transaction field validation rejects bad amount category and type before invokes",
-  () => {
-    assertEquals(
-      normalizeAiToolTransactionFields({ amount: 12, category: "Food" }),
-      { ok: true, amount: 12, category: "Food", type: "expense" },
-    );
-    assertEquals(
-      normalizeAiToolTransactionFields({ amount: 0, category: "Food" }),
-      {
-        ok: false,
-        error: "Invalid amount. Ask the user for a value greater than 0.",
-        code: "INVALID_ARGUMENT",
-        error_kind: "refusal",
-      },
-    );
-    assertEquals(
-      normalizeAiToolTransactionFields({ amount: 12, category: "" }),
-      {
-        ok: false,
-        error: "category is required.",
-        code: "INVALID_ARGUMENT",
-        error_kind: "refusal",
-      },
-    );
-    assertEquals(
-      normalizeAiToolTransactionFields({
-        amount: 12,
-        category: "Food",
-        type: "transfer",
-      }),
-      {
-        ok: false,
-        error: "type must be expense or income.",
-        code: "INVALID_ARGUMENT",
-        error_kind: "refusal",
-      },
-    );
-  },
-);
-
-Deno.test(
-  "AI tool percentage validation rejects malformed pocket percentages",
-  () => {
-    assertEquals(normalizeAiToolPercentage("12.5", "percentage"), {
-      ok: true,
-      percentage: 12.5,
-    });
-    assertEquals(normalizeAiToolPercentage("25%", "percentage"), {
-      ok: true,
-      percentage: 25,
-    });
-    assertEquals(normalizeAiToolPercentage("abc", "percentage"), {
-      ok: false,
-      error: "percentage must be a valid percentage.",
-      code: "INVALID_ARGUMENT",
-      error_kind: "refusal",
-    });
-    assertEquals(normalizeAiToolPercentage(-1, "percentage"), {
-      ok: false,
-      error: "percentage must be between 0 and 100.",
-      code: "INVALID_ARGUMENT",
-      error_kind: "refusal",
-    });
   },
 );
 

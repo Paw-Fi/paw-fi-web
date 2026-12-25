@@ -935,6 +935,19 @@ test("equal transactions in one email are all saved, and the same email again ad
   assert.deepEqual([app.events[1].result.savedCount, app.events[1].result.duplicateCount], [0, 2]);
 });
 
+test("the same email while its import still runs is refused, so that it comes again, and stores nothing", async () => {
+  const app = harness({ recipients: [userA], textItems: [ticket] });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  Object.assign(app.events[0], {
+    status: "processing",
+    processed_at: null,
+    lock_expires_at: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal((await app.deliver()).status, 503);
+  assert.equal(app.storedRows.length, 1);
+  assert.equal(app.events[0].status, "processing", "the running import keeps its place");
+});
+
 test("equal transactions of the files are all saved; the text repeating them is not a second payment", async () => {
   const files = [
     { filename: "a.pdf", items: [ticket, ticket] },

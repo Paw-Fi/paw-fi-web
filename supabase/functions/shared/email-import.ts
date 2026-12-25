@@ -7,13 +7,6 @@ export interface ReceivedImportAttachment {
   sizeBytes: number | null;
 }
 
-export interface EmailImportSenderCandidate {
-  userId: string;
-  normalizedSenderEmail: string;
-  createdAt: string | null;
-  source: "default" | "whitelist";
-}
-
 interface ReceivedAttachmentLike {
   filename?: string | null;
   content_type?: string | null;
@@ -133,20 +126,6 @@ export function filterSupportedImportAttachments(
         /spreadsheetml/i.test(attachment.contentType)
       );
     });
-}
-
-export function resolveNewestSenderOwner(
-  candidates: EmailImportSenderCandidate[],
-): EmailImportSenderCandidate | null {
-  if (candidates.length === 0) return null;
-
-  const sorted = [...candidates].sort((left, right) => {
-    const leftMs = left.createdAt ? Date.parse(left.createdAt) : 0;
-    const rightMs = right.createdAt ? Date.parse(right.createdAt) : 0;
-    return rightMs - leftMs;
-  });
-
-  return sorted[0] ?? null;
 }
 
 export function shouldProcessInboundRecipients(

@@ -59,7 +59,6 @@ const data = {
   personalMessage: "Open Moneko <script>秘密</script>",
   referrerName: "Zoë",
   refereeName: "山田",
-  courseName: "Course <&>",
   invoiceNumber: "INV-123",
   paymentMethodType: "Visa",
   paymentMethodDetails: "4242",
@@ -75,7 +74,6 @@ const data = {
   inviteUrl: "https://moneko.io/invites/token",
   actionUrl: "https://moneko.io/action",
   certificateUrl: "https://moneko.io/certificate",
-  nextCourseUrl: "https://moneko.io/course",
   invoiceUrl: "https://invoice.stripe.com/i/test?token=a%2Bb#secret",
   invoicePdfUrl: "https://invoice.stripe.com/i/test.pdf",
   authenticationUrl: "https://invoice.stripe.com/auth?secret=keep%2Bexact",
@@ -109,10 +107,6 @@ const variants = {
     { householdName: "" },
     { inviterName: "" },
   ],
-  courseCompletionTemplate: [{}, {
-    certificateUrl: undefined,
-    nextCourseUrl: undefined,
-  }],
   invoiceFinalizedTemplate: [{ dueDate: "2026-12-01" }, {
     invoicePdfUrl: undefined,
   }],

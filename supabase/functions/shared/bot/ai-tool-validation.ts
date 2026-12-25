@@ -75,35 +75,6 @@ export function normalizeRequiredAiToolString(
   return { ok: true, value: trimmed };
 }
 
-export function normalizeAiToolTransactionFields(input: {
-  amount?: unknown;
-  category?: unknown;
-  type?: unknown;
-}): AiToolValidationResult<{
-  amount: number;
-  category: string;
-  type: "expense" | "income";
-}> {
-  const amountResult = normalizeAiToolAmount(input.amount);
-  if (!amountResult.ok) return amountResult;
-
-  const categoryResult = normalizeRequiredAiToolString(
-    input.category,
-    "category",
-  );
-  if (!categoryResult.ok) return categoryResult;
-
-  const typeResult = normalizeAiToolTransactionType(input.type);
-  if (!typeResult.ok) return typeResult;
-
-  return {
-    ok: true,
-    amount: amountResult.amount,
-    category: categoryResult.value,
-    type: typeResult.type,
-  };
-}
-
 export function normalizeAiToolTransactionType(
   value: unknown,
 ): AiToolValidationResult<{ type: "expense" | "income" }> {
@@ -116,25 +87,6 @@ export function normalizeAiToolTransactionType(
     return { ok: true, type: normalized };
   }
   return invalidArgument("type must be expense or income.");
-}
-
-export function normalizeAiToolPercentage(
-  value: unknown,
-  fieldName: string,
-): AiToolValidationResult<{ percentage: number }> {
-  if (!isProvided(value)) {
-    return invalidArgument(`${fieldName} is required.`);
-  }
-
-  const percentage = parsePercentage(value);
-  if (percentage == null) {
-    return invalidArgument(`${fieldName} must be a valid percentage.`);
-  }
-  if (percentage < 0 || percentage > 100) {
-    return invalidArgument(`${fieldName} must be between 0 and 100.`);
-  }
-
-  return { ok: true, percentage };
 }
 
 export function isProvided(value: unknown): boolean {
@@ -158,17 +110,5 @@ function parseMoneyAmount(value: unknown): number | null {
   if (!validNumber) return null;
 
   const parsed = Number(trimmed.replace(/,/g, ""));
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function parsePercentage(value: unknown): number | null {
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : null;
-  }
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim().replace(/%$/, "").trim();
-  if (!trimmed) return null;
-  if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }

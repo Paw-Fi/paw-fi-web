@@ -106,26 +106,6 @@ export async function readInvokeErrorResponseDetails(
   return details;
 }
 
-export async function formatInvokeErrorWithResponseBody(
-  err: unknown,
-): Promise<string> {
-  const base = formatInvokeError(err);
-  const responseDetails = await readInvokeErrorResponseDetails(err);
-  if (!responseDetails) return base;
-
-  const parts = [base];
-  if (responseDetails.statusText) {
-    parts.push(`responseStatusText=${responseDetails.statusText}`);
-  }
-  if (responseDetails.contentType) {
-    parts.push(`responseContentType=${responseDetails.contentType}`);
-  }
-  if (responseDetails.body) {
-    parts.push(`responseBody=${responseDetails.body}`);
-  }
-  return parts.join(" | ");
-}
-
 export function asCurrencySymbol(iso?: string | null): string {
   if (!iso) return "";
   return getCurrencySymbol(iso) || iso;
@@ -134,11 +114,6 @@ export function asCurrencySymbol(iso?: string | null): string {
 export function formatAmount(amount: number, currency: string): string {
   const sym = asCurrencySymbol(currency);
   return `${sym}${formatMoneyNumber(Math.round(amount * 100), currency)}`;
-}
-
-export function sanitizeText(str?: string | null): string {
-  if (!str) return "";
-  return str.replace(/\*/g, "").trim();
 }
 
 export type NormalizedExpense = {
@@ -410,46 +385,6 @@ export function buildOccurrenceHistoryBarChart(
   };
 
   return `https://quickchart.io/chart?c=${encodeURIComponent(JSON.stringify(chartConfig))}`;
-}
-
-export function formatExpensesSummary(
-  expenses: NormalizedExpense[],
-  includeChartNote: boolean,
-  opts?: { limit?: number; startDate?: string; endDate?: string },
-): string {
-  if (!expenses.length) return "I couldn't find any expenses for that range.";
-  const lines: string[] = [];
-  const limit = opts?.limit || expenses.length;
-  const header =
-    opts?.startDate || opts?.endDate
-      ? `Here are transactions${opts?.startDate ? ` from ${opts.startDate}` : ""}${opts?.endDate ? ` to ${opts.endDate}` : ""}:`
-      : `Here are your ${Math.min(expenses.length, limit)} most recent transactions:`;
-  lines.push(header);
-
-  let total = 0;
-  expenses.slice(0, limit).forEach((e, idx) => {
-    const cat = sanitizeText(e.category || "other");
-    const amount = e.amountMajor ?? 0;
-    total += amount;
-    const amountText = e.formatted_amount;
-    const date = e.date ? ` (${e.date})` : "";
-    const note = sanitizeText(e.description || "");
-    const notePart = note ? ` - ${note}` : "";
-    lines.push(`${idx + 1}. *${cat}*: ${amountText}${date}${notePart}`);
-  });
-
-  const currency = expenses[0]?.currency || "";
-  lines.push(
-    "",
-    `Total shown (${Math.min(expenses.length, limit)} items): ${formatAmount(total, currency)}`,
-  );
-  if (includeChartNote) {
-    lines.push("Chart attached. 🔍");
-  }
-  lines.push(
-    "Need a monthly total, budget, or recurring setup? I can help! 🎯",
-  );
-  return lines.join("\n");
 }
 
 /**

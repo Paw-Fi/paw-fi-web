@@ -157,9 +157,6 @@ const TRANSACTION_SAVE_TOOLS = new Set([
 // draft is never a stored change.
 const DRAFT_TOOLS = new Set(["analyze_expense", "draft_budget"]);
 
-export function isTransactionSaveTool(tool: string): boolean {
-  return TRANSACTION_SAVE_TOOLS.has(tool);
-}
 // Keys that carry no user-visible fact: internal identifiers, links and
 // transport flags. Dropping them keeps evidence small and free of raw IDs.
 const NON_EVIDENCE_KEY =

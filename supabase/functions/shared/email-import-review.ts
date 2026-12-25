@@ -1,4 +1,3 @@
-export const EMAIL_IMPORT_REVIEW_EXPIRY_HOURS = 72;
 /** The most items one review can hold; the submit endpoint refuses larger reviews. */
 export const EMAIL_IMPORT_REVIEW_MAX_ITEMS = 100;
 /** The destination id a reviewer sends to save into their Personal scope. */

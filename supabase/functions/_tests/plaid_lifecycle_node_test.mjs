@@ -153,6 +153,16 @@ test("Plaid exchange rejects a nonce from another Space before consuming a publi
   assert.equal(exchanged, false);
 });
 
+test("Plaid update of an existing connection is refused before its token is exchanged", async () => {
+  const invoke = await handler("plaid-exchange-public-token", {
+    from: () => { throw new Error("Unexpected read"); },
+    rpc: async () => { throw new Error("Unexpected call"); },
+  });
+  const response = await invoke({ connectionId, publicToken: "public-test", linkCompletionNonce: "nonce" });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.errorCode, "update_mode_exchange_not_allowed");
+});
+
 test("Plaid removal warning preserves active webhook and reconnect state", async () => {
   const now = new Date();
   const active = {

@@ -716,13 +716,6 @@ export function normalizeCategory(raw: string | null): string {
 }
 
 /**
- * Validates if a category is supported, returns fallback if not
- */
-export function validateCategory(category: string): string {
-  return normalizeCategory(category);
-}
-
-/**
  * Gets all available categories for UI/selection purposes
  */
 export function getAllCategories(): string[] {

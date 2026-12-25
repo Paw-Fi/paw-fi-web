@@ -80,14 +80,6 @@ async function readWalletLedgerTotals(
   return totals;
 }
 
-function toMap(rows: Array<{ account_id: string; amount_cents: number }>) {
-  const result: Record<string, number> = {};
-  for (const row of rows) {
-    result[row.account_id] = Number(row.amount_cents || 0);
-  }
-  return result;
-}
-
 function normalizeCurrency(value?: string | null): string | null {
   const normalized = (value ?? "").trim().toUpperCase();
   return /^[A-Z]{3}$/.test(normalized) ? normalized : null;

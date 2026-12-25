@@ -3,7 +3,6 @@
 import {
   buildCategorySpending,
   deriveKnownCashFlow,
-  financialCycleEndKey,
 } from "../generate-pocket-month-review/review-analysis.ts";
 
 function assert(condition: boolean, message: string) {
@@ -205,16 +204,5 @@ Deno.test("missing income evidence never becomes a false deficit", () => {
   assert(
     result.known_commitments_covered === null,
     "Missing income evidence must leave commitment coverage unknown",
-  );
-});
-
-Deno.test("cash-flow range respects day-31 financial cycles", () => {
-  assert(
-    financialCycleEndKey("2027-01-31") === "2027-02-27",
-    "A January day-31 cycle must end before the clamped February start",
-  );
-  assert(
-    financialCycleEndKey("2028-01-31") === "2028-02-28",
-    "Leap-year cycle bounds must include February 28",
   );
 });

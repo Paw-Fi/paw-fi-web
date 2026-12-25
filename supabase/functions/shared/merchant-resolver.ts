@@ -714,11 +714,3 @@ export const persistConservativeDomainMerchant = (params: {
     confidence: 0.5,
   });
 };
-
-/** Backwards-compatible explicit-user writer. */
-export const persistUserConfirmedMerchant = (params: {
-  supabase: any;
-  canonicalName: string;
-  normalizedName: string;
-  canonicalDomain: string;
-}) => persistCanonicalMerchant(params);

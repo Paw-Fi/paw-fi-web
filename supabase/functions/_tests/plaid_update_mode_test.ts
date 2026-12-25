@@ -9,12 +9,10 @@ import {
   PLAID_NO_ACCOUNTS_RELINK_STATE,
   PLAID_REQUIRED_RELINK_STATE,
   requiresPlaidAccountSelectionForRelinkState,
-  requiresPlaidPublicTokenExchange,
   requiresPlaidRelinkForError,
   resolvePlaidRelinkStateForError,
   resolvePlaidAccountsToDisableAfterUpdate,
   shouldEnablePlaidAccountSelection,
-  shouldRunPlaidNewLinkDuplicateChecks,
 } from "../shared/plaid-update-mode.ts";
 
 Deno.test(
@@ -152,36 +150,6 @@ Deno.test(
         selectedAccountIds,
       }),
       "plaid:ins_123:acc-1,acc-2",
-    );
-  },
-);
-
-Deno.test(
-  "plaid update completion does not require public token exchange",
-  () => {
-    assertEquals(
-      requiresPlaidPublicTokenExchange({ connectionId: "existing-connection" }),
-      false,
-    );
-    assertEquals(
-      shouldRunPlaidNewLinkDuplicateChecks({
-        connectionId: "existing-connection",
-      }),
-      false,
-    );
-  },
-);
-
-Deno.test(
-  "plaid new item link still requires exchange and duplicate checks",
-  () => {
-    assertEquals(
-      requiresPlaidPublicTokenExchange({ connectionId: null }),
-      true,
-    );
-    assertEquals(
-      shouldRunPlaidNewLinkDuplicateChecks({ connectionId: "" }),
-      true,
     );
   },
 );

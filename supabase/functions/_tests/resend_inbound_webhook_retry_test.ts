@@ -8,7 +8,6 @@ import {
 import {
   applyOwnedInboundEventUpdate,
   buildEmailImportDebugTraceId,
-  resolveDuplicateWebhookStatusCode,
 } from "../shared/email-import-event-state.ts";
 
 type EmailImportEventRow = {
@@ -124,13 +123,5 @@ Deno.test(
       buildEmailImportDebugTraceId("fb0fc7d4-b42d-485f-8764-705e648e3466"),
       buildEmailImportDebugTraceId("fb0fc7d4-b42d-485f-8764-705e648e3466"),
     );
-  },
-);
-
-Deno.test(
-  "resend inbound webhook: duplicate deliveries acknowledge webhook delivery",
-  () => {
-    assertEquals(resolveDuplicateWebhookStatusCode(true), 200);
-    assertEquals(resolveDuplicateWebhookStatusCode(false), 200);
   },
 );

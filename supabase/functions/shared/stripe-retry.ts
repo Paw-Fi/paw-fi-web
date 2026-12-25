@@ -138,17 +138,6 @@ export async function withRetry<T>(
 }
 
 /**
- * Wrapper for Stripe subscription operations with retry logic
- */
-export async function retrieveSubscriptionWithRetry(
-  stripe: Stripe,
-  subscriptionId: string,
-  params?: Stripe.SubscriptionRetrieveParams,
-): Promise<Stripe.Subscription> {
-  return withRetry(() => stripe.subscriptions.retrieve(subscriptionId, params));
-}
-
-/**
  * Wrapper for Stripe customer operations with retry logic
  */
 export async function retrieveCustomerWithRetry(
@@ -157,16 +146,6 @@ export async function retrieveCustomerWithRetry(
   params?: Stripe.CustomerRetrieveParams,
 ): Promise<Stripe.Customer | Stripe.DeletedCustomer> {
   return withRetry(() => stripe.customers.retrieve(customerId, params));
-}
-
-/**
- * Wrapper for Stripe invoice operations with retry logic
- */
-export async function retrieveUpcomingInvoiceWithRetry(
-  stripe: Stripe,
-  params: Stripe.InvoiceRetrieveUpcomingParams,
-): Promise<Stripe.Invoice> {
-  return withRetry(() => stripe.invoices.retrieveUpcoming(params));
 }
 
 /**
@@ -186,28 +165,6 @@ export async function createCheckoutSessionWithRetry(
 }
 
 /**
- * Wrapper for updating Stripe subscriptions with retry logic
- */
-export async function updateSubscriptionWithRetry(
-  stripe: Stripe,
-  subscriptionId: string,
-  params: Stripe.SubscriptionUpdateParams,
-): Promise<Stripe.Subscription> {
-  return withRetry(() => stripe.subscriptions.update(subscriptionId, params));
-}
-
-/**
- * Wrapper for canceling Stripe subscriptions with retry logic
- */
-export async function cancelSubscriptionWithRetry(
-  stripe: Stripe,
-  subscriptionId: string,
-  params?: Stripe.SubscriptionCancelParams,
-): Promise<Stripe.Subscription> {
-  return withRetry(() => stripe.subscriptions.cancel(subscriptionId, params));
-}
-
-/**
  * Wrapper for creating Stripe customers with retry logic
  */
 export async function createCustomerWithRetry(
@@ -215,15 +172,4 @@ export async function createCustomerWithRetry(
   params: Stripe.CustomerCreateParams,
 ): Promise<Stripe.Customer> {
   return withRetry(() => stripe.customers.create(params));
-}
-
-/**
- * Wrapper for updating Stripe customers with retry logic
- */
-export async function updateCustomerWithRetry(
-  stripe: Stripe,
-  customerId: string,
-  params: Stripe.CustomerUpdateParams,
-): Promise<Stripe.Customer | Stripe.DeletedCustomer> {
-  return withRetry(() => stripe.customers.update(customerId, params));
 }

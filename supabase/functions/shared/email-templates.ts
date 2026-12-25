@@ -499,48 +499,6 @@ export const referralAcceptedTemplate = localizedEmailTemplate((data: {
   };
 });
 
-// Referral successful email template (to referee)
-export const referralSuccessfulTemplate = localizedEmailTemplate((data: {
-  name: string;
-  referrerName: string;
-  dashboardUrl: string;
-}, language) => {
-  const { t, h } = createEmailTranslator(language);
-
-  const content = h`
-    <h1 class="title">Welcome to Moneko Plus Lifetime</h1>
-    <p class="subtitle">${
-    renderGreeting(
-      data.name,
-      language,
-    )
-  } Your referral purchase is complete.</p>
-    <p>Your Moneko Plus Lifetime access is now active, with no recurring subscription charges. Thanks to ${
-    escapeHtml(
-      data.referrerName,
-    )
-  } for inviting you.</p>
-    ${renderButton(t("Open Moneko"), sanitizeUrl(LINKS.appHome))}
-    ${mobileDownloadCtasHtml(language)}
-    <p>If you have any questions getting started, just reply to this email and our support team will help you out.</p>
-    <p>The Moneko Team</p>
-  `;
-
-  return {
-    html: baseTemplate(
-      content,
-      renderFooter({
-        customReason: t(
-          "You're receiving this email because you completed a Moneko Plus Lifetime purchase through a referral invitation.",
-        ),
-      }, language),
-      language,
-    ),
-    text: htmlToText(content),
-    subject: sanitizeSubject(t("Welcome to Moneko Plus Lifetime")),
-  };
-});
-
 // Welcome email template for newly verified users
 export const welcomeTemplate = localizedEmailTemplate((data: {
   name: string;
@@ -639,67 +597,6 @@ export const householdInviteTemplate = localizedEmailTemplate((data: {
         ? t`Invitation to join ${household} on Moneko`
         : t("Invitation to join a space on Moneko"),
     ),
-  };
-});
-
-// Course completion template
-export const courseCompletionTemplate = localizedEmailTemplate((data: {
-  name: string;
-  courseName: string;
-  completionDate: string;
-  certificateUrl?: string;
-  nextCourseUrl?: string;
-  dashboardUrl: string;
-}, language) => {
-  const { t, h } = createEmailTranslator(language);
-
-  const content = h`
-    <h1 class="title">Congratulations on Completing Your Course</h1>
-    <p class="subtitle">${
-    renderGreeting(
-      data.name,
-      language,
-    )
-  } You successfully completed the <strong>${
-    escapeHtml(
-      data.courseName,
-    )
-  }</strong> course on ${formatDate(data.completionDate, language)}.</p>
-    <p>Thank you for taking another step in building your financial knowledge.</p>
-    ${
-    data.certificateUrl
-      ? renderButton(
-        t("Download Certificate"),
-        sanitizeUrl(data.certificateUrl),
-      )
-      : ""
-  }
-    ${
-    data.nextCourseUrl
-      ? h`<p>Ready for your next challenge? <a href="${
-        sanitizeUrl(
-          data.nextCourseUrl,
-        )
-      }">Check out recommended courses</a> to continue your learning journey.</p>`
-      : ""
-  }
-    ${mobileDownloadCtasHtml(language)}
-    <p>Keep up the great work.</p>
-    <p>The Moneko Team</p>
-  `;
-
-  return {
-    html: baseTemplate(
-      content,
-      renderFooter({
-        customReason: t(
-          "You're receiving this email because you completed a course.",
-        ),
-      }, language),
-      language,
-    ),
-    text: htmlToText(content),
-    subject: sanitizeSubject(t`You Completed ${data.courseName}`),
   };
 });
 

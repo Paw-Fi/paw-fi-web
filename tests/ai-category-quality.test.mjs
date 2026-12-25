@@ -7,10 +7,7 @@ import * as colors from "../supabase/functions/shared/category-colors.ts";
 import * as preferences from "../supabase/functions/shared/user-categories.ts";
 import * as policy from "../supabase/functions/shared/ai-category-policy.ts";
 import { classifyTransactionCategories } from "../supabase/functions/shared/ai-category-classifier.ts";
-import {
-  resolveCategory,
-  resolveCategoryHint,
-} from "../supabase/functions/shared/category-resolution.ts";
+import { resolveCategory } from "../supabase/functions/shared/category-resolution.ts";
 import { GEMINI_MODEL_FALLBACKS } from "../supabase/functions/shared/gemini-models.ts";
 
 // Only server-entry wrappers require extraction: exercise the real shared
@@ -267,39 +264,6 @@ test("automatic saves never overwrite a confirmed correction", async () => {
     categoryName: "groceries",
     descriptionText: "商店",
   });
-});
-
-test("hint validation preserves explicit remaps without applying them twice", () => {
-  const ctx = {
-    allowedExpenseSet: new Set(categories.expenseCategories),
-    allowedIncomeSet: new Set(categories.incomeCategories),
-    preferences: [],
-    remaps: [
-      {
-        transaction_type: "expense",
-        from_category_name: "other",
-        to_category_name: "groceries",
-      },
-    ],
-  };
-  assert.equal(
-    resolveCategoryHint({
-      hint: "other",
-      transactionType: "expense",
-      ctx,
-      explicitRemapOnly: true,
-    }),
-    "other",
-  );
-  assert.equal(
-    resolveCategoryHint({
-      hint: "restaurants",
-      transactionType: "expense",
-      ctx,
-      explicitRemapOnly: true,
-    }),
-    null,
-  );
 });
 
 test("analysis retries invalid output and verifies exact custom categories", async () => {

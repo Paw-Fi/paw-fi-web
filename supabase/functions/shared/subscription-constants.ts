@@ -24,51 +24,6 @@ export const BILLING_INTERVALS = {
 
 export type BillingInterval = keyof typeof BILLING_INTERVALS;
 
-// Subscription statuses from Stripe
-export const SUBSCRIPTION_STATUS = {
-  active: "active",
-  trialing: "trialing",
-  past_due: "past_due",
-  canceled: "canceled",
-  incomplete: "incomplete",
-  incomplete_expired: "incomplete_expired",
-  unpaid: "unpaid",
-  paused: "paused",
-} as const;
-
-export type SubscriptionStatus = keyof typeof SUBSCRIPTION_STATUS;
-
-// Active subscription statuses that grant access
-export const ACTIVE_STATUSES: SubscriptionStatus[] = ["active", "trialing"];
-
-// Statuses that indicate subscription is in good standing
-export const GOOD_STANDING_STATUSES: SubscriptionStatus[] = [
-  "active",
-  "trialing",
-  "past_due",
-];
-
-// Payment retry settings (for past_due subscriptions)
-export const PAYMENT_RETRY_CONFIG = {
-  maxRetries: 4,
-  retryIntervalDays: [3, 5, 7, 7], // Days between retries
-};
-
-// Webhook event types we handle
-export const HANDLED_WEBHOOK_EVENTS = [
-  "customer.subscription.created",
-  "customer.subscription.updated",
-  "customer.subscription.deleted",
-  "customer.subscription.trial_will_end",
-  "invoice.payment_succeeded",
-  "invoice.payment_failed",
-  "invoice.finalized",
-  "payment_method.attached",
-  "payment_method.detached",
-] as const;
-
-export type HandledWebhookEvent = (typeof HANDLED_WEBHOOK_EVENTS)[number];
-
 // Subscription change types for email notifications
 export const CHANGE_TYPES = {
   created: "created",
@@ -86,13 +41,6 @@ export type ChangeType = keyof typeof CHANGE_TYPES;
  */
 export function isUpgrade(fromPlan: PlanType, toPlan: PlanType): boolean {
   return PLAN_HIERARCHY[toPlan] > PLAN_HIERARCHY[fromPlan];
-}
-
-/**
- * Determines if a plan change is a downgrade
- */
-export function isDowngrade(fromPlan: PlanType, toPlan: PlanType): boolean {
-  return PLAN_HIERARCHY[toPlan] < PLAN_HIERARCHY[fromPlan];
 }
 
 /**
@@ -124,20 +72,6 @@ export function getChangeType(
 }
 
 /**
- * Check if subscription status grants access to features
- */
-export function hasActiveSubscription(status: SubscriptionStatus): boolean {
-  return ACTIVE_STATUSES.includes(status);
-}
-
-/**
- * Check if subscription is in good standing (includes past_due for grace period)
- */
-export function isInGoodStanding(status: SubscriptionStatus): boolean {
-  return GOOD_STANDING_STATUSES.includes(status);
-}
-
-/**
  * Validate plan type
  */
 export function isValidPlan(plan: string): plan is PlanType {
@@ -149,11 +83,4 @@ export function isValidPlan(plan: string): plan is PlanType {
  */
 export function isValidInterval(interval: string): interval is BillingInterval {
   return interval in BILLING_INTERVALS;
-}
-
-/**
- * Validate subscription status
- */
-export function isValidStatus(status: string): status is SubscriptionStatus {
-  return status in SUBSCRIPTION_STATUS;
 }

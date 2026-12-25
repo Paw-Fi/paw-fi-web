@@ -5,7 +5,6 @@ import {
   assertCheckoutLineItem,
   assertCheckoutSessionCurrency,
   buildRegionalPriceCacheKey,
-  getRegionalCheckoutAmount,
   resolveRegionalCheckoutMarket,
 } from "../supabase/functions/shared/regional-checkout.ts";
 
@@ -60,15 +59,15 @@ test("Stripe Checkout must return the requested session currency", () => {
   );
 });
 
-test("checkout amount uses the selected market and billing interval", () => {
+test("the selected market has its own price for every plan", () => {
   const { market } = resolveRegionalCheckoutMarket({
     country: "IE",
     currency: "EUR",
   });
 
-  assert.equal(getRegionalCheckoutAmount("plus", "monthly", market), 499);
-  assert.equal(getRegionalCheckoutAmount("plus", "yearly", market), 2999);
-  assert.equal(getRegionalCheckoutAmount("lifetime", undefined, market), 6999);
+  assert.equal(market.monthly, 499);
+  assert.equal(market.yearly, 2999);
+  assert.equal(market.lifetimePromo, 6999);
 });
 
 test("regional Price cache validates each currency independently", () => {
