@@ -295,6 +295,12 @@ verify_jwt = false
 [functions.create-checkout-session-by-email]
 verify_jwt = false
 
+# Public exchange rates; reads nothing about the caller. Mobile asks for them
+# in the preview before anyone is signed in, and with the publishable key a
+# signed-out app sends no Authorization header for the gateway to check.
+[functions.currency-rates]
+verify_jwt = false
+
 [functions.households-validate-invite]
 verify_jwt = false
 

@@ -295,6 +295,42 @@ test("every function that Moneko's own servers call runs without the gateway's J
   }
 });
 
+// What an app or the website calls before anyone is signed in (the list of
+// the keys audit, K-11). With the publishable key Mobile and Desktop send no
+// Authorization header at all then, and the website sends the key itself as
+// Bearer: the gateway's check would refuse both.
+const beforeLogin = [
+  "verify-payment", // the page or deep link a checkout returns to
+  "email-import-sender-verify", // the link in the verification email
+  "email-import-review-inspect", "email-import-review-submit", // the review link
+  "households-validate-invite", // an invitation opened before signing up
+  "validate-referral-code", // the public referral page
+  "currency-rates", // Mobile's preview
+];
+
+test("every function an app calls before login runs without the gateway's JWT check", () => {
+  const settings = gatewayCheckSettings();
+  for (const name of beforeLogin) {
+    assert.equal(settings[name], "false", `${name} needs verify_jwt = false in supabase/config.toml`);
+  }
+});
+
+test("currency-rates gives a signed-out app the stored rates and reads nothing about the caller", async () => {
+  const snapshot = {
+    base_currency: "USD", rates: { EUR: 0.9, JPY: 150 }, source: "synthetic",
+    source_updated_at: new Date().toISOString(), fetched_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  const { handler, supabase } = await loadFunction("currency-rates", () => ({ data: snapshot, error: null }));
+  for (const [who, headers] of strangers.slice(0, 3)) {
+    const response = await handler(new Request("https://example.invalid/function", { method: "POST", headers }));
+    assert.equal(response.status, 200, who);
+    assert.deepEqual((await response.json()).rates, snapshot.rates, who);
+  }
+  // One read of the stored rates per request, with the server's key; Auth is never asked.
+  assert.deepEqual(supabase.requests.map(describeTrip), Array(3).fill("select currency_rate_snapshots"));
+});
+
 test("only functions that exist are listed without the gateway's JWT check", () => {
   for (const [name, value] of Object.entries(gatewayCheckSettings())) {
     assert(value === "true" || value === "false", `${name}: ${value}`);
