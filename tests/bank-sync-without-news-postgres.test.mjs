@@ -307,6 +307,7 @@ const OLDER = [
   ],
   // The two words of the bank contradict each other.
   ["income", { primary: "INCOME" }, "transfer_in", "plaid_pfc_v2"],
+  ["expense", { primary: "BANK_FEES" }, "transfer_out", "plaid_pfc_v2"],
 ];
 const PRIMARY = {
   debt_payment: "LOAN_PAYMENTS",
@@ -357,7 +358,7 @@ test("rows older releases stored are treated as before", async (t) => {
         category.primary,
         category.detailed,
         confidence,
-        details.transaction_code ?? null,
+        details.transaction_code ?? payload.transaction_code ?? null,
         details.pending ?? false,
         analyticsClass,
         source,
