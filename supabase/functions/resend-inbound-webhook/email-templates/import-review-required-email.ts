@@ -17,12 +17,16 @@ export function buildImportReviewRequiredEmail(params: {
   savedCount: number;
   reviewCount: number;
   attachmentResults: FollowupAttachmentResult[];
+  /** The From address, when nothing shows that the email came from it. */
+  unconfirmedSender?: string;
 }, language = "en"): LocalizedEmailContent {
   const { t, h } = createEmailTranslator(language);
 
-  const reviewLine = t`${params.reviewCount} ${
-    localizedPluralize(params.reviewCount, "transaction", undefined, language)
-  } needs your attention because more than one source-supported value may be correct.`;
+  const reviewLine = params.unconfirmedSender
+    ? t`We could not confirm that this email really came from ${params.unconfirmedSender}, so nothing is saved until you have checked it.`
+    : t`${params.reviewCount} ${
+      localizedPluralize(params.reviewCount, "transaction", undefined, language)
+    } needs your attention because more than one source-supported value may be correct.`;
   const notImported = params.attachmentResults.filter((item) => !item.success);
   const notImportedSection = notImported.length > 0
     ? h`<p><strong>Not imported</strong></p><ul>${

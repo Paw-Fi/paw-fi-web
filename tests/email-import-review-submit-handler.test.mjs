@@ -457,6 +457,23 @@ test("transactions held for a destination save unchanged; only held items skip t
   assert.equal(JSON.stringify(reply.body).includes("heldForDestination"), false, "nor shown");
 });
 
+test("transactions held because the sender was not confirmed save where the import was for, in its wallet", async () => {
+  const held = (merchant, currency) => ({ evidence_text: "", issues: [], candidate: { type: "expense", amount: 18.9, currency,
+    date: "2026-10-04", category: "groceries", merchant, heldForDestination: true } });
+  const state = database({ items: [held("Bäckerei Kraus", "EUR"), held("Lawson 渋谷", "JPY"), held("Мошенник", "EUR")] });
+  const submit = await submitter(state);
+  const [bread, shop, spam] = state.tables.email_import_review_items.map(({ id }) => id);
+  // What every released app sends for items without a question.
+  const reply = await submit({ decisions: [
+    { itemId: bread, optionIds: [] }, { itemId: shop, optionIds: [] }, { itemId: spam, decline: true },
+  ] });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.deepEqual([reply.body.status, reply.body.actionRequired], ["completed", undefined]);
+  assert.deepEqual(reply.body.items.map(({ saveStatus }) => saveStatus), ["saved", "saved", "declined"]);
+  assert.deepEqual(saved(state.tables).map(({ currency, account_id, household_id }) => [currency, account_id, household_id]),
+    [["EUR", eurWallet, null], ["JPY", null, null]]);
+});
+
 // Held items as resend-inbound-webhook records them after a partial save into
 // the Space: each keeps the request key the import saves it under, and the one
 // the earlier attempt saved is recorded as saved, with that transaction.

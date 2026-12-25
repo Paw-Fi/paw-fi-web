@@ -21,13 +21,33 @@ import { createServer } from "node:http";
 //     extract: () => [{ type, amount, currency, ... }],                                // add_transactions
 //     review: () => [{ action: "accept", candidate: {...}, reasonCodes: [] }],         // review_email_import
 //   });
-//   stub.resend.inbound({ text, headers, attachments: [{ filename, contentType, body }] }) -> email_id
+//   stub.resend.inbound({ text, sentBy, attachments: [{ filename, contentType, body }] }) -> email_id
+//                                                    // sentBy: the domain whose checks passed, null for none
 //   stub.resend.failNextSend(422);  stub.resend.sent  // POST /emails bodies
 //   const headers = stub.sign(rawBody);              // svix headers for the inbound webhook
 //   await stub.close();
 
 const MODEL_BEARER = "moneko-local-ai-stub"; // shared/vertex-ai-chat.ts LOCAL_AI_STUB_ACCESS_TOKEN
 const MARKER_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+const ACTOR_DOMAIN = "example.test"; // of every From address in these suites
+
+// The checks of a received email as Resend reports them: its own verdicts, and
+// the header its receiving server (Amazon SES) writes. A stranger's own domain
+// passes SPF and DKIM, but not DMARC for the domain in From.
+function receivedChecks(sentBy) {
+  const isOwner = sentBy === ACTOR_DOMAIN;
+  const spf = sentBy ? "pass" : "fail";
+  const dmarc = isOwner ? "pass" : "fail";
+  const signature = sentBy ? `dkim=pass header.i=@${sentBy}` : "dkim=none";
+  return {
+    headers: {
+      "authentication-results": `amazonses.com; spf=${spf} (spfCheck: synthetic) client-ip=203.0.113.9; envelope-from=bounce@${
+        sentBy ?? "unknown.test"}; helo=mail.test; ${signature}; dmarc=${dmarc} header.from=${ACTOR_DOMAIN};`,
+    },
+    authentication: { spf, dkim: isOwner ? "pass" : "gray", dmarc },
+  };
+}
 
 export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL_PROVIDER_STUB_PORT) } = {}) {
   const resendKey = process.env.MONEKO_LOCAL_RESEND_API_KEY;
@@ -123,7 +143,8 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
           if (!email) return json(res, 404, { name: "not_found", message: "email not found" });
           return json(res, 200, receiving[2]
             ? { object: "list", data: email.attachments }
-            : { object: "email", id: receiving[1], text: email.text, html: email.html, headers: email.headers });
+            : { object: "email", id: receiving[1], text: email.text, html: email.html, headers: email.headers,
+              authentication: email.authentication });
         }
         if (req.method === "POST" && url.pathname === "/emails") {
           const failure = sendFailures.shift();
@@ -160,11 +181,10 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
     resend: {
       sent,
       failNextSend: (status = 422) => sendFailures.push(status),
-      inbound: ({ text = null, html = null, headers = { "authentication-results": "mx.inbound; spf=pass; dkim=pass" },
-        attachments = [] } = {}) => {
+      inbound: ({ text = null, html = null, sentBy = ACTOR_DOMAIN, attachments = [] } = {}) => {
         const emailId = randomUUID();
         inbound.set(emailId, {
-          text, html, headers,
+          text, html, ...receivedChecks(sentBy),
           attachments: attachments.map(({ filename, contentType, body }) => {
             const id = randomUUID();
             downloads.set(id, { contentType, body: Buffer.from(body) });

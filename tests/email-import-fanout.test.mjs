@@ -7,6 +7,7 @@ import ts from "typescript";
 import * as emailImport from "../supabase/functions/shared/email-import.ts";
 import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
 import * as eventState from "../supabase/functions/shared/email-import-event-state.ts";
+import * as senderAlignment from "../supabase/functions/shared/email-sender-alignment.ts";
 import * as senderVerification from "../supabase/functions/shared/email-sender-verification.ts";
 import * as merchantPolicy from "../supabase/functions/shared/merchant-auto-resolution-policy.ts";
 import * as reviewTokens from "../supabase/functions/shared/email-import-review.ts";
@@ -28,6 +29,16 @@ const transaction = {
   date: "2026-10-03",
   category: "groceries",
   merchant: "Store",
+};
+// The results the receiving server writes for a mail: from the owner of the
+// From address, and from a stranger who only wrote that address in From.
+const receivedResults = (domain, dmarc) =>
+  `amazonses.com; spf=pass (spfCheck: domain of ${domain} designates 203.0.113.9 as permitted sender) client-ip=203.0.113.9; envelope-from=bounce@${domain}; helo=mail.${domain}; dkim=pass header.i=@${domain}; dmarc=${dmarc} header.from=example.com;`;
+const genuineHeaders = {
+  "authentication-results": receivedResults("example.com", "pass"),
+};
+const strangerHeaders = {
+  "authentication-results": receivedResults("attacker.test", "fail"),
 };
 const source = readFileSync(
   new URL(
@@ -85,6 +96,7 @@ function harness(options = {}) {
       }
       assert.equal(name, "email_import_sender_accounts");
       authorizationReads++;
+      options.onSenderLookup?.(args.p_email);
       return {
         data:
           options.revokeAtLookup && authorizationReads >= options.revokeAtLookup
@@ -272,6 +284,7 @@ function harness(options = {}) {
     "../shared/import-dedupe.ts": importDedupe,
     "../shared/email-import.ts": emailImport,
     "../shared/email-import-review.ts": reviewTokens,
+    "../shared/email-sender-alignment.ts": senderAlignment,
     "../shared/email-sender-verification.ts": senderVerification,
     "../shared/email-import-event-state.ts": eventState,
     "../shared/email-import-account.ts": {
@@ -457,7 +470,10 @@ function harness(options = {}) {
             })),
           } : {
             text: "超市購物：USD 12.50，2026年10月3日",
-            headers: { "authentication-results": "dkim=pass" },
+            headers: options.headers ?? genuineHeaders,
+            ...(options.authentication
+              ? { authentication: options.authentication }
+              : {}),
           },
         ),
         { headers: { "content-type": "application/json" } },
@@ -516,7 +532,7 @@ function harness(options = {}) {
             type: "email.received",
             data: {
               email_id: emailId,
-              from: "sender@example.com",
+              from: options.from ?? "sender@example.com",
               to: ["files@inbound.moneko.io"],
               created_at: "2026-10-03T12:00:00Z",
               ...(options.subject ? { subject: options.subject } : {}),
@@ -943,4 +959,84 @@ test("a text with too many transactions is answered with the reason, and not ret
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.equal(app.storedRows.length, 1, "the file is imported");
   assert.deepEqual(failedSources(app.followupEmails[0].attachmentResults), [["Email body", "Too many in the text"]]);
+});
+
+// Who sent the mail: a passing check counts only for the domain of From.
+const reviewOf = (app, userId) =>
+  app.reviews.find((row) =>
+    app.events.find((event) => event.id === row.eventId).delivery_user_id === userId
+  );
+for (const [what, options] of [
+  ["the header names a stranger's domain", { headers: strangerHeaders }],
+  [
+    "the provider refuses it and only the message's header claims a pass",
+    { headers: genuineHeaders, authentication: { spf: "pass", dkim: "gray", dmarc: "fail" } },
+  ],
+]) {
+  test(`mail whose passing check is not for the From domain saves nothing by itself: everything waits in review (${what})`, async () => {
+    const files = [{ filename: "a.pdf", items: [ticket] }];
+    const app = harness({ ...options, files, review: "mixed" });
+    const result = await app.deliver();
+    assert.equal(result.status, 200, JSON.stringify(app.errors));
+    assert.deepEqual(app.saves, [], "nothing is saved without the user");
+    for (const [userId, importContext] of [
+      [userA, { householdId: null, isPortfolio: false, accountId: walletA }],
+      [userB, { householdId: spaceB, isPortfolio: true, accountId: walletB }],
+    ]) {
+      const review = reviewOf(app, userId);
+      assert.deepEqual(Array.from(review.items).map(({ candidate, issues }) => [candidate.amount, issues.length]),
+        [[2.5, 0], [12.5, 0], [12.5, 0]], "the file's, the text's and the uncertain transaction, none dropped");
+      assert.deepEqual(review.rows.slice(0, 2).map((row) => row.save_idempotency_key),
+        [0, 1].map((index) => `email-import:receipt-1:${userId}:${index}`));
+      const event = app.events.find((row) => row.delivery_user_id === userId);
+      assert.deepEqual([event.status, event.result.savedCount, event.result.needsReviewCount], ["awaiting_review", 0, 3]);
+      assert.deepEqual({ ...event.result.importContext }, importContext, "the user's confirmation saves where the import would have");
+      const [asked, ...others] = app.emails.filter((email) => email.recipientUserId === userId);
+      assert.deepEqual([asked.to, others.length], [`${userId}@example.com`, 0], "asked once, at the account's own address");
+    }
+    assert.deepEqual(app.reviewEmails.map(({ savedCount, reviewCount, unconfirmedSender }) =>
+      [savedCount, reviewCount, unconfirmedSender]), Array(2).fill([0, 3, "sender@example.com"]), "and told why");
+
+    assert.equal((await app.deliver()).status, 200);
+    assert.deepEqual([app.saves.length, app.reviews.length, app.emails.length], [0, 2, 2], "a redelivery adds nothing");
+  });
+}
+
+test("mail the provider confirms for the From domain is saved, whatever its headers say", async () => {
+  for (const headers of [genuineHeaders, strangerHeaders, {}]) {
+    const app = harness({ headers, authentication: { spf: "fail", dkim: "gray", dmarc: "pass" } });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.deepEqual([app.saves.length, app.reviews.length], [2, 0]);
+  }
+});
+
+test("mail whose checks all fail, or that has none, is still answered as not verified", async () => {
+  for (const options of [
+    { headers: { "authentication-results": "amazonses.com; spf=fail; dkim=none; dmarc=fail header.from=example.com;" } },
+    { headers: {} },
+    { headers: {}, authentication: { spf: "fail", dkim: "gray", dmarc: "fail" } },
+  ]) {
+    const app = harness({ ...options, recipients: [userA] });
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.deepEqual([app.saves.length, app.reviews.length], [0, 0]);
+    assert.deepEqual([app.events[0].status, app.events[0].error_text], ["ignored", "SENDER_NOT_VERIFIED"]);
+    assert.deepEqual(app.unavailableEmails.map(({ reason }) => reason), ["spoofed"]);
+  }
+});
+
+test("an unconfirmed mail with more than 100 transactions is rejected whole", async () => {
+  const app = harness({ recipients: [userA], headers: strangerHeaders, extraAccepted: 100 }); // 101 transactions
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual([app.saves.length, app.reviews.length], [0, 0]);
+  const event = rejected(app, userA);
+  assert.deepEqual([event.status, event.code, event.result.notImportedCount, event.result.destinationUnavailable],
+    ["failed", "EMAIL_IMPORT_TOO_MANY_TO_REVIEW", 101, undefined]);
+  assert.deepEqual(app.unavailableEmails.map(({ reason }) => reason), ["too_many_to_review"]);
+});
+
+test("the account is found by the mailbox of From, not by an address in its display name", async () => {
+  const looked = [];
+  const app = harness({ from: '"<sender@example.com>" <x@attacker.test>', onSenderLookup: (email) => looked.push(email) });
+  await app.deliver();
+  assert.deepEqual([...new Set(looked)], ["x@attacker.test"]);
 });

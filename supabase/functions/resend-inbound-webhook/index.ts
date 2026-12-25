@@ -17,6 +17,10 @@ import {
   resolveInboundEmailText,
   shouldProcessInboundRecipients,
 } from "../shared/email-import.ts";
+import {
+  checkInboundSender,
+  senderAddress,
+} from "../shared/email-sender-alignment.ts";
 import { resolveVerifiedSenderAccountIds } from "../shared/email-sender-verification.ts";
 import {
   createEmailImportAccountResolver,
@@ -869,30 +873,6 @@ async function resolveOwnerBySender(params: {
   };
 }
 
-function hasVerifiedSender(headers?: Record<string, string>): boolean {
-  if (!headers) return false;
-
-  const combined = Object.entries(headers)
-    .filter((entry) =>
-      [
-        "authentication-results",
-        "arc-authentication-results",
-        "received-spf",
-      ].includes(entry[0].toLowerCase()),
-    )
-    .map((entry) => entry[1].toLowerCase())
-    .join(" ");
-
-  if (!combined) return false;
-
-  return (
-    combined.includes("spf=pass") ||
-    combined.includes("dkim=pass") ||
-    combined.includes("dmarc=pass") ||
-    combined.includes("sender spf authorized")
-  );
-}
-
 async function loadCategoryContext(params: { supabase: any; userId: string }) {
   const { supabase, userId } = params;
   const [customCategories, hiddenCategories, preferences, remaps] =
@@ -1528,7 +1508,7 @@ export async function handleResendInboundWebhook(
     });
   }
 
-  const senderEmail = normalizeEmailAddress(emailData.from);
+  const senderEmail = senderAddress(emailData.from);
   if (!senderEmail) {
     return errorResponse("Invalid sender email", 400, "INVALID_EMAIL");
   }
@@ -1831,9 +1811,19 @@ export async function handleResendInboundWebhook(
           text?: string;
           html?: string;
           headers?: Record<string, string>;
+          authentication?: Record<string, string> | null;
         } | null;
 
-        if (!hasVerifiedSender(emailContent?.headers)) {
+        const senderCheck = checkInboundSender({
+          senderEmail,
+          headers: emailContent?.headers,
+          authentication: emailContent?.authentication,
+        });
+        console.log("[resend-inbound-webhook] sender check", {
+          emailId: emailData.email_id,
+          senderCheck,
+        });
+        if (senderCheck === "failed") {
           const unavailable = buildUnavailableEmail({
             senderEmail,
             reason: importUnavailableReasons.senderNotVerified,
@@ -2666,16 +2656,20 @@ export async function handleResendInboundWebhook(
           userId: owner.userId,
           householdId: owner.householdId,
         });
-        const sortedAnalyzedItems = isDestinationAvailable
-          ? sortImportedTransactions(uniqueAnalyzedItems)
-          : [];
+        // Nor is a mail saved that nothing shows to be from the owner of its
+        // From address: anyone can write that address. The user confirms its
+        // transactions in the review.
+        const isSenderConfirmed = senderCheck === "aligned";
+        const isHeld = !isDestinationAvailable || !isSenderConfirmed;
+        const sortedAnalyzedItems = isHeld
+          ? []
+          : sortImportedTransactions(uniqueAnalyzedItems);
         // Held items keep the request key the save below would use. An
         // earlier attempt may already have saved some of them (into the Space,
         // before the user left): those are recorded as saved and are never
         // saved again.
-        const heldItems = isDestinationAvailable
-          ? []
-          : sortImportedTransactions(uniqueAnalyzedItems).map(
+        const heldItems = isHeld
+          ? sortImportedTransactions(uniqueAnalyzedItems).map(
               (item, index) => ({
                 item,
                 requestKey: emailImportRequestKey(
@@ -2684,7 +2678,8 @@ export async function handleResendInboundWebhook(
                   index,
                 ),
               }),
-            );
+            )
+          : [];
         const savedHeldRows = await loadSavedEmailImportRows({
           supabase,
           userId: owner.userId,
@@ -2697,7 +2692,7 @@ export async function handleResendInboundWebhook(
           ...heldItems.map(({ item }) => heldEmailImportReviewCandidate(item)),
         );
         const hasUnsavedReviewItem = reviewCandidates.length > heldSavedCount;
-        if (!isDestinationAvailable && !hasUnsavedReviewItem) {
+        if (isHeld && !hasUnsavedReviewItem) {
           // An earlier attempt saved everything: nothing is left to hold.
           await updateInboundEvent({
             supabase,
@@ -2716,7 +2711,9 @@ export async function handleResendInboundWebhook(
                 isPortfolio: owner.isPortfolio,
                 accountId: owner.accountId,
               },
-              destinationUnavailable: true,
+              ...(isDestinationAvailable
+                ? {}
+                : { destinationUnavailable: true }),
               savedCount: heldSavedCount,
               failedCount: 0,
               attachmentResults,
@@ -2876,6 +2873,7 @@ export async function handleResendInboundWebhook(
             savedCount: 0,
             reviewCount: reviewCandidates.length,
             attachmentResults,
+            ...(isSenderConfirmed ? {} : { unconfirmedSender: senderEmail }),
           });
           try {
             await sendInboundEmail({

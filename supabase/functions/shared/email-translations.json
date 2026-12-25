@@ -6068,6 +6068,23 @@
     "zh_TW": "{0} {1} 需要你確認，因為現有來源支援多個可能的數值。",
     "vi": "{0} {1} cần bạn kiểm tra vì dữ liệu từ các nguồn cho thấy có nhiều giá trị có thể đúng."
   },
+  "weCouldNotConfirmThatThisEmailReallyCameFrom": {
+    "en": "We could not confirm that this email really came from {0}, so nothing is saved until you have checked it.",
+    "de": "Wir konnten nicht bestätigen, dass diese E-Mail wirklich von {0} stammt. Deshalb wird nichts gespeichert, bis du sie geprüft hast.",
+    "es": "No pudimos confirmar que este correo provenga realmente de {0}, así que no se guardará nada hasta que lo revises.",
+    "fr": "Nous n’avons pas pu confirmer que cet e-mail provient bien de {0}. Rien ne sera donc enregistré tant que vous ne l’aurez pas vérifié.",
+    "it": "Non è stato possibile confermare che questa email provenga davvero da {0}, quindi non verrà salvato nulla finché non l’avrai controllata.",
+    "ja": "このメールが本当に{0}から送信されたものか確認できなかったため、内容を確認していただくまで何も保存されません。",
+    "ko": "이 이메일이 실제로 {0}에서 보낸 것인지 확인할 수 없어서, 직접 확인하기 전까지는 아무것도 저장되지 않아요.",
+    "nl": "We konden niet bevestigen dat deze e-mail echt van {0} komt. Daarom wordt er niets opgeslagen totdat je hem hebt gecontroleerd.",
+    "ur": "ہم تصدیق نہیں کر سکے کہ یہ ای میل واقعی {0} سے آئی ہے، اس لیے جب تک آپ اسے چیک نہ کر لیں کچھ بھی محفوظ نہیں کیا جائے گا۔",
+    "ru": "Не удалось подтвердить, что это письмо действительно отправлено с адреса {0}, поэтому ничего не будет сохранено, пока вы его не проверите.",
+    "th": "เราไม่สามารถยืนยันได้ว่าอีเมลนี้ส่งมาจาก {0} จริง จึงจะยังไม่บันทึกข้อมูลใด ๆ จนกว่าคุณจะตรวจสอบ",
+    "uk": "Не вдалося підтвердити, що цей лист справді надіслано з адреси {0}, тому нічого не буде збережено, доки ви його не перевірите.",
+    "zh": "我们无法确认此邮件确实来自 {0}，因此在你检查之前不会保存任何内容。",
+    "zh_TW": "我們無法確認此電子郵件確實來自 {0}，因此在你檢查之前不會儲存任何內容。",
+    "vi": "Chúng tôi không thể xác nhận email này thực sự đến từ {0}, nên sẽ không lưu gì cho đến khi bạn kiểm tra."
+  },
   "sSubscription": {
     "en": "{0}'s subscription",
     "de": "Abo von {0}",

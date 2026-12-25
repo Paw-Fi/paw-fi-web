@@ -202,7 +202,7 @@ test("email-import: only a verified, authenticated sender imports: unknown and p
   const confirmed = await ok(null, "email-import-sender-verify", { token: link[1] });
   assert.equal(confirmed.data.userId, user.id);
 
-  const spoofed = stub.resend.inbound({ text, headers: { "authentication-results": "mx.inbound; spf=fail; dkim=none" } });
+  const spoofed = stub.resend.inbound({ text, sentBy: null });
   const untrusted = await deliver({ from: sender, emailId: spoofed });
   assert.deepEqual(untrusted.body.deliveries, [{ success: true, ignored: true }]);
   assert.deepEqual(await eventsOf(spoofed), [{ user_id: user.id, status: "ignored", error_text: "SENDER_NOT_VERIFIED" }]);
@@ -212,6 +212,46 @@ test("email-import: only a verified, authenticated sender imports: unknown and p
   const saved = await deliver({ from: sender, emailId: genuine });
   assert.deepEqual(saved.body.deliveries.map(({ data }) => data?.savedCount), [1], saved.text.slice(0, 300));
   assert.deepEqual((await rowsOf(user.id)).map(({ amount_cents, currency }) => [amount_cents, currency]), [[1500000, "KRW"]]);
+  assert.deepEqual(unscripted(marker), []);
+});
+
+test("email-import: a receipt in the user's name that another domain sent waits in review and is saved only when the user confirms it", { timeout: 240_000 }, async () => {
+  const user = await importUser();
+  const marker = stub.marker();
+  const text = `Чек ${marker}\n02.10.2026\nПродукты: 1 250,00 RUB\nОплата картой`;
+  const transaction = { type: "expense", amount: 1250, currency: "RUB", date: "2026-10-02", category: "groceries" };
+  stub.model.script(marker, {
+    extract: () => [{ ...transaction, currencySource: "stated", currencyEvidence: "RUB" }],
+    review: () => [accept({ ...transaction, typeEvidence: "Оплата картой", dateEvidence: "02.10.2026",
+      amountEvidence: "1 250,00", currencyEvidence: "RUB" })],
+  });
+  const emailId = stub.resend.inbound({ text, sentBy: "stranger.test" });
+
+  const held = await deliver({ from: user.email, emailId });
+  assert.equal(held.status, 200, held.text.slice(0, 400));
+  assert.deepEqual(held.body.deliveries, [{ success: true, awaitingReview: true }]);
+  assert.deepEqual(await rowsOf(user.id), [], "nothing is saved without the user");
+  const again = await deliver({ from: user.email, emailId });
+  assert.deepEqual(again.body.deliveries.map(({ duplicate, status }) => [duplicate, status]), [[true, "awaiting_review"]]);
+  assert.deepEqual((await reviewsOf(user.id)).map(({ status, items }) => [status, items]), [["pending", 1]]);
+
+  const asked = sentTo(user.email).map(({ text: body, html }) => `${body ?? ""} ${html ?? ""}`);
+  assert.equal(asked.length, 1, "asked once, at the account's own address");
+  assert(asked[0].includes(`could not confirm that this email really came from ${user.email}`), "and told why");
+  const [, reviewId, token] = asked[0].match(/import-review\/([0-9a-f-]{36})#([A-Za-z0-9_-]+)/);
+  const inspected = await call(null, "email-import-review-inspect", { reviewId, token }, { token: undefined });
+  assert.equal(inspected.status, 200, inspected.text.slice(0, 300));
+  assert.equal(inspected.body.actionRequired, undefined, "the destination of the import is still there");
+  const [item] = await sqlJson(`select id from public.email_import_review_items where review_id = ${literal(reviewId)}`);
+  const confirm = () => call(null, "email-import-review-submit", {
+    reviewId, token, version: 1, decisions: [{ itemId: item.id, optionIds: [] }],
+  }, { token: undefined });
+  for (const reply of [await confirm(), await confirm()]) {
+    assert.deepEqual([reply.status, reply.body.status], [200, "completed"], reply.text.slice(0, 300));
+  }
+  assert.deepEqual(await rowsOf(user.id),
+    [{ type: "expense", amount_cents: 125000, currency: "RUB", account_id: null, household_id: null, date: "2026-10-02" }],
+    "saved once, after the user confirmed it");
   assert.deepEqual(unscripted(marker), []);
 });
 

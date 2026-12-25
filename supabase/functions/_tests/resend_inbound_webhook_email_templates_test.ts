@@ -68,6 +68,32 @@ Deno.test("the reply to an import names what was not imported, and why", () => {
   assertEquals(complete.text.includes("Not imported"), false);
 });
 
+Deno.test("the review email of an unconfirmed sender says why nothing was saved", () => {
+  const params = {
+    reviewUrl: "https://moneko.io/import-review/1",
+    savedCount: 0,
+    reviewCount: 2,
+    attachmentResults: [],
+  };
+  const sender = "user+<b>@example.com";
+  const unconfirmed = buildImportReviewRequiredEmail({
+    ...params,
+    unconfirmedSender: sender,
+  });
+  const reason = "We could not confirm that this email really came from ";
+  assertStringIncludes(unconfirmed.text, `${reason}${sender}, so nothing`);
+  assertStringIncludes(unconfirmed.html, `${reason}user+&lt;b&gt;@example.com`);
+  assertEquals(unconfirmed.text.includes("more than one source"), false);
+  for (const language of ["de", "ja", "ur", "zh-TW"]) {
+    const email = unconfirmed.localize!(language);
+    assertStringIncludes(email.text, sender);
+    assertEquals(email.text.includes(reason), false, language);
+  }
+  const uncertain = buildImportReviewRequiredEmail(params);
+  assertStringIncludes(uncertain.text, "more than one source");
+  assertEquals(uncertain.text.includes(reason), false);
+});
+
 const buildEmail = createImportUnavailableEmailBuilder({
   importInboxEmail: "files@inbound.moneko.io",
   supportEmail: "hello@moneko.io",

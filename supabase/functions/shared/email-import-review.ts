@@ -117,10 +117,11 @@ export async function emailImportDestinationAction(params: {
 }
 
 /**
- * A transaction the import had already accepted but could not save because
- * its Space is no longer available. It waits in the review, unchanged, until
- * the user chooses where to save it. The Space-specific wallet, payer and
- * split are dropped: they belong to the Space that is gone.
+ * A transaction the import had already accepted but did not save, because its
+ * Space is no longer available or the sender of the email is not confirmed. It
+ * waits in the review, unchanged, until the user confirms it. Its wallet,
+ * payer and split are dropped: they belong to the Space that is gone, and the
+ * save finds the wallet of the destination again.
  */
 export function heldEmailImportReviewCandidate(item: Record<string, unknown>): {
   candidate: Record<string, unknown>;
