@@ -69,20 +69,28 @@ Deno.test("notification capture saves emit one post-save wallet push", () => {
     "const isNotificationCapture = isNotificationCaptureSource(captureSource);",
   );
   assertFalse(classificationSource.includes("suppressNotification:"));
+  // One place sends it, for every scope (tests/capture-timeline.test.mjs
+  // counts the pushes).
   assertEquals(
     walletCaptureSource.match(
-      /if \(transactionType === "expense" && body\.suppressNotification !== true\) \{\s+await sendWalletPocketNotificationBestEffort/g,
+      /const pushLoad =\s+transactionType === "expense" && body\.suppressNotification !== true\s+\? startRead\(\(\) => import\("\.\.\/shared\/wallet-pocket-notification\.ts"\)\)\s+: null;/g,
     )?.length ?? 0,
+    1,
+  );
+  assertEquals(
+    walletCaptureSource.match(
+      /if \(pushLoad\) \{\s+await afterAnswer\("save-wallet-transaction", async \(\) => \{\s+const \{ sendWalletPocketNotificationBestEffort \} = await pushLoad;\s+await sendWalletPocketNotificationBestEffort\(/g,
+    )?.length ?? 0,
+    1,
+  );
+  assertEquals(
+    walletCaptureSource.split("sendWalletPocketNotificationBestEffort(").length,
     2,
   );
   assertFalse(
     walletCaptureSource.includes(
       "body.suppressNotification !== true && !isNotificationCapture",
     ),
-  );
-  assertStringIncludes(
-    walletCaptureSource,
-    'import { sendWalletPocketNotificationBestEffort } from "../shared/wallet-pocket-notification.ts";',
   );
   assertStringIncludes(
     walletPocketNotificationSource,

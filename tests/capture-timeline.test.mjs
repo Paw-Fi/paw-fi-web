@@ -30,11 +30,10 @@ test("a payment is saved and answered after few database calls in a row", async 
   // A bank notification: sign-in, the context, its claim and two checkpoints,
   // then the save with a category that is known; its own result comes last.
   assert.deepEqual(await chain("notification"), { saved: 11, answered: 13 });
-  // In a Space the wallet's own membership check and the one before the
-  // insert are added.
+  // In a Space the membership is checked once more before the insert.
   assert.deepEqual(
     await chain("applePay", { householdId: HOUSEHOLD, isPortfolio: true }),
-    { saved: 10, answered: 11 },
+    { saved: 9, answered: 10 },
   );
 });
 
@@ -59,6 +58,18 @@ test("the push about a saved payment waits for few database calls in a row", asy
   const space = await waits({ householdId: HOUSEHOLD, isPortfolio: true });
   assert.equal(space.waits, 5);
   assert.match(space.body, /^💸 €12\.50 -> Family\n/);
+});
+
+test("the phone is told once about a saved expense, not about an income or when the caller wants no push", async () => {
+  const income = { transaction: { type: "income", merchantName: "Albert", amount: 12.5, currency: "EUR", date: "2026-10-21" } };
+  for (const scope of [{}, { householdId: HOUSEHOLD, isPortfolio: true }]) {
+    for (const [body, pushes] of [[{}, 1], [income, 0], [{ suppressNotification: true }, 0]]) {
+      const run = await (await captureTimeline(scope)).applePay(body);
+      assert.equal(run.status, 200, run.logText());
+      assert.equal(run.expense.type ?? "expense", body.transaction?.type ?? "expense");
+      assert.equal(run.pushes.length, pushes, JSON.stringify({ scope, body }));
+    }
+  }
 });
 
 test("a slow merchant lookup holds up neither the save, the answer nor the push", async () => {

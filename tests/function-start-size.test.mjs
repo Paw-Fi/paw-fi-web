@@ -73,7 +73,7 @@ test("no function loads Apple's library: Moneko needs only a few of its values",
 
 test("saving, invitations and settings start without the texts of every language", () => {
   for (const name of [
-    "save-expense", "save-income", "save-transactions-batch", "update-expense", "delete-expense",
+    "save-expense", "save-income", "save-transactions-batch", "save-wallet-transaction", "update-expense", "delete-expense",
     "confirm-recurring-occurrence", "create-wallet-transfer", "recurring-read", "get-subscription",
     "households-create-invite", "households-accept-invite", "households-summary", "email-import-settings",
     "email-import-sender-verify", "categories", "currency-rates", "create-checkout-session", "verify-payment",

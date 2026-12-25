@@ -13,6 +13,7 @@ import {
   localizeNotificationCategory,
   notificationCatalogs,
 } from "../supabase/functions/shared/notification-localization.ts";
+import { readFullName } from "../supabase/functions/shared/household-expense-notifications.ts";
 import messages from "../supabase/functions/shared/notification-translations.json" with {
   type: "json",
 };
@@ -455,6 +456,7 @@ test("household events leave an unknown actor empty for recipient-language fallb
   await runInNewContext(`(async () => { ${compiled} })()`, {
     ...base,
     householdId,
+    readFullName,
     requiresHouseholdSplit: true,
     isNotificationCapture: false,
     transactionType: "expense",

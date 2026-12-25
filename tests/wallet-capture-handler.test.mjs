@@ -7,6 +7,9 @@ import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as walletCapture from "../supabase/functions/shared/wallet-capture.ts";
 import * as plusEntitlement from "../supabase/functions/shared/plus-entitlement.ts";
+import { isAccountInScope } from "../supabase/functions/shared/accounts.ts";
+import { readFullName } from "../supabase/functions/shared/household-expense-notifications.ts";
+import * as roundTrips from "../supabase/functions/shared/round-trips.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../supabase/functions/shared/saved-not-accessible.ts";
 import * as identity from "../supabase/functions/shared/notification-capture-identity.ts";
 import * as dates from "../supabase/functions/shared/date-normalization.ts";
@@ -274,6 +277,15 @@ async function fixture(options = {}) {
       throw new Error(`Unexpected RPC ${name}`);
     },
   };
+  // A wallet of the user in the scope the request names, or of somebody else.
+  let requestedSpace = null;
+  const storedWallet = (currency) => ({
+    ...(options.accountValid === false
+      ? { user_id: "99999999-9999-4999-8999-999999999999", household_id: null }
+      : { user_id: user, household_id: requestedSpace }),
+    currency,
+    is_archived: false,
+  });
   const implementations = {
     ...walletCapture,
     SAVED_NOT_ACCESSIBLE,
@@ -301,17 +313,20 @@ async function fixture(options = {}) {
       options.subscription ?? { plan: "lifetime", status: "active" },
     queueCapturePlusRequiredNotification: async () => {},
     normalizePreferredCurrency: (value) => value,
-    // Like the real check: a currency, when given, must be the wallet's.
-    assertAccountInScope: async (_client, id, scope) =>
-      options.accountValid !== false &&
-      (scope.currency == null ||
-        scope.currency === (options.walletCurrency ?? "MYR") ||
-        options.defaultWallets?.[scope.currency] === id),
+    ...roundTrips,
+    readFullName,
+    // The real check, on the wallet the test gives the user.
+    isAccountInScope,
     // options.walletRow: the wallet as stored; null once it was deleted.
     getAccountOrNull: async () =>
       options.walletRow === undefined
-        ? { currency: options.walletCurrency ?? "MYR" }
+        ? storedWallet(options.walletCurrency ?? "MYR")
         : options.walletRow,
+    readAccountScope: async (_client, id) =>
+      storedWallet(
+        Object.entries(options.defaultWallets ?? {}).find(([, defaultWallet]) => defaultWallet === id)?.[0] ??
+          options.walletCurrency ?? "MYR",
+      ),
     reportEdgeFunctionError: async (report) => reports.push(report),
     // Pass-through: these tests read the handler's own reports. The real
     // request wrapper is covered by _tests/edge_error_scope_coverage_test.ts.
@@ -431,6 +446,7 @@ async function fixture(options = {}) {
         },
         ...overrides,
       };
+      requestedSpace = body.householdId ?? null;
       // The shared resolver module runs in this realm and reads the switch
       // from the runtime environment, as it does when deployed.
       const hadDeno = Object.hasOwn(globalThis, "Deno");

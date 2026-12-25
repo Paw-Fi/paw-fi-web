@@ -1,5 +1,8 @@
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
-import { notifyHouseholdTransactionMembers } from "../shared/household-expense-notifications.ts";
+import {
+  notifyHouseholdTransactionMembers,
+  readFullName,
+} from "../shared/household-expense-notifications.ts";
 /**
  * Supabase Edge Function: save-wallet-transaction
  *
@@ -57,7 +60,11 @@ import {
   isCategoryResolverEnabledFor,
   resolveTransactionCategory,
 } from "../shared/category-resolver.ts";
-import { assertAccountInScope, getAccountOrNull } from "../shared/accounts.ts";
+import {
+  getAccountOrNull,
+  isAccountInScope,
+  readAccountScope,
+} from "../shared/accounts.ts";
 import {
   buildHouseholdSplitRecords,
   createHouseholdTransactionWithSplit,
@@ -114,8 +121,8 @@ import {
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
 import { queueCapturePlusRequiredNotification } from "../shared/capture-plus-notification.ts";
-import { sendWalletPocketNotificationBestEffort } from "../shared/wallet-pocket-notification.ts";
 import { GEMINI_MODEL_FALLBACKS } from "../shared/gemini-models.ts";
+import { afterAnswer, startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
@@ -928,20 +935,6 @@ function requireWalletCaptureClaimId(claimId: string | null): string {
   return claimId;
 }
 
-/**
- * Work the answer does not wait for. It must handle its own failures. A
- * runtime that cannot stay alive after the answer finishes the work first.
- */
-async function finishAfterAnswer(work: Promise<unknown>): Promise<void> {
-  const runtime = (
-    globalThis as {
-      EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
-    }
-  ).EdgeRuntime;
-  if (runtime?.waitUntil) runtime.waitUntil(work);
-  else await work;
-}
-
 // ─── Merchant identity ──────────────────────────────────────────────────────
 
 /**
@@ -1436,15 +1429,14 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         ? null
         : sanitizeUuid(String(requestedAccountIdRaw));
 
-    // What the checks below read depends only on the caller and the request,
-    // so it is read together instead of one after another. Each result is
-    // applied in its place: every refusal and failure keeps its order.
-    const startRead = <T>(read: () => PromiseLike<T>): Promise<T> => {
-      const pending = Promise.resolve().then(read);
-      // A read that an earlier refusal makes unnecessary is never awaited.
-      pending.catch(() => undefined);
-      return pending;
-    };
+    const transactionType =
+      typeof tx.type === "string" && tx.type.trim().toLowerCase() === "income"
+        ? "income"
+        : "expense";
+
+    // What is read here depends only on the caller and the request, so it is
+    // read together instead of one after another. Each result is applied in
+    // its place: every refusal and failure keeps its order.
     const subscriptionRead = startRead(() =>
       loadLatestSubscriptionForUser(supabase, userId),
     );
@@ -1487,19 +1479,16 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
               },
         }
       : null;
-    const walletReads = requestedAccountId
-      ? {
-          inScope: startRead(() =>
-            assertAccountInScope(supabase, requestedAccountId, {
-              userId,
-              householdId: requestedHouseholdId,
-            }),
-          ),
-          account: startRead(() =>
-            getAccountOrNull(supabase, requestedAccountId),
-          ),
-        }
+    const walletRead = requestedAccountId
+      ? startRead(() => getAccountOrNull(supabase, requestedAccountId))
       : null;
+    // The push about a saved expense, unless the caller wants none. It knows
+    // the texts of every language, so it is loaded beside the reads and not
+    // before the first request.
+    const pushLoad =
+      transactionType === "expense" && body.suppressNotification !== true
+        ? startRead(() => import("../shared/wallet-pocket-notification.ts"))
+        : null;
 
     try {
       const subscription = await subscriptionRead;
@@ -1559,10 +1548,6 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         })
       : body.idempotencyKey;
     const description = buildDescription(tx);
-    const transactionType =
-      typeof tx.type === "string" && tx.type.trim().toLowerCase() === "income"
-        ? "income"
-        : "expense";
 
     let householdMembers: HouseholdMemberRow[] = [];
     let householdAutoSplitSettings: HouseholdAutoSplitSettings = {
@@ -1662,10 +1647,10 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
 
     let accountId: string | null = null;
     let selectedAccountCurrency: string | null = null;
-    if (walletReads) {
-      const isAccountInScope = !leftSpace && (await walletReads.inScope);
-      const account = await walletReads.account;
-      if (isAccountInScope) {
+    if (walletRead) {
+      const account = await walletRead;
+      // The membership of the Space was checked above.
+      if (!leftSpace && isAccountInScope(account, { userId, householdId })) {
         accountId = requestedAccountId;
         selectedAccountCurrency =
           typeof account?.currency === "string"
@@ -1948,7 +1933,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       const isAccountCurrencyInScope =
         accountId === requestedAccountId
           ? selectedAccountCurrency === currency
-          : await assertAccountInScope(supabase, accountId, {
+          : isAccountInScope(await readAccountScope(supabase, accountId), {
               userId,
               householdId,
               currency,
@@ -2804,7 +2789,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     });
 
     // The answer waits only for what a retry of this capture is answered from
-    // and for the category; the rest runs beside it and may end after it.
+    // and for the category.
     const acknowledge = async (
       responseBody: Record<string, unknown>,
     ): Promise<Record<string, unknown>> => {
@@ -2837,31 +2822,45 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       ]);
       return storedResponse;
     };
-    const afterAnswer: Promise<unknown>[] = [];
+    // Everything else runs beside it and may end after it.
     if (merchantLookup && !resolvedMerchantIdentity) {
-      afterAnswer.push(
-        merchantLookup
-          .then(
-            (identity) =>
-              identity &&
-              addIdentityToSavedTransaction({
-                supabase,
-                userId,
-                transactionId,
-                merchant: expense.merchant ?? merchantForStorage,
-                merchantId: identity.merchantId,
-                structuredName:
-                  identity.merchantStructuredName ??
-                  structuredMerchantForStorage!,
-              }),
-          )
-          .catch(() =>
-            console.warn(
-              "[save-wallet-transaction] Optional merchant identity not stored; capture remains saved",
-              { captureSource },
-            ),
-          ),
-      );
+      await afterAnswer("save-wallet-transaction", async () => {
+        try {
+          const identity = await merchantLookup;
+          if (!identity) return;
+          await addIdentityToSavedTransaction({
+            supabase,
+            userId,
+            transactionId,
+            merchant: expense.merchant ?? merchantForStorage,
+            merchantId: identity.merchantId,
+            structuredName:
+              identity.merchantStructuredName ?? structuredMerchantForStorage!,
+          });
+        } catch {
+          console.warn(
+            "[save-wallet-transaction] Optional merchant identity not stored; capture remains saved",
+            { captureSource },
+          );
+        }
+      });
+    }
+    if (pushLoad) {
+      await afterAnswer("save-wallet-transaction", async () => {
+        const { sendWalletPocketNotificationBestEffort } = await pushLoad;
+        await sendWalletPocketNotificationBestEffort({
+          supabase,
+          userId,
+          householdId,
+          isPortfolio,
+          amountCents,
+          currency,
+          category: resolvedCategory,
+          dateYmd: normalizedDate,
+          expenseId: expense.id,
+          language: preferredLanguage,
+        });
+      });
     }
 
     // ── Household split ───────────────────────────────────────────────
@@ -2885,48 +2884,12 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
           resolvedCategory,
         },
       };
-      const confirmOnPhone = async () => {
-        if (transactionType === "expense" && body.suppressNotification !== true) {
-          await sendWalletPocketNotificationBestEffort({
-            supabase,
-            userId,
-            householdId,
-            isPortfolio,
-            amountCents,
-            currency,
-            category: resolvedCategory,
-            dateYmd: normalizedDate,
-            expenseId: expense.id,
-            language: preferredLanguage,
-          });
-        }
-      };
-      afterAnswer.push(confirmOnPhone());
-      const storedResponse = await acknowledge(responseBody);
-      await finishAfterAnswer(Promise.allSettled(afterAnswer));
-      return successResponse(storedResponse);
+      return successResponse(await acknowledge(responseBody));
     }
 
     const notifyMembers = async () => {
       if (householdId && requiresHouseholdSplit) {
         if (!isNotificationCapture) {
-          let actorName: string | null = null;
-          try {
-            const { data: appUser } = await supabase
-              .from("users")
-              .select("full_name")
-              .eq("id", userId)
-              .maybeSingle();
-            if (
-              appUser?.full_name &&
-              String(appUser.full_name).trim().length > 0
-            ) {
-              actorName = appUser.full_name as string;
-            }
-          } catch (_) {
-            /* non-critical */
-          }
-
           const { error: notifyError } = await notifyHouseholdTransactionMembers(
             supabase,
             {
@@ -2936,7 +2899,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
               p_event_type:
                 transactionType === "income" ? "income_added" : "expense_added",
               p_expense_data: {
-                actor_name: actorName,
+                actor_name: await readFullName(supabase, userId),
                 amount_cents: amountCents,
                 currency,
                 category: resolvedCategory,
@@ -2955,14 +2918,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         }
       }
     };
-    afterAnswer.push(
-      notifyMembers().catch((notifyError: unknown) => {
-        console.error(
-          "[save-wallet-transaction] Error notifying household:",
-          notifyError,
-        );
-      }),
-    );
+    await afterAnswer("save-wallet-transaction", notifyMembers);
 
     // ── Success response ──────────────────────────────────────────────
     const responseBody = {
@@ -2981,26 +2937,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         resolvedCategory,
       },
     };
-    const confirmOnPhone = async () => {
-      if (transactionType === "expense" && body.suppressNotification !== true) {
-        await sendWalletPocketNotificationBestEffort({
-          supabase,
-          userId,
-          householdId,
-          isPortfolio,
-          amountCents,
-          currency,
-          category: resolvedCategory,
-          dateYmd: normalizedDate,
-          expenseId: responseExpense.id,
-          language: preferredLanguage,
-        });
-      }
-    };
-    afterAnswer.push(confirmOnPhone());
-    const storedResponse = await acknowledge(responseBody);
-    await finishAfterAnswer(Promise.allSettled(afterAnswer));
-    return successResponse(storedResponse);
+    return successResponse(await acknowledge(responseBody));
   } catch (error) {
     console.error("[save-wallet-transaction] Unhandled error:", {
       error,

@@ -32,11 +32,14 @@ interface SplitLineRow {
 
 const pageSize = 200;
 
-/** The name a notification shows for the person who made the change. */
-export async function readActorName(
+/**
+ * The person's name, null for the many who gave none. A notice stored with
+ * null says "Someone" in the reader's language.
+ */
+export async function readFullName(
   supabase: SupabaseClient,
   userId: string,
-): Promise<string> {
+): Promise<string | null> {
   try {
     const { data } = await supabase
       .from("users")
@@ -49,7 +52,15 @@ export async function readActorName(
   } catch (_) {
     // The members still hear about the change.
   }
-  return "Someone";
+  return null;
+}
+
+/** The name a notification shows for the person who made the change. */
+export async function readActorName(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<string> {
+  return await readFullName(supabase, userId) ?? "Someone";
 }
 
 async function readAllRows<T>(

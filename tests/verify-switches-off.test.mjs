@@ -775,8 +775,8 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "update idempotency_keys",
     "rpc finalize_android_wallet_capture_event",
   ];
-  // Deliberate change: what needs nothing from each other starts together, and
-  // the members are told after the answer. The calls themselves are the same.
+  // Deliberate change: what needs nothing from each other starts together. The
+  // calls themselves are the same.
   const together = [
     "auth getUser",
     "select subscriptions",
@@ -791,10 +791,10 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "rpc households_create_transaction_with_split_v1",
     "update expenses",
     "select users",
-    "update idempotency_keys",
-    "rpc finalize_android_wallet_capture_event",
     "select expense_split_groups",
     "select household_members",
+    "update idempotency_keys",
+    "rpc finalize_android_wallet_capture_event",
   ];
   assert.deepEqual(trips(shared.db), PRODUCTION ? oneByOne : together);
   assert.deepEqual([...together].sort(), [...oneByOne].sort());
