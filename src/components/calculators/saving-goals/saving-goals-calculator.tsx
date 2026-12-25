@@ -26,9 +26,10 @@ function calculateRequiredContribution(inputs: SavingGoalsInputs): SavingGoalsRe
 
   const compoundMap = { annually: 1, quarterly: 4, monthly: 12, daily: 365 };
   const n = compoundMap[inputs.compound];
-  const periods = years * n;
-  const rate = returnRate / 100 / n;
   const contribPeriods = inputs.contributionFrequency === 'month' ? 12 : 1;
+  // One contribution per chosen month or year, and the return over that time
+  const periods = years * contribPeriods;
+  const rate = Math.pow(1 + returnRate / 100 / n, n / contribPeriods) - 1;
   // Future Value of a series formula rearranged for payment (PMT)
   // FV = PV*(1+r)^n + PMT*(((1+r)^n-1)/r)
   // Solve for PMT (required contribution)
@@ -45,9 +46,7 @@ function calculateRequiredContribution(inputs: SavingGoalsInputs): SavingGoalsRe
   const schedule: number[] = [];
   for (let i = 1; i <= periods; i++) {
     balance = balance * (1 + rate) + requiredContribution;
-    if (i % (n / contribPeriods) === 0) {
-      schedule.push(balance);
-    }
+    schedule.push(balance);
   }
   return { requiredContribution, schedule };
 }
@@ -67,6 +66,8 @@ export function SavingGoalsCalculator() {
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
     const { name, value } = e.target;
+    // The shown amount belongs to the values it was calculated from
+    setResult(null);
     setInputs((prev) => ({
       ...prev,
       [name]: name === 'compound' || name === 'contributionFrequency'

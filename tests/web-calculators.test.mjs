@@ -190,3 +190,55 @@ test("a goal far beyond the start still shows the rate that reaches it", () => {
   page.fill("Contribution", 0);
   assert.match(page.text(), /35\.04%per year/);
 });
+
+for (const [compounding, compoundings] of [
+  ["annually", 1],
+  ["quarterly", 4],
+  ["monthly", 12],
+  ["daily", 365],
+])
+  for (const [frequency, payments, label] of [
+    ["month", 12, "per month."],
+    ["year", 1, "per year."],
+  ])
+    test(`the amount to save per ${frequency} reaches the goal with ${compounding} compounding`, () => {
+      const page = open(
+        "saving-goals/saving-goals-calculator.tsx",
+        "SavingGoalsCalculator",
+      );
+      page.fill("Compounding", compounding);
+      page.fill("Contribution Frequency", frequency);
+      page.submit();
+      const amount = shown(page.text(), "you need to save ", ` ${label}`);
+      // One deposit at the end of every month or year, as the sentence says.
+      const growth = (1 + 0.05 / compoundings) ** (compoundings / payments);
+      let balance = 1000;
+      for (let i = 0; i < 5 * payments; i++)
+        balance = balance * growth + amount;
+      close(balance, 10000, 1, `the goal with $${amount} ${label}`);
+      const line = page.line();
+      assert.equal(line.length, 5 * payments);
+      close(line.at(-1), 10000, 0.01, "the end of the chart");
+    });
+
+test("the savings amount of the example on the page stays $128.17 per month", () => {
+  const page = open(
+    "saving-goals/saving-goals-calculator.tsx",
+    "SavingGoalsCalculator",
+  );
+  page.submit();
+  assert.match(page.text(), /you need to save \$+128\.17 per month\./);
+});
+
+test("an amount per month is never shown as an amount per year", () => {
+  const page = open(
+    "saving-goals/saving-goals-calculator.tsx",
+    "SavingGoalsCalculator",
+  );
+  page.submit();
+  page.fill("Contribution Frequency", "year");
+  assert.ok(
+    !page.text().includes("128.17 per year"),
+    page.text().slice(0, 900),
+  );
+});
