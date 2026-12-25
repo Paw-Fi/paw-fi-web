@@ -99,6 +99,17 @@ export default defineConfig(({ command, isSsrBuild }) => {
                   return undefined;
                 }
 
+                // A chunk also takes everything its library imports. These
+                // are used outside the charts too; without a place of their
+                // own they land there, and every page loads the charts.
+                if (
+                  id.includes("/clsx/") ||
+                  id.includes("/use-sync-external-store/") ||
+                  id.includes("/@standard-schema/")
+                ) {
+                  return "vendor-react";
+                }
+
                 if (
                   id.includes("react-markdown") ||
                   id.includes("remark-gfm") ||
@@ -111,11 +122,13 @@ export default defineConfig(({ command, isSsrBuild }) => {
                   return "vendor-notifications";
                 }
 
-                if (
-                  id.includes("chart.js") ||
-                  id.includes("react-chartjs-2") ||
-                  id.includes("recharts")
-                ) {
+                // The calculators draw with chart.js, the creator pages with
+                // recharts: nobody needs both.
+                if (id.includes("recharts")) {
+                  return "vendor-recharts";
+                }
+
+                if (id.includes("chart.js") || id.includes("react-chartjs-2")) {
                   return "vendor-charts";
                 }
 
