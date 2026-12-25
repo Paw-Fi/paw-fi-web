@@ -1676,8 +1676,12 @@ serve(withEdgeErrorReporting("app-store-notifications", async (req: Request): Pr
       });
     }
 
+    // A plan somebody shares with this account never stands in the way of a
+    // Lifetime of its own.
+    const ownLifetimeOverSharedPlan = catalogProduct.plan === "lifetime" &&
+      status === "active" && Boolean(existingSubscription?.bound_to_user_id);
     const entitlementDecision = decideSubscriptionEntitlementMutation(
-      existingSubscription
+      existingSubscription && !ownLifetimeOverSharedPlan
         ? {
           provider: existingSubscription.provider,
           plan: existingSubscription.plan,

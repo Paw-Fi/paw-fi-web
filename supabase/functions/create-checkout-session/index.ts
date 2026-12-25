@@ -388,7 +388,8 @@ serve(withEdgeErrorReporting("create-checkout-session", async (req: Request) => 
     if (
       plan === "lifetime" &&
       existingSub?.plan === "lifetime" &&
-      existingSub?.status === "active"
+      existingSub?.status === "active" &&
+      !existingSub?.bound_to_user_id
     ) {
       return new Response(
         JSON.stringify({

@@ -547,7 +547,9 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
       }
       if (
         currentEntitlement?.plan === "lifetime" &&
-        currentEntitlement?.status === "active"
+        currentEntitlement?.status === "active" &&
+        // A Lifetime somebody shares with this account is not its own.
+        !currentEntitlement.bound_to_user_id
       ) {
         const incomingPaymentIntentId =
           typeof session.payment_intent === "string"

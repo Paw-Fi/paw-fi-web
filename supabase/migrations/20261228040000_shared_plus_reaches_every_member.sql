@@ -39,10 +39,15 @@
 --      plan that runs and have none of their own, are bound in the order they
 --      joined. Nobody with a running plan or trial is touched, and a full Space
 --      (5 seats) stays as it is. Running it again changes nothing.
+--   6. revoke_lifetime_entitlement_v1 leaves a shared Lifetime alone. Stripe
+--      sends several notices for one refund. The first ends the member's own
+--      Lifetime, and with (3) the member shares the owner's plan at once; the
+--      next one would have taken that shared Lifetime away, because the row
+--      keeps the id of the member's own purchase.
 --
--- The three redefined functions start from the baseline (20261205000000), the
+-- The four redefined functions start from the baseline (20261205000000), the
 -- only place that defines them. CREATE OR REPLACE keeps owner and grants.
--- Rollback: drop the trigger and its function, re-create the three functions
+-- Rollback: drop the trigger and its function, re-create the four functions
 -- from the baseline and drop share_plus_with_space_members_v1. The repaired
 -- members keep their shared plan.
 begin;
@@ -1012,6 +1017,81 @@ begin
     -- plan of a Space it belongs to.
     return v_affected_count
         + public.share_plus_with_space_members_v1(p_owner_user_id);
+end;
+$$;
+
+create or replace function public.revoke_lifetime_entitlement_v1(p_user_id uuid, p_source text, p_source_id text, p_event_id text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+declare
+  v_subscription public.subscriptions%rowtype;
+begin
+  if p_user_id is null
+     or p_source not in ('stripe', 'app_store', 'play_store')
+     or nullif(trim(p_source_id), '') is null
+     or nullif(trim(p_event_id), '') is null
+  then
+    raise exception 'Invalid lifetime revocation request';
+  end if;
+
+  select *
+  into v_subscription
+  from public.subscriptions
+  where user_id = p_user_id
+  for update;
+
+  -- A Lifetime somebody shares with this account is not its own: the refund of
+  -- an own purchase does not take it away.
+  if not found
+     or v_subscription.plan <> 'lifetime'
+     or v_subscription.status <> 'active'
+     or v_subscription.bound_to_user_id is not null
+  then
+    return false;
+  end if;
+
+  -- Legacy Lifetime rows without a durable purchase key are intentionally not
+  -- auto-revoked. They require review instead of risking removal of a newer or
+  -- manually granted Lifetime entitlement.
+  if v_subscription.lifetime_source is distinct from p_source
+     or nullif(trim(v_subscription.lifetime_source_id), '') is null
+     or v_subscription.lifetime_source_id is distinct from p_source_id
+  then
+    return false;
+  end if;
+
+  perform set_config('moneko.allow_lifetime_revocation', 'on', true);
+
+  update public.subscriptions
+  set
+    provider = p_source,
+    plan = 'free',
+    status = 'canceled',
+    billing_interval = null,
+    current_period_end = null,
+    cancel_at_period_end = false,
+    trial_start = null,
+    trial_end = null,
+    stripe_subscription_id = null,
+    store_product_id = null,
+    app_store_transaction_id = null,
+    app_store_original_transaction_id = null,
+    app_store_environment = null,
+    play_purchase_token = null,
+    play_order_id = null,
+    play_package_name = null,
+    ended_at = now(),
+    last_event_id = p_event_id,
+    updated_at = now()
+  where user_id = p_user_id;
+
+  -- Keep owner revocation and dependent household cancellation in the same
+  -- transaction. A retry can therefore never observe a revoked owner whose
+  -- borrowed entitlements were left active by a failed second RPC.
+  perform public.cascade_subscription_cancellation(p_user_id);
+
+  return true;
 end;
 $$;
 

@@ -406,6 +406,35 @@ test("an account bound to a plan that has ended takes the plan of another Space 
   assert.deepEqual(await own(db, member), shared(next, space));
 });
 
+test("the refund of a member's own Lifetime never takes the Lifetime they share", async (t) => {
+  const db = await fullSchema(t);
+  const [owner, member] = await users(db, 2);
+  const ownLifetime = (user, purchase) =>
+    plan(db, user, {
+      plan: "lifetime", status: "active", provider: "stripe", lifetime_source: "stripe", lifetime_source_id: purchase,
+    });
+  await ownLifetime(owner, "pi_owner");
+  await ownLifetime(member, "pi_member");
+  const space = await createSpace(db, owner, [member]);
+  const refund = (source, purchase, event) =>
+    call(db, "public.revoke_lifetime_entitlement_v1($1, $2, $3, $4)", [member, source, purchase, event]);
+  const sharesLifetime = { ...shared(owner, space), plan: "lifetime" };
+
+  // Stripe sends several notices for one refund (charge.refunded, refund.created, refund.updated).
+  assert.equal(await refund("stripe", "pi_member", "evt_charge_refunded"), true);
+  assert.deepEqual(await own(db, member), sharesLifetime);
+  assert.equal(await refund("stripe", "pi_member", "evt_refund_updated"), false);
+  assert.deepEqual(await own(db, member), sharesLifetime);
+
+  // An App Store Lifetime from before the sharing moves to another account.
+  await db.query(
+    "update public.subscriptions set lifetime_source = 'app_store', lifetime_source_id = '2000' where user_id = $1",
+    [member],
+  );
+  assert.equal(await refund("app_store", "2000", "app_store_ownership_transfer:2000"), false);
+  assert.deepEqual(await own(db, member), sharesLifetime);
+});
+
 test("the repair binds the members who should share a plan today, and nobody else", async (t) => {
   const db = await fullSchema(t, { until: MIGRATION });
   const [owner, early, paused, former, paying, trial, store, stranger] = await users(db, 8);
@@ -524,7 +553,8 @@ test("only the server may call the new function, and the old ones keep their rig
         `select proname, prosecdef, proconfig::text, proacl::text, pg_get_userbyid(proowner) as owner,
           pg_get_function_identity_arguments(oid) as arguments
         from pg_proc where pronamespace = 'public'::regnamespace and proname in
-          ('bind_user_to_household_subscription', 'cascade_subscription_upgrade', 'cascade_subscription_cancellation')
+          ('bind_user_to_household_subscription', 'cascade_subscription_upgrade', 'cascade_subscription_cancellation',
+            'revoke_lifetime_entitlement_v1')
         order by proname`,
       )
     ).rows;

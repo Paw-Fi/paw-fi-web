@@ -1181,17 +1181,21 @@ async function restoreLifetimeAccessAfterFailedRefund(params: {
 
   const { data: existing, error: existingError } = await supabase
     .from("subscriptions")
-    .select("plan, status, provider, lifetime_source, lifetime_source_id")
+    .select(
+      "plan, status, provider, bound_to_user_id, lifetime_source, lifetime_source_id",
+    )
     .eq("user_id", params.userId)
     .maybeSingle();
   if (existingError) {
     throw new Error(`subscriptions lookup failed: ${existingError.message}`);
   }
 
+  // After the refund the account may share the plan of a Space it belongs to.
   if (
-    existing?.plan !== "free" ||
-    existing?.status !== "canceled" ||
-    existing?.provider !== "stripe" ||
+    (!existing?.bound_to_user_id &&
+      (existing?.plan !== "free" ||
+        existing?.status !== "canceled" ||
+        existing?.provider !== "stripe")) ||
     existing?.lifetime_source !== "stripe" ||
     existing?.lifetime_source_id !== paymentIntentId
   ) {
@@ -2969,7 +2973,7 @@ async function handleInvoicePaymentSucceeded(
         const { data: existingSub, error: existingSubError } = await supabase
           .from("subscriptions")
           .select(
-            "plan, status, stripe_subscription_id, last_event_id, lifetime_source, lifetime_source_id",
+            "plan, status, bound_to_user_id, stripe_subscription_id, last_event_id, lifetime_source, lifetime_source_id",
           )
           .eq("user_id", userId)
           .maybeSingle();
@@ -2980,8 +2984,9 @@ async function handleInvoicePaymentSucceeded(
           );
         }
 
+        // A Lifetime somebody shares with this account is not its own.
         const payerAlreadyLifetime = existingSub?.plan === "lifetime" &&
-          existingSub?.status === "active";
+          existingSub?.status === "active" && !existingSub?.bound_to_user_id;
         const invoiceLifetimeEventId = `invoice_${eventId}`;
         const shouldSendLifetimeWelcome = !payerAlreadyLifetime ||
           existingSub?.last_event_id === invoiceLifetimeEventId;
@@ -3900,7 +3905,7 @@ async function handleCheckoutSessionCompleted(
         const { data: oldSubData, error: oldSubError } = await supabase
           .from("subscriptions")
           .select(
-            "stripe_subscription_id, plan, status, last_event_id, lifetime_source, lifetime_source_id",
+            "stripe_subscription_id, plan, status, bound_to_user_id, last_event_id, lifetime_source, lifetime_source_id",
           )
           .eq("user_id", lifetimeUserId)
           .maybeSingle();
@@ -3912,8 +3917,9 @@ async function handleCheckoutSessionCompleted(
         }
 
         const oldStripeSubscriptionId = oldSubData?.stripe_subscription_id;
+        // A Lifetime somebody shares with this account is not its own.
         const payerAlreadyLifetime = oldSubData?.plan === "lifetime" &&
-          oldSubData?.status === "active";
+          oldSubData?.status === "active" && !oldSubData?.bound_to_user_id;
         const shouldSendLifetimeWelcome = !payerAlreadyLifetime ||
           oldSubData?.last_event_id === eventId;
         const lifetimeSourceId = typeof session.payment_intent === "string"
