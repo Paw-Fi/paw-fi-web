@@ -2,6 +2,10 @@
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { directFunctionFetch } from "../shared/direct-functions.ts";
+import {
+  type EdgeErrorRecord,
+  setEdgeErrorTransportForTests,
+} from "../shared/edge-error-alert.ts";
 
 const base = "https://project.test/functions/v1";
 
@@ -74,5 +78,43 @@ Deno.test("a call to a listed function is answered by its handler with the same 
     assertEquals(seen.length, 3);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("a handler that cannot be loaded is called over the network once, with the same request, and reported", async () => {
+  const network: Array<{ url: string; body: string }> = [];
+  const reports: EdgeErrorRecord[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    network.push({ url: request.url, body: await request.text() });
+    return Response.json({ success: true });
+  }) as typeof fetch;
+  setEdgeErrorTransportForTests((record) => {
+    reports.push(record);
+    return Promise.resolve();
+  });
+  try {
+    const call = directFunctionFetch({
+      // What a deployed function answers when a file was not uploaded.
+      "save-thing": () =>
+        Promise.reject(new TypeError("Module not found: save-thing/handler.ts")),
+    });
+    const response = await call(`${base}/save-thing`, {
+      method: "POST",
+      body: JSON.stringify({ amount: 12.5 }),
+    });
+    assertEquals(await response.json(), { success: true });
+    assertEquals(network, [
+      { url: `${base}/save-thing`, body: JSON.stringify({ amount: 12.5 }) },
+    ]);
+    while (!reports.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    assertEquals(
+      reports.map(({ functionName, code, severity }) => ({ functionName, code, severity })),
+      [{ functionName: "save-thing", code: "DIRECT_CALL_UNAVAILABLE", severity: "warning" }],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    setEdgeErrorTransportForTests(null);
   }
 });
