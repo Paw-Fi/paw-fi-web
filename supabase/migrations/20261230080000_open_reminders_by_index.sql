@@ -1,7 +1,7 @@
 -- Confirming a recurring payment no longer reads every reminder ever sent.
 --
 -- Confirming, skipping, ending, deleting or changing a recurring payment takes
--- back its reminders that were not sent yet (twelve functions, all with
+-- back its reminders that were not sent yet (eleven functions, all with
 -- "is_sent is false"). The two partial indexes on open notifications say
 -- "is_sent = false", which PostgreSQL 15 does not recognise as the same, so each
 -- time all 13,040 reminders were read, 25 MB: 7 ms, and 426 ms when they were
