@@ -152,11 +152,16 @@ async function switchToYearly(options) {
 }
 
 const toCheckout = [{ to: "/checkout", search: { plan: "plus", billing: "yearly", trial: "false" } }];
+// The review of a running subscription, as preview-subscription-change answers it.
+const reviewOfYearly = {
+  action: "update_subscription", billingBehavior: "immediate", currentPlan: "plus", newPlan: "plus", newBillingInterval: "yearly",
+  immediateCharge: 7999, currency: "usd",
+};
 const noSuccess = (seen) => assert.deepEqual(seen.toasts.filter((toast) => toast.startsWith("success")), []);
 
 test("a plan change the server answers with 'go to checkout' opens checkout instead of saying it was changed", async () => {
   const seen = await switchToYearly({
-    previewAnswer: { action: "update_subscription", billingBehavior: "immediate", currentPlan: "plus", newPlan: "plus" },
+    previewAnswer: reviewOfYearly,
     changeAnswer: { action: "redirect_to_checkout", url: "https://moneko.io/checkout?plan=plus&billing=yearly" },
   });
   assert.deepEqual(seen.changes, [["plus", "yearly"]]);
@@ -166,7 +171,7 @@ test("a plan change the server answers with 'go to checkout' opens checkout inst
 
 test("a link in the answer is never opened as it is: checkout is reached inside the site", async () => {
   const seen = await switchToYearly({
-    previewAnswer: { action: "update_subscription", billingBehavior: "immediate", currentPlan: "plus", newPlan: "plus" },
+    previewAnswer: reviewOfYearly,
     changeAnswer: { action: "redirect_to_checkout", url: "https://evil.example/checkout" },
   });
   assert.deepEqual(seen.navigations, toCheckout);
@@ -216,9 +221,51 @@ test("checkout opens with the billing period that was reviewed, not one picked w
   assert.equal(seen.dialogWasShown, false);
 });
 
+const confirmReview = async ({ settle, find }) => {
+  const dialog = find((node) => node.type === "confirmation" && node.props.open);
+  assert.ok(dialog, "the reviewed amounts are on the page");
+  await dialog.props.onConfirm();
+  await settle();
+};
+
+test("Confirm changes the subscription to the reviewed plan after the cards were closed and opened again", async () => {
+  // The page keeps the review; the cards open again without a choice on them.
+  const cards = planCards({ waitingAnswer: reviewOfYearly, changeAnswer: { success: true } });
+  await cards.settle();
+  await confirmReview(cards);
+  assert.deepEqual(cards.seen.changes, [["plus", "yearly"]]);
+  assert.deepEqual(cards.seen.toasts, ["success: Your subscription has been updated."]);
+});
+
+test("Confirm changes to the billing period whose amounts were shown, not one picked while the review was on its way", async () => {
+  const cards = planCards({ previewAnswer: reviewOfYearly, answerLater: true, changeAnswer: { success: true } });
+  await cards.settle();
+  await cards.billingPeriod("Yearly");
+  await cards.review();
+  await cards.billingPeriod("Monthly");
+  await cards.arrive();
+  await confirmReview(cards);
+  assert.deepEqual(cards.seen.previews, [["plus", "yearly"]]);
+  assert.deepEqual(cards.seen.changes, [["plus", "yearly"]]);
+});
+
+test("a confirmed change that needs a new purchase opens checkout with the reviewed billing period", async () => {
+  const cards = planCards({
+    previewAnswer: reviewOfYearly, answerLater: true, changeAnswer: { action: "redirect_to_checkout" },
+  });
+  await cards.settle();
+  await cards.billingPeriod("Yearly");
+  await cards.review();
+  await cards.billingPeriod("Monthly");
+  await cards.arrive();
+  await confirmReview(cards);
+  assert.deepEqual(cards.seen.navigations, toCheckout);
+  noSuccess(cards.seen);
+});
+
 test("a change that Stripe made still closes with the success message and stays on the page", async () => {
   const seen = await switchToYearly({
-    previewAnswer: { action: "update_subscription", billingBehavior: "immediate", currentPlan: "plus", newPlan: "plus" },
+    previewAnswer: reviewOfYearly,
     changeAnswer: { success: true, isUpgrade: false },
   });
   assert.deepEqual(seen.changes, [["plus", "yearly"]]);

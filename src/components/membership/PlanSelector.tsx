@@ -219,16 +219,19 @@ export function PlanSelector({
   };
 
   const handleConfirmChange = async () => {
-    if (!selectedPlan || !previewData) return;
+    if (!previewData) return;
+    // Only what was reviewed is changed: the plan and billing period the
+    // answer names, whose amounts the dialog shows.
+    const { newPlan, newBillingInterval } = previewData;
 
     try {
-      const answer = await onChangePlan(selectedPlan, billingInterval);
+      const answer = await onChangePlan(newPlan, newBillingInterval);
       setShowConfirmDialog(false);
       resetPreview();
       setSelectedPlan(null);
 
       if (needsCheckout(answer)) {
-        goToCheckout(selectedPlan);
+        goToCheckout(newPlan, newBillingInterval);
         return;
       }
 

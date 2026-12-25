@@ -193,6 +193,8 @@ for (const [who, currency, country, monthly, yearly] of [
       [preview.body.currency, preview.body.futureRecurringAmount, preview.body.immediateCharge],
       [currency, yearly, yearly - 200],
     );
+    // The membership page's Confirm sends exactly the plan and period named here.
+    assert.deepEqual([preview.body.newPlan, preview.body.newBillingInterval], ["plus", "yearly"]);
 
     const change = await user.change("yearly");
     assert.equal(change.status, 200, JSON.stringify(change.body));
