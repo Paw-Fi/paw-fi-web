@@ -925,6 +925,137 @@ function requireWalletCaptureClaimId(claimId: string | null): string {
   return claimId;
 }
 
+/**
+ * Work the answer does not wait for. It must handle its own failures. A
+ * runtime that cannot stay alive after the answer finishes the work first.
+ */
+async function finishAfterAnswer(work: Promise<unknown>): Promise<void> {
+  const runtime = (
+    globalThis as {
+      EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
+    }
+  ).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(work);
+  else await work;
+}
+
+// ─── Merchant identity ──────────────────────────────────────────────────────
+
+/**
+ * The canonical identity (logo) of the capture's explicit merchant, or null.
+ * Notification/statement text remains raw evidence and must never be sent to
+ * merchant discovery as a guessed business name. A failure is no identity.
+ */
+async function identifyCaptureMerchant(params: {
+  supabase: any;
+  userId: string;
+  tx: TransactionPayload;
+  merchant: string;
+  isNotificationCapture: boolean;
+  captureSource: string;
+  transactionType: "expense" | "income";
+  currency: string;
+  date: string;
+  preferredTimezone: string | null;
+  deadlineAt: number;
+}): Promise<AnalyzedMerchantIdentity | null> {
+  const { tx, isNotificationCapture, captureSource } = params;
+  try {
+    const sourceText = isNotificationCapture
+      ? (tx.merchantSourceText ?? "")
+      : [tx.merchantName, tx.rawMerchant, tx.note]
+          .filter((value) => typeof value === "string" && value.trim())
+          .join("\n");
+    const [analyzed] = await enrichSourceVerifiedMerchantItems({
+      deadlineAt: params.deadlineAt,
+      body: { text: sourceText },
+      items: [
+        {
+          merchant: params.merchant,
+          amount: tx.amount,
+          currency: params.currency,
+          date: params.date,
+          type: params.transactionType,
+        },
+      ],
+      merchantContext: {
+        supabase: params.supabase,
+        userId: params.userId,
+        logoDevSecretKey: readRuntimeEnv("LOGO_DEV_SECRET_KEY") ?? "",
+        preferredTimezone: params.preferredTimezone ?? undefined,
+        autoResolveCandidates: true,
+      },
+    });
+    const merchantId = sanitizeUuid(
+      typeof analyzed.merchant_id === "string" ? analyzed.merchant_id : null,
+    );
+    if (!merchantId || analyzed.merchant_auto_resolution_blocked === true) {
+      return null;
+    }
+    return {
+      merchantId,
+      merchantDomain:
+        typeof analyzed.merchant_domain === "string"
+          ? analyzed.merchant_domain
+          : null,
+      merchantStructuredName:
+        typeof analyzed.merchant_structured_name === "string"
+          ? analyzed.merchant_structured_name
+          : null,
+      merchantResolutionSource:
+        typeof analyzed.merchant_resolution_source === "string"
+          ? analyzed.merchant_resolution_source
+          : null,
+    };
+  } catch (_) {
+    console.warn(
+      "[save-wallet-transaction] Optional merchant enrichment failed; continuing without canonical identity",
+      isNotificationCapture
+        ? { captureSource, redacted: true }
+        : { captureSource },
+    );
+    return null;
+  }
+}
+
+/**
+ * Gives a saved capture the identity that was not known yet when it was
+ * saved. Only while the transaction is as it was saved: one whose merchant
+ * was edited, that has an identity by now or that was deleted stays as it is.
+ * The database lifts the capture's abstention together with this change.
+ */
+async function addMerchantIdentity(params: {
+  supabase: any;
+  userId: string;
+  expenseId: string;
+  merchant: string;
+  identity: AnalyzedMerchantIdentity;
+  structuredName: string;
+  captureSource: string;
+}): Promise<void> {
+  try {
+    const { error } = await params.supabase
+      .from("expenses")
+      .update({
+        merchant_id: params.identity.merchantId,
+        merchant_structured_name: params.structuredName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", params.expenseId)
+      .eq("user_id", params.userId)
+      .eq("merchant", params.merchant)
+      .eq("user_overrides->>merchant_auto_resolution_blocked", "true")
+      .is("merchant_id", null)
+      .is("deleted_at", null);
+    if (error) throw error;
+  } catch (_) {
+    console.warn(
+      "[save-wallet-transaction] Optional merchant identity not stored; capture remains saved",
+      { captureSource: params.captureSource },
+    );
+  }
+}
+
 // ─── Shared semantic category classification ──────────────────────────────
 
 /**
@@ -1317,11 +1448,96 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       tx.currencyEvidenceType = null;
     }
 
+    const requestedIsPortfolio = body.isPortfolio === true;
+    const requestedHouseholdId = sanitizeUuid(body.householdId);
+    const bodyRecord = body as unknown as Record<string, unknown>;
+    const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
+      bodyRecord,
+      "accountId",
+    );
+    const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
+      bodyRecord,
+      "account_id",
+    );
+    const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
+    const requestedAccountIdRaw = hasCamelAccountId
+      ? bodyRecord.accountId
+      : hasSnakeAccountId
+        ? bodyRecord.account_id
+        : undefined;
+    const requestedAccountId =
+      requestedAccountIdRaw == null ||
+      String(requestedAccountIdRaw).trim().length === 0
+        ? null
+        : sanitizeUuid(String(requestedAccountIdRaw));
+
+    // What the checks below read depends only on the caller and the request,
+    // so it is read together instead of one after another. Each result is
+    // applied in its place: every refusal and failure keeps its order.
+    const startRead = <T>(read: () => PromiseLike<T>): Promise<T> => {
+      const pending = Promise.resolve().then(read);
+      // A read that an earlier refusal makes unnecessary is never awaited.
+      pending.catch(() => undefined);
+      return pending;
+    };
+    const subscriptionRead = startRead(() =>
+      loadLatestSubscriptionForUser(supabase, userId),
+    );
+    const contactRead = startRead(() =>
+      supabase
+        .from("user_contacts")
+        .select(
+          "id, preferred_currency, preferred_timezone, wallet_capture_enabled",
+        )
+        .eq("user_id", userId)
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    );
+    const spaceReads = requestedHouseholdId
+      ? {
+          membership: startRead(() =>
+            supabase
+              .from("household_members")
+              .select("id")
+              .eq("household_id", requestedHouseholdId)
+              .eq("user_id", userId)
+              .maybeSingle(),
+          ),
+          split: requestedIsPortfolio
+            ? null
+            : {
+                members: startRead(() =>
+                  supabase
+                    .from("household_members")
+                    .select("user_id")
+                    .eq("household_id", requestedHouseholdId),
+                ),
+                settings: startRead(() =>
+                  fetchHouseholdAutoSplitSettings(
+                    supabase,
+                    requestedHouseholdId,
+                  ),
+                ),
+              },
+        }
+      : null;
+    const walletReads = requestedAccountId
+      ? {
+          inScope: startRead(() =>
+            assertAccountInScope(supabase, requestedAccountId, {
+              userId,
+              householdId: requestedHouseholdId,
+            }),
+          ),
+          account: startRead(() =>
+            getAccountOrNull(supabase, requestedAccountId),
+          ),
+        }
+      : null;
+
     try {
-      const subscription = await loadLatestSubscriptionForUser(
-        supabase,
-        userId,
-      );
+      const subscription = await subscriptionRead;
       if (!hasPlusEntitlement(subscription)) {
         try {
           await queueCapturePlusRequiredNotification({
@@ -1358,33 +1574,11 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
 
     // ── Normalize inputs ──────────────────────────────────────────────
     const amountCents = Math.round(tx.amount * 100);
-    const requestedIsPortfolio = body.isPortfolio === true;
-    const requestedHouseholdId = sanitizeUuid(body.householdId);
     // Where the capture is saved. It becomes Personal, with no wallet, when
     // the user is no longer in the requested Space.
     let isPortfolio = requestedIsPortfolio;
     let householdId = requestedHouseholdId;
     let leftSpace = false;
-    const bodyRecord = body as unknown as Record<string, unknown>;
-    const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
-      bodyRecord,
-      "accountId",
-    );
-    const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
-      bodyRecord,
-      "account_id",
-    );
-    const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
-    const requestedAccountIdRaw = hasCamelAccountId
-      ? bodyRecord.accountId
-      : hasSnakeAccountId
-        ? bodyRecord.account_id
-        : undefined;
-    const requestedAccountId =
-      requestedAccountIdRaw == null ||
-      String(requestedAccountIdRaw).trim().length === 0
-        ? null
-        : sanitizeUuid(String(requestedAccountIdRaw));
     if (
       hasRequestedAccountId &&
       requestedAccountIdRaw != null &&
@@ -1411,13 +1605,9 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       defaultConfig: null,
     };
     let requiresHouseholdSplit = false;
-    if (householdId) {
-      const { data: membership, error: membershipError } = await supabase
-        .from("household_members")
-        .select("id")
-        .eq("household_id", householdId)
-        .eq("user_id", userId)
-        .maybeSingle();
+    if (householdId && spaceReads) {
+      const { data: membership, error: membershipError } =
+        await spaceReads.membership;
 
       if (membershipError) {
         await reportCaptureServerFailure({
@@ -1470,19 +1660,14 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     }
 
     if (householdId) {
-      if (!isPortfolio) {
-        const { data: members, error: membersError } = await supabase
-          .from("household_members")
-          .select("user_id")
-          .eq("household_id", householdId);
+      if (spaceReads?.split) {
+        const { data: members, error: membersError } =
+          await spaceReads.split.members;
 
         householdMembers =
           membersError || !Array.isArray(members) ? [] : members;
         if (!membersError && householdMembers.length > 0) {
-          householdAutoSplitSettings = await fetchHouseholdAutoSplitSettings(
-            supabase,
-            householdId,
-          );
+          householdAutoSplitSettings = await spaceReads.split.settings;
         }
       }
 
@@ -1512,14 +1697,9 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
 
     let accountId: string | null = null;
     let selectedAccountCurrency: string | null = null;
-    if (requestedAccountId) {
-      const isAccountInScope =
-        !leftSpace &&
-        (await assertAccountInScope(supabase, requestedAccountId, {
-          userId,
-          householdId,
-        }));
-      const account = await getAccountOrNull(supabase, requestedAccountId);
+    if (walletReads) {
+      const isAccountInScope = !leftSpace && (await walletReads.inScope);
+      const account = await walletReads.account;
       if (isAccountInScope) {
         accountId = requestedAccountId;
         selectedAccountCurrency =
@@ -1551,15 +1731,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     let preferredCurrency: string | null = null;
     let preferredTimezone: string | null = null;
     {
-      const { data: contact, error: contactError } = await supabase
-        .from("user_contacts")
-        .select(
-          "id, preferred_currency, preferred_timezone, wallet_capture_enabled",
-        )
-        .eq("user_id", userId)
-        .order("id", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: contact, error: contactError } = await contactRead;
 
       if (contactError) {
         console.error(
@@ -1805,11 +1977,15 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     }
 
     if (accountId) {
-      const isAccountCurrencyInScope = await assertAccountInScope(
-        supabase,
-        accountId,
-        { userId, householdId, currency },
-      );
+      // Of the requested wallet only the currency is left to check.
+      const isAccountCurrencyInScope =
+        accountId === requestedAccountId
+          ? selectedAccountCurrency === currency
+          : await assertAccountInScope(supabase, accountId, {
+              userId,
+              householdId,
+              currency,
+            });
       if (!isAccountCurrencyInScope) {
         return errorResponse(
           "Provided accountId does not belong to this scope or currency",
@@ -2080,10 +2256,31 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       );
     }
 
-    // ── Category resolution ───────────────────────────────────────────
-    // Optional merchant/logo work shares the categorization envelope rather than
-    // adding up to 20 seconds before persistence (native iOS requests allow 25s).
     const enrichmentDeadlineAt = Date.now() + WALLET_CATEGORIZATION_TIMEOUT_MS;
+    // ── Merchant identity ─────────────────────────────────────────────
+    // Deduplication claims have already succeeded above, so retries and known
+    // duplicates do not consume merchant-search quota. The optional logo is
+    // looked up next to the category and never holds up the save: what is not
+    // known by then is added to the saved transaction.
+    let knownMerchantIdentity = null as AnalyzedMerchantIdentity | null;
+    const merchantLookup =
+      structuredMerchantForStorage && shouldResolveStructuredMerchant
+        ? identifyCaptureMerchant({
+            supabase,
+            userId,
+            tx,
+            merchant: structuredMerchantForStorage,
+            isNotificationCapture,
+            captureSource,
+            transactionType,
+            currency,
+            date: normalizedDate,
+            preferredTimezone,
+            deadlineAt: enrichmentDeadlineAt,
+          }).then((identity) => (knownMerchantIdentity = identity))
+        : null;
+
+    // ── Category resolution ───────────────────────────────────────────
     // Step 1: Load user category context (custom categories, preferences, remaps)
     let resolvedCategory = "other";
     let categoryResolutionOrigin = "context_unavailable";
@@ -2235,14 +2432,19 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
           allowed: supportedCategories,
         } as const;
         const verifiedHint = categoryHintVerified ? hint : null;
+        const readConfirmedCategory = () =>
+          fetchConfirmedCategoryForDescription({ ...lookup, description });
         // The verified source may have since been hidden; only the target has
         // to be in the current catalog for an existing rule to apply.
-        const upstreamRemap = verifiedHint
-          ? await fetchCategoryRemapTarget({
-              ...lookup,
-              category: verifiedHint,
-            })
+        const upstreamRead = verifiedHint
+          ? startRead(() =>
+              fetchCategoryRemapTarget({ ...lookup, category: verifiedHint }),
+            )
           : null;
+        const confirmedRead = verifiedHint
+          ? startRead(readConfirmedCategory)
+          : null;
+        const upstreamRemap = await upstreamRead;
         const useVerifiedHint =
           verifiedHint !== null &&
           (upstreamRemap !== null ||
@@ -2296,10 +2498,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
             : null);
         const confirmedCategory =
           remapped === null
-            ? await fetchConfirmedCategoryForDescription({
-                ...lookup,
-                description,
-              })
+            ? await (confirmedRead ?? readConfirmedCategory())
             : null;
         resolvedCategory = remapped ?? confirmedCategory ?? aiCategory;
         categoryResolutionOrigin =
@@ -2360,78 +2559,12 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       );
     }
 
-    // Deduplication claims have already succeeded above, so retries and known
-    // duplicates do not consume merchant-search quota. Resolve only the
-    // explicit semantic merchant. Notification/statement text
-    // remains raw evidence and must never be sent to merchant discovery as a
-    // guessed business name. Failures are non-blocking so optional logo
-    // enrichment can never prevent an otherwise valid capture from saving.
-    let resolvedMerchantIdentity: AnalyzedMerchantIdentity | null = null;
-    let merchantAutoResolutionBlocked = true;
-    if (structuredMerchantForStorage && shouldResolveStructuredMerchant) {
-      try {
-        const sourceText = isNotificationCapture
-          ? (tx.merchantSourceText ?? "")
-          : [tx.merchantName, tx.rawMerchant, tx.note]
-              .filter((value) => typeof value === "string" && value.trim())
-              .join("\n");
-        const [analyzed] = await enrichSourceVerifiedMerchantItems({
-          deadlineAt: enrichmentDeadlineAt,
-          body: { text: sourceText },
-          items: [
-            {
-              merchant: structuredMerchantForStorage,
-              amount: tx.amount,
-              currency,
-              date: normalizedDate,
-              type: transactionType,
-            },
-          ],
-          merchantContext: {
-            supabase,
-            userId,
-            logoDevSecretKey: readRuntimeEnv("LOGO_DEV_SECRET_KEY") ?? "",
-            preferredTimezone: preferredTimezone ?? undefined,
-            autoResolveCandidates: true,
-          },
-        });
-        const merchantId = sanitizeUuid(
-          typeof analyzed.merchant_id === "string"
-            ? analyzed.merchant_id
-            : null,
-        );
-        if (merchantId && analyzed.merchant_auto_resolution_blocked !== true) {
-          resolvedMerchantIdentity = {
-            merchantId,
-            merchantDomain:
-              typeof analyzed.merchant_domain === "string"
-                ? analyzed.merchant_domain
-                : null,
-            merchantStructuredName:
-              typeof analyzed.merchant_structured_name === "string"
-                ? analyzed.merchant_structured_name
-                : null,
-            merchantResolutionSource:
-              typeof analyzed.merchant_resolution_source === "string"
-                ? analyzed.merchant_resolution_source
-                : null,
-          };
-          merchantAutoResolutionBlocked = false;
-        }
-      } catch (_) {
-        console.warn(
-          "[save-wallet-transaction] Optional merchant enrichment failed; continuing without canonical identity",
-          isNotificationCapture
-            ? { captureSource, redacted: true }
-            : { captureSource },
-        );
-      }
-    }
-
     // ── Save transaction ──────────────────────────────────────────────
     // Build the complete split before the parent exists. A required split is
     // committed by one database RPC, so no observer can see a parent-only row.
     const transactionId = crypto.randomUUID();
+    const resolvedMerchantIdentity = knownMerchantIdentity;
+    const merchantAutoResolutionBlocked = resolvedMerchantIdentity === null;
     const merchantStructuredNameForStorage = merchantAutoResolutionBlocked
       ? null
       : (resolvedMerchantIdentity?.merchantStructuredName ??
@@ -2703,18 +2836,57 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       elapsedMs: Date.now() - captureStartedAt,
     });
 
-    // ── Ensure the category exists; predictions do not train memory ────
-    try {
-      await ensureUserCategory({
-        supabase,
-        userId,
-        categoryName: resolvedCategory,
-        transactionType,
-      });
-    } catch (categoryError) {
-      console.error(
-        "[save-wallet-transaction] Failed to ensure category (non-blocking):",
-        categoryError,
+    // The answer waits only for what a retry of this capture is answered from
+    // and for the category; the rest runs beside it and may end after it.
+    const acknowledge = async (
+      responseBody: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
+      const [storedResponse] = await Promise.all([
+        storeWalletCaptureIdempotencyResult(
+          supabase,
+          requireWalletCaptureClaimId(idempotencyClaimId),
+          requestIdempotencyKey,
+          userId,
+          responseBody,
+        ),
+        finalizeWalletCaptureEvent(
+          supabase,
+          captureEventClaimId,
+          expense.id,
+          responseBody,
+        ),
+        // The category exists; predictions do not train memory.
+        ensureUserCategory({
+          supabase,
+          userId,
+          categoryName: resolvedCategory,
+          transactionType,
+        }).catch((categoryError: unknown) => {
+          console.error(
+            "[save-wallet-transaction] Failed to ensure category (non-blocking):",
+            categoryError,
+          );
+        }),
+      ]);
+      return storedResponse;
+    };
+    const afterAnswer: Promise<unknown>[] = [];
+    if (merchantLookup && !resolvedMerchantIdentity) {
+      afterAnswer.push(
+        merchantLookup.then(
+          (identity) =>
+            identity &&
+            addMerchantIdentity({
+              supabase,
+              userId,
+              expenseId: transactionId,
+              merchant: expense.merchant ?? merchantForStorage,
+              identity,
+              structuredName:
+                identity.merchantStructuredName ?? structuredMerchantForStorage!,
+              captureSource,
+            }),
+        ),
       );
     }
 
@@ -2739,81 +2911,83 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
           resolvedCategory,
         },
       };
-      const storedResponse = await storeWalletCaptureIdempotencyResult(
-        supabase,
-        requireWalletCaptureClaimId(idempotencyClaimId),
-        requestIdempotencyKey,
-        userId,
-        responseBody,
-      );
-      await finalizeWalletCaptureEvent(
-        supabase,
-        captureEventClaimId,
-        expense.id,
-        storedResponse,
-      );
-      if (transactionType === "expense" && body.suppressNotification !== true) {
-        await sendWalletPocketNotificationBestEffort({
-          supabase,
-          userId,
-          householdId,
-          isPortfolio,
-          amountCents,
-          currency,
-          category: resolvedCategory,
-          dateYmd: normalizedDate,
-          expenseId: expense.id,
-        });
-      }
+      const confirmOnPhone = async () => {
+        if (transactionType === "expense" && body.suppressNotification !== true) {
+          await sendWalletPocketNotificationBestEffort({
+            supabase,
+            userId,
+            householdId,
+            isPortfolio,
+            amountCents,
+            currency,
+            category: resolvedCategory,
+            dateYmd: normalizedDate,
+            expenseId: expense.id,
+          });
+        }
+      };
+      afterAnswer.push(confirmOnPhone());
+      const storedResponse = await acknowledge(responseBody);
+      await finishAfterAnswer(Promise.allSettled(afterAnswer));
       return successResponse(storedResponse);
     }
 
-    if (householdId && requiresHouseholdSplit) {
-      if (!isNotificationCapture) {
-        let actorName: string | null = null;
-        try {
-          const { data: appUser } = await supabase
-            .from("users")
-            .select("full_name")
-            .eq("id", userId)
-            .maybeSingle();
-          if (
-            appUser?.full_name &&
-            String(appUser.full_name).trim().length > 0
-          ) {
-            actorName = appUser.full_name as string;
+    const notifyMembers = async () => {
+      if (householdId && requiresHouseholdSplit) {
+        if (!isNotificationCapture) {
+          let actorName: string | null = null;
+          try {
+            const { data: appUser } = await supabase
+              .from("users")
+              .select("full_name")
+              .eq("id", userId)
+              .maybeSingle();
+            if (
+              appUser?.full_name &&
+              String(appUser.full_name).trim().length > 0
+            ) {
+              actorName = appUser.full_name as string;
+            }
+          } catch (_) {
+            /* non-critical */
           }
-        } catch (_) {
-          /* non-critical */
-        }
 
-        const { error: notifyError } = await notifyHouseholdTransactionMembers(
-          supabase,
-          {
-            p_household_id: householdId,
-            p_expense_id: expense.id,
-            p_actor_user_id: userId,
-            p_event_type:
-              transactionType === "income" ? "income_added" : "expense_added",
-            p_expense_data: {
-              actor_name: actorName,
-              amount_cents: amountCents,
-              currency,
-              category: resolvedCategory,
-              note: description,
-              is_recurring: isRecurring,
+          const { error: notifyError } = await notifyHouseholdTransactionMembers(
+            supabase,
+            {
+              p_household_id: householdId,
+              p_expense_id: expense.id,
+              p_actor_user_id: userId,
+              p_event_type:
+                transactionType === "income" ? "income_added" : "expense_added",
+              p_expense_data: {
+                actor_name: actorName,
+                amount_cents: amountCents,
+                currency,
+                category: resolvedCategory,
+                note: description,
+                is_recurring: isRecurring,
+              },
             },
-          },
-        );
-
-        if (notifyError) {
-          console.error(
-            "[save-wallet-transaction] Error notifying household:",
-            notifyError,
           );
+
+          if (notifyError) {
+            console.error(
+              "[save-wallet-transaction] Error notifying household:",
+              notifyError,
+            );
+          }
         }
       }
-    }
+    };
+    afterAnswer.push(
+      notifyMembers().catch((notifyError: unknown) => {
+        console.error(
+          "[save-wallet-transaction] Error notifying household:",
+          notifyError,
+        );
+      }),
+    );
 
     // ── Success response ──────────────────────────────────────────────
     const responseBody = {
@@ -2832,34 +3006,24 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
         resolvedCategory,
       },
     };
-    const storedResponse = await storeWalletCaptureIdempotencyResult(
-      supabase,
-      requireWalletCaptureClaimId(idempotencyClaimId),
-      requestIdempotencyKey,
-      userId,
-      responseBody,
-    );
-    await finalizeWalletCaptureEvent(
-      supabase,
-      captureEventClaimId,
-      responseExpense.id,
-      storedResponse,
-    );
-
-    if (transactionType === "expense" && body.suppressNotification !== true) {
-      await sendWalletPocketNotificationBestEffort({
-        supabase,
-        userId,
-        householdId,
-        isPortfolio,
-        amountCents,
-        currency,
-        category: resolvedCategory,
-        dateYmd: normalizedDate,
-        expenseId: responseExpense.id,
-      });
-    }
-
+    const confirmOnPhone = async () => {
+      if (transactionType === "expense" && body.suppressNotification !== true) {
+        await sendWalletPocketNotificationBestEffort({
+          supabase,
+          userId,
+          householdId,
+          isPortfolio,
+          amountCents,
+          currency,
+          category: resolvedCategory,
+          dateYmd: normalizedDate,
+          expenseId: responseExpense.id,
+        });
+      }
+    };
+    afterAnswer.push(confirmOnPhone());
+    const storedResponse = await acknowledge(responseBody);
+    await finishAfterAnswer(Promise.allSettled(afterAnswer));
     return successResponse(storedResponse);
   } catch (error) {
     console.error("[save-wallet-transaction] Unhandled error:", {
