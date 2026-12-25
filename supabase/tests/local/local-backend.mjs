@@ -7,6 +7,7 @@ import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
+import { missingMobileBuildInputs } from "./mobile-build-inputs.mjs";
 
 const modes = ["all", "database", "integration", "contracts", "regression", "migrations", "inventory", "clients"];
 const mode = process.argv[2] ?? "all";
@@ -274,10 +275,13 @@ try {
         MONEKO_LOCAL_EMAIL: fixture.email,
         MONEKO_LOCAL_PASSWORD: fixture.password,
       };
-      if (!focused || focus.has("mobile")) await check("Mobile client contract", () =>
-        run("flutter", ["test", "--no-pub", "tool/local_backend"], {
+      if (!focused || focus.has("mobile")) await check("Mobile client contract", () => {
+        const missing = missingMobileBuildInputs(join(workspace, "moneko-mobile"));
+        if (missing) throw new Error(missing);
+        return run("flutter", ["test", "--no-pub", "tool/local_backend"], {
           cwd: join(workspace, "moneko-mobile"), extraEnv, timeoutMs: 20 * 60_000,
-        }));
+        });
+      });
       if (!focused || focus.has("desktop")) {
         // Every Desktop live contract script: src/test-support/local-*-contract.ts.
         const desktopSupport = join(workspace, "moneko-desktop", "src", "test-support");
