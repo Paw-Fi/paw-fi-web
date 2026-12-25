@@ -243,6 +243,9 @@ test("(b) the internal service's categoryHintVerified still skips the model", as
     "select user_hidden_transaction_categories",
     ...(!PRODUCTION ? ["select user_category_remaps"] : []),
     "select user_category_remaps",
+    // Read beside the rule, which wins: without one the save does not wait
+    // for another round trip.
+    ...(!PRODUCTION ? ["select user_category_preferences"] : []),
   ]);
 
   const withoutRule = await walletCapture();
@@ -738,7 +741,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
 
   const shared = await walletCapture({ memberships: [{ household_id: HOUSEHOLD, user_id: USER }] });
   assert.equal((await shared.capture({ householdId: HOUSEHOLD })).status, 200);
-  assert.deepEqual(trips(shared.db), [
+  const oneByOne = [
     "auth getUser",
     "select subscriptions",
     "select household_members",
@@ -756,7 +759,30 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "select household_members",
     "update idempotency_keys",
     "rpc finalize_android_wallet_capture_event",
-  ]);
+  ];
+  // Deliberate change: what needs nothing from each other starts together, and
+  // the members are told after the answer. The calls themselves are the same.
+  const together = [
+    "auth getUser",
+    "select subscriptions",
+    "select user_contacts",
+    "select household_members",
+    "select household_members",
+    "select households",
+    "rpc resolve_default_account",
+    "insert idempotency_keys",
+    "rpc claim_wallet_capture_event_v3",
+    ...WALLET_CATEGORY_TRIPS,
+    "rpc households_create_transaction_with_split_v1",
+    "update expenses",
+    "select users",
+    "update idempotency_keys",
+    "rpc finalize_android_wallet_capture_event",
+    "select expense_split_groups",
+    "select household_members",
+  ];
+  assert.deepEqual(trips(shared.db), PRODUCTION ? oneByOne : together);
+  assert.deepEqual([...together].sort(), [...oneByOne].sort());
   assertNothingNew(shared.db);
   assert.equal(shared.categoryModelCalls().length, 1);
 });
