@@ -523,22 +523,3 @@ export async function splitPdfBase64IntoChunks(
     return null;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Error detection
-// ---------------------------------------------------------------------------
-
-/**
- * Checks if an error message indicates a PDF page limit exceeded error
- * from the Gemini model.
- */
-export function isPdfPageLimitErrorMessage(message: string): boolean {
-  const lowered = message.toLowerCase();
-  return (
-    (lowered.includes("pdf") && lowered.includes("5 page")) ||
-    (lowered.includes("pdf") && lowered.includes("page limit")) ||
-    lowered.includes("maximum number of pages") ||
-    lowered.includes("too many pages") ||
-    lowered.includes("document exceeds page limit")
-  );
-}

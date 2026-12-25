@@ -249,7 +249,7 @@ export function resolveCurrencyMarker(params: {
 }
 
 // Digit characters of every decimal numbering system the runtime knows.
-const DIGITS: ReadonlySet<string> = (() => {
+function readDigits(): ReadonlySet<string> {
   const digits = new Set<string>();
   for (const system of Intl.supportedValuesOf("numberingSystem")) {
     try {
@@ -263,7 +263,14 @@ const DIGITS: ReadonlySet<string> = (() => {
     }
   }
   return digits;
-})();
+}
+
+// Read at the first use: most requests of the functions that load this module
+// never look for an amount in a text.
+let digits: ReadonlySet<string> | null = null;
+function isDigit(char: string | undefined): boolean {
+  return char !== undefined && (digits ??= readDigits()).has(char);
+}
 
 // Separators written inside or around amounts.
 const AMOUNT_SEPARATORS: ReadonlySet<string> = new Set([
@@ -277,7 +284,7 @@ const AMOUNT_SEPARATORS: ReadonlySet<string> = new Set([
   "+",
 ]);
 
-const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
+let wordSegmenter: Intl.Segmenter | null = null;
 
 // Decimal and grouping separators written inside an amount.
 const NUMBER_SEPARATORS: ReadonlySet<string> = new Set([
@@ -299,7 +306,7 @@ function nearbyDigit(chars: string[], from: number, step: 1 | -1): number {
     ) {
       return -1;
     }
-    if (DIGITS.has(char)) return at;
+    if (isDigit(char)) return at;
   }
   return -1;
 }
@@ -321,7 +328,7 @@ function transactionAmountLocator(
     ? comparableChars(context.evidence.trim()).chars
     : [];
   const spans: Array<[number, number]> = [];
-  if (quote.some((char) => DIGITS.has(char))) {
+  if (quote.some((char) => isDigit(char))) {
     for (let at = 0; at + quote.length <= chars.length; at += 1) {
       if (quote.every((char, offset) => chars[at + offset] === char)) {
         spans.push([at, at + quote.length]);
@@ -361,9 +368,9 @@ function isMoneyShaped(number: string): boolean {
 // between them ("250,00", "1.234,56", "१२०").
 function numberAt(chars: string[], digitAt: number): string {
   const within = (at: number) =>
-    DIGITS.has(chars[at]) ||
+    isDigit(chars[at]) ||
     (NUMBER_SEPARATORS.has(chars[at]) &&
-      DIGITS.has(chars[at - 1]) && DIGITS.has(chars[at + 1]));
+      isDigit(chars[at - 1]) && isDigit(chars[at + 1]));
   let start = digitAt;
   while (start > 0 && within(start - 1)) start -= 1;
   let end = digitAt + 1;
@@ -378,8 +385,9 @@ function isCasedLetter(char: string | undefined): boolean {
 
 // A letter of any script; digits are not letters.
 function isLetter(char: string | undefined): boolean {
-  if (!char || DIGITS.has(char)) return false;
+  if (!char || isDigit(char)) return false;
   if (char.toLowerCase() !== char.toUpperCase()) return true;
+  wordSegmenter ??= new Intl.Segmenter("und", { granularity: "word" });
   const [segment] = wordSegmenter.segment(char);
   return segment?.isWordLike === true;
 }
@@ -402,7 +410,7 @@ export function withoutAmounts(value: unknown): string {
   if (typeof value !== "string") return "";
   return [...value.normalize("NFKC").toUpperCase()]
     .filter((char) =>
-      char.trim() !== "" && !DIGITS.has(char) && !AMOUNT_SEPARATORS.has(char)
+      char.trim() !== "" && !isDigit(char) && !AMOUNT_SEPARATORS.has(char)
     )
     .join("");
 }
@@ -460,7 +468,7 @@ export function findCurrencyMarkers(
       if (!standsAlone) continue;
       const counts = isSign || !isTransactionAmount ||
         (markerChars.length === 1 && isCasedLetter(markerChars[0])
-          ? DIGITS.has(chars[end]) && isTransactionAmount(end)
+          ? isDigit(chars[end]) && isTransactionAmount(end)
           : [nearbyDigit(chars, at - 1, -1), nearbyDigit(chars, end, 1)]
             .some((digit) => digit !== -1 && isTransactionAmount(digit)));
       if (counts) {
@@ -484,7 +492,7 @@ function comparableChars(
     const pieces = MARKER_VARIANTS[original] === "FR"
       ? ["F", "R"]
       : [...original.normalize("NFKC").toUpperCase()];
-    const sign = !isLetter(original) && !DIGITS.has(original);
+    const sign = !isLetter(original) && !isDigit(original);
     for (const piece of pieces) {
       chars.push(piece);
       fromSign.push(sign);

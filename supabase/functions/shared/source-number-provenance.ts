@@ -8,8 +8,10 @@
  * in words has no digits to find and is reported as not found.
  */
 
+const DECIMAL_DIGIT = /^\p{Nd}$/u;
+
 /** Every Unicode decimal digit the runtime's CLDR data knows, as 0-9. */
-const DIGIT_VALUES: Map<string, string> = (() => {
+function readDigitValues(): Map<string, string> {
   const values = new Map<string, string>();
   let systems: string[] = [];
   try {
@@ -31,7 +33,7 @@ const DIGIT_VALUES: Map<string, string> = (() => {
       // are left to the model: they are treated as an amount in words.
       if (
         new Set(digits).size === 10 &&
-        digits.every((digit) => /^\p{Nd}$/u.test(digit))
+        digits.every((digit) => DECIMAL_DIGIT.test(digit))
       ) {
         digits.forEach((digit, value) => values.set(digit, String(value)));
       }
@@ -39,11 +41,22 @@ const DIGIT_VALUES: Map<string, string> = (() => {
       // A numbering system the formatter cannot use contributes nothing.
     }
   }
-  for (let value = 0; value < 10; value++) {
-    values.set(String(value), String(value));
-  }
   return values;
-})();
+}
+
+let digitValues: Map<string, string> | null = null;
+
+/**
+ * A character's value 0-9, when it is a decimal digit of any script. Every
+ * function that knows currencies loads this module, so the table of the other
+ * scripts' digits, which takes long to read, waits for the first of them.
+ */
+function digitValue(char: string): string | undefined {
+  if (char >= "0" && char <= "9") return char;
+  if (!DECIMAL_DIGIT.test(char)) return undefined;
+  digitValues ??= readDigitValues();
+  return digitValues.get(char);
+}
 
 /**
  * The text's digits as runs of groups. Consecutive digits form a group; groups
@@ -54,7 +67,7 @@ function digitGroupRuns(text: string, maxGap: number): string[][] {
   let run: string[] = [];
   let gap = 0;
   for (const char of text.normalize("NFKC")) {
-    const digit = DIGIT_VALUES.get(char);
+    const digit = digitValue(char);
     if (digit === undefined) {
       gap += 1;
       continue;
@@ -88,7 +101,7 @@ export function sourceQuotes(source: string, excerpt: string): boolean {
 export function withAsciiDigits(text: string): string {
   let result = "";
   for (const char of text.normalize("NFKC")) {
-    result += DIGIT_VALUES.get(char) ?? char;
+    result += digitValue(char) ?? char;
   }
   return result;
 }
@@ -96,7 +109,7 @@ export function withAsciiDigits(text: string): string {
 /** True when the text contains a digit of any numbering system. */
 export function sourceHasNumber(text: string): boolean {
   for (const char of text.normalize("NFKC")) {
-    if (DIGIT_VALUES.has(char)) return true;
+    if (digitValue(char) !== undefined) return true;
   }
   return false;
 }
