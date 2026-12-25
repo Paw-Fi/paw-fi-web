@@ -80,6 +80,11 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
 
     const userId = authResult.userId!;
 
+    // The phone shows the plan and its dates only. The invoices, the payment
+    // method and the prices (all from Stripe) and the plan's features are for
+    // the membership page of the dashboard.
+    const planOnly = new URL(req.url).searchParams.get("details") === "plan";
+
     // The newest row of the user, and the subscription the database settles on.
     const [
       { data: directSubscription, error: directError },
@@ -202,7 +207,7 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
       );
     }
 
-    const featuresRead = startRead(() =>
+    const featuresRead = planOnly ? null : startRead(() =>
       supabase.rpc("get_subscription_plan_features", {
         p_plan: finalSubscription.plan,
       }),
@@ -237,6 +242,7 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
     // Bound household members may have legacy rows with the owner's copied
     // customer ID, but they must not see the owner's billing artifacts.
     if (
+      !planOnly &&
       provider === "stripe" &&
       finalSubscription.stripe_customer_id &&
       !isBorrowedHouseholdSubscription
@@ -302,7 +308,9 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
       }
     }
 
-    const { data: features, error: featuresError } = await featuresRead;
+    const { data: features, error: featuresError } = featuresRead
+      ? await featuresRead
+      : { data: null, error: null };
     if (featuresError) {
       reportEdgeFunctionErrorInBackground({
         functionName: "get-subscription",

@@ -36,7 +36,7 @@ const invoice = {
 };
 const features = [{ feature: "bank_sync", included: true, limit_value: null }];
 
-async function readSubscription(row, replies = {}, failedLoads = 0) {
+async function readSubscription(row, replies = {}, failedLoads = 0, path = "") {
   let clients = 0;
   const counted = await countRoundTrips(
     "get-subscription/index.ts",
@@ -66,8 +66,8 @@ async function readSubscription(row, replies = {}, failedLoads = 0) {
       }),
     },
   );
-  const read = () => counted.call(null, { method: "GET" });
-  return { ...(await read()), clients, again: read };
+  const read = (path = "") => counted.call(null, { method: "GET", path });
+  return { ...(await read(path)), clients, again: read };
 }
 const BOTH = ["rpc get_user_subscription", "select subscriptions"];
 const FEATURES = "rpc get_subscription_plan_features";
@@ -92,6 +92,30 @@ test("invoices and payment method come while the plan's features are read", asyn
   const recurring = await readSubscription({ ...withCustomer, stripe_subscription_id: "sub_1" });
   assert.deepEqual(recurring.steps, [SIGN_IN, BOTH, [FEATURES, "stripe invoices", "stripe subscription"]]);
   assert.equal(recurring.body.payment_method.last4, "4242");
+});
+
+test("the phone asks for the plan only: two waits, and never a word with Stripe", async () => {
+  // As most subscribers have it: Plus, paid in euros at the price of their country.
+  const row = { ...withCustomer, plan: "plus", stripe_subscription_id: "sub_1" };
+  const price = { id: "price_eur", unit_amount: null, recurring: { interval: "month" } };
+  const stripe = {
+    "stripe subscription": { currency: "eur", default_payment_method: null, items: { data: [{ price }] } },
+    "stripe prices": ({ args: [asked] }) =>
+      typeof asked === "string"
+        ? { ...price, currency_options: { eur: { unit_amount: 499 } } }
+        : { data: [{ id: "price_eur_year", currency: "eur", unit_amount: 3999 }] },
+  };
+  const page = await readSubscription(row, stripe);
+  assert.deepEqual(page.steps.slice(0, 3), [SIGN_IN, BOTH, [FEATURES, "stripe invoices", "stripe subscription"]]);
+  assert.ok(page.steps.length > 3, "the prices come one after the other");
+
+  const phone = await readSubscription(row, stripe, 0, "?details=plan");
+  assert.deepEqual([phone.status, phone.steps, phone.clients], [200, [SIGN_IN, BOTH], 0]);
+  // What the phone reads is the same; the rest is empty, not missing.
+  assert.deepEqual(phone.body.subscription, page.body.subscription);
+  assert.deepEqual(Object.keys(phone.body), Object.keys(page.body));
+  assert.deepEqual([phone.body.features, phone.body.payment_method, phone.body.invoices, phone.body.plan_prices], [null, null, [], null]);
+  assert.deepEqual((await readSubscription(null, {}, 0, "?details=plan")).body, (await readSubscription(null)).body);
 });
 
 test("a failing part of the subscription answers as before", async () => {
