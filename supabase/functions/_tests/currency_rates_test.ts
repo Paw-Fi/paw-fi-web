@@ -6,6 +6,7 @@ import {
   normalizeExchangeRatePayload,
   shouldRefreshCurrencyRates,
 } from "../shared/currency-rates.ts";
+import { CURRENCY_SYMBOLS } from "../shared/currency-symbols.ts";
 
 Deno.test("currency-rates: normalizes public USD rate payload", () => {
   const snapshot = normalizeExchangeRatePayload({
@@ -39,5 +40,40 @@ Deno.test("currency-rates: refreshes when snapshot is older than ttl", () => {
   assertEquals(
     shouldRefreshCurrencyRates({ fetchedAt: fresh, now, ttlHours: 12 }),
     false,
+  );
+});
+
+// What open.er-api.com quotes (sample answer in currency-rates/index.ts).
+const PROVIDER_CODES = (
+  "USD AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD " +
+  "BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLF CLP CNH CNY COP CRC CUP " +
+  "CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP FOK GBP GEL GGP GHS GIP " +
+  "GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS IMP INR IQD IRR ISK JEP JMD " +
+  "JOD JPY KES KGS KHR KID KMF KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD " +
+  "MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR " +
+  "NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG " +
+  "SEK SGD SHP SLE SLL SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP TRY TTD " +
+  "TVD TWD TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XCG XDR XOF XPF YER " +
+  "ZAR ZMW ZWG ZWL"
+).split(" ");
+
+Deno.test("currency-rates: every currency Moneko records gets a rate", () => {
+  // Without one, its amounts are left out of a total or added one to one.
+  const snapshot = normalizeExchangeRatePayload({
+    result: "success",
+    base_code: "USD",
+    rates: Object.fromEntries(PROVIDER_CODES.map((code) => [code, 2])),
+  });
+  assertEquals(
+    Object.keys(CURRENCY_SYMBOLS).filter((code) => !(snapshot.rates[code] > 0)),
+    [],
+  );
+  // What the provider quotes always wins.
+  assertEquals(
+    normalizeExchangeRatePayload({
+      base_code: "USD",
+      rates: { USD: 1, KPW: 130 },
+    }).rates.KPW,
+    130,
   );
 });

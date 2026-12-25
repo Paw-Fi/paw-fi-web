@@ -6,6 +6,11 @@ export interface CurrencyRateSnapshot {
   sourceUpdatedAt: string | null;
 }
 
+// Currencies Moneko records that the provider has no rate for, in units per
+// USD. Without a rate their amounts are left out of a total or added one to
+// one.
+const RATES_THE_PROVIDER_LACKS: Record<string, number> = { KPW: 900 };
+
 export function normalizeExchangeRatePayload(
   payload: unknown,
 ): CurrencyRateSnapshot {
@@ -44,6 +49,11 @@ export function normalizeExchangeRatePayload(
 
   if (rates[baseCurrency] == null) {
     rates[baseCurrency] = 1;
+  }
+  if (baseCurrency === "USD") {
+    for (const [code, rate] of Object.entries(RATES_THE_PROVIDER_LACKS)) {
+      rates[code] ??= rate;
+    }
   }
 
   const sourceUpdatedAt =
