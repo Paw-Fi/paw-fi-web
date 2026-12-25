@@ -716,7 +716,14 @@ Deno.test(
           body.p_range_end === "2026-10-30",
           "A September 30 clamped day-31 cycle ends October 30",
         );
-        return reply([]);
+        return reply([
+          {
+            type: "income",
+            category: "salary",
+            amount_cents: 90000,
+            date: "2026-10-25",
+          },
+        ]);
       }
       throw new Error(
         `Unexpected read or forbidden write: ${method} ${url.pathname}`,
@@ -785,6 +792,16 @@ Deno.test(
         assert(
           (suppliedContext.cash_flow as { recorded_income_cents: number })
             .recorded_income_cents === 50000,
+        );
+        assert(
+          body.suggestions.cash_flow.known_income_cents === 50000 &&
+            body.suggestions.cash_flow.funding_margin_after_carry_cents ===
+              50000 - body.suggestions.cash_flow.known_outflow_cents,
+          "Salary expected later this month is not money the user has",
+        );
+        assert(
+          (suppliedContext.upcoming_recurring_income as unknown[]).length === 1,
+          "Expected income is still named as upcoming",
         );
         assert(!JSON.stringify(suppliedContext).includes("merchant" + "_name"));
         assert(

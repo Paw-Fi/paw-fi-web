@@ -117,7 +117,8 @@ export function deriveKnownCashFlow(
     finiteCents(input.projectedRecurringExpenseCents),
   );
   const incomingCarry = finiteCents(input.incomingCarryCents);
-  const knownIncome = recordedIncome + projectedIncome;
+  // Forecasts never feed a total: income counts once it has arrived.
+  const knownIncome = recordedIncome;
   const knownOutflow = actualExpenses + projectedExpenses;
   const incomeMargin = knownIncome - knownOutflow;
   const knownFunding = knownIncome + incomingCarry;

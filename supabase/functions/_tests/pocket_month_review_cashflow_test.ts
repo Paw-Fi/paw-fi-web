@@ -128,8 +128,8 @@ Deno.test(
   () => {
     const result = deriveKnownCashFlow({
       dataStatus: "complete",
-      recordedIncomeCents: 180000,
-      projectedRecurringIncomeCents: 20000,
+      recordedIncomeCents: 200000,
+      projectedRecurringIncomeCents: 0,
       actualExpenseCents: 160000,
       projectedRecurringExpenseCents: 70000,
       incomingCarryCents: 10000,
@@ -153,6 +153,36 @@ Deno.test(
     );
   },
 );
+
+Deno.test("income that has not arrived is reported but never counted", () => {
+  const result = deriveKnownCashFlow({
+    dataStatus: "complete",
+    recordedIncomeCents: 100000,
+    projectedRecurringIncomeCents: 250000,
+    actualExpenseCents: 140000,
+    projectedRecurringExpenseCents: 0,
+    incomingCarryCents: 10000,
+  });
+
+  assert(
+    result.known_income_cents === 100000,
+    "Only income that has arrived is known income",
+  );
+  assert(
+    result.funding_margin_after_carry_cents === -30000,
+    "Expected income must not raise what is remaining",
+  );
+  assert(
+    result.income_coverage_status === "deficit" &&
+      result.month_funding_status === "shortfall" &&
+      result.known_commitments_covered === false,
+    "Expected income must not cover spending",
+  );
+  assert(
+    result.projected_recurring_income_cents === 250000,
+    "Expected income stays visible as its own amount",
+  );
+});
 
 Deno.test("missing income evidence never becomes a false deficit", () => {
   const result = deriveKnownCashFlow({
