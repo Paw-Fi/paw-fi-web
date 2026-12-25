@@ -27,6 +27,7 @@ import {
   readPlaidSyncStatusMetadata,
 } from "../shared/plaid-sync-status.ts";
 import { fetchCompletePlaidSyncBatch } from "../shared/plaid-sync-batch.ts";
+import { readRemovedBankAccountIds } from "../shared/plaid-removed-transactions.ts";
 import {
   type ExpensePreview,
   type LinkedWalletRecord,
@@ -882,21 +883,16 @@ async function syncConnection(params: {
     let removedBankAccountIds = Array.from(new Set(providerRemovalAccountIds));
     if (removedIds.length && removalScopeAccountIds.length) {
       syncDatabasePhase = "resolve_removed_bank_accounts";
-      const { data: removedRows, error: removedRowsError } =
-        await params.supabase
-          .from("expenses")
-          .select("bank_account_id")
-          .eq("user_id", params.userId)
-          .eq("provider", PLAID_PROVIDER)
-          .in("bank_account_id", removalScopeAccountIds)
-          .in("provider_transaction_id", removedIds);
-      if (removedRowsError) throw removedRowsError;
       removedBankAccountIds = Array.from(
         new Set([
           ...removedBankAccountIds,
-          ...((removedRows || []) as Array<{ bank_account_id?: string | null }>)
-            .map((row) => row.bank_account_id ?? null)
-            .filter((id): id is string => Boolean(id)),
+          ...(await readRemovedBankAccountIds({
+            supabase: params.supabase,
+            userId: params.userId,
+            provider: PLAID_PROVIDER,
+            bankAccountIds: removalScopeAccountIds,
+            removedIds,
+          })),
         ]),
       );
     }
