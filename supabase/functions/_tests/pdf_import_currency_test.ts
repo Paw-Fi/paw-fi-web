@@ -233,6 +233,8 @@ async function analyze(params: {
   importCurrency?: string | null;
   currency?: string;
   body?: Record<string, unknown>;
+  /** Instead of [items]: how the model fails. */
+  modelFailure?: () => Response;
 }) {
   const origin = "http://host.docker.internal:9";
   const env: Record<string, string> = {
@@ -245,6 +247,7 @@ async function analyze(params: {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
+    if (params.modelFailure && request.url.includes("generateContent")) return params.modelFailure();
     const prompt = await request.text();
     const items = params.items.map((item) => ({ type: "expense", category: "other", date: "2026-12-01",
       description: "Synthetic", merchant: "Synthetic", ...item }));
@@ -443,5 +446,39 @@ Deno.test({
     assertEquals(await read("EUR"), ["CURRENCY_UNRESOLVED", 422]);
     assertEquals((await read("CAD") as unknown[][]).map((row) => row.slice(0, 2)), [[5, "CAD"]]);
     assertEquals(await read(null), [[5, "$", "$", true]]);
+  },
+});
+
+const refused = (status: number, message: string) => () =>
+  new Response(JSON.stringify({ error: { code: status, message } }), { status });
+for (
+  const [failure, modelFailure] of [
+    ["is down", refused(503, "The service is currently unavailable.")],
+    ["is overloaded", refused(429, "Resource exhausted. Please try again later.")],
+    ["cannot be reached", () => {
+      throw new TypeError("error sending request for url (https://aiplatform.googleapis.com/)");
+    }],
+  ] as const
+) {
+  Deno.test({
+    name: `a PDF is neither "needs review" nor "unreadable" when the AI ${failure}: it is tried again later`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+    fn: async () => {
+      const outage = ["AI_TEMPORARILY_UNAVAILABLE", 503];
+      assertEquals(await analyze({ items: [], modelFailure, body: { fileImportJobId: "job" } }), outage, "in the background import");
+      assertEquals(await analyze({ items: [], modelFailure }), outage, "by email, in a chat or in the app");
+    },
+  });
+}
+
+Deno.test({
+  name: "a PDF the model refuses is still the user's to review",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const modelFailure = refused(400, "The document has no pages.");
+    assertEquals(await analyze({ items: [], modelFailure, body: { fileImportJobId: "job" } }), ["PDF_REVIEW_REQUIRED", 422]);
+    assertEquals(await analyze({ items: [], modelFailure }), ["PDF_PARSE_FAILED", 400]);
   },
 });

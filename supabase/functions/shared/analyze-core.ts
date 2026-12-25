@@ -91,6 +91,7 @@ import {
   type CategoryResolverSession,
   resolveCategory,
 } from "./category-resolution.ts";
+import { isRetryableGeminiError } from "./gemini-retry.ts";
 import {
   AI_CATEGORY_POLICY,
   isGenericAiCategory,
@@ -2895,6 +2896,14 @@ async function analyzeFromPdf(
     requiresReview: pipelineResult.analysis.requires_review === true,
     error: pipelineResult.analysis.error ?? null,
   });
+  // The model gave no answer: there is nothing to review. The text of the
+  // document, when it has any, still gets its own attempt.
+  if (
+    isRetryableGeminiError(pipelineResult.failure) &&
+    (unattended || !pipelineResult.rawText?.trim())
+  ) {
+    throw pipelineResult.failure;
+  }
   if (
     unattended &&
     (pipelineResult.analysis.requires_review ||
@@ -4380,6 +4389,10 @@ export async function runAnalyzeExpense(
           // A statement currency that cannot be recorded is reported as such;
           // re-reading the text would only hide it behind another attempt.
           if (e instanceof UnresolvedCurrencyError) throw e;
+          // An outage says nothing about the document: the caller tries again.
+          if (isRetryableGeminiError(e)) {
+            throw new Error("The AI service is temporarily unavailable");
+          }
           pdfProcessingError = e instanceof Error ? e.message : String(e);
           console.error("[analyze-expense] PDF direct extraction failed", e);
         }

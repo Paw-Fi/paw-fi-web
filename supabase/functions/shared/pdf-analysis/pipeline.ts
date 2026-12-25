@@ -439,6 +439,7 @@ export async function runPdfAnalysisPipeline(
       analysis,
       rawText: analysis.raw_text,
       error: analysis.error,
+      failure: error,
     };
   }
 }

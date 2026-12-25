@@ -143,4 +143,6 @@ export interface PdfPipelineResult {
   analysis: PdfAnalysisResult;
   rawText?: string;
   error?: string;
+  /** What ended the analysis before the model gave an answer. */
+  failure?: unknown;
 }
