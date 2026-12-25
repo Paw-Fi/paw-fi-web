@@ -13,13 +13,14 @@ import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { cn } from "@/lib/utils";
 import { useLocalized, useT } from "@/i18n/react";
 import { getT, localizeSync } from "@/i18n/store";
+import { pictureCopies } from "@/data/picture-copies.generated";
+import monekoBlink from "@/assets/copies/images-about-moneko-blink.webp";
 
 const heroIllustration = "/images/about/1.png";
 const captureIllustration = "/images/about/2.png";
 const spacesIllustration = "/images/about/3.png";
 const pocketsIllustration = "/images/about/4.png";
 const companionIllustration = "/images/about/5.png";
-const monekoBlink = "/images/about/moneko-blink.gif";
 
 export const Route = createFileRoute("/about")({
   component: AboutPage,
@@ -196,6 +197,8 @@ function AboutPage() {
             >
               <img
                 src={heroIllustration}
+                srcSet={pictureCopies[heroIllustration].srcSet}
+                sizes="(min-width: 768px) 768px, 100vw"
                 alt={t("a_person_relaxing_with_coffee_while_the")}
                 className="border-border/40 w-full rounded-3xl border shadow-lg"
                 width={1536}
@@ -252,6 +255,8 @@ function AboutPage() {
           >
             <img
               src={captureIllustration}
+              srcSet={pictureCopies[captureIllustration].srcSet}
+              sizes="(min-width: 672px) 672px, 100vw"
               alt={t("expenses_flowing_into_moneko_from_a_receipt")}
               className="border-border/40 w-full rounded-3xl border shadow-lg"
               loading="lazy"
@@ -317,6 +322,8 @@ function AboutPage() {
             </div>
             <img
               src={companionIllustration}
+              srcSet={pictureCopies[companionIllustration].srcSet}
+              sizes="(min-width: 640px) 324px, 100vw"
               alt={t("the_moneko_cat_sleeping_on_top_of")}
               className="border-border/40 w-full rounded-3xl border shadow-lg"
               loading="lazy"
@@ -422,6 +429,8 @@ function AboutPage() {
                 >
                   <img
                     src={member.imageUrl}
+                    srcSet={pictureCopies[member.imageUrl].srcSet}
+                    sizes="208px"
                     alt={t("at_moneko", { name: member.name, role: member.role })}
                     className="border-border/40 mx-auto mb-6 aspect-4/5 w-full max-w-52 rounded-2xl border object-cover object-top shadow-md"
                     loading="lazy"
@@ -538,6 +547,8 @@ function FeatureHighlight({
     >
       <img
         src={image}
+        srcSet={pictureCopies[image].srcSet}
+        sizes="(min-width: 768px) 768px, 100vw"
         alt={imageAlt}
         className="w-full object-cover"
         loading="lazy"

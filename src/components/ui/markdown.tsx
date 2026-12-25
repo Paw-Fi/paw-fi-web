@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { YouTubeEmbed } from "./youtube-embed";
 import { LocalizedAnchor } from "@/i18n/anchor";
+import { pictureCopies } from "@/data/picture-copies.generated";
 
 interface MarkdownProps {
   content: string;
@@ -72,6 +73,21 @@ const defaultComponents = {
     ) : (
       <a {...props} />
     ),
+  // Pictures load when the reader gets near, in a size that fits the screen.
+  img: ({ node, src, ...props }: any) => {
+    const copies =
+      pictureCopies[String(src).replace("https://www.moneko.io", "")];
+    return (
+      <img
+        loading="lazy"
+        decoding="async"
+        sizes={copies && "(min-width: 896px) 832px, 100vw"}
+        {...copies}
+        src={src}
+        {...props}
+      />
+    );
+  },
   blockquote: ({ node, ...props }: any) => (
     <blockquote
       className="border-primary bg-primary/5 my-4 rounded-r border-l-4 py-2 pl-4 text-[var(--lesson-keypoint-text)] italic"

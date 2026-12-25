@@ -24,7 +24,7 @@ import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { ReactNode, useState, useEffect } from "react";
 import { getCurrencySymbolBasedOnTimeZone } from "@/utils/currency-symbols";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import monekoAnimate from "@/assets/images/logo/moneko-avatar.gif";
+import monekoAnimate from "@/assets/copies/logo-moneko-avatar.webp";
 import { BentoCard } from "@/components/ui/bento-card";
 
 // SEO & Meta Imports

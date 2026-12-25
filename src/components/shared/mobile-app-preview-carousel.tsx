@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { motion, type Variants } from "framer-motion";
+import { motion, useInView, type Variants } from "framer-motion";
 
 import { Carousel } from "@/components/ui/apple-cards-carousel";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
@@ -9,20 +9,20 @@ import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { Iphone } from "@/components/ui/iphone";
 import { cn } from "@/lib/utils";
 import mockupVideo1 from "@assets/videos/mockups/1.mp4";
-import mockupPoster1 from "@assets/videos/mockups/1.png";
+import mockupPoster1 from "@assets/copies/videos-mockups-1.webp";
 import mockupVideo2 from "@assets/videos/mockups/2.mp4";
-import mockupPoster2 from "@assets/videos/mockups/2.png";
+import mockupPoster2 from "@assets/copies/videos-mockups-2.webp";
 import mockupVideo3 from "@assets/videos/mockups/3.mp4";
-import mockupPoster3 from "@assets/videos/mockups/3.png";
+import mockupPoster3 from "@assets/copies/videos-mockups-3.webp";
 import mockupVideo4 from "@assets/videos/mockups/4.mp4";
 import mockupVideo5 from "@assets/videos/mockups/5.mp4";
-import mockupPoster5 from "@assets/videos/mockups/5.png";
+import mockupPoster5 from "@assets/copies/videos-mockups-5.webp";
 import mockupVideo6 from "@assets/videos/mockups/6.mp4";
-import mockupPoster6 from "@assets/videos/mockups/6.png";
+import mockupPoster6 from "@assets/copies/videos-mockups-6.webp";
 import mockupVideo7 from "@assets/videos/mockups/7.mp4";
-import mockupPoster7 from "@assets/videos/mockups/7.png";
+import mockupPoster7 from "@assets/copies/videos-mockups-7.webp";
 import mockupVideo8 from "@assets/videos/mockups/8.mp4";
-import mockupPoster8 from "@assets/videos/mockups/8.png";
+import mockupPoster8 from "@assets/copies/videos-mockups-8.webp";
 import { useLocalized, useT } from "@/i18n/react";
 
 export interface MobileAppPreviewSlide {
@@ -136,6 +136,12 @@ export function MobileAppPreviewCarousel({
       : isDesktop
         ? [Math.max(0, carouselIndex - 1), carouselIndex]
         : [carouselIndex];
+  // The recordings weigh 9 MB together: they wait until the visitor is one
+  // screen away, and then only the playing ones and their neighbours load.
+  const sectionRef = useRef<HTMLElement>(null);
+  const isNear = useInView(sectionRef, { once: true, margin: "100% 0px" });
+  const isBesideActive = (index: number) =>
+    activeIndices.some((active) => Math.abs(active - index) <= 1);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(min-width: 1024px)");
@@ -154,6 +160,7 @@ export function MobileAppPreviewCarousel({
 
   return (
     <section
+      ref={sectionRef}
       className={cn(
         "relative z-10 overflow-hidden px-4 py-20 sm:px-6 lg:px-8",
         className,
@@ -214,6 +221,7 @@ export function MobileAppPreviewCarousel({
             >
               <Iphone
                 src={slide.src}
+                imageLoading={isNear ? "eager" : "lazy"}
                 showDynamicIsland={false}
                 role="img"
                 aria-label={
@@ -223,9 +231,10 @@ export function MobileAppPreviewCarousel({
               >
                 {slide.videoSrc ? (
                   <PreviewPhoneVideo
-                    posterSrc={slide.src}
+                    posterSrc={isNear ? slide.src : undefined}
                     videoSrc={slide.videoSrc}
-                    isActive={activeIndices.includes(index)}
+                    isActive={isNear && activeIndices.includes(index)}
+                    mayLoad={isNear && isBesideActive(index)}
                   />
                 ) : null}
               </Iphone>
@@ -241,8 +250,14 @@ function PreviewPhoneVideo({
   posterSrc,
   videoSrc,
   isActive,
+  mayLoad,
 }: PreviewPhoneVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [hasStartedLoading, setHasStartedLoading] = useState(false);
+
+  useEffect(() => {
+    if (mayLoad) setHasStartedLoading(true);
+  }, [mayLoad]);
 
   const playVideo = () => {
     const video = videoRef.current;
@@ -282,7 +297,7 @@ function PreviewPhoneVideo({
       loop
       muted
       playsInline
-      preload="auto"
+      preload={hasStartedLoading ? "auto" : "none"}
       aria-hidden="true"
       onCanPlay={isActive ? playVideo : undefined}
     />
@@ -290,7 +305,8 @@ function PreviewPhoneVideo({
 }
 
 interface PreviewPhoneVideoProps {
-  posterSrc: string;
+  posterSrc?: string;
   videoSrc: string;
   isActive: boolean;
+  mayLoad: boolean;
 }

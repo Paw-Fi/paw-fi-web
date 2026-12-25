@@ -1,6 +1,8 @@
 import { BlogAuthor, BlogTag } from "@/components/blogs/blogs.typing";
 import RoeImg from "@/assets/images/blogs/roe.jpg";// Replace with actual image path
 import MonekoImg from "@/assets/images/logo/finni.png";
+import RoeSmallImg from "@/assets/copies/blogs-roe.webp";
+import MonekoSmallImg from "@/assets/copies/logo-finni.webp";
 
 // --- Reusable Authors ---
 export const authorsData: BlogAuthor[] = [
@@ -8,6 +10,7 @@ export const authorsData: BlogAuthor[] = [
     id: "joe",
     name: "Joe",
     avatar: RoeImg,
+    avatarSmall: RoeSmallImg,
     title: "Financial Advisor, CFA",
     bio: "Joe is a Chartered Financial Analyst (CFA) and former equity research analyst with over a decade of experience in the finance industry. He specializes in financial modeling, investment analysis, and making complex financial topics accessible to a broad audience. His focus is on promoting inclusive and understandable investment strategies.",
   },
@@ -36,6 +39,7 @@ export const authorsData: BlogAuthor[] = [
   id: "moneko-team",
   name: "Moneko Team",
   avatar: MonekoImg,
+  avatarSmall: MonekoSmallImg,
   title: "Personal Finance Educators",
   bio: "The Moneko Team creates practical, easy-to-understand financial content designed to help people build better money habits with confidence. With a focus on budgeting, saving, investing, and long-term financial wellness, the team turns complex financial concepts into clear, actionable insights for everyday users.",
 },

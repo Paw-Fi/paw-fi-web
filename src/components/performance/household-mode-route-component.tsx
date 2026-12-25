@@ -24,7 +24,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { OrbitingCircles } from "@/components/ui/orbiting-circles";
 import { Badge } from "@/components/ui/badge";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
-import ThreeMonekos from "@/assets/images/index/3-moneko.svg";
+import ThreeMonekos from "@/assets/copies/index-3-moneko.webp";
 import { BentoCard } from "@/components/ui/bento-card";
 
 // SEO & Meta Imports

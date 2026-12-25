@@ -18,8 +18,8 @@ import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { useState, useRef, ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Iphone } from "@/components/ui/iphone";
-import lunchReceipt from "@/assets/images/index/lunch-receipt.jpeg";
-import monekoIcon from "@/assets/images/logo/moneko.png";
+import lunchReceipt from "@/assets/copies/index-lunch-receipt.webp";
+import monekoIcon from "@/assets/copies/logo-moneko.webp";
 import { getCurrencySymbolBasedOnTimeZone } from "@/utils/currency-symbols";
 import { BentoCard } from "@/components/ui/bento-card";
 

@@ -6,7 +6,7 @@ import { Mic, Camera, Type, MessageSquare, Send } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { BentoGrid, BentoCard } from "@/components/ui/bento-grid";
 import { Iphone } from "@/components/ui/iphone";
-import receiptImg from "@assets/images/index/lunch-receipt.jpeg";
+import receiptImg from "@assets/copies/index-lunch-receipt.webp";
 import { useReducedVisualEffects } from "@/hooks/use-reduced-visual-effects";
 import { useT } from "@/i18n/react";
 

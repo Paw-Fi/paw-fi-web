@@ -18,6 +18,7 @@ const RADIUS_V = (SCREEN_RADIUS / SCREEN_HEIGHT) * 100;
 
 export interface IphoneProps extends HTMLAttributes<HTMLDivElement> {
   src?: string;
+  imageLoading?: "eager" | "lazy";
   videoSrc?: string;
   children?: React.ReactNode;
   showDynamicIsland?: boolean;
@@ -25,6 +26,7 @@ export interface IphoneProps extends HTMLAttributes<HTMLDivElement> {
 
 export function Iphone({
   src,
+  imageLoading,
   videoSrc,
   children,
   className,
@@ -85,6 +87,7 @@ export function Iphone({
               src={src}
               alt=""
               className="absolute inset-0 z-0 block h-full w-full object-cover object-center pointer-events-none"
+              loading={imageLoading}
               decoding="async"
             />
           )}

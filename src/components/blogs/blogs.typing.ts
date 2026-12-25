@@ -3,6 +3,8 @@ export interface BlogAuthor {
     id: string;
     name: string;
     avatar: string;
+    /** A small copy for the page; `avatar` stays what search engines get. */
+    avatarSmall?: string;
     title: string;
     bio: string;
   }
@@ -20,6 +22,8 @@ export interface BlogAuthor {
     excerpt: string;
     content: string; // Markdown content
     coverImage: string;
+    /** Smaller copies of the cover, made by scripts/make-picture-copies.mjs. */
+    coverSrcSet?: string;
     hideCreditLabel?:boolean;
     author: BlogAuthor;
     tags: BlogTag[];

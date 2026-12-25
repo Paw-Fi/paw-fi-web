@@ -490,7 +490,7 @@ function BlogDetailPage() {
           <div className="border-border mb-8 flex flex-wrap items-center justify-between gap-4 border-b pb-6">
             <div className="flex items-center gap-4">
               <img
-                src={blog.author.avatar}
+                src={blog.author.avatarSmall ?? blog.author.avatar}
                 alt={blog.author.name}
                 className="h-12 w-12 rounded-full"
               />
@@ -520,6 +520,9 @@ function BlogDetailPage() {
           <div className="relative mb-10 aspect-video w-full overflow-hidden rounded-2xl">
             <img
               src={blog.coverImage}
+              srcSet={blog.coverSrcSet}
+              sizes="(min-width: 896px) 832px, 100vw"
+              fetchPriority="high"
               alt={t("cover_image_for", { title: blog.title })}
               className="h-full w-full object-cover"
             />
@@ -548,7 +551,7 @@ function BlogDetailPage() {
           <div className="border-border mt-12 flex flex-wrap items-center justify-between gap-4 border-t pt-6">
             <div className="flex items-center gap-4">
               <img
-                src={blog.author.avatar}
+                src={blog.author.avatarSmall ?? blog.author.avatar}
                 alt={blog.author.name}
                 className="h-16 w-16 rounded-full"
               />
@@ -625,6 +628,8 @@ function BlogDetailPage() {
                     <div className="aspect-video overflow-hidden">
                       <OptimizedImage
                         src={relatedBlog.coverImage}
+                        srcSet={relatedBlog.coverSrcSet}
+                        sizes="(min-width: 1024px) 262px, (min-width: 640px) 50vw, 100vw"
                         alt={t("cover_image_for", { title: relatedBlog.title })}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         loading="lazy"
