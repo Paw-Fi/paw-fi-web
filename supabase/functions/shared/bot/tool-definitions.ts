@@ -175,7 +175,8 @@ function buildMemberSplitsSchema(
         member_name: mode === "rich"
           ? {
             type: "STRING",
-            description: "Member name/email reference",
+            description:
+              "Member name/email reference, or 'me' for the user themselves",
           }
           : stringSchema,
         amount: numberSchema,
@@ -303,7 +304,7 @@ function buildTransactionProperties(
       ? {
         type: "STRING",
         description:
-          "Shared space only: who paid (member name/email). Example: 'paid by B'.",
+          "Shared space only: who paid (member name/email, or 'me' for the user themselves). Example: 'paid by B'.",
       }
       : stringSchema,
     split_type: mode === "rich"
@@ -771,7 +772,7 @@ export function buildUpdateTransactionTool(
               ? {
                 type: "STRING",
                 description:
-                  "Shared space only: member name/email for who paid.",
+                  "Shared space only: member name/email for who paid, or 'me' for the user themselves.",
               }
               : stringSchema,
             split_type: splitTypeSchema,

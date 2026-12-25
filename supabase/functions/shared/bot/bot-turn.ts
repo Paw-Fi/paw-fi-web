@@ -170,7 +170,6 @@ import {
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
   sanitizeBotToolResultForModel,
-  UNKNOWN_PAYER_MESSAGE,
   unknownSpaceRefusal,
   upsertBotSpaceMetaFromToolResult,
 } from "./household-utils.ts";
@@ -952,6 +951,10 @@ export async function runBotTurn(
               call.args,
             )
             : {};
+          if ("error" in splitConfig) {
+            toolResult = splitConfig;
+            break toolDispatch;
+          }
 
           const saved = await executeTransactionSave(
             supabase,
@@ -1148,6 +1151,13 @@ export async function runBotTurn(
                 transaction.amount,
                 tx,
               );
+              if ("error" in splitConfig) {
+                toolResult = toolErrorOf(
+                  splitConfig,
+                  `Transaction ${index + 1}`,
+                );
+                break;
+              }
               payerUserId = splitConfig.payerUserId;
               customSplits = splitConfig.customSplits;
             }
@@ -1665,16 +1675,13 @@ export async function runBotTurn(
                         : resolved.candidate.amountMajor || 0,
                       updatesArgs,
                     );
-                    if (splitConfig.unknownPayer) {
-                      toolResult = toolRefusal(
-                        "MEMBER_NOT_FOUND",
-                        UNKNOWN_PAYER_MESSAGE,
-                      );
+                    if ("error" in splitConfig) {
+                      toolResult = splitConfig;
                     } else if (splitConfig.payerUserId) {
                       updates.payer_user_id = splitConfig.payerUserId;
                       updateRequestBody.payerUserId = splitConfig.payerUserId;
                     }
-                    if (splitConfig.customSplits) {
+                    if (!("error" in splitConfig) && splitConfig.customSplits) {
                       // A stored split is changed in its own Space only; a
                       // first split, or one in a new Space, is created.
                       if (

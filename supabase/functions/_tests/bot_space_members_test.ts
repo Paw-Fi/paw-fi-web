@@ -10,12 +10,18 @@ import {
   assert,
   assertEquals,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { resolveHouseholdSplitConfig } from "../shared/bot/household-utils.ts";
+import {
+  resolveHouseholdSplitConfig,
+  resolveMemberIdByName,
+} from "../shared/bot/household-utils.ts";
 import {
   createBotSpace,
   updateBotSpaceSettings,
 } from "../shared/bot/space-tools.ts";
-import { fetchHouseholdAutoSplitSettings } from "../shared/household-auto-split.ts";
+import {
+  buildHouseholdSplitRecords,
+  fetchHouseholdAutoSplitSettings,
+} from "../shared/household-auto-split.ts";
 
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const ALICE = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -128,16 +134,15 @@ Deno.test("a named payer and member splits reach the save, in any script", async
     ALICE,
     100,
     {
-      payer_name: "ボブ",
+      payer_name: "ＢＯＢ",
       member_splits: [
         { member_name: "Alice", percentage: 70 },
         { member_name: "bob", percentage: 30 },
       ],
     },
   );
-  // A name in another script that matches nobody leaves the actor as payer.
-  assertEquals(config.payerUserId, ALICE);
-  assertEquals(config.customSplits, {
+  assertEquals(accepted(config).payerUserId, BOB);
+  assertEquals(accepted(config).customSplits, {
     splitType: "percentage",
     memberSplits: [
       { userId: ALICE, percentage: 70 },
@@ -152,7 +157,185 @@ Deno.test("a named payer and member splits reach the save, in any script", async
     100,
     { payer_name: "Bob Tanaka" },
   );
-  assertEquals(paidByBob.payerUserId, BOB);
+  assertEquals(paidByBob, { payerUserId: BOB });
+});
+
+/** The split that is sent; a refusal fails the test. */
+const accepted = (
+  config: Awaited<ReturnType<typeof resolveHouseholdSplitConfig>>,
+) => {
+  assert(!("error" in config), JSON.stringify(config));
+  return config;
+};
+const resolve = (
+  args: Record<string, unknown>,
+  total = 100,
+  members = [ALICE, BOB, CHLOE],
+) =>
+  resolveHouseholdSplitConfig(
+    fakeSupabase({ members }).client,
+    SPACE,
+    ALICE,
+    total,
+    args,
+  );
+const refusalCode = async (...args: Parameters<typeof resolve>) => {
+  const config = await resolve(...args);
+  return "error" in config ? config.code : config;
+};
+
+Deno.test("a name that is no member of the Space is asked about", async () => {
+  for (
+    const args of [
+      { payer_name: "カルラ" },
+      { payer_name: "Кирилл", split_type: "equal" },
+      // In the name of Alice and of Chloé.
+      { payer_name: "l" },
+      { member_splits: [{ member_name: "كارلا", amount: 20 }] },
+      { split_type: "equal", member_splits: [{ member_name: "卡拉" }] },
+      { member_splits: [{ amount: 20 }] },
+    ]
+  ) {
+    assertEquals(
+      await refusalCode(args),
+      "MEMBER_NOT_FOUND",
+      JSON.stringify(args),
+    );
+  }
+  // Without a payer or a split there is nobody to look up.
+  assertEquals(await resolve({ split_type: "amount" }), {});
+});
+
+Deno.test("a member named exactly is meant, also when another name contains it", async () => {
+  const members = [
+    { user_id: ALICE, users: { full_name: "Mariana" } },
+    { user_id: BOB, users: { full_name: "Ana" } },
+  ];
+  assertEquals(resolveMemberIdByName(members, "ana"), BOB);
+  assertEquals(resolveMemberIdByName(members, "an"), null);
+});
+
+Deno.test("members who cannot be read are not taken for a request without a split", async () => {
+  const failing = {
+    from: () => ({
+      select: () => ({
+        eq: () =>
+          Promise.resolve({ data: null, error: { message: "timeout" } }),
+      }),
+    }),
+  };
+  for (const args of [{ payer_name: "Bob" }, { split_type: "equal" }]) {
+    const config = await resolveHouseholdSplitConfig(
+      failing,
+      SPACE,
+      ALICE,
+      100,
+      args,
+    );
+    assertEquals(
+      "error" in config && [config.code, config.error_kind],
+      ["SPACE_MEMBERS_UNAVAILABLE", "failure"],
+    );
+  }
+});
+
+Deno.test("values that do not make up the whole are asked about, not corrected", async () => {
+  type Value = Record<string, unknown>;
+  const alice = (value: Value) => ({ member_name: "Alice", ...value });
+  const bob = (value: Value) => ({ member_name: "Bob", ...value });
+  const chloe = (value: Value) => ({ member_name: "Chloé", ...value });
+  for (
+    const member_splits of [
+      [alice({ amount: 30 }), bob({ amount: 30 }), chloe({ amount: 30 })],
+      [bob({ amount: 120 })],
+      [alice({ amount: -20 }), bob({ amount: 60 }), chloe({ amount: 60 })],
+      [
+        alice({ percentage: 33 }),
+        bob({ percentage: 33 }),
+        chloe({ percentage: 33 }),
+      ],
+      [alice({ percentage: 80 }), bob({ percentage: 40 })],
+      [alice({ shares: 1.5 }), bob({ shares: 1 }), chloe({ shares: 1 })],
+      // Chloé's part is not said.
+      [alice({ shares: 2 }), bob({ shares: 1 })],
+      [alice({ amount: 50 }), alice({ amount: 50 })],
+      // An equal split covers every member: this one would add Chloé.
+      [alice({}), bob({})],
+    ]
+  ) {
+    assertEquals(
+      await refusalCode({ member_splits }),
+      "SPLIT_RULE",
+      JSON.stringify(member_splits),
+    );
+  }
+  assertEquals(
+    await refusalCode({
+      split_type: "equal",
+      member_splits: [alice({}), bob({})],
+    }),
+    "SPLIT_RULE",
+  );
+  // Between two people an equal split is always between both.
+  const between = await resolve(
+    { split_type: "equal", member_splits: [bob({})] },
+    100,
+    [ALICE, BOB],
+  );
+  assertEquals(accepted(between).customSplits, {
+    splitType: "equal",
+    memberSplits: [{ userId: ALICE }, { userId: BOB }],
+  });
+});
+
+Deno.test("a split is stored to the cent, and who takes no part owes nothing", async () => {
+  const members = Array.from(
+    { length: 7 },
+    (_, index) => `${index}0000000-1111-4111-8111-111111111111`,
+  );
+  const config = await resolveHouseholdSplitConfig(
+    fakeSupabase({ members }).client,
+    SPACE,
+    members[0],
+    10,
+    { member_splits: [{ member_name: "me", amount: 0 }] },
+  );
+  const lines = (
+    memberIds: string[],
+    amountCents: number,
+    // deno-lint-ignore no-explicit-any
+    customSplits: any,
+  ) => {
+    const built = buildHouseholdSplitRecords({
+      householdId: SPACE,
+      transactionId: SPACE,
+      payerUserId: memberIds[0],
+      amountCents,
+      currency: "EUR",
+      description: null,
+      members: memberIds.map((user_id) => ({ user_id })),
+      customSplits,
+    });
+    assert(built.ok, JSON.stringify(built));
+    return built.lines.map((line) => line.amount_cents);
+  };
+  // 10.00 for six members: 1.67 six times would be 10.02.
+  assertEquals(
+    lines(members, 1000, accepted(config).customSplits),
+    [0, 167, 167, 167, 167, 166, 166],
+  );
+
+  const shares = await resolve({
+    member_splits: [
+      { member_name: "me", shares: 1 },
+      { member_name: "Bob", shares: 1 },
+      { member_name: "Chloé", shares: 0 },
+    ],
+  });
+  assertEquals(
+    lines([ALICE, BOB, CHLOE], 10000, accepted(shares).customSplits),
+    [5000, 5000, 0],
+  );
 });
 
 Deno.test("without a named payer none is sent, so an edit keeps its own", async () => {
@@ -171,7 +354,7 @@ Deno.test("without a named payer none is sent, so an edit keeps its own", async 
       100,
       args,
     );
-    assertEquals(config.payerUserId, undefined, JSON.stringify(args));
+    assertEquals(accepted(config).payerUserId, undefined, JSON.stringify(args));
   }
 });
 
@@ -213,7 +396,7 @@ Deno.test("an equal split the user asked for is sent as equal, in every form", a
       80,
       args,
     );
-    assertEquals(config.customSplits, equal, JSON.stringify(args));
+    assertEquals(accepted(config).customSplits, equal, JSON.stringify(args));
   }
 });
 
@@ -221,7 +404,6 @@ Deno.test("a split without a value for any member leaves the Space default in pl
   const { client } = fakeSupabase();
   for (
     const member_splits of [
-      [{ member_name: "Zed", percentage: 60 }],
       [{ member_name: "Bob" }],
       [],
     ]
@@ -233,7 +415,11 @@ Deno.test("a split without a value for any member leaves the Space default in pl
       80,
       { member_splits },
     );
-    assertEquals(config.customSplits, undefined, JSON.stringify(member_splits));
+    assertEquals(
+      accepted(config).customSplits,
+      undefined,
+      JSON.stringify(member_splits),
+    );
   }
 });
 

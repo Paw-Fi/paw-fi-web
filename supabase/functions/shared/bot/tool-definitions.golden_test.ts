@@ -348,6 +348,16 @@ Deno.test("budget tools name the currency of the budget they mean", () => {
   }
 });
 
+Deno.test("a tool that names a payer or a member says how to name the user", () => {
+  const add = properties(
+    twilioWhatsAppTools().find((item) => item.name === "add_transaction")!,
+  );
+  const member = (add.member_splits as any).items.properties.member_name;
+  for (const field of [add.payer_name as any, member]) {
+    assert(field.description.includes("'me'"), field.description);
+  }
+});
+
 Deno.test("tool declarations are cloned before SDK usage", () => {
   const source = twilioWhatsAppTools();
   const cloned = cloneBotToolDeclarations(source);

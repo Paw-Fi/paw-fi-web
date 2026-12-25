@@ -1,5 +1,5 @@
-import type { CustomSplits, MemberSplit } from "../expenses-helpers.ts";
-import { type BotToolError, toolRefusal } from "./tool-errors.ts";
+import type { CustomSplits } from "../expenses-helpers.ts";
+import { type BotToolError, toolFailure, toolRefusal } from "./tool-errors.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -340,17 +340,19 @@ export function resolveMemberIdByName(
   const q = normalizeNameForMatch(query);
   if (!q) return null;
 
+  const exact: string[] = [];
   const matches: string[] = [];
   for (const member of members) {
     const name = normalizeNameForMatch(member.users?.full_name || "");
     const email = normalizeNameForMatch(member.users?.email || "");
     if (!member.user_id) continue;
-    if (name === q || email === q) matches.push(member.user_id);
+    if (name === q || email === q) exact.push(member.user_id);
     else if (name.includes(q) || email.includes(q)) {
       matches.push(member.user_id);
     }
   }
-  const unique = Array.from(new Set(matches));
+  // "Ana" is Ana, also when there is a Mariana.
+  const unique = Array.from(new Set(exact.length ? exact : matches));
   if (unique.length !== 1) return null;
   return unique[0];
 }
@@ -370,8 +372,8 @@ export async function ensureHouseholdMember(
   return !!data;
 }
 
-export const UNKNOWN_PAYER_MESSAGE =
-  "No member of this space matches the payer's name. Nothing was changed. Ask the user which member paid.";
+/** The user themselves, where a tool names a member (tool-definitions.ts). */
+const USER_THEMSELVES = "me";
 
 /** Whether the call carries a split the user asked for. */
 export function hasSplitRequest(
@@ -382,68 +384,63 @@ export function hasSplitRequest(
     String(args?.split_type || "").trim().toLowerCase() === "equal";
 }
 
+/**
+ * Who paid and how the amount is split, by member id, as the save functions
+ * take it. What the user said is kept or refused, never replaced: the payer
+ * is who the others owe, and a member left out of a split would owe nothing.
+ */
 export async function resolveHouseholdSplitConfig(
   supabase: SupabaseLike,
   householdId: string,
   actorUserId: string,
   totalAmount: number,
   args: any,
-): Promise<{
-  // Set only when the user named a payer: otherwise a new entry is paid by
-  // the actor, and an edit keeps its stored payer.
-  payerUserId?: string;
-  // The user named a payer who matches no member.
-  unknownPayer?: boolean;
-  customSplits?: CustomSplits;
-}> {
+): Promise<
+  | {
+    // Set only when the user named a payer: otherwise a new entry is paid by
+    // the actor, and an edit keeps its stored payer.
+    payerUserId?: string;
+    customSplits?: CustomSplits;
+  }
+  | BotToolError
+> {
   const payerName = (args.payer_name || args.paid_by || "").toString().trim();
   const splitTypeHint = (args.split_type || "").toString().trim().toLowerCase();
   const memberSplitsRaw = Array.isArray(args.member_splits)
     ? args.member_splits
     : [];
+  if (!payerName && !hasSplitRequest(args)) return {};
 
   const members = await loadHouseholdMembersWithNames(supabase, householdId);
-  if (!members || members.length === 0) return {};
-
-  const memberIds = members
-    .map((member: any) => member.user_id as string)
-    .filter(Boolean);
-  if (memberIds.length === 0) return {};
-
-  const namedPayerId = payerName
-    ? resolveMemberIdByName(members as any, payerName)
-    : null;
-  const payer = !payerName
-    ? {}
-    : namedPayerId
-    ? { payerUserId: namedPayerId }
-    : { payerUserId: actorUserId, unknownPayer: true };
-
-  // The "equal" type tells the save functions that the user chose an equal
-  // split. Without any split the Space's default applies.
-  const equalSplits: CustomSplits = {
-    splitType: "equal",
-    memberSplits: memberIds.map((userId) => ({ userId })),
-  };
-  if (splitTypeHint === "equal") {
-    return { ...payer, customSplits: equalSplits };
-  }
-  if (!memberSplitsRaw.length) {
-    return payer;
-  }
-
-  const inferredType = (() => {
-    if (["amount", "percentage", "shares"].includes(splitTypeHint)) {
-      return splitTypeHint;
-    }
-    const hasPct = memberSplitsRaw.some(
-      (split: any) => typeof split?.percentage === "number",
+  if (!members?.length) {
+    return toolFailure(
+      "SPACE_MEMBERS_UNAVAILABLE",
+      "Could not load the space members, so nothing was saved.",
     );
-    const hasShares = memberSplitsRaw.some(
-      (split: any) => typeof split?.shares === "number",
+  }
+  const memberIds = members.map((member) => member.user_id);
+  const memberNames = members
+    .map((member) => member.users?.full_name || member.users?.email || "")
+    .filter(Boolean)
+    .join(", ");
+  const memberIdOf = (name: string) =>
+    normalizeNameForMatch(name) === USER_THEMSELVES
+      ? actorUserId
+      : resolveMemberIdByName(members, name);
+  const unknownMember = (name: string) =>
+    toolRefusal(
+      "MEMBER_NOT_FOUND",
+      `"${name}" is not the name of exactly one member of this space, so nothing was saved. Members: ${memberNames}. Call again only if one of them is the same name in another spelling or script, or with "me" if the user means themselves. Otherwise ask the user whom they mean.`,
     );
-    return hasPct ? "percentage" : hasShares ? "shares" : "amount";
-  })();
+  const splitRefusal = (reason: string) =>
+    toolRefusal("SPLIT_RULE", `${reason} Nothing was saved.`);
+
+  let payer: { payerUserId?: string } = {};
+  if (payerName) {
+    const payerUserId = memberIdOf(payerName);
+    if (!payerUserId) return unknownMember(payerName);
+    payer = { payerUserId };
+  }
 
   const byId = new Map<string, any>();
   for (const split of memberSplitsRaw) {
@@ -455,105 +452,104 @@ export async function resolveHouseholdSplitConfig(
     )
       .toString()
       .trim();
-    if (!memberName) continue;
-    const memberId = resolveMemberIdByName(members as any, memberName);
-    if (!memberId) continue;
+    const memberId = memberIdOf(memberName);
+    if (!memberId) return unknownMember(memberName);
+    if (byId.has(memberId)) {
+      return splitRefusal(`"${memberName}" is listed more than once.`);
+    }
     byId.set(memberId, split);
   }
-  const valueKey = inferredType as "amount" | "percentage" | "shares";
-  // No member was given a value: the values below would all be filled in, and
-  // must not replace the Space's default.
-  if (
-    ![...byId.values()].some((split) => typeof split?.[valueKey] === "number")
-  ) {
-    return payer;
+
+  const valueKey = ((): "amount" | "percentage" | "shares" => {
+    if (["amount", "percentage", "shares"].includes(splitTypeHint)) {
+      return splitTypeHint as "amount" | "percentage" | "shares";
+    }
+    const has = (key: string) =>
+      memberSplitsRaw.some((split: any) => typeof split?.[key] === "number");
+    return has("percentage")
+      ? "percentage"
+      : has("shares")
+      ? "shares"
+      : "amount";
+  })();
+  const values = new Map<string, number>();
+  for (const [memberId, split] of byId) {
+    const value = split?.[valueKey];
+    if (typeof value !== "number") continue;
+    if (!Number.isFinite(value) || value < 0) {
+      return splitRefusal(`A member's ${valueKey} must be 0 or more.`);
+    }
+    values.set(memberId, value);
   }
 
-  const total = Number.isFinite(totalAmount) ? Math.max(0, totalAmount) : 0;
-  const fullSplits: MemberSplit[] = [];
-
-  if (inferredType === "amount") {
-    let specifiedSum = 0;
-    const missing: string[] = [];
-    for (const id of memberIds) {
-      const split = byId.get(id);
-      const amount = typeof split?.amount === "number"
-        ? Math.max(0, split.amount)
-        : null;
-      if (amount == null) missing.push(id);
-      else specifiedSum += amount;
-    }
-    const remaining = Math.max(0, total - specifiedSum);
-    const perMissing = missing.length ? remaining / missing.length : 0;
-    for (const id of memberIds) {
-      const split = byId.get(id);
-      const amount = typeof split?.amount === "number"
-        ? Math.max(0, split.amount)
-        : perMissing;
-      fullSplits.push({ userId: id, amount });
-    }
-    const sum = fullSplits.reduce((acc, split) => acc + (split.amount || 0), 0);
-    const diff = total - sum;
-    if (fullSplits.length && Math.abs(diff) > 1e-6) {
-      fullSplits[fullSplits.length - 1].amount = Math.max(
-        0,
-        (fullSplits[fullSplits.length - 1].amount || 0) + diff,
+  // The "equal" type tells the save functions that the user chose an equal
+  // split. Without any split the Space's default applies. Both cover every
+  // member, and between two people a split is always between both.
+  const equalSplits: CustomSplits = {
+    splitType: "equal",
+    memberSplits: memberIds.map((userId) => ({ userId })),
+  };
+  if (splitTypeHint === "equal" || values.size === 0) {
+    if (
+      byId.size > 0 && byId.size < memberIds.length && memberIds.length > 2
+    ) {
+      return splitRefusal(
+        `This split would cover every member of this space: ${memberNames}. If only some of them take part, give the shares of every member instead: 1 for who takes part, 0 for who does not.`,
       );
     }
-  } else if (inferredType === "percentage") {
-    let specifiedSum = 0;
-    const missing: string[] = [];
-    for (const id of memberIds) {
-      const split = byId.get(id);
-      const percentage = typeof split?.percentage === "number"
-        ? Math.max(0, Math.min(100, split.percentage))
-        : null;
-      if (percentage == null) missing.push(id);
-      else specifiedSum += percentage;
+    return splitTypeHint === "equal"
+      ? { ...payer, customSplits: equalSplits }
+      : payer;
+  }
+
+  const others = memberIds.filter((memberId) => !values.has(memberId));
+  const stated = [...values.values()];
+  if (valueKey === "shares") {
+    if (
+      others.length > 0 || !stated.every(Number.isInteger) ||
+      !stated.some((value) => value > 0)
+    ) {
+      return splitRefusal(
+        `Give the shares of every member of this space (${memberNames}) in whole numbers, 0 for who does not take part.`,
+      );
     }
-    const remaining = Math.max(0, 100 - specifiedSum);
-    const perMissing = missing.length ? remaining / missing.length : 0;
-    for (const id of memberIds) {
-      const split = byId.get(id);
-      const percentage = typeof split?.percentage === "number"
-        ? Math.max(0, Math.min(100, split.percentage))
-        : perMissing;
-      fullSplits.push({ userId: id, percentage });
+  } else {
+    // Counted in cents, or in hundredths of a percent, as the apps do. The
+    // members without a value share what is left.
+    const whole = Math.round((valueKey === "amount" ? totalAmount : 100) * 100);
+    const left = whole -
+      stated.reduce((sum, value) => sum + Math.round(value * 100), 0);
+    if (others.length > 0 ? left < 0 : Math.abs(left) > 1) {
+      return splitRefusal(
+        `The members' values add up to ${(whole - left) / 100} instead of ${
+          whole / 100
+        }. Ask the user how to split it.`,
+      );
     }
-    const sum = fullSplits.reduce(
-      (acc, split) => acc + (split.percentage || 0),
-      0,
+    others.forEach((memberId, index) =>
+      values.set(
+        memberId,
+        (Math.floor(left / others.length) +
+          (index < left % others.length ? 1 : 0)) / 100,
+      )
     );
-    const diff = 100 - sum;
-    if (fullSplits.length && Math.abs(diff) > 1e-6) {
-      fullSplits[fullSplits.length - 1].percentage = Math.max(
-        0,
-        (fullSplits[fullSplits.length - 1].percentage || 0) + diff,
-      );
-    }
-  } else if (inferredType === "shares") {
-    for (const id of memberIds) {
-      const split = byId.get(id);
-      const shares = typeof split?.shares === "number"
-        ? Math.max(1, Math.trunc(split.shares))
-        : 1;
-      fullSplits.push({ userId: id, shares });
-    }
   }
 
-  const firstValue = fullSplits[0]?.[valueKey] ?? 0;
+  const first = values.get(memberIds[0]) ?? 0;
   if (
-    fullSplits.length > 1 &&
-    firstValue > 0 &&
-    fullSplits.every((split) =>
-      Math.abs((split[valueKey] ?? 0) - firstValue) < 1e-6
-    )
+    memberIds.length > 1 && first > 0 &&
+    memberIds.every((memberId) => values.get(memberId) === first)
   ) {
     return { ...payer, customSplits: equalSplits };
   }
-
   return {
     ...payer,
-    customSplits: { splitType: valueKey, memberSplits: fullSplits },
+    customSplits: {
+      splitType: valueKey,
+      memberSplits: memberIds.map((userId) => ({
+        userId,
+        [valueKey]: values.get(userId),
+      })),
+    },
   };
 }

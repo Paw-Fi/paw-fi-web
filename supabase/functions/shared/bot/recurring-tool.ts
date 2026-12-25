@@ -22,7 +22,6 @@ import {
   listBotSpaceIds,
   resolveBotSpaceScope,
   resolveHouseholdSplitConfig,
-  UNKNOWN_PAYER_MESSAGE,
 } from "./household-utils.ts";
 import {
   describesItem,
@@ -1013,9 +1012,7 @@ export async function executeManageRecurringTool(
               params.args,
             )
           : {};
-      if (splitConfig.unknownPayer) {
-        return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
-      }
+      if ("error" in splitConfig) return forwardedError(splitConfig);
       // The confirmation takes the confirming user as payer when none is
       // given, so a new split carries the series' own payer.
       let payerUserId = splitConfig.payerUserId;
@@ -1279,6 +1276,7 @@ export async function executeManageRecurringTool(
             params.args,
           )
         : {};
+    if ("error" in splitConfig) return forwardedError(splitConfig);
     const wallet = await resolveWalletForTransactionToolCall(
       params.supabase,
       params.userId,
@@ -1513,9 +1511,7 @@ export async function executeManageRecurringTool(
           params.args,
         )
       : {};
-  if (splitConfig.unknownPayer) {
-    return refusal("MEMBER_NOT_FOUND", UNKNOWN_PAYER_MESSAGE);
-  }
+  if ("error" in splitConfig) return forwardedError(splitConfig);
 
   const requestBody: Record<string, unknown> = {
     userId: params.userId,
