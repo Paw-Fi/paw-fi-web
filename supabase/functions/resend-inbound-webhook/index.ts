@@ -2735,6 +2735,7 @@ export async function handleResendInboundWebhook(
                 : { destinationUnavailable: true }),
               savedCount: heldSavedCount,
               failedCount: 0,
+              rejectedCount: rejectedItemCount,
               attachmentResults,
             },
           });
@@ -2744,6 +2745,7 @@ export async function handleResendInboundWebhook(
             savedCount: heldSavedCount,
             duplicateCount: 0,
             failedCount: 0,
+            rejectedCount: rejectedItemCount,
             transactions: heldItems
               .filter(({ requestKey }) => savedHeldRows.has(requestKey))
               .map(({ item }) => item),

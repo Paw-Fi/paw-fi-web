@@ -1119,6 +1119,16 @@ test("the reply and the review email say how many entries of the text were left 
   assert.deepEqual(await stated({ rejected: 2, rejectedOnly: true }), ["failed", 0, 2, 2], "nothing imported at all");
 });
 
+test("the reply says so too when an earlier attempt saved everything before the user left the Space", async () => {
+  const app = harness({ recipients: [userB], leftSpace: true, rejected: 2 });
+  app.storedRows.push({ id: "row-earlier", user_id: userB, household_id: spaceB,
+    import_request_key: requestKey(userB, transaction) });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  const [reply] = app.followupEmails;
+  assert.deepEqual([app.events[0].status, reply.savedCount, reply.rejectedCount, app.events[0].result.rejectedCount],
+    ["processed", 1, 2, 2]);
+});
+
 test("a note sent along with a file is no transaction that was left out", async () => {
   const app = harness({ recipients: [userA], files: [{ filename: "a.pdf", items: [ticket] }],
     nothingExtracted: true, rejected: 1, rejectedOnly: true });
