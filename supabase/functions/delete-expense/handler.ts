@@ -4,6 +4,7 @@ import {
   loadHouseholdExpenseNotificationAudiences,
   type ExpenseNotificationAudience,
 } from "../shared/household-expense-notifications.ts";
+import { afterAnswer, startRead } from "../shared/round-trips.ts";
 // Supabase Edge Function: delete-expense
 // Deletes an expense for personal budgeting
 
@@ -206,6 +207,15 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
     if (!userId) {
       return errorResponse("Authentication required", 401);
     }
+    const callerId: string = userId;
+
+    // Neither read needs the other: the settlement check counts further below,
+    // for the expenses the caller may delete.
+    const settledRead = startRead(() =>
+      supabase.rpc("expenses_with_settlement_activity_v1", {
+        p_expense_ids: expenseIds,
+      }),
+    );
 
     // Fetch expenses to verify ownership and obtain household info
     const { data: expenses, error } = await supabase
@@ -253,13 +263,54 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
         )
       : [];
 
-    const { data: contactOwnerRows, error: contactOwnerError } =
-      expenseContactIds.length
-        ? await supabase
+    // Asked together. Each answer is checked where it is needed, in the order
+    // the checks always had.
+    const contactOwnersRead = expenseContactIds.length
+      ? startRead(() =>
+          supabase
             .from("user_contacts")
             .select("id, user_id")
-            .in("id", expenseContactIds)
-        : { data: [] as { id: string; user_id: string | null }[] };
+            .in("id", expenseContactIds),
+        )
+      : { data: [] as { id: string; user_id: string | null }[], error: null };
+    const householdsRead = householdIds.length
+      ? startRead(() =>
+          supabase
+            .from("households")
+            .select("id, is_portfolio")
+            .in("id", householdIds),
+        )
+      : { data: [] as { id: string; is_portfolio: boolean | null }[], error: null };
+    const membershipsRead = householdIds.length
+      ? startRead(() =>
+          supabase
+            .from("household_members")
+            .select("household_id, role")
+            .eq("user_id", callerId)
+            .in("household_id", householdIds),
+        )
+      : { data: [] as { household_id: string; role: string | null }[], error: null };
+    // Who is told about the deletion. Read before it: deleting can remove the
+    // only record of someone who had a share.
+    const loadAudiences = (householdId: string, ids: string[]) =>
+      loadHouseholdExpenseNotificationAudiences(
+        supabase,
+        householdId,
+        expenses
+          .filter((expense) =>
+            expense.household_id === householdId && ids.includes(expense.id)
+          )
+          .map((expense) => expense.id),
+      );
+    const storedIds = expenses
+      .filter((expense) => !expense.deleted_at)
+      .map((expense) => expense.id);
+    const audienceReads = householdIds.map((householdId) =>
+      startRead(() => loadAudiences(householdId, storedIds)),
+    );
+
+    const { data: contactOwnerRows, error: contactOwnerError } =
+      await contactOwnersRead;
 
     if (contactOwnerError) {
       await reportEdgeFunctionError({
@@ -279,12 +330,8 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
         .map((row) => [row.id, row.user_id as string]),
     );
 
-    const { data: householdRows, error: householdReadError } = householdIds.length
-      ? await supabase
-          .from("households")
-          .select("id, is_portfolio")
-          .in("id", householdIds)
-      : { data: [] as { id: string; is_portfolio: boolean | null }[], error: null };
+    const { data: householdRows, error: householdReadError } =
+      await householdsRead;
     if (householdReadError) {
       return await serverFailure(
         householdReadError,
@@ -298,19 +345,13 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
       (householdRows || []).map((row) => [row.id, row.is_portfolio === true]),
     );
 
-    const nonPortfolioHouseholdIds = householdIds.filter(
+    const { data: membershipRows, error: membershipReadError } =
+      await membershipsRead;
+    // A portfolio Space has one owner; there the membership is never asked.
+    const isSharedSpaceInvolved = householdIds.some(
       (id) => householdPortfolioMap.get(id) !== true,
     );
-
-    const { data: membershipRows, error: membershipReadError } =
-      nonPortfolioHouseholdIds.length > 0
-        ? await supabase
-            .from("household_members")
-            .select("household_id, role")
-            .eq("user_id", userId)
-            .in("household_id", nonPortfolioHouseholdIds)
-        : { data: [] as { household_id: string; role: string | null }[], error: null };
-    if (membershipReadError) {
+    if (membershipReadError && isSharedSpaceInvolved) {
       return await serverFailure(
         membershipReadError,
         "HOUSEHOLD_MEMBERSHIP_READ_FAILED",
@@ -427,10 +468,7 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
     // that settlement is reversed. The whole request is refused (final 422)
     // and nothing is deleted.
     if (allowedExpenseIds.length > 0) {
-      const { data: settledIds, error: settledError } = await supabase.rpc(
-        "expenses_with_settlement_activity_v1",
-        { p_expense_ids: allowedExpenseIds },
-      );
+      const { data: settledIds, error: settledError } = await settledRead;
       if (settledError) {
         console.error(
           "[delete-expense] Unable to check settlement activity:",
@@ -444,7 +482,8 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
         );
       }
       const settledExpenseIds = (Array.isArray(settledIds) ? settledIds : [])
-        .map((value) => String(value));
+        .map((value) => String(value))
+        .filter((id) => allowedExpenseIds.includes(id));
       if (settledExpenseIds.length > 0) {
         countExpectedRefusal(SETTLED_EXPENSE_LOCKED_CODE, userId);
         return errorResponse(
@@ -512,13 +551,13 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
       string,
       ExpenseNotificationAudience
     >();
-    for (const householdId of nonPortfolioHouseholdIds) {
-      const ids = allowedExpenseIds.filter((id) =>
-        expenseById.get(id)?.household_id === householdId
-      );
+    for (const [index, householdId] of householdIds.entries()) {
+      if (householdPortfolioMap.get(householdId) === true) continue;
       try {
-        const audiences = await loadHouseholdExpenseNotificationAudiences(
-          supabase, householdId, ids,
+        // The early read also asked for expenses that stay. One of them must
+        // not cost the deleted ones their notification.
+        const audiences = await audienceReads[index].catch(() =>
+          loadAudiences(householdId, allowedExpenseIds)
         );
         for (const [id, audience] of audiences) {
           previousNotificationAudiences.set(id, audience);
@@ -585,98 +624,76 @@ export const handler = withEdgeErrorReporting<void>("delete-expense", withCors(a
       (expense) => !isRestrictedTransaction(expense.privacy_scope),
     );
 
-    const sharedCounts = new Map<string, number>();
+    const sharedHouseholdIds = new Set<string>();
     for (const expense of notificationExpenses) {
       const householdId = expense.household_id as string | null | undefined;
       if (!householdId) continue;
       if (householdPortfolioMap.get(householdId) === true) continue;
-      sharedCounts.set(householdId, (sharedCounts.get(householdId) ?? 0) + 1);
+      sharedHouseholdIds.add(householdId);
     }
 
-    if (sharedCounts.size > 0) {
-      // Resolve actor display name
-      let actorName = "Someone";
-      try {
-        const { data: appUser } = await supabase
-          .from("users")
-          .select("full_name")
-          .eq("id", userId)
-          .maybeSingle();
-        if (
-          appUser?.full_name &&
-          String(appUser.full_name).trim().length > 0
-        ) {
-          actorName = appUser.full_name as string;
-        }
-      } catch (_) {}
-
+    // The answer doesn't wait for it.
+    const notifyMembers = async () => {
       if (
         allowedExpenseIds.length === 1 &&
         notificationExpenses.length === 1
       ) {
         const expense = notificationExpenses[0];
-        const householdId = expense.household_id as string | null | undefined;
-        if (householdId && householdPortfolioMap.get(householdId) !== true) {
-          console.log(
-            "[delete-expense] Notifying household members about deletion for household:",
-            householdId,
-          );
-          const { error: notifyError } = await notifyHouseholdTransactionMembers(
-            supabase,
-            {
-              p_household_id: householdId,
-              p_expense_id: expense.id,
-              p_actor_user_id: userId,
-              p_event_type: "expense_deleted",
-              p_expense_data: {
-                actor_name: actorName,
-                amount_cents: expense.amount_cents,
-                currency: expense.currency,
-                raw_text: expense.raw_text,
-                category: expense.category,
-                date: expense.date,
-                is_recurring: expense.is_recurring === true,
-              },
+        const { error: notifyError } = await notifyHouseholdTransactionMembers(
+          supabase,
+          {
+            p_household_id: expense.household_id,
+            p_expense_id: expense.id,
+            p_actor_user_id: callerId,
+            p_event_type: "expense_deleted",
+            p_expense_data: {
+              amount_cents: expense.amount_cents,
+              currency: expense.currency,
+              raw_text: expense.raw_text,
+              category: expense.category,
+              date: expense.date,
+              is_recurring: expense.is_recurring === true,
             },
-            previousNotificationAudiences.get(expense.id) ?? null,
+          },
+          previousNotificationAudiences.get(expense.id) ?? null,
+        );
+        if (notifyError) {
+          console.error(
+            "[delete-expense] Error creating notifications:",
+            notifyError,
           );
-
-          if (notifyError) {
-            console.error(
-              "[delete-expense] Error creating notifications:",
-              notifyError,
-            );
-          }
         }
-      } else {
-        for (const householdId of sharedCounts.keys()) {
-          const { error: insertError } = await notifyHouseholdExpenseBatch({
-            supabase,
-            householdId,
-            actorUserId: userId,
-            eventType: "expense_deleted",
-            expenses: notificationExpenses.filter((expense) =>
-              expense.household_id === householdId
-            ).map((expense) => ({
-              id: expense.id,
-              previousAudience:
-                previousNotificationAudiences.get(expense.id) ?? null,
-              data: {
-                actor_name: actorName,
-                amount_cents: expense.amount_cents,
-                currency: expense.currency,
-                category: expense.category,
-                is_recurring: expense.is_recurring === true,
-              },
-            })),
-          });
-          if (insertError) {
-            console.error(
-              "[delete-expense] Error creating bulk delete notifications:", insertError,
-            );
-          }
+        return;
+      }
+      for (const householdId of sharedHouseholdIds) {
+        const { error: insertError } = await notifyHouseholdExpenseBatch({
+          supabase,
+          householdId,
+          actorUserId: callerId,
+          eventType: "expense_deleted",
+          expenses: notificationExpenses.filter((expense) =>
+            expense.household_id === householdId
+          ).map((expense) => ({
+            id: expense.id,
+            previousAudience:
+              previousNotificationAudiences.get(expense.id) ?? null,
+            data: {
+              amount_cents: expense.amount_cents,
+              currency: expense.currency,
+              category: expense.category,
+              is_recurring: expense.is_recurring === true,
+            },
+          })),
+        });
+        if (insertError) {
+          console.error(
+            "[delete-expense] Error creating bulk delete notifications:", insertError,
+          );
         }
       }
+    };
+    if (sharedHouseholdIds.size > 0) {
+      await afterAnswer("delete-expense", notifyMembers);
     }
 
     const responseData: any = {

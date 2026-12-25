@@ -40,6 +40,7 @@ const REAL_MODULES = [
   "shared/transaction-privacy.ts",
   "shared/space-expense-permissions.ts",
   "shared/recurrence-anchor.ts",
+  "shared/round-trips.ts",
   "shared/edge-error-request-scope.ts",
   "shared/supabase-keys.ts",
   "shared/native-fetch.ts",

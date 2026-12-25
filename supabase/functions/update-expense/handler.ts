@@ -3,6 +3,7 @@ import {
   loadHouseholdExpenseNotificationAudiences,
   type ExpenseNotificationAudience,
 } from "../shared/household-expense-notifications.ts";
+import { afterAnswer, startRead } from "../shared/round-trips.ts";
 // Supabase Edge Function: update-expense
 // Updates individual fields of an expense transaction with validation
 
@@ -59,8 +60,9 @@ import {
   learnUserCategoryPreference,
 } from "../shared/user-categories.ts";
 import {
-  assertAccountInScope,
+  isAccountInScope,
   isWalletUnavailableError,
+  readAccountScope,
   WALLET_UNAVAILABLE_MESSAGE,
   WALLET_UNAVAILABLE_REASON,
   resolveDefaultAccountId,
@@ -949,13 +951,89 @@ const updateExpenseHandler = withCors(
 
       const expenseHouseholdIdRaw: string | null =
         (expense as any)?.household_id ?? null;
+
+      // What the checks below decide on, and who hears about the edit, is
+      // asked for at once. Each answer is checked further below, in the order
+      // the checks always had.
+      const editorId: string = userId;
+      const householdRead = expenseHouseholdIdRaw
+        ? startRead(() =>
+            supabase
+              .from("households")
+              .select("is_portfolio")
+              .eq("id", expenseHouseholdIdRaw)
+              .maybeSingle(),
+          )
+        : null;
+      const membershipRead = expenseHouseholdIdRaw
+        ? startRead(() =>
+            supabase
+              .from("household_members")
+              .select("user_id, role")
+              .eq("household_id", expenseHouseholdIdRaw)
+              .eq("user_id", editorId)
+              .maybeSingle(),
+          )
+        : null;
+      const audienceRead =
+        expenseHouseholdIdRaw &&
+        String(expense.type ?? "expense").toLowerCase() === "expense"
+          ? startRead(() =>
+              loadHouseholdExpenseNotificationAudiences(
+                supabase,
+                expenseHouseholdIdRaw,
+                [normalizedExpenseId],
+              ),
+            )
+          : null;
+      const namedAccountId = sanitizeUuid(
+        String((updates as any).account_id ?? (updates as any).accountId ?? ""),
+      );
+      const accountRead = namedAccountId
+        ? startRead(() => readAccountScope(supabase, namedAccountId))
+        : null;
+      const categoryWithoutIcon =
+        !Object.hasOwn(updates, "category_icon_key") &&
+        typeof updates.category === "string" &&
+        updates.category !== expense.category
+          ? updates.category
+          : null;
+      const categoryStyleRead = categoryWithoutIcon
+        ? startRead(() =>
+            supabase
+              .from("user_transaction_categories")
+              .select("icon_key")
+              .eq("user_id", editorId)
+              .eq("name", categoryWithoutIcon)
+              .eq(
+                "transaction_type",
+                expense.type === "income" ? "income" : "expense",
+              )
+              .maybeSingle(),
+          )
+        : null;
+      // The database may still settle on another merchant when it stores the
+      // edit; then that one is read.
+      const readMerchant = (merchantId: string) =>
+        startRead(() =>
+          supabase
+            .from("merchants")
+            .select("domain, logo_identifier")
+            .eq("id", merchantId)
+            .maybeSingle(),
+        );
+      const expectedMerchantId: string | null =
+        updates.merchant_id !== undefined
+          ? updates.merchant_id
+          : (expense.merchant_id ?? null);
+      const expectedMerchantRead = expectedMerchantId
+        ? readMerchant(expectedMerchantId)
+        : null;
+
       let isPortfolioHousehold = false;
-      if (expenseHouseholdIdRaw) {
-        const { data: householdRow, error: householdError } = await supabase
-          .from("households")
-          .select("is_portfolio")
-          .eq("id", expenseHouseholdIdRaw)
-          .maybeSingle();
+      if (householdRead) {
+        const { data: householdRow, error: householdError } =
+          await householdRead;
 
         if (householdError) {
           console.warn(
@@ -1000,12 +1078,8 @@ const updateExpenseHandler = withCors(
           }
         } else {
           // Household expense: require that the caller is a member of the household
-          const { data: membership, error: membershipError } = await supabase
-            .from("household_members")
-            .select("user_id, role")
-            .eq("household_id", expenseHouseholdIdRaw)
-            .eq("user_id", userId)
-            .maybeSingle();
+          const { data: membership, error: membershipError } =
+            await membershipRead!;
 
           // A failed read is not "no permission": the apps retry a server
           // error and would cancel the edit for good on a 403.
@@ -1396,19 +1470,10 @@ const updateExpenseHandler = withCors(
 
       let previousNotificationAudience: ExpenseNotificationAudience | null =
         null;
-      if (
-        expense.household_id &&
-        !isPortfolioHousehold &&
-        String(expense.type ?? "expense").toLowerCase() === "expense"
-      ) {
+      if (audienceRead && !isPortfolioHousehold) {
         try {
-          const audiences = await loadHouseholdExpenseNotificationAudiences(
-            supabase,
-            expense.household_id,
-            [normalizedExpenseId],
-          );
           previousNotificationAudience =
-            audiences.get(normalizedExpenseId) ?? null;
+            (await audienceRead).get(normalizedExpenseId) ?? null;
         } catch (error) {
           console.error(
             "[update-expense] Unable to capture notification audience:",
@@ -1529,12 +1594,14 @@ const updateExpenseHandler = withCors(
         : expenseHouseholdId;
       if (targetHouseholdId != null) {
         const { data: targetMembership, error: targetMembershipError } =
-          await supabase
-            .from("household_members")
-            .select("id")
-            .eq("household_id", targetHouseholdId)
-            .eq("user_id", userId)
-            .maybeSingle();
+          await (targetHouseholdId === expenseHouseholdId && membershipRead
+            ? membershipRead
+            : supabase
+                .from("household_members")
+                .select("user_id")
+                .eq("household_id", targetHouseholdId)
+                .eq("user_id", userId)
+                .maybeSingle());
 
         if (targetMembershipError) {
           console.error(
@@ -1664,21 +1731,18 @@ const updateExpenseHandler = withCors(
           targetCurrency ===
             validateCurrency((expense as any)?.currency ?? "USD");
         if (requestedAccountId) {
+          const account = await accountRead!;
           const scope = {
             userId,
             householdId: targetScopeHouseholdId,
             currency: targetCurrency,
           };
           if (
-            !(await assertAccountInScope(supabase, requestedAccountId, scope, {
-              includeArchived: keepsWallet,
-            }))
+            !isAccountInScope(account, scope, { includeArchived: keepsWallet })
           ) {
             if (
               !keepsWallet &&
-              await assertAccountInScope(supabase, requestedAccountId, scope, {
-                includeArchived: true,
-              })
+              isAccountInScope(account, scope, { includeArchived: true })
             ) {
               return walletUnavailableRefusal();
             }
@@ -2531,21 +2595,8 @@ const updateExpenseHandler = withCors(
       }
 
       let categoryIconKey = updates.category_icon_key;
-      if (
-        !Object.hasOwn(updates, "category_icon_key") &&
-        typeof updates.category === "string" &&
-        updates.category !== expenseRecord.category
-      ) {
-        const { data: style, error } = await supabase
-          .from("user_transaction_categories")
-          .select("icon_key")
-          .eq("user_id", userId)
-          .eq("name", updates.category)
-          .eq(
-            "transaction_type",
-            expenseRecord.type === "income" ? "income" : "expense",
-          )
-          .maybeSingle();
+      if (categoryStyleRead && typeof updates.category === "string") {
+        const { data: style, error } = await categoryStyleRead;
         if (error)
           return errorResponse(
             "Failed to read category icon",
@@ -2831,25 +2882,6 @@ const updateExpenseHandler = withCors(
         !isReplayOfAppliedEdit &&
         !isRestrictedTransaction(expense.privacy_scope)
       ) {
-        console.log(
-          `[update-expense] Notifying household members about edit for household ${expense.household_id}`,
-        );
-        // Resolve actor display name
-        let actorName = "Someone";
-        try {
-          const { data: appUser } = await supabase
-            .from("users")
-            .select("full_name")
-            .eq("id", userId)
-            .maybeSingle();
-          if (
-            appUser?.full_name &&
-            String(appUser.full_name).trim().length > 0
-          ) {
-            actorName = appUser.full_name as string;
-          }
-        } catch (_) {}
-
         // Compute new values
         const newAmountCents: number | null =
           (updates as any).amount_cents ??
@@ -2881,48 +2913,46 @@ const updateExpenseHandler = withCors(
         const eventType =
           transactionType == "income" ? "income_edited" : "expense_edited";
 
-        const { error: notifyError } = await notifyHouseholdTransactionMembers(
-          supabase,
-          {
-            p_household_id: expense.household_id,
-            p_expense_id: normalizedExpenseId,
-            p_actor_user_id: userId,
-            p_event_type: eventType,
-            p_expense_data: {
-              actor_name: actorName,
-              old_amount_cents: oldAmountCents,
-              new_amount_cents: newAmountCents,
-              currency: newCurrency ?? oldCurrency,
-              old_note: oldNote,
-              new_note: newNote,
-              old_category: oldCategory,
-              new_category: newCategory,
-              old_currency: oldCurrency,
-              new_currency: newCurrency,
-              old_date: oldDate,
-              new_date: newDate,
-              old_created_at: oldCreatedAt,
-              new_created_at: newCreatedAt,
-              updated_fields: Object.keys(updates),
-              is_recurring:
-                ((updates as any).is_recurring as boolean | undefined) ??
-                (updatedExpense as any)?.is_recurring === true,
-            },
+        const notification = {
+          p_household_id: expense.household_id,
+          p_expense_id: normalizedExpenseId,
+          p_actor_user_id: editorId,
+          p_event_type: eventType,
+          p_expense_data: {
+            old_amount_cents: oldAmountCents,
+            new_amount_cents: newAmountCents,
+            currency: newCurrency ?? oldCurrency,
+            old_note: oldNote,
+            new_note: newNote,
+            old_category: oldCategory,
+            new_category: newCategory,
+            old_currency: oldCurrency,
+            new_currency: newCurrency,
+            old_date: oldDate,
+            new_date: newDate,
+            old_created_at: oldCreatedAt,
+            new_created_at: newCreatedAt,
+            updated_fields: Object.keys(updates),
+            is_recurring:
+              ((updates as any).is_recurring as boolean | undefined) ??
+              (updatedExpense as any)?.is_recurring === true,
           },
-          previousNotificationAudience,
-        );
-
-        if (notifyError) {
-          console.error(
-            "[update-expense] Error creating notifications:",
-            notifyError,
-          );
-          // Don't fail the request, just log the error
-        } else {
-          console.log(
-            "[update-expense] Notifications created for household members",
-          );
-        }
+        };
+        // The answer doesn't wait for it.
+        await afterAnswer("update-expense", async () => {
+          const { error: notifyError } =
+            await notifyHouseholdTransactionMembers(
+              supabase,
+              notification,
+              previousNotificationAudience,
+            );
+          if (notifyError) {
+            console.error(
+              "[update-expense] Error creating notifications:",
+              notifyError,
+            );
+          }
+        });
       }
 
       // A merchant this edit did not apply (kept as stored because it had
@@ -2941,36 +2971,40 @@ const updateExpenseHandler = withCors(
         // The edit is already committed: learning the descriptor (like in
         // save-expense) and the logo lookup below are best effort. Failing
         // them answered a stored edit with a retryable 500.
-        const { error } = await supabase.rpc(
-          "record_confirmed_merchant_descriptor",
-          {
-            p_user_id: userId,
-            p_merchant_id: (updatedExpense as any).merchant_id,
-            p_descriptor: body.merchantEvidenceDescriptor.trim(),
-            p_allow_structured_learning:
-              body.merchantEvidenceAllowStructured === true,
-          },
-        );
-        if (error) {
-          reportEdgeFunctionErrorInBackground({
-            functionName: "update-expense",
-            error,
-            severity: "warning",
-            code: "MERCHANT_DESCRIPTOR_LEARNING_FAILED",
-            phase: "record_merchant_descriptor",
-            recovery: "degraded",
-            persistence: "persisted",
-            userId,
-          });
-        }
+        const learned = {
+          p_user_id: editorId,
+          p_merchant_id: (updatedExpense as any).merchant_id,
+          p_descriptor: body.merchantEvidenceDescriptor.trim(),
+          p_allow_structured_learning:
+            body.merchantEvidenceAllowStructured === true,
+        };
+        await afterAnswer("update-expense", async () => {
+          const { error } = await supabase.rpc(
+            "record_confirmed_merchant_descriptor",
+            learned,
+          );
+          if (error) {
+            reportEdgeFunctionErrorInBackground({
+              functionName: "update-expense",
+              error,
+              severity: "warning",
+              code: "MERCHANT_DESCRIPTOR_LEARNING_FAILED",
+              phase: "record_merchant_descriptor",
+              recovery: "degraded",
+              persistence: "persisted",
+              userId: editorId,
+            });
+          }
+        });
       }
 
-      if ((updatedExpense as any)?.merchant_id) {
-        const { data: merchant, error: merchantError } = await supabase
-          .from("merchants")
-          .select("domain, logo_identifier")
-          .eq("id", (updatedExpense as any).merchant_id)
-          .maybeSingle();
+      const storedMerchantId = (updatedExpense as any)?.merchant_id ?? null;
+      if (storedMerchantId) {
+        const { data: merchant, error: merchantError } = await (
+          storedMerchantId === expectedMerchantId && expectedMerchantRead
+            ? expectedMerchantRead
+            : readMerchant(storedMerchantId)
+        );
         if (merchantError) {
           reportEdgeFunctionErrorInBackground({
             functionName: "update-expense",
@@ -3016,17 +3050,8 @@ const updateExpenseHandler = withCors(
       };
 
       // Include shared flag
-      const finalHouseholdId = (updatedExpense as any)?.household_id ?? null;
-      let finalIsPortfolio = false;
-      if (finalHouseholdId) {
-        const { data: finalHousehold } = await supabase
-          .from("households")
-          .select("is_portfolio")
-          .eq("id", finalHouseholdId)
-          .maybeSingle();
-        finalIsPortfolio = finalHousehold?.is_portfolio === true;
-      }
-      responseData.shared = !!finalHouseholdId && !finalIsPortfolio;
+      responseData.shared =
+        !!(updatedExpense as any)?.household_id && !targetIsPortfolioHousehold;
 
       return jsonResponse(responseData, 200);
     } catch (error) {

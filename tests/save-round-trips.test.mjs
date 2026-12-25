@@ -173,6 +173,83 @@ test("saving an income in a shared Space waits three times; the others are told 
   assert.deepEqual(afterwards, [["select users"], ["rpc notify_household_members_expense"]]);
 });
 
+test("editing a personal expense waits four times", async () => {
+  const { steps, afterwards } = await answered(
+    "update-expense/index.ts",
+    { expenseId: EXPENSE, updates: { category: "fuel gas", raw_text: "fuel" } },
+    { expense: { merchant_id: MERCHANT } },
+  );
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    ["select expenses"],
+    ["select merchants", "select user_transaction_categories"],
+    ["update expenses"],
+  ]);
+  assert.deepEqual(afterwards, NOTHING);
+});
+
+test("editing an expense of a shared Space waits five times; the others are told after the answer", async () => {
+  const { steps, afterwards, body } = await answered(
+    "update-expense/index.ts",
+    { expenseId: EXPENSE, updates: { raw_text: "lunch with Ben", account_id: WALLET } },
+    { expense: { household_id: SPACE, split_group_id: GROUP, merchant_id: MERCHANT }, walletSpace: SPACE },
+  );
+  assert.equal(body.shared, true);
+  assert.equal(body.data.merchant_domain, "example.com");
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    ["select expenses"],
+    ["select accounts", "select expense_split_groups", "select household_members (one)", "select households", "select merchants"],
+    ["select expense_split_lines"],
+    ["update expenses"],
+  ]);
+  assert.deepEqual(afterwards, [
+    ["select expense_split_groups", "select household_members (all)", "select users"],
+    ["select expense_split_lines"],
+    ["insert notification_events"],
+  ]);
+});
+
+test("the logo of the merchant the database settles on is read again", async () => {
+  const other = "88888888-8888-4888-8888-888888888888";
+  const { steps, requests } = await answered(
+    "update-expense/index.ts",
+    { expenseId: EXPENSE, updates: { raw_text: "fuel" } },
+    {
+      expense: { merchant_id: MERCHANT },
+      "update expenses": (request) => ok({ id: EXPENSE, user_id: USER, type: "expense", ...request.value, merchant_id: other }),
+    },
+  );
+  assert.deepEqual(steps.at(-1), ["select merchants"]);
+  assert.deepEqual(
+    requests.filter((request) => request.name === "merchants").map((request) => filterValue(request, "id")),
+    [MERCHANT, other],
+  );
+});
+
+test("deleting a personal expense waits three times", async () => {
+  const { steps, afterwards } = await answered("delete-expense/index.ts", { expenseIds: EXPENSE });
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    ["rpc expenses_with_settlement_activity_v1", "select expenses"],
+    ["rpc soft_delete_expenses_v1"],
+  ]);
+  assert.deepEqual(afterwards, NOTHING);
+});
+
+test("deleting an expense of a shared Space waits five times; the others are told after the answer", async () => {
+  const { steps, afterwards } = await answered(
+    "delete-expense/index.ts", { expenseIds: EXPENSE }, { expense: { household_id: SPACE, split_group_id: GROUP } });
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    ["rpc expenses_with_settlement_activity_v1", "select expenses"],
+    ["select expense_split_groups", "select household_members (all)", "select households"],
+    ["select expense_split_lines"],
+    ["rpc soft_delete_expenses_v1"],
+  ]);
+  assert.deepEqual(afterwards, [["select household_members (all)", "select users"], ["insert notification_events"]]);
+});
+
 test("a recurring payment and a transfer wait twice", async () => {
   const confirmed = await answered("confirm-recurring-occurrence/index.ts", {
     recurringId: EXPENSE, scheduledOccurrenceDate: "2026-12-20", paidDate: "2026-12-20", amount: 12.5,
