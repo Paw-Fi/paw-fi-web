@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadE2EHandler, runOnPostgres, session } from "./e2e-harness.mjs";
-import { createUser, fullSchema } from "./full-schema-postgres.mjs";
+import { asUser, createSpace, createUser, fullSchema } from "./full-schema-postgres.mjs";
 
 const MONTH = "2026-11-01";
 const rows = async (db, sql, params = []) => (await db.query(sql, params)).rows;
@@ -178,4 +178,94 @@ test("only the server may rename for a user", async (t) => {
     { role: "authenticated", may: false },
     { role: "service_role", may: true },
   ]);
+});
+
+/**
+ * Ana and Ben share a Space. Pockets are [name, maker, currency, tracked name],
+ * entries [who, cents, category]; `month` is what Ben's app shows per Pocket.
+ */
+async function shared(t, pockets, spent) {
+  const db = await fullSchema(t);
+  const people = { ana: await createUser(db), ben: await createUser(db) };
+  const space = await createSpace(db, people.ben, [people.ana]);
+  await category(db, people.ana, "kids");
+  const budgets = {};
+  for (const [name, maker, currency, tracked] of pockets) {
+    budgets[currency] ??= (await rows(db, `insert into public.budgets(user_id, household_id, period_month, currency, total_budget_cents)
+      values ($1, $2, $3, $4, 100000) returning id`, [people.ben, space, MONTH, currency]))[0].id;
+    const [{ id }] = await rows(db, `insert into public.budget_envelopes(budget_id, user_id, household_id, name, currency, budget_amount_cents)
+      values ($1, $2, $3, $4, $5, 20000) returning id`, [budgets[currency], people[maker], space, name, currency]);
+    await db.query("insert into public.envelope_category_links(envelope_id, category) values ($1, $2)", [id, tracked]);
+  }
+  for (const [who, cents, name] of spent)
+    await db.query(`insert into public.expenses(user_id, household_id, date, amount_cents, currency, category, type, privacy_scope)
+      values ($1, $2, $3, $4, 'EUR', $5, 'expense', 'full')`, [people[who], space, MONTH, cents, name]);
+  const { send } = await loadE2EHandler("manage-user-categories/index.ts", db, {
+    sessions: { ana: people.ana },
+    script: (request) => (request.kind === "auth" ? undefined : runOnPostgres(db, request)),
+  });
+  const manage = async (body) => assert.equal((await send(body, session("ana"))).status, 200);
+  return {
+    db,
+    people,
+    rename: () => manage({ action: "rename", oldName: "kids", oldTransactionType: "expense", newName: "Children", newTransactionType: "expense" }),
+    remove: () => manage({ action: "delete", name: "kids", transactionType: "expense", fallbackCategory: "other" }),
+    month: async () => {
+      const [{ reply }] = await asUser(db, people.ben,
+        "select public.get_pockets_month_v4($1, 'household', $2, $3, 'EUR', false, false) reply", [people.ben, MONTH, space]);
+      return {
+        revision: reply.server_revision,
+        pockets: Object.fromEntries(reply.envelopes.map((pocket) => [pocket.name, [pocket.spent_cents,
+          ...reply.category_links.filter((link) => link.envelope_id === pocket.id).map((link) => link.category).sort()]])),
+      };
+    },
+  };
+}
+
+// Second review of 6.0.5, point 8: a rename in a shared Space changed what its
+// Pockets count.
+test("a Pocket another member made still counts the entries of whoever renamed the category", async (t) => {
+  // The link was written by an old app: Pockets ignore case and spaces around it.
+  const { month, rename } = await shared(t, [["Kinder", "ben", "EUR", " Kids"]], [["ana", 4000, "kids"]]);
+  const before = await month();
+  assert.deepEqual(before.pockets, { Kinder: [4000, "kids"] });
+  await rename();
+  const after = await month();
+  assert.deepEqual(after.pockets, { Kinder: [4000, "children"] });
+  assert.ok(after.revision > before.revision, "Ben's devices see that the month changed");
+});
+
+test("a Pocket still counts what other members have under the old name", async (t) => {
+  const { month, rename } = await shared(t, [["Kinder", "ana", "EUR", "kids"]], [["ana", 4000, "kids"], ["ben", 1000, "kids"]]);
+  await rename();
+  assert.deepEqual((await month()).pockets, { Kinder: [5000, "children", "kids"] });
+});
+
+test("no second Pocket of the month starts to track the new name; another currency has its own Pockets", async (t) => {
+  const spent = [["ana", 4000, "kids"], ["ben", 1000, "kids"]];
+  const taken = await shared(t, [["Kinder", "ana", "EUR", "kids"], ["Rest", "ben", "EUR", "children"]], spent);
+  await taken.rename();
+  assert.deepEqual((await taken.month()).pockets, { Kinder: [1000, "kids"], Rest: [4000, "children"] });
+
+  const free = await shared(t, [["Kinder", "ana", "EUR", "kids"], ["Dollars", "ben", "USD", "children"]], spent);
+  await free.rename();
+  assert.deepEqual((await free.month()).pockets, { Kinder: [5000, "children", "kids"] });
+});
+
+test("in a Space the user has left, their entries keep counting under the new name", async (t) => {
+  const { db, people, month, rename } = await shared(t, [["Kinder", "ben", "EUR", "kids"]], [["ana", 4000, "kids"], ["ben", 1000, "kids"]]);
+  await db.query("delete from public.household_members where user_id = $1", [people.ana]);
+  await rename();
+  assert.deepEqual((await month()).pockets, { Kinder: [5000, "children", "kids"] });
+});
+
+test("deleting a category takes nobody else's entries out of a Pocket and leaves other members' Pockets alone", async (t) => {
+  const spent = [["ana", 4000, "kids"], ["ben", 1000, "kids"], ["ben", 700, "other"]];
+  const own = await shared(t, [["Kinder", "ana", "EUR", "kids"]], spent);
+  await own.remove();
+  assert.deepEqual((await own.month()).pockets, { Kinder: [5700, "kids", "other"] });
+
+  const bens = await shared(t, [["Kinder", "ben", "EUR", "kids"]], spent);
+  await bens.remove();
+  assert.deepEqual((await bens.month()).pockets, { Kinder: [1000, "kids"] });
 });

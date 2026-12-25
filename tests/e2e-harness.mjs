@@ -206,10 +206,13 @@ export async function learningDatabase({ hold = true } = {}) {
   await db.exec(`
     create function public.relabel_recurring_category_v1(uuid, text, text, text) returns jsonb
       language sql as $$ select '{}'::jsonb $$;
-    create function public.remap_envelope_category_links_v1(uuid, text, text) returns integer
-      language sql as $$ select 0 $$;
   `);
   await db.exec(await migration("20261228140000_category_rename_is_one_step.sql"));
+  await db.exec(`
+    drop function public.remap_envelope_category_links_v1(uuid, text, text, boolean);
+    create function public.remap_envelope_category_links_v1(uuid, text, text, boolean default false) returns integer
+      language sql as $$ select 0 $$;
+  `);
   // This fixture has expenses only. Install its production revision trigger
   // without the transfer and delta machinery from the same migration.
   const revisions = await migration("20261212130000_mobile_sync_revisions.sql");
