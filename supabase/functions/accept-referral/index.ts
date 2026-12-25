@@ -5,6 +5,7 @@ import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { getPriceId } from "../shared/stripe-subscription-prices.ts";
 import { createCheckoutSessionWithRetry } from "../shared/stripe-retry.ts";
+import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
 import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
@@ -187,7 +188,9 @@ serve(withEdgeErrorReporting("accept-referral", async (req) => {
     phase = "check_eligibility";
     const { data: existingSub, error: existingSubError } = await supabase
       .from("subscriptions")
-      .select("plan, status")
+      .select(
+        "plan, status, provider, stripe_subscription_id, stripe_customer_id, store_product_id, bound_to_user_id, bound_to_household_id",
+      )
       .eq("user_id", refereeUserId)
       .maybeSingle();
     if (existingSubError) {
@@ -203,8 +206,11 @@ serve(withEdgeErrorReporting("accept-referral", async (req) => {
       });
     }
 
+    // The 7-day trial Moneko gives every new account is no purchase, so it
+    // does not count as premium access here.
     if (
       existingSub &&
+      !isSystemGrantedTrial(existingSub) &&
       (existingSub.plan === "lifetime" ||
         ["active", "trialing"].includes((existingSub as any).status))
     ) {
