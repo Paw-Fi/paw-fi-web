@@ -715,13 +715,6 @@ export function normalizeCategory(raw: string | null): string {
   return "other";
 }
 
-/**
- * Gets all available categories for UI/selection purposes
- */
-export function getAllCategories(): string[] {
-  return Array.from(ALLOWED_CATEGORIES).sort();
-}
-
 // Income-only canonical categories used for prompts and UI guidance
 export const INCOME_CATEGORIES = [
   "income",
