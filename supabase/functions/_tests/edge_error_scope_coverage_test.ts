@@ -93,8 +93,8 @@ const CONFIGURED = {
 };
 
 /** The session check answers this user for any token. */
-const signedInAs = (userId: string) =>
-  json({ id: userId, aud: "authenticated", role: "authenticated" });
+const signedInAs = (userId: string, email?: string) =>
+  json({ id: userId, email, aud: "authenticated", role: "authenticated" });
 
 /** Loads a function registered with Deno.serve (once per module). */
 const denoServed = new Map<string, Promise<Handler>>();
@@ -189,29 +189,28 @@ const post = (url: string, body: unknown, headers: Record<string, string>) =>
   });
 
 Deno.test(
-  "list-income (verifies its own session) reports an unexpected failure with the signed-in user it never passes",
+  "email-import-settings (verifies its own session) reports an unexpected failure with the signed-in user it never passes",
   async () => {
     await withEnvAndFetch(
       CONFIGURED,
       (url) => {
-        if (url.pathname.endsWith("/auth/v1/user")) return signedInAs(USER_A);
-        // The income totals read fails after the income rows loaded; the
-        // handler throws it into its unexpected-failure report.
-        if (
-          url.pathname.endsWith("/expenses") &&
-          url.searchParams.has("analytics_is_final")
-        ) {
-          return json({ message: "summary failed", code: "XX000" }, 500);
+        if (url.pathname.endsWith("/auth/v1/user")) {
+          return signedInAs(USER_A, "someone@example.test");
+        }
+        // The allowed senders fail to load after the settings did; the handler
+        // throws it into its unexpected-failure report.
+        if (url.pathname.endsWith("/email_import_sender_whitelist")) {
+          return json({ message: "read failed", code: "XX000" }, 500);
         }
         return json([]);
       },
       async () => {
-        const handler = await loadDenoServe("../list-income/index.ts");
+        const handler = await loadDenoServe("../email-import-settings/index.ts");
         const records = await captured(async () => {
           const response = await handler(
             post(
-              "https://test.invalid/list-income",
-              { userId: USER_A },
+              "https://test.invalid/email-import-settings",
+              { action: "get" },
               {
                 Authorization: "Bearer session-token",
               },
@@ -221,7 +220,7 @@ Deno.test(
         });
         assertEquals(
           records.map(({ phase }) => phase),
-          ["list_income"],
+          ["unhandled_request"],
         );
         assertEquals(records[0].userHash, await hashEdgeErrorUser(USER_A));
       },

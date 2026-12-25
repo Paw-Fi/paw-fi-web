@@ -27,7 +27,8 @@ const RETIRED = [
   "goal-progress-tracker", "goal-timeline-manager", "chat_stream", "chat_sessions", "chat_messages", "dashboard-views",
   "dashboard-templates", "early-access", "newsletter-subscription", "predict-user-responses", "store-course-from-ai",
   "unlock-next-lesson", "update_guest_session",
-  "acknowledge-income", "check-user-claim", "feature-flags-check", "households-send-nudge", "merchant-logo-bootstrap",
+  "acknowledge-income", "check-user-claim", "feature-flags-check", "households-compute-splits", "households-send-nudge",
+  "income-summary", "list-expenses", "list-income", "merchant-logo-bootstrap",
 ];
 
 const repoFunctions = readdirSync(functionsDir).filter((name) => existsSync(join(functionsDir, name, "index.ts"))).sort();

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Removes the Edge Functions that release 6.0.5 (24) and the release after it
-# (5) retire.
+# (9) retire.
 #
 # Run it last: after the migrations, after ./deploy-release.sh, and after the
 # website and the apps are updated (an old app or page may still call one of
@@ -58,7 +58,11 @@ RETIRED=(
   acknowledge-income
   check-user-claim
   feature-flags-check
+  households-compute-splits
   households-send-nudge
+  income-summary
+  list-expenses
+  list-income
   merchant-logo-bootstrap
 )
 

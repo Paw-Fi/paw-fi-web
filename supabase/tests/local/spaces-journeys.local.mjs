@@ -44,6 +44,12 @@ async function saveShared(who, householdId, cents, extra = {}) {
   return data;
 }
 
+// The first split of an expense stored without one, equal among `people`.
+const firstSplit = (expense, householdId, payer, people) => ({
+  expenseId: expense.id, householdId, updates: {}, payerUserId: payer.id,
+  customSplits: { splitType: "equal", memberSplits: people.map(({ id }) => ({ userId: id })) },
+});
+
 const calculation = async (viewer, householdId, other) => unwrap(await viewer.client.rpc(
   "households_get_settlement_calculation_v3",
   { p_household_id: householdId, p_member_user_id: other.id, p_currency: currency },
@@ -556,16 +562,13 @@ test("regression: a balances_only split shows each participant only their own sh
       privacy_scope: "balances_only", category: "health", type: "expense" },
   ]).select("id"));
   const people = [owner, member, third];
-  const split = await ok(owner, "households-compute-splits", {
-    expense_id: restricted.id, household_id: householdId, payer_user_id: owner.id, split_type: "equal",
-    currency, total_amount_cents: 900, splits: people.map(({ id }) => ({ user_id: id })),
-  });
-  assert.equal(split.success, true);
+  await ok(owner, "update-expense", firstSplit(restricted, householdId, owner, people));
+  const [{ id: splitGroupId }] = await sqlJson(`select id from public.expense_split_groups where expense_id = ${literal(restricted.id)}`);
 
   for (const viewer of [member, third]) {
     assert.deepEqual(unwrap(await viewer.client.from("expenses").select("id").in("id", [restricted.id, privateRow.id, unsplit.id])), []);
     assert.deepEqual(unwrap(await viewer.client.from("expense_split_groups").select("id").eq("expense_id", restricted.id)), []);
-    assert.deepEqual(unwrap(await viewer.client.from("expense_split_lines").select("id").eq("split_group_id", split.split_group_id)), []);
+    assert.deepEqual(unwrap(await viewer.client.from("expense_split_lines").select("id").eq("split_group_id", splitGroupId)), []);
     const calc = await calculation(viewer, householdId, owner);
     assert.equal(calc.net_cents, 300);
     assert.deepEqual(calc.rows.map((row) => [row.expense_id, row.expense_description, row.expense_category, row.expense_raw_text,
@@ -586,10 +589,7 @@ test("regression: a balances_only split shows each participant only their own sh
     // It cannot be edited, deleted or split by anyone but its owner.
     await refused(viewer, "update-expense", { expenseId: restricted.id, updates: { category: "dining" } }, 404);
     await refused(viewer, "delete-expense", { expenseId: restricted.id }, 404);
-    await refused(viewer, "households-compute-splits", {
-      expense_id: unsplit.id, household_id: householdId, payer_user_id: viewer.id, split_type: "equal",
-      currency, total_amount_cents: 400, splits: people.map(({ id }) => ({ user_id: id })),
-    }, 404);
+    await refused(viewer, "update-expense", firstSplit(unsplit, householdId, viewer, people), 404);
   }
   const ownerView = await calculation(owner, householdId, member);
   assert.deepEqual(ownerView.rows.map(({ expense_id, expense_category, total_amount_cents }) =>
@@ -788,7 +788,7 @@ test("regression: only a new amount keeps the stored split of someone who left t
   await partsAre(paidByOwner, halves, owner);
 });
 
-test("regression: households-compute-splits lets only the expense's owner or a Space owner/admin split it, and a refused split writes nothing", { timeout: 240_000 }, async () => {
+test("regression: only the expense's owner or a Space owner/admin splits it, and a refused split writes nothing", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const admin = await actor();
   const recorder = await actor();
@@ -801,54 +801,46 @@ test("regression: households-compute-splits lets only the expense's owner or a S
     user_id: who.id, household_id: householdId, account_id: wallet.id, date: today, amount_cents: cents,
     currency, privacy_scope: "full", category: "groceries", type: "expense",
   }).select("id").single());
-  const request = (expense, payer, cents) => ({
-    expense_id: expense.id, household_id: householdId, payer_user_id: payer.id, split_type: "equal",
-    currency, total_amount_cents: cents, splits: people.map(({ id }) => ({ user_id: id })),
-  });
+  const split = (expense, payer) => firstSplit(expense, householdId, payer, people);
   const untouched = async (expense) => {
     assert.deepEqual(await sqlJson(`select id from public.expense_split_groups where expense_id = ${literal(expense.id)}`), []);
     assert.deepEqual(await sqlJson(`select split_group_id from public.expenses where id = ${literal(expense.id)}`), [{ split_group_id: null }]);
   };
-  const splitNotices = () => sqlJson(`select count(*)::int as count from public.notification_events
-    where household_id = ${literal(householdId)} and event_type = 'split_created'`);
+  const notices = () => sqlJson(`select count(*)::int as count from public.notification_events where household_id = ${literal(householdId)}`);
 
   // A plain member cannot split another member's expense, whoever they name as payer.
   const recorded = await unsplit(recorder, 900);
-  const noticesBefore = await splitNotices();
+  const noticesBefore = await notices();
   for (const payer of [bystander, recorder]) {
-    const reply = await refused(bystander, "households-compute-splits", request(recorded, payer, 900), 403);
-    assert.equal(reply.error, "Only the expense's owner or a Space admin can split it");
+    assert.equal((await refused(bystander, "update-expense", split(recorded, payer), 403)).code, "SPACE_ROLE_REQUIRED");
   }
   await untouched(recorded);
-  assert.deepEqual(await splitNotices(), noticesBefore, "a refused split notifies nobody");
+  assert.deepEqual(await notices(), noticesBefore, "a refused split notifies nobody");
   await assertPairAgreement(householdId, recorder, bystander, 0, "no debt from a refused split");
 
   // The expense's owner may record that another member paid, as in save-expense.
-  const byRecorder = await ok(recorder, "households-compute-splits", request(recorded, bystander, 900));
+  await ok(recorder, "update-expense", split(recorded, bystander));
   assert.deepEqual((await splitLines(recorded.id)).map(({ payer_user_id, cents }) => [payer_user_id, cents]),
     people.map(() => [bystander.id, 225]));
-  assert.equal(byRecorder.balances[bystander.id], 675);
   await assertPairAgreement(householdId, recorder, bystander, 225, "recorder owes the member who paid");
 
   // A Space admin and the Space owner may split any member's full expense.
   const ownersExpense = await unsplit(owner, 600);
-  await ok(admin, "households-compute-splits", request(ownersExpense, owner, 600));
+  await ok(admin, "update-expense", split(ownersExpense, owner));
   assert.equal((await splitLines(ownersExpense.id)).length, 4);
   const bystanders = await unsplit(bystander, 400);
-  await ok(owner, "households-compute-splits", request(bystanders, bystander, 400));
+  await ok(owner, "update-expense", split(bystanders, bystander));
   assert.equal((await splitLines(bystanders.id)).length, 4);
 
-  // The authority follows the current role: a demoted admin is refused.
+  // The authority follows the current role: a demoted admin is refused, also
+  // while owning another Space.
   const adminRow = unwrap(await owner.client.from("household_members").select("id")
     .eq("household_id", householdId).eq("user_id", admin.id).single()).id;
   assert.deepEqual(unwrap(await owner.client.from("household_members").update({ role: "member" })
     .eq("id", adminRow).select("role")), [{ role: "member" }]);
+  await space(admin, [], "Synthetic admin's own Space");
   const later = await unsplit(recorder, 800);
-  await refused(admin, "households-compute-splits", request(later, admin, 800), 403);
-  await untouched(later);
-  // Owning another Space gives no authority over this Space's expenses.
-  const otherSpace = await space(admin, [], "Synthetic admin's own Space");
-  await refused(admin, "households-compute-splits", { ...request(later, admin, 800), household_id: otherSpace }, 403);
+  assert.equal((await refused(admin, "update-expense", split(later, admin), 403)).code, "SPACE_ROLE_REQUIRED");
   await untouched(later);
 });
 

@@ -25,41 +25,31 @@ echo ""
 # Income-related functions
 # ---------------------------
 
-echo "📦 [1/7] Deploying save-income..."
+echo "📦 [1/5] Deploying save-income..."
 supabase functions deploy save-income --project-ref "$PROJECT_REF"
 echo "✅ save-income deployed"
-echo ""
-
-echo "📦 [2/7] Deploying list-income..."
-supabase functions deploy list-income --project-ref "$PROJECT_REF"
-echo "✅ list-income deployed"
-echo ""
-
-echo "📦 [3/7] Deploying income-summary..."
-supabase functions deploy income-summary --project-ref "$PROJECT_REF"
-echo "✅ income-summary deployed"
 echo ""
 
 # ---------------------------
 # Goals-related functions
 # ---------------------------
 
-# echo "📦 [4/7] Deploying create-goal..."
+# echo "📦 [2/5] Deploying create-goal..."
 # supabase functions deploy create-goal --project-ref "$PROJECT_REF"
 # echo "✅ create-goal deployed"
 # echo ""
 
-# echo "📦 [5/7] Deploying list-goals..."
+# echo "📦 [3/5] Deploying list-goals..."
 # supabase functions deploy list-goals --project-ref "$PROJECT_REF"
 # echo "✅ list-goals deployed"
 # echo ""
 
-# echo "📦 [6/7] Deploying add-contribution..."
+# echo "📦 [4/5] Deploying add-contribution..."
 # supabase functions deploy add-contribution --project-ref "$PROJECT_REF"
 # echo "✅ add-contribution deployed"
 # echo ""
 
-# echo "📦 [7/7] Deploying acknowledge-goal..."
+# echo "📦 [5/5] Deploying acknowledge-goal..."
 # supabase functions deploy acknowledge-goal --project-ref "$PROJECT_REF"
 # echo "✅ acknowledge-goal deployed"
 # echo ""

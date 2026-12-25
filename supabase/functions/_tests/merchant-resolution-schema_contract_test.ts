@@ -37,14 +37,6 @@ const atomicExpensePatchMigration = await Deno.readTextFile(
   ),
 );
 
-const listIncome = await Deno.readTextFile(
-  new URL("../list-income/index.ts", import.meta.url),
-);
-
-const listExpenses = await Deno.readTextFile(
-  new URL("../list-expenses/index.ts", import.meta.url),
-);
-
 const creatorUserLookup = await Deno.readTextFile(
   new URL("../creator-user-lookup/index.ts", import.meta.url),
 );
@@ -349,16 +341,10 @@ Deno.test(
   },
 );
 
-Deno.test("legacy expense list endpoints preserve merchant identity", () => {
-  for (const source of [listIncome, listExpenses, creatorUserLookup]) {
-    assertStringIncludes(source, "merchant_id");
-    assertStringIncludes(source, "merchant_structured_name");
-    assertStringIncludes(source, "merchants(domain, logo_identifier)");
-  }
-  assertStringIncludes(listIncome, "merchantDomain:");
-  assertStringIncludes(listIncome, "merchantLogoUrl:");
-  assertStringIncludes(listExpenses, "merchant_domain:");
-  assertStringIncludes(listExpenses, "merchant_logo_url:");
+Deno.test("the creator lookup preserves merchant identity", () => {
+  assertStringIncludes(creatorUserLookup, "merchant_id");
+  assertStringIncludes(creatorUserLookup, "merchant_structured_name");
+  assertStringIncludes(creatorUserLookup, "merchants(domain, logo_identifier)");
 });
 
 Deno.test("Plaid enrichment reuses the existing merchant logo contract", () => {

@@ -550,17 +550,13 @@ test("space-lifecycle: every split-creating write finalizes its split group and 
   const movedNet = await step("moved into the Space");
   assert.equal(movedNet, 1700 + 300);
 
-  // households-compute-splits on an unsplit, wallet-bound Space row written directly.
+  // The first split of an unsplit, wallet-bound Space row written directly.
   const direct = unwrap(await O.client.from("expenses").insert({
     user_id: O.id, household_id: householdId, account_id: shared.id, date: today, amount_cents: 900, currency: "EUR",
     privacy_scope: "full", category: "groceries", type: "expense",
   }).select("id").single()).id;
-  const computed = await ok(O, "households-compute-splits", {
-    expense_id: direct, household_id: householdId, payer_user_id: O.id, split_type: "equal",
-    currency: "EUR", total_amount_cents: 900, splits: [O, A].map(({ id }) => ({ user_id: id })),
-  });
-  assert.equal(computed.success, true);
-  assert.equal(await step("households-compute-splits"), movedNet + 450);
+  await ok(O, "update-expense", { expenseId: direct, householdId, updates: {}, payerUserId: O.id, customSplits: equal([O, A]) });
+  assert.equal(await step("first split"), movedNet + 450);
 
   // A partial payment, then Settle all.
   await settleAmount(A, householdId, O, "to_member", 500);

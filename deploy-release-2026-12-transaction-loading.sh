@@ -42,11 +42,8 @@ FUNCTIONS=(
   file-import-maintenance
   generate-pocket-month-review
   get-subscription
-  households-compute-splits
   households-process-notifications
   households-send-push-notification
-  list-expenses
-  list-income
   list-recurring-occurrences
   list-wallets
   manage-user-categories

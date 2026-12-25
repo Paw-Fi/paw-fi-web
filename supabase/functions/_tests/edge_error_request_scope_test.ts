@@ -283,27 +283,26 @@ Deno.test(
   },
 );
 
-// A real function: list-expenses names no user in its unexpected-failure
-// report and is wrapped only by withCors.
+// A real function: save-wallet names no user in its unexpected-failure report.
 type Handler = (req: Request) => Response | Promise<Response>;
 
-async function loadListExpenses(): Promise<Handler> {
+async function loadSaveWallet(): Promise<Handler> {
   const originalServe = Deno.serve;
   let handler: Handler | null = null;
   Deno.serve = ((...args: unknown[]) => {
     handler = args.find((arg) => typeof arg === "function") as Handler;
   }) as typeof Deno.serve;
   try {
-    await import(new URL("../list-expenses/index.ts", import.meta.url).href);
+    await import(new URL("../save-wallet/index.ts", import.meta.url).href);
   } finally {
     Deno.serve = originalServe;
   }
-  assert(handler, "list-expenses registers its handler");
+  assert(handler, "save-wallet registers its handler");
   return handler;
 }
 
 Deno.test(
-  "list-expenses reports an unexpected failure with the signed-in user it never passes",
+  "save-wallet reports an unexpected failure with the signed-in user it never passes",
   async () => {
     const env = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
     const prior = env.map((name) => Deno.env.get(name));
@@ -312,10 +311,10 @@ Deno.test(
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      const json = (body: unknown) =>
+      const json = (body: unknown, status = 200) =>
         Promise.resolve(
           new Response(JSON.stringify(body), {
-            status: 200,
+            status,
             headers: { "Content-Type": "application/json" },
           }),
         );
@@ -326,28 +325,29 @@ Deno.test(
           role: "authenticated",
         });
       }
-      // Spaces load; the expense read answers a malformed body, which the
-      // handler fails on unexpectedly.
-      return json(url.pathname.endsWith("/expenses") ? {} : []);
+      // The plan cannot be read, which the handler reports without a user.
+      return url.pathname.endsWith("/subscriptions")
+        ? json({ message: "read failed", code: "XX000" }, 500)
+        : json([]);
     };
     try {
-      const handler = await loadListExpenses();
+      const handler = await loadSaveWallet();
       const records = await captured(async () => {
         const response = await handler(
-          new Request("https://test.invalid/list-expenses", {
+          new Request("https://test.invalid/save-wallet", {
             method: "POST",
             headers: {
               Authorization: "Bearer session-token",
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ userId: USER_A }),
+            body: JSON.stringify({ name: "Cash", currency: "EUR" }),
           }),
         );
         assertEquals(response.status, 500);
       });
       assertEquals(
-        records.map(({ phase }) => phase),
-        ["list_expenses"],
+        records.map(({ functionName }) => functionName),
+        ["save-wallet"],
       );
       assertEquals(records[0].userHash, await hashEdgeErrorUser(USER_A));
     } finally {

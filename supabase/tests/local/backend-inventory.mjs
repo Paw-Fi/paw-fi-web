@@ -17,22 +17,20 @@ export const liveSuites = {
     "update-wallet", "archive-wallet", "restore-wallet", "delete-wallet",
     "update-expense", "update-wallet-transfer",
     "unconfirm-recurring-occurrence", "skip-recurring-occurrence",
-    "list-expenses", "list-income", "income-summary",
   ],
   "recurring-wallets.local.mjs": [
     "recurring-read", "recurring-lifecycle", "delete-recurring-template", "confirm-recurring-occurrence",
     "update-wallet-balance", "update-wallet-capture-setting",
   ],
   "households.local.mjs": [
-    "households-summary", "households-compute-splits", "households-remind-member", "households-register-device",
+    "households-summary", "households-remind-member", "households-register-device",
     "save-expense", "update-expense", "delete-expense",
   ],
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
     "confirm-recurring-occurrence", "create-wallet-transfer",
     "delete-expense", "households-accept-invite", "households-create-invite",
-    "households-summary", "income-summary", "list-expenses",
-    "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
+    "households-summary", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
     "save-wallet", "update-expense", "update-transactions-batch",
   ],
   "wallets-journeys.local.mjs": [
@@ -62,7 +60,7 @@ export const liveSuites = {
     "save-wallet", "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense", "update-financial-month-start-day",
   ],
   "spaces-journeys.local.mjs": [
-    "delete-expense", "households-accept-invite", "households-compute-splits", "households-create-invite",
+    "delete-expense", "households-accept-invite", "households-create-invite",
     "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
   ],
   "spaces-boundaries.local.mjs": [
@@ -126,7 +124,7 @@ export const liveSuites = {
   "qa-wallet-accuracy.local.mjs": [
     "update-preferred-timezone", "save-wallet", "save-expense", "update-wallet-balance", "list-wallets",
     "wallets-overview", "create-wallet-transfer", "delete-wallet-transfer", "update-wallet-transfer",
-    "households-compute-splits", "delete-wallet",
+    "update-expense", "delete-wallet",
   ],
   "qa-installed-clients.local.mjs": [
     "save-wallet", "save-expense", "update-expense", "delete-expense", "list-wallets",
@@ -163,7 +161,7 @@ export const liveSuites = {
   "space-lifecycle-and-reset.local.mjs": [
     "households-create-invite", "households-accept-invite", "update-preferred-currency", "save-wallet",
     "create-wallet-transfer", "save-expense", "save-income", "confirm-recurring-occurrence", "manage-user-categories",
-    "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense", "list-wallets",
+    "save-transactions-batch", "update-expense", "delete-expense", "list-wallets",
   ],
   "app-start.local.mjs": [
     "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
@@ -193,9 +191,8 @@ export const isolatedSuites = {
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
   "tests/security-bot-link-handler.test.mjs": ["verify-whatsapp-binding", "verify-telegram-binding"],
   "tests/security-preferred-currency-handler.test.mjs": ["update-preferred-currency"],
-  "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],
   "tests/security-retired-assistant-login.test.mjs": [
-    "list-expenses", "save-expense", "update-expense", "delete-expense",
+    "save-expense", "update-expense", "delete-expense",
   ],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
   "tests/save-replay-after-leaving-handlers.test.mjs": ["save-expense", "save-income"],

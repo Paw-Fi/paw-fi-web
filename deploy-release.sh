@@ -9,7 +9,7 @@
 #   ./deploy-release.sh --prod
 #   (--dev targets the development project instead)
 #
-# All 104 functions are deployed, not only the changed ones: they share the
+# All 100 functions are deployed, not only the changed ones: they share the
 # files in supabase/functions/shared and the import map. Left out on purpose,
 # although they are in the repository: the abandoned Goals functions,
 # associate-recurring-series, app-store-reviews and twilio-sms-receiver.
@@ -67,7 +67,6 @@ FUNCTIONS=(
   get-subscription
   get-subscription-products
   households-accept-invite
-  households-compute-splits
   households-create-invite
   households-process-invite-reminders
   households-process-notifications
@@ -77,9 +76,6 @@ FUNCTIONS=(
   households-send-push-notification
   households-summary
   households-validate-invite
-  income-summary
-  list-expenses
-  list-income
   list-recurring-occurrences
   list-wallets
   manage-payment-method
