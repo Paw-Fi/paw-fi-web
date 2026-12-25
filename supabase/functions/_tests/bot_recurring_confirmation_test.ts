@@ -210,3 +210,54 @@ Deno.test(
     assertEquals(sent, []);
   },
 );
+
+Deno.test("a split the user states is sent in amounts of the payment", async () => {
+  const split = (me: Record<string, number>, bob: Record<string, number>) => ({
+    member_splits: [
+      { member_name: "me", ...me },
+      { member_name: "Bob", ...bob },
+    ],
+  });
+  for (
+    const [args, expected] of [
+      [split({ percentage: 70 }, { percentage: 30 }), inAmounts(630, 270)],
+      [split({ shares: 1 }, { shares: 2 }), inAmounts(300, 600)],
+      [split({ shares: 1 }, { shares: 0 }), inAmounts(900, 0)],
+      [split({ amount: 850 }, { amount: 50 }), inAmounts(850, 50)],
+      // A cent short: the confirmation takes the exact total only.
+      [
+        { amount: 100, ...split({ amount: 33.33 }, { amount: 66.66 }) },
+        inAmounts(33.33, 66.67),
+      ],
+    ] as Array<[Record<string, unknown>, unknown]>
+  ) {
+    for (const split_group_id of [GROUP, null]) {
+      const { sent, result } = await confirm(args, {
+        series: { split_group_id },
+      });
+      assertEquals(sent.length, 1, JSON.stringify(result));
+      assertEquals(sent[0].customSplits, expected, JSON.stringify(args));
+    }
+  }
+});
+
+Deno.test("a payment keeps the texts of its series unless the user gives others", async () => {
+  const texts = async (...args: Parameters<typeof confirm>) => {
+    const { sent } = await confirm(...args);
+    return [sent[0].description, sent[0].merchant];
+  };
+  assertEquals(await texts(), ["家賃", "Hausverwaltung Süd"]);
+  // An argument the model leaves empty names nothing.
+  assertEquals(
+    await texts({ description: "", merchant: "" }),
+    ["家賃", "Hausverwaltung Süd"],
+  );
+  assertEquals(
+    await texts({ description: "إيجار ديسمبر", merchant: "Иванов" }),
+    ["إيجار ديسمبر", "Иванов"],
+  );
+  assertEquals(
+    await texts({}, { series: { raw_text: undefined, merchant: undefined } }),
+    [undefined, undefined],
+  );
+});

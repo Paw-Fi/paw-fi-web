@@ -492,7 +492,7 @@ async function loadPendingOccurrenceChoices(
   };
 }
 
-/** A split that is not equal, in amounts of a payment. */
+/** A split that is not equal, in amounts: a confirmation takes no other. */
 function splitInAmounts(
   { splitType, memberSplits }: CustomSplits,
   amountCents: number,
@@ -525,13 +525,15 @@ async function resolvePaymentSplit(
 ): Promise<
   { payerUserId?: string; customSplits?: CustomSplits } | BotToolError
 > {
+  const customSplits = said.customSplits &&
+    splitInAmounts(said.customSplits, amountCents);
   if (
     !series.split_group_id ||
     series.type === "income" ||
     params.spaceMap.get(series.household_id)?.isPortfolio === true ||
-    (said.payerUserId && said.customSplits)
+    (said.payerUserId && customSplits)
   ) {
-    return said;
+    return { payerUserId: said.payerUserId, customSplits };
   }
   const unavailable = toolFailure(
     "SPLIT_LOOKUP_FAILED",
@@ -544,7 +546,7 @@ async function resolvePaymentSplit(
     .maybeSingle();
   if (groupError || !group) return unavailable;
   const payerUserId = said.payerUserId ?? group.payer_user_id ?? undefined;
-  if (said.customSplits) return { ...said, payerUserId };
+  if (customSplits) return { payerUserId, customSplits };
 
   const { data: lines, error: linesError } = await params.supabase
     .from("expense_split_lines")
@@ -1100,6 +1102,9 @@ export async function executeManageRecurringTool(
       );
       if ("error" in paymentSplit) return { ...paymentSplit, action };
       const { payerUserId, customSplits } = paymentSplit;
+      // The payment gets only the texts it is sent; the apps send the series'.
+      const merchant = params.args.merchant || series.merchant;
+      const description = params.args.description || series.raw_text;
       return await invokeRecurringFunction(
         params,
         action,
@@ -1121,12 +1126,8 @@ export async function executeManageRecurringTool(
           paidDate: paidDate!,
           amount: validAmount!,
           accountId: wallet.accountId || null,
-          ...(params.args.merchant !== undefined
-            ? { merchant: params.args.merchant }
-            : {}),
-          ...(params.args.description !== undefined
-            ? { description: params.args.description }
-            : {}),
+          ...(merchant ? { merchant } : {}),
+          ...(description ? { description } : {}),
           ...(params.args.update_future_amount !== undefined
             ? { updateFutureAmount: params.args.update_future_amount === true }
             : {}),
