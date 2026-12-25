@@ -653,8 +653,17 @@ export async function runBotTurn(
   let lastBudgetPockets: Array<{ name: string; percentage: number }> | null =
     null;
   let toolIterations = 0;
-  // The merchant checks of what this turn saved.
-  const merchantChecks: Array<() => Promise<void>> = [];
+  // The merchant checks of what this turn saved, by merchant. Those of one
+  // merchant run one after another, so the next finds what the first looked up.
+  const merchantChecks = new Map<string, () => Promise<void>>();
+  const addMerchantCheck = (
+    name: string | undefined,
+    check: () => Promise<void>,
+  ) => {
+    const merchant = name?.trim().toLowerCase() ?? "";
+    const earlier = merchantChecks.get(merchant);
+    merchantChecks.set(merchant, earlier ? () => earlier().then(check) : check);
+  };
 
   if (!finalResponseText && response) {
     finalResponseText = response.text();
@@ -1013,7 +1022,9 @@ export async function runBotTurn(
               }),
             },
           );
-          if (saved.merchantCheck) merchantChecks.push(saved.merchantCheck);
+          if (saved.merchantCheck) {
+            addMerchantCheck(transaction.merchant, saved.merchantCheck);
+          }
           const { data, error } = saved;
           const success = "success" in saved.result;
           const formatted = success
@@ -1283,7 +1294,7 @@ export async function runBotTurn(
           for (const result of data?.results ?? []) {
             const check = uncheckedMerchants.get(result.index);
             if (!check || !result.id) continue;
-            merchantChecks.push(() =>
+            addMerchantCheck(check.transaction.merchant, () =>
               addBotMerchantIdentity(check, {
                 id: result.id,
                 merchant: result.data?.merchant ?? check.transaction.merchant,
@@ -2612,10 +2623,10 @@ export async function runBotTurn(
   // The reply does not wait for the shops' identities. They are looked up
   // once every change of the turn is done: a lookup that fails must not make
   // a change that is under way look unconfirmed (write-transport.ts).
-  if (merchantChecks.length > 0) {
+  if (merchantChecks.size > 0) {
     runBackgroundTask(
       mapWithConcurrency(
-        merchantChecks,
+        [...merchantChecks.values()],
         IMPORT_AI_CONCURRENCY,
         (check) => check(),
       ),

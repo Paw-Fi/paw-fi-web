@@ -493,6 +493,68 @@ for (const channel of channels) {
   );
 }
 
+e2e(
+  "three payments of a shop nobody has looked up before each get it, from one search",
+  async () => {
+    // The search cache as the database keeps it: one search at a time.
+    let searching = false;
+    let found: unknown = null;
+    let searches = 0;
+    Deno.env.set("LOGO_DEV_SECRET_KEY", "test-key");
+    try {
+      const run = await botTimeline({
+        scenario: scenario({
+          ...batchOf([0, 1, 2].map((index) => batchRow(index))),
+          tables: {
+            ...batchOf([]).tables,
+            merchant_user_overrides: [],
+          },
+          saveBatch: batchReply(),
+        }),
+        // A search that takes longer than anybody waits for somebody else's.
+        takes: { ...ONE_SECOND, db: 20, http: 2000 },
+        approvesMerchant: () => true,
+        intercept: (url, { body }) => {
+          if (url.hostname.endsWith("logo.dev")) {
+            searches += 1;
+            return Response.json([
+              { name: "Baluard Barceloneta", domain: "baluard.example" },
+            ]);
+          }
+          const name = url.pathname.split("/").pop();
+          if (name === "merchant_search_cache") {
+            return Response.json(found ? { candidates: found } : null);
+          }
+          if (name === "claim_merchant_search_refresh") {
+            const claimed = !searching && !found;
+            searching ||= claimed;
+            return Response.json(claimed);
+          }
+          if (name === "complete_merchant_search_refresh") {
+            found = body.p_candidates;
+          }
+          if (name?.endsWith("_merchant_search_refresh")) searching = false;
+          if (name?.includes("_merchant_search_")) return Response.json(true);
+          if (JSON.stringify(body.tools ?? "").includes("choose_merchant")) {
+            return modelCall("choose_merchant_candidate", {
+              hasConfidentMatch: true,
+              selectedDomain: "baluard.example",
+            });
+          }
+          return shopKey(url);
+        },
+      });
+      assertEquals(searches, 1);
+      assertEquals(
+        identityUpdates(run.outcome.rowWrites),
+        ids.slice(0, 3).map(identityUpdate),
+      );
+    } finally {
+      Deno.env.delete("LOGO_DEV_SECRET_KEY");
+    }
+  },
+);
+
 e2e("rows of a list that were not stored are not looked up", async () => {
   const run = await botTimeline({
     scenario: scenario({
