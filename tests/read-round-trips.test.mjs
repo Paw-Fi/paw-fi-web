@@ -467,3 +467,53 @@ test("a search finds, refuses and fails in the same order as before", async () =
   // What a found answer never looked at may fail.
   assert.deepEqual(await search({ "select merchant_user_overrides": override(mapped), "select merchants": ({ single }) => (single ? ok(lidl) : failed) }), [200, "moneko", false]);
 });
+
+// ── Linking a bot: the welcome messages leave after the answer ──────────────
+
+const code = { id: "88888888-8888-4888-8888-888888888888", user_id: null, verified: false };
+const link = (channel, replies = {}, options = {}) =>
+  countRoundTrips(
+    `verify-${channel}-binding/index.ts`,
+    answers({
+      "rpc begin_bot_link_attempt_v1": ok({ attempt_id: "try", retry_after_seconds: 0 }),
+      "delete bot_link_attempts": ok(null),
+      "select whatsapp_verifications": ({ single }) => {
+        const row = { ...code, channel, subject: channel === "telegram" ? "telegram:777" : "+15550004321", phone_e164: channel === "telegram" ? null : "+15550004321" };
+        return ok(single ? row : [row]);
+      },
+      "update whatsapp_verifications": ok({ ...code, channel, subject: channel === "telegram" ? "telegram:777" : "+15550004321", phone_e164: channel === "telegram" ? null : "+15550004321" }),
+      "select user_contacts": ok(null),
+      "upsert user_contacts": ok({ id: "contact" }),
+      "insert user_contacts": ok({ id: "contact" }),
+      "select subscriptions": ok({ plan: "free", status: "active" }),
+      sendMessage: () => new Response("{}"),
+      sendPhoto: () => new Response("{}"),
+      "Messages.json": () => new Response("{}"),
+      ...replies,
+    }),
+    {
+      ...options,
+      env: { TELEGRAM_BOT_TOKEN: "t", TWILIO_ACCOUNT_SID: "a", TWILIO_AUTH_TOKEN: "b", TWILIO_WHATSAPP_FROM: "whatsapp:+1" },
+      services: (ask) => ({ globals: { fetch: (url) => ask(String(url).split("/").at(-1)) } }),
+    },
+  );
+const WELCOME = {
+  telegram: [["sendMessage"], ["sendPhoto"], ["select subscriptions"], ["sendMessage"]],
+  whatsapp: [["Messages.json"], ["select subscriptions"], ["Messages.json"]],
+};
+
+test("a linked bot greets after the answer, in the same order", async () => {
+  for (const channel of ["telegram", "whatsapp"]) {
+    const linked = await (await link(channel)).call({ code: "123456" });
+    assert.deepEqual([linked.status, linked.body.success], [200, true]);
+    assert.deepEqual(linked.afterwards, WELCOME[channel]);
+    assert.ok(!linked.steps.flat().some((name) => /send|Messages/.test(name)));
+    // Without the platform's background work nothing is cut off.
+    const waiting = await (await link(channel, {}, { background: false })).call({ code: "123456" });
+    assert.deepEqual(waiting.steps.slice(-WELCOME[channel].length), WELCOME[channel]);
+    // A messenger that can't be reached changes nothing about the link.
+    const lost = () => { throw new Error("unreachable"); };
+    const silent = await (await link(channel, { sendMessage: lost, "Messages.json": lost })).call({ code: "123456" });
+    assert.deepEqual([silent.status, silent.body], [200, linked.body]);
+  }
+});
