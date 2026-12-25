@@ -203,6 +203,8 @@ interface PreparedTransactionRecord {
   seriesId?: string | null;
   /** Other categories an earlier import can have stored this row with. */
   earlierCategories: string[];
+  /** The category is one the user taught, not the one the file leads to. */
+  isTaught: boolean;
 }
 
 export interface SaveTransactionsBatchSuccess {
@@ -898,11 +900,13 @@ export async function saveTransactionsBatchInternal(
     const effectiveCategory = resolvedCategory.category;
     // The category is part of the key stored duplicates are found by, and the
     // row can be from before the user taught this one, or from 6.0.3.
+    const untaughtCategory = resolveBatchCategoryForStorage({
+      ...categoryInput,
+      ctx: untaughtCategoryContext,
+    }).category;
+    const isTaught = untaughtCategory !== effectiveCategory;
     const earlierCategories = [
-      resolveBatchCategoryForStorage({
-        ...categoryInput,
-        ctx: untaughtCategoryContext,
-      }).category,
+      untaughtCategory,
       ...(tx.type !== "income" &&
       normalizeBatchCategory(tx.category).category === "uncategorized"
         ? CATEGORIES_GUESSED_BY_6_0_3
@@ -1074,6 +1078,7 @@ export async function saveTransactionsBatchInternal(
         importRequestKey,
         seriesId,
         earlierCategories,
+        isTaught,
       });
     } else {
       preparedRecords.push({
@@ -1088,6 +1093,7 @@ export async function saveTransactionsBatchInternal(
         importRequestKey,
         seriesId,
         earlierCategories,
+        isTaught,
       });
     }
 
@@ -1172,6 +1178,41 @@ export async function saveTransactionsBatchInternal(
     failure.reported = true;
     throw failure;
   };
+
+  // A shop can be taught more than once, and only the stored rows still tell
+  // the category it had in between. Those of the same day and amount name the
+  // categories to look under; the database compares everything else.
+  if (body.skipSemanticDuplicates === true) {
+    const taught = preparedRecords.filter(({ isTaught }) => isTaught);
+    const stored = await selectRowsByImportKeys<any>(
+      taught.map(({ record }) => record.date),
+      (days, withCount) =>
+        supabase
+          .from("expenses")
+          .select(
+            "id, date, amount_cents, category",
+            withCount ? { count: "exact" } : undefined,
+          )
+          .eq("user_id", resolvedUserId)
+          .is("deleted_at", null)
+          .in("date", days),
+    );
+    if (stored.error) {
+      await failDuplicateCheck(stored.error, "load_earlier_categories");
+    }
+    for (const { record, earlierCategories } of taught) {
+      for (const row of stored.data) {
+        if (
+          row.date === record.date &&
+          Number(row.amount_cents) === record.amount_cents &&
+          row.category &&
+          ![record.category, ...earlierCategories].includes(row.category)
+        ) {
+          earlierCategories.push(row.category);
+        }
+      }
+    }
+  }
 
   // The database computes the stored key (its trigger overwrites any sent
   // value), so it is asked for each row's key, from the values the row is

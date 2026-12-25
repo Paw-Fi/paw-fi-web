@@ -31,7 +31,7 @@ const databaseKey = (row) =>
 // lists the stored rows instead, with the rows and request keys asked.
 const earlierAttempt = (rows, keys) => [{ user_id: OWNER, import_request_key: keys[0], semantic_key: databaseKey(rows[0]) }];
 
-async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0, taught = [] } = {}) {
+async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0, taught = [], storedThatDay = [] } = {}) {
   let next = 500;
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: OWNER } }, error: null };
@@ -72,6 +72,9 @@ async function resend(body, headers, { calls = [], stored = earlierAttempt, rece
       if (requestKeys.length)
         return { data: [{ id: STORED, import_request_key: requestKeys[0] }], error: null, count: 1 };
       assert.deepEqual(inValues(request, "import_semantic_key"), [], "semantic keys are not read by URL");
+      const days = inValues(request, "date");
+      const rows = storedThatDay.filter((row) => days.includes(row.date));
+      if (days.length) return { data: rows, error: null, count: rows.length };
     }
     if (request.name === "expenses" && request.operation === "insert") {
       const row = { ...request.value, id: `00000000-0000-4000-8000-${String(++next).padStart(12, "0")}` };
@@ -221,5 +224,41 @@ test("a payment saved before the user taught a category for its shop is recognis
     [3, false, "semantic"],
     [4, false, "semantic"],
     [5, true, "-"],
+  ]);
+});
+
+test("a payment is recognised under the category its shop was taught before the present one", async () => {
+  // "childcare" was taught before the first file, "education" before this one.
+  const shop = { ...ride, amount: 12, currency: "EUR", date: "2026-11-03", description: "Kita Löwenzahn" };
+  const childcare = { id: STORED, date: shop.date, amount_cents: 1200, category: "childcare" };
+  const elsewhere = { ...childcare, id: JOB, amount_cents: 1500, category: "travel" };
+  const verdicts = await resend({
+    ...workerBody,
+    transactions: [
+      { ...ride, date: "2026-11-01" }, // the harness answers the first row as a replay
+      shop,
+      shop, // bought twice that day; one was stored
+      { ...shop, amount: 15 }, // another shop has a payment of that day and amount
+    ].map((row, index) => ({ ...row, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
+  }, workerHeaders, {
+    taught: [{
+      transaction_type: "expense", match_key: "kita löwenzahn", category_name: "education",
+      use_count: 2, last_used_at: "2026-11-20T00:00:00Z", is_user_confirmed: true,
+    }],
+    storedThatDay: [childcare, elsewhere],
+    stored: (rows) => {
+      const row = rows.find(({ amount_cents }) => amount_cents === 1200);
+      return row
+        ? [childcare, { ...elsewhere, raw_text: "Bus" }].map((saved) => ({
+          user_id: OWNER, import_request_key: null, semantic_key: databaseKey({ ...row, ...saved }),
+        }))
+        : [];
+    },
+  });
+  assert.deepEqual(verdicts, [
+    [0, false, "request"],
+    [1, false, "semantic"],
+    [2, true, "-"],
+    [3, true, "-"],
   ]);
 });

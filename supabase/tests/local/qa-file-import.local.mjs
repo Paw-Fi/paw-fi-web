@@ -334,16 +334,23 @@ test("regression: an overlapping statement adds no duplicate when the server fil
   await sql(`insert into public.user_category_preferences (user_id, transaction_type, match_key, category_name, is_user_confirmed)
     values (${literal(owner.id)}, 'expense', ${literal(matchKey(bakery))}, 'groceries', true)`);
   const line = `14.12.2026;${bakery};-4,50;EUR`;
-  const first = await finish(await submit(owner, csv(["Datum;Beschreibung;Betrag;Währung", line]),
+  const importLines = async (...lines) => finish(await submit(owner, csv(["Datum;Beschreibung;Betrag;Währung", ...lines]),
     { p_currency: "EUR", p_language: "de-DE", p_timezone: "Europe/Berlin", p_offset: 60 }));
+  const first = await importLines(line);
   assert.equal(first.imported, 1);
-  const next = await finish(await submit(owner, csv(["Datum;Beschreibung;Betrag;Währung", line,
-    "15.12.2026;Synthetic Kiosk;-2,00;EUR"]), { p_currency: "EUR", p_language: "de-DE", p_timezone: "Europe/Berlin", p_offset: 60 }));
+  const next = await importLines(line, "15.12.2026;Synthetic Kiosk;-2,00;EUR");
   assert.deepEqual([next.imported, next.skipped], [1, 1]);
   const rows = await sqlJson(`select raw_text, category from public.expenses where user_id = ${literal(owner.id)}
     and deleted_at is null order by date`);
   assert.deepEqual(rows.map(({ raw_text }) => raw_text), [bakery, "Synthetic Kiosk"], "the bakery is stored once");
   assert.equal(rows[0].category, "groceries", "the server filed the stored row under the user's choice");
+
+  // The user teaches the bakery another category; the stored row keeps its own.
+  await sql(`update public.user_category_preferences set category_name = 'dining out' where user_id = ${literal(owner.id)}`);
+  const retaught = await importLines(line, line, "16.12.2026;Synthetic Markt;-3,00;EUR");
+  assert.deepEqual([retaught.imported, retaught.skipped], [2, 1], "one of two equal purchases is stored already");
+  assert.deepEqual(await sqlJson(`select category from public.expenses where user_id = ${literal(owner.id)}
+    and raw_text = ${literal(bakery)} and deleted_at is null order by category`), [{ category: "dining out" }, { category: "groceries" }]);
 });
 
 test("regression: identical rows at a 50-row group boundary are counted per occurrence across the whole file", { timeout: 600_000 }, async () => {
