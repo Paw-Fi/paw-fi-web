@@ -101,7 +101,9 @@ function GetStarted() {
         {/* Hero Section */}
         <section className="mb-16 text-center">
           <h1 className="mb-4 text-5xl font-bold tracking-tight text-slate-900 md:text-6xl dark:text-white">
-            {t("your_free_trial_is_ready")}
+            {hasTrial
+              ? t("your_free_trial_is_ready")
+              : t("ready_to_start_budgeting_in_moneko")}
           </h1>
 
           <p className="mx-auto mb-6 max-w-2xl text-lg text-slate-600 dark:text-slate-400">
