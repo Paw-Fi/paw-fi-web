@@ -1314,10 +1314,18 @@ async function syncConnection(params: {
         status: "error",
         item_status: "degraded_unhealthy",
         item_health_state: "unhealthy",
-        error_code: errorCode,
         error_message: summary.error,
       })
       .eq("id", params.connection.id);
+    // The bank's seven-day notice stays until the user has signed in again:
+    // the next good sync knows it by this code (apply_plaid_sync_batch_v1).
+    await params.supabase
+      .from("bank_connections")
+      .update({ error_code: errorCode })
+      .eq("id", params.connection.id)
+      .or(
+        "error_code.is.null,error_code.not.in.(PENDING_EXPIRATION,PENDING_DISCONNECT)",
+      );
     await auditUpdate({
       status: "failed",
       error_message: summary.error,

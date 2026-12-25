@@ -343,6 +343,17 @@ function whereClause(request, params, qualifier = "") {
       );
     else if (method === "not" && value === "is" && extra === null)
       conditions.push(`${column(name)} is not null`);
+    else if (method === "or")
+      // The two forms the bank functions use: "a.is.null" and "a.not.in.(x,y)".
+      conditions.push(
+        `(${name.match(/[^,(]+(?:\([^)]*\))?/g).map((term) => {
+          const [, field, list] = /^(\w+)\.(?:is\.null|not\.in\.\(([^)]*)\))$/.exec(term) ?? [];
+          if (!field) throw new UnsupportedQuery(`or ${term}`);
+          return list === undefined
+            ? `${column(field)} is null`
+            : `${column(field)}::text <> all(string_to_array(${bind(list)}, ','))`;
+        }).join(" or ")})`,
+      );
     else throw new UnsupportedQuery(`${request.name}: filter ${method}`);
   }
   return conditions.length ? ` where ${conditions.join(" and ")}` : "";

@@ -15,7 +15,12 @@
 -- The rest of the function is the definition of 20261228130000. CREATE OR REPLACE
 -- keeps owner and grants. No stored row changes; no link has such a notice today.
 --
--- Rollback: re-create the function from 20261228130000.
+-- reset_invalid_plaid_cursor_v1 (from the baseline) wrote its own code over the
+-- notice, so the next good sync took the request away after all. It now keeps
+-- the notice, as plaid-sync-transactions does after any other failed sync.
+--
+-- Rollback: re-create apply_plaid_sync_batch_v1 from 20261228130000 and
+-- reset_invalid_plaid_cursor_v1 from the baseline.
 
 begin;
 set local lock_timeout = '5s';
@@ -529,6 +534,51 @@ begin
     'inserted_records', v_inserted_rows,
     'cursor_generation', coalesce(p_expected_cursor_generation, 0) + 1
   );
+end;
+$$;
+
+create or replace function public.reset_invalid_plaid_cursor_v1(p_user_id uuid, p_bank_connection_id uuid, p_expected_cursor_generation integer) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare
+  v_rowcount integer;
+begin
+  update public.bank_connections
+  set
+    cursor = null,
+    plaid_cursor = null,
+    cursor_generation = coalesce(cursor_generation, 0) + 1,
+    needs_resync = true,
+    item_health_state = 'stale_cursor',
+    error_code = case
+      when relink_state = 'required'
+        and error_code in ('PENDING_EXPIRATION', 'PENDING_DISCONNECT') then error_code
+      else 'INVALID_CURSOR'
+    end,
+    error_message = 'Transaction history needs a safe replay',
+    metadata = jsonb_set(
+      coalesce(metadata, '{}'::jsonb),
+      '{plaid_sync_status}',
+      coalesce(metadata -> 'plaid_sync_status', '{}'::jsonb)
+        || jsonb_build_object(
+          'initial_update_complete', false,
+          'historical_update_complete', false,
+          'webhook_code', 'INVALID_CURSOR',
+          'updated_at', now()
+        ),
+      true
+    ),
+    updated_at = now()
+  where id = p_bank_connection_id
+    and user_id = p_user_id
+    and provider = 'plaid'
+    and coalesce(cursor_generation, 0) =
+      p_expected_cursor_generation;
+
+  get diagnostics v_rowcount = row_count;
+
+  return v_rowcount > 0;
 end;
 $$;
 
