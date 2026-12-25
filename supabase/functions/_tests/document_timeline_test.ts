@@ -231,6 +231,22 @@ e2e("PDF: a cache and a log that fail change nothing", async () => {
 });
 
 e2e(
+  "the app wakes the function without a sign-in, and it asks nobody",
+  async () => {
+    const handler = await handlerOf("analyze-expense");
+    const run = await timeline(params(), async () => {
+      const response = await handler(
+        new Request("https://app.test.invalid/analyze-expense", {
+          method: "OPTIONS",
+        }),
+      );
+      assertEquals([response.status, await response.text()], [200, "ok"]);
+    });
+    assertEquals(run.events, []);
+  },
+);
+
+e2e(
   "a shop decision counts only for the transactions it was made for",
   async () => {
     const asked: string[] = [];
