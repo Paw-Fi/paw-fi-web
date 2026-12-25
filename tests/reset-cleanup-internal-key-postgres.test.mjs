@@ -13,8 +13,8 @@ const FUNCTIONS = [
   "public.reset_user_financial_data_for_actor(uuid, boolean)",
   "public.retry_financial_storage_cleanup_jobs_v1(timestamp with time zone)",
 ];
-// Shaped like the old key, and no real one.
-const OLD_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.c3ludGhldGlj";
+// Stands for the old key. Nothing here reads its shape, only that it is not a secret key of the new kind.
+const OLD_KEY = "synthetic-old-service-key";
 const INTERNAL_ONLY = {
   "Content-Type": "application/json",
   "X-Moneko-Internal-Key": "internal",

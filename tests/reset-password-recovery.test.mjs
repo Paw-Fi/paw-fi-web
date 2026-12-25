@@ -30,7 +30,8 @@ const compile = (path) => {
                 target: ts.ScriptTarget.ES2022,
               },
             })
-            .outputText.replaceAll("import.meta", "({ env: {} })")
+            // The public key comes from the build; the page has no fallback.
+            .outputText.replaceAll("import.meta", '({ env: { VITE_SUPABASE_ANON_KEY: "sb_publishable_synthetic" } })')
         : null,
     );
   }

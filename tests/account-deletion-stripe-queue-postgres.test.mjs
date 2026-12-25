@@ -157,12 +157,19 @@ test("the worker is asked at once with the internal secret only, and the deletio
   assert.equal((await jobs(db, second.user)).length, 1);
   assert.deepEqual(await workerCalls(db), []);
 
-  // The call itself cannot be made.
+  // The call to the worker itself cannot be made. (The other calls a deletion
+  // makes are not this test's subject and go through.)
   await db.exec(`
     insert into vault.decrypted_secrets values ('supabase_url', 'http://local'), ('internal_service_secret', 'internal');
     create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}',
       headers jsonb default '{}', timeout_milliseconds integer default 5000) returns bigint
-      language plpgsql as $$ begin raise exception 'pg_net is not available'; end $$;
+      language plpgsql as $$
+      declare v_id bigint;
+      begin
+        if url like '%/stripe-user-offboarding-cleanup' then raise exception 'pg_net is not available'; end if;
+        insert into net.requests(url, body, headers) values (url, body, headers) returning id into v_id;
+        return v_id;
+      end $$;
   `);
   const third = await account(db, { status: "past_due" });
   await deleteAccount(db, third.user);

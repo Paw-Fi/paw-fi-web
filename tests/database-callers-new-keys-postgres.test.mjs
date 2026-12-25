@@ -9,8 +9,8 @@ import { applyMigration, createUser, fullSchema, grantPlus } from "./full-schema
 // database then sends.
 
 const MIGRATION = "20261228220000_database_callers_use_new_keys.sql";
-// Shaped like the old key, and no real one.
-const OLD_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.c3ludGhldGlj";
+// Stands for the old key. Nothing here reads its shape, only that it is not a secret key of the new kind.
+const OLD_KEY = "synthetic-old-service-key";
 const SECRET_KEY = "sb_secret_synthetic";
 const INTERNAL_KEY = "synthetic-internal-key";
 const BASE = "https://project.example.test";
