@@ -513,7 +513,13 @@ export function scriptedSupabase(backend) {
       auth: {
         getUser: async (token) =>
           execute({ kind: "auth", name: "getUser", operation: "auth", token, filters: [], headers }),
-        admin: {},
+        admin: new Proxy(
+          {},
+          {
+            get: (_target, name) => async (...args) =>
+              execute({ kind: "auth", name, operation: "auth", args, filters: [], headers }),
+          },
+        ),
       },
       from: (table) =>
         builderFor({ kind: "table", name: table, operation: "select", filters: [], headers }),
@@ -546,7 +552,7 @@ export const describeTrip = (request) =>
   request.kind === "rpc"
     ? `rpc ${request.name}`
     : request.kind === "auth"
-      ? "auth getUser"
+      ? `auth ${request.name}`
       : `${request.operation} ${request.name}`;
 const isRead = (request) =>
   request.kind === "rpc" || (request.kind === "table" && request.operation === "select");

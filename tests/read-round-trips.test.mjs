@@ -110,3 +110,217 @@ test("a failing part of the subscription answers as before", async () => {
   const noRow = await readSubscription(row, { "select subscriptions": failed });
   assert.deepEqual([noRow.status, noRow.body.subscription.is_system_granted_trial], [200, false]);
 });
+
+// ── Spaces ──────────────────────────────────────────────────────────────────
+
+const PARTNER = "33333333-3333-4333-8333-333333333333";
+const SPACE = "44444444-4444-4444-8444-444444444444";
+const INVITE = "55555555-5555-4555-8555-555555555555";
+const invite = {
+  id: INVITE, household_id: SPACE, inviter_id: PARTNER, invited_user_id: null, status: "pending", expires_at: null,
+  personal_message: null, is_reusable: true, invited_role: "member", token: "token",
+  households: { id: SPACE, name: "Home", cover_image_url: null, is_portfolio: false },
+};
+const joined = {
+  success: true, household_id: SPACE, member_id: "member", invite_id: INVITE, inviter_id: PARTNER, member_created: true,
+};
+const accept = (replies = {}, options = {}) =>
+  countRoundTrips(
+    "households-accept-invite/index.ts",
+    answers({
+      "rpc households_accept_invite_v1": ok(joined),
+      "select households": ok({ name: "Home", owner_id: PARTNER }),
+      "select subscriptions": ({ single }) => ({ ...ok(single ? { ...subscription, user_id: PARTNER } : null), count: 1 }),
+      "rpc bind_user_to_household_subscription": ok(true),
+      "select users": ok({ id: USER, email: "me@example.invalid", full_name: "Me" }),
+      "select household_members": ok([{ user_id: USER }, { user_id: PARTNER }]),
+      "insert notification_events": ({ value }) => ok(value),
+      "auth getUserById": ok({ user: { id: PARTNER, email: "partner@example.invalid" } }),
+      "a mail": { success: true },
+      ...replies,
+    }),
+    {
+      services: (ask) => ({ stubs: { "shared/email-service.ts": { sendEmail: (mail) => ask("a mail", mail) } } }),
+      ...options,
+    },
+  );
+const BINDING = [
+  ["rpc households_accept_invite_v1"],
+  ["select households"],
+  ["select subscriptions"],
+  ["select subscriptions", "select subscriptions"],
+  ["rpc bind_user_to_household_subscription"],
+];
+
+test("joining a Space doesn't wait for the notifications and two mails", async () => {
+  const { status, body, steps, afterwards } = await (await accept()).call({ token: "token" });
+  assert.deepEqual([status, body], [200, { success: true, household_id: SPACE, member_id: "member" }]);
+  assert.deepEqual(steps, [SIGN_IN, ...BINDING]);
+  assert.deepEqual(afterwards, [
+    ["select household_members (all)", "select users"],
+    ["insert notification_events"],
+    ["select subscriptions", "select subscriptions"],
+    ["auth getUserById", "select users", "select users"],
+    ["a mail"],
+    ["a mail"],
+  ]);
+});
+
+test("whatever fails after joining, the person has joined; without a background all of it comes before the answer", async () => {
+  for (const lost of ["insert notification_events", "select household_members", "select users", "a mail"]) {
+    const { status, body } = await (await accept({ [lost]: () => { throw new Error("lost"); } })).call({ token: "token" });
+    assert.deepEqual([status, body.success], [200, true], lost);
+  }
+  const waiting = await (await accept({}, { background: false })).call({ token: "token" });
+  assert.deepEqual([waiting.steps.length, waiting.afterwards], [12, []]);
+  assert.deepEqual(waiting.steps.slice(-2), [["a mail"], ["a mail"]]);
+});
+
+test("without shared Plus access joining asks for nothing more and mails nobody", async () => {
+  const none = await (await accept({ "select subscriptions": ok(null) })).call({ token: "token" });
+  assert.deepEqual(none.steps, [SIGN_IN, ...BINDING.slice(0, 3)]);
+  assert.deepEqual(none.afterwards, [["select household_members (all)", "select users"], ["insert notification_events"]]);
+  const refused = await (await accept({ "rpc households_accept_invite_v1": ok({ success: false, error_code: "EXPIRED" }) })).call({ token: "token" });
+  assert.deepEqual([refused.status, refused.steps.length, refused.afterwards], [410, 2, []]);
+});
+
+const preview = (replies = {}) =>
+  countRoundTrips(
+    "households-validate-invite/index.ts",
+    answers({
+      "select invites": ok(invite),
+      "select household_members": ({ filters }) => ok(JSON.stringify(filters).includes(PARTNER) ? { id: "creator" } : null),
+      "select users": ok({ email: "partner@example.invalid", full_name: "Partner", avatar_url: null }),
+      ...replies,
+    }),
+  );
+
+test("an invitation opens after two waits", async () => {
+  const signedIn = await (await preview()).call({ token: "token" });
+  assert.deepEqual([signedIn.status, signedIn.body.valid, signedIn.body.inviter.full_name], [200, true, "Partner"]);
+  assert.deepEqual(signedIn.steps, [
+    ["auth getUser", "select invites"],
+    ["select household_members (one)", "select household_members (one)", "select users"],
+  ]);
+  const visitor = await (await preview()).call({ token: "token" }, { headers: { Authorization: "" } });
+  assert.deepEqual([visitor.status, visitor.steps.length], [200, 2]);
+});
+
+test("an invitation is refused as before, in the same order", async () => {
+  const answer = async (replies) => {
+    const { status, body } = await (await preview(replies)).call({ token: "token" });
+    return [status, body.error_code ?? body.error];
+  };
+  const member = { "select household_members": ok({ id: "any" }) };
+  const lost = { data: { user: null }, error: { name: "AuthRetryableFetchError" } };
+  assert.deepEqual(await answer({ "select invites": { data: null, error: { code: "PGRST116" } }, "auth getUser": lost }), [404, "NOT_FOUND"]);
+  assert.deepEqual(await answer({ "select invites": failed, "auth getUser": lost }), [500, "Failed to validate invitation"]);
+  assert.deepEqual(await answer({ "auth getUser": lost }), [500, "Failed to validate invitation"]);
+  for (const status of ["pending", "accepted", "revoked", "expired"])
+    assert.deepEqual(await answer({ ...member, "select invites": ok({ ...invite, status }) }), [409, "ALREADY_MEMBER"]);
+  for (const [status, code, error] of [["accepted", 409, "ACCEPTED"], ["revoked", 410, "REVOKED"], ["expired", 410, "EXPIRED"], ["odd", 409, "INVALID_STATUS"]])
+    assert.deepEqual(await answer({ "select invites": ok({ ...invite, status }) }), [code, error]);
+  assert.deepEqual(await answer({ "select household_members": ok(null) }), [409, "INVALID_STATUS"]);
+  assert.deepEqual(await answer({ "select household_members": failed }), [500, "Failed to validate invitation"]);
+  assert.deepEqual(await answer({ "select users": failed }), [200, undefined]);
+});
+
+test("sharing an invitation link waits three times", async () => {
+  const create = await countRoundTrips(
+    "households-create-invite/index.ts",
+    answers({
+      "select users": ok({ full_name: "Me", email: "me@example.invalid" }),
+      "select households": ok({ id: SPACE, name: "Home", is_portfolio: false }),
+      "select household_members": ok({ role: "owner" }),
+      "insert invites": ({ value }) => ok(value),
+    }),
+  );
+  const { status, body, steps } = await create.call({ household_id: SPACE, is_reusable: true });
+  assert.deepEqual([status, body.invited_role], [200, "admin"]);
+  assert.deepEqual(steps, [SIGN_IN, ["select household_members (one)", "select households"], ["insert invites"]]);
+});
+
+test("reminding a member waits three times", async () => {
+  const remind = (replies = {}) =>
+    countRoundTrips(
+      "households-remind-member/index.ts",
+      answers({
+        "select household_members": ok({ id: "member" }),
+        "select users": ok({ full_name: "Me", email: "me@example.invalid" }),
+        "select households": ok({ name: "Home" }),
+        "rpc create_member_reminder_event": ({ args }) => ok({ created: true, event_id: args.p_payload.sender_name }),
+        ...replies,
+      }),
+    );
+  const request = { household_id: SPACE, target_user_id: PARTNER };
+  const { status, body, steps } = await (await remind()).call(request);
+  assert.deepEqual([status, body.notification_id], [200, "Me"]);
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    ["select household_members (one)", "select household_members (one)", "select households", "select users"],
+    ["rpc create_member_reminder_event"],
+  ]);
+  assert.equal((await (await remind({ "select household_members": ok(null) })).call(request)).status, 403);
+  assert.equal((await (await remind({ "select users": failed, "select households": failed })).call(request)).body.notification_id, "A member");
+});
+
+const spaceExpense = {
+  id: "expense", user_id: PARTNER, household_id: SPACE, split_group_id: "group", date: "2026-12-20", amount_cents: 3000,
+  currency: "EUR", category: "groceries", privacy_scope: "full", is_recurring: false, analytics_class: "spending",
+  analytics_is_final: true, analytics_spending_multiplier: 1, analytics_counts_toward_income: false,
+};
+/** Only an empty page ends a paged read. */
+const pages = (rows) => ({ filters }) => ok(filters.some(([method]) => method === "gt") ? [] : rows);
+const summary = (replies = {}) =>
+  countRoundTrips(
+    "households-summary/index.ts",
+    answers({
+      "select household_members": ok({ id: "member" }),
+      "select expenses": pages([spaceExpense]),
+      "select expense_split_groups": pages([{
+        id: "group", expense_id: "expense", payer_user_id: PARTNER, total_amount_cents: 3000, created_at: "2026-12-20", currency: "EUR",
+        expense_split_lines: [{ user_id: USER, amount_cents: 1000, is_settled: false }, { user_id: PARTNER, amount_cents: 2000, is_settled: false }],
+      }]),
+      "select household_settlement_event_allocations_v2": pages([
+        { id: "paid", payer_user_id: USER, participant_user_id: PARTNER, allocated_amount_cents: 400, split_group_id: "group" },
+      ]),
+      "select shared_budgets": ok([{
+        id: "budget", name: "Home", currency: "EUR", period: "monthly", amount_cents: 6000, budget_type: "household",
+        warn_threshold: 0.8, alert_threshold: 1,
+      }]),
+      ...replies,
+    }),
+  );
+const month = { household_id: SPACE, currency: "EUR", start_date: "2026-12-01", end_date: "2026-12-31" };
+
+test("the summary of a Space waits for one part of it instead of for each in a row", async () => {
+  const { status, body, steps } = await (await summary()).call(month);
+  assert.equal(status, 200);
+  const paged = ["select expense_split_groups", "select expenses", "select household_settlement_event_allocations_v2"];
+  assert.deepEqual(steps, [SIGN_IN, [...paged, "select household_members (one)", "select shared_budgets"].sort(), paged]);
+  assert.equal(body.totals.total_expenses_cents, 3000);
+  assert.equal(body.budgets[0].remaining_cents, 3000);
+  assert.deepEqual(body.balances, { [USER]: -1400, [PARTNER]: 1400 });
+});
+
+test("a summary is refused and fails as before, in the same order", async () => {
+  const order = [
+    ["select household_members", 403, "You are not a member of this household"],
+    ["select expenses", 500, "Failed to fetch expenses"],
+    ["select expense_split_groups", 500, "Failed to fetch splits"],
+    ["select household_settlement_event_allocations_v2", 500, "Failed to fetch settlements"],
+    ["select shared_budgets", 500, "Failed to fetch budgets"],
+  ];
+  // Everything from here on fails: the first of them answers.
+  for (const [index, [, status, error]] of order.entries()) {
+    const answer = await (await summary(Object.fromEntries(order.slice(index).map(([trip]) => [trip, failed])))).call(month);
+    assert.deepEqual([answer.status, answer.body], [status, { error }]);
+  }
+  // Without splits nobody asks what is settled.
+  const single = await (await summary({
+    "select expenses": pages([{ ...spaceExpense, split_group_id: null }]),
+    "select expense_split_groups": ok([]),
+    "select household_settlement_event_allocations_v2": failed,
+  })).call(month);
+  assert.deepEqual([single.status, single.body.balances], [200, {}]);
+});

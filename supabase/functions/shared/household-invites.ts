@@ -1,5 +1,6 @@
 import { loadRecipientEmailLanguageWithClient } from "./email-language.ts";
 import { resolveResendApiBaseUrl } from "./resend-api.ts";
+import { startRead } from "./round-trips.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -72,6 +73,14 @@ export async function createHouseholdInvite(params: {
     );
   }
 
+  const membershipRead = startRead<{ data: any; error: any }>(() =>
+    params.supabase
+      .from("household_members")
+      .select("role")
+      .eq("household_id", householdId)
+      .eq("user_id", actorUserId)
+      .single()
+  );
   const { data: household, error: householdError } = await params.supabase
     .from("households")
     .select("id, name, is_portfolio")
@@ -84,12 +93,7 @@ export async function createHouseholdInvite(params: {
     return failure(400, "Private spaces cannot have invite links");
   }
 
-  const { data: membership, error: membershipError } = await params.supabase
-    .from("household_members")
-    .select("role")
-    .eq("household_id", householdId)
-    .eq("user_id", actorUserId)
-    .single();
+  const { data: membership, error: membershipError } = await membershipRead;
   if (membershipError || !membership) {
     return failure(403, "You are not a member of this household");
   }

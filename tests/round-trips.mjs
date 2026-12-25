@@ -14,7 +14,10 @@ import {
   SUPABASE_JS,
 } from "./verify-harness.mjs";
 
-const STD_SERVER = "https://deno.land/std@0.177.0/http/server.ts";
+const STD_SERVERS = [
+  "https://deno.land/std@0.168.0/http/server.ts",
+  "https://deno.land/std@0.177.0/http/server.ts",
+];
 const CLIENTS = [
   SUPABASE_JS,
   "https://esm.sh/@supabase/supabase-js@2",
@@ -57,7 +60,7 @@ export async function countRoundTrips(entry, answer, options = {}) {
     main: options.main,
     stubs: {
       ...Object.fromEntries(CLIENTS.map((client) => [client, { createClient: db.createClient }])),
-      [STD_SERVER]: { serve: (handler) => (served = handler) },
+      ...Object.fromEntries(STD_SERVERS.map((server) => [server, { serve: (handler) => (served = handler) }])),
       "shared/edge-error-alert.ts": {},
       ...options.stubs,
       ...services?.stubs,

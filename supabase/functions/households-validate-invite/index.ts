@@ -6,6 +6,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -90,6 +91,13 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
         },
       );
     }
+
+    const authHeader = req.headers.get("Authorization");
+    const userRead = authHeader
+      ? startRead(() =>
+        supabase.auth.getUser(authHeader.replace("Bearer ", ""))
+      )
+      : null;
 
     // Find the invite
     const { data: invite, error: inviteError } = await supabase
@@ -179,15 +187,35 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       );
     };
 
+    // Same rule as households_accept_invite_v1: only a current Space owner or
+    // admin may invite, so an invite whose creator was demoted, was removed or
+    // left is no longer valid.
+    const creatorRead = startRead(() =>
+      supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", invite.household_id)
+        .eq("user_id", invite.inviter_id)
+        .in("role", ["owner", "admin"])
+        .maybeSingle()
+    );
+    // User-visible inviter details come exclusively from the profile record.
+    const inviterRead = startRead(() =>
+      supabase
+        .from("users")
+        .select("email, full_name, avatar_url")
+        .eq("id", invite.inviter_id)
+        .maybeSingle()
+    );
+
     // Membership is answered before the invite's own status: a current member
     // reopening a used, cancelled or expired link still gets their Space. A
     // removed member has no membership row and sees the refusal below.
-    const authHeader = req.headers.get("Authorization");
-    if (authHeader) {
+    if (userRead) {
       const {
         data: { user },
         error: userError,
-      } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      } = await userRead;
       // Any other error is a token that names nobody: an anonymous preview.
       if (userError?.name === "AuthRetryableFetchError") {
         return await lookupFailed(userError, "INVITE_USER_LOOKUP_FAILED");
@@ -291,17 +319,8 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       );
     }
 
-    // Same rule as households_accept_invite_v1: only a current Space owner or
-    // admin may invite, so an invite whose creator was demoted, was removed or
-    // left is no longer valid.
     const { data: creatorMembership, error: creatorMembershipError } =
-      await supabase
-        .from("household_members")
-        .select("id")
-        .eq("household_id", invite.household_id)
-        .eq("user_id", invite.inviter_id)
-        .in("role", ["owner", "admin"])
-        .maybeSingle();
+      await creatorRead;
 
     if (creatorMembershipError) {
       return await lookupFailed(
@@ -324,12 +343,7 @@ serve(withEdgeErrorReporting("households-validate-invite", async (req) => {
       );
     }
 
-    // User-visible inviter details come exclusively from the profile record.
-    const { data: inviterProfile } = await supabase
-      .from("users")
-      .select("email, full_name, avatar_url")
-      .eq("id", invite.inviter_id)
-      .maybeSingle();
+    const { data: inviterProfile } = await inviterRead;
 
     // Invitation is valid
     const response: ValidateInviteResponse = {

@@ -8,6 +8,7 @@ import { createHouseholdInvite } from "../supabase/functions/shared/household-in
 import * as subscriptionBindingEmails from "../supabase/functions/households-accept-invite/subscription-binding-emails.ts";
 import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
 import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
+import * as roundTrips from "../supabase/functions/shared/round-trips.ts";
 
 const householdId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
@@ -263,6 +264,7 @@ function harness(endpoint, options = {}) {
     },
     // Real: records the verified user in the request scope (none here).
     "../shared/edge-error-request-scope.ts": edgeErrorRequestScope,
+    "../shared/round-trips.ts": roundTrips,
     "../shared/email-service.ts": {
       sendEmail: options.sendEmail ?? (async () => ({ success: true })),
     },

@@ -104,20 +104,37 @@ serve(withEdgeErrorReporting("households-remind-member", async (req) => {
       );
     }
 
-    // Verify both users are members of the household
-    const { data: senderMember } = await supabase
-      .from("household_members")
-      .select("id")
-      .eq("household_id", household_id)
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    const { data: targetMember } = await supabase
-      .from("household_members")
-      .select("id")
-      .eq("household_id", household_id)
-      .eq("user_id", target_user_id)
-      .maybeSingle();
+    // Verify both users are members of the household; what the reminder says
+    // about sender and household comes with it.
+    const [
+      { data: senderMember },
+      { data: targetMember },
+      { data: senderUser },
+      { data: household },
+    ] = await Promise.all([
+      supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", household_id)
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", household_id)
+        .eq("user_id", target_user_id)
+        .maybeSingle(),
+      supabase
+        .from("users")
+        .select("full_name, email")
+        .eq("id", user.id)
+        .single(),
+      supabase
+        .from("households")
+        .select("name")
+        .eq("id", household_id)
+        .single(),
+    ]);
 
     if (!senderMember || !targetMember) {
       return new Response(
@@ -130,19 +147,6 @@ serve(withEdgeErrorReporting("households-remind-member", async (req) => {
         },
       );
     }
-
-    // Get sender and household information
-    const { data: senderUser } = await supabase
-      .from("users")
-      .select("full_name, email")
-      .eq("id", user.id)
-      .single();
-
-    const { data: household } = await supabase
-      .from("households")
-      .select("name")
-      .eq("id", household_id)
-      .single();
 
     const senderName =
       senderUser?.full_name || senderUser?.email?.split("@")[0] || "A member";
