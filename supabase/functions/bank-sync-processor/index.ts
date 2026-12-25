@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { corsHeaders, getCorsHeaders } from "../shared/cors.ts";
+import { assertScopeAccess } from "../shared/accounts.ts";
 import {
   authenticateInternalSecret,
   buildInternalInvokeHeaders,
@@ -302,7 +303,7 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
         const { data: connection, error: connectionError } = await supabase
           .from("bank_connections")
           .select(
-            "id, user_id, provider, needs_resync, access_token_encrypted, plaid_access_token_encrypted, removed_at, status, item_status",
+            "id, user_id, household_id, provider, needs_resync, access_token_encrypted, plaid_access_token_encrypted, removed_at, status, item_status",
           )
           .eq("id", job.bank_connection_id)
           .maybeSingle();
@@ -354,6 +355,30 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
 
         // Process based on provider
         if (connection.provider === PLAID_PROVIDER) {
+          if (
+            !(await assertScopeAccess(
+              supabase as any,
+              connection.user_id,
+              connection.household_id,
+            ))
+          ) {
+            // Whoever connected this bank has left the Space. The database
+            // refuses what it would import there, and they can no longer
+            // disconnect it themselves.
+            console.log(
+              `[bank-sync-processor] Removing Plaid item of a former Space member for job ${job.id}`,
+            );
+            await removePlaidConnection({
+              supabase,
+              connection: connection as BankConnection,
+              removalReason: "owner_left_space",
+            });
+            // As below: the removal has ended this link's sync jobs.
+            results.succeeded++;
+            results.processed++;
+            continue;
+          }
+
           const accessState = await loadPlaidUserAccessState(
             supabase as any,
             connection.user_id,

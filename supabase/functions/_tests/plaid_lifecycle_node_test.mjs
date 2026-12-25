@@ -228,6 +228,7 @@ test("Plaid processor treats disconnect's terminal job cancellation as a success
     from: (table) => query(table === "bank_connections" ? { id: connectionId, user_id: user, provider: "plaid", status: "active" } : []),
   }, {
     "auth.ts": { authenticateInternalSecret: async () => ({ success: true }), buildInternalInvokeHeaders: () => ({}), resolveAnyInternalFunctionKey: () => "test" },
+    "accounts.ts": { assertScopeAccess: async () => true },
     "bank-retry.ts": { isTransientBankNetworkError: () => false, withTransientBankReadRetry: async (read) => read() },
     "bank-sync-job-retry.ts": { buildBankSyncJobFailureUpdate: () => ({ status: "pending" }) },
     "plaid-access.ts": { loadPlaidUserAccessState: async () => ({}), canUsePlaidBankSync: () => false },

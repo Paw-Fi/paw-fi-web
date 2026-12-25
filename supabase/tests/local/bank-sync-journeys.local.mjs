@@ -652,6 +652,32 @@ test("regression: a Space's bank row moved to Personal stays there and never sto
   }
 });
 
+test("regression: the bank link of somebody who left the Space is disconnected; its wallet and entries stay there", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  const banker = await actor();
+  const householdId = await sharedSpace(owner, [banker]);
+  // Only an owner or admin may connect a bank in a Space.
+  await sql(`update public.household_members set role = 'admin'
+    where household_id = ${literal(householdId)} and user_id = ${literal(banker.id)}`);
+  await grantPlus(banker.id);
+  const { item, chk, connectionId, linked } = await linkedRows(banker, ["l1", "l2"], undefined, undefined, householdId);
+  assert.equal((await connectionRow(connectionId)).removed, false);
+
+  // Leaving is the app's own delete of the membership; then the bank reports more.
+  unwrap(await banker.client.from("household_members").delete()
+    .eq("household_id", householdId).eq("user_id", banker.id).select("id"));
+  item.page({ added: [spend("l3", chk, 40, day(4), groceries)] });
+  assert.equal((await deliver(transactionsWebhook(item))).status, 200);
+  await drainJobs(connectionId);
+
+  const link = await connectionRow(connectionId);
+  assert.deepEqual([link.removed, link.status, link.access_token_encrypted], [true, "disabled", null]);
+  assert.equal(item.calls("/item/remove").length, 1);
+  assert.deepEqual(await sqlJson(`select household_id, linked_bank_account_id, is_archived from public.accounts where id = ${literal(linked)}`),
+    [{ household_id: householdId, linked_bank_account_id: null, is_archived: false }]);
+  assert.deepEqual(visibleTxns(await plaidRows(banker.id)), ["l1", "l2"]);
+});
+
 test("regression: a bank row moved to a Space before its account had a wallet is not pulled into the wallet linked later", { timeout: 300_000 }, async () => {
   const owner = await actor();
   await grantPlus(owner.id);
