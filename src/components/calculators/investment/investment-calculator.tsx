@@ -98,42 +98,35 @@ function ReturnRateTab() {
     compound: 'monthly',
   });
   const handleChange = (key: string, value: number | string) => setInputs((prev) => ({ ...prev, [key]: value }));
-  // Newton-Raphson method for IRR
-  function solveRate(P: number, F: number, n: number, PMT: number, freq: string, comp: string) {
-    const periods = freq === 'year' ? n : n * 12;
-    const guess = 0.07;
-    let r = guess;
-    let iter = 0;
-    while (iter++ < 1000) {
-      const f = (r: number) => {
-        const c = comp === 'monthly' ? 12 : 1;
-        const rp = r / c;
-        const np = periods * c / (freq === 'year' ? 1 : 12);
-        return P * Math.pow(1 + rp, np) + PMT * ((Math.pow(1 + rp, np) - 1) / rp) - F;
-      };
-      const df = (r: number) => {
-        const c = comp === 'monthly' ? 12 : 1;
-        const rp = r / c;
-        const np = periods * c / (freq === 'year' ? 1 : 12);
-        return P * np * Math.pow(1 + rp, np - 1) + PMT * (np * Math.pow(1 + rp, np - 1) / rp - ((Math.pow(1 + rp, np) - 1) / (rp * rp)));
-      };
-      const fval = f(r);
-      const dfval = df(r);
-      if (Math.abs(dfval) < 1e-8) break;
-      const next = r - fval / dfval;
-      if (Math.abs(next - r) < 1e-8) break;
-      r = next;
+  // The higher the rate, the higher the balance: halving the range finds the rate.
+  function solveRate(P: number, F: number, n: number, PMT: number, comp: string) {
+    const c = comp === 'monthly' ? 12 : 1;
+    const np = n * c;
+    const balance = (r: number) => {
+      const growth = Math.pow(1 + r / c, np);
+      return P * growth + PMT * (r === 0 ? np : (growth - 1) / (r / c));
+    };
+    let low = -c;
+    let high = 1;
+    while (balance(high) < F && high < 1e9) high *= 2;
+    // No rate leads to the goal, for example when nothing is there to grow.
+    if (!(balance(low) < F && balance(high) >= F)) return NaN;
+    for (let i = 0; i < 100; i++) {
+      const middle = (low + high) / 2;
+      if (balance(middle) < F) low = middle;
+      else high = middle;
     }
-    return r * 100;
+    return high * 100;
   }
   const requiredRate = React.useMemo(() => solveRate(
     Number(inputs.startingAmount),
     Number(inputs.targetAmount),
     Number(inputs.years),
     contributionPerPeriod(inputs),
-    inputs.contributionFrequency,
     inputs.compound
   ), [inputs]);
+  // Rounded first: toFixed alone shows a rate just below zero as "-0.00".
+  const shownRate = Number.isFinite(requiredRate) ? `${(Math.round(requiredRate * 100) / 100).toFixed(2)}%` : "–";
   function buildSchedule(rate: number) {
     const c = inputs.compound === 'monthly' ? 12 : 1;
     const n = inputs.years * c;
@@ -163,7 +156,7 @@ function ReturnRateTab() {
         <div className="flex flex-col items-center justify-center">
           <div className="bg-primary/10 dark:bg-dark-primary/10 rounded-lg p-4 w-full text-center mb-4">
             <div className="text-lg font-semibold mb-1 text-foreground dark:text-dark-foreground">{tr("required_return_rate")}</div>
-            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{requiredRate.toFixed(2)}%</div>
+            <div className="text-2xl font-bold text-primary dark:text-dark-primary">{shownRate}</div>
             <div className="text-sm text-muted-foreground dark:text-dark-muted-foreground mt-1">{tr("per_year_to_reach_your_goal")}</div>
           </div>
           <div className="w-full mt-2">

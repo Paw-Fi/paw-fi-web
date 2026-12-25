@@ -191,6 +191,55 @@ test("a goal far beyond the start still shows the rate that reaches it", () => {
   assert.match(page.text(), /35\.04%per year/);
 });
 
+test("a goal that needs a very high return shows the rate that reaches it", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Return Rate");
+  page.fill("Starting Amount", 100);
+  page.fill("Target Amount", 1000000);
+  page.fill("Contribution", 0);
+  const rate = shown(page.text(), "Required Return Rate", "%");
+  close(
+    100 * (1 + rate / 100 / 12) ** 120,
+    1000000,
+    500,
+    `the goal at ${rate} % a year`,
+  );
+  close(page.line().at(-1), 1000000, 1, "the end of the chart");
+});
+
+test("a goal that the contributions reach alone needs no return", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Return Rate");
+  page.fill("Target Amount", 10000 + 10 * 12 * 200);
+  assert.match(page.text(), /Required Return Rate0\.00%per year/);
+});
+
+test("a goal that no return reaches shows no rate", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Return Rate");
+  // The only deposit comes at the end of the year: nothing is there to grow.
+  page.fill("Starting Amount", 0);
+  page.fill("Years", 1);
+  page.fill("Compounding", "annually");
+  assert.match(page.text(), /Required Return Rate–per year/);
+  // Nothing is paid in at all, and an empty goal.
+  page.fill("Contribution", 0);
+  page.fill("Years", 10);
+  assert.match(page.text(), /Required Return Rate–per year/);
+  page.fill("Contribution", 200);
+  page.fill("Target Amount", "");
+  assert.match(page.text(), /Required Return Rate–per year/);
+});
+
 for (const [compounding, compoundings] of [
   ["annually", 1],
   ["quarterly", 4],
