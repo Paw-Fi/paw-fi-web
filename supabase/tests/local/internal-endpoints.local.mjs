@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { actor, call, contactOf, insertLegacyExpense, legacyRow, literal, ok, sql, sqlJson, unwrap } from "./edge-http.mjs";
+import {
+  actor, call, contactOf, insertLegacyExpense, legacyRow, literal, ok, sharedSpace, sql, sqlJson, unwrap,
+} from "./edge-http.mjs";
+import { startProviderStub } from "./provider-stub.mjs";
 
 // Scheduled jobs, webhooks and service-only routes. A signed-in user's JWT
 // passes the gateway, so these checks reach each function's own guard; routes
@@ -73,6 +76,66 @@ test("contracts: email import review inspection requires the exact review token"
 });
 
 const internal = () => ({ "X-Moneko-Internal-Key": process.env.MONEKO_LOCAL_INTERNAL_SECRET });
+
+// Every rule on its own is in tests/invite-reminders-postgres.test.mjs. Here the job runs against real
+// accounts, invitations and row access; time passes by moving the invitations into the past.
+test("journey: an open invitation reminds both sides once, and only the invited person can read their row", { timeout: 240_000 }, async () => {
+  const stub = await startProviderStub();
+  try {
+    const [host, guest, member] = [await actor(), await actor(), await actor()];
+    const stranger = `qa-${randomUUID()}@example.test`;
+    // Reminders leave between 8:00 and 22:00 for both sides: these two live where it is noon now.
+    const offset = 12 - new Date().getUTCHours();
+    const timezone = `UTC${offset < 0 ? "-" : "+"}${String(Math.abs(offset)).padStart(2, "0")}:00`;
+    for (const who of [host, guest]) await ok(who, "update-preferred-timezone", { timezone });
+
+    const space = await sharedSpace(host);
+    const invite = async (invited_email) => (await ok(host, "households-create-invite", {
+      household_id: space, invited_role: "member", invited_email,
+    })).token;
+    // Joined since, but by an invitation to their own address: the others are reminded all the same.
+    await ok(member, "households-accept-invite", { token: await invite(member.email) });
+    const token = await invite(guest.email.toUpperCase());
+    await invite(stranger);
+
+    const pass = (days) => sql(`update public.invites set created_at = created_at - interval '${days} days',
+      last_reminder_sent_at = last_reminder_sent_at - interval '${days} days'
+      where household_id = ${literal(space)} and status = 'pending'`);
+    const run = () => ok(null, "households-process-invite-reminders", { source: "local" }, { headers: internal() });
+    const mails = async (work) => {
+      stub.resend.sent.length = 0;
+      await work();
+      const to = stub.resend.sent.flatMap((email) => email.to).map((address) => address.toLowerCase());
+      return [host.email, guest.email, stranger].map((address) => to.filter((each) => each === address).length);
+    };
+    const rows = () => sqlJson(`select user_id, event_type::text as type, household_id, payload
+      from public.notification_events where event_type in ('invite_reminder_inviter', 'invite_reminder_invitee')
+        and payload->>'household_id' = ${literal(space)} order by event_type::text, created_at`);
+
+    assert.deepEqual(await mails(run), [0, 0, 0], "nobody is reminded on the first day");
+    await pass(4);
+    assert.deepEqual(await mails(() => Promise.all([run(), run()])), [2, 1, 1], "two runs at once remind once");
+    const [toGuest, ...toHost] = await rows();
+    assert.deepEqual([toGuest.type, toGuest.user_id, toGuest.household_id, toGuest.payload.invite_token],
+      ["invite_reminder_invitee", guest.id, null, token]);
+    assert.deepEqual(toHost.map(({ type, user_id, household_id }) => [type, user_id, household_id]),
+      Array(2).fill(["invite_reminder_inviter", host.id, space]));
+    // The inviter reads what they typed: neither the link's token nor that there is an account.
+    for (const secret of [token, guest.id, guest.email]) assert(!JSON.stringify(toHost).includes(secret), secret);
+    const readable = async (who) => unwrap(await who.client.from("notification_events").select("payload")
+      .eq("event_type", "invite_reminder_invitee")).length;
+    assert.deepEqual([await readable(guest), await readable(host), await readable(member)], [1, 0, 0]);
+    assert.deepEqual(await mails(run), [0, 0, 0], "the next hour sends nothing");
+
+    // The guest joins. Only the other address stays open: its second reminder goes to the inviter alone.
+    await ok(guest, "households-accept-invite", { token });
+    await pass(4);
+    assert.deepEqual(await mails(run), [1, 0, 0]);
+    assert.equal((await rows()).length, 4);
+  } finally {
+    await stub.close();
+  }
+});
 
 test("regression: a financial reset removes only the caller's data and its storage cleanup runs once", { timeout: 180_000 }, async () => {
   assert(process.env.MONEKO_LOCAL_INTERNAL_SECRET, "the runner provides a synthetic internal secret");

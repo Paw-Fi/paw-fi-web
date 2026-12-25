@@ -116,7 +116,7 @@ export const liveSuites = {
     "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
     "households-send-nudge", "households-process-invite-reminders",
     "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
-    "save-expense", "save-wallet",
+    "save-expense", "save-wallet", "households-create-invite", "households-accept-invite", "update-preferred-timezone",
   ],
   "qa-category-edits.local.mjs": [
     "save-wallet", "save-expense", "update-expense", "manage-user-categories", "list-wallets",
@@ -211,6 +211,9 @@ export const isolatedSuites = {
   "tests/household-invites.test.mjs": [
     "households-accept-invite", "households-create-invite", "households-process-invite-reminders",
     "households-revoke-invite", "households-validate-invite",
+  ],
+  "tests/invite-reminders-postgres.test.mjs": [
+    "households-process-invite-reminders", "households-process-notifications", "households-send-push-notification",
   ],
   "tests/notification-localization.test.mjs": [
     "households-process-notifications", "households-send-nudge", "households-send-push-notification",
