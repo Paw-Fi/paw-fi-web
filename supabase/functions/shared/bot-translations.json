@@ -84,6 +84,23 @@
     "zh": "我现在无法更新这笔交易。请稍后再试。",
     "zh_TW": "我現在無法更新這筆交易。請稍後再試。"
   },
+  "askBudgetCurrency": {
+    "en": "Which currency is this budget in?",
+    "de": "In welcher Währung ist dieses Budget?",
+    "es": "¿En qué moneda está este presupuesto?",
+    "fr": "Quelle est la devise de ce budget ?",
+    "it": "In quale valuta è questo budget?",
+    "ja": "この予算の通貨は何ですか？",
+    "ko": "이 예산의 통화는 무엇인가요?",
+    "nl": "In welke valuta is dit budget?",
+    "ru": "В какой валюте этот бюджет?",
+    "th": "งบประมาณนี้ใช้สกุลเงินอะไร",
+    "uk": "У якій валюті цей бюджет?",
+    "ur": "یہ بجٹ کس کرنسی میں ہے؟",
+    "vi": "Ngân sách này dùng loại tiền tệ nào?",
+    "zh": "这个预算使用哪种货币？",
+    "zh_TW": "這個預算使用哪種貨幣？"
+  },
   "budgetUpdated": {
     "en": "Done — budget updated.",
     "de": "Erledigt – Budget aktualisiert.",

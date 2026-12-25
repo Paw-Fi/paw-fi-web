@@ -3,6 +3,7 @@ import { parseFinancialPeriodRangeUtc } from "../shared/budgets-helpers.ts";
 import { formatDateInTimeZone } from "../shared/bot/date-utils.ts";
 import { readChatFinance } from "../shared/bot/finance-rpc.ts";
 import { buildAiResponseLanguageInstruction } from "../shared/ai-response-language.ts";
+import { botMessage } from "../shared/bot/bot-messages.ts";
 import { runWithTimeout } from "../shared/async-timeout.ts";
 import { localDateTimeToUtcIso } from "../shared/timezone.ts";
 import {
@@ -48,7 +49,7 @@ interface Space {
 }
 interface Selection {
   status: "ready" | "clarify";
-  field: "period" | "scope";
+  field: "period" | "scope" | "currency";
   question: string;
   periodQuestion: string;
   scopeQuestion: string;
@@ -56,6 +57,8 @@ interface Selection {
   period: string;
   startDate: string;
   endDate: string;
+  /** Only when the user was asked for a budget's currency. */
+  currency?: string;
 }
 
 export class SiriResolutionError extends Error {}
@@ -94,14 +97,15 @@ const periods = [
   "date_range",
 ];
 
-function selection(value: unknown): Selection {
+function selection(value: unknown, readsCurrency: boolean): Selection {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid Siri interpretation");
   }
   const result = value as Selection;
   if (
     !["ready", "clarify"].includes(result.status) ||
-    !["period", "scope"].includes(result.field) ||
+    !(readsCurrency ? currencySchema : schema).properties.field.enum
+      .includes(result.field) ||
     typeof result.question !== "string" ||
     result.question.length > 1200
   ) {
@@ -146,9 +150,31 @@ const schema = {
   required: ["status", "field", "question"],
 };
 
+// Added only after the user was asked for a budget's currency, so no other
+// request can be read or questioned about one.
+const currencyInstructions =
+  `The user was also asked for the budget's currency. With status ready return currency: the one ISO 4217 code their latest currency answer means, in any language or script, read together with the question it answers and earlier currency answers. When it means no currency, or a name shared by the currencies of several countries whose country they have not said, return status clarify, field currency, and ask which one. Never take the currency from the language, timezone, Space, amount or a default.`;
+
+const currencySchema = {
+  ...schema,
+  properties: {
+    ...schema.properties,
+    field: { type: "STRING", enum: ["period", "scope", "currency"] },
+    currency: { type: "STRING" },
+  },
+};
+
+function currencyClarification(language: string) {
+  return {
+    field: "currency" as const,
+    question: botMessage("askBudgetCurrency", language),
+  };
+}
+
 async function interpret(
   payload: object,
   language: string,
+  readsCurrency: boolean,
 ): Promise<Selection> {
   const client = createVertexGenerativeAI(getVertexAiConfigFromEnv());
   // Two separate readings on the fast model that never see one another's
@@ -162,9 +188,11 @@ async function interpret(
         const response = await client
           .getGenerativeModel({
             model,
-            systemInstruction: `${instructions}\n${
-              buildAiResponseLanguageInstruction(language)
-            }`,
+            systemInstruction: [
+              instructions,
+              ...(readsCurrency ? [currencyInstructions] : []),
+              buildAiResponseLanguageInstruction(language),
+            ].join("\n"),
           })
           .generateContent(
             {
@@ -175,12 +203,15 @@ async function interpret(
                 temperature: 0,
                 maxOutputTokens: 2048,
                 responseMimeType: "application/json",
-                responseSchema: schema,
+                responseSchema: readsCurrency ? currencySchema : schema,
               },
             },
             { signal },
           );
-        return selection(JSON.parse(response.response.text()));
+        return selection(
+          JSON.parse(response.response.text()),
+          readsCurrency,
+        );
       };
       const readWithFallback = (): Promise<Selection> =>
         read(GEMINI_FAST_MODEL).catch((error) => {
@@ -209,6 +240,16 @@ async function interpret(
       question: field === "scope" ? first.scopeQuestion : first.periodQuestion,
     };
   }
+  if (
+    readsCurrency &&
+    (!first.currency || first.currency !== second.currency)
+  ) {
+    return {
+      ...first,
+      status: "clarify",
+      ...currencyClarification(language),
+    };
+  }
   return first;
 }
 
@@ -221,6 +262,8 @@ export async function resolveSiriRequest(params: {
   };
   supabase: Parameters<typeof readChatFinance>[0];
   userId: string;
+  /** A budget whose currency was neither said nor saved. */
+  needsCurrency?: boolean;
   now?: Date;
 }) {
   const { body, profile } = params;
@@ -261,18 +304,24 @@ export async function resolveSiriRequest(params: {
       : text(body.periodText ?? body.periodLabel);
   const scopeText = text(body.scopeText);
   const answers = body.answers ?? [];
+  const isBudget = body.action?.startsWith("budget.") === true;
   if (
     !Array.isArray(answers) ||
     answers.length > 3 ||
     answers.some(
       (answer) =>
         !answer ||
-        !["period", "scope"].includes(answer.field) ||
+        !["period", "scope", ...(isBudget ? ["currency"] : [])]
+          .includes(answer.field) ||
         !text(answer.question, 1200) ||
         !text(answer.answer),
     )
   ) {
     throw new SiriResolutionError("Invalid Siri clarification history.");
+  }
+  const readsCurrency = answers.some((answer) => answer.field === "currency");
+  if (params.needsCurrency && !readsCurrency) {
+    return { clarification: currencyClarification(profile.language) } as const;
   }
 
   let selected: Selection = {
@@ -392,6 +441,7 @@ export async function resolveSiriRequest(params: {
           },
         },
         profile.language,
+        readsCurrency,
       );
       if (selected.status === "clarify") {
         return { clarification: selected } as const;
@@ -523,6 +573,7 @@ export async function resolveSiriRequest(params: {
   }
   return {
     spaceId: selected.spaceId,
+    currency: (readsCurrency && selected.currency) || null,
     usesInterpretation,
     period: {
       startDate,

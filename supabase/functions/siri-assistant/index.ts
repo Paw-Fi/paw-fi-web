@@ -17,7 +17,7 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
-import { loadUserCurrency } from "../shared/user-preferred-currency.ts";
+import { findImportCurrency } from "../shared/user-preferred-currency.ts";
 import {
   makeBudgetConfirmation,
   readBudgetConfirmation,
@@ -286,20 +286,21 @@ function requestedCurrency(body: SiriAssistantRequest) {
       : null);
 }
 
-/** The currency said for a budget, else the user's own, as in other entries. */
+/**
+ * The currency said for a budget, else the user's own, as in other entries.
+ * Null when there is none: Siri then asks, and never uses a default.
+ */
 async function budgetCurrency(
   supabase: BudgetSupabaseClient,
   userId: string,
   requested: string | null,
   preferredCurrency: string | null,
-) {
-  const { currency } = await loadUserCurrency({
+): Promise<string | null> {
+  return await findImportCurrency({
     supabase,
     userId,
     chosenCurrency: requested,
-    fallbackCurrency: preferredCurrency,
-  });
-  return currency;
+  }) ?? preferredCurrency;
 }
 
 function budgetAmountCents(amount: unknown, currency: string) {
@@ -320,16 +321,10 @@ async function buildBudgetStatusResponse(
   supabase: BudgetSupabaseClient,
   userId: string,
   scope: ResolvedScope,
-  preferredCurrency: string | null,
+  currency: string,
   contactId: string | null,
   body: SiriAssistantRequestBody,
 ) {
-  const currency = await budgetCurrency(
-    supabase,
-    userId,
-    requestedCurrency(body),
-    preferredCurrency,
-  );
   const period = body.resolvedPeriod!;
   const periodMonth = period.budgetPeriod!;
   const rows = await spendingSnapshot(
@@ -697,8 +692,23 @@ Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
       : await loadUserContext(budgetSupabase, userId);
     const contactId = profile?.contactId ?? null;
     const preferredCurrency = profile?.preferredCurrency ?? null;
+    const isBudget = action.startsWith("budget.");
+    const ownCurrency = profile && isBudget
+      ? await budgetCurrency(
+        budgetSupabase,
+        userId,
+        explicitCurrency,
+        preferredCurrency,
+      )
+      : null;
     const resolved = profile
-      ? await resolveSiriRequest({ body, profile, supabase, userId })
+      ? await resolveSiriRequest({
+        body,
+        profile,
+        supabase,
+        userId,
+        needsCurrency: isBudget && !ownCurrency,
+      })
       : target!;
     if ("clarification" in resolved && resolved.clarification) {
       if (!versioned) {
@@ -736,13 +746,7 @@ Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
 
     switch (action) {
       case "budget.set_total": {
-        const currency = target?.currency ??
-          await budgetCurrency(
-            budgetSupabase,
-            userId,
-            explicitCurrency,
-            preferredCurrency,
-          );
+        const currency = currencyCode(resolved.currency) ?? ownCurrency!;
         const amountCents = target?.amountCents ??
           budgetAmountCents(body.amount, currency);
         const periodMonth = period.budgetPeriod!;
@@ -817,7 +821,7 @@ Deno.serve(withEdgeErrorReporting("siri-assistant", async (req: Request) => {
             budgetSupabase,
             authResult.userId,
             scope,
-            preferredCurrency,
+            currencyCode(resolved.currency) ?? ownCurrency!,
             contactId,
             body,
           ),

@@ -280,8 +280,6 @@ test("a budget without a currency is in the user's own currency, a named one is 
   assert.equal(own.currency, "EUR");
   assert.match(own.speech, /^Set the EUR budget for your personal account to €100\.00/);
   assert.equal((await set({ currency: "usd" })).currency, "USD");
-  // Only a user without a saved currency still gets the general default.
-  assert.equal((await set({}, { preferred_currency: null })).currency, "USD");
 
   // A reworded period is confirmed in that currency too.
   const plan = await set({ periodText: "先月" });
@@ -293,6 +291,106 @@ test("a budget without a currency is in the user's own currency, a named one is 
   const status = await app.send({ action: "v2.budget.status" });
   assert.equal(status.status, 200, JSON.stringify(status.body));
   assert.equal(app.budgetReads[0][4], "EUR");
+});
+
+const noCurrency = { preferred_currency: null };
+const currencyAnswer = (answer, question = "この予算の通貨は何ですか？") => ({
+  field: "currency", question, answer,
+});
+
+test("a budget asks for the currency when none is said or saved", async () => {
+  for (const [language, question] of [
+    ["ja", "この予算の通貨は何ですか？"], ["ur", "یہ بجٹ کس کرنسی میں ہے؟"],
+    ["zh_TW", "這個預算使用哪種貨幣？"], ["en", "Which currency is this budget in?"],
+  ]) {
+    for (const request of [
+      { action: "v2.budget.set_total", amount: 100, periodText: "先月" }, { action: "v2.budget.status" },
+    ]) {
+      const app = await setup({ realBudget: true, profile: { ...noCurrency, preferred_language: language } });
+      const asked = await app.send(request);
+      assert.equal(asked.status, 200, JSON.stringify(asked.body));
+      assert.deepEqual(asked.body.data, {
+        resolutionVersion: 1, status: "needs_clarification", field: "currency", question,
+      });
+      // Nothing is read in dollars or written, and no model is needed to ask.
+      assert.deepEqual([app.modelCalls, app.writes, app.budgetReads], [[], [], []]);
+    }
+  }
+  // The contract without questions refuses with the same words.
+  const old = await setup({ realBudget: true, profile: noCurrency });
+  const refused = await old.send({
+    action: "budget.set_total", resolutionVersion: undefined, amount: 100, periodMonth: "2026-02",
+  });
+  assert.deepEqual([refused.status, refused.body.error], [422, "この予算の通貨は何ですか？"]);
+  assert.equal(old.writes.length, 0);
+  // Spending never needed one: it is told in the currencies it was made in.
+  const spending = await setup({ profile: noCurrency });
+  assert.equal((await spending.send({ periodText: "先月" })).body.data.currency, "EUR");
+});
+
+test("the currency answered for a budget is confirmed, then saved or read in it", async () => {
+  const proposal = ready({ period: "current_cycle", currency: "TRY" });
+  const answers = [currencyAnswer("トルコリラ")];
+  const app = await setup({ realBudget: true, profile: noCurrency, proposal });
+  const plan = await app.send({ action: "v2.budget.set_total", amount: 100, answers });
+  assert.equal(plan.status, 200, JSON.stringify(plan.body));
+  assert.equal(plan.body.data.status, "needs_confirmation");
+  assert.match(plan.body.data.question, /^Set the TRY budget/);
+  assert.equal(app.writes.length, 0);
+  for (const call of app.modelCalls) {
+    assert.deepEqual(call.payload.source.answers, answers);
+    assert.match(call.systemInstruction, /ISO 4217/);
+  }
+  const saved = await app.send({
+    action: "v2.budget.set_total", budgetConfirmation: plan.body.data.budgetConfirmation,
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(app.writes[0].currency, "TRY");
+
+  // A currency saved in the meantime does not replace the one just said.
+  const status = await setup({ profile: { preferred_currency: "EUR" }, proposal });
+  assert.equal((await status.send({ action: "v2.budget.status", answers })).status, 200);
+  assert.equal(status.budgetReads[0][4], "TRY");
+});
+
+test("an unclear currency answer is asked again, never guessed", async () => {
+  const send = async (proposal, body = {}) => {
+    const app = await setup({ realBudget: true, profile: noCurrency, proposal });
+    const result = await app.send({
+      action: "v2.budget.set_total", amount: 100, answers: [currencyAnswer("ドル")], ...body,
+    });
+    assert.equal(app.writes.length, 0);
+    return result;
+  };
+  let reading = 0;
+  const twoCurrencies = () => ready({ period: "current_cycle", currency: ["USD", "CAD"][reading++ % 2] });
+  const which = { status: "clarify", field: "currency", question: "どの国のドルですか？" };
+  for (const [proposal, question] of [
+    [twoCurrencies, "この予算の通貨は何ですか？"],
+    [ready({ period: "current_cycle", currency: "" }), "この予算の通貨は何ですか？"],
+    [ready({ period: "current_cycle" }), "この予算の通貨は何ですか？"],
+    [which, "どの国のドルですか？"],
+  ]) {
+    const { status, body } = await send(proposal);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual([body.data.status, body.data.field, body.data.question],
+      ["needs_clarification", "currency", question]);
+  }
+  assert.equal((await send(ready({ period: "current_cycle", currency: "XBT" }))).status, 422);
+  // Only a budget asks for one.
+  assert.equal((await send(ready(), { action: "v2.spend.total", amount: undefined })).status, 422);
+});
+
+test("a request that was not asked for a currency cannot be asked by the model", async () => {
+  const app = await setup({ proposal: { status: "clarify", field: "currency", question: "通貨は？" } });
+  const result = await app.send({ action: "v2.budget.status", periodText: "先月" });
+  assert.equal(result.status, 500);
+  for (const call of app.modelCalls) assert.doesNotMatch(call.systemInstruction, /ISO 4217/);
+
+  // Nor can a currency nobody asked it for replace the user's own.
+  const own = await setup({ proposal: ready({ currency: "USD" }) });
+  assert.equal((await own.send({ action: "v2.budget.status", periodText: "先月" })).status, 200);
+  assert.equal(own.budgetReads[0][4], "EUR");
 });
 
 test("legacy read actions still default to USD while versioned reads respect their currency contract", async () => {
