@@ -234,7 +234,9 @@ async function analyze(params: {
   currency?: string;
   body?: Record<string, unknown>;
   /** Instead of [items]: how the model fails. */
-  modelFailure?: () => Response;
+  modelFailure?: () => Response | Promise<Response>;
+  /** The time the request has. Its failure is returned with the text. */
+  timeLimitMs?: number;
 }) {
   const origin = "http://host.docker.internal:9";
   const env: Record<string, string> = {
@@ -279,12 +281,12 @@ async function analyze(params: {
       },
       "test-key",
       undefined,
-      { deadlineAt: Date.now() + 60_000,
+      { deadlineAt: Date.now() + (params.timeLimitMs ?? 60_000),
         ...("importCurrency" in params ? { importCurrency: params.importCurrency } : {}) },
     );
     return result.success
       ? (result.items ?? []).map((item) => [item.amount, item.currency, item.currencySymbol, item.needsReview === true])
-      : [result.code, result.status];
+      : [result.code, result.status, ...(params.timeLimitMs ? [result.error] : [])];
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of previous) {
@@ -471,6 +473,19 @@ for (
     },
   });
 }
+
+Deno.test({
+  name: "a scan that takes all the time of the request gets its answer; only the background import tries it again",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const slow = { items: [], modelFailure: () => new Promise<Response>(() => {}), timeLimitMs: 1_500 };
+    // Email import tries failures again by their status and text: not this one.
+    assertEquals(await analyze(slow), ["PDF_PARSE_FAILED", 400, "analysis_failed"]);
+    const [code, status] = await analyze({ ...slow, body: { fileImportJobId: "job" } });
+    assertEquals([code, status], ["AI_TEMPORARILY_UNAVAILABLE", 503]);
+  },
+});
 
 Deno.test({
   name: "a PDF the model refuses is still the user's to review",

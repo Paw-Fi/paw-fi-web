@@ -2897,10 +2897,13 @@ async function analyzeFromPdf(
     error: pipelineResult.analysis.error ?? null,
   });
   // The model gave no answer: there is nothing to review. The text of the
-  // document, when it has any, still gets its own attempt.
+  // document, when it has any, still gets its own attempt. A document that took
+  // all the time of the request would do so again: whoever sent it is told, and
+  // only the background import tries again.
+  const isOutOfTime = Date.now() >= (execution.deadlineAt ?? Infinity);
   if (
     isRetryableGeminiError(pipelineResult.failure) &&
-    (unattended || !pipelineResult.rawText?.trim())
+    (unattended || (!isOutOfTime && !pipelineResult.rawText?.trim()))
   ) {
     throw pipelineResult.failure;
   }
