@@ -5,7 +5,7 @@ import { seo } from "@/utils/seo";
 import { motion, Variants } from "framer-motion";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { supabase } from "@/lib/supabase";
+import { supabase, supabaseUrl } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import {
@@ -458,11 +458,6 @@ function CheckoutPage() {
         const accessToken = sessionData?.session?.access_token;
 
         // Use raw fetch to have full control over error response handling
-        // Get Supabase URL from the client's internal URL or use hardcoded fallback
-        const supabaseUrl =
-          (supabase as any).supabaseUrl ||
-          (supabase as any).rest?.url?.replace("/rest/v1", "") ||
-          "https://qbuynyxyemigtnvdujts.supabase.co";
         const functionUrl = `${supabaseUrl}/functions/v1/create-checkout-session`;
 
         const fetchResponse = await fetch(functionUrl, {

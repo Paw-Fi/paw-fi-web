@@ -38,6 +38,7 @@ const UNSAFE = [
 async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   const visited = [];
   const requests = [];
+  const addresses = [];
   const navigations = [];
   const states = [];
   let effects = [];
@@ -99,8 +100,8 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
       getRegionalPricingMarket: () => ({ currencyCode: "EUR" }),
     },
     "@/lib/supabase": {
+      supabaseUrl: "https://api.example",
       supabase: {
-        supabaseUrl: "https://api.example",
         auth: {
           getSession: async () => ({
             data: { session: { user: { id: "user-1" } } },
@@ -124,7 +125,8 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
       createElement: () => script,
       body: { appendChild() {}, removeChild() {} },
     },
-    fetch: async (_url, init) => {
+    fetch: async (url, init) => {
+      addresses.push(url);
       requests.push(JSON.parse(init.body));
       return {
         ok: true,
@@ -182,7 +184,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   };
   collect(tree);
   for (const button of buttons) button.props.onClick();
-  return { visited, requests, navigations, text };
+  return { visited, requests, addresses, navigations, text };
 }
 
 const statuses = ["success", "failed", "canceled", undefined];
@@ -259,6 +261,13 @@ test("a checkout on the Web keeps its own return pages", async () => {
   assert.match(requests[0].successUrl, /^https:\/\/moneko\.io\/checkout\?/);
   const done = await open({ status: "success", session_id: "cs_1" });
   assert.equal(done.navigations[0].to, "/payment-status");
+});
+
+test("a payment is started in the project the website is built for", async () => {
+  const { addresses } = await open({ plan: "plus" });
+  assert.deepEqual(addresses, [
+    "https://api.example/functions/v1/create-checkout-session",
+  ]);
 });
 
 test("a Web address alone never makes the page say a payment worked", async () => {

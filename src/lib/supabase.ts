@@ -59,12 +59,8 @@ const getEnvVariable = (key: string): string => {
     }
   }
 
-  // Last resort for the address only. The public key has no fallback: it
-  // comes from the build (VITE_SUPABASE_ANON_KEY holds the publishable key).
-  if (key === "VITE_SUPABASE_URL") {
-    return "https://pbopcsmrcykdzbilpilf.supabase.co";
-  }
-
+  // No fallback: the project's address and public key come from the build
+  // (VITE_SUPABASE_ANON_KEY holds the publishable key).
   return "";
 };
 

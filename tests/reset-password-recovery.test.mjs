@@ -31,7 +31,7 @@ const compile = (path) => {
               },
             })
             // The public key comes from the build; the page has no fallback.
-            .outputText.replaceAll("import.meta", '({ env: { VITE_SUPABASE_ANON_KEY: "sb_publishable_synthetic" } })')
+            .outputText.replaceAll("import.meta", '({ env: { VITE_SUPABASE_URL: "https://project.example.test", VITE_SUPABASE_ANON_KEY: "sb_publishable_synthetic" } })')
         : null,
     );
   }
