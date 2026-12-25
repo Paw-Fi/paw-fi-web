@@ -14,12 +14,8 @@ const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
 async function world(t, options) {
   const db = await fullSchema(t, options);
-  // As pg_net does, and with the headers, which decide who may call the worker.
+  // The stand-in for pg_net keeps the headers, which decide who may call the worker.
   await db.exec(`
-    alter table net.requests add column headers jsonb;
-    create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}',
-      headers jsonb default '{}', timeout_milliseconds integer default 5000) returns bigint
-      language sql as $$ insert into net.requests(url, body, headers) values (url, body, headers) returning id $$;
     insert into vault.decrypted_secrets values
       ('supabase_url', 'http://local'), ('internal_service_secret', 'internal'), ('service_role_key', 'service-key');
   `);
