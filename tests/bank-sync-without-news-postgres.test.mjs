@@ -3,7 +3,6 @@
 // write without changing them. The definition before it runs here on the same
 // data: every row and every answer must be the same.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   createSpace,
@@ -20,30 +19,12 @@ import {
   startSync,
   sync,
 } from "./support/bank-link.mjs";
+import { numbers, previousDefinition } from "./support/previous-definition.mjs";
 
-const before = readFileSync(
-  new URL(
-    "../supabase/migrations/20261228133000_bank_notice_keeps_syncing.sql",
-    import.meta.url,
-  ),
-  "utf8",
+const PREVIOUS = previousDefinition(
+  "20261228133000_bank_notice_keeps_syncing.sql",
+  "public.apply_plaid_sync_batch_v1(",
 );
-const start = before.indexOf(
-  "create or replace function public.apply_plaid_sync_batch_v1(",
-);
-const PREVIOUS = before.slice(
-  start,
-  before.indexOf("\n$$;", start) + "\n$$;".length,
-);
-
-/** The same numbers in every run. */
-function numbers(seed) {
-  let state = seed;
-  return (below) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return Math.floor((state / 2147483648) * below);
-  };
-}
 
 const day = (offset) =>
   new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000)
