@@ -119,8 +119,26 @@ Deno.test("web review polls processing submissions", async () => {
   assertStringIncludes(route, "moneko://import-review/");
   assertStringIncludes(route, "navigator.userAgent");
   assertStringIncludes(route, "moneko:import-review:app-launch:");
-  assertStringIncludes(route, "Open Moneko");
-  assertStringIncludes(route, "Open in Moneko Desktop");
+  // Both buttons that open the app are on the page. Their words come from
+  // the page's translations, in every language.
+  const texts = JSON.parse(
+    await Deno.readTextFile(
+      new URL("../../../src/i18n/translations.json", import.meta.url),
+    ),
+  ) as Record<string, Record<string, string>>;
+  for (const [key, english] of [
+    ["open_moneko", "Open Moneko"],
+    ["open_in_moneko_desktop", "Open in Moneko Desktop"],
+  ]) {
+    assertStringIncludes(route, `t("${key}")`);
+    const text = texts[`import-review_reviewId.${key}`];
+    assertEquals(text.en, english);
+    assertEquals(Object.keys(text).length, 15);
+    assertEquals(
+      Object.values(text).every((value) => value.trim() !== ""),
+      true,
+    );
+  }
   assertStringIncludes(route, "function openDesktopApp");
   assertStringIncludes(route, "review.source");
   assertStringIncludes(route, "item.transaction");
