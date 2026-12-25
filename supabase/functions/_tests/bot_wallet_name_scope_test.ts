@@ -63,6 +63,13 @@ function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
           filters.push((row) => values.includes(row[column]));
           return query;
         },
+        maybeSingle: async () => {
+          const { data, error } = await (query as unknown as PromiseLike<{
+            data: Row[] | null;
+            error: unknown;
+          }>);
+          return { data: data?.[0] ?? null, error };
+        },
         then: (
           resolve: (value: unknown) => unknown,
           reject: (reason: unknown) => unknown,
@@ -121,6 +128,43 @@ Deno.test(
     assertEquals(result.accountId, undefined);
   },
 );
+
+// The pattern for an id was one group short, so every id was "invalid" and
+// only names worked (release audit L-18).
+Deno.test("a wallet named by its id is found, in the selected scope only", async () => {
+  const mine = wallet("Ahorros", null);
+  const shared = wallet("家計", SPACE);
+  const foreign = wallet("Копилка", null, { user_id: OTHER_USER });
+  const archived = wallet("قديم", null, { is_archived: true });
+  const db = fakeDb({ accounts: [mine, shared, foreign, archived] });
+  const find = (householdId: string | null, args: Row) =>
+    resolveWalletForTransactionToolCall(db, USER, householdId, args, "test");
+
+  for (const key of ["wallet_id", "account_id"]) {
+    assertEquals(await find(null, { [key]: mine.id }), {
+      accountId: mine.id as string,
+      currency: "COP",
+    });
+  }
+  const inSpace = await find(SPACE, { wallet_id: shared.id });
+  assertEquals(inSpace.accountId, shared.id);
+
+  for (
+    const [householdId, row] of [
+      [null, shared],
+      [SPACE, mine],
+      [null, foreign],
+      [null, archived],
+    ] as Array<[string | null, Row]>
+  ) {
+    const refused = await find(householdId, { wallet_id: row.id });
+    assertEquals([refused.accountId, refused.code], [undefined, "NOT_FOUND"]);
+  }
+  for (const id of ["Ahorros", String(mine.id).slice(0, -1), `${mine.id}0`]) {
+    const refused = await find(null, { wallet_id: id });
+    assertEquals(refused.code, "INVALID_ARGUMENT", id);
+  }
+});
 
 Deno.test("a personal wallet is named when a Space is selected", async () => {
   const db = fakeDb({
