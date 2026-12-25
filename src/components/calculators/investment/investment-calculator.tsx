@@ -79,6 +79,13 @@ function InvestmentTabContent({ tab }: { tab: string }) {
   );
 }
 
+/** What is paid in per compounding period, spread evenly as on the End Amount tab. */
+function contributionPerPeriod(inputs: { contribution: number; contributionFrequency: string; compound: string }) {
+  const paymentsPerYear = inputs.contributionFrequency === 'month' ? 12 : 1;
+  const periodsPerYear = inputs.compound === 'monthly' ? 12 : 1;
+  return Number(inputs.contribution) * paymentsPerYear / periodsPerYear;
+}
+
 // --- Return Rate Tab ---
 function ReturnRateTab() {
   const tr = useT("calc-investment");
@@ -97,7 +104,7 @@ function ReturnRateTab() {
     const guess = 0.07;
     let r = guess;
     let iter = 0;
-    while (iter++ < 100) {
+    while (iter++ < 1000) {
       const f = (r: number) => {
         const c = comp === 'monthly' ? 12 : 1;
         const rp = r / c;
@@ -117,13 +124,13 @@ function ReturnRateTab() {
       if (Math.abs(next - r) < 1e-8) break;
       r = next;
     }
-    return r * (comp === 'monthly' ? 12 : 1) * 100;
+    return r * 100;
   }
   const requiredRate = React.useMemo(() => solveRate(
     Number(inputs.startingAmount),
     Number(inputs.targetAmount),
     Number(inputs.years),
-    Number(inputs.contribution),
+    contributionPerPeriod(inputs),
     inputs.contributionFrequency,
     inputs.compound
   ), [inputs]);
@@ -134,8 +141,8 @@ function ReturnRateTab() {
     let balance = Number(inputs.startingAmount);
     const schedule: Array<{ year: number; balance: number }> = [];
     for (let i = 1; i <= n; i++) {
-      balance += Number(inputs.contribution);
       balance *= 1 + r;
+      balance += contributionPerPeriod(inputs);
       if (i % c === 0) schedule.push({ year: i / c, balance });
     }
     return schedule;

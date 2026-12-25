@@ -1,0 +1,192 @@
+// The public calculators show numbers people plan with. These fill in the
+// production forms the way a visitor does, read the number that is shown, and
+// check by saving or paying it period by period that it does what it says
+// (audit M-33).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+import { inEnglish, translator } from "./support/i18n.mjs";
+
+/** Opens a calculator page component and keeps its state like React does. */
+function open(file, name) {
+  const states = new Map();
+  let own;
+  let slot;
+  const react = {
+    useState(initial) {
+      const mine = own;
+      const index = slot++;
+      mine[index] ??= {
+        value: typeof initial === "function" ? initial() : initial,
+      };
+      return [
+        mine[index].value,
+        (next) => {
+          const { value } = mine[index];
+          mine[index].value = typeof next === "function" ? next(value) : next;
+        },
+      ];
+    },
+    useMemo: (make) => make(),
+    useEffect() {},
+    useId() {
+      own.id ??= `field-${states.size}`;
+      return own.id;
+    },
+  };
+  const jsx = (type, props, key) => ({ type, props, key });
+  const chart = (props) => ({ type: "chart", props });
+  const modules = {
+    react: { ...react, default: react },
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "fragment" },
+    "@/i18n/react": {
+      useT: translator,
+      useLocale: () => "en",
+      useLocalized: (value) => JSON.parse(inEnglish(JSON.stringify(value))),
+    },
+    "@/i18n/locales": { getLocaleInfo: () => ({ intl: "en-US" }) },
+    "@/components/ui/line-chart": { LineChart: chart },
+  };
+  const compiled = ts.transpileModule(
+    readFileSync(
+      new URL(`../src/components/calculators/${file}`, import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.ReactJSX,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  ).outputText;
+  const exports = {};
+  runInNewContext(compiled, {
+    exports,
+    require: (path) =>
+      modules[path] ?? new Proxy({}, { get: (_target, key) => key }),
+  });
+
+  const draw = (node, path = "") => {
+    if (Array.isArray(node))
+      return node.flatMap((child, i) =>
+        draw(child, `${path}.${child?.key ?? i}`),
+      );
+    if (node == null || typeof node === "boolean") return [];
+    if (typeof node !== "object") return [String(node)];
+    if (typeof node.type === "function") {
+      const place = `${path}/${node.type.name}`;
+      if (!states.has(place)) states.set(place, []);
+      own = states.get(place);
+      slot = 0;
+      return draw(node.type(node.props), place);
+    }
+    const children = draw(node.props.children, `${path}/${node.type}`);
+    return [{ ...node, children }];
+  };
+  const all = (nodes = draw(jsx(exports[name], {}))) =>
+    nodes.flatMap((node) =>
+      typeof node === "string" ? [] : [node, ...all(node.children)],
+    );
+  const textOf = (node) =>
+    typeof node === "string" ? node : node.children.map(textOf).join("");
+  const find = (matches, what) => {
+    const found = all().find(matches);
+    assert.ok(found, `${what} is on the page`);
+    return found;
+  };
+  return {
+    /** Types into, or picks from, the field with this label. */
+    fill(label, value) {
+      const labelled = find(
+        (node) => node.type === "label" && textOf(node).startsWith(label),
+        label,
+      );
+      const field = labelled.props.htmlFor
+        ? find((node) => node.props.id === labelled.props.htmlFor, label)
+        : all(labelled.children).find((node) => node.props.onChange);
+      field.props.onChange({
+        target: { name: field.props.name, value: String(value) },
+      });
+    },
+    press: (text) =>
+      find(
+        (node) => node.type === "button" && textOf(node).endsWith(text),
+        text,
+      ).props.onClick(),
+    submit: () =>
+      find((node) => node.type === "form", "the form").props.onSubmit({
+        preventDefault() {},
+      }),
+    text: () => textOf({ children: draw(jsx(exports[name], {})) }),
+    line: () => [
+      ...find((node) => node.type === "chart", "the chart").props.datasets[0]
+        .data,
+    ],
+  };
+}
+
+const close = (actual, expected, tolerance, message) =>
+  assert.ok(
+    Math.abs(actual - expected) <= tolerance,
+    `${message}: ${actual} instead of ${expected}`,
+  );
+/** The number that stands before `after` in the text of the page. */
+const shown = (text, before, after) => {
+  const start = text.lastIndexOf(before);
+  assert.notEqual(start, -1, `"${before}" is shown in: ${text}`);
+  const rest = text.slice(start + before.length);
+  return Number(rest.slice(0, rest.indexOf(after)).replaceAll(/[$,]/g, ""));
+};
+
+for (const [compounding, compoundings] of [
+  ["monthly", 12],
+  ["annually", 1],
+])
+  for (const [frequency, payments] of [
+    ["month", 12],
+    ["year", 1],
+  ])
+    test(`the required return rate reaches the goal with a contribution every ${frequency} and ${compounding} compounding`, () => {
+      const page = open(
+        "investment/investment-calculator.tsx",
+        "InvestmentCalculator",
+      );
+      page.press("Return Rate");
+      page.fill("Contribution", 200);
+      page.fill("Contribution Frequency", frequency);
+      page.fill("Compounding", compounding);
+      const rate = shown(page.text(), "Required Return Rate", "%");
+      let balance = 10000;
+      for (let i = 0; i < 10 * compoundings; i++)
+        balance =
+          balance * (1 + rate / 100 / compoundings) +
+          (200 * payments) / compoundings;
+      close(balance, 50000, 50, `the goal at ${rate} % a year`);
+      close(page.line().at(-1), 50000, 1, "the end of the chart");
+    });
+
+test("the required return rate of the example on the page is 5.73 % a year", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Return Rate");
+  assert.match(page.text(), /5\.73%per year/);
+});
+
+test("a goal far beyond the start still shows the rate that reaches it", () => {
+  const page = open(
+    "investment/investment-calculator.tsx",
+    "InvestmentCalculator",
+  );
+  page.press("Return Rate");
+  page.fill("Starting Amount", 1000);
+  page.fill("Target Amount", 1000000);
+  page.fill("Years", 20);
+  page.fill("Contribution", 0);
+  assert.match(page.text(), /35\.04%per year/);
+});
