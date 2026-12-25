@@ -821,12 +821,13 @@ test("regression: archiving a bank-linked wallet does not stop the refresh of it
   await grantPlus(owner.id);
   const { item, chk, connectionId, linked } = await linkedRows(owner, ["g1", "g2", "g3", "g4"], () => gym, (index) => daysAgo(95 - 30 * index));
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
-  const series = () => sqlJson(`select id, account_id, deleted_reason from public.expenses where user_id = ${literal(owner.id)}
+  const series = () => sqlJson(`select id, account_id, deleted_reason, idempotency_key as key from public.expenses where user_id = ${literal(owner.id)}
     and is_recurring and idempotency_key like 'bank-recurring:v1:pattern:%'`);
   const pending = async () => (await sqlJson(`select plaid_recurring_refresh_pending as pending from public.bank_connections
     where id = ${literal(connectionId)}`))[0].pending;
   const [detected, ...more] = await series();
   assert.deepEqual([more.length, detected?.account_id, detected?.deleted_reason, await pending()], [0, linked, null, false]);
+  assert(detected.key.includes("|fitness & gym|"), "the key names the category of the bank's code, as in every release before");
   await ok(owner, "archive-wallet", { accountId: linked });
   item.page({ added: [spend("g5", chk, 12, daysAgo(1), groceries)] });
   assert.equal((await syncSummary(connectionId)).status, "succeeded");

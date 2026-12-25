@@ -31,9 +31,7 @@ interface LedgerRecurringRow {
   date: string;
   type?: string | null;
   category?: string | null;
-  raw_provider_payload?: {
-    personal_finance_category?: Parameters<typeof legacyPlaidCategory>[0];
-  } | null;
+  personal_finance_category?: Parameters<typeof legacyPlaidCategory>[0];
   user_overrides?: Record<string, unknown> | null;
   raw_text?: string | null;
   merchant?: string | null;
@@ -557,7 +555,7 @@ async function detectLedgerRecurringCandidates(params: {
       let query = params.supabase
         .from("expenses")
         .select(
-          "bank_account_id, provider_transaction_id, account_id, amount_cents, currency, date, type, category, raw_provider_payload, user_overrides, raw_text, merchant, analytics_class, classification_review_state",
+          "bank_account_id, provider_transaction_id, account_id, amount_cents, currency, date, type, category, raw_provider_payload->personal_finance_category, user_overrides, raw_text, merchant, analytics_class, classification_review_state",
         )
         .eq("user_id", params.userId)
         .eq("provider", "plaid")
@@ -699,7 +697,7 @@ async function detectLedgerRecurringCandidates(params: {
 }
 
 function ledgerRecurringCategoryIdentity(row: LedgerRecurringRow): string {
-  const providerCategory = row.raw_provider_payload?.personal_finance_category;
+  const providerCategory = row.personal_finance_category;
   const saved = (row.category || "uncategorized").trim().toLowerCase();
   if (
     !Object.hasOwn(row.user_overrides ?? {}, "category") &&
