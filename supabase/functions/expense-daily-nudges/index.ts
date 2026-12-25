@@ -11,6 +11,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { isServiceRoleRequest } from "../shared/notification-delivery.ts";
+import { getLocalDate, getLocalTimeMinutes } from "../shared/timezone.ts";
 
 interface ContactRow {
   user_id: string;
@@ -103,67 +104,9 @@ interface RetryResult<T> {
   attempts: number;
 }
 
-function fmtLocalDate(tz: string | null | undefined, date = new Date()) {
-  const timezone = (tz || "UTC").trim();
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
-    const map = new Map(parts.map((p) => [p.type, p.value]));
-    return `${map.get("year")}-${map.get("month")}-${map.get("day")}`;
-  } catch {
-    return new Date(date.getTime()).toISOString().slice(0, 10);
-  }
-}
-
-function getLocalHour(tz: string | null | undefined, date = new Date()) {
-  const timezone = (tz || "UTC").trim();
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      hour: "2-digit",
-      hour12: false,
-    }).formatToParts(date);
-    const map = new Map(parts.map((p) => [p.type, p.value]));
-    return parseInt((map.get("hour") || "00") as string, 10);
-  } catch {
-    return date.getUTCHours();
-  }
-}
-
-function getLocalDayOfMonth(tz: string | null | undefined, date = new Date()) {
-  const timezone = (tz || "UTC").trim();
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      day: "2-digit",
-    }).formatToParts(date);
-    const map = new Map(parts.map((p) => [p.type, p.value]));
-    return parseInt((map.get("day") || "01") as string, 10);
-  } catch {
-    return date.getUTCDate();
-  }
-}
-
-function getLocalHM(tz: string | null | undefined, date = new Date()) {
-  const timezone = (tz || "UTC").trim();
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(date);
-    const map = new Map(parts.map((p) => [p.type, p.value]));
-    const hour = parseInt((map.get("hour") || "00") as string, 10);
-    const minute = parseInt((map.get("minute") || "00") as string, 10);
-    return { hour, minute };
-  } catch {
-    return { hour: date.getUTCHours(), minute: date.getUTCMinutes() };
-  }
+function getLocalHM(tz: string, date: Date) {
+  const minutes = getLocalTimeMinutes(tz, date);
+  return { hour: Math.floor(minutes / 60), minute: minutes % 60 };
 }
 
 function strHash(s: string) {
@@ -191,7 +134,7 @@ function computeTargetHour(
   quietStart: number,
   quietEnd: number,
 ) {
-  const localDate = fmtLocalDate(tz, date);
+  const localDate = getLocalDate(tz, date);
   const baseIdx =
     strHash(`${userId}:${localDate}`) % Math.max(1, allowed.length);
   let idx = baseIdx;
@@ -685,7 +628,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
         anchorHour = findNearestAllowedHour(lastHM.hour, allowedHours);
         const baseSlot = Math.floor(lastHM.minute / slotMins);
         const jitterSlots =
-          strHash(`${userId}:${fmtLocalDate(tz, now)}:slot`) % slotCount;
+          strHash(`${userId}:${getLocalDate(tz, now)}:slot`) % slotCount;
         anchorSlot = (baseSlot + jitterSlots) % slotCount;
       }
 
@@ -740,7 +683,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
       const targetSlot =
         anchorHour != null
           ? anchorSlot
-          : strHash(`${userId}:${fmtLocalDate(tz, now)}:slot`) % slotCount;
+          : strHash(`${userId}:${getLocalDate(tz, now)}:slot`) % slotCount;
       // Accept target slot OR the next slot to create a 30-min effective window
       const slotMatch =
         localSlot === targetSlot || localSlot === (targetSlot + 1) % slotCount;
@@ -755,7 +698,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
       let shouldSend = false;
       if (!lastExpenseAt) {
         // Never logged: weekly (use day-of-month pivot)
-        const dom = getLocalDayOfMonth(tz, now);
+        const dom = Number(getLocalDate(tz, now).slice(-2));
         shouldSend = dom % 7 === 0;
       } else {
         shouldSend = inactivityDays % 7 === 0;
@@ -766,7 +709,7 @@ Deno.serve(withEdgeErrorReporting("expense-daily-nudges", async (req: Request) =
         continue;
       }
 
-      const localDate = fmtLocalDate(tz, now);
+      const localDate = getLocalDate(tz, now);
       const payload: Record<string, any> = {
         user_id: userId,
         local_date: localDate,
