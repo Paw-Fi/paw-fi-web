@@ -32,6 +32,10 @@
 --      Switch on: select cron.alter_job((select jobid from cron.job
 --        where jobname = 'process-invite-reminders'), active := true);
 --
+--    - bank-sync-processor: Production's job sends the internal key alone
+--      and stays as it is. Dev's own version of that job adds the Vault's
+--      service_role_key as Bearer; it gets Production's headers.
+--
 -- A job or webhook that does not exist in a database is left out there (Dev
 -- has only one of the three jobs). Without the Vault entries a webhook does
 -- nothing and writes a warning; it never stops the insert or update.
@@ -304,6 +308,32 @@ begin
     $command$,
       -- Never worked so far; stays off until the owner decides (see the top).
       active := false
+    );
+  end if;
+
+  -- Only where the job still reads the old Vault entry (Dev).
+  select jobid into v_job_id from cron.job
+  where jobname = 'bank-sync-processor' and command ilike '%service_role_key%';
+  if v_job_id is not null then
+    perform cron.alter_job(
+      job_id := v_job_id,
+      command := $command$
+        select
+          case
+            when (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) is null
+              or (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1) is null
+            then null
+            else net.http_post(
+              url := (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1) || '/functions/v1/bank-sync-processor',
+              headers := jsonb_build_object(
+                'X-Moneko-Internal-Key', (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1),
+                'X-Internal-Service-Secret', (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1),
+                'Content-Type', 'application/json'
+              ),
+              body := '{}'::jsonb
+            )
+          end;
+      $command$
     );
   end if;
 end;

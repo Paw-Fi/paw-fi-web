@@ -39,6 +39,17 @@ const oldJobs = {
     headers := jsonb_build_object(${oldBearer}), body := '{}'::jsonb)`],
 };
 
+// Production's bank job sends the internal key alone; Dev's adds the old Vault entry.
+const internalHeaders = `'X-Moneko-Internal-Key', (select decrypted_secret from vault.decrypted_secrets where name = 'internal_service_secret' limit 1)`;
+const bankJob = {
+  production: ["*/2 * * * *", `select net.http_post(url := (select decrypted_secret from vault.decrypted_secrets where name = 'supabase_url' limit 1)
+    || '/functions/v1/bank-sync-processor', headers := jsonb_build_object(${internalHeaders}), body := '{}'::jsonb);`],
+  dev: ["*/5 * * * *", `SELECT net.http_post(url := (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'supabase_url' LIMIT 1)
+    || '/functions/v1/bank-sync-processor', headers := jsonb_build_object(${internalHeaders}) || jsonb_build_object(
+      'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1),
+      'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)), body := '{}'::jsonb);`],
+};
+
 async function vault(db, secrets) {
   for (const [name, value] of Object.entries(secrets)) {
     await db.query("insert into vault.decrypted_secrets(name, decrypted_secret) values ($1, $2)", [name, value]);
@@ -57,7 +68,7 @@ async function production(t, secrets = fullVault) {
     + webhook("user-welcome-email", "insert", "users", "send-email")
     + webhook("Subscription follow up", "insert or update", "subscriptions", "subscription-founder-followup")
     + webhook("early-access-trigger", "insert", "early_access_claims", "send-email"));
-  for (const [name, [schedule, command]] of Object.entries(oldJobs)) {
+  for (const [name, [schedule, command]] of [...Object.entries(oldJobs), ["bank-sync-processor", bankJob.production]]) {
     await db.query("select cron.schedule($1, $2, $3)", [name, schedule, command]);
   }
   await vault(db, secrets);
@@ -151,7 +162,8 @@ test("a failing request never stops the sign-up", async (t) => {
 
 test("the three jobs keep their schedule and stop reading the old key; invite reminders stay off", async (t) => {
   const db = await production(t);
-  const before = (await db.query("select jobname, schedule, active from cron.job order by jobname")).rows;
+  const commandsBefore = (await db.query("select jobname, schedule, active, command from cron.job order by jobname")).rows;
+  const before = commandsBefore.map(({ jobname, schedule, active }) => ({ jobname, schedule, active }));
   await applyMigration(db, MIGRATION);
 
   const after = (await db.query("select jobname, schedule, active, command from cron.job order by jobname")).rows;
@@ -165,11 +177,10 @@ test("the three jobs keep their schedule and stop reading the old key; invite re
     // The job that never worked is not switched on by the way.
     assert.equal(active, jobname !== "process-invite-reminders", jobname);
   }
-  // Every other job is untouched.
-  assert.deepEqual(
-    after.filter(({ jobname }) => !(jobname in oldJobs)).map(({ jobname, active }) => [jobname, active]),
-    before.filter(({ jobname }) => !(jobname in oldJobs)).map(({ jobname, active }) => [jobname, active]),
-  );
+  // Every other job is untouched, also the bank job, which already sends the internal key alone.
+  const others = async (list) => list.filter(({ jobname }) => !(jobname in oldJobs));
+  assert.deepEqual(await others(after), await others(commandsBefore));
+  assert.equal(after.find(({ jobname }) => jobname === "bank-sync-processor").command, bankJob.production[1]);
 });
 
 test("each job's new command runs and calls its function with the internal key only", async (t) => {
@@ -203,6 +214,7 @@ test("a database like Dev's (one job, the old push webhook, no push function) ge
     + webhook("notification-events-push", "insert", "notification_events", "households-send-push-notification"));
   const [schedule, command] = oldJobs["plaid-offboarding-cleanup"];
   await db.query("select cron.schedule('plaid-offboarding-cleanup', $1, $2)", [schedule, command]);
+  await db.query("select cron.schedule('bank-sync-processor', $1, $2)", bankJob.dev);
   const jobsBefore = (await db.query("select jobname from cron.job order by 1")).rows;
   // Dev's Vault today.
   await vault(db, { supabase_url: BASE, service_role_key: SECRET_KEY });
@@ -213,6 +225,19 @@ test("a database like Dev's (one job, the old push webhook, no push function) ge
   assert.deepEqual((await db.query("select jobname from cron.job order by 1")).rows, jobsBefore, "no job is created");
   const { rows: [job] } = await db.query("select command, active from cron.job where jobname = 'plaid-offboarding-cleanup'");
   assert(!job.command.includes("service_role_key") && job.active);
+  // Dev's bank job keeps its schedule and sends what Production's sends.
+  const { rows: [bank] } = await db.query("select schedule, command, active from cron.job where jobname = 'bank-sync-processor'");
+  assert.deepEqual([bank.schedule, bank.active], [bankJob.dev[0], true]);
+  assert(!/service_role_key|authorization|apikey/i.test(bank.command), bank.command);
+  await db.exec(bank.command);
+  assert.deepEqual(await requests(db), [], "nothing is sent while Dev's Vault has no internal key");
+  await vault(db, { internal_service_secret: INTERNAL_KEY });
+  await db.exec(bank.command);
+  const [call] = await requests(db);
+  assert.equal(call.url, `${BASE}/functions/v1/bank-sync-processor`);
+  assert.deepEqual(call.headers, { "Content-Type": "application/json", "X-Moneko-Internal-Key": INTERNAL_KEY, "X-Internal-Service-Secret": INTERNAL_KEY });
+  await clear(db);
+  await db.exec("delete from vault.decrypted_secrets where name = 'internal_service_secret'");
 
   // Until the owner adds the secret key to Dev's Vault nothing is sent.
   const { rows: [{ event }] } = await db.query("select (enum_range(null::public.notification_event_type))[1]::text as event");
