@@ -230,6 +230,27 @@ test("somebody without an account gets one email, the first; the inviter hears e
   }
 });
 
+test("everybody reads their own language, in the push and in the email", async (t) => {
+  const w = await world(t);
+  const s = await w.invitation({ host: { language: "ru" }, guest: { language: "ja" } });
+  for (const [day, host, guest] of [
+    [3, "3 дня назад", ["Name of host1からの招待", "Name of host1さんからSpace 1への招待が届きました"]],
+    [7, "7 дней назад", ["Name of host1が待っています", "リマインダー：Space 1への招待はまだ有効です"]],
+    [12, "12 дней назад", ["招待の有効期限が近づいています", "リマインダー：Space 1への招待はまもなく期限切れになります"]],
+  ]) {
+    w.at(START + day * DAY);
+    assert.deepEqual(await w.run(), s.everyone);
+    const mail = (name) => w.last.mails.find(({ to }) => to.startsWith(name));
+    const push = (name) => w.last.pushes.find(({ token }) => token.startsWith(name)).notification;
+    assert.equal(mail("host").subject, `${s.address} ещё не присоединился к Space 1`);
+    assert.ok(mail("host").text.includes(host), mail("host").text);
+    assert.equal(push("host").title, "Приглашение ожидает ответа");
+    assert.ok(push("host").body.startsWith(`${s.address} пока не присоединился(-ась) к Space 1`), push("host").body);
+    assert.equal(push("guest").title, guest[0]);
+    assert.ok(mail("guest").text.includes(guest[1]), mail("guest").text);
+  }
+});
+
 test("the account is found whatever way the address was typed or stored", async (t) => {
   const w = await world(t);
   for (const [typed, stored] of [

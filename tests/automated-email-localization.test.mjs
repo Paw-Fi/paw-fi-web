@@ -547,8 +547,17 @@ test("all translated invitation reminder headings and subjects use their catalog
       ...data,
       reminderTier: 2,
     }).localize(language);
+    // "Your invitation to …" is what the invited person reads.
     assert.equal(
       inviter.subject,
+      messages.hasnTJoinedYet[language]
+        .replace("{0}", () => data.inviteeName)
+        .replace("{1}", () => data.householdName),
+      language,
+    );
+    assert.equal(
+      templates.inviteReminderInviteeTemplate({ ...data, reminderTier: 3 })
+        .localize(language).subject,
       fill(messages.reminderYourInvitationToExpiresSoon),
       language,
     );
@@ -563,6 +572,56 @@ test("all translated invitation reminder headings and subjects use their catalog
       ),
       language,
     );
+  }
+});
+
+test("an invitation reminder says how long ago in the right form, and never a number for the end", () => {
+  const daysAgo = {
+    en: ["1 day ago", "3 days ago", "7 days ago"],
+    de: ["vor 1 Tag", "vor 3 Tagen", "vor 7 Tagen"],
+    ru: ["1 день назад", "3 дня назад", "7 дней назад"],
+    uk: ["1 день тому", "3 дні тому", "7 днів тому"],
+  };
+  for (const language of Object.keys(messages.pendingInvitation)) {
+    for (const [index, daysSinceInvite] of [1, 3, 7].entries()) {
+      for (const reminderTier of [1, 2, 3]) {
+        const reminder = { ...data, daysSinceInvite, reminderTier };
+        for (
+          const [side, build] of [
+            ["inviter", templates.inviteReminderInviterTemplate],
+            ["invited", templates.inviteReminderInviteeTemplate],
+          ]
+        ) {
+          const { subject, text } = build(reminder).localize(language);
+          const name = `${side} ${language} ${daysSinceInvite}/${reminderTier}`;
+          if (daysAgo[language]) {
+            assert.ok(
+              text.includes(daysAgo[language][index]),
+              `${name}: ${text}`,
+            );
+          }
+          assert.ok(!text.includes("yesterday"), name);
+          const numbers = `${subject} ${text}`
+            .replace(/https?:\S+/g, "")
+            .match(/\d+/g);
+          assert.deepEqual(numbers, [String(daysSinceInvite)], name);
+        }
+      }
+    }
+  }
+});
+
+test("the inviter gets the invitation link to copy, not to open", () => {
+  for (const language of Object.keys(messages.pendingInvitation)) {
+    for (const reminderTier of [1, 2, 3]) {
+      const email = templates.inviteReminderInviterTemplate({
+        ...data,
+        reminderTier,
+      }).localize(language);
+      assert.ok(email.text.includes(data.inviteUrl), language);
+      assert.ok(email.html.includes(`>${data.inviteUrl}<`), language);
+      assert.ok(!email.html.includes(`href="${data.inviteUrl}`), language);
+    }
   }
 });
 

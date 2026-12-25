@@ -673,6 +673,38 @@ for (const eventType of ["capture_plus_required", "settlement_completed"]) {
   });
 }
 
+test("an invite reminder reads the same whichever worker sends it, and different for the two sides", () => {
+  const reminder = {
+    ...payload,
+    invited_email: "ana@example.test",
+    // Never shown to the inviter, whoever put it there.
+    invitee_name: "Name of the account",
+  };
+  for (const language of ["en", ...Object.keys(notificationCatalogs)]) {
+    for (const reminder_tier of [1, 2, 3]) {
+      const [inviter, invited] = [
+        "invite_reminder_inviter",
+        "invite_reminder_invitee",
+      ].map((event_type) => {
+        const value = { ...reminder, reminder_tier };
+        const first = primary.render(event_type, value, undefined, language);
+        const later = queued.render({ event_type, payload: value }, language);
+        assert.deepEqual([later.title, later.body], [first.title, first.body]);
+        assert.ok(!/\d/.test(first.title + first.body.replace("{0}", "")));
+        return first;
+      });
+      assert.ok(inviter.body.includes("ana@example.test"), language);
+      assert.ok(!inviter.body.includes("Name of the account"), language);
+      assert.notEqual(inviter.title, invited.title);
+      assert.ok(
+        (invited.title + invited.body).includes(payload.inviter_name),
+        `${language} ${reminder_tier}: who invited`,
+      );
+      assert.ok(invited.body.includes(payload.household_name), language);
+    }
+  }
+});
+
 test("fallback browser pushes use data-only localized content for the service worker", async () => {
   const harness = deliveryHarness("queue", { platform: "web" });
   assert.equal((await harness.invoke()).status, 200);

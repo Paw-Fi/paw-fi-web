@@ -20,7 +20,12 @@ export function getSettlementNote(
 }
 
 export function buildSpecialNotificationMessage(
-  eventType: "capture_plus_required" | "settlement_completed" | "split_settled",
+  eventType:
+    | "capture_plus_required"
+    | "invite_reminder_inviter"
+    | "invite_reminder_invitee"
+    | "settlement_completed"
+    | "split_settled",
   payload: Record<string, unknown>,
   language = "en",
 ): { title: string; body: string; data: Record<string, string> } {
@@ -41,6 +46,53 @@ export function buildSpecialNotificationMessage(
           capture_source: captureSource,
           pricing_url: PRICING_URL,
           deep_link: PRICING_URL,
+        },
+      };
+    }
+
+    case "invite_reminder_inviter": {
+      // Only what the inviter typed: never what the account behind it is called.
+      const invitee = (payload.invited_email || t("Your invitee")) as string;
+      const householdId = String(payload.household_id || "");
+      return {
+        title: t("Pending Invitation"),
+        body: t`${invitee} hasn't joined ${householdName} yet`,
+        data: {
+          invite_id: String(payload.invite_id || ""),
+          household_id: householdId,
+          deep_link: `moneko://household/${householdId}/settings?tab=2`,
+        },
+      };
+    }
+
+    case "invite_reminder_invitee": {
+      const inviterName = (payload.inviter_name || t("Someone")) as string;
+      const inviteToken = String(payload.invite_token || "");
+      const tier = Number(payload.reminder_tier);
+      const [title, body] = tier === 3
+        ? [
+          t("Invitation Expiring Soon"),
+          t`${inviterName} invited you to join "${householdName}"`,
+        ]
+        : tier === 2
+        ? [
+          t`${inviterName} is waiting`,
+          t`Accept your invitation to ${householdName} on Moneko`,
+        ]
+        : [
+          t`Invitation from ${inviterName}`,
+          t`Join ${householdName} on Moneko to track finances together`,
+        ];
+      return {
+        title,
+        body,
+        data: {
+          invite_id: String(payload.invite_id || ""),
+          invite_token: inviteToken,
+          household_id: String(payload.household_id || ""),
+          deep_link: `moneko://households/join?token=${
+            encodeURIComponent(inviteToken)
+          }`,
         },
       };
     }

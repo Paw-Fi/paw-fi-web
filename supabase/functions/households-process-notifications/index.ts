@@ -1217,6 +1217,8 @@ function buildQueuedNotificationMessage(
       }"`;
       break;
     case "capture_plus_required":
+    case "invite_reminder_inviter":
+    case "invite_reminder_invitee":
     case "settlement_completed":
       return buildSpecialNotificationMessage(
         event.event_type, event.payload, language,
@@ -1342,27 +1344,6 @@ function buildQueuedNotificationMessage(
       title = recurringReminder.title;
       body = recurringReminder.body;
       messageData = recurringReminder.data;
-      break;
-    }
-    case "invite_reminder_inviter": {
-      const householdName = (event.payload?.household_name ||
-        t("your household")) as string;
-      const inviteeName = (event.payload?.invitee_name ||
-        event.payload?.invited_email ||
-        t("your invitee")) as string;
-
-      title = t("⏰ Invitation Reminder");
-      body = t`${inviteeName} has not joined "${householdName}" yet`;
-      break;
-    }
-    case "invite_reminder_invitee": {
-      const householdName = (event.payload?.household_name ||
-        t("a household")) as string;
-      const inviterName = (event.payload?.inviter_name ||
-        t("Someone")) as string;
-
-      title = t("📨 Invitation Reminder");
-      body = t`${inviterName} invited you to join "${householdName}"`;
       break;
     }
     case "log_expense_reminder": {

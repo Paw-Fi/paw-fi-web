@@ -1,4 +1,7 @@
-import { localizedPluralize } from "./automated-email-localization.ts";
+import {
+  localizedDaysAgo,
+  localizedPluralize,
+} from "./automated-email-localization.ts";
 import {
   createEmailTranslator,
   localizedEmailTemplate,
@@ -1217,9 +1220,7 @@ export const inviteReminderInviterTemplate = localizedEmailTemplate((data: {
   const { t, h } = createEmailTranslator(language);
 
   const inviteePerson = data.inviteeName || t("Your invitee");
-  const timeText = data.daysSinceInvite === 1
-    ? "yesterday"
-    : t`${data.daysSinceInvite} days ago`;
+  const timeText = localizedDaysAgo(data.daysSinceInvite, language);
 
   let title: string;
   let subtitle: string;
@@ -1230,7 +1231,7 @@ export const inviteReminderInviterTemplate = localizedEmailTemplate((data: {
       escapeHtml(
         data.householdName,
       )
-    } yet, and your invitation expires in 2 days.`;
+    } yet, and your invitation expires soon.`;
   } else if (data.reminderTier === 2) {
     title = t("Your Invitation is Still Pending");
     subtitle = t`${escapeHtml(inviteePerson)} hasn't joined ${
@@ -1257,13 +1258,13 @@ export const inviteReminderInviterTemplate = localizedEmailTemplate((data: {
   } ${timeText}.</p>
     ${
     data.reminderTier === 3
-      ? h`<p>The invitation expires in two days. You can send them a reminder or share the invitation link directly.</p>`
+      ? h`<p>The invitation expires soon. You can send them a reminder or share the invitation link directly.</p>`
       : data.reminderTier === 2
       ? h`<p>You may want to send them a quick reminder or share the invitation link directly.</p>`
       : h`<p>They may have missed the email or need a gentle reminder. Feel free to reach out to them directly.</p>`
   }
-    ${renderButton(t("View Invitation"), sanitizeUrl(data.inviteUrl))}
     <p>You can also copy and share the invitation link with them via your preferred messaging app.</p>
+    <p style="word-break:break-word;">${escapeHtml(data.inviteUrl)}</p>
     <p>The Moneko Team</p>
   `;
 
@@ -1279,11 +1280,9 @@ export const inviteReminderInviterTemplate = localizedEmailTemplate((data: {
     ),
     text: htmlToText(content),
     subject: sanitizeSubject(
-      data.reminderTier === 3
-        ? t`Reminder: Your invitation to ${data.householdName} expires soon`
-        : t`${
-          data.inviteeName || t("Your invitee")
-        } hasn't joined ${data.householdName} yet`,
+      t`${
+        data.inviteeName || t("Your invitee")
+      } hasn't joined ${data.householdName} yet`,
     ),
   };
 });
@@ -1296,43 +1295,26 @@ export const inviteReminderInviteeTemplate = localizedEmailTemplate((data: {
   inviteUrl: string;
   personalMessage?: string;
   daysSinceInvite: number;
-  daysUntilExpiry?: number;
   reminderTier: 1 | 2 | 3;
 }, language) => {
   const { t, h } = createEmailTranslator(language);
 
   const greeting = renderGreeting(data.inviteeName, language);
-  const daysUntilExpiry = data.daysUntilExpiry ?? 2;
 
   let title: string;
   let subtitle: string;
-  let bodyMessage: string;
 
   if (data.reminderTier === 3) {
-    title = t`Your Invitation to ${
+    title = t`Reminder: Your invitation to ${
       escapeHtml(
         data.householdName,
       )
-    } Expires in ${daysUntilExpiry} ${
-      localizedPluralize(daysUntilExpiry, "Day", undefined, language)
-    }`;
+    } expires soon`;
     subtitle = t`${escapeHtml(data.inviterName)} invited you to join ${
       escapeHtml(
         data.householdName,
       )
     } on Moneko.`;
-    bodyMessage = t`Your invitation expires in ${daysUntilExpiry} ${
-      localizedPluralize(
-        daysUntilExpiry,
-        "day",
-        undefined,
-        language,
-      )
-    }. You can manage shared expenses, budgets, and settlements together with ${
-      escapeHtml(
-        data.inviterName,
-      )
-    }.`;
   } else if (data.reminderTier === 2) {
     title = t`Reminder: Your Invitation to ${
       escapeHtml(
@@ -1344,8 +1326,6 @@ export const inviteReminderInviteeTemplate = localizedEmailTemplate((data: {
         data.householdName,
       )
     } on Moneko.`;
-    bodyMessage =
-      t`It's been ${data.daysSinceInvite} days since the invitation was sent. Once you join, you can manage shared expenses, budgets, and settlements together.`;
   } else {
     title = t`${escapeHtml(data.inviterName)} invited you to join ${
       escapeHtml(
@@ -1353,12 +1333,10 @@ export const inviteReminderInviteeTemplate = localizedEmailTemplate((data: {
       )
     }`;
     subtitle = t("Join your shared space on Moneko.");
-    bodyMessage = t`${
-      escapeHtml(
-        data.inviterName,
-      )
-    } sent you an invitation ${data.daysSinceInvite} days ago. Once you join, you can manage shared expenses and budgets together.`;
   }
+  const bodyMessage = t`The invitation was sent ${
+    localizedDaysAgo(data.daysSinceInvite, language)
+  }. Once you join, you can manage shared expenses, budgets, and settlements together.`;
 
   const content = h`
     <h1 class="title">${title}</h1>
@@ -1398,14 +1376,7 @@ export const inviteReminderInviteeTemplate = localizedEmailTemplate((data: {
     text: htmlToText(content),
     subject: sanitizeSubject(
       data.reminderTier === 3
-        ? t`Your invitation to ${data.householdName} expires in ${daysUntilExpiry} ${
-          localizedPluralize(
-            daysUntilExpiry,
-            "day",
-            undefined,
-            language,
-          )
-        }`
+        ? t`Reminder: Your invitation to ${data.householdName} expires soon`
         : data.reminderTier === 2
         ? t`Reminder: Your invitation to ${data.householdName} is still available`
         : t`${data.inviterName} invited you to join ${data.householdName} on Moneko`,

@@ -130,6 +130,14 @@ export function withEmailLocalization(
   };
 }
 
+/** "3 days ago", with the word forms of the language. */
+export function localizedDaysAgo(days: number, language: string): string {
+  return new Intl.RelativeTimeFormat(resolveEmailLanguage(language)).format(
+    -days,
+    "day",
+  );
+}
+
 export function localizedPluralize(
   count: number,
   singular: string,

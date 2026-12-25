@@ -1827,62 +1827,11 @@ function buildNotificationMessage(
     }
 
     case "capture_plus_required":
+    case "invite_reminder_inviter":
+    case "invite_reminder_invitee":
     case "settlement_completed":
     case "split_settled":
       return buildSpecialNotificationMessage(eventType, payload, language);
-
-    case "invite_reminder_inviter": {
-      const inviteeName = (payload.invitee_name ||
-        payload.invited_email ||
-        t("Your invitee")) as string;
-      const title = t("Pending Invitation");
-      const body = t`${inviteeName} hasn't joined ${householdName} yet`;
-
-      return {
-        title,
-        body,
-        data: {
-          invite_id: payload.invite_id || "",
-          household_id: payload.household_id || "",
-          deep_link: `moneko://household/${payload.household_id}/settings?tab=2`,
-        },
-      };
-    }
-
-    case "invite_reminder_invitee": {
-      const inviterName = (payload.inviter_name || t("Someone")) as string;
-      const reminderTier = Number(payload.reminder_tier ?? 1);
-
-      let title: string;
-      let body: string;
-
-      if (reminderTier === 3) {
-        // Tier 3: Expiring soon - urgency
-        title = t("Invitation Expiring Soon");
-        body = t`Your invitation to ${householdName} expires in 2 days`;
-      } else if (reminderTier === 2) {
-        // Tier 2: Follow-up reminder - stronger nudge
-        title = t`${inviterName} is waiting`;
-        body = t`Accept your invitation to ${householdName} on Moneko`;
-      } else {
-        // Tier 1: Gentle reminder
-        title = t`Invitation from ${inviterName}`;
-        body = t`Join ${householdName} on Moneko to track finances together`;
-      }
-
-      return {
-        title,
-        body,
-        data: {
-          invite_id: payload.invite_id || "",
-          invite_token: payload.invite_token || "",
-          household_id: payload.household_id || "",
-          deep_link: `moneko://households/join?token=${encodeURIComponent(
-            String(payload.invite_token || ""),
-          )}`,
-        },
-      };
-    }
 
     default:
       return {

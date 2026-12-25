@@ -485,9 +485,6 @@ async function createReminderNotifications(
         inviteUrl,
         personalMessage: invite.personal_message || undefined,
         daysSinceInvite,
-        daysUntilExpiry: invite.expires_at
-          ? Math.ceil((Date.parse(invite.expires_at) - Date.now()) / DAY_MS)
-          : undefined,
         reminderTier: invite.reminder_tier,
       }),
     });
