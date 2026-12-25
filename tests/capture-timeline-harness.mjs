@@ -113,7 +113,9 @@ function modelAnswer(question, request, options) {
 /**
  * options:
  *   db, http, models: { classify, verify, category, merchantSource, ... },
- *     saveRequest (starting save-wallet-transaction over the network): ms
+ *     saveRequest (reaching a function over the network): ms
+ *   overNetwork: true runs the save as a function of its own, the way the
+ *     classifier called it before; the default is its call in the same process
  *   householdId, isPortfolio, wallet: false (the request names no wallet)
  *   background: false runs without EdgeRuntime.waitUntil
  *   intercept(request): replaces the answer of a database call
@@ -295,6 +297,9 @@ export async function captureTimeline(options = {}) {
           getVertexAiConfigFromEnv: () => ({}),
           prewarmVertexAccessToken: () => mark("model token"),
         },
+        ...(options.overNetwork
+          ? { "shared/direct-functions.ts": { directFunctionFetch: () => fetchStub } }
+          : {}),
       },
       env,
       globals: {
@@ -355,9 +360,8 @@ export async function captureTimeline(options = {}) {
         body: payload,
         /** Simulated ms from the request to each milestone. */
         ms: { saved: at("saved"), answered: at("answered"), pushed: at("push sent") },
-        /** Database calls started before the answer. */
-        tripsBeforeAnswer: db.requests.length,
         events,
+        requests: db.requests,
         modelCalls,
         pushes,
         expense: stored.expense,

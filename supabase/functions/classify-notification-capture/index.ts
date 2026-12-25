@@ -39,6 +39,7 @@ import {
   scaleNotificationRecurringSplit,
 } from "../shared/android-recurring-capture.ts";
 import { loadCategoryContext } from "../shared/category-resolution.ts";
+import { directFunctionFetch } from "../shared/direct-functions.ts";
 import {
   markEdgeErrorReported,
   reportEdgeFunctionError,
@@ -71,6 +72,14 @@ const DEFAULT_HOURLY_AI_LIMIT = 60;
 const MAX_EVENT_ATTEMPTS = 3;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The functions that save what was read answer in this process. */
+const callFunction = directFunctionFetch({
+  "save-wallet-transaction": () =>
+    import("../save-wallet-transaction/handler.ts"),
+  "confirm-recurring-occurrence": () =>
+    import("../confirm-recurring-occurrence/handler.ts"),
+});
 
 interface NotificationCaptureRequest {
   userId?: string | null;
@@ -334,7 +343,7 @@ async function invokeWalletCapture(params: {
   const url = `${Deno.env.get(
     "SUPABASE_URL",
   )}/functions/v1/save-wallet-transaction`;
-  const response = await fetch(url, {
+  const response = await callFunction(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -446,7 +455,7 @@ async function invokeNotificationRecurringConfirmation(params: {
     payerUserId = group.payer_user_id;
   }
   const internalKey = resolveAnyInternalFunctionKey();
-  const response = await fetch(
+  const response = await callFunction(
     `${Deno.env.get("SUPABASE_URL")}/functions/v1/confirm-recurring-occurrence`,
     {
       method: "POST",

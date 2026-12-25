@@ -27,6 +27,9 @@ test("a payment is saved and answered after few database calls in a row", async 
   // Apple Pay: sign-in, the checks together, two claims, the categories, the
   // rule, the remembered category, the insert, the acknowledgement.
   assert.deepEqual(await chain("applePay"), { saved: 8, answered: 9 });
+  // A bank notification: sign-in, the context, its claim and two checkpoints,
+  // then the save with a category that is known; its own result comes last.
+  assert.deepEqual(await chain("notification"), { saved: 11, answered: 13 });
   // In a Space the wallet's own membership check and the one before the
   // insert are added.
   assert.deepEqual(
@@ -155,4 +158,76 @@ test("a runtime that cannot work on after its answer finishes everything before 
     };
   };
   assert.deepEqual(outcome(later), outcome(first));
+});
+
+test("the classifier saves in the same process exactly as over the network", async () => {
+  const eventClaim = (status, extra = {}) => ({ name }) =>
+    name === "claim_wallet_capture_event_v3"
+      ? { data: { status, ...extra }, error: null }
+      : undefined;
+  const scenarios = {
+    "it is saved": () => undefined,
+    "the payment is stored already": () =>
+      eventClaim("duplicate", {
+        expenseId: "stored", amountCents: 1250, currency: "EUR", category: "groceries",
+      }),
+    "another report of it is being saved": () => eventClaim("processing"),
+    "the insert fails": () => ({ name, operation }) =>
+      name === "expenses" && operation === "insert"
+        ? { data: null, error: { code: "XX000", message: "boom" } }
+        : undefined,
+    "the wallet moved to another person meanwhile": () => {
+      let reads = 0;
+      return ({ name }) =>
+        name === "accounts" && ++reads > 2
+          ? { data: { user_id: MERCHANT, household_id: null, currency: "EUR" }, error: null }
+          : undefined;
+    },
+  };
+  // Ids and times differ from run to run, and a report's stack (and with it
+  // its fingerprint) names the frames it passed.
+  const outcome = (run) => {
+    const inserted = run.requests.find(
+      ({ name, operation }) => name === "expenses" && operation === "insert",
+    )?.value.id;
+    const text = JSON.stringify({
+      status: run.status,
+      body: run.body,
+      row: run.expense,
+      // What was written, in every table and by both functions.
+      writes: run.requests
+        .filter(({ kind, operation }) => kind === "rpc" || !["select", "auth"].includes(operation))
+        .map(({ name, operation, value, args }) => ({
+          name,
+          operation,
+          value,
+          args: args?.p_stack ? { ...args, p_stack: null, p_fingerprint: null } : args,
+        }))
+        .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1),
+      push: run.pushes.map(({ notification }) => notification),
+    });
+    return JSON.parse(
+      text
+        .replaceAll(inserted ?? "no-row", "<row>")
+        .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>"),
+    );
+  };
+  const seen = new Set();
+  for (const [name, intercept] of Object.entries(scenarios)) {
+    const run = async (overNetwork) =>
+      (await captureTimeline({
+        db: 10, http: 10, saveRequest: 500, overNetwork, intercept: intercept(),
+      })).notification();
+    const network = await run(true);
+    const direct = await run(false);
+    assert.ok(network.events.some((event) => event.name === "request save-wallet-transaction"), name);
+    assert.ok(!direct.events.some((event) => event.name.startsWith("request ")), name);
+    assert.deepEqual(outcome(direct), outcome(network), name);
+    assert.ok(network.ms.answered - direct.ms.answered >= 500, name);
+    seen.add(`${direct.status} ${direct.body.code ?? (direct.body.duplicate ? "duplicate" : "saved")}`);
+  }
+  assert.deepEqual([...seen], [
+    "200 saved", "200 duplicate", "409 REQUEST_IN_PROGRESS", "500 SERVER_ERROR",
+    "400 VALIDATION_ERROR",
+  ]);
 });
