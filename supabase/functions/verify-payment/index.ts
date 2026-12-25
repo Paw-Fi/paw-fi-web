@@ -343,8 +343,10 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
 
     console.log("Verifying payment session:", sessionId);
 
-    // Retrieve the session from Stripe
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    // Retrieve the session from Stripe, together with what was bought
+    const session = await stripe.checkout.sessions.retrieve(sessionId, {
+      expand: ["line_items", "subscription"],
+    });
 
     const paymentStatus = session.payment_status;
     const isPaymentSuccess = paymentStatus === "paid" ||
@@ -401,7 +403,11 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
     }
 
     // Handle Lifetime (mode='payment') vs Recurring (mode='subscription') sessions
-    const subscriptionId = session.subscription as string;
+    const boughtSubscription = typeof session.subscription === "object"
+      ? session.subscription
+      : null;
+    const subscriptionId = boughtSubscription?.id ??
+      (session.subscription as string);
 
     // Lifetime plan: one-time payment (mode='payment'), no subscription ID
     if (session.mode === "payment") {
@@ -436,10 +442,12 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
         );
       }
 
-      const lineItems = await stripe.checkout.sessions.listLineItems(
-        sessionId,
-        { limit: 100 },
-      );
+      const lineItems = session.line_items && !session.line_items.has_more
+        ? session.line_items
+        : await stripe.checkout.sessions.listLineItems(
+          sessionId,
+          { limit: 100 },
+        );
       const linePlanInfo = resolveInvoicePlanFromLinePrices({
         lines: lineItems as any,
       });
@@ -740,8 +748,8 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
       );
     }
 
-    // Retrieve the subscription from Stripe
-    const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    const subscription = boughtSubscription ??
+      await stripe.subscriptions.retrieve(subscriptionId);
 
     const { data: existingSubscription, error: existingSubscriptionError } =
       await supabase

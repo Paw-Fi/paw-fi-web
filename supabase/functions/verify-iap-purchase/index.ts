@@ -20,6 +20,7 @@ import {
   AppStoreApiError,
   type AppStoreSubscriptionStatusLookup,
   decodeJwsPayload,
+  fetchAppStoreSubscriptionStatusByTransactionId,
   fetchLatestAppStoreTransactionByOriginalId,
   findAppStoreSubscriptionStatusWithEnvironmentFallback,
   findAppStoreTransactionWithEnvironmentFallback,
@@ -41,6 +42,7 @@ import {
   purchaseOwnershipConflictMessage,
   shouldEnforceAppStoreOwnershipBinding,
 } from "../shared/iap-ownership.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 type Platform = "ios" | "android";
@@ -498,6 +500,18 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
       );
     }
 
+    const existingSubRead = startRead(() =>
+      supabase
+        .from("subscriptions")
+        .select(
+          "id, provider, plan, status, bound_to_user_id, bound_to_household_id, stripe_subscription_id, stripe_customer_id, trial_start, trial_end, current_period_end, billing_interval, payment_interval, commitment_months, commitment_end, cancel_at_period_end, store_product_id, app_store_original_transaction_id, lifetime_source, lifetime_source_id",
+        )
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    );
+
     // Validate product exists in our catalog (prevents purchasing arbitrary SKUs)
     const { data: catalogProduct, error: catalogError } = await supabase
       .from("subscription_products")
@@ -516,15 +530,8 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
     }
 
     // Households: bound users cannot buy their own subscription
-    const { data: existingSub, error: existingSubError } = await supabase
-      .from("subscriptions")
-      .select(
-        "id, provider, plan, status, bound_to_user_id, bound_to_household_id, stripe_subscription_id, stripe_customer_id, trial_start, trial_end, current_period_end, billing_interval, payment_interval, commitment_months, commitment_end, cancel_at_period_end, store_product_id, app_store_original_transaction_id, lifetime_source, lifetime_source_id",
-      )
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const { data: existingSub, error: existingSubError } =
+      await existingSubRead;
 
     const systemGrantedTrial = !existingSubError &&
       isSystemGrantedTrial(existingSub);
@@ -791,6 +798,12 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
         // ============================================================
 
         let decodedTransaction: JWSTransactionDecodedPayload;
+        let earlyStatusRead:
+          | Promise<AppStoreSubscriptionStatusLookup | null>
+          | null = null;
+        let firstPurchaseRead:
+          | ReturnType<typeof findAppStoreTransactionWithEnvironmentFallback>
+          | null = null;
         let usedServerValidatedTransaction = false;
         let serverRevocationDate: number | undefined = undefined;
 
@@ -825,6 +838,43 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
             decodedHint.originalTransactionId,
           );
           console.log("🔐 Environment hint:", envHint);
+
+          // Apple is asked for the state of the subscription at the same time.
+          // That answer counts below only when it already names this purchase.
+          if (plan !== "lifetime") {
+            earlyStatusRead = startRead(() =>
+              fetchAppStoreSubscriptionStatusByTransactionId({
+                config: getNormalizedAppStoreApiConfig(),
+                transactionId: decodedHint.transactionId!,
+                environment: envHint,
+                originalTransactionId: decodedHint.originalTransactionId,
+                productId: storeProductId,
+                maxRetries: 0,
+              })
+            );
+            // The first purchase tells whether there was a trial, unless that
+            // is stored already.
+            const firstPurchaseId = decodedHint.originalTransactionId;
+            const hasStoredTrial =
+              (existingSub as any)?.app_store_original_transaction_id ===
+                firstPurchaseId &&
+              ((existingSub as any)?.trial_start ||
+                (existingSub as any)?.trial_end);
+            if (
+              firstPurchaseId &&
+              firstPurchaseId !== decodedHint.transactionId &&
+              !hasStoredTrial
+            ) {
+              firstPurchaseRead = startRead(() =>
+                findAppStoreTransactionWithEnvironmentFallback({
+                  config: getNormalizedAppStoreApiConfig(),
+                  environmentHint: envHint,
+                  transactionId: firstPurchaseId,
+                  originalTransactionId: firstPurchaseId,
+                })
+              );
+            }
+          }
 
           try {
             const transactionLookup =
@@ -1391,8 +1441,11 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
 
           if (isAppleServerApiConfigured() && transactionId) {
             try {
-              const subscriptionStatusResult =
-                await findAppStoreSubscriptionStatusWithEnvironmentFallback({
+              const earlyStatus = await earlyStatusRead?.catch(() => null);
+              const subscriptionStatusResult = environment === envHint &&
+                  earlyStatus?.transaction?.transactionId === transactionId
+                ? { subscription: earlyStatus, environment }
+                : await findAppStoreSubscriptionStatusWithEnvironmentFallback({
                   config: getNormalizedAppStoreApiConfig(),
                   environmentHint: environment,
                   transactionId,
@@ -1603,14 +1656,19 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
             !appStoreTrialEnd
           ) {
             try {
-              const originalTransactionLookup =
-                await findAppStoreTransactionWithEnvironmentFallback({
-                  config: getNormalizedAppStoreApiConfig(),
-                  environmentHint: environment,
-                  transactionId: originalTransactionId,
-                  originalTransactionId,
-                });
-              const originalTransaction = originalTransactionLookup.transaction;
+              const wasAskedEarly = environment === envHint &&
+                originalTransactionId === decodedHint.originalTransactionId;
+              const originalTransaction =
+                usedServerValidatedTransaction &&
+                  originalTransactionId === transactionId
+                  ? decodedTransaction
+                  : (await ((wasAskedEarly && firstPurchaseRead) ||
+                    findAppStoreTransactionWithEnvironmentFallback({
+                      config: getNormalizedAppStoreApiConfig(),
+                      environmentHint: environment,
+                      transactionId: originalTransactionId,
+                      originalTransactionId,
+                    }))).transaction;
               if (
                 originalTransaction &&
                 isFreeTrialTransaction(originalTransaction)
@@ -2455,6 +2513,16 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
 
       console.log("✅ Successfully wrote subscription to database");
 
+      const finalSubRead = startRead(() =>
+        supabase
+          .from("subscriptions")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      );
+
       if (originalTransactionId) {
         const { error: backlogResolveError } = await supabase
           .from("app_store_notification_backlog")
@@ -2484,13 +2552,7 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
         }
       }
 
-      const { data: finalSub } = await supabase
-        .from("subscriptions")
-        .select("*")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: finalSub } = await finalSubRead;
 
       await reconcileHouseholdSubscriptionLifecycle({
         supabase,

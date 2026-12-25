@@ -548,6 +548,7 @@ export async function fetchAppStoreSubscriptionStatusByTransactionId(params: {
   originalTransactionId?: string | null;
   productId?: string | null;
   fetchImpl?: typeof fetch;
+  maxRetries?: number;
 }): Promise<AppStoreSubscriptionStatusLookup | null> {
   const response = await makeAppStoreApiRequest<AppStoreStatusResponse>({
     config: params.config,
@@ -555,6 +556,7 @@ export async function fetchAppStoreSubscriptionStatusByTransactionId(params: {
     environment: params.environment,
     userAgent: "moneko-verify-iap-purchase",
     fetchImpl: params.fetchImpl,
+    maxRetries: params.maxRetries,
   });
 
   const candidates = (response.data ?? [])
