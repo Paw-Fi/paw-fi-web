@@ -42,6 +42,7 @@ import ThemeSystemListener from "@/components/theme/theme-system-listener";
 import { PublicQueryShell } from "@/providers/public-query-shell";
 import { GoogleTagManager } from "@/components/google-tag-manager";
 import { DownloadAttributionTracker } from "@/components/download-attribution-tracker";
+import { freshPageScript } from "@/lib/fresh-page";
 
 export const Route = createRootRouteWithContext<{ i18n: RouterI18n }>()({
   beforeLoad: async ({ context, location, matches }) => {
@@ -166,6 +167,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang={language.htmlLang} dir={language.dir} suppressHydrationWarning>
       <head>
+        {/* Cloudflare's Rocket Loader would run it too late without the mark. */}
+        <script
+          data-cfasync="false"
+          dangerouslySetInnerHTML={{ __html: freshPageScript }}
+        />
         <script
           async
           src="https://www.googletagmanager.com/gtag/js?id=G-KBNN5QXD4G"

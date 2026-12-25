@@ -1,0 +1,185 @@
+// A deployment replaces the files under /assets. A copy of a page in the CDN
+// or the browser still names the old ones, and the page then stayed broken
+// until that copy ran out. It now opens the current version by itself, once.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+import { FRESH_PAGE_PARAM, freshPageScript } from "../src/lib/fresh-page.ts";
+
+const root = new URL("../", import.meta.url);
+const site = "https://moneko.io";
+const oldVersion = "/assets/index-old.js";
+const newPage = '<link rel="modulepreload" href="/assets/index-new.js"/>';
+const samePage = `<link rel="modulepreload" href="${oldVersion}"/>`;
+
+/** A browser that shows a page of the old version. */
+function openPage(
+  address,
+  { answer = newPage, styleSheetFailed = false } = {},
+) {
+  const listeners = {};
+  const asked = [];
+  const opened = [];
+  const location = {
+    href: `${site}${address}`,
+    origin: site,
+    replace: (url) => opened.push(url),
+  };
+  let now = 1_000_000;
+  class History {
+    replaceState(_state, _title, url) {
+      location.href = String(url);
+    }
+  }
+  const history = new History();
+  // The router's own version of it; the script must not call this one.
+  history.replaceState = () => assert.fail("the router heard of the change");
+  runInNewContext(freshPageScript, {
+    location,
+    history,
+    History,
+    URL,
+    Date: { now: () => now },
+    document: {
+      querySelector: () => ({ getAttribute: () => oldVersion }),
+      querySelectorAll: () => [
+        {
+          href: `${site}/assets/main-old.css`,
+          sheet: styleSheetFailed ? null : {},
+        },
+      ],
+    },
+    addEventListener: (type, listener) => (listeners[type] = listener),
+    fetch: async (url, options) => {
+      asked.push({ url, options });
+      if (answer instanceof Error) throw answer;
+      return { ok: true, text: async () => answer };
+    },
+  });
+  const settle = () => new Promise((done) => setImmediate(done));
+  return {
+    location,
+    asked,
+    opened,
+    settle,
+    later: (ms) => (now += ms),
+    async chunkFails() {
+      listeners["vite:preloadError"]({});
+      await settle();
+    },
+    async fileFails(target) {
+      listeners.error({ target });
+      await settle();
+    },
+  };
+}
+
+test("a missing part of an old page opens the current version once", async () => {
+  const page = openPage("/pricing?plan=plus#compare");
+  await page.chunkFails();
+  await page.chunkFails();
+
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.asked[0].options.cache, "no-store");
+  assert.deepEqual(page.opened, [
+    `${site}/pricing?plan=plus&${FRESH_PAGE_PARAM}=1000000#compare`,
+  ]);
+  // The router's own reload of a page would take the same way.
+  assert.equal(page.location.href, page.opened[0]);
+});
+
+test("the reopened page shows its normal address and does not go in circles", async () => {
+  const page = openPage(`/pricing?plan=plus&${FRESH_PAGE_PARAM}=1#compare`);
+  assert.equal(page.location.href, `${site}/pricing?plan=plus#compare`);
+  await page.chunkFails();
+  assert.equal(page.asked.length, 0);
+
+  // Another deployment later in the same visit counts again.
+  page.later(60_000);
+  await page.chunkFails();
+  assert.equal(page.opened.length, 1);
+});
+
+test("a blocked file or a lost connection reloads nothing", async () => {
+  for (const answer of [samePage, new Error("offline")]) {
+    const page = openPage("/blogs", { answer });
+    await page.chunkFails();
+    assert.deepEqual(page.opened, []);
+    assert.equal(page.location.href, `${site}/blogs`);
+  }
+});
+
+test("missing scripts and style sheets of the page itself count, others do not", async () => {
+  const own = [
+    { tagName: "LINK", href: `${site}/assets/index-old.js`, as: "" },
+    { tagName: "SCRIPT", src: `${site}/assets/index-old.js` },
+  ];
+  for (const target of own) {
+    const page = openPage("/");
+    await page.fileFails(target);
+    assert.equal(page.opened.length, 1);
+  }
+
+  const others = [
+    { tagName: "LINK", href: `${site}/assets/cover-old.png`, as: "image" },
+    { tagName: "IMG", src: `${site}/assets/cover-old.png` },
+    { tagName: "SCRIPT", src: "https://www.googletagmanager.com/gtag/js" },
+    undefined, // an error thrown by a script, not a file
+  ];
+  const page = openPage("/");
+  for (const target of others) await page.fileFails(target);
+  assert.equal(page.asked.length, 0);
+
+  const unstyled = openPage("/", { styleSheetFailed: true });
+  await unstyled.settle();
+  assert.equal(unstyled.opened.length, 1);
+});
+
+test("the script is part of every page and Rocket Loader leaves it alone", () => {
+  const page = readFileSync(new URL("src/routes/__root.tsx", root), "utf8");
+  assert.match(
+    page,
+    /<head>[^]*?data-cfasync="false"\s+dangerouslySetInnerHTML=\{\{ __html: freshPageScript \}\}/,
+  );
+});
+
+/** The website's request middleware, run without the router behind it. */
+async function answerTo(path) {
+  const compiled = ts.transpileModule(
+    readFileSync(new URL("src/start.ts", root), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+  ).outputText;
+  const exports = {};
+  const modules = {
+    "@tanstack/react-start": {
+      createMiddleware: () => ({ server: (run) => run }),
+      createStart: (options) => options(),
+    },
+    "@/i18n/request": { resolveLocaleRedirect: () => null },
+    "@/i18n/store": { publishedLocales: () => ["en"] },
+  };
+  runInNewContext(compiled, {
+    exports,
+    require: (name) => modules[name],
+    Response,
+    URL,
+  });
+  const request = new Request(`${site}${path}`);
+  for (const run of exports.startInstance.requestMiddleware) {
+    let passedOn = false;
+    const answer = await run({ request, next: () => (passedOn = true) });
+    if (!passedOn) return answer;
+  }
+  return "the page";
+}
+
+test("a file of another version is answered without a page and never remembered", async () => {
+  const answer = await answerTo("/assets/index-old.js");
+  assert.equal(answer.status, 404);
+  assert.equal(answer.headers.get("cache-control"), "no-store");
+  assert.equal(await answer.text(), "Not found");
+  assert.equal(await answerTo("/pricing"), "the page");
+});
