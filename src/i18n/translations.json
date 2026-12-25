@@ -37093,23 +37093,6 @@
     "zh_TW": "符合 PCI DSS 標準",
     "vi": "Tuân thủ PCI DSS"
   },
-  "checkout.please_wait_while_we_verify_your_information": {
-    "en": "Please wait while we verify your information...",
-    "de": "Bitte warte, während wir deine Angaben prüfen …",
-    "es": "Espera mientras verificamos tus datos...",
-    "fr": "Veuillez patienter pendant la vérification de vos informations…",
-    "it": "Attendi mentre verifichiamo i tuoi dati...",
-    "ja": "情報を確認しています。しばらくお待ちください...",
-    "ko": "정보를 확인하는 동안 잠시 기다려 주세요...",
-    "nl": "Even geduld terwijl we je gegevens controleren...",
-    "ur": "براہِ کرم انتظار کریں، ہم آپ کی معلومات کی تصدیق کر رہے ہیں...",
-    "ru": "Подождите, мы проверяем ваши данные...",
-    "th": "โปรดรอสักครู่ เรากำลังตรวจสอบข้อมูลของคุณ...",
-    "uk": "Зачекайте, перевіряємо ваші дані…",
-    "zh": "正在验证你的信息，请稍候...",
-    "zh_TW": "正在驗證你的資料，請稍候⋯",
-    "vi": "Vui lòng đợi trong khi chúng tôi xác minh thông tin của bạn..."
-  },
   "checkout.powered_by_stripe": {
     "en": "Powered by Stripe",
     "de": "Abwicklung über Stripe",
@@ -37347,23 +37330,6 @@
     "zh": "购买前需要进行用户身份验证",
     "zh_TW": "需要驗證使用者身分才能購買",
     "vi": "Bạn cần xác thực tài khoản để mua hàng"
-  },
-  "checkout.validating_account": {
-    "en": "Validating account",
-    "de": "Konto wird geprüft",
-    "es": "Validando cuenta",
-    "fr": "Vérification du compte",
-    "it": "Verifica dell'account",
-    "ja": "アカウントを確認中",
-    "ko": "계정 확인 중",
-    "nl": "Account controleren",
-    "ur": "اکاؤنٹ کی جانچ ہو رہی ہے",
-    "ru": "Проверяем аккаунт",
-    "th": "กำลังตรวจสอบบัญชี",
-    "uk": "Перевіряємо акаунт",
-    "zh": "正在验证账户",
-    "zh_TW": "正在驗證帳號",
-    "vi": "Đang xác minh tài khoản"
   },
   "checkout.we_couldnt_process_your_payment_please_try": {
     "en": "We couldn't process your payment. Please try again or contact support if the problem persists.",

@@ -124,7 +124,11 @@ const createSafeClient = () => {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        // Sign-in, confirmation and reset links open their own pages. A link to
+        // checkout never signs anyone in: they would pay for its maker's account.
+        detectSessionInUrl:
+          typeof window === "undefined" ||
+          !stripLocale(window.location.pathname).startsWith("/checkout"),
         // Add storage key to prevent conflicts between multiple apps
         storageKey: "moneko-supabase-auth-token",
       },

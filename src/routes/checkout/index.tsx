@@ -34,9 +34,6 @@ type CheckoutSearchParams = {
   v?: string; // Public verification nonce for logged-out verify-payment
   source?: string; // Source platform: 'mobile' or 'web'
   redirectUrl?: string; // Deep link URL to redirect back to mobile app after success
-  accessToken?: string;
-  refreshToken?: string;
-  userId?: string;
   // NOTE: Trial eligibility is determined by backend based on subscription history
 };
 
@@ -109,9 +106,6 @@ function CheckoutPage() {
     session_id,
     v,
     source,
-    accessToken,
-    refreshToken,
-    userId,
   } = searchParams;
   // Anyone can write this address into a link, so only the app's own payment
   // link is followed. Any other value is ignored, here and in every use below.
@@ -129,14 +123,11 @@ function CheckoutPage() {
   const isLifetimePlan = selectedPlan === "lifetime";
   const selectedBilling = billing === "yearly" ? "yearly" : "monthly";
 
-  // Intentionally no verbose client logging here: search params may include tokens.
-
   const { user, isLoading: authLoading } = useAuth();
   const [checkoutLoading, setCheckoutLoading] = useState(true);
   const [stripeLoaded, setStripeLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validatedUserId, setValidatedUserId] = useState<string | null>(null);
-  const [isValidatingUser, setIsValidatingUser] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<
     "idle" | "processing" | "success" | "failed" | "canceled"
   >(
@@ -148,9 +139,6 @@ function CheckoutPage() {
           ? "canceled"
           : "idle",
   );
-
-  const hasLegacyMobileSessionParams =
-    Boolean(accessToken) && Boolean(refreshToken) && Boolean(userId);
 
   // Determine if this is a mobile checkout
   const isMobileCheckout = source === "mobile" || !!redirectUrl;
@@ -178,67 +166,15 @@ function CheckoutPage() {
     };
   }, []);
 
-  // Validate userId parameter if provided (for mobile app checkout)
+  // Only the visitor's own session pays: a link never signs anyone in here.
   useEffect(() => {
     if (authLoading || status) {
       return;
     }
 
     const validateUserId = async () => {
-      if (hasLegacyMobileSessionParams) {
-        setIsValidatingUser(true);
-
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: accessToken!,
-          refresh_token: refreshToken!,
-        });
-
-        if (sessionError) {
-          console.error(
-            "❌ Legacy mobile session bootstrap failed:",
-            sessionError,
-          );
-          setValidatedUserId(null);
-          setIsValidatingUser(false);
-          setCheckoutLoading(false);
-          setError(t("authentication_required_please_log_in_to"));
-          return;
-        }
-
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-
-        if (!session?.user?.id) {
-          setValidatedUserId(null);
-          setIsValidatingUser(false);
-          setCheckoutLoading(false);
-          setError(t("authentication_required_please_log_in_to"));
-          return;
-        }
-
-        if (userId && session.user.id !== userId) {
-          console.error("❌ Legacy mobile session user mismatch:", {
-            expected: userId,
-            actual: session.user.id,
-          });
-          await supabase.auth.signOut();
-          setValidatedUserId(null);
-          setIsValidatingUser(false);
-          setCheckoutLoading(false);
-          setError(t("authentication_required_please_log_in_to"));
-          return;
-        }
-
-        setValidatedUserId(session.user.id);
-        setIsValidatingUser(false);
-        setCheckoutLoading(false);
-        return;
-      }
-
       if (isMobileCheckout) {
         setValidatedUserId(null);
-        setIsValidatingUser(false);
         setCheckoutLoading(false);
         setError(
           t("mobile_checkout_must_be_started_from_the"),
@@ -263,10 +199,6 @@ function CheckoutPage() {
     user,
     status,
     isMobileCheckout,
-    hasLegacyMobileSessionParams,
-    accessToken,
-    refreshToken,
-    userId,
   ]);
 
   // Handle payment status verification when returning from Stripe checkout
@@ -334,13 +266,7 @@ function CheckoutPage() {
 
   // Initialize Stripe when loaded
   useEffect(() => {
-    if (
-      !stripeLoaded ||
-      status ||
-      isValidatingUser ||
-      authLoading ||
-      (isMobileCheckout && !hasLegacyMobileSessionParams)
-    ) {
+    if (!stripeLoaded || status || authLoading || isMobileCheckout) {
       return;
     }
 
@@ -395,34 +321,27 @@ function CheckoutPage() {
             : "http://localhost:3000";
 
         // Add status parameters to URLs
-        const successUrl =
-          isMobileCheckout && redirectUrl
-            ? `${redirectUrl}?status=success&session_id={CHECKOUT_SESSION_ID}`
-            : (() => {
-                const params = new URLSearchParams();
-                params.set("status", "success");
-                // DO NOT encode the Stripe placeholder; append it raw at the end
-                params.set("plan", selectedPlan);
-                if (!isLifetimePlan) params.set("billing", selectedBilling);
-                if (promo) params.set("promo", promo);
-                if (source) params.set("source", source);
-                if (redirectUrl) params.set("redirectUrl", redirectUrl);
-                return `${origin}/checkout?${params.toString()}&session_id={CHECKOUT_SESSION_ID}`;
-              })();
+        const successUrl = (() => {
+          const params = new URLSearchParams();
+          params.set("status", "success");
+          // DO NOT encode the Stripe placeholder; append it raw at the end
+          params.set("plan", selectedPlan);
+          if (!isLifetimePlan) params.set("billing", selectedBilling);
+          if (promo) params.set("promo", promo);
+          if (source) params.set("source", source);
+          return `${origin}/checkout?${params.toString()}&session_id={CHECKOUT_SESSION_ID}`;
+        })();
 
-        const cancelUrl =
-          isMobileCheckout && redirectUrl
-            ? `${redirectUrl}?status=canceled&session_id={CHECKOUT_SESSION_ID}`
-            : (() => {
-                const params = new URLSearchParams();
-                params.set("status", "canceled");
-                // DO NOT encode the Stripe placeholder; append it raw at the end
-                params.set("plan", selectedPlan);
-                if (!isLifetimePlan) params.set("billing", selectedBilling);
-                if (promo) params.set("promo", promo);
-                if (source) params.set("source", source);
-                return `${origin}/checkout?${params.toString()}&session_id={CHECKOUT_SESSION_ID}`;
-              })();
+        const cancelUrl = (() => {
+          const params = new URLSearchParams();
+          params.set("status", "canceled");
+          // DO NOT encode the Stripe placeholder; append it raw at the end
+          params.set("plan", selectedPlan);
+          if (!isLifetimePlan) params.set("billing", selectedBilling);
+          if (promo) params.set("promo", promo);
+          if (source) params.set("source", source);
+          return `${origin}/checkout?${params.toString()}&session_id={CHECKOUT_SESSION_ID}`;
+        })();
 
         // Create a payment session on the server
         // CRITICAL: Verify we have an active session before calling Edge Function
@@ -600,10 +519,7 @@ function CheckoutPage() {
     navigate,
     validatedUserId,
     status,
-    isValidatingUser,
     isMobileCheckout,
-    hasLegacyMobileSessionParams,
-    redirectUrl,
     source,
     promo,
     checkoutCountry,
@@ -774,26 +690,8 @@ function CheckoutPage() {
 
             {/* Main Content */}
             <div className="bg-moneko-background rounded-3xl p-8 shadow-sm md:p-12">
-              {/* Validating State */}
-              {isValidatingUser && (
-                <motion.div
-                  variants={itemVariants}
-                  className="flex flex-col items-center justify-center space-y-6 py-16"
-                >
-                  <Loader2 className="text-primary h-16 w-16 animate-spin" />
-                  <div className="space-y-2 text-center">
-                    <h3 className="text-foreground text-xl font-medium">
-                      {t("validating_account")}
-                    </h3>
-                    <p className="text-muted-foreground-color">
-                      {t("please_wait_while_we_verify_your_information")}
-                    </p>
-                  </div>
-                </motion.div>
-              )}
-
               {/* Loading State */}
-              {(checkoutLoading || authLoading) && !isValidatingUser && (
+              {(checkoutLoading || authLoading) && (
                 <motion.div
                   variants={itemVariants}
                   className="flex flex-col items-center justify-center space-y-6 py-16"
@@ -811,7 +709,7 @@ function CheckoutPage() {
               )}
 
               {/* Error State (only when not in a payment status) */}
-              {error && !isValidatingUser && paymentStatus === "idle" && (
+              {error && paymentStatus === "idle" && (
                 <motion.div
                   variants={itemVariants}
                   className="bg-danger-light/30 dark:bg-danger-light/20 space-y-6 rounded-3xl p-8"
@@ -863,7 +761,6 @@ function CheckoutPage() {
               {!checkoutLoading &&
                 !authLoading &&
                 !error &&
-                !isValidatingUser &&
                 paymentStatus === "idle" && (
                   <motion.div variants={itemVariants} className="space-y-8">
                     <div

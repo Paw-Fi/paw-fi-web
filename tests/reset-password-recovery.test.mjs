@@ -367,3 +367,25 @@ test("a reset requested in the Web settings returns to the reset page", async (t
     assert.deepEqual(page.resetRequests, [`${ORIGIN}/reset-password`]);
   });
 });
+
+test("the address of the checkout page never signs anyone in", async (t) => {
+  // Whoever follows such a link would pay for somebody else's account.
+  const tokens = ({ access_token, refresh_token, expires_in, expires_at }) =>
+    new URLSearchParams({ access_token, refresh_token, expires_in, expires_at, token_type: "bearer" });
+  const signedIn = async (page) =>
+    (await page.supabase.auth.getSession()).data.session?.user.id;
+  for (const address of ["/checkout#", "/checkout?plan=plus&", "/de/checkout#", "/checkout/success#"]) {
+    await cases(t, `${address}…, opened by a signed-in user`, async (open) => {
+      const page = await open(newTab(signIn("alice", "alice-session")), address + tokens(bob()), { page: false });
+      assert.equal(await signedIn(page), "alice");
+    });
+    await cases(t, `${address}…, opened by nobody`, async (open) => {
+      const page = await open(newTab(), address + tokens(bob()), { page: false });
+      assert.equal(await signedIn(page), undefined);
+    });
+  }
+  await cases(t, "a sign-in still returns to its own page", async (open) => {
+    const page = await open(newTab(), "/auth/callback?next=%2Fcheckout#" + tokens(bob()), { page: false });
+    assert.equal(await signedIn(page), "bob");
+  });
+});

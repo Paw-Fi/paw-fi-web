@@ -39,6 +39,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   const visited = [];
   const requests = [];
   const addresses = [];
+  const signIns = [];
   const navigations = [];
   const states = [];
   let effects = [];
@@ -106,7 +107,11 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
           getSession: async () => ({
             data: { session: { user: { id: "user-1" } } },
           }),
-          setSession: async () => ({ error: null }),
+          setSession: async (session) => {
+            signIns.push(session);
+            return { error: null };
+          },
+          signOut: async () => ({ error: null }),
         },
       },
     },
@@ -184,7 +189,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   };
   collect(tree);
   for (const button of buttons) button.props.onClick();
-  return { visited, requests, addresses, navigations, text };
+  return { visited, requests, addresses, signIns, navigations, text };
 }
 
 const statuses = ["success", "failed", "canceled", undefined];
@@ -239,20 +244,24 @@ test("a payment started in the app returns to it on every outcome", async () => 
   assert.deepEqual(refused.visited, [
     "moneko://payment?status=error&message=Mobile%20checkout%20must%20be%20started%20from%20the%20app.%20Please%20return%20to%20Moneko%20and%20try%20again.",
   ]);
-  const legacy = await open({
-    ...search,
-    accessToken: "a",
-    refreshToken: "r",
-    userId: "user-1",
-  });
-  assert.equal(
-    legacy.requests[0].successUrl,
-    "moneko://payment?status=success&session_id={CHECKOUT_SESSION_ID}",
+});
+
+test("a link never signs anyone in at checkout", async () => {
+  // Whoever follows it would pay for the account of the person who made it.
+  const tokens = { accessToken: "a", refreshToken: "r", userId: "stranger" };
+  const signedIn = await open({ plan: "plus", ...tokens });
+  assert.deepEqual(signedIn.signIns, []);
+  assert.deepEqual(
+    signedIn.requests.map((request) => request.userId),
+    ["user-1"],
   );
-  assert.equal(
-    legacy.requests[0].cancelUrl,
-    "moneko://payment?status=canceled&session_id={CHECKOUT_SESSION_ID}",
-  );
+  const signedOut = await open({ plan: "plus", ...tokens }, { user: null });
+  assert.deepEqual([signedOut.signIns, signedOut.requests], [[], []]);
+  assert.equal(signedOut.navigations[0].to, "/register");
+  // An app's checkout starts in the app, with or without tokens.
+  const app = await open({ plan: "plus", source: "mobile", ...tokens });
+  assert.deepEqual([app.signIns, app.requests], [[], []]);
+  assert.match(app.text, /must be started from the app/);
 });
 
 test("a checkout on the Web keeps its own return pages", async () => {
