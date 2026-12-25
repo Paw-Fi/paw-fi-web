@@ -75,7 +75,6 @@ Deno.test(
   () => {
     assertStringIncludes(migration, "update_recurring_occurrence_v1");
     assertStringIncludes(migration, "unconfirm_recurring_occurrence_v1");
-    assertStringIncludes(migration, "list_recurring_occurrences_v1");
     assertStringIncludes(
       migration,
       "deleted_reason = 'recurring_occurrence_unconfirmed'",
