@@ -1015,7 +1015,10 @@ function buildBudgetPocketsSchema(
       type: "OBJECT",
       properties: {
         name: stringSchema,
-        percentage: numberSchema,
+        percentage: {
+          type: "NUMBER",
+          description: "Share of the budget in percent (0-100): 40 for 40%",
+        },
         categories: { type: "ARRAY", items: stringSchema },
         color: stringSchema,
         icon: stringSchema,

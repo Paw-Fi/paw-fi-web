@@ -225,6 +225,39 @@ e2e(
   },
 );
 
+// "1 %" became the whole budget: 1 and less was taken for a fraction (L-17).
+e2e("a Pocket's share is stored in the percent the user gave", async () => {
+  const outcome = await turn(
+    calling(
+      "set_budget",
+      {
+        amount: 500,
+        currency_source: "default",
+        pockets: [
+          { name: "寄付", percentage: 1 },
+          { name: "手数料", percentage: 0.5 },
+          { name: "食費", percentage: 40 },
+        ],
+      },
+      "USD",
+      { storedTables: ["budgets", "budget_envelopes", "envelope_allocations"] },
+    ),
+    "今月の予算は500。寄付1%、手数料0.5%、食費40%",
+  );
+  const written = (table: string, column: string) =>
+    outcome.rowWrites
+      .filter((write) => write.table === table)
+      .map(({ row }) => row[column]);
+  assertEquals(
+    written("budget_envelopes", "budget_percentage"),
+    [1, 0.5, 40],
+  );
+  assertEquals(
+    written("envelope_allocations", "amount_cents"),
+    [500, 250, 20000],
+  );
+});
+
 // Two budgets of one month, one per currency, each with its own Pocket.
 const twoBudgets: Partial<Scenario> = {
   tables: {

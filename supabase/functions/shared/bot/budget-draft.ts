@@ -22,13 +22,6 @@ export function coerceNumber(value: unknown): number | null {
   return null;
 }
 
-export function normalizePercentage(value: unknown): number | null {
-  const raw = coerceNumber(value);
-  if (raw == null) return null;
-  if (raw > 0 && raw <= 1) return raw * 100;
-  return raw;
-}
-
 export function normalizeCategories(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value
@@ -75,7 +68,8 @@ export function normalizePockets(input: unknown): NormalizedPocket[] {
       (entry as any).percent ??
       (entry as any).pct ??
       (entry as any).ratio;
-    const percent = normalizePercentage(rawPercent);
+    // In percent, as given: 1 is 1 %, not the whole budget.
+    const percent = coerceNumber(rawPercent);
     if (percent == null) continue;
 
     const clamped = Math.max(0, Math.min(100, percent));
