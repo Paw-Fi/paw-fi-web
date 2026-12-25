@@ -63,11 +63,10 @@ group by 1
 order by 1;
 
 \echo '--- 6. Indexes the cleanup migration drops: scans since statistics reset (expect only the old delta and month-over-month reads to have used them)'
-select s.indexrelname, s.idx_scan, s.last_idx_scan, pg_size_pretty(pg_relation_size(s.indexrelid)) as size
+select s.indexrelname, s.idx_scan, pg_size_pretty(pg_relation_size(s.indexrelid)) as size
 from pg_stat_user_indexes s
 where s.schemaname = 'public' and s.indexrelname in (
-  'idx_expenses_mobile_delta_user_changed', 'idx_expenses_mobile_delta_contact_changed',
-  'idx_expenses_mobile_delta_household_changed', 'idx_expenses_mobile_delta_user_deleted_changed',
+  'idx_expenses_mobile_delta_contact_changed', 'idx_expenses_mobile_delta_user_deleted_changed',
   'idx_expenses_mobile_delta_contact_deleted_changed', 'idx_expenses_mobile_delta_household_deleted_changed',
   'idx_account_transfers_personal_delta', 'idx_account_transfers_household_delta',
   'idx_account_transfer_tombstones_personal_delta', 'idx_account_transfer_tombstones_household_delta',

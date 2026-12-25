@@ -129,7 +129,7 @@ The script only reads. Checks 9–11 read objects the push creates, so before th
 | 3 Shared-Space rows with no privacy scope                                                                                  | 0                                                          | Non-zero is allowed: those rows become hidden from other members, as the row policy already does. Record the count |
 | 4 Contact-saved rows without an owner                                                                                      | Counts by `contact_linked`                                 | Rows with `contact_linked = true` are what migration `121000` backfills (§A1)                                      |
 | 5 Split groups by parent privacy                                                                                           | Counts                                                     | Informational: settlements redact non-`full` parents after the push                                                |
-| 6 Scans of the 12 indexes the cleanup drops                                                                                | Only the old delta and month-over-month reads use them     | Baseline for §14                                                                                                   |
+| 6 Scans of the 10 indexes the cleanup drops                                                                                | Only the old delta and month-over-month reads use them     | Baseline for §14                                                                                                   |
 | 7 Calls of the functions the cleanup drops                                                                                 | Baseline counts. Empty unless `track_functions = pl` (§16) | Keep the output for §14                                                                                            |
 | 8 Transactions holding an id                                                                                               | None running for minutes; `prepared_transactions = 0`      | Stop condition 6                                                                                                   |
 | 8b `bulk_update_transactions`                                                                                              | One 6-argument signature, `fails_every_call = true`        | A `false` means it was changed outside the migrations: investigate before §7                                       |
@@ -407,7 +407,7 @@ Do this only when all of the following hold:
 
 - The forced update has been active for an agreed period, for example 14 days.
 - Check 7, rerun with `track_functions = pl` (§16), shows no growth across that period in calls of: `get_mobile_delta_v*`, `get_mobile_transfer_delta_v1`, `get_user_analytics*`, `get_user_transactions_page_v1`–`v5` and `get_home_mom_transactions_v*`.
-- Check 6 shows no new scans of the 12 indexes.
+- Check 6 shows no new scans of the 10 indexes.
 
 ```bash
 cd moneko-web
@@ -418,7 +418,7 @@ supabase db push --dry-run      # exactly this one new migration
 supabase db push
 ```
 
-This drops the superseded reads and their 12 indexes. App installs older than this release stop syncing afterwards, which is why it waits for the forced update.
+This drops the superseded reads and their 10 indexes. App installs older than this release stop syncing afterwards, which is why it waits for the forced update.
 
 ## 15. Rollback and recovery
 
@@ -587,7 +587,7 @@ All are in `moneko-web/supabase/migrations`. None has been verified as deployed;
 | 12 | `20261212160000_recurring_confirmation_drops_series_import_key.sql` | `confirm_recurring_occurrence_v1` no longer copies the series' `import_request_key`, so confirming an imported series works | `20261210120000` | Initial push |
 | 13 | `20261212161000_recurring_occurrence_edit_can_unassign_wallet.sql` | `update_recurring_occurrence_v1` gains `p_clear_account` ("No wallet") | `20261210120000` | Initial push, before `update-recurring-occurrence` is deployed |
 | 14 | `20261212162000_bank_connection_list_keeps_logo_url.sql` | `sanitize_bank_connection_metadata` keeps `institution_logo_url` (https only) | `20260517120000` | Initial push |
-| later | `supabase/scripts/after_forced_update/drop_legacy_mobile_reads.sql` | Drops the superseded reads and 12 indexes                                                                                                                                                                                                          | The forced update adopted                                  | **Separately, after the forced update** (§14)                |
+| later | `supabase/scripts/after_forced_update/drop_legacy_mobile_reads.sql` | Drops the superseded reads and 10 indexes                                                                                                                                                                                                          | The forced update adopted                                  | **Separately, after the forced update** (§14)                |
 
 **Scripts that are not migrations:**
 
