@@ -1262,7 +1262,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
               ? {
                   is_sent: true,
                   sent_at: now,
-                  delivery_error: "Invitation no longer open",
+                  delivery_error: "Invite reminder no longer needed",
                 }
               : { retry_count: 1, last_retry_at: now }),
           })

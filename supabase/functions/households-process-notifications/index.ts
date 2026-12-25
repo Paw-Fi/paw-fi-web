@@ -798,7 +798,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
                   ? {
                     is_sent: true,
                     sent_at: new Date().toISOString(),
-                    error_message: "Invitation no longer open",
+                    error_message: "Invite reminder no longer needed",
                   }
                   : {}),
               })

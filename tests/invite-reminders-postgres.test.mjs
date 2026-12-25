@@ -686,13 +686,15 @@ for (const [way, deliver] of Object.entries({
     await w.fallback();
   },
 })) {
-  test(`delivered ${way}, a push still stays away once the invitation is closed`, async (t) => {
+  test(`delivered ${way}, a push still stays away once the invitation is closed or the person has joined`, async (t) => {
     const w = await world(t);
     for (const [change, happens] of Object.entries({
       accepted: (s) => w.accept(s.id, s.guest),
       revoked: (s) => w.db.query("update public.invites set status = 'revoked' where id = $1", [s.id]),
       over: (s) => w.db.query("update public.invites set expires_at = now() where id = $1", [s.id]),
       deleted: (s) => w.db.query("delete from public.invites where id = $1", [s.id]),
+      "still open, joined through a general link": async (s) =>
+        w.accept(await w.invite(s.space, s.host, null, { reusable: true }), s.guest),
     })) {
       const s = await w.invitation();
       w.wait(3 * DAY);

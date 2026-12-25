@@ -11,7 +11,13 @@ import {
   inviteReminderInviterTemplate,
 } from "../shared/email-templates.ts";
 import { sendEmail } from "../shared/email-service.ts";
-import { isInviteReminderHour } from "../shared/invite-reminders.ts";
+import {
+  findInvitedAccounts,
+  findReasonForSilence,
+  type InvitedAccount,
+  isInviteReminderHour,
+  normalizeAddress,
+} from "../shared/invite-reminders.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
@@ -63,11 +69,6 @@ interface UserProfile {
   full_name: string | null;
   unsubscribed_from_newsletter: boolean | null;
 }
-
-type InvitedAccount = Pick<
-  UserProfile,
-  "id" | "email" | "unsubscribed_from_newsletter"
->;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -123,12 +124,6 @@ function canSendReminder(lastReminderSentAt: string | null): boolean {
     (now.getTime() - lastSent.getTime()) / (1000 * 60 * 60);
 
   return hoursSinceLastReminder >= 72;
-}
-
-/** How accounts store an address; null when the text is not an address. */
-function normalizeAddress(value: string | null): string | null {
-  const address = (value ?? "").trim().toLowerCase();
-  return address.includes("@") ? address : null;
 }
 
 /**
@@ -255,27 +250,6 @@ async function getEligibleInvites(): Promise<EligibleInvite[]> {
   });
 }
 
-/**
- * The accounts with the invited address: one, or several that differ only in
- * upper and lower case. `invited_user_id` is empty until somebody accepts.
- */
-async function findInvitedAccounts(
-  invite: EligibleInvite,
-): Promise<InvitedAccount[]> {
-  const address = normalizeAddress(invite.invited_email)!;
-  const { data, error } = await supabase
-    .from("users")
-    .select("id, email, unsubscribed_from_newsletter")
-    // "_" and "%" match any letter here; the exact comparison is below.
-    .ilike("email", address);
-  if (error) {
-    throw new Error(`Failed to look up the invited account: ${error.message}`);
-  }
-  return (data || []).filter(
-    (user: InvitedAccount) => normalizeAddress(user.email) === address,
-  );
-}
-
 /** Whether it is a decent hour for the inviter and the invited person. */
 async function isDecentHour(
   invite: EligibleInvite,
@@ -291,101 +265,6 @@ async function isDecentHour(
   return isInviteReminderHour(
     (data || []).map((contact: any) => contact.preferred_timezone),
   );
-}
-
-/** Why nobody is reminded of this invite although it is due, or null. */
-async function findReasonForSilence(
-  invite: EligibleInvite,
-  accounts: InvitedAccount[],
-): Promise<string | null> {
-  const [members, others, acceptances] = await Promise.all([
-    supabase
-      .from("household_members")
-      .select("user_id, created_at")
-      .eq("household_id", invite.household_id),
-    supabase
-      .from("invites")
-      .select(
-        "id, status, invited_email, invited_user_id, accepted_at, expires_at, created_at",
-      )
-      .eq("household_id", invite.household_id)
-      .neq("id", invite.id),
-    // The only trace of somebody who joined through a general link and left.
-    supabase
-      .from("notification_events")
-      .select("payload")
-      .eq("household_id", invite.household_id)
-      .eq("event_type", "invite_accepted")
-      .gt("created_at", invite.created_at),
-  ]);
-  const error = members.error ?? others.error ?? acceptances.error;
-  if (error) {
-    throw new Error(`Failed to check the Space of an invite: ${error.message}`);
-  }
-
-  const sentAt = Date.parse(invite.created_at);
-  const address = normalizeAddress(invite.invited_email);
-  const memberIds = new Set((members.data || []).map((m: any) => m.user_id));
-  const accepted = (others.data || []).filter(
-    (other: any) => other.status === "accepted",
-  );
-  const acceptedHere = accepted.filter(
-    (other: any) => normalizeAddress(other.invited_email) === address,
-  );
-
-  // Many people join with an account under another address: whoever accepted
-  // an invite to this address is the invited person too.
-  if (
-    accounts.some((account) => memberIds.has(account.id)) ||
-    acceptedHere.some((other: any) => memberIds.has(other.invited_user_id))
-  ) {
-    return "The invited person is already in the Space";
-  }
-  if (acceptedHere.some((other: any) => Date.parse(other.accepted_at) > sentAt)) {
-    return "Another invite to this address was accepted since";
-  }
-  const isNewer = (other: any) => {
-    const difference = Date.parse(other.created_at) - sentAt;
-    return difference > 0 || (difference === 0 && other.id > invite.id);
-  };
-  if (
-    (others.data || []).some(
-      (other: any) =>
-        other.status === "pending" &&
-        normalizeAddress(other.invited_email) === address &&
-        (!other.expires_at || Date.parse(other.expires_at) > Date.now()) &&
-        isNewer(other),
-    )
-  ) {
-    return "There is a newer open invite to this address";
-  }
-
-  // Joined since through a link that names nobody: it may have been them. The
-  // inviter's own membership says nothing, whenever it began.
-  const named = accepted.filter(
-    (other: any) => normalizeAddress(other.invited_email) !== null,
-  );
-  const isNamed = (member: any) =>
-    named.some(
-      (other: any) =>
-        other.invited_user_id === member.user_id &&
-        Date.parse(other.accepted_at) >= Date.parse(member.created_at),
-    );
-  if (
-    (members.data || []).some(
-      (member: any) =>
-        member.user_id !== invite.inviter_id &&
-        Date.parse(member.created_at) > sentAt &&
-        !isNamed(member),
-    ) ||
-    (acceptances.data || []).some(
-      (event: any) =>
-        !named.some((other: any) => other.id === event.payload?.invite_id),
-    )
-  ) {
-    return "Somebody joined through a general link since";
-  }
-  return null;
 }
 
 /**
@@ -533,10 +412,10 @@ async function processInvite(invite: EligibleInvite): Promise<{
   inviteeNotified: boolean;
 }> {
   try {
-    const accounts = await findInvitedAccounts(invite);
+    const accounts = await findInvitedAccounts(supabase, invite);
     const reasonForSilence = !(await isDecentHour(invite, accounts))
       ? "Outside 8:00 to 22:00 for the inviter or the invited person"
-      : (await findReasonForSilence(invite, accounts)) ??
+      : (await findReasonForSilence(supabase, invite, accounts)) ??
         ((await claimReminder(invite))
           ? null
           : "The invite was closed or reminded about in the meantime");
