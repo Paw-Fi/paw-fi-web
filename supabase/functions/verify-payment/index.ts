@@ -23,6 +23,7 @@ import {
 } from "../shared/verify-payment-entitlement.ts";
 import { reconcileHouseholdSubscriptionLifecycle } from "../shared/household-subscription-lifecycle.ts";
 import { isLifetimePaymentRefunded } from "../shared/lifetime-payment-refund.ts";
+import { cancelReplacedStripeSubscription } from "../shared/replaced-stripe-subscription.ts";
 import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
@@ -662,6 +663,14 @@ serve(withEdgeErrorReporting("verify-payment", async (req: Request) => {
           });
           console.error("Failed to upsert lifetime subscription:", upsertError);
         } else {
+          // When this check is faster than Stripe's notice, only it still
+          // knows the subscription the account named until now.
+          await cancelReplacedStripeSubscription({
+            stripe,
+            previous: currentEntitlement,
+            functionName: "verify-payment",
+            userId,
+          });
           await cascadeHouseholdSubscriptionUpgrade({
             userId,
             plan,

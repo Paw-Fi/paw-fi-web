@@ -65,6 +65,7 @@ async function checkout({ charges = [paidCharge], row = null, paymentIntent = PA
         reportEdgeFunctionError: async (report) => { reports.push(report); return true; },
         reportEdgeFunctionErrorInBackground: (report) => { reports.push(report); },
       },
+      "shared/stripe-retry.ts": { withRetry: async (run) => run() },
     },
   });
   /** Open the success link of the checkout (again). */
