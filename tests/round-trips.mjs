@@ -23,9 +23,11 @@ const CLIENTS = [
 
 /** Which rows a read of the members table asks for reads better with its filter. */
 const describe = (request) =>
-  request.name === "household_members" && request.operation === "select"
-    ? `${describeTrip(request)}${request.single ? " (one)" : " (all)"}`
-    : describeTrip(request);
+  request.kind === "service"
+    ? request.name
+    : request.name === "household_members" && request.operation === "select"
+      ? `${describeTrip(request)}${request.single ? " (one)" : " (all)"}`
+      : describeTrip(request);
 
 /**
  * Loads `entry` once; `call()` sends one request to it and reports the steps.
@@ -33,6 +35,9 @@ const describe = (request) =>
  * answer(request): what the database replies, as for scriptedSupabase; what
  *   it throws reaches the function as a lost connection.
  * options.background: false runs without EdgeRuntime.waitUntil.
+ * options.services: (ask) => ({ stubs, globals }) for calls to others than the
+ *   database (Stripe, fetch). `ask(name, ...args)` is counted and answered in
+ *   the same way, as a request of kind "service".
  * options.stubs, env, main: as for loadModule.
  */
 export async function countRoundTrips(entry, answer, options = {}) {
@@ -40,6 +45,12 @@ export async function countRoundTrips(entry, answer, options = {}) {
   let served = null;
   const db = scriptedSupabase(
     (request) => new Promise((resolve, reject) => waiting.push({ request, resolve, reject })),
+  );
+  const services = options.services?.(
+    (name, ...args) =>
+      new Promise((resolve, reject) =>
+        waiting.push({ request: { kind: "service", name, args }, resolve, reject }),
+      ),
   );
   const background = [];
   const loaded = await loadModule(entry, {
@@ -49,6 +60,7 @@ export async function countRoundTrips(entry, answer, options = {}) {
       [STD_SERVER]: { serve: (handler) => (served = handler) },
       "shared/edge-error-alert.ts": {},
       ...options.stubs,
+      ...services?.stubs,
     },
     env: {
       SUPABASE_URL: "https://example.invalid",
@@ -62,6 +74,7 @@ export async function countRoundTrips(entry, answer, options = {}) {
         ? {}
         : { EdgeRuntime: { waitUntil: (task) => background.push(task) } }),
       ...options.globals,
+      ...services?.globals,
     },
   });
 

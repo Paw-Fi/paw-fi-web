@@ -83,6 +83,10 @@ test("saving, invitations and settings start without the texts of every language
   }
 });
 
+test("the subscription check of every app start doesn't load Stripe", () => {
+  assert.deepEqual(loadedAtStart("get-subscription").filter((module) => module.includes("/stripe@")), []);
+});
+
 test("the fetch replacement of the Supabase client stays away", () => {
   const { imports } = JSON.parse(readFileSync(join(root, "import_map.json"), "utf8"));
   const replaced = Object.entries(imports).filter(([from]) => from.startsWith("https://esm.sh/@supabase/node-fetch@"));

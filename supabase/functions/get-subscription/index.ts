@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import Stripe from "https://esm.sh/stripe@13.10.0";
+import type Stripe from "https://esm.sh/stripe@13.10.0";
 import { getCorsHeaders } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { isSystemGrantedTrial } from "../shared/system-granted-trial.ts";
@@ -10,12 +10,21 @@ import {
   reportEdgeFunctionErrorInBackground,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
-// Initialize Stripe with your secret key
-const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
-  httpClient: Stripe.createFetchHttpClient(),
-});
+// Loaded with the first subscriber who has a Stripe customer: most have none,
+// and the library is half of what this function loads.
+let stripeClient: Promise<Stripe> | null = null;
+function loadStripe(): Promise<Stripe> {
+  stripeClient ??= import("https://esm.sh/stripe@13.10.0").then(
+    ({ default: StripeClient }) =>
+      new StripeClient(Deno.env.get("STRIPE_SECRET_KEY") || "", {
+        httpClient: StripeClient.createFetchHttpClient(),
+      }),
+  );
+  return stripeClient;
+}
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -67,24 +76,24 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
 
     const userId = authResult.userId!;
 
-    // First, directly check if there's a subscription in the subscriptions table
-    const { data: directSubscription, error: directError } = await supabase
-      .from("subscriptions")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // The newest row of the user, and the subscription the database settles on.
+    const [
+      { data: directSubscription, error: directError },
+      { data: subscription, error: subscriptionError },
+    ] = await Promise.all([
+      supabase
+        .from("subscriptions")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase.rpc("get_user_subscription", { p_user_id: userId }),
+    ]);
 
     if (directError) {
       console.error("Error loading direct subscription:", directError);
     }
-
-    // Then try the RPC function
-    const { data: subscription, error: subscriptionError } = await supabase.rpc(
-      "get_user_subscription",
-      { p_user_id: userId },
-    );
 
     if (subscriptionError) {
       console.error("Error getting subscription:", subscriptionError);
@@ -189,24 +198,11 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
       );
     }
 
-    // Get subscription features
-    const { data: features, error: featuresError } = await supabase.rpc(
-      "get_subscription_plan_features",
-      { p_plan: finalSubscription.plan },
+    const featuresRead = startRead(() =>
+      supabase.rpc("get_subscription_plan_features", {
+        p_plan: finalSubscription.plan,
+      }),
     );
-
-    if (featuresError) {
-      reportEdgeFunctionErrorInBackground({
-        functionName: "get-subscription",
-        error: featuresError,
-        severity: "warning",
-        recovery: "degraded",
-        code: "PLAN_FEATURES_UNAVAILABLE",
-        phase: "load_plan_features",
-        userId,
-      });
-      console.error("Error getting features:", featuresError);
-    }
 
     // Get additional details from Stripe if this is a Stripe subscription
     let paymentMethod: any = null;
@@ -242,6 +238,17 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
       !isBorrowedHouseholdSubscription
     ) {
       try {
+        const stripe = await loadStripe();
+        const subscriptionId = finalSubscription.stripe_subscription_id;
+        // The payment method is shown only together with the invoices.
+        const stripeSubscriptionRead = subscriptionId
+          ? startRead<Stripe.Subscription>(() =>
+              stripe.subscriptions.retrieve(subscriptionId, {
+                expand: ["default_payment_method"],
+              }),
+            )
+          : null;
+
         // Get all invoices for the customer (works for both Lifetime and recurring)
         // Lifetime: invoice_creation enabled in checkout creates official invoices
         // Recurring: invoices created automatically by subscription
@@ -264,12 +271,8 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
           pdf: invoice.invoice_pdf,
         }));
 
-        // Optionally fetch subscription and payment method if subscription ID exists
-        if (finalSubscription.stripe_subscription_id) {
-          const stripeSubscription = await stripe.subscriptions.retrieve(
-            finalSubscription.stripe_subscription_id,
-            { expand: ["default_payment_method"] },
-          );
+        if (stripeSubscriptionRead) {
+          const stripeSubscription = await stripeSubscriptionRead;
 
           // Extract payment method details if available
           if (stripeSubscription.default_payment_method) {
@@ -293,6 +296,20 @@ serve(withEdgeErrorReporting("get-subscription", async (req: Request) => {
         console.error("Error fetching Stripe details:", error);
         // Continue with the data we have from the database
       }
+    }
+
+    const { data: features, error: featuresError } = await featuresRead;
+    if (featuresError) {
+      reportEdgeFunctionErrorInBackground({
+        functionName: "get-subscription",
+        error: featuresError,
+        severity: "warning",
+        recovery: "degraded",
+        code: "PLAN_FEATURES_UNAVAILABLE",
+        phase: "load_plan_features",
+        userId,
+      });
+      console.error("Error getting features:", featuresError);
     }
 
     // Calculate days until next payment
