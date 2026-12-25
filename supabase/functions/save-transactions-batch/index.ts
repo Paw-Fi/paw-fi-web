@@ -44,6 +44,7 @@ import {
   openCategoryResolverSession,
 } from "../shared/category-resolution.ts";
 import {
+  normalizeBatchCategory,
   normalizeBatchDateInput,
   normalizeBatchTransactionInput,
   resolveBatchCategoryForStorage,
@@ -56,8 +57,10 @@ import {
 import { buildImportRequestKey } from "../shared/import-dedupe.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import {
+  CATEGORIES_GUESSED_BY_6_0_3,
   readStoredSemanticKeys,
   selectRowsByImportKeys,
+  type StoredSemanticKey,
 } from "./import-key-lookup.ts";
 import {
   buildHouseholdSplitRecords,
@@ -198,6 +201,8 @@ interface PreparedTransactionRecord {
   payerUserId?: string | null;
   importRequestKey: string | null;
   seriesId?: string | null;
+  /** An expense whose file states no category (CATEGORIES_GUESSED_BY_6_0_3). */
+  statesNoCategory?: boolean;
 }
 
 export interface SaveTransactionsBatchSuccess {
@@ -1062,6 +1067,8 @@ export async function saveTransactionsBatchInternal(
         payerUserId: tx.payerUserId,
         importRequestKey,
         seriesId,
+        statesNoCategory:
+          normalizeBatchCategory(tx.category).category === "uncategorized",
       });
     }
 
@@ -1116,6 +1123,8 @@ export async function saveTransactionsBatchInternal(
   const duplicateSemanticKeyCounts = new Map<string, number>();
   // The semantic key of each row, as the database will store it.
   const semanticKeyOf = new Map<PreparedTransactionRecord, string>();
+  // The other keys Moneko 6.0.3 may have stored a row under.
+  const earlierKeysOf = new Map<PreparedTransactionRecord, string[]>();
   const storedCountKey = (prepared: PreparedTransactionRecord, key: string) =>
     `${prepared.record.is_recurring === true ? "template" : "ordinary"}:${key}`;
   const requestKeys = preparedRecords
@@ -1151,24 +1160,50 @@ export async function saveTransactionsBatchInternal(
   // request stored (a resend after a lost reply, or an earlier attempt still
   // running) are left out of that count in the same statement: they are
   // answered as replays below, never as stored duplicates. Never rejects.
+  const readStoredKeys = (
+    rows: ReadonlyArray<{
+      prepared: PreparedTransactionRecord;
+      category: string;
+    }>,
+  ) =>
+    readStoredSemanticKeys(
+      supabase,
+      rows.map(({ prepared: { record }, category }) => ({
+        user_id: record.user_id,
+        household_id: record.household_id,
+        account_id: record.account_id,
+        type: record.type,
+        date: record.date,
+        amount_cents: record.amount_cents,
+        currency: record.currency,
+        category,
+        raw_text: record.raw_text,
+        is_recurring: record.is_recurring === true,
+      })),
+      { userId: resolvedUserId, requestKeys },
+    );
+  const earlierKeyRows =
+    body.skipSemanticDuplicates === true
+      ? preparedRecords
+          .filter((prepared) => prepared.statesNoCategory)
+          .flatMap((prepared) =>
+            CATEGORIES_GUESSED_BY_6_0_3.map((category) => ({
+              prepared,
+              category,
+            })),
+          )
+      : [];
   const storedSemanticKeysRead =
     body.skipSemanticDuplicates === true
-      ? readStoredSemanticKeys(
-          supabase,
-          preparedRecords.map(({ record }) => ({
-            user_id: record.user_id,
-            household_id: record.household_id,
-            account_id: record.account_id,
-            type: record.type,
-            date: record.date,
-            amount_cents: record.amount_cents,
-            currency: record.currency,
-            category: record.category,
-            raw_text: record.raw_text,
-            is_recurring: record.is_recurring === true,
-          })),
-          { userId: resolvedUserId, requestKeys },
-        )
+      ? Promise.all([
+          readStoredKeys(
+            preparedRecords.map((prepared) => ({
+              prepared,
+              category: prepared.record.category,
+            })),
+          ),
+          readStoredKeys(earlierKeyRows),
+        ])
       : null;
 
   if (fileImportLease && requestKeys.length > 0) {
@@ -1243,27 +1278,40 @@ export async function saveTransactionsBatchInternal(
   }
 
   if (storedSemanticKeysRead) {
-    const storedSemanticKeys = await storedSemanticKeysRead;
-    if (storedSemanticKeys.error) {
+    const [storedSemanticKeys, storedEarlierKeys] =
+      await storedSemanticKeysRead;
+    const readError = storedSemanticKeys.error ?? storedEarlierKeys.error;
+    if (readError) {
       console.error(
         "[save-transactions-batch] Failed to load import semantic keys:",
-        storedSemanticKeys.error,
+        readError,
       );
       // Without the stored keys the requested duplicate skip cannot work and
       // every matching row would be imported again.
-      await failDuplicateCheck(
-        storedSemanticKeys.error,
-        "load_import_semantic_keys",
-      );
+      await failDuplicateCheck(readError, "load_import_semantic_keys");
     }
-    storedSemanticKeys.data.forEach(({ key, stored }, position) => {
-      semanticKeyOf.set(preparedRecords[position], key);
-      // Rows asked in different calls may share a key: one count is used. A
-      // template row also counts stored templates, an ordinary row does not.
-      const countKey = storedCountKey(preparedRecords[position], key);
+    // Rows asked in different calls may share a key: one count is used. A
+    // template row also counts stored templates, an ordinary row does not.
+    const countStored = (
+      prepared: PreparedTransactionRecord,
+      { key, stored }: StoredSemanticKey,
+    ) => {
+      const countKey = storedCountKey(prepared, key);
       if (!duplicateSemanticKeyCounts.has(countKey)) {
         duplicateSemanticKeyCounts.set(countKey, stored);
       }
+    };
+    storedSemanticKeys.data.forEach((answer, position) => {
+      semanticKeyOf.set(preparedRecords[position], answer.key);
+      countStored(preparedRecords[position], answer);
+    });
+    storedEarlierKeys.data.forEach((answer, position) => {
+      const { prepared } = earlierKeyRows[position];
+      earlierKeysOf.set(prepared, [
+        ...(earlierKeysOf.get(prepared) ?? []),
+        answer.key,
+      ]);
+      countStored(prepared, answer);
     });
   }
 
@@ -1348,22 +1396,23 @@ export async function saveTransactionsBatchInternal(
     }
 
     // Set for every row when duplicates are skipped (the read above fails
-    // the request otherwise), and never read when they are kept.
-    const semanticKey = semanticKeyOf.get(prepared);
-    const matchedSemanticCount = semanticKey
-      ? matchedSemanticKeyCounts.get(semanticKey) || 0
-      : 0;
-    const existingSemanticCount = semanticKey
-      ? duplicateSemanticKeyCounts.get(storedCountKey(prepared, semanticKey)) ||
-        0
-      : 0;
+    // the request otherwise), and never read when they are kept. The first key
+    // that still has a stored copy no other row of this request took.
+    const ownKey = semanticKeyOf.get(prepared);
+    const semanticKey = ownKey
+      ? [ownKey, ...(earlierKeysOf.get(prepared) ?? [])].find(
+          (key) =>
+            (matchedSemanticKeyCounts.get(key) ?? 0) <
+            (duplicateSemanticKeyCounts.get(storedCountKey(prepared, key)) ??
+              0),
+        )
+      : undefined;
 
-    if (
-      body.skipSemanticDuplicates === true &&
-      semanticKey &&
-      matchedSemanticCount < existingSemanticCount
-    ) {
-      matchedSemanticKeyCounts.set(semanticKey, matchedSemanticCount + 1);
+    if (body.skipSemanticDuplicates === true && semanticKey) {
+      matchedSemanticKeyCounts.set(
+        semanticKey,
+        (matchedSemanticKeyCounts.get(semanticKey) ?? 0) + 1,
+      );
       const skipped: SavedTransaction = {
         id: "",
         index: prepared.index,
@@ -1719,12 +1768,13 @@ export async function saveTransactionsBatchInternal(
 
       // The stored copies this request matched its rows with; the database
       // refuses the call when another import has stored one since.
-      const storedSeen = (prepared: PreparedTransactionRecord) => {
-        const key = semanticKeyOf.get(prepared);
-        return key
+      const storedSeen = (
+        prepared: PreparedTransactionRecord,
+        key: string | undefined,
+      ) =>
+        key
           ? (duplicateSemanticKeyCounts.get(storedCountKey(prepared, key)) ?? 0)
           : null;
-      };
       const rows: unknown[] = [];
       const sentNew: PreparedTransactionRecord[] = [];
       for (const prepared of work.newRows) {
@@ -1752,7 +1802,7 @@ export async function saveTransactionsBatchInternal(
           record: prepared.record,
           split: split.split,
           semantic_key: semanticKeyOf.get(prepared) ?? null,
-          stored_seen: storedSeen(prepared),
+          stored_seen: storedSeen(prepared, semanticKeyOf.get(prepared)),
         });
       }
       for (const stored of work.storedRows) {
@@ -1762,7 +1812,7 @@ export async function saveTransactionsBatchInternal(
           date: stored.prepared.record.date,
           record: stored.prepared.record,
           semantic_key: stored.semanticKey,
-          stored_seen: storedSeen(stored.prepared),
+          stored_seen: storedSeen(stored.prepared, stored.semanticKey),
         });
       }
 

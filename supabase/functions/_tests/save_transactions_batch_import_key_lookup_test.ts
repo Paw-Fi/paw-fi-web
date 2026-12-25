@@ -110,12 +110,15 @@ function databaseKey(row: Row): string {
   ].join("|");
 }
 
+// The file states a category. A row without one is also asked under the
+// categories 6.0.3 guessed: tests/save-transactions-batch-import-occurrence-
+// handler.test.mjs.
 const row = (description: string, amount = 90, currency = "UAH"): Row => ({
   type: "expense",
   amount,
   currency,
   date: "2026-12-20",
-  category: "uncategorized",
+  category: "shopping",
   description,
 });
 

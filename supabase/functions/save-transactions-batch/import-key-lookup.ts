@@ -104,6 +104,19 @@ export interface SemanticKeyRpcClient {
 /** Rows `expense_import_semantic_key_occurrences` takes per call. */
 export const SEMANTIC_KEY_ROWS_PER_CALL = 500;
 
+/**
+ * What Moneko 6.0.3 on phones and in the background import saved as the
+ * category of an expense whose file states none, guessed from words of its
+ * text. Such a row is uncategorized now, and the category is part of the
+ * semantic key: it is looked up under these too, or a file that overlaps an
+ * earlier import would store those payments a second time. Mirrors Mobile's
+ * preview (import_dedupe.dart).
+ */
+export const CATEGORIES_GUESSED_BY_6_0_3 = [
+  "software tools",
+  "licensing & fees",
+] as const;
+
 /** Who stores the rows, and the request keys they are stored under. */
 export interface SemanticKeyScope {
   userId: string;

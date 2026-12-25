@@ -278,6 +278,37 @@ test("a save sends a series' rows to the database in one call and answers every 
   assert.ok(args.p_request_keys.includes("import-1-00000000:0-6:0"));
 });
 
+test("a payment 6.0.3 stored under a guessed category is linked to its series by that key", async () => {
+  const { f, calls } = await handler((request) => {
+    if (request.name !== "expense_import_semantic_key_occurrences") return null;
+    return {
+      data: request.args.p_rows.map((row, position) => ({
+        ordinal: position + 1,
+        semantic_key: `${databaseKey(row)}|${row.category}`,
+        stored_occurrences: row.date === "2026-10-05" && row.category === "software tools" ? 1 : 0,
+      })),
+      error: null,
+    };
+  });
+  const uncategorized = (date) =>
+    payment(date, 15.99, "Netflix.com", { recurringImport: { seriesId: SERIES }, category: "uncategorized" });
+  await f.exports.saveTransactionsBatchInternal(request(), {
+    debugTraceId: "import-3-00000000:0-2",
+    manualImportMode: true,
+    skipSemanticDuplicates: true,
+    recurringSeries: [seriesSpec],
+    transactions: [uncategorized("2026-09-05"), uncategorized("2026-10-05")],
+  });
+  await settle();
+  const { args } = calls.find((call) => call.name === "import_recurring_series_v1");
+  const categoryOf = (key) => key.split("|").at(-1);
+  assert.deepEqual(args.p_rows.map((row) => [row.kind, row.date, categoryOf(row.semantic_key), row.stored_seen]), [
+    ["new", "2026-09-05", "uncategorized", 0],
+    ["stored", "2026-10-05", "software tools", 1],
+  ]);
+  assert.deepEqual([...args.p_series.matched_semantic_keys].map(categoryOf), ["software tools"]);
+});
+
 test("a payment the user's series already records is a duplicate; a failed series fails only its rows", async () => {
   const { f } = await handler((request) => {
     if (request.kind === "rpc" && request.name === "import_recurring_series_v1") {

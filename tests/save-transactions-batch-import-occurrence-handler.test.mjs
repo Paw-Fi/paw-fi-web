@@ -146,3 +146,40 @@ test("the import worker's resend still skips the stored copy after the user reca
   assert.equal(keys.args.p_user_id, OWNER);
   assert.deepEqual(keys.args.p_request_keys, [`file-import-v1:${JOB}:0`, `file-import-v1:${JOB}:1`]);
 });
+
+// Moneko 6.0.3 on phones and in the background import saved an expense whose
+// file states no category as "software tools" or "licensing & fees" when its
+// text held an English word such as "subscription". Such a row is uncategorized
+// now, and the category is part of the stored key. The next export of the same
+// bank must still recognise those payments, once each.
+test("a row without a category is recognised under the category 6.0.3 guessed for it", async () => {
+  const chat = { ...ride, amount: 20, currency: "USD", date: "2026-11-03", description: "OpenAI ChatGPT subscription" };
+  const developer = { ...chat, amount: 99, description: "Apple Developer license" };
+  const storedAs = (row, category) => ({ user_id: OWNER, import_request_key: null, semantic_key: databaseKey({ ...row, category }) });
+  const verdicts = await resend({
+    ...workerBody,
+    transactions: [
+      { ...ride, date: "2026-11-01" }, // the harness answers the first row as a replay
+      chat,
+      chat, // bought twice that day; one was stored
+      developer,
+      { ...chat, category: "groceries" }, // the file states another category
+      { ...chat, type: "income" }, // 6.0.3 guessed none for an income
+    ].map((row, index) => ({ ...row, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
+  }, workerHeaders, {
+    stored: (rows) => {
+      const asked = (description) => rows.find((row) => row.raw_text === description);
+      return asked(chat.description)
+        ? [storedAs(asked(chat.description), "software tools"), storedAs(asked(developer.description), "licensing & fees")]
+        : [];
+    },
+  });
+  assert.deepEqual(verdicts, [
+    [0, false, "request"],
+    [1, false, "semantic"],
+    [2, true, "-"],
+    [3, false, "semantic"],
+    [4, true, "-"],
+    [5, true, "-"],
+  ]);
+});
