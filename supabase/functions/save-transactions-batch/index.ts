@@ -30,6 +30,7 @@ import {
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
 import { recurringSeriesGuardFailure } from "../shared/recurring-occurrence-errors.ts";
+import { isTransientDatabaseError } from "../shared/recurring-failure-reporting.ts";
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   ensureUserCategory,
@@ -182,6 +183,8 @@ interface SavedTransaction {
   duplicateKind?: "request" | "semantic" | "recurring_occurrence";
   error?: string;
   code?: string;
+  /** The row was not refused: the same request can still save it. */
+  retryable?: true;
   data?: any;
   recurring?: RecurringRowResult;
 }
@@ -1570,6 +1573,9 @@ export async function saveTransactionsBatchInternal(
             success: false,
             error:
               writeResult.error.message ?? `Failed to save ${type} transaction`,
+            ...(isTransientDatabaseError(writeResult.error)
+              ? { retryable: true as const }
+              : {}),
           });
           return;
         }
@@ -1595,6 +1601,7 @@ export async function saveTransactionsBatchInternal(
             error instanceof Error
               ? error.message
               : `Failed to save ${type} transaction`,
+          retryable: true,
         });
       } finally {
         processedCount += 1;

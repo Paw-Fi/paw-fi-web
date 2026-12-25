@@ -24,6 +24,19 @@ const TRANSIENT_DATABASE_CODES = new Set([
 ]);
 const TRANSIENT_DATABASE_CLASSES = ["08", "53"];
 
+/**
+ * Whether a retry can get past this database error. Without a code the
+ * database gave no answer at all.
+ */
+export function isTransientDatabaseError(error: unknown): boolean {
+  const code = databaseCode(error);
+  return (
+    !code ||
+    TRANSIENT_DATABASE_CODES.has(code) ||
+    TRANSIENT_DATABASE_CLASSES.some((prefix) => code.startsWith(prefix))
+  );
+}
+
 export interface RecurringFailureAnswer {
   /** HTTP status answered to the client. */
   status: number;
@@ -84,10 +97,7 @@ export function classifyRecurringFailure(
     };
   }
   // The database answered with an error, so the statement rolled back.
-  if (
-    TRANSIENT_DATABASE_CODES.has(code) ||
-    TRANSIENT_DATABASE_CLASSES.some((prefix) => code.startsWith(prefix))
-  ) {
+  if (isTransientDatabaseError(error)) {
     return {
       severity: "warning",
       code: "RECURRING_DATABASE_UNAVAILABLE",

@@ -300,9 +300,15 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
           transactions: resolved as any,
         },
       );
+      let isInterrupted = false;
       for (const resultItem of result.results) {
         const transaction = resolved[resultItem.index];
         if (!transaction) continue;
+        // Neither saved nor refused: "failed" would be final.
+        if (resultItem.retryable) {
+          isInterrupted = true;
+          continue;
+        }
         // An unrecorded result leaves the review retryable: the retry finds
         // the stored transaction by its idempotency key.
         const { error: resultError } = await supabase
@@ -318,6 +324,7 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
           .eq("save_idempotency_key", transaction.idempotencyKey);
         if (resultError) throw resultError;
       }
+      if (isInterrupted) throw new Error("EMAIL_IMPORT_REVIEW_SAVE_INTERRUPTED");
     }
     // Without the item statuses the review must not be finalized: an empty
     // list would otherwise read as every item settled.

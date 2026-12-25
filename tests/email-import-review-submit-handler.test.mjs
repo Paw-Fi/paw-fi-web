@@ -265,6 +265,35 @@ test("a submission interrupted after the save reports a retryable failure, and t
     [["saved", state.tables.expenses[0].id]]);
 });
 
+for (const [what, isStored] of [["was not stored", false], ["was stored and only its answer got lost", true]]) {
+  test(`a short database error on one transaction keeps that one open, and the retry saves it once (${what})`, async () => {
+    let failures = 1;
+    const state = database({
+      items: [bakery, konbini],
+      failRead: ({ operation, value }) => {
+        if (operation !== "insert" || value.currency !== "JPY" || failures-- <= 0) return false;
+        if (isStored) state.tables.expenses.push({ ...value, deleted_at: null });
+        return true;
+      },
+    });
+    const submit = await submitter(state);
+    const body = decide(state.tables, [["issue:0:EUR"], ["issue:0:JPY"]]);
+
+    const interrupted = await submit(body);
+    assert.deepEqual([interrupted.status, interrupted.body], [503, { status: "retryable_failure" }]);
+    assert.equal(state.tables.email_import_reviews[0].status, "pending", "the review can be submitted again");
+    assert.deepEqual(state.tables.email_import_review_items.map(({ save_status }) => save_status), ["saved", "processing"]);
+    assert.equal(state.tables.email_import_events[0].status, "awaiting_review", "the import is not finalized");
+
+    const reply = await submit(body);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(reply.body.status, "completed");
+    assert.deepEqual(reply.body.items.map(({ saveStatus }) => saveStatus), ["saved", "saved"]);
+    assert.deepEqual(saved(state.tables).map(({ currency, amount_cents }) => [currency, amount_cents]).sort(),
+      [["EUR", 1250], ["JPY", 128_000]], "each transaction is stored once");
+  });
+}
+
 test("simultaneous submissions of one review save once; the second is told it is processing", async () => {
   const gate = deferred();
   const state = database({ items: [bakery, konbini], holdFirstInsert: gate.promise });
