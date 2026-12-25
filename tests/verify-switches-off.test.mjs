@@ -959,7 +959,8 @@ test("(g) batch save reads exactly what production reads", async () => {
   assert.deepEqual(plain(result.data.map((row) => row.category)), ["groceries", "coffee & tea"]);
   assert.deepEqual(trips(db), [
     "auth getUser",
-    "select users",
+    // The name of the person who saved is read only when a Space is told.
+    ...(PRODUCTION ? ["select users"] : []),
     "select user_contacts",
     "select user_transaction_categories",
     "select user_hidden_transaction_categories",

@@ -173,6 +173,31 @@ test("saving an income in a shared Space waits three times; the others are told 
   assert.deepEqual(afterwards, [["select users"], ["rpc notify_household_members_expense"]]);
 });
 
+test("three items of one receipt in a shared Space wait three times", async () => {
+  const { steps, afterwards } = await answered(
+    "save-transactions-batch/index.ts",
+    {
+      householdId: SPACE,
+      transactions: ["groceries", "household", "pharmacy"].map((category, index) => ({
+        type: "expense", amount: 12.5, currency: "EUR", category, categoryAlreadyResolved: true, date: "2026-12-20",
+        clientCreatedAt: "2026-12-20T12:00:00+00:00", description: `item ${index}`, accountId: WALLET,
+      })),
+    },
+    { walletSpace: SPACE },
+    { main: true },
+  );
+  assert.deepEqual(steps, [
+    SIGN_IN,
+    [
+      "select accounts", "select household_members (all)", "select households", "select user_category_preferences",
+      "select user_category_preferences", "select user_category_remaps", "select user_contacts",
+      "select user_hidden_transaction_categories", "select user_transaction_categories",
+    ],
+    Array(3).fill("rpc households_create_transaction_with_split_v1"),
+  ]);
+  assert.deepEqual(afterwards.at(-1), ["insert notification_events"]);
+});
+
 test("editing a personal expense waits four times", async () => {
   const { steps, afterwards } = await answered(
     "update-expense/index.ts",

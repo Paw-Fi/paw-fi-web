@@ -1,7 +1,9 @@
 import {
   notifyHouseholdTransactionMembers,
   notifyHouseholdExpenseBatch,
+  readActorName,
 } from "../shared/household-expense-notifications.ts";
+import { afterAnswer, startRead } from "../shared/round-trips.ts";
 import {
   type ActorNotificationTransaction,
   actorNotificationTransactionFromRow,
@@ -34,7 +36,6 @@ import { isTransientDatabaseError } from "../shared/recurring-failure-reporting.
 import { isRestrictedTransaction } from "../shared/transaction-privacy.ts";
 import {
   ensureUserCategory,
-  learnUserCategoryPreference,
   mergeAllowedCategories,
 } from "../shared/user-categories.ts";
 import {
@@ -52,7 +53,8 @@ import {
   resolveBatchCategoryWithResolver,
 } from "./request-normalization.ts";
 import {
-  assertAccountInScope,
+  isAccountInScope,
+  readAccountScope,
   resolveDefaultAccountId,
 } from "../shared/accounts.ts";
 import { buildImportRequestKey } from "../shared/import-dedupe.ts";
@@ -69,6 +71,7 @@ import {
   type CustomSplits,
   fetchHouseholdAutoSplitSettings,
   type HouseholdAutoSplitSettings,
+  includesMember,
   resolveEffectiveSplit,
 } from "../shared/household-auto-split.ts";
 import {
@@ -376,6 +379,29 @@ function createProgressEmitter(
   };
 }
 
+interface RequestedAccount {
+  requestedAccountId: string | null;
+  /** False when the row says nothing about a wallet: it gets the default. */
+  hasRequestedAccountId: boolean;
+  isValid: boolean;
+}
+
+function requestedAccountOf(tx: TransactionItem): RequestedAccount {
+  const txRecord = tx as unknown as Record<string, unknown>;
+  const hasCamelAccountId = Object.hasOwn(txRecord, "accountId");
+  const hasRequestedAccountId =
+    hasCamelAccountId || Object.hasOwn(txRecord, "account_id");
+  const requested = String(
+    (hasCamelAccountId ? txRecord.accountId : txRecord.account_id) ?? "",
+  ).trim();
+  const requestedAccountId = sanitizeUuid(requested);
+  return {
+    requestedAccountId,
+    hasRequestedAccountId,
+    isValid: requested.length === 0 || requestedAccountId !== null,
+  };
+}
+
 async function runWithConcurrencyLimit<T>(
   items: T[],
   limit: number,
@@ -449,34 +475,106 @@ export async function saveTransactionsBatchInternal(
   }
   const resolvedUserId = userId;
 
-  let actorName = "Someone";
-  try {
-    const { data: appUser } = await supabase
-      .from("users")
-      .select("full_name")
-      .eq("id", resolvedUserId)
-      .maybeSingle();
-    if (appUser?.full_name && String(appUser.full_name).trim().length > 0) {
-      actorName = appUser.full_name as string;
+  const isPortfolio = body.isPortfolio === true;
+  const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
+  // A Space the caller does not belong to is refused below.
+  const scopeHouseholdId = requestedHouseholdId;
+  // A file import is the user's own data: from the signed-in user, or from the
+  // import worker holding that user's job lease. Every other internal caller
+  // (bots, email import) sends categories a model chose.
+  const isUserFileImport =
+    body.manualImportMode === true &&
+    (!authResult.isInternalService || fileImportLease !== null);
+
+  // None of these reads needs the answer of another, so they are waited for
+  // once. Each answer is checked further below, in the order the checks
+  // always had.
+  const contactRead = startRead(() =>
+    supabase
+      .from("user_contacts")
+      .select("id, preferred_currency")
+      .eq("user_id", resolvedUserId)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  );
+  const membersRead = requestedHouseholdId
+    ? startRead(() =>
+        supabase
+          .from("household_members")
+          .select("user_id")
+          .eq("household_id", requestedHouseholdId),
+      )
+    : null;
+  const autoSplitSettingsRead =
+    requestedHouseholdId && !isPortfolio
+      ? startRead(() =>
+          fetchHouseholdAutoSplitSettings(supabase, requestedHouseholdId),
+        )
+      : null;
+  const categoryContextRead = startRead(() =>
+    loadCategoryContext({
+      supabase,
+      userId,
+      includeLegacyCategories:
+        !authResult.isInternalService || isUserFileImport,
+    }),
+  );
+  const categoryResolverRead = startRead(() =>
+    openCategoryResolverSession({ supabase, userId }),
+  );
+
+  const invalidAccountSentinel = "__invalid__";
+  const uniqueRequestedAccountIds = new Set<string>();
+  // One read per wallet and currency; rows without a wallet share the default.
+  const accountReads = new Map<string, Promise<string | null>>();
+  const resolveAccountForImportRow = (
+    { requestedAccountId, hasRequestedAccountId }: RequestedAccount,
+    currency: string,
+  ): Promise<string | null> => {
+    if (requestedAccountId) uniqueRequestedAccountIds.add(requestedAccountId);
+    const readKey = `${currency}:${
+      hasRequestedAccountId
+        ? (requestedAccountId ?? "__unassigned__")
+        : "__default__"
+    }`;
+    const started = accountReads.get(readKey);
+    if (started) return started;
+    const scope = {
+      userId: resolvedUserId,
+      householdId: scopeHouseholdId,
+      currency,
+    };
+    const read = startRead(async () => {
+      if (!hasRequestedAccountId) {
+        return await resolveDefaultAccountId(supabase, scope);
+      }
+      if (!requestedAccountId) return null;
+      const account = await readAccountScope(supabase, requestedAccountId);
+      return isAccountInScope(account, scope)
+        ? requestedAccountId
+        : invalidAccountSentinel;
+    });
+    accountReads.set(readKey, read);
+    return read;
+  };
+  for (const tx of body.transactions) {
+    // A batch names a few wallets at most; more are asked for row by row.
+    if (accountReads.size === 8) break;
+    const currency = parseSupportedCurrency(tx?.currency);
+    const requested = currency ? requestedAccountOf(tx) : null;
+    if (currency && requested?.isValid) {
+      resolveAccountForImportRow(requested, currency);
     }
-  } catch (_) {}
+  }
 
   // Resolve user contact
   let contactId: string | null = null;
-  const { data: contact } = await supabase
-    .from("user_contacts")
-    .select("id, preferred_currency")
-    .eq("user_id", resolvedUserId)
-    .order("id", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { data: contact } = await contactRead;
 
   if (contact) {
     contactId = contact.id;
   }
-
-  const isPortfolio = body.isPortfolio === true;
-  const requestedHouseholdId = sanitizeUuid(body.householdId ?? null);
 
   // Verify household membership if household mode
   let resolvedHouseholdId: string | null = null;
@@ -487,15 +585,10 @@ export async function saveTransactionsBatchInternal(
     defaultConfig: null,
   };
 
-  if (requestedHouseholdId) {
-    const { data: membership, error: membershipError } = await supabase
-      .from("household_members")
-      .select("id")
-      .eq("household_id", requestedHouseholdId)
-      .eq("user_id", resolvedUserId)
-      .maybeSingle();
+  if (membersRead) {
+    const { data: members, error: membershipError } = await membersRead;
 
-    if (membershipError) {
+    if (membershipError || !members) {
       console.error(
         "[save-transactions-batch] Failed to verify household membership:",
         membershipError,
@@ -517,7 +610,7 @@ export async function saveTransactionsBatchInternal(
       throw failure;
     }
 
-    if (!membership) {
+    if (!includesMember(members, resolvedUserId)) {
       // UNAUTHORIZED says nothing was stored, so a request whose every row an
       // earlier attempt stored before the user left the Space answers
       // differently. With only some rows stored the request is not saved; the
@@ -580,46 +673,10 @@ export async function saveTransactionsBatchInternal(
       );
     }
 
-    if (!isPortfolio) {
+    if (autoSplitSettingsRead) {
       resolvedHouseholdId = requestedHouseholdId;
-
-      const { data: members, error: membersError } = await supabase
-        .from("household_members")
-        .select("user_id")
-        .eq("household_id", requestedHouseholdId);
-
-      if (membersError || !members || members.length === 0) {
-        const error = membersError ?? new Error("NO_ACTIVE_HOUSEHOLD_MEMBERS");
-        console.error(
-          "[save-transactions-batch] Failed to load household members for split:",
-          error,
-        );
-        // Nothing is saved and the caller retries the 503.
-        await reportEdgeFunctionError({
-          functionName: "save-transactions-batch",
-          error,
-          severity: "warning",
-          code: "HOUSEHOLD_MEMBERS_READ_FAILED",
-          phase: "load_household_members_for_split",
-          retryable: true,
-          persistence: "not_persisted",
-          userId: resolvedUserId,
-          context: { householdId: requestedHouseholdId },
-        });
-        const failure = new SaveTransactionsBatchError(
-          "Unable to load household members for split",
-          503,
-          "SERVER_ERROR",
-        );
-        failure.reported = true;
-        throw failure;
-      }
-
       householdMembers = members;
-      householdAutoSplitSettings = await fetchHouseholdAutoSplitSettings(
-        supabase,
-        requestedHouseholdId,
-      );
+      householdAutoSplitSettings = await autoSplitSettingsRead;
       console.log("[HouseholdAutoSplitTrace]", {
         debugTraceId: body.debugTraceId ?? null,
         householdId: requestedHouseholdId,
@@ -630,67 +687,6 @@ export async function saveTransactionsBatchInternal(
         transactionCount: body.transactions.length,
       });
     }
-  }
-
-  const scopeHouseholdId: string | null =
-    resolvedHouseholdId ??
-    (isPortfolio ? (requestedHouseholdId ?? null) : null);
-  const invalidAccountSentinel = "__invalid__";
-  const accountResolutionCache = new Map<string, string | null>();
-  const uniqueRequestedAccountIds = new Set<string>();
-
-  async function resolveAccountForImportRow(
-    requestedAccountId: string | null,
-    hasRequestedAccountId: boolean,
-    currency: string,
-    index: number,
-  ): Promise<string | null | typeof invalidAccountSentinel> {
-    const householdScopeId = scopeHouseholdId ?? null;
-
-    if (requestedAccountId) {
-      uniqueRequestedAccountIds.add(requestedAccountId);
-    }
-
-    const cacheKey = `${scopeHouseholdId ?? "personal"}:${currency}:${
-      hasRequestedAccountId
-        ? (requestedAccountId ?? "__unassigned__")
-        : "__default__"
-    }`;
-    if (accountResolutionCache.has(cacheKey)) {
-      return accountResolutionCache.get(cacheKey) ?? null;
-    }
-
-    let resolvedAccountId: string | null | typeof invalidAccountSentinel;
-    if (requestedAccountId) {
-      const accountInScope = await assertAccountInScope(
-        supabase,
-        requestedAccountId,
-        {
-          userId: resolvedUserId,
-          householdId: householdScopeId,
-          currency,
-        },
-      );
-      if (!accountInScope) {
-        resolvedAccountId = invalidAccountSentinel;
-      } else {
-        resolvedAccountId = requestedAccountId;
-      }
-    } else if (hasRequestedAccountId) {
-      resolvedAccountId = null;
-    } else {
-      resolvedAccountId = await resolveDefaultAccountId(supabase, {
-        userId: resolvedUserId,
-        householdId: householdScopeId,
-        currency,
-      });
-    }
-
-    if (resolvedAccountId !== invalidAccountSentinel) {
-      accountResolutionCache.set(cacheKey, resolvedAccountId);
-    }
-
-    return resolvedAccountId;
   }
 
   // The recurring series a file import's rows belong to (planning read).
@@ -724,20 +720,9 @@ export async function saveTransactionsBatchInternal(
     expense: new Set<string>(),
     income: new Set<string>(),
   };
-  // A file import is the user's own data: from the signed-in user, or from the
-  // import worker holding that user's job lease. Every other internal caller
-  // (bots, email import) sends categories a model chose.
-  const isUserFileImport =
-    body.manualImportMode === true &&
-    (!authResult.isInternalService || fileImportLease !== null);
   try {
-    categoryContext = await loadCategoryContext({
-      supabase,
-      userId,
-      includeLegacyCategories:
-        !authResult.isInternalService || isUserFileImport,
-    });
-    categoryResolver = await openCategoryResolverSession({ supabase, userId });
+    categoryContext = await categoryContextRead;
+    categoryResolver = await categoryResolverRead;
   } catch (error) {
     console.error(
       "[save-transactions-batch] Failed to load category context:",
@@ -939,40 +924,14 @@ export async function saveTransactionsBatchInternal(
       });
     }
 
-    const txRecord = tx as unknown as Record<string, unknown>;
-    const hasCamelAccountId = Object.prototype.hasOwnProperty.call(
-      txRecord,
-      "accountId",
-    );
-    const hasSnakeAccountId = Object.prototype.hasOwnProperty.call(
-      txRecord,
-      "account_id",
-    );
-    const hasRequestedAccountId = hasCamelAccountId || hasSnakeAccountId;
-    const requestedAccountIdRaw = hasCamelAccountId
-      ? txRecord.accountId
-      : hasSnakeAccountId
-        ? txRecord.account_id
-        : undefined;
-    const requestedAccountId =
-      requestedAccountIdRaw == null ||
-      String(requestedAccountIdRaw).trim().length === 0
-        ? null
-        : sanitizeUuid(String(requestedAccountIdRaw));
-    if (
-      hasRequestedAccountId &&
-      requestedAccountIdRaw != null &&
-      String(requestedAccountIdRaw).trim().length > 0 &&
-      !requestedAccountId
-    ) {
+    const requestedAccount = requestedAccountOf(tx);
+    if (!requestedAccount.isValid) {
       validationErrors.push({ index: i, error: "Invalid accountId format" });
       continue;
     }
     const resolvedAccountId = await resolveAccountForImportRow(
-      requestedAccountId,
-      hasRequestedAccountId,
+      requestedAccount,
       currency,
-      i,
     );
     if (resolvedAccountId === invalidAccountSentinel) {
       validationErrors.push({
@@ -1127,7 +1086,7 @@ export async function saveTransactionsBatchInternal(
     resolvedHouseholdId,
     scopeHouseholdId,
     uniqueRequestedAccountIds: [...uniqueRequestedAccountIds],
-    cachedAccountResolutions: accountResolutionCache.size,
+    accountReads: accountReads.size,
     validationErrorCount: validationErrors.length,
     validationErrorSummary: validationErrors.reduce<Record<string, number>>(
       (summary, err) => {
@@ -2155,7 +2114,8 @@ export async function saveTransactionsBatchInternal(
   // completed successfully. A rejected row never produces a user-visible
   // "added" event. A restricted transaction (privacy_scope not 'full') is its
   // owner's alone: no member notification describes or counts it.
-  if (resolvedHouseholdId && successfulHouseholdRows.length > 0) {
+  // The answer doesn't wait for it.
+  const notifyMembers = async (householdId: string) => {
     for (const type of ["income", "expense"] as const) {
       const savedRows = successfulHouseholdRows
         .filter((saved) => saved.type === type)
@@ -2166,12 +2126,11 @@ export async function saveTransactionsBatchInternal(
         const { error: notifyError } = await notifyHouseholdTransactionMembers(
           supabase,
           {
-            p_household_id: resolvedHouseholdId,
+            p_household_id: householdId,
             p_expense_id: row.id,
             p_actor_user_id: resolvedUserId,
             p_event_type: type === "income" ? "income_added" : "expense_added",
             p_expense_data: {
-              actor_name: actorName,
               amount_cents: row.amount_cents,
               currency: row.currency,
               category: row.category,
@@ -2193,13 +2152,12 @@ export async function saveTransactionsBatchInternal(
         if (type === "expense") {
           const { error: notifyError } = await notifyHouseholdExpenseBatch({
             supabase,
-            householdId: resolvedHouseholdId,
+            householdId,
             actorUserId: resolvedUserId,
             eventType: "expense_added",
             expenses: savedRows.map((row) => ({
               id: row.id,
               data: {
-                actor_name: actorName,
                 amount_cents: row.amount_cents,
                 currency: row.currency,
                 category: row.category,
@@ -2222,22 +2180,21 @@ export async function saveTransactionsBatchInternal(
         if (recipients.length > 0) {
           const now = new Date().toISOString();
           const payload = {
-            actor_name: actorName,
+            actor_name: await readActorName(supabase, resolvedUserId),
             actor_user_id: resolvedUserId,
             batch_count: savedRows.length,
             recurring_count: savedRows.filter(
               (row) => row.is_recurring === true,
             ).length,
-            household_id: resolvedHouseholdId,
+            household_id: householdId,
           };
           const { error: notifyError } = await supabase
             .from("notification_events")
             .insert(
               recipients.map((recipientId) => ({
-                household_id: resolvedHouseholdId,
+                household_id: householdId,
                 user_id: recipientId,
-                event_type:
-                  type === "income" ? "income_added" : "expense_added",
+                event_type: "income_added",
                 payload,
                 created_at: now,
               })),
@@ -2251,6 +2208,12 @@ export async function saveTransactionsBatchInternal(
         }
       }
     }
+  };
+  if (resolvedHouseholdId && successfulHouseholdRows.length > 0) {
+    const notifiedHouseholdId = resolvedHouseholdId;
+    await afterAnswer("save-transactions-batch", () =>
+      notifyMembers(notifiedHouseholdId),
+    );
   }
 
   emitProgress("finalizing", "Finishing import...", processedCount);
@@ -2299,57 +2262,9 @@ export async function saveTransactionsBatchInternal(
           });
         }),
       ]);
-
-      const MAX_PREF_LEARN = 120;
-      const learningItems: Array<{
-        transactionType: "income" | "expense";
-        categoryName: string;
-        sourceText?: string | null;
-        descriptionText?: string | null;
-      }> = [];
-      let learned = 0;
-
-      for (const r of incomeRecords) {
-        if (learned >= MAX_PREF_LEARN) break;
-        const categoryName = typeof r.category === "string" ? r.category : "";
-        const sourceText = typeof r.merchant === "string" ? r.merchant : null;
-        const descriptionText =
-          typeof r.raw_text === "string" ? r.raw_text : null;
-        learningItems.push({
-          transactionType: "income",
-          categoryName,
-          sourceText,
-          descriptionText,
-        });
-        learned += 1;
-      }
-
-      for (const r of expenseRecords) {
-        if (learned >= MAX_PREF_LEARN) break;
-        const categoryName = typeof r.category === "string" ? r.category : "";
-        const descriptionText =
-          typeof r.raw_text === "string" ? r.raw_text : null;
-        learningItems.push({
-          transactionType: "expense",
-          categoryName,
-          descriptionText,
-        });
-        learned += 1;
-      }
-
-      await runWithConcurrencyLimit(learningItems, 20, async (item) => {
-        await learnUserCategoryPreference({
-          supabase,
-          userId: resolvedUserId,
-          transactionType: item.transactionType,
-          categoryName: item.categoryName,
-          sourceText: item.sourceText ?? null,
-          descriptionText: item.descriptionText ?? null,
-        });
-      });
     } catch (e) {
       console.error(
-        "[save-transactions-batch] Failed to ensure/learn categories (non-blocking):",
+        "[save-transactions-batch] Failed to ensure categories (non-blocking):",
         e,
       );
     }
