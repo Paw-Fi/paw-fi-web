@@ -36,7 +36,7 @@ const invoice = {
 };
 const features = [{ feature: "bank_sync", included: true, limit_value: null }];
 
-async function readSubscription(row, replies = {}) {
+async function readSubscription(row, replies = {}, failedLoads = 0) {
   let clients = 0;
   const counted = await countRoundTrips(
     "get-subscription/index.ts",
@@ -55,7 +55,7 @@ async function readSubscription(row, replies = {}) {
             default: class Stripe {
               static createFetchHttpClient = () => ({});
               constructor() {
-                clients += 1;
+                if (++clients <= failedLoads) throw new Error("Stripe can't be loaded");
               }
               invoices = { list: () => ask("stripe invoices") };
               subscriptions = { retrieve: () => ask("stripe subscription") };
@@ -66,7 +66,8 @@ async function readSubscription(row, replies = {}) {
       }),
     },
   );
-  return { ...(await counted.call(null, { method: "GET" })), clients };
+  const read = () => counted.call(null, { method: "GET" });
+  return { ...(await read()), clients, again: read };
 }
 const BOTH = ["rpc get_user_subscription", "select subscriptions"];
 const FEATURES = "rpc get_subscription_plan_features";
@@ -109,6 +110,11 @@ test("a failing part of the subscription answers as before", async () => {
   assert.deepEqual([noAnswer.status, noAnswer.body], [500, { error: "Failed to get subscription" }]);
   const noRow = await readSubscription(row, { "select subscriptions": failed });
   assert.deepEqual([noRow.status, noRow.body.subscription.is_system_granted_trial], [200, false]);
+  // Stripe that can't be loaded costs one answer its invoices, not every later one too.
+  const noStripe = await readSubscription(row, {}, 1);
+  assert.deepEqual([noStripe.status, noStripe.body.subscription.plan, noStripe.body.invoices], [200, "lifetime", []]);
+  const next = await noStripe.again();
+  assert.deepEqual([next.status, next.body.invoices.length, next.body.payment_method.last4], [200, 1, "4242"]);
 });
 
 // ── Spaces ──────────────────────────────────────────────────────────────────

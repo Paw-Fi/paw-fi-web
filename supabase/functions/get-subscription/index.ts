@@ -22,7 +22,11 @@ function loadStripe(): Promise<Stripe> {
       new StripeClient(Deno.env.get("STRIPE_SECRET_KEY") || "", {
         httpClient: StripeClient.createFetchHttpClient(),
       }),
-  );
+  ).catch((error) => {
+    // The next request tries again.
+    stripeClient = null;
+    throw error;
+  });
   return stripeClient;
 }
 
