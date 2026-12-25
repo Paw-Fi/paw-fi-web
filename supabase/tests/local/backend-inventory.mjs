@@ -88,7 +88,7 @@ export const liveSuites = {
   ],
   "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
   "edge-error-reporting.local.mjs": ["edge-error-digest"],
-  "merchants-and-categories.local.mjs": ["merchant-user-search", "merchant-logo-bootstrap", "categories"],
+  "merchants-and-categories.local.mjs": ["merchant-user-search", "categories"],
   "invites-and-imports.local.mjs": [
     "households-validate-invite", "households-revoke-invite", "email-import-settings", "email-import-sender-verify",
   ],

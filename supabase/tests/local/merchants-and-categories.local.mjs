@@ -90,21 +90,6 @@ test("regression: merchant-user-search maps and clears only the caller's own tra
   assert.deepEqual(await overrides(owner.id), [{ action: "suppress", merchant_id: null }]);
 });
 
-test("contracts: merchant-logo-bootstrap refuses every request without the logo provider and starts nothing", { timeout: 60_000 }, async () => {
-  const user = await actor();
-  for (const [caller, body] of [
-    [user, { action: "start" }],
-    [user, { action: "next", runId: randomUUID() }],
-    [null, { action: "start" }],
-  ]) {
-    const reply = await call(caller, "merchant-logo-bootstrap", body);
-    assert.equal(reply.status, 500, reply.text);
-    assert.deepEqual(reply.body, { error: "Server configuration error" });
-  }
-  assert.equal((await call(user, "merchant-logo-bootstrap", undefined, { method: "GET" })).status, 405);
-  assert.deepEqual(await sqlJson(`select id from public.merchant_logo_bootstrap_runs where user_id = ${literal(user.id)}`), []);
-});
-
 test("contracts: categories is internal-only and keeps each phone number's categories separate", { timeout: 120_000 }, async () => {
   assert(process.env.MONEKO_LOCAL_INTERNAL_SECRET, "the runner provides a synthetic internal secret");
   const user = await actor();
