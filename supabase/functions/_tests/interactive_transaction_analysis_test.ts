@@ -986,6 +986,100 @@ Deno.test("interactive: allocation fields cannot carry contradictory amounts", (
   }
 });
 
+Deno.test("interactive: percentages may miss 100 by what rounding equal shares leaves", () => {
+  const named = ["alice", "me", "bob", "cho", "dee", "eve", "fay"];
+  const analyse = (
+    percentages: number[],
+    memberCount: number,
+  ): { issues: number; cents: number[] } => {
+    const members = named.slice(0, memberCount);
+    const catalog = {
+      ...context,
+      spaces: context.spaces.map((space) =>
+        space.id === "family"
+          ? {
+            ...space,
+            members: members.map((userId) => ({ userId, name: userId })),
+          }
+          : space
+      ),
+    };
+    const accepted = validateInteractiveItems([
+      transaction({
+        amount: 100,
+        customSplits: {
+          splitType: "percentage",
+          memberSplits: percentages.map((percentage, index) => ({
+            userId: named[index],
+            percentage,
+          })),
+        },
+        explicitFields: [
+          "date",
+          "spaceId",
+          "walletId",
+          "currency",
+          "customSplits",
+          "transactionTime",
+        ],
+      }),
+    ], catalog);
+    if (accepted.issues.length) return { issues: 1, cents: [] };
+    const effective = resolveEffectiveSplit(accepted.items[0].customSplits, {
+      autoSplitEnabled: false,
+      defaultConfig: null,
+    });
+    if (effective.kind !== "customSplits") throw new Error("Split discarded");
+    const saved = buildHouseholdSplitRecords({
+      householdId: "family",
+      transactionId: "transaction",
+      payerUserId: "me",
+      amountCents: 10000,
+      currency: "USD",
+      description: null,
+      members: members.map((userId) => ({ user_id: userId })),
+      customSplits: effective.customSplits,
+    });
+    if (!saved.ok) throw new Error(saved.error);
+    const byMember = new Map(
+      saved.lines.map((line) => [line.user_id, line.amount_cents]),
+    );
+    return { issues: 0, cents: members.map((id) => byMember.get(id) ?? 0) };
+  };
+  const total = (cents: number[]) => cents.reduce((sum, value) => sum + value);
+
+  for (
+    const [percentages, memberCount, expected] of [
+      [[33.33, 33.33, 33.33], 3, [3334, 3333, 3333]],
+      [[33.33, 33.33, 33.33], 4, [3334, 3333, 3333, 0]],
+      // Six and seven equal shares miss 100 by more than 0.01.
+      [[16.67, 16.67, 16.67, 16.67, 16.67, 16.67], 7, [
+        1670,
+        1666,
+        1666,
+        1666,
+        1666,
+        1666,
+        0,
+      ]],
+      [[14.29, 14.29, 14.29, 14.29, 14.29, 14.29, 14.29], 7, null],
+      [[16.67, 16.67, 66.67], 3, null],
+      [[50, 50], 2, [5000, 5000]],
+    ] as Array<[number[], number, number[] | null]>
+  ) {
+    const result = analyse(percentages, memberCount);
+    assertEquals(result.issues, 0, JSON.stringify(percentages));
+    assertEquals(total(result.cents), 10000);
+    if (expected) assertEquals(result.cents, expected);
+  }
+  // Not a rounding: the user is asked.
+  for (
+    const percentages of [[33.3, 33.3, 33.3], [33, 33, 33], [60, 30], [45, 45]]
+  ) {
+    assertEquals(analyse(percentages, 3).issues, 1, JSON.stringify(percentages));
+  }
+});
+
 Deno.test("interactive: approved allocations survive the actual save resolver with conflicting defaults", () => {
   const expanded = {
     ...context,

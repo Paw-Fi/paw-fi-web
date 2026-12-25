@@ -2,6 +2,7 @@ import { VALID_CURRENCIES } from "./currency-validator.ts";
 import { getCurrencySymbol } from "./currency-symbols.ts";
 import { normalizeAudioContentType } from "./audio-source.ts";
 import { amountPrecisionIssue } from "./currency-precision.ts";
+import { percentagesTotalHundred } from "./household-auto-split.ts";
 
 export interface InteractiveRequest {
   version: 1;
@@ -766,6 +767,20 @@ export function validateInteractiveItems(
   return { items: issues.length ? [] : items, issues };
 }
 
+/**
+ * One percentage for everybody named that misses 100 only by rounding it to
+ * two decimals (33.33 each for three, 16.67 each for six): an equal split.
+ */
+function isRoundedEqualShare(percentages: number[]): boolean {
+  const missed = Math.abs(percentages[0] - 100 / percentages.length);
+  return percentages.every((value) => value === percentages[0]) &&
+    missed > 0.000001 && missed < 0.01;
+}
+
+function percentagesOf(lines: unknown[]): number[] {
+  return lines.map((line) => Number(objectValue(line).percentage));
+}
+
 function validateSplit(
   raw: unknown,
   memberIds: Set<string>,
@@ -820,8 +835,11 @@ function validateSplit(
   if (split.splitType === "amount" && sum !== Math.round(total * 100)) {
     return "Explicit allocations do not equal the total; ask who receives the remainder or which value to correct";
   }
-  if (split.splitType === "percentage" && Math.abs(sum - 100) > 0.000001) {
-    return "Explicit percentages do not total 100";
+  if (split.splitType === "percentage") {
+    const percentages = percentagesOf(lines);
+    if (
+      !percentagesTotalHundred(percentages) && !isRoundedEqualShare(percentages)
+    ) return "Explicit percentages do not total 100";
   }
   return null;
 }
@@ -836,8 +854,12 @@ function completeSplitMembers(
   const missing = [...memberIds].filter((id) =>
     !lines.some((line) => line.userId === id)
   );
-  const isEqual = split.splitType === "equal";
-  const key = split.splitType === "percentage"
+  const isEqual = split.splitType === "equal" ||
+    split.splitType === "percentage" &&
+      isRoundedEqualShare(percentagesOf(lines));
+  const key = isEqual
+    ? "amount"
+    : split.splitType === "percentage"
     ? "percentage"
     : split.splitType === "shares"
     ? "shares"
