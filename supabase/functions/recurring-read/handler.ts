@@ -4,6 +4,7 @@ import { authenticateUserOrInternalSecret } from "../shared/auth.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
 import {
   legacyReminderOccurrence,
+  readRecurringLifecycleContext,
   withRecurringLifecycleContext,
 } from "../shared/recurring-lifecycle-context.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
@@ -11,6 +12,7 @@ import {
   recurringFailureResponse,
   reportRecurringFailure,
 } from "../shared/recurring-failure-reporting.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const FUNCTION_NAME = "recurring-read";
@@ -207,6 +209,12 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
         break;
     }
 
+    // The id of the one series is known before its row is read.
+    const contextRead = operation === "getSeries"
+      ? startRead(() =>
+        readRecurringLifecycleContext(supabase, actorUserId, [recurringId!])
+      )
+      : undefined;
     const { data, error } = await supabase.rpc(rpcName, rpcArguments);
     if (error) {
       const code =
@@ -243,6 +251,7 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
         (failure) => {
           contextError = failure;
         },
+        data?.id === recurringId ? contextRead : undefined,
       );
       if (!enriched) {
         return await recurringFailureResponse(

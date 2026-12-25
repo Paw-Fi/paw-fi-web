@@ -517,3 +517,50 @@ test("a linked bot greets after the answer, in the same order", async () => {
     assert.deepEqual([silent.status, silent.body], [200, linked.body]);
   }
 });
+
+// ── One recurring payment ───────────────────────────────────────────────────
+
+const SERIES = "99999999-9999-4999-8999-999999999999";
+const series = { id: SERIES, currency: "EUR", actionable_count: 2, latest_actionable_occurrence_date: "2026-12-01", recurrence_rule: { frequency: "monthly", occurrence_count: 12 } };
+const lifecycle = { [SERIES]: { has_history: true, scheduled_elapsed: 3, effective_terms: null } };
+const CONTEXT = "rpc list_recurring_series_lifecycle_context_v1";
+const recurring = async (body, replies = {}) =>
+  await (await countRoundTrips(
+    "recurring-read/index.ts",
+    answers({
+      "rpc get_recurring_series_detail_v2": ok(series),
+      "rpc list_recurring_series_summary_v2": ok({ items: [series], next: null }),
+      [CONTEXT]: ok(lifecycle),
+      ...replies,
+    }),
+  )).call(body);
+const oneSeries = { operation: "getSeries", recurringId: SERIES, reminderHistoryVersion: 1 };
+
+test("one recurring payment opens after two waits", async () => {
+  const opened = await recurring(oneSeries);
+  assert.deepEqual(opened.steps, [SIGN_IN, ["rpc get_recurring_series_detail_v2", CONTEXT]]);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.data.has_history, true);
+  assert.equal(opened.body.data.scheduled_elapsed, 3);
+  // The list only knows its ids after the first read.
+  const listed = await recurring({ operation: "listSeries", reminderHistoryVersion: 1 });
+  assert.deepEqual(listed.steps, [SIGN_IN, ["rpc list_recurring_series_summary_v2"], [CONTEXT]]);
+  assert.deepEqual(listed.body.data.items, [opened.body.data]);
+});
+
+test("a recurring payment is refused and fails as before", async () => {
+  const refused = (message) => ({ "rpc get_recurring_series_detail_v2": { data: null, error: { message } } });
+  for (const [replies, status, code] of [
+    [refused("OCCURRENCE_UNAUTHORIZED"), 403, "OCCURRENCE_UNAUTHORIZED"],
+    [refused("OCCURRENCE_NOT_FOUND"), 404, "OCCURRENCE_NOT_FOUND"],
+    [{ ...refused("OCCURRENCE_NOT_FOUND"), [CONTEXT]: failed }, 404, "OCCURRENCE_NOT_FOUND"],
+    [{ [CONTEXT]: failed }, 503, "SERVER_ERROR"],
+  ]) {
+    const answered = await recurring(oneSeries, replies);
+    assert.deepEqual([answered.status, answered.body.code], [status, code]);
+  }
+  // A series the context doesn't know comes without it, and none is null.
+  assert.equal((await recurring(oneSeries, { [CONTEXT]: ok({}) })).body.data.has_history, undefined);
+  const none = await recurring(oneSeries, { "rpc get_recurring_series_detail_v2": ok(null) });
+  assert.deepEqual([none.status, none.body], [200, { success: true, data: null }]);
+});
