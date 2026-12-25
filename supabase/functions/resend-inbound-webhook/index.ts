@@ -945,15 +945,16 @@ function deduplicateImportedTransactions(params: {
  * mail again and may list its transactions differently, so a key says what the
  * transaction is, never where it stands in the list: the retry finds what an
  * earlier attempt saved, and takes no other transaction for it. Equal
- * transactions are counted.
+ * transactions are counted in the order of the mail, which does not depend on
+ * how they are worded.
  */
 function emailImportRequestKeys(
   emailId: string,
   userId: string,
   items: Array<Record<string, unknown>>,
-): string[] {
+): Map<Record<string, unknown>, string> {
   const equalItems = new Map<string, number>();
-  return items.map((item) => {
+  return new Map(items.map((item) => {
     const transaction = [
       item.type === "income" ? "income" : "expense",
       Math.round(Number(item.amount) * 100),
@@ -962,8 +963,8 @@ function emailImportRequestKeys(
     ].join(":");
     const count = equalItems.get(transaction) ?? 0;
     equalItems.set(transaction, count + 1);
-    return `email-import:${emailId}:${userId}:${transaction}:${count}`;
-  });
+    return [item, `email-import:${emailId}:${userId}:${transaction}:${count}`];
+  }));
 }
 
 async function createInboundReview(params: {
@@ -2685,7 +2686,7 @@ export async function handleResendInboundWebhook(
         const requestKeys = emailImportRequestKeys(
           emailData.email_id,
           owner.userId,
-          sortedItems,
+          uniqueAnalyzedItems,
         );
         const sortedAnalyzedItems = isHeld ? [] : sortedItems;
         // Held items keep the request key the save below would use. An
@@ -2693,9 +2694,9 @@ export async function handleResendInboundWebhook(
         // before the user left): those are recorded as saved and are never
         // saved again.
         const heldItems = isHeld
-          ? sortedItems.map((item, index) => ({
+          ? sortedItems.map((item) => ({
               item,
-              requestKey: requestKeys[index],
+              requestKey: requestKeys.get(item)!,
             }))
           : [];
         const savedHeldRows = await loadSavedEmailImportRows({
@@ -2964,9 +2965,9 @@ export async function handleResendInboundWebhook(
             skipSemanticDuplicates: true,
             ...(owner.householdId ? { householdId: owner.householdId } : {}),
             ...(owner.householdId ? { isPortfolio: owner.isPortfolio } : {}),
-            transactions: sortedAnalyzedItems.map((item, index) => ({
+            transactions: sortedAnalyzedItems.map((item) => ({
               ...item,
-              idempotencyKey: requestKeys[index],
+              idempotencyKey: requestKeys.get(item),
             })) as any,
           },
         );

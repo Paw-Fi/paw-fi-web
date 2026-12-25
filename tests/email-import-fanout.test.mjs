@@ -1187,6 +1187,16 @@ test("equal transactions of one mail are each stored once, also when the retry f
   assert.deepEqual(storedOf(app, userA), [["2026-10-01", 1], ["2026-10-02", 2], ["2026-10-02", 2]]);
 });
 
+test("two purchases of the same price and day are not taken for each other when the retry words them differently", async () => {
+  const named = (...names) => names.map((description) => ({ ...milk, description }));
+  const app = harness({ recipients: [userA], textItems: named("Coffee", "Ticket"), failSave: (_, index) => index === 1 });
+  assert.equal((await app.deliver()).status, 503);
+  app.options.failSave = undefined;
+  app.options.textItems = named("Latte", "Bus ride"); // by name the other way round
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.storedRows.map(({ semanticKey }) => JSON.parse(semanticKey)[5]), ["Coffee", "Bus ride"]);
+});
+
 test("a transaction the first attempt did not save waits for a destination, although the saved one is no longer listed", async () => {
   const app = harness({ recipients: [userB], textItems: [bread, milk], failSave: (_, index) => index === 1 });
   assert.equal((await app.deliver()).status, 503);
