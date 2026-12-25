@@ -88,12 +88,12 @@ const endedAppStorePlan = (db, user) =>
     app_store_original_transaction_id: `1000${user}`,
   });
 /** The trial Moneko gives itself: no purchase id, and the marker on the account. */
-async function runningOwnTrial(db, user) {
+async function runningOwnTrial(db, user, ends = SOON) {
   await plan(
     db,
     user,
     { plan: "plus", status: "trialing", provider: "stripe" },
-    { trial_end: SOON },
+    { trial_end: ends },
   );
   await db.query(
     "update public.users set paywall_return_trial_granted_at = now() where id = $1",
@@ -241,6 +241,107 @@ test("members of a Space owned by someone who borrows the plan get it too", asyn
   assert.deepEqual(await own(db, friend), shared(owner, trip));
 });
 
+test("a late notice that a member's old Stripe plan has ended leaves the plan they share alone", async (t) => {
+  const db = await fullSchema(t);
+  const [owner, former, paused] = await users(db, 3);
+  await grantPlus(db, owner);
+  await endedStripePlan(db, former);
+  await pausedTrial(db, paused);
+  const space = await createSpace(db, owner, [former, paused]);
+  assert.equal(await planStarts(db, owner), 2);
+  // The payment functions write with the server's role (this database ends with the test).
+  await db.exec("set role service_role");
+
+  // stripe-webhook (downgradeOwnerSubscriptionToFree): Stripe says once more that the old plan has ended.
+  const downgrade = await db.query(
+    `update public.subscriptions set provider = 'stripe', plan = 'free', status = 'canceled',
+        billing_interval = null, stripe_subscription_id = $2, current_period_end = null,
+        cancel_at_period_end = false, trial_start = null, trial_end = null, ended_at = now(),
+        last_event_id = 'evt_late', updated_at = now()
+      where user_id = $1`,
+    [former, `sub_ended_${former}`],
+  );
+  assert.equal(downgrade.affectedRows, 0);
+  assert.equal(await call(db, "public.cascade_subscription_cancellation($1)", [former]), 0);
+  assert.deepEqual(await own(db, former), shared(owner, space));
+
+  // stripe-webhook (handleSubscriptionUpdated): the trial that paused sends another update.
+  const ownStripePlan = (status, ends) =>
+    db.query(
+      `insert into public.subscriptions (user_id, provider, plan, status, stripe_subscription_id,
+          stripe_customer_id, bound_to_user_id, bound_to_household_id, current_period_end, last_event_id)
+        values ($1, 'stripe', 'plus', $2, $3, $4, null, null, ${ends}, 'evt_update')
+        on conflict (user_id) do update set provider = excluded.provider, plan = excluded.plan,
+          status = excluded.status, stripe_subscription_id = excluded.stripe_subscription_id,
+          stripe_customer_id = excluded.stripe_customer_id, bound_to_user_id = null,
+          bound_to_household_id = null, current_period_end = excluded.current_period_end,
+          last_event_id = excluded.last_event_id`,
+      [paused, status, `sub_paused_${paused}`, `cus_${paused}`],
+    );
+  await ownStripePlan("paused", "null");
+  assert.deepEqual(await own(db, paused), shared(owner, space));
+
+  // The member adds a card and pays: that plan is their own, and the seat is free again.
+  await ownStripePlan("active", SOON);
+  assert.deepEqual(await own(db, paused), {
+    plan: "plus",
+    status: "active",
+    shares: null,
+    space: null,
+    stripe: `sub_paused_${paused}`,
+    customer: `cus_${paused}`,
+    store: null,
+  });
+});
+
+test("sharing never shortens a trial of the member's own", async (t) => {
+  const db = await fullSchema(t);
+  const [owner, longer, shorter, forever, late] = await users(db, 5);
+  // The owner starts a Stripe trial that ends in 3 days.
+  await plan(
+    db,
+    owner,
+    {
+      plan: "plus",
+      status: "trialing",
+      provider: "stripe",
+      stripe_subscription_id: "sub_owner",
+      stripe_customer_id: "cus_owner",
+    },
+    { trial_end: "now() + interval '3 days'", current_period_end: "now() + interval '3 days'" },
+  );
+  await runningOwnTrial(db, longer, "now() + interval '6 days'");
+  await runningOwnTrial(db, shorter, "now() + interval '1 day'");
+  const space = await createSpace(db, owner, [longer, shorter]);
+  const ownTrial = await own(db, longer);
+
+  assert.equal(await call(db, "public.cascade_subscription_upgrade($1, 'plus', 'trialing')", [owner]), 1);
+  assert.deepEqual(await own(db, longer), ownTrial, "its own trial lasts longer than the owner's");
+  assert.equal((await own(db, shorter)).shares, owner);
+
+  // The owner's trial becomes a paid plan, which lasts longer than the member's trial.
+  await db.query(
+    `update public.subscriptions set status = 'active', trial_end = null,
+        current_period_end = now() + interval '30 days' where user_id = $1`,
+    [owner],
+  );
+  assert.equal(await planStarts(db, owner), 2);
+  assert.deepEqual(await own(db, longer), shared(owner, space));
+
+  // Lifetime never ends, so it is shared at once.
+  await plan(db, forever, {
+    plan: "lifetime",
+    status: "active",
+    provider: "stripe",
+    lifetime_source: "stripe",
+    lifetime_source_id: "pi_forever",
+  });
+  await runningOwnTrial(db, late, "now() + interval '6 days'");
+  await createSpace(db, forever, [late], "Forever");
+  assert.equal(await call(db, "public.cascade_subscription_upgrade($1, 'lifetime', 'active')", [forever]), 1);
+  assert.deepEqual([(await own(db, late)).plan, (await own(db, late)).shares], ["lifetime", forever]);
+});
+
 test("the repair binds the members who should share a plan today, and nobody else", async (t) => {
   const db = await fullSchema(t, { until: MIGRATION });
   const [owner, early, paused, former, paying, trial, store, stranger] = await users(db, 8);
@@ -288,6 +389,20 @@ test("the repair binds the members who should share a plan today, and nobody els
     once,
     "running it again changes nothing",
   );
+});
+
+test("the repair reaches the members of a Space whose owner it has just bound", async (t) => {
+  const db = await fullSchema(t, { until: MIGRATION });
+  const [owner, partner, friend] = await users(db, 3);
+  await free(db, partner);
+  const home = await createSpace(db, owner, [partner]);
+  const trip = await createSpace(db, partner, [friend], "Trip");
+  await grantPlus(db, owner);
+
+  await applyMigration(db, MIGRATION);
+
+  assert.deepEqual(await own(db, partner), shared(owner, home));
+  assert.deepEqual(await own(db, friend), shared(owner, trip));
 });
 
 test("the repair respects a Space that is already full", async (t) => {

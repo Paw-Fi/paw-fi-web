@@ -18,19 +18,28 @@
 --   2. New share_plus_with_space_members_v1(user): binds this account to a Space
 --      it belongs to when it has no plan of its own, then binds the members of
 --      its Spaces who borrow no plan yet. Every decision is made by
---      bind_user_to_household_subscription. Server only.
+--      bind_user_to_household_subscription. Sharing here never shortens what an
+--      account has: a running trial of its own gives way only to a plan that
+--      lasts at least as long (joining a Space keeps its old rule). Server only.
 --   3. cascade_subscription_upgrade and cascade_subscription_cancellation call
---      it at their end. The payment functions already call one of the two every
---      time an account's plan starts, changes, pauses or ends.
---   4. Repair, once: members of Spaces whose owner has Plus today, who borrow no
+--      it. The payment functions already call one of the two every time an
+--      account's plan starts, changes, pauses or ends.
+--   4. New trigger keep_shared_plan_when_own_stripe_plan_has_ended: Stripe can
+--      still send a notice for the old plan of a member who shares a plan now.
+--      A write that would put that ended plan back on the member's row is
+--      skipped, so the shared plan stays. Before, such a member could not
+--      exist; without the trigger the notice would fail on
+--      check_bound_user_no_stripe each time Stripe repeats it.
+--   5. Repair, once: members of Spaces whose owner has Plus today, who borrow no
 --      plan and have no running plan of their own, are bound in the order they
 --      joined. Nobody with a running plan or trial is touched, and a full Space
 --      (5 seats) stays as it is. Running it again changes nothing.
 --
 -- The three existing definitions start from the baseline (20261205000000), the
 -- only place that defines them. CREATE OR REPLACE keeps owner and grants.
--- Rollback: re-create the three functions from the baseline and drop
--- share_plus_with_space_members_v1. The repaired members keep their shared plan.
+-- Rollback: drop the trigger and its function, re-create the three functions
+-- from the baseline and drop share_plus_with_space_members_v1. The repaired
+-- members keep their shared plan.
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
@@ -737,6 +746,28 @@ begin
             join public.households space on space.id = member.household_id
             where member.user_id = p_user_id
               and space.owner_id <> p_user_id
+              -- Sharing never shortens what an account has: a running trial
+              -- of its own gives way only to a plan that lasts as long.
+              and not exists (
+                  select 1
+                  from public.subscriptions own
+                  left join public.subscriptions owner_plan
+                    on owner_plan.user_id = space.owner_id
+                  join public.subscriptions shared_plan
+                    on shared_plan.user_id
+                      = coalesce(owner_plan.bound_to_user_id, space.owner_id)
+                  where own.user_id = member.user_id
+                    and own.bound_to_user_id is null
+                    and own.plan <> 'free'
+                    and own.status = 'trialing'
+                    and coalesce(own.current_period_end, own.trial_end) > now()
+                    and shared_plan.plan <> 'lifetime'
+                    and coalesce(own.current_period_end, own.trial_end)
+                        > coalesce(
+                            shared_plan.current_period_end,
+                            shared_plan.trial_end
+                        )
+              )
             order by member.joined_at desc, member.created_at desc,
                 member.household_id
         loop
@@ -786,6 +817,28 @@ begin
                   and member.user_id <> space.owner_id
                   and member.user_id <> p_user_id
                   and borrowed.bound_to_user_id is null
+                  -- Sharing never shortens what an account has: a running trial
+                  -- of its own gives way only to a plan that lasts as long.
+                  and not exists (
+                      select 1
+                      from public.subscriptions own
+                      left join public.subscriptions owner_plan
+                        on owner_plan.user_id = space.owner_id
+                      join public.subscriptions shared_plan
+                        on shared_plan.user_id
+                          = coalesce(owner_plan.bound_to_user_id, space.owner_id)
+                      where own.user_id = member.user_id
+                        and own.bound_to_user_id is null
+                        and own.plan <> 'free'
+                        and own.status = 'trialing'
+                        and coalesce(own.current_period_end, own.trial_end) > now()
+                        and shared_plan.plan <> 'lifetime'
+                        and coalesce(own.current_period_end, own.trial_end)
+                            > coalesce(
+                                shared_plan.current_period_end,
+                                shared_plan.trial_end
+                            )
+                  )
                 order by member.user_id, member.joined_at, member.created_at,
                     member.household_id
             ) candidate
@@ -824,6 +877,7 @@ set search_path to 'public'
 as $$
 declare
     v_affected_count integer;
+    v_newly_bound_count integer;
     v_owner_subscription record;
 begin
     select
@@ -843,6 +897,12 @@ begin
     if not found then
         return 0;
     end if;
+
+    -- Members who joined before this plan started were never given it. They are
+    -- bound before the rows below are locked: the binding takes its advisory
+    -- locks first and its rows second, and so does this function.
+    v_newly_bound_count :=
+        public.share_plus_with_space_members_v1(p_owner_user_id);
 
     update public.subscriptions
     set
@@ -868,9 +928,8 @@ begin
 
     get diagnostics v_affected_count = row_count;
 
-    -- Members who joined before this plan started were never given it.
-    return v_affected_count
-        + public.share_plus_with_space_members_v1(p_owner_user_id);
+    -- The members bound above are among the rows refreshed here.
+    return greatest(v_affected_count, v_newly_bound_count);
 end;
 $$;
 
@@ -927,6 +986,49 @@ begin
 end;
 $$;
 
+-- A member who shares a plan can still get a Stripe notice for a plan of their
+-- own that has ended: the notice of the ending arrives twice (subscription and
+-- invoice), and a trial that paused stays at Stripe. The payment function then
+-- writes that ended plan onto the row. For a member who shares a plan that
+-- write is skipped: the plan they share is what they have. "Ended" is what the
+-- binding accepts above. A plan of their own that runs is written as before.
+create or replace function public.keep_shared_plan_when_own_stripe_plan_has_ended_v1()
+returns trigger
+language plpgsql
+set search_path to 'public'
+as $$
+begin
+    if coalesce(new.plan, 'free') = 'free'
+       or new.status in ('canceled', 'unpaid', 'incomplete_expired', 'paused') then
+        return null;
+    end if;
+
+    return new;
+end;
+$$;
+
+revoke all on function public.keep_shared_plan_when_own_stripe_plan_has_ended_v1() from public, anon, authenticated;
+
+commit;
+
+-- The trigger, alone in its transaction: it locks public.subscriptions for a
+-- moment and changes no row.
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '60s';
+
+drop trigger if exists keep_shared_plan_when_own_stripe_plan_has_ended
+    on public.subscriptions;
+
+create trigger keep_shared_plan_when_own_stripe_plan_has_ended
+    before update on public.subscriptions
+    for each row
+    when (
+        old.bound_to_user_id is not null
+        and new.stripe_subscription_id is not null
+    )
+    execute function public.keep_shared_plan_when_own_stripe_plan_has_ended_v1();
+
 commit;
 
 -- The repair. It reads the members who should share a plan today and asks the
@@ -941,70 +1043,83 @@ do $$
 declare
     v_member record;
     v_bound integer := 0;
-    v_refused integer := 0;
+    v_bound_in_round integer;
+    v_refused integer;
+    v_round integer := 0;
 begin
-    for v_member in
-        select candidate.user_id, candidate.household_id
-        from (
-            select distinct on (member.user_id)
-                member.user_id,
-                member.household_id,
-                member.joined_at,
-                member.created_at
-            from public.household_members member
-            join public.households space on space.id = member.household_id
-            left join public.subscriptions owner_plan
-              on owner_plan.user_id = space.owner_id
-            join public.subscriptions root_plan
-              on root_plan.user_id
-                = coalesce(owner_plan.bound_to_user_id, space.owner_id)
-            left join public.subscriptions own on own.user_id = member.user_id
-            where member.user_id <> space.owner_id
-              and member.user_id <> root_plan.user_id
-              -- The plan that would be shared is running.
-              and root_plan.bound_to_user_id is null
-              and (
-                    (root_plan.plan = 'lifetime' and root_plan.status = 'active')
-                    or (
-                        root_plan.plan <> 'free'
-                        and root_plan.status in ('active', 'trialing', 'past_due')
-                        and coalesce(
-                            root_plan.current_period_end,
-                            root_plan.trial_end
-                        ) > now()
-                    )
-                )
-              -- The member borrows no plan and has no running plan or trial.
-              and own.bound_to_user_id is null
-              and not coalesce(
-                    (own.plan = 'lifetime' and own.status = 'active')
-                    or (
-                        own.plan <> 'free'
-                        and own.status in ('active', 'trialing', 'past_due')
-                        and coalesce(own.current_period_end, own.trial_end)
-                            > now()
-                    ),
-                    false
-                )
-            order by member.user_id, member.joined_at, member.created_at,
-                member.household_id
-        ) candidate
-        order by candidate.joined_at, candidate.created_at, candidate.user_id
+    -- A member bound in one round may own a Space whose members can share the
+    -- plan from then on, so the search repeats while it still binds someone.
     loop
-        begin
-            if public.bind_user_to_household_subscription(
-                v_member.user_id,
-                v_member.household_id
-            ) then
-                v_bound := v_bound + 1;
-            else
+        v_round := v_round + 1;
+        v_bound_in_round := 0;
+        v_refused := 0;
+
+        for v_member in
+            select candidate.user_id, candidate.household_id
+            from (
+                select distinct on (member.user_id)
+                    member.user_id,
+                    member.household_id,
+                    member.joined_at,
+                    member.created_at
+                from public.household_members member
+                join public.households space on space.id = member.household_id
+                left join public.subscriptions owner_plan
+                  on owner_plan.user_id = space.owner_id
+                join public.subscriptions root_plan
+                  on root_plan.user_id
+                    = coalesce(owner_plan.bound_to_user_id, space.owner_id)
+                left join public.subscriptions own on own.user_id = member.user_id
+                where member.user_id <> space.owner_id
+                  and member.user_id <> root_plan.user_id
+                  -- The plan that would be shared is running.
+                  and root_plan.bound_to_user_id is null
+                  and (
+                        (root_plan.plan = 'lifetime' and root_plan.status = 'active')
+                        or (
+                            root_plan.plan <> 'free'
+                            and root_plan.status in ('active', 'trialing', 'past_due')
+                            and coalesce(
+                                root_plan.current_period_end,
+                                root_plan.trial_end
+                            ) > now()
+                        )
+                    )
+                  -- The member borrows no plan and has no running plan or trial.
+                  and own.bound_to_user_id is null
+                  and not coalesce(
+                        (own.plan = 'lifetime' and own.status = 'active')
+                        or (
+                            own.plan <> 'free'
+                            and own.status in ('active', 'trialing', 'past_due')
+                            and coalesce(own.current_period_end, own.trial_end)
+                                > now()
+                        ),
+                        false
+                    )
+                order by member.user_id, member.joined_at, member.created_at,
+                    member.household_id
+            ) candidate
+            order by candidate.joined_at, candidate.created_at, candidate.user_id
+        loop
+            begin
+                if public.bind_user_to_household_subscription(
+                    v_member.user_id,
+                    v_member.household_id
+                ) then
+                    v_bound_in_round := v_bound_in_round + 1;
+                else
+                    v_refused := v_refused + 1;
+                end if;
+            exception when others then
                 v_refused := v_refused + 1;
-            end if;
-        exception when others then
-            v_refused := v_refused + 1;
-            raise warning 'shared Plus repair: member % of Space % was not bound: % (%)',
-                v_member.user_id, v_member.household_id, sqlerrm, sqlstate;
-        end;
+                raise warning 'shared Plus repair: member % of Space % was not bound: % (%)',
+                    v_member.user_id, v_member.household_id, sqlerrm, sqlstate;
+            end;
+        end loop;
+
+        v_bound := v_bound + v_bound_in_round;
+        exit when v_bound_in_round = 0 or v_round >= 5;
     end loop;
 
     raise notice 'shared Plus repair: % members bound, % left as they were', v_bound, v_refused;
