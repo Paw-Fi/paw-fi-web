@@ -86,6 +86,15 @@ function harness(endpoint, options = {}) {
       calls.push({ name, body });
       if (options.rpcError)
         return { data: null, error: { message: "private details" } };
+      if (name === "increment_invite_reminder_tracking") {
+        const reminded = (options.reminderInvites ?? []).find(
+          (row) => row.id === body.p_invite_id,
+        );
+        if (!reminded) return { data: false, error: null };
+        reminded.reminder_count += 1;
+        reminded.last_reminder_sent_at = new Date().toISOString();
+        return { data: true, error: null };
+      }
       return {
         data:
           name === "bind_user_to_household_subscription"
@@ -182,7 +191,16 @@ function harness(endpoint, options = {}) {
         if (table === "household_members" && endpoint.includes("reminders"))
           return { data: options.creators ?? [], error: null };
         if (table === "users" && endpoint.includes("reminders"))
-          return { data: [{ id: inviterId, full_name: "山田" }], error: null };
+          return {
+            data: [
+              {
+                id: inviterId,
+                full_name: "山田",
+                email: "inviter@example.com",
+              },
+            ],
+            error: null,
+          };
         const defaults = {
           invites: options.invite ?? invite,
           households: {
@@ -224,7 +242,7 @@ function harness(endpoint, options = {}) {
     // Real: records the verified user in the request scope (none here).
     "../shared/edge-error-request-scope.ts": edgeErrorRequestScope,
     "../shared/email-service.ts": {
-      sendEmail: async () => ({ success: true }),
+      sendEmail: options.sendEmail ?? (async () => ({ success: true })),
     },
     "../shared/email-html-to-text.ts": { htmlToText: (value) => value },
     "../shared/email-layout.ts": {
@@ -244,7 +262,10 @@ function harness(endpoint, options = {}) {
     "../shared/user-display-name.ts": {
       resolveUserDisplayName: (name) => name,
     },
-    "../shared/email-templates.ts": {},
+    "../shared/email-templates.ts": {
+      inviteReminderInviteeTemplate: () => ({ subject: "for the invitee" }),
+      inviteReminderInviterTemplate: () => ({ subject: "for the inviter" }),
+    },
   };
   const source = readFileSync(
     new URL(`../supabase/functions/${endpoint}/index.ts`, import.meta.url),
@@ -572,6 +593,40 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
   });
   assert.equal((await failed.asScheduledJob()).status, 500);
   assert.equal(failed.notifications.length, 0);
+});
+
+test("an invitee is reminded once, also when the inviter's copy cannot be sent", async () => {
+  for (const [refused, firstRun, secondRun] of [
+    ["inviter@example.com", ["ana@example.com", "inviter@example.com"], []],
+    // The invitee's own email did not leave: the next run tries it again.
+    ["ana@example.com", ["ana@example.com"], ["ana@example.com"]],
+  ]) {
+    const sent = [];
+    const h = harness("households-process-invite-reminders", {
+      reminderInvites: [
+        {
+          ...invite,
+          is_reusable: false,
+          invited_user_id: null,
+          invited_email: "ana@example.com",
+          created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
+          reminder_count: 0,
+          last_reminder_sent_at: null,
+        },
+      ],
+      creators: [{ household_id: householdId, user_id: inviterId }],
+      sendEmail: async ({ to }) => {
+        sent.push(to);
+        return to === refused
+          ? { success: false, error: "address refused" }
+          : { success: true };
+      },
+    });
+    assert.equal((await h.asScheduledJob()).status, 200);
+    assert.deepEqual(sent.splice(0), firstRun);
+    assert.equal((await h.asScheduledJob()).status, 200);
+    assert.deepEqual(sent, secondRun, `${refused} refused`);
+  }
 });
 
 test("validation expiry is read-only and never overwrites a concurrent lifecycle change", async () => {

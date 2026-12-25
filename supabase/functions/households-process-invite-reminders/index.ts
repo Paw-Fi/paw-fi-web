@@ -398,10 +398,12 @@ async function createReminderNotifications(
           recipientUserId: invite.inviter_id,
         });
 
+        // The invitee has the reminder by now: failing here would send it to
+        // them again at every run. sendEmail has reported the lost copy.
         if (!inviterSend.success) {
-          throw new Error(
-            `Failed to send inviter reminder email: ${inviterSend.error}`,
-          );
+          console.error("Inviter's copy of an invite reminder was not sent", {
+            inviteId: invite.id,
+          });
         }
       }
     }
