@@ -44,6 +44,7 @@ import {
   openCategoryResolverSession,
 } from "../shared/category-resolution.ts";
 import {
+  hasTaughtCategory,
   normalizeBatchCategory,
   normalizeBatchDateInput,
   normalizeBatchTransactionInput,
@@ -203,7 +204,7 @@ interface PreparedTransactionRecord {
   seriesId?: string | null;
   /** Other categories an earlier import can have stored this row with. */
   earlierCategories: string[];
-  /** The category is one the user taught, not the one the file leads to. */
+  /** The user taught a category for this shop, whichever it is. */
   isTaught: boolean;
 }
 
@@ -873,7 +874,11 @@ export async function saveTransactionsBatchInternal(
       categoryAlreadyResolved: tx.categoryAlreadyResolved === true,
       modelChoseCategory: authResult.isInternalService && !isUserFileImport,
     } as const;
-    let resolvedCategory: { category: string; usedFallback: boolean };
+    let resolvedCategory: {
+      category: string;
+      usedFallback: boolean;
+      origin?: string;
+    };
     if (categoryResolver) {
       const resolution = await resolveBatchCategoryWithResolver({
         ...categoryInput,
@@ -904,7 +909,12 @@ export async function saveTransactionsBatchInternal(
       ...categoryInput,
       ctx: untaughtCategoryContext,
     }).category;
-    const isTaught = untaughtCategory !== effectiveCategory;
+    // Also when the category taught now is the one the file leads to: only the
+    // stored rows still tell the one taught in between.
+    const isTaught =
+      untaughtCategory !== effectiveCategory ||
+      resolvedCategory.origin === "preference" ||
+      hasTaughtCategory(categoryInput);
     const earlierCategories = [
       untaughtCategory,
       ...(tx.type !== "income" &&

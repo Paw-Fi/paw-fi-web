@@ -31,7 +31,7 @@ const databaseKey = (row) =>
 // lists the stored rows instead, with the rows and request keys asked.
 const earlierAttempt = (rows, keys) => [{ user_id: OWNER, import_request_key: keys[0], semantic_key: databaseKey(rows[0]) }];
 
-async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0, taught = [], storedThatDay = [] } = {}) {
+async function resend(body, headers, { calls = [], stored = earlierAttempt, receiptIndex = 0, taught = [], storedThatDay = [], resolver = "off" } = {}) {
   let next = 500;
   const db = scriptedSupabase((request) => {
     if (request.kind === "auth") return { data: { user: { id: OWNER } }, error: null };
@@ -63,7 +63,11 @@ async function resend(body, headers, { calls = [], stored = earlierAttempt, rece
     }
     if (request.kind === "rpc") return { data: null, error: null };
     if (request.name === "users") return { data: { full_name: "Ana" }, error: null };
-    if (request.name === "user_category_preferences") return { data: taught, error: null };
+    if (request.name === "user_category_preferences") return { data: Array.isArray(taught) ? taught : (taught[request.name] ?? []), error: null };
+    if (request.name === "user_classification_preferences") {
+      const rows = taught[request.name] ?? [];
+      return { data: rows, error: null, count: rows.length };
+    }
     if (request.name === "user_contacts" && request.operation === "select")
       return { data: { id: "contact-1", user_id: OWNER, preferred_currency: "KRW" }, error: null };
     if (request.name === "expenses" && request.operation === "select") {
@@ -85,7 +89,7 @@ async function resend(body, headers, { calls = [], stored = earlierAttempt, rece
   });
   const f = await loadModule("save-transactions-batch/index.ts", {
     stubs: { [SUPABASE_JS]: { createClient: db.createClient } },
-    env,
+    env: { ...env, CATEGORY_RESOLVER_MODE: resolver },
   });
   const result = await f.exports.saveTransactionsBatchInternal(
     new Request("https://example.invalid/save-transactions-batch", { method: "POST", headers }),
@@ -262,3 +266,38 @@ test("a payment is recognised under the category its shop was taught before the 
     [3, true, "-"],
   ]);
 });
+
+for (const [resolver, table] of [["off", "user_category_preferences"], ["on", "user_classification_preferences"]])
+  test(`also when the category taught now is the file's own (category resolver ${resolver})`, async () => {
+    // Taught "childcare" before the first file, then back to "groceries", which the file says too.
+    const shop = { ...ride, amount: 12, currency: "EUR", date: "2026-11-03", description: "Kita Löwenzahn", category: "groceries" };
+    const childcare = { id: STORED, date: shop.date, amount_cents: 1200, category: "childcare" };
+    const verdicts = await resend({
+      ...workerBody,
+      transactions: [
+        { ...ride, date: "2026-11-01" }, // the harness answers the first row as a replay
+        shop,
+        shop, // bought twice that day; one was stored
+      ].map((row, index) => ({ ...row, idempotencyKey: `file-import-v1:${JOB}:${index}` })),
+    }, workerHeaders, {
+      resolver,
+      taught: {
+        [table]: [{
+          id: JOB, transaction_type: "expense", category_name: "groceries",
+          match_key: "kita löwenzahn", use_count: 2, last_used_at: "2026-11-20T00:00:00Z", is_user_confirmed: true,
+          user_id: OWNER, household_id: null, anchor_kind: "description", anchor_key: "kita löwenzahn", merchant_id: null,
+          updated_at: "2026-11-20T00:00:00Z",
+        }],
+      },
+      storedThatDay: [childcare],
+      stored: (rows) => {
+        const row = rows.find(({ amount_cents }) => amount_cents === 1200);
+        return row ? [{ user_id: OWNER, import_request_key: null, semantic_key: databaseKey({ ...row, ...childcare }) }] : [];
+      },
+    });
+    assert.deepEqual(verdicts, [
+      [0, false, "request"],
+      [1, false, "semantic"],
+      [2, true, "-"],
+    ]);
+  });

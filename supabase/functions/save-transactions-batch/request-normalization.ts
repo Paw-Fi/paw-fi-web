@@ -5,6 +5,7 @@ import {
   resolveCategory,
 } from "../shared/category-resolution.ts";
 import { normalizeCalendarDateString } from "../shared/date-normalization.ts";
+import { matchConfirmedCategoryPreference } from "../shared/user-categories.ts";
 
 export type BatchTransactionType = "expense" | "income";
 
@@ -115,6 +116,22 @@ export function resolveBatchCategoryForStorage(input: {
     category: resolvedCategory,
     usedFallback: normalizedCategory.usedFallback,
   };
+}
+
+/** Whether the user taught a category for this shop, whichever it is. */
+export function hasTaughtCategory(input: {
+  description?: unknown;
+  merchant?: unknown;
+  transactionType: BatchTransactionType;
+  ctx: CategoryContext;
+}): boolean {
+  return (
+    matchConfirmedCategoryPreference({
+      description: resolvePreferenceSourceText(input),
+      transactionType: input.transactionType,
+      preferences: input.ctx.confirmedPreferences ?? [],
+    }) !== null
+  );
 }
 
 /**
