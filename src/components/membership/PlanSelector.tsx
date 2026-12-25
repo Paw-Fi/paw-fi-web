@@ -110,10 +110,12 @@ export function PlanSelector({
     }
   }, [previewError, resetPreview, t]);
 
-  // Handle mutation errors
+  // Handle mutation errors. The membership page reports a refused Cancel or
+  // Resume itself: the sentence is the toast's id, so it is on screen once.
   useEffect(() => {
     if (mutationError) {
-      toast.error(mutationError.message || t("update_failed"));
+      const message = mutationError.message || t("update_failed");
+      toast.error(message, { toastId: message });
       setShowConfirmDialog(false);
     }
   }, [mutationError, t]);

@@ -109,15 +109,54 @@ const load = (path, modules) => {
   return exports;
 };
 
+/** The real plan cards with what the page hands them: drawn once, then their effects run. */
+function showPlanCards(props, toast) {
+  const effects = [];
+  const { PlanSelector } = load("components/membership/PlanSelector.tsx", {
+    react: {
+      useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
+      useEffect: (run) => effects.push(run),
+      useMemo: (make) => make(),
+      useCallback: (run) => run,
+    },
+    "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "fragment" },
+    "framer-motion": { AnimatePresence: "presence", motion: { div: "div" } },
+    "react-toastify": { toast },
+    "@tanstack/react-router": { useNavigate: () => () => {} },
+    "@/data/pricing-plans": { getPlanOptions: () => [] },
+    "@/lib/regional-pricing": { detectRegionalPricingCountry: () => "US", getMembershipPriceLabels: () => ({}) },
+    "@/utils/subscription": { isSystemGrantedFreeTrialUser: () => false },
+    "@/i18n/react": { useT: translator, useLocale: () => "en", useLocalized: (value) => value },
+    "@/i18n/locales": { getLocaleInfo: () => ({ intl: "en-US" }), lowerInSentence: (text) => text },
+    "./SubscriptionDetails": { getPlanLabel: (plan) => plan },
+    "./PlanChangeConfirmationDialog": { PlanChangeConfirmationDialog: "confirmation" },
+  });
+  PlanSelector(props);
+  for (const run of effects) run();
+}
+
 /**
  * The membership page of this account, after the person has acted on it:
  * the messages it showed, and the failures it handed to the plan cards, which
  * show a failure's own message (PlanSelector.tsx, `previewError.message`).
+ * With `planCardsOpen` the plan cards are the open tab and show theirs too.
  */
-async function onTheMembershipPage(user, act) {
+async function onTheMembershipPage(user, act, { planCardsOpen = false } = {}) {
   const toasts = [];
   const handedToPlanCards = [];
   const reviews = [];
+  // Like react-toastify: a message whose id is still on screen is not shown a second time.
+  const onScreen = new Set();
+  const toast = Object.fromEntries(
+    ["info", "error", "success"].map((kind) => [kind, (message, options) => {
+      if (onScreen.has(options?.toastId)) return;
+      if (options?.toastId !== undefined) onScreen.add(options.toastId);
+      toasts.push(`${kind}: ${message}`);
+    }]),
+  );
+  // Like react-query: a mutation keeps its last failure, and the page reads it when it is drawn again.
+  const failures = [];
+  let mutation = 0;
   const hook = load("hooks/use-subscription.ts", {
     "@tanstack/react-query": {
       useQueryClient: () => ({ setQueryData() {}, invalidateQueries: async () => {} }),
@@ -126,18 +165,20 @@ async function onTheMembershipPage(user, act) {
         isLoading: false, isSuccess: true, error: null,
       }),
       useMutation: ({ mutationFn, onSuccess, onError }) => {
+        const nth = mutation++;
         const mutateAsync = async (variables) => {
           try {
             const result = await mutationFn(variables);
             await onSuccess?.(result, variables);
             return result;
           } catch (error) {
+            failures[nth] = error;
             onError?.(error);
             throw error;
           }
         };
         return {
-          isPending: false, error: null, data: undefined, reset() {}, mutateAsync,
+          isPending: false, error: failures[nth] ?? null, data: undefined, reset() {}, mutateAsync,
           // Like react-query's mutate: a failure is kept for the page instead of thrown.
           mutate: (variables) => reviews.push(mutateAsync(variables).catch((error) => handedToPlanCards.push(error.message))),
         };
@@ -166,9 +207,7 @@ async function onTheMembershipPage(user, act) {
     react: { useState: (initial) => [initial, () => {}] },
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "fragment" },
     "framer-motion": { AnimatePresence: "presence", motion: { div: "div" } },
-    "react-toastify": {
-      toast: Object.fromEntries(["info", "error", "success"].map((kind) => [kind, (message) => toasts.push(`${kind}: ${message}`)])),
-    },
+    "react-toastify": { toast },
     "@/contexts/auth-context": { useAuth: () => ({ user: { id: USER } }) },
     "@/hooks/use-subscription": hook,
     "@/i18n/react": { useT: translator, useLocale: () => "en" },
@@ -181,10 +220,15 @@ async function onTheMembershipPage(user, act) {
     if (!node?.props) return undefined;
     return matches(node) ? node : find(node.props.children, matches);
   };
-  const page = MembershipDashboard();
+  const draw = () => {
+    mutation = 0;
+    return MembershipDashboard();
+  };
+  const page = draw();
   // What the page does not report itself is not reported at all.
   await Promise.resolve(act((matches) => find(page, matches))).catch(() => {});
   await Promise.all(reviews);
+  if (planCardsOpen) showPlanCards(find(draw(), (node) => node.type === "PlanSelector").props, toast);
   return { toasts, handedToPlanCards };
 }
 
@@ -229,6 +273,13 @@ test("the membership page tells an App Store subscriber who cancels to do it in 
 test("the membership page tells an App Store subscriber who takes back a cancellation to do it in the store", async () => {
   const user = account({ provider: "app_store", cancel_at_period_end: true });
   assert.deepEqual((await onTheMembershipPage(user, resume)).toasts, [`error: ${IN_THE_STORE}`]);
+});
+
+test("with the plan cards open, an App Store subscriber who takes back a cancellation is told once, not twice", async () => {
+  // "Resume" sits above the tabs: the page reports the refusal, and so do the open plan cards.
+  const user = account({ provider: "app_store", cancel_at_period_end: true });
+  const { toasts } = await onTheMembershipPage(user, resume, { planCardsOpen: true });
+  assert.deepEqual(toasts, [`error: ${IN_THE_STORE}`]);
 });
 
 test("the plan cards tell a Play Store subscriber who reviews another billing period to do it in the store", async () => {

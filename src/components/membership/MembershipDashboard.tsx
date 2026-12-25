@@ -162,10 +162,14 @@ export function MembershipDashboard() {
       });
   };
 
-  /** A store purchase cannot be managed here; the person is told where. */
+  /**
+   * A store purchase cannot be managed here; the person is told where. The
+   * plan cards report the same failure when they are open: the sentence is
+   * the toast's id, so it is on screen once.
+   */
   const showManagedInStore = (error: unknown) => {
     if (!(error instanceof SubscriptionManagedInStoreError)) return false;
-    toast.error(error.message);
+    toast.error(error.message, { toastId: error.message });
     return true;
   };
 
