@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 import { VitePluginRadar } from "vite-plugin-radar";
 import tailwindcss from "@tailwindcss/vite";
 import { i18nPlugin } from "./src/i18n/vite-plugin";
+import { securityHeaders } from "./src/middleware/security-headers";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -203,6 +204,7 @@ export default defineConfig(({ command, isSsrBuild }) => {
       nitro({
         config: {
           preset: "node-server",
+          routeRules: { "/**": { headers: securityHeaders } },
           logLevel: 1,
           logging: {
             compressedSizes: false,

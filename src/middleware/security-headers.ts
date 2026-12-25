@@ -1,62 +1,18 @@
 /**
- * Security headers middleware for production deployment
+ * Sent with every page and file of the website (the route rule in
+ * vite.config.ts). They replace a header of the same name that a page sets
+ * itself, so only headers belong here that are right for every page:
+ * - browsers use HTTPS from the first request on, for this host;
+ * - a file is only used as the type it is sent as;
+ * - no other site can show Moneko's pages inside its own.
+ * A content security policy is not among them: one that misses an address
+ * Stripe, the sign-in or the analytics needs would break them.
  */
-export function securityHeadersMiddleware(request: Request): Response | null {
-  // Only apply security headers in production
-  if (process.env.NODE_ENV !== "production") {
-    return null;
-  }
-
-  const url = new URL(request.url);
-  const headers = new Headers();
-
-  // Strict-Transport-Security header
-  headers.set(
-    "Strict-Transport-Security",
-    "max-age=31536000; includeSubDomains; preload",
-  );
-
-  // Content Security Policy
-  headers.set(
-    "Content-Security-Policy",
-    [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: https: blob:",
-      "connect-src 'self' https://api.supabase.co https://*.supabase.co https://www.google-analytics.com https://www.reddit.com https://reddit.com https://api.reddit.com",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-    ].join("; "),
-  );
-
-  // X-Content-Type-Options
-  headers.set("X-Content-Type-Options", "nosniff");
-
-  // X-Frame-Options
-  headers.set("X-Frame-Options", "DENY");
-
-  // X-XSS-Protection
-  headers.set("X-XSS-Protection", "1; mode=block");
-
-  // Referrer-Policy
-  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-
-  // Permissions-Policy
-  headers.set(
-    "Permissions-Policy",
-    ["camera=()", "microphone=()", "geolocation=()", "interest-cohort=()"].join(
-      ", ",
-    ),
-  );
-
-  return new Response(null, {
-    status: 200,
-    headers,
-  });
-}
+export const securityHeaders = {
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+};
 
 /**
  * Cache headers middleware for static assets
