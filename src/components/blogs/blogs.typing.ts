@@ -32,4 +32,6 @@ export interface BlogAuthor {
       keywords?: string;
     };
   }
-  
+
+/** An article without its text, for lists and cards. */
+export type BlogSummary = Omit<Blog, "content" | "seo">;

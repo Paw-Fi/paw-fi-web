@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Blog } from "@/components/blogs/blogs.typing";
+import { BlogSummary } from "@/components/blogs/blogs.typing";
 import { BlogCard } from "./blog-card";
 
 interface BlogMasonryGridProps {
-  blogs: Blog[];
+  blogs: BlogSummary[];
 }
 
 export function BlogMasonryGrid({ blogs }: BlogMasonryGridProps) {
@@ -44,7 +44,7 @@ export function BlogMasonryGrid({ blogs }: BlogMasonryGridProps) {
       : blogs;
       
     // Create arrays for each column
-    const columns: Blog[][] = Array.from({ length: columnCount }, () => []);
+    const columns: BlogSummary[][] = Array.from({ length: columnCount }, () => []);
     
     // Distribute regular blogs across columns
     regularBlogs.forEach((blog, index) => {

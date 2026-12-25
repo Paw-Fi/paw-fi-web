@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, useMemo } from "react";
+import { Suspense, lazy } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -31,10 +31,15 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { findStaticBlogBySlug, loadStaticBlogs } from "@/lib/static-blogs";
+import {
+  findRelatedBlogs,
+  findStaticBlogBySlug,
+  loadStaticBlogs,
+} from "@/lib/static-blogs";
 import {
   fetchSubredditBlogBySlug,
   fetchSubredditBlogs,
+  isRedditBlogSlug,
 } from "@/services/reddit-blog-service";
 import { useLocale, useT } from "@/i18n/react";
 import { getLocaleInfo } from "@/i18n/locales";
@@ -49,21 +54,21 @@ const Markdown = lazy(() =>
 export const Route = createFileRoute("/blogs/$blogId")({
   component: BlogDetailPage,
   loader: async ({ params }) => {
-    try {
-      const redditBlogs = await fetchSubredditBlogs();
-      const redditBlog = redditBlogs.find(
-        (blog) => blog.slug === params.blogId,
-      );
-      if (redditBlog) {
-        return { blog: redditBlog, allBlogs: redditBlogs };
+    if (isRedditBlogSlug(params.blogId)) {
+      try {
+        const redditBlogs = await fetchSubredditBlogs();
+        const redditBlog =
+          redditBlogs.find((blog) => blog.slug === params.blogId) ??
+          (await fetchSubredditBlogBySlug(params.blogId));
+        if (redditBlog) {
+          return {
+            blog: redditBlog,
+            relatedBlogs: findRelatedBlogs(redditBlog, redditBlogs),
+          };
+        }
+      } catch (_error) {
+        // Fall through to static content if Reddit API is unavailable.
       }
-
-      const fallbackRedditBlog = await fetchSubredditBlogBySlug(params.blogId);
-      if (fallbackRedditBlog) {
-        return { blog: fallbackRedditBlog, allBlogs: redditBlogs };
-      }
-    } catch (_error) {
-      // Fall through to static content if Reddit API is unavailable.
     }
 
     const [staticBlogs, staticBlog] = await Promise.all([
@@ -74,7 +79,10 @@ export const Route = createFileRoute("/blogs/$blogId")({
       throw new Response("Not Found", { status: 404 });
     }
 
-    return { blog: staticBlog, allBlogs: staticBlogs };
+    return {
+      blog: staticBlog,
+      relatedBlogs: findRelatedBlogs(staticBlog, staticBlogs),
+    };
   },
   head: ({ match, loaderData }) => {
   const t = getT(match.context.locale, "blogs_blogId");
@@ -114,19 +122,9 @@ export const Route = createFileRoute("/blogs/$blogId")({
 function BlogDetailPage() {
   const t = useT("blogs_blogId");
   const locale = useLocale();
-  const { blog, allBlogs } = Route.useLoaderData();
+  const { blog, relatedBlogs } = Route.useLoaderData();
   const navigate = useNavigate();
   const pageUrl = getCanonicalUrl(`/blogs/${blog.slug}`);
-  const relatedBlogs = useMemo(() => {
-    const tagIds = blog.tags?.map((tag) => tag.id) || [];
-    return allBlogs
-      .filter(
-        (candidate) =>
-          candidate.id !== blog.id &&
-          candidate.tags?.some((tag) => tagIds.includes(tag.id)),
-      )
-      .slice(0, 3);
-  }, [allBlogs, blog]);
 
   // Calculate word count for schema
   const wordCount = blog.content.trim().split(/\s+/).length;

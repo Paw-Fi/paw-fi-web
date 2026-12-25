@@ -2,13 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faClock, faTag } from "@fortawesome/free-solid-svg-icons";
-import { Blog } from "@/components/blogs/blogs.typing";
+import { BlogSummary } from "@/components/blogs/blogs.typing";
 import { formatDate } from "@/utils/date-utils";
 import { OptimizedImage } from "@/components/seo/optimized-image";
 import { useT } from "@/i18n/react";
 
 interface BlogCardProps {
-  blog: Blog & {
+  blog: BlogSummary & {
     isExtraFeatured?: boolean;
   };
   index: number;
