@@ -539,6 +539,9 @@ serve(withEdgeErrorReporting("verify-iap-purchase", async (req: Request) => {
       // Stripe. A paused trial gives no access and charges nothing; it is
       // canceled once the purchase is saved.
       (existingSub as any)?.plan !== "free" &&
+      // The row of a bound account is a copy of the owner's plan. Whether that
+      // plan still runs is asked below.
+      !(existingSub as any)?.bound_to_user_id &&
       ["active", "trialing", "past_due"].includes(
         String((existingSub as any)?.status || ""),
       ) &&

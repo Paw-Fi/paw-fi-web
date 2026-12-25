@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { loadModule, scriptedSupabase, SUPABASE_JS } from "./verify-harness.mjs";
 
 const USER = "11111111-1111-4111-8111-111111111111";
+const OWNER = "22222222-2222-4222-8222-222222222222";
 const PRODUCT = "io.moneko.plus.monthly";
 const APPLE = "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
 const STRIPE = "https://esm.sh/stripe@13.10.0";
@@ -25,7 +26,7 @@ const transaction = {
 };
 
 /** The account, and everything that happened to it and at Stripe, in order. */
-function account(subscription, { cancel = () => ({}), saveFails = false } = {}) {
+function account(subscription, { cancel = () => ({}), saveFails = false, owner = null } = {}) {
   const events = [];
   const reports = [];
   const state = { row: subscription && { ...subscription } };
@@ -40,7 +41,10 @@ function account(subscription, { cancel = () => ({}), saveFails = false } = {}) 
     }
     if (request.name === "user_stripe_mapping") return { data: { user_id: USER }, error: null };
     if (request.name === "subscriptions") {
-      if (request.operation === "select") return { data: state.row ? { ...state.row } : null, error: null };
+      if (request.operation === "select") {
+        const row = request.filters.some(([, , value]) => value === OWNER) ? owner : state.row;
+        return { data: row ? { ...row } : null, error: null };
+      }
       if (saveFails) return { data: null, error: { message: "database unavailable" } };
       state.row = { ...state.row, ...JSON.parse(JSON.stringify(request.value)) };
       events.push(`saved ${state.row.provider} ${state.row.plan} ${state.row.status}`);
@@ -178,6 +182,30 @@ test("someone who lost their shared Plus can buy their own", async () => {
   assert.equal((await user.buy()).status, 200);
   hasIphonePlus(user);
   assert.deepEqual(user.events, ["saved app_store plus active"]);
+});
+
+/** What sharing writes on the member's row: a copy of the owner's plan, nothing of their own at Stripe. */
+const shares = (plan) => ({
+  ...plan, id: "row", user_id: USER, bound_to_user_id: OWNER, stripe_subscription_id: null, stripe_customer_id: null,
+});
+
+test("someone still bound to a shared trial that has ended can buy their own", async () => {
+  // Such a trial ends without a notice, so the member's row keeps saying "trialing".
+  const owner = { ...pausedTrial, user_id: OWNER, status: "trialing", stripe_subscription_id: null, stripe_customer_id: null };
+  const user = account(shares(owner), { owner });
+  const reply = await user.buy();
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  hasIphonePlus(user);
+  assert.equal(user.state.row.bound_to_user_id, null);
+  assert.deepEqual(user.events, ["saved app_store plus active"]);
+});
+
+test("while the shared plan runs, a purchase is refused and nothing changes", async () => {
+  const owner = { ...pausedTrial, user_id: OWNER, status: "active", current_period_end: new Date(Date.now() + 30 * DAY).toISOString() };
+  const user = account(shares(owner), { owner });
+  const reply = await user.buy();
+  assert.deepEqual([reply.status, reply.body.code], [400, "BOUND_TO_HOUSEHOLD"]);
+  assert.deepEqual([user.events, user.state.row.bound_to_user_id], [[], OWNER]);
 });
 
 for (const status of ["active", "trialing", "past_due"]) {
