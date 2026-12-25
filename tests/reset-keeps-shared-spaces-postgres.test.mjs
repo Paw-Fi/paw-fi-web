@@ -462,6 +462,27 @@ test("a reset keeps a Personal entry whose split counts in a Space, without its 
   assert.equal(await count(db, "expenses", Object.values(entries)), 0);
 });
 
+test("a reset looks up which entries were settled once per step, not once per entry", async (t) => {
+  const db = await fullSchema(t, RESET);
+  const U = await createUser(db);
+  await grantPlus(db, U);
+  const alone = await createSpace(db, U, [], "Mine");
+  // Each names only U, so nobody owes anything, but a settlement could be recorded for it.
+  for (let i = 0; i < 5; i++) await split(db, alone, await expense(db, U, alone), U, { [U]: 3000 });
+  for (let i = 0; i < 20; i++) await expense(db, U, null);
+
+  await db.exec("set track_functions = 'all'; begin");
+  try {
+    const [{ reset }] = await asUser(db, U, "select public.reset_user_financial_data() reset");
+    assert.equal(reset.success, true, JSON.stringify(reset));
+    const { calls } = await one(db, "select sum(calls) calls from pg_stat_xact_user_functions where funcname = 'expenses_with_settlement_activity_v1'");
+    // The outer function and the core each ask for the entries that stay.
+    assert.equal(Number(calls), 2);
+  } finally {
+    await db.exec("rollback; reset track_functions");
+  }
+});
+
 test("deleting an account removes the user's entries also where a former member owes them", async (t) => {
   const { db, U, F, leave } = await formerMemberWorld(t);
   await leave();

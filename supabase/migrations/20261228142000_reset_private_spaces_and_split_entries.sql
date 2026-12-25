@@ -1,4 +1,4 @@
--- "Reset my data": two corrections. It clears Personal and the Spaces nobody
+-- "Reset my data": three corrections. It clears Personal and the Spaces nobody
 -- else is in (20261226030000).
 --
 -- 1. A Private Space loses its wallets and bank connections too (owner
@@ -20,6 +20,10 @@
 --    entries. The rule is the one for the cleared Spaces: somebody owes a
 --    part, or a settlement is recorded. The Personal wallets go all the same,
 --    so such an entry stays without one.
+--
+-- 3. The helper that finds the entries that stay looks up the settlements once.
+--    It did so again for every entry, which for the people with the most split
+--    entries would have taken many minutes, longer than a reset may run.
 --
 -- The three functions are the ones of 20261226030000, word for word, with
 -- these changes only. 20261228221000 repeats the two long ones without the old
@@ -61,7 +65,8 @@ as $$
   select coalesce(array_agg(own.id), '{}'::uuid[])
   from own
   where own.is_owed
-    or own.id = any(public.expenses_with_settlement_activity_v1(array(
+    -- As a subquery it is worked out once, not again for every entry.
+    or own.id in (select unnest(public.expenses_with_settlement_activity_v1(array(
       -- Only these can have any.
       select other.id
       from own other
@@ -78,7 +83,7 @@ as $$
           where cutover.expense_id is not null
         )
       )
-    )));
+    ))));
 $$;
 revoke all on function public.financial_reset_kept_expense_ids_v1(uuid, uuid[])
   from public, anon, authenticated, service_role;
