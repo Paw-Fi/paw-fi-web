@@ -843,7 +843,7 @@ export const helpCenterData: FAQCategory[] = [
         id: "refund-policy",
         question: "What is Moneko's refund policy?",
         answer:
-          "We offer a 14-day money-back guarantee for all new Premium subscriptions. If you are not satisfied with the service for any reason within the first 14 days of your initial purchase, you can request a full refund by contacting our support team. Refunds are not typically offered for subscription renewals, but we review requests on a case-by-case basis.",
+          "We offer a 14-day money-back guarantee for all new Plus subscriptions and a 30-day money-back guarantee for Lifetime. If you are not satisfied with the service for any reason within that time after your initial purchase, you can request a full refund by contacting our support team. Refunds are not typically offered for subscription renewals, but we review requests on a case-by-case basis.",
         category: "account-subscription",
         keywords: [
           "refund",
