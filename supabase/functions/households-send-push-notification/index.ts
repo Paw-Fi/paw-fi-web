@@ -21,6 +21,10 @@ import {
 } from "../shared/currency-symbols.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
 import { notificationTemplate } from "../shared/email-templates.ts";
+import {
+  getInviteReminderDelivery,
+  isInviteReminder,
+} from "../shared/invite-reminders.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
 import { getLocalTimeMinutes, isInQuietHours } from "../shared/timezone.ts";
@@ -1233,6 +1237,41 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
           JSON.stringify({
             success: true,
             skipped: "recurring_no_longer_deliverable",
+          }),
+          {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+    }
+
+    if (isInviteReminder(event_type)) {
+      const delivery = await getInviteReminderDelivery(
+        supabase,
+        payload.invite_id,
+        contact?.preferred_timezone,
+      );
+      if (delivery !== "send") {
+        const now = new Date().toISOString();
+        await supabase
+          .from("notification_events")
+          .update({
+            processing_started_at: null,
+            ...(delivery === "closed"
+              ? {
+                  is_sent: true,
+                  sent_at: now,
+                  delivery_error: "Invitation no longer open",
+                }
+              : { retry_count: 1, last_retry_at: now }),
+          })
+          .eq("id", notification_event_id);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            skipped:
+              delivery === "closed" ? "invitation_closed" : "Quiet hours",
           }),
           {
             status: 200,

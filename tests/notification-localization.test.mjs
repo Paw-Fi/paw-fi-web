@@ -14,6 +14,7 @@ import {
 import { buildLogExpenseReminderMessage } from "../supabase/functions/shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../supabase/functions/shared/recurring-reminder-notification.ts";
 import * as currency from "../supabase/functions/shared/currency-symbols.ts";
+import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
 import * as delivery from "../supabase/functions/shared/notification-delivery.ts";
 import * as specialMessages from "../supabase/functions/shared/notification-special-messages.ts";
 import * as timezone from "../supabase/functions/shared/timezone.ts";
@@ -75,6 +76,7 @@ export function loadEndpoint(name, {
       if (path.endsWith("recurring-reminder-notification.ts")) {
         return { buildRecurringReminderNotification };
       }
+      if (path.endsWith("/invite-reminders.ts")) return inviteReminders;
       if (path.endsWith("currency-symbols.ts")) return currency;
       if (path.endsWith("notification-delivery.ts")) return delivery;
       if (path.endsWith("notification-special-messages.ts")) {
@@ -842,17 +844,17 @@ test("invitation reminders queue distinct recipients and original payloads for d
     household_id: payload.household_id,
     household_name: payload.household_name,
     inviter_id: "fr-user",
-    invited_user_id: "zh-user",
     inviter_name: "أحمد",
-    invitee_name: "小明",
+    inviter_email: null,
     token: "opaque+token/文",
     invited_email: "person@example.test",
     personal_message: "秘密 {0}",
     expires_at: "2099-01-01",
+    reminder_tier: 3,
   };
-  const result = await scope.render(invite, 3);
-  assert.equal(result.inviterNotified, true);
-  assert.equal(result.inviteeNotified, true);
+  await scope.render(invite, [
+    { id: "zh-user", unsubscribed_from_newsletter: true },
+  ]);
   assert.deepEqual(rows.map((x) => x.user_id), ["fr-user", "zh-user"]);
   assert.equal(rows[1].payload.personal_message, invite.personal_message);
   assert.equal(rows[1].payload.invite_token, invite.token);

@@ -7,6 +7,7 @@ import ts from "typescript";
 import { createHouseholdInvite } from "../supabase/functions/shared/household-invites.ts";
 import * as emailLocalization from "../supabase/functions/shared/automated-email-localization.ts";
 import * as edgeErrorRequestScope from "../supabase/functions/shared/edge-error-request-scope.ts";
+import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
 
 const householdId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
@@ -34,6 +35,12 @@ const environment = {
         : key === "SECRET_SUPABASE_SERVICE_ROLE_API_KEY"
           ? undefined
           : "https://example.com",
+};
+
+/** A time zone where it is noon now: reminders keep to the day. */
+const zoneAtNoon = () => {
+  const offset = 12 - new Date().getUTCHours();
+  return `UTC${offset < 0 ? "-" : "+"}${String(Math.abs(offset)).padStart(2, "0")}:00`;
 };
 
 /** The real shared/auth.ts, reading the harness's environment. */
@@ -86,15 +93,6 @@ function harness(endpoint, options = {}) {
       calls.push({ name, body });
       if (options.rpcError)
         return { data: null, error: { message: "private details" } };
-      if (name === "increment_invite_reminder_tracking") {
-        const reminded = (options.reminderInvites ?? []).find(
-          (row) => row.id === body.p_invite_id,
-        );
-        if (!reminded) return { data: false, error: null };
-        reminded.reminder_count += 1;
-        reminded.last_reminder_sent_at = new Date().toISOString();
-        return { data: true, error: null };
-      }
       return {
         data:
           name === "bind_user_to_household_subscription"
@@ -128,7 +126,12 @@ function harness(endpoint, options = {}) {
         },
         neq: () => query,
         is: () => query,
+        not: () => query,
         lt: () => query,
+        lte: () => query,
+        gt: () => query,
+        gte: () => query,
+        ilike: () => query,
         or: () => query,
         insert: (value) => {
           operation = "insert";
@@ -150,12 +153,29 @@ function harness(endpoint, options = {}) {
       };
       const execute = async () => {
         calls.push({ table, operation, payload, filters });
+        if (table === "notification_events" && operation === "select")
+          return { data: [], error: null };
         if (table === "notification_events") {
           notifications.push(payload);
           return { data: payload, error: null };
         }
         if (table === "invites" && operation === "insert")
           return { data: payload, error: null };
+        if (
+          table === "invites" &&
+          operation === "update" &&
+          endpoint.includes("reminders")
+        ) {
+          const wanted = Object.fromEntries(filters);
+          const reminded = (options.reminderInvites ?? []).find(
+            (row) =>
+              row.id === wanted.id &&
+              row.status === wanted.status &&
+              row.reminder_count === wanted.reminder_count,
+          );
+          if (reminded) Object.assign(reminded, payload);
+          return { data: reminded ? { id: reminded.id } : null, error: null };
+        }
         if (table === "invites" && operation === "update")
           return {
             data: options.revokeConflict ? null : { id: invite.id },
@@ -190,6 +210,8 @@ function harness(endpoint, options = {}) {
           return { data: null, error: { message: "private details" } };
         if (table === "household_members" && endpoint.includes("reminders"))
           return { data: options.creators ?? [], error: null };
+        if (table === "user_contacts" && endpoint.includes("reminders"))
+          return { data: [{ preferred_timezone: zoneAtNoon() }], error: null };
         if (table === "users" && endpoint.includes("reminders"))
           return {
             data: [
@@ -235,6 +257,7 @@ function harness(endpoint, options = {}) {
     "../shared/automated-email-localization.ts": emailLocalization,
     "../shared/cors.ts": { getCorsHeaders: () => ({}) },
     "../shared/household-invites.ts": { createHouseholdInvite },
+    "../shared/invite-reminders.ts": inviteReminders,
     "../shared/edge-error-alert.ts": {
       reportEdgeFunctionError: async () => {},
       withEdgeErrorReporting: (_name, handler) => handler,
@@ -568,6 +591,7 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
     ...invite,
     is_reusable: false,
     invited_user_id: null,
+    invited_email: "ana@example.com",
     created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
     reminder_count: 0,
     last_reminder_sent_at: null,
@@ -579,7 +603,7 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
     [[creator], true],
   ]) {
     const h = harness("households-process-invite-reminders", {
-      reminderInvites: [pending],
+      reminderInvites: [{ ...pending }],
       creators,
     });
     const result = await h.asScheduledJob();
@@ -587,7 +611,7 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
     assert.equal(h.notifications.length > 0, reminded);
   }
   const failed = harness("households-process-invite-reminders", {
-    reminderInvites: [pending],
+    reminderInvites: [{ ...pending }],
     creatorError: true,
     membershipError: true,
   });
@@ -595,11 +619,12 @@ test("reminders skip an invite whose creator may no longer invite, and stop when
   assert.equal(failed.notifications.length, 0);
 });
 
-test("an invitee is reminded once, also when the inviter's copy cannot be sent", async () => {
+test("an invitee is reminded once, also when an email cannot be sent", async () => {
   for (const [refused, firstRun, secondRun] of [
     ["inviter@example.com", ["ana@example.com", "inviter@example.com"], []],
-    // The invitee's own email did not leave: the next run tries it again.
-    ["ana@example.com", ["ana@example.com"], ["ana@example.com"]],
+    // The invitee's own email did not leave: it is lost and reported. Tried
+    // again at the next run, a mistyped address would fail every hour.
+    ["ana@example.com", ["ana@example.com", "inviter@example.com"], []],
   ]) {
     const sent = [];
     const h = harness("households-process-invite-reminders", {
@@ -766,6 +791,7 @@ test("reminders run only for the scheduled job's internal key", async () => {
     ...invite,
     is_reusable: false,
     invited_user_id: null,
+    invited_email: "ana@example.com",
     created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
     reminder_count: 0,
     last_reminder_sent_at: null,

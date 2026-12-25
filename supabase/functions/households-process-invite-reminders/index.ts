@@ -11,6 +11,7 @@ import {
   inviteReminderInviterTemplate,
 } from "../shared/email-templates.ts";
 import { sendEmail } from "../shared/email-service.ts";
+import { isInviteReminderHour } from "../shared/invite-reminders.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
@@ -22,7 +23,7 @@ const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 interface ProcessInviteRemindersRequest {
   source?: string; // 'cron' or 'manual'
-  max_batch_size?: number; // Maximum invites to process in one run
+  max_batch_size?: number; // Maximum invites to remind about in one run
 }
 
 interface ProcessingResult {
@@ -48,13 +49,11 @@ interface EligibleInvite {
   inviter_id: string;
   inviter_name: string;
   inviter_email: string | null;
-  invited_email: string | null;
-  invited_user_id: string | null;
-  invitee_name: string | null;
+  invited_email: string;
   expires_at: string | null;
   created_at: string;
   reminder_count: number;
-  last_reminder_sent_at: string | null;
+  reminder_tier: 1 | 2 | 3;
   personal_message: string | null;
 }
 
@@ -62,7 +61,15 @@ interface UserProfile {
   id: string;
   email: string | null;
   full_name: string | null;
+  unsubscribed_from_newsletter: boolean | null;
 }
+
+type InvitedAccount = Pick<
+  UserProfile,
+  "id" | "email" | "unsubscribed_from_newsletter"
+>;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Determines the reminder tier for an invite based on its age and reminder count
@@ -70,7 +77,9 @@ interface UserProfile {
  * Tier 2: 7 days old, only 1 reminder sent
  * Tier 3: Expiring soon (2 days before expiration)
  */
-function determineReminderTier(invite: EligibleInvite): number | null {
+function determineReminderTier(
+  invite: Pick<EligibleInvite, "created_at" | "expires_at" | "reminder_count">,
+): 1 | 2 | 3 | null {
   const now = new Date();
   const createdAt = new Date(invite.created_at);
   const daysSinceCreated =
@@ -116,13 +125,20 @@ function canSendReminder(lastReminderSentAt: string | null): boolean {
   return hoursSinceLastReminder >= 72;
 }
 
+/** How accounts store an address; null when the text is not an address. */
+function normalizeAddress(value: string | null): string | null {
+  const address = (value ?? "").trim().toLowerCase();
+  return address.includes("@") ? address : null;
+}
+
 /**
- * Queries the database for invites eligible for reminders
+ * Queries the database for invites that are due for a reminder, oldest first.
+ * Without a limit: an invite nobody may be reminded of must not keep the
+ * others from their turn.
  */
-async function getEligibleInvites(
-  maxBatchSize: number,
-): Promise<EligibleInvite[]> {
-  const { data, error } = await supabase
+async function getEligibleInvites(): Promise<EligibleInvite[]> {
+  const now = Date.now();
+  const { data: openInvites, error } = await supabase
     .from("invites")
     .select(
       `
@@ -131,29 +147,45 @@ async function getEligibleInvites(
       household_id,
       inviter_id,
       invited_email,
-      invited_user_id,
       expires_at,
       created_at,
       reminder_count,
       last_reminder_sent_at,
       personal_message,
-       households!inner(name)
+       households!inner(name, is_portfolio)
     `,
     )
     .eq("status", "pending")
     .eq("is_reusable", false)
+    .not("invited_email", "is", null)
     .lt("reminder_count", 3)
-    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-    .limit(maxBatchSize);
+    // Never in the first 24 hours, and never once it is older than 30 days.
+    .lte("created_at", new Date(now - DAY_MS).toISOString())
+    .gte("created_at", new Date(now - 30 * DAY_MS).toISOString())
+    .or(`expires_at.is.null,expires_at.gt.${new Date(now).toISOString()}`)
+    .order("created_at");
 
   if (error) {
     console.error("Error fetching eligible invites:", error);
     throw new Error(`Failed to fetch eligible invites: ${error.message}`);
   }
 
+  const data = (openInvites || [])
+    .map((invite: any) => ({
+      ...invite,
+      reminder_tier: determineReminderTier(invite),
+    }))
+    .filter(
+      (invite: any) =>
+        invite.reminder_tier !== null &&
+        canSendReminder(invite.last_reminder_sent_at) &&
+        normalizeAddress(invite.invited_email) !== null &&
+        !invite.households?.is_portfolio,
+    );
+
   // An invite is refused once its creator is no longer a Space owner or admin
   // (households_accept_invite_v1), so nobody is reminded to use it.
-  const { data: creators, error: creatorsError } = data?.length
+  const { data: creators, error: creatorsError } = data.length
     ? await supabase
         .from("household_members")
         .select("household_id, user_id")
@@ -170,22 +202,18 @@ async function getEligibleInvites(
   const mayInvite = new Set(
     (creators || []).map((m: any) => `${m.household_id}:${m.user_id}`),
   );
-  const usableInvites = (data || []).filter((invite: any) =>
+  const usableInvites = data.filter((invite: any) =>
     mayInvite.has(`${invite.household_id}:${invite.inviter_id}`),
   );
 
   const userIds = [
-    ...new Set(
-      usableInvites
-        .flatMap((invite: any) => [invite.inviter_id, invite.invited_user_id])
-        .filter(Boolean),
-    ),
+    ...new Set(usableInvites.map((invite: any) => invite.inviter_id)),
   ];
   const { data: profiles, error: profilesError } =
     userIds.length > 0
       ? await supabase
           .from("users")
-          .select("id, email, full_name")
+          .select("id, email, full_name, unsubscribed_from_newsletter")
           .in("id", userIds)
       : { data: [], error: null };
 
@@ -201,252 +229,296 @@ async function getEligibleInvites(
   );
 
   // Transform the data to a cleaner structure
-  const eligibleInvites: EligibleInvite[] = usableInvites.map((invite: any) => ({
-    id: invite.id,
-    token: invite.token,
-    household_id: invite.household_id,
-    household_name: invite.households?.name || "Unknown Household",
-    inviter_id: invite.inviter_id,
-    inviter_name: resolveUserDisplayName(
-      profilesById.get(invite.inviter_id)?.full_name,
-      profilesById.get(invite.inviter_id)?.email,
-      "Someone",
-    ),
-    inviter_email: profilesById.get(invite.inviter_id)?.email || null,
-    invited_email: invite.invited_email,
-    invited_user_id: invite.invited_user_id,
-    invitee_name: invite.invited_user_id
-      ? resolveUserDisplayName(
-          profilesById.get(invite.invited_user_id)?.full_name,
-          profilesById.get(invite.invited_user_id)?.email,
-          "",
-        ) || null
-      : null,
-    expires_at: invite.expires_at,
-    created_at: invite.created_at,
-    reminder_count: invite.reminder_count,
-    last_reminder_sent_at: invite.last_reminder_sent_at,
-    personal_message: invite.personal_message,
-  }));
-
-  return eligibleInvites;
+  return usableInvites.map((invite: any) => {
+    const inviter = profilesById.get(invite.inviter_id);
+    return {
+      id: invite.id,
+      token: invite.token,
+      household_id: invite.household_id,
+      household_name: invite.households?.name || "Unknown Household",
+      inviter_id: invite.inviter_id,
+      inviter_name: resolveUserDisplayName(
+        inviter?.full_name,
+        inviter?.email,
+        "Someone",
+      ),
+      inviter_email: inviter?.unsubscribed_from_newsletter
+        ? null
+        : inviter?.email || null,
+      invited_email: invite.invited_email.trim(),
+      expires_at: invite.expires_at,
+      created_at: invite.created_at,
+      reminder_count: invite.reminder_count,
+      reminder_tier: invite.reminder_tier,
+      personal_message: invite.personal_message,
+    };
+  });
 }
 
 /**
- * Checks if the invitee is already a member of the household
+ * The accounts with the invited address: one, or several that differ only in
+ * upper and lower case. `invited_user_id` is empty until somebody accepts.
  */
-async function isUserAlreadyMember(
-  householdId: string,
-  userId: string | null,
+async function findInvitedAccounts(
+  invite: EligibleInvite,
+): Promise<InvitedAccount[]> {
+  const address = normalizeAddress(invite.invited_email)!;
+  const { data, error } = await supabase
+    .from("users")
+    .select("id, email, unsubscribed_from_newsletter")
+    // "_" and "%" match any letter here; the exact comparison is below.
+    .ilike("email", address);
+  if (error) {
+    throw new Error(`Failed to look up the invited account: ${error.message}`);
+  }
+  return (data || []).filter(
+    (user: InvitedAccount) => normalizeAddress(user.email) === address,
+  );
+}
+
+/** Whether it is a decent hour for the inviter and the invited person. */
+async function isDecentHour(
+  invite: EligibleInvite,
+  accounts: InvitedAccount[],
 ): Promise<boolean> {
-  if (!userId) {
-    return false; // No user ID, can't be a member yet
+  const { data, error } = await supabase
+    .from("user_contacts")
+    .select("preferred_timezone")
+    .in("user_id", [invite.inviter_id, ...accounts.map(({ id }) => id)]);
+  if (error) {
+    throw new Error(`Failed to read the time zones: ${error.message}`);
+  }
+  return isInviteReminderHour(
+    (data || []).map((contact: any) => contact.preferred_timezone),
+  );
+}
+
+/** Why nobody is reminded of this invite although it is due, or null. */
+async function findReasonForSilence(
+  invite: EligibleInvite,
+  accounts: InvitedAccount[],
+): Promise<string | null> {
+  const [members, others, acceptances] = await Promise.all([
+    supabase
+      .from("household_members")
+      .select("user_id, created_at")
+      .eq("household_id", invite.household_id),
+    supabase
+      .from("invites")
+      .select(
+        "id, status, invited_email, invited_user_id, accepted_at, expires_at, created_at",
+      )
+      .eq("household_id", invite.household_id)
+      .neq("id", invite.id),
+    // The only trace of somebody who joined through a general link and left.
+    supabase
+      .from("notification_events")
+      .select("payload")
+      .eq("household_id", invite.household_id)
+      .eq("event_type", "invite_accepted")
+      .gt("created_at", invite.created_at),
+  ]);
+  const error = members.error ?? others.error ?? acceptances.error;
+  if (error) {
+    throw new Error(`Failed to check the Space of an invite: ${error.message}`);
   }
 
-  const { data, error } = await supabase
-    .from("household_members")
-    .select("id")
-    .eq("household_id", householdId)
-    .eq("user_id", userId)
-    .single();
+  const sentAt = Date.parse(invite.created_at);
+  const address = normalizeAddress(invite.invited_email);
+  const memberIds = new Set((members.data || []).map((m: any) => m.user_id));
+  const accepted = (others.data || []).filter(
+    (other: any) => other.status === "accepted",
+  );
+  const acceptedHere = accepted.filter(
+    (other: any) => normalizeAddress(other.invited_email) === address,
+  );
 
-  return !error && data !== null;
+  // Many people join with an account under another address: whoever accepted
+  // an invite to this address is the invited person too.
+  if (
+    accounts.some((account) => memberIds.has(account.id)) ||
+    acceptedHere.some((other: any) => memberIds.has(other.invited_user_id))
+  ) {
+    return "The invited person is already in the Space";
+  }
+  if (acceptedHere.some((other: any) => Date.parse(other.accepted_at) > sentAt)) {
+    return "Another invite to this address was accepted since";
+  }
+  const isNewer = (other: any) => {
+    const difference = Date.parse(other.created_at) - sentAt;
+    return difference > 0 || (difference === 0 && other.id > invite.id);
+  };
+  if (
+    (others.data || []).some(
+      (other: any) =>
+        other.status === "pending" &&
+        normalizeAddress(other.invited_email) === address &&
+        (!other.expires_at || Date.parse(other.expires_at) > Date.now()) &&
+        isNewer(other),
+    )
+  ) {
+    return "There is a newer open invite to this address";
+  }
+
+  // Joined since through a link that names nobody: it may have been them.
+  const named = accepted.filter(
+    (other: any) => normalizeAddress(other.invited_email) !== null,
+  );
+  const isNamed = (member: any) =>
+    named.some(
+      (other: any) =>
+        other.invited_user_id === member.user_id &&
+        Date.parse(other.accepted_at) >= Date.parse(member.created_at),
+    );
+  if (
+    (members.data || []).some(
+      (member: any) =>
+        Date.parse(member.created_at) > sentAt && !isNamed(member),
+    ) ||
+    (acceptances.data || []).some(
+      (event: any) =>
+        !named.some((other: any) => other.id === event.payload?.invite_id),
+    )
+  ) {
+    return "Somebody joined through a general link since";
+  }
+  return null;
 }
 
 /**
- * Creates notification events for an invite reminder
+ * Counts the reminder before anything is sent. This succeeds only while the
+ * invite is open and nobody else has counted: after an acceptance, a
+ * revocation or a second run in between, nothing is sent.
+ */
+async function claimReminder(invite: EligibleInvite): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("invites")
+    .update({
+      reminder_count: invite.reminder_count + 1,
+      last_reminder_sent_at: now,
+    })
+    .eq("id", invite.id)
+    .eq("status", "pending")
+    .eq("reminder_count", invite.reminder_count)
+    .or(`expires_at.is.null,expires_at.gt.${now}`)
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Failed to count an invite reminder: ${error.message}`);
+  }
+  return data !== null;
+}
+
+/**
+ * Stores the pushes and sends the emails of one reminder that is counted
+ * already: whatever fails here is reported and never repeated.
  */
 async function createReminderNotifications(
   invite: EligibleInvite,
-  reminderTier: number,
-): Promise<{ inviterNotified: boolean; inviteeNotified: boolean }> {
+  accounts: InvitedAccount[],
+): Promise<void> {
   // Keep push payloads language-neutral; delivery resolves each recipient’s
   // current preferred_language when rendering the queued notification.
-  const notifications: any[] = [];
-
-  // Determine who to notify based on tier
-  const notifyInviter = reminderTier === 1 || reminderTier === 3; // Tier 1 and 3
-  const notifyInvitee = true; // All tiers
-
-  const deepLinkAppScheme = "moneko://";
-  const inviteWebUrl = `${appUrl}/invites/${invite.token}`;
-
-  // Create notification for inviter (push)
-  if (notifyInviter) {
-    notifications.push({
-      household_id: invite.household_id,
-      user_id: invite.inviter_id,
-      event_type: "invite_reminder_inviter",
-      payload: {
-        invite_id: invite.id,
-        household_id: invite.household_id,
-        household_name: invite.household_name,
-        inviter_id: invite.inviter_id,
-        inviter_name: invite.inviter_name,
-        invited_email: invite.invited_email,
-        invited_user_id: invite.invited_user_id,
-        invitee_name: invite.invitee_name,
-        expires_at: invite.expires_at,
-        reminder_tier: reminderTier,
-        deep_link: `${deepLinkAppScheme}household/${invite.household_id}/settings?tab=2`,
-      },
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  // Create notification for invitee (push only when a user_id exists)
-  if (notifyInvitee && invite.invited_user_id) {
-    notifications.push({
-      household_id: invite.household_id,
-      user_id: invite.invited_user_id,
-      event_type: "invite_reminder_invitee",
-      payload: {
-        invite_id: invite.id,
-        invite_token: invite.token,
-        household_id: invite.household_id,
-        household_name: invite.household_name,
-        inviter_id: invite.inviter_id,
-        inviter_name: invite.inviter_name,
-        invited_email: invite.invited_email,
-        invited_user_id: invite.invited_user_id,
-        invitee_name: invite.invitee_name,
-        expires_at: invite.expires_at,
-        reminder_tier: reminderTier,
-        personal_message: invite.personal_message,
-        deep_link: `${deepLinkAppScheme}households/join?token=${encodeURIComponent(
-          invite.token,
-        )}`,
-      },
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  // Email-only invites: send reminder emails instead of creating notification_events rows.
-  // This avoids push delivery failures due to NULL user_id.
-  if (notifyInvitee && !invite.invited_user_id && invite.invited_email) {
-    const daysSinceInvite = Math.max(
-      1,
-      Math.floor(
-        (Date.now() - new Date(invite.created_at).getTime()) /
-          (1000 * 60 * 60 * 24),
-      ),
-    );
-
-    const daysUntilExpiry = invite.expires_at
-      ? Math.max(
-          0,
-          Math.ceil(
-            (new Date(invite.expires_at).getTime() - Date.now()) /
-              (1000 * 60 * 60 * 24),
-          ),
-        )
-      : undefined;
-
-    // Invitee reminder
-    const inviteeEmail = invite.invited_email;
-    const inviteeName = invite.invitee_name || undefined;
-    const { html, text, subject, localize } = inviteReminderInviteeTemplate({
-      inviteeName,
-      inviterName: invite.inviter_name,
-      householdName: invite.household_name,
-      inviteUrl: inviteWebUrl,
-      personalMessage: invite.personal_message || undefined,
-      daysSinceInvite,
-      daysUntilExpiry,
-      reminderTier: reminderTier as 1 | 2 | 3,
-    });
-
-    const inviteeSend = await sendEmail({
-      to: inviteeEmail,
-      subject,
-      html,
-      text,
-      localize,
-      recipientUserId: invite.invited_user_id ?? undefined,
-    });
-
-    if (!inviteeSend.success) {
-      throw new Error(
-        `Failed to send invitee reminder email: ${inviteeSend.error}`,
-      );
-    }
-
-    // Optional: also email the inviter (tier 1 and 3) if we have an address.
-    if (notifyInviter) {
-      const inviterEmail = invite.inviter_email;
-
-      if (inviterEmail) {
-        const {
-          html: iHtml,
-          text: iText,
-          subject: iSubject,
-          localize: iLocalize,
-        } = inviteReminderInviterTemplate({
-          inviterName: invite.inviter_name,
-          inviteeName: invite.invited_email,
-          householdName: invite.household_name,
-          inviteUrl: inviteWebUrl,
-          daysSinceInvite,
-          reminderTier: reminderTier as 1 | 2 | 3,
-        });
-
-        const inviterSend = await sendEmail({
-          to: inviterEmail,
-          subject: iSubject,
-          html: iHtml,
-          text: iText,
-          localize: iLocalize,
-          recipientUserId: invite.inviter_id,
-        });
-
-        // The invitee has the reminder by now: failing here would send it to
-        // them again at every run. sendEmail has reported the lost copy.
-        if (!inviterSend.success) {
-          console.error("Inviter's copy of an invite reminder was not sent", {
-            inviteId: invite.id,
-          });
-        }
-      }
-    }
-  }
-
-  // Insert notifications in a single batch
-  if (notifications.length > 0) {
-    const { error } = await supabase
-      .from("notification_events")
-      .insert(notifications);
-
-    if (error) {
-      console.error("Error creating notification events:", error);
-      throw new Error(`Failed to create notifications: ${error.message}`);
-    }
-  }
-
-  return {
-    inviterNotified: notifyInviter,
-    inviteeNotified: notifyInvitee && invite.invited_user_id !== null,
+  // The inviter reads only what they typed themselves, not whether the address
+  // belongs to an account or whose it is.
+  const createdAt = new Date().toISOString();
+  const payload = {
+    invite_id: invite.id,
+    household_id: invite.household_id,
+    household_name: invite.household_name,
+    inviter_id: invite.inviter_id,
+    inviter_name: invite.inviter_name,
+    invited_email: invite.invited_email,
+    expires_at: invite.expires_at,
+    reminder_tier: invite.reminder_tier,
   };
-}
+  const { error: pushError } = await supabase
+    .from("notification_events")
+    .insert([
+      {
+        household_id: invite.household_id,
+        user_id: invite.inviter_id,
+        event_type: "invite_reminder_inviter",
+        payload: {
+          ...payload,
+          deep_link: `moneko://household/${invite.household_id}/settings?tab=2`,
+        },
+        created_at: createdAt,
+      },
+      ...accounts.map((account) => ({
+        // Not a row of the Space: it holds the invite's token, and the invited
+        // person is no member yet.
+        household_id: null,
+        user_id: account.id,
+        event_type: "invite_reminder_invitee",
+        payload: {
+          ...payload,
+          invite_token: invite.token,
+          personal_message: invite.personal_message,
+          deep_link: `moneko://households/join?token=${encodeURIComponent(
+            invite.token,
+          )}`,
+        },
+        created_at: createdAt,
+      })),
+    ]);
 
-/**
- * Updates the invite's reminder tracking columns
- */
-async function updateInviteReminderTracking(inviteId: string): Promise<void> {
-  const { data, error } = await supabase.rpc(
-    "increment_invite_reminder_tracking",
-    {
-      p_invite_id: inviteId,
-    },
+  const inviteUrl = `${appUrl}/invites/${invite.token}`;
+  const daysSinceInvite = Math.max(
+    1,
+    Math.floor((Date.now() - Date.parse(invite.created_at)) / DAY_MS),
   );
-
-  if (error) {
-    console.error("Error updating invite reminder tracking:", error);
-    throw new Error(`Failed to update invite: ${error.message}`);
+  const emails = [];
+  // With an account at every reminder, without one only at the first.
+  if (
+    accounts.length > 0
+      ? !accounts.some((account) => account.unsubscribed_from_newsletter)
+      : invite.reminder_count === 0
+  ) {
+    emails.push({
+      to: invite.invited_email,
+      recipientUserId: accounts[0]?.id,
+      ...inviteReminderInviteeTemplate({
+        inviterName: invite.inviter_name,
+        householdName: invite.household_name,
+        inviteUrl,
+        personalMessage: invite.personal_message || undefined,
+        daysSinceInvite,
+        daysUntilExpiry: invite.expires_at
+          ? Math.ceil((Date.parse(invite.expires_at) - Date.now()) / DAY_MS)
+          : undefined,
+        reminderTier: invite.reminder_tier,
+      }),
+    });
+  }
+  if (invite.inviter_email) {
+    emails.push({
+      to: invite.inviter_email,
+      recipientUserId: invite.inviter_id,
+      ...inviteReminderInviterTemplate({
+        inviterName: invite.inviter_name,
+        inviteeName: invite.invited_email,
+        householdName: invite.household_name,
+        inviteUrl,
+        daysSinceInvite,
+        reminderTier: invite.reminder_tier,
+      }),
+    });
+  }
+  for (const email of emails) {
+    // sendEmail has reported a lost email. It is not tried again at the next
+    // run: a mistyped address would fail every hour.
+    const { success } = await sendEmail(email);
+    if (!success) {
+      console.error("An invite reminder email was not sent", {
+        inviteId: invite.id,
+      });
+    }
   }
 
-  // If RPC returns false, it means invite was not updated (e.g., invite missing)
-  if (data !== true) {
-    throw new Error("Failed to update invite reminder tracking");
+  if (pushError) {
+    throw new Error(`Failed to create notifications: ${pushError.message}`);
   }
 }
 
@@ -461,58 +533,32 @@ async function processInvite(invite: EligibleInvite): Promise<{
   inviteeNotified: boolean;
 }> {
   try {
-    // Check if user is already a member
-    if (invite.invited_user_id) {
-      const alreadyMember = await isUserAlreadyMember(
-        invite.household_id,
-        invite.invited_user_id,
-      );
-      if (alreadyMember) {
-        return {
-          success: false,
-          error: "User is already a household member",
-          inviterNotified: false,
-          inviteeNotified: false,
-        };
-      }
-    }
-
-    // Check if enough time has passed since last reminder
-    if (!canSendReminder(invite.last_reminder_sent_at)) {
+    const accounts = await findInvitedAccounts(invite);
+    const reasonForSilence = !(await isDecentHour(invite, accounts))
+      ? "Outside 8:00 to 22:00 for the inviter or the invited person"
+      : (await findReasonForSilence(invite, accounts)) ??
+        ((await claimReminder(invite))
+          ? null
+          : "The invite was closed or reminded about in the meantime");
+    if (reasonForSilence !== null) {
       return {
         success: false,
-        error: "Too soon since last reminder (minimum 72 hours)",
+        error: reasonForSilence,
         inviterNotified: false,
         inviteeNotified: false,
       };
     }
 
-    // Determine reminder tier
-    const reminderTier = determineReminderTier(invite);
-    if (reminderTier === null) {
-      return {
-        success: false,
-        error: "Not yet eligible for any reminder tier",
-        inviterNotified: false,
-        inviteeNotified: false,
-      };
-    }
-
-    // Create notification events
-    const { inviterNotified, inviteeNotified } =
-      await createReminderNotifications(invite, reminderTier);
-
-    // Update invite tracking
-    await updateInviteReminderTracking(invite.id);
+    await createReminderNotifications(invite, accounts);
 
     console.log(
-      `Successfully processed invite ${invite.id} (Tier ${reminderTier})`,
+      `Successfully processed invite ${invite.id} (Tier ${invite.reminder_tier})`,
     );
 
     return {
       success: true,
-      inviterNotified,
-      inviteeNotified,
+      inviterNotified: true,
+      inviteeNotified: accounts.length > 0,
     };
   } catch (error) {
     console.error(`Error processing invite ${invite.id}:`, error);
@@ -569,7 +615,7 @@ serve(withEdgeErrorReporting("households-process-invite-reminders", async (req: 
     );
 
     // Fetch eligible invites
-    const eligibleInvites = await getEligibleInvites(maxBatchSize);
+    const eligibleInvites = await getEligibleInvites();
     console.log(`Found ${eligibleInvites.length} potentially eligible invites`);
 
     // Process each invite
@@ -589,6 +635,7 @@ serve(withEdgeErrorReporting("households-process-invite-reminders", async (req: 
     let firstFailedInviteId: string | null = null;
 
     for (const invite of eligibleInvites) {
+      if (result.processed >= maxBatchSize) break;
       const processResult = await processInvite(invite);
 
       if (processResult.success) {

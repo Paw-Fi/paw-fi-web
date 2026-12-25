@@ -13,6 +13,10 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
+import {
+  getInviteReminderDelivery,
+  isInviteReminder,
+} from "../shared/invite-reminders.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
 import { getLocalTimeMinutes, isInQuietHours } from "../shared/timezone.ts";
@@ -759,7 +763,11 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
             event.household_id,
           );
         }
-        if (event.event_type === "file_import_status") {
+        if (
+          event.event_type === "file_import_status" ||
+          // Not a member yet: their settings in other Spaces do not apply.
+          event.event_type === "invite_reminder_invitee"
+        ) {
           preferencesQuery = preferencesQuery.is("household_id", null);
         }
         const { data: preferences, error: preferenceError } = await preferencesQuery;
@@ -773,6 +781,30 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           .order("id", { ascending: false });
         if (contactsError) {
           throw new Error("Failed to load notification language preferences");
+        }
+
+        if (isInviteReminder(event.event_type)) {
+          const delivery = await getInviteReminderDelivery(
+            supabase,
+            event.payload?.invite_id,
+            contacts?.[0]?.preferred_timezone,
+          );
+          if (delivery !== "send") {
+            await supabase
+              .from("notification_events")
+              .update({
+                processing_started_at: null,
+                ...(delivery === "closed"
+                  ? {
+                    is_sent: true,
+                    sent_at: new Date().toISOString(),
+                    error_message: "Invitation no longer open",
+                  }
+                  : {}),
+              })
+              .eq("id", event.id);
+            continue;
+          }
         }
 
         const isImmediateTransactionEvent =

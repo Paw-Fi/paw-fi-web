@@ -343,15 +343,19 @@ function whereClause(request, params, qualifier = "") {
       );
     else if (method === "not" && value === "is" && extra === null)
       conditions.push(`${column(name)} is not null`);
+    else if (method === "ilike") conditions.push(`${column(name)} ilike ${bind(value)}`);
     else if (method === "or")
-      // The two forms the bank functions use: "a.is.null" and "a.not.in.(x,y)".
       conditions.push(
-        `(${name.match(/[^,(]+(?:\([^)]*\))?/g).map((term) => {
-          const [, field, list] = /^(\w+)\.(?:is\.null|not\.in\.\(([^)]*)\))$/.exec(term) ?? [];
-          if (!field) throw new UnsupportedQuery(`or ${term}`);
-          return list === undefined
-            ? `${column(field)} is null`
-            : `${column(field)}::text <> all(string_to_array(${bind(list)}, ','))`;
+        `(${name.match(/[^,(]+(?:\([^)]*\))?/g).map((part) => {
+          const [, field, list] = /^(\w+)\.not\.in\.\(([^)]*)\)$/.exec(part) ?? [];
+          if (field) return `${column(field)}::text <> all(string_to_array(${bind(list)}, ','))`;
+          const [target, operator, ...rest] = part.split(".");
+          const operand = rest.join(".");
+          if (operator === "is" && ["null", "true", "false"].includes(operand))
+            return `${column(target)} is ${operand}`;
+          const comparison = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" }[operator];
+          if (!comparison) throw new UnsupportedQuery(`or ${part}`);
+          return `${column(target)} ${comparison} ${bind(operand)}`;
         }).join(" or ")})`,
       );
     else throw new UnsupportedQuery(`${request.name}: filter ${method}`);
