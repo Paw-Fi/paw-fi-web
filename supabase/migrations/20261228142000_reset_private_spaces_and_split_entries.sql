@@ -298,6 +298,13 @@ begin
       or account.household_id = any(v_private_space_ids))
   for update;
 
+  select coalesce(array_agg(account.id), '{}'::uuid[])
+  into deletable_account_ids
+  from public.accounts account
+  where account.user_id = current_user_id
+    and (account.household_id is null
+      or account.household_id = any(v_private_space_ids));
+
   v_legacy_expense_ids := public.financial_reset_legacy_contact_expense_ids_v1(
     current_user_id
   );
@@ -403,19 +410,18 @@ begin
   select coalesce(array_agg(account.id), '{}'::uuid[])
   into deletable_account_ids
   from public.accounts account
-  where account.user_id = current_user_id
-    and (account.household_id is null
-      or (account.household_id = any(v_private_space_ids)
-        and not exists (
-          select 1 from public.expenses expense
-          where expense.account_id = account.id
-        )
-        and not exists (
-          select 1 from public.account_transfers transfer
-          where (transfer.from_account_id = account.id
-              or transfer.to_account_id = account.id)
-            and transfer.created_by_user_id is distinct from current_user_id
-        )));
+  where account.id = any(deletable_account_ids)
+    and (account.household_id is null or (
+      not exists (
+        select 1 from public.expenses expense
+        where expense.account_id = account.id
+      )
+      and not exists (
+        select 1 from public.account_transfers transfer
+        where (transfer.from_account_id = account.id
+            or transfer.to_account_id = account.id)
+          and transfer.created_by_user_id is distinct from current_user_id
+      )));
 
   if array_length(deletable_account_ids, 1) is not null then
     delete from public.account_transfers transfer
