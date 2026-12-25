@@ -101,12 +101,6 @@ function PaymentStatusPage() {
 
             if (error) {
               console.error("Error verifying payment:", { error, data });
-              const errorResponse = data as any;
-              const errorMessage = errorResponse?.error ||
-                errorResponse?.details ||
-                errorResponse?.message ||
-                error.message ||
-                t("failed_to_verify_payment_status");
 
               if (attempt < 7) {
                 setPaymentStatus("pending");
@@ -122,8 +116,10 @@ function PaymentStatusPage() {
                 continue;
               }
 
-              setPaymentStatus("failed");
-              setError(errorMessage);
+              // The check itself did not work, which says nothing about the
+              // payment: it may well have gone through.
+              setPaymentStatus("unconfirmed");
+              setError(null);
               setIsLoading(false);
               return;
             }
@@ -165,12 +161,8 @@ function PaymentStatusPage() {
         } catch (err: unknown) {
           console.error("Error verifying payment:", err);
           if (cancelled) return;
-          setPaymentStatus("failed");
-          setError(
-            err instanceof Error
-              ? err.message
-              : t("failed_to_verify_payment_status"),
-          );
+          setPaymentStatus("unconfirmed");
+          setError(null);
           setIsLoading(false);
         }
       } else {
@@ -232,6 +224,15 @@ function PaymentStatusPage() {
           description: error || t("we_couldnt_process_your_payment"),
           color: "bg-red-50 text-red-900 dark:bg-red-900/20 dark:text-red-200",
           borderColor: "border-red-200 dark:border-red-800",
+        };
+      case "unconfirmed":
+        return {
+          icon: <AlertCircle className="h-12 w-12 text-amber-500" />,
+          title: t("we_couldnt_confirm_your_payment_yet"),
+          description: t("if_you_paid_your_plan_will_be"),
+          color:
+            "bg-amber-50 text-amber-900 dark:bg-amber-900/20 dark:text-amber-200",
+          borderColor: "border-amber-200 dark:border-amber-800",
         };
       case "canceled":
         return {
@@ -424,7 +425,8 @@ function PaymentStatusPage() {
                       </Button>
                     </motion.div>
                   )
-                  : paymentStatus === "pending"
+                  : (paymentStatus === "pending" ||
+                      paymentStatus === "unconfirmed")
                   ? (
                     <motion.div
                       initial={{ opacity: 0 }}

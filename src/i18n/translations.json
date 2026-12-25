@@ -157470,6 +157470,23 @@
     "zh_TW": "前往儀表板",
     "vi": "Đến bảng tổng quan"
   },
+  "payment-status.if_you_paid_your_plan_will_be": {
+    "en": "If you paid, your plan will be active shortly. Check again in a moment, or contact us if it still doesn't show.",
+    "de": "Wenn du bezahlt hast, ist dein Tarif in Kürze aktiv. Prüfe es gleich noch einmal oder schreib uns, falls er dann immer noch nicht angezeigt wird.",
+    "es": "Si pagaste, tu plan estará activo en breve. Vuelve a comprobarlo en un momento o escríbenos si sigue sin aparecer.",
+    "fr": "Si vous avez payé, votre offre sera active sous peu. Vérifiez à nouveau dans un instant, ou écrivez-nous si elle n’apparaît toujours pas.",
+    "it": "Se hai pagato, il piano sarà attivo a breve. Ricontrolla tra un momento o scrivici se ancora non compare.",
+    "ja": "支払いが完了している場合、プランはまもなく有効になります。少し待ってからもう一度確認してください。それでも反映されない場合はご連絡ください。",
+    "ko": "결제를 마치셨다면 플랜이 곧 활성화됩니다. 잠시 후 다시 확인해 주세요. 그래도 반영되지 않으면 문의해 주세요.",
+    "nl": "Als je hebt betaald, is je abonnement zo actief. Check het over een moment opnieuw, of mail ons als het dan nog niet zichtbaar is.",
+    "ur": "اگر آپ نے ادائیگی کر دی ہے تو آپ کا پلان جلد فعال ہو جائے گا۔ کچھ دیر بعد دوبارہ چیک کریں، اور اگر پھر بھی نظر نہ آئے تو ہم سے رابطہ کریں۔",
+    "ru": "Если вы заплатили, тариф скоро станет активным. Проверьте ещё раз через минуту или напишите нам, если он так и не появится.",
+    "th": "หากคุณชำระเงินแล้ว แพ็กเกจจะเปิดใช้งานในอีกสักครู่ ลองตรวจอีกครั้งในอีกสักครู่ หรือติดต่อเราหากยังไม่แสดง",
+    "uk": "Якщо ви заплатили, тариф невдовзі стане активним. Перевірте ще раз за хвилину або напишіть нам, якщо він так і не з’явиться.",
+    "zh": "如果你已付款，方案很快就会生效。请稍后再次检查；如果仍未显示，请联系我们。",
+    "zh_TW": "如果你已付款，方案很快就會生效。請稍後再檢查一次；如果仍未顯示，請聯絡我們。",
+    "vi": "Nếu bạn đã thanh toán, gói của bạn sẽ sớm được kích hoạt. Hãy kiểm tra lại sau giây lát, hoặc liên hệ với chúng tôi nếu gói vẫn chưa hiển thị."
+  },
   "payment-status.log_an_expense": {
     "en": "Log an Expense",
     "de": "Ausgabe erfassen",
@@ -157775,6 +157792,23 @@
     "zh": "正在验证付款",
     "zh_TW": "正在驗證付款",
     "vi": "Đang xác minh thanh toán"
+  },
+  "payment-status.we_couldnt_confirm_your_payment_yet": {
+    "en": "We couldn't confirm your payment yet",
+    "de": "Wir konnten deine Zahlung noch nicht bestätigen",
+    "es": "Aún no pudimos confirmar tu pago",
+    "fr": "Nous n’avons pas encore pu confirmer votre paiement",
+    "it": "Non siamo ancora riusciti a confermare il pagamento",
+    "ja": "支払いをまだ確認できていません",
+    "ko": "아직 결제를 확인하지 못했습니다",
+    "nl": "We konden je betaling nog niet bevestigen",
+    "ur": "ہم ابھی آپ کی ادائیگی کی تصدیق نہیں کر سکے",
+    "ru": "Пока не удалось подтвердить платёж",
+    "th": "เรายังยืนยันการชำระเงินของคุณไม่ได้",
+    "uk": "Поки не вдалося підтвердити платіж",
+    "zh": "暂时无法确认你的付款",
+    "zh_TW": "暫時無法確認你的付款",
+    "vi": "Chúng tôi chưa xác nhận được thanh toán của bạn"
   },
   "payment-status.we_couldnt_process_your_payment": {
     "en": "We couldn't process your payment.",
