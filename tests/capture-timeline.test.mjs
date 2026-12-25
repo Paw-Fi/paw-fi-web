@@ -35,6 +35,29 @@ test("a payment is saved and answered after few database calls in a row", async 
   );
 });
 
+test("the push about a saved payment waits for few database calls in a row", async () => {
+  const waits = async (options = {}) => {
+    const app = await captureTimeline({ db: 1000, ...options });
+    const run = await app.applePay();
+    assert.equal(run.pushes.length, 1, run.logText());
+    return {
+      waits: (run.ms.pushed - run.ms.saved) / 1000,
+      body: run.pushes[0].notification.body,
+    };
+  };
+  // The phones, the financial cycle, the budget, its Pockets, their month.
+  const { waits: personal, body } = await waits();
+  assert.equal(personal, 5);
+  assert.equal(
+    body,
+    "💸 €12.50 -> your personal space\n🏷️ Groceries\n🪙 €487.50 left for Food this month",
+  );
+  // A Space's name is read beside them.
+  const space = await waits({ householdId: HOUSEHOLD, isPortfolio: true });
+  assert.equal(space.waits, 5);
+  assert.match(space.body, /^💸 €12\.50 -> Family\n/);
+});
+
 test("a slow merchant lookup holds up neither the save, the answer nor the push", async () => {
   const app = await captureTimeline({
     db: 10,

@@ -1487,7 +1487,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
       supabase
         .from("user_contacts")
         .select(
-          "id, preferred_currency, preferred_timezone, wallet_capture_enabled",
+          "id, preferred_currency, preferred_language, preferred_timezone, wallet_capture_enabled",
         )
         .eq("user_id", userId)
         .order("id", { ascending: false })
@@ -1730,6 +1730,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
     let contactId: string | null = null;
     let preferredCurrency: string | null = null;
     let preferredTimezone: string | null = null;
+    let preferredLanguage: string | null = null;
     {
       const { data: contact, error: contactError } = await contactRead;
 
@@ -1774,6 +1775,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
           typeof contact.preferred_timezone === "string"
             ? contact.preferred_timezone.trim() || null
             : null;
+        preferredLanguage = contact.preferred_language ?? null;
       } else {
         console.log(
           "[save-wallet-transaction] No user_contact row found; proceeding with null contact_id.",
@@ -2923,6 +2925,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
             category: resolvedCategory,
             dateYmd: normalizedDate,
             expenseId: expense.id,
+            language: preferredLanguage,
           });
         }
       };
@@ -3018,6 +3021,7 @@ export const handler = withEdgeErrorReporting<void>("save-wallet-transaction", a
           category: resolvedCategory,
           dateYmd: normalizedDate,
           expenseId: responseExpense.id,
+          language: preferredLanguage,
         });
       }
     };
