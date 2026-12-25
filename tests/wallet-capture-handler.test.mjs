@@ -246,6 +246,13 @@ async function fixture(options = {}) {
           ),
           error: null,
         };
+      // options.defaultWallets: the primary wallet of each currency. Without
+      // it the lookup is unexpected.
+      if (name === "resolve_default_account" && options.defaultWallets)
+        return {
+          data: options.defaultWallets[args.p_currency] ?? null,
+          error: null,
+        };
       if (name === "claim_wallet_capture_event_v3")
         return {
           data: options.claim ?? {
@@ -296,10 +303,11 @@ async function fixture(options = {}) {
     queueCapturePlusRequiredNotification: async () => {},
     normalizePreferredCurrency: (value) => value,
     // Like the real check: a currency, when given, must be the wallet's.
-    assertAccountInScope: async (_client, _id, scope) =>
+    assertAccountInScope: async (_client, id, scope) =>
       options.accountValid !== false &&
       (scope.currency == null ||
-        scope.currency === (options.walletCurrency ?? "MYR")),
+        scope.currency === (options.walletCurrency ?? "MYR") ||
+        options.defaultWallets?.[scope.currency] === id),
     // options.walletRow: the wallet as stored; null once it was deleted.
     getAccountOrNull: async () =>
       options.walletRow === undefined
@@ -815,16 +823,39 @@ test("a capture without a currency for a wallet in a Space the user left keeps t
   );
 });
 
-test("an Apple Pay capture whose explicit currency contradicts its wallet is refused", async () => {
+test("an Apple Pay payment abroad is saved in its own currency, never in a wallet of another", async () => {
+  const zloty = "33333333-3333-4333-8333-333333333333";
+  for (const [defaultWallets, account] of [
+    [{}, null],
+    [{ PLN: zloty }, zloty],
+  ]) {
+    const f = await fixture({
+      claim: { status: "claimed", claimId: "capture-owner" },
+      preferredCurrency: "EUR",
+      walletCurrency: "EUR",
+      defaultWallets,
+    });
+    const result = await f.send("ios_wallet_shortcut", {
+      transaction: { merchantName: "Żabka", amount: 71, currency: "PLN" },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(
+      f.inserts.map((row) => [row.currency, row.amount_cents, row.account_id]),
+      [["PLN", 7100, account]],
+    );
+  }
+});
+
+test("an Apple Pay payment abroad waits for a retry while its wallet cannot be looked up", async () => {
   const f = await fixture({
     claim: { status: "claimed", claimId: "capture-owner" },
-    preferredCurrency: "EUR",
-    walletCurrency: "CZK",
+    walletCurrency: "EUR",
+    fail: { resolve_default_account: { message: "timeout" } },
   });
   const result = await f.send("ios_wallet_shortcut", {
-    transaction: { merchantName: "Albert", amount: 862.4, currency: "EUR" },
+    transaction: { merchantName: "Żabka", amount: 71, currency: "PLN" },
   });
-  assert.equal(result.status, 400);
+  assert.equal(result.status, 500);
   assert.equal(f.inserts.length, 0);
 });
 

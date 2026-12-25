@@ -718,7 +718,6 @@ test("contracts: \"save-wallet-transaction\" stores a capture once, only in a ma
     [walletCapture({}, { amount: 0 }), 400, "zero amount"],
     [walletCapture({ accountId: "nope" }), 400, "malformed wallet id"],
     [walletCapture({ accountId: foreign.id }), 400, "another user's wallet"],
-    [walletCapture({ accountId: eur.id }, { currency: "USD" }), 400, "a USD capture never binds the EUR wallet"],
     [walletCapture({}, { currency: "XYZ" }), 400, "an unsupported currency"],
   ]) {
     const reply = await call(user, "save-wallet-transaction", body);
@@ -928,6 +927,36 @@ test("regression: \"save-wallet-transaction\" saves a purchase abroad once: Appl
   assert.equal((await ok(user, "save-wallet-transaction", atTill)).data.id, till.data.id);
   assert.equal((await saveClassified(charged)).data.id, till.data.id);
   assert.equal((await rowsOf(user.id)).length, 1);
+});
+
+test("regression: an Apple Pay payment abroad reaches \"save-wallet-transaction\" with the EUR wallet chosen in the settings and is saved in its own currency, never in that wallet", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const eur = await wallet(user);
+  const abroad = (amount) => walletCapture({ accountId: eur.id }, { amount, currency: "PLN", merchantName: "Żabka" });
+  const stored = async (id) => (await rowsOf(user.id)).filter((row) => row.id === id)
+    .map(({ amount_cents, currency, account_id }) => [amount_cents, currency, account_id]);
+
+  const first = abroad(71);
+  const till = await ok(user, "save-wallet-transaction", first);
+  assert.deepEqual(await stored(till.data.id), [[7100, "PLN", null]], "no wallet holds PLN");
+  assert.equal((await ok(user, "save-wallet-transaction", first)).data.id, till.data.id);
+  assert.equal(await walletBalance(user, eur.id), 10_000, "a PLN amount never changes the EUR wallet");
+
+  const pln = await wallet(user, "PLN");
+  const second = await ok(user, "save-wallet-transaction", abroad(12));
+  assert.deepEqual(await stored(second.data.id), [[1200, "PLN", pln.id]], "the primary PLN wallet takes it");
+  assert.equal(await walletBalance(user, pln.id, "PLN"), 10_000 - 1200);
+
+  // The bank's notice of the first payment then charges the EUR wallet.
+  const bank = await saveClassified(classifiedNotice(user.id, { accountId: eur.id }, {
+    amount: 16.09, currency: "EUR", merchantName: "Zabka Polska",
+    originalAmount: 71, originalCurrency: "PLN", reportKind: "payment_confirmation",
+  }));
+  assert.deepEqual([bank.duplicate, bank.data.id], [true, till.data.id]);
+  assert.deepEqual(await stored(till.data.id), [[1609, "EUR", eur.id]]);
+  assert.equal(await walletBalance(user, eur.id), 10_000 - 1609);
+  assert.equal((await rowsOf(user.id)).length, 2);
 });
 
 test("regression: \"save-wallet-transaction\" corrects a purchase abroad that is split in a Space to the charged amount, together with each member's share", { timeout: 240_000 }, async () => {

@@ -1768,7 +1768,15 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
     }
     const currency = validateCurrency(resolvedCaptureCurrency);
 
-    if (!accountId && !hasRequestedAccountId && !leftSpace) {
+    // An Apple Pay payment abroad: the chosen wallet holds another currency. It
+    // goes to the primary wallet of its own currency or to none, like a
+    // notification capture, which arrives here with that already decided.
+    const isAbroad =
+      !isNotificationCapture &&
+      accountId !== null &&
+      selectedAccountCurrency !== null &&
+      selectedAccountCurrency !== currency;
+    if (isAbroad || (!accountId && !hasRequestedAccountId && !leftSpace)) {
       try {
         accountId = await resolveWalletCaptureDefaultAccount(supabase, {
           userId,
