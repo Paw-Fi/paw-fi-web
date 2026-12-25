@@ -459,8 +459,12 @@ function harness(options = {}) {
         logs.push(values);
       },
     },
-    fetch: async (url) =>
-      new Response(
+    fetch: async (url) => {
+      // options.attachmentListFails: Resend cannot list the mail's files now.
+      if (options.attachmentListFails && String(url).endsWith("/attachments")) {
+        return new Response('{"name":"internal_server_error"}', { status: 500 });
+      }
+      return new Response(
         JSON.stringify(
           String(url).endsWith("/attachments") ? {
             data: (options.files ?? []).map(({ filename }) => ({
@@ -477,7 +481,8 @@ function harness(options = {}) {
           },
         ),
         { headers: { "content-type": "application/json" } },
-      ),
+      );
+    },
     require: (name) => {
       if (name.startsWith("https://esm.sh/@supabase/")) {
         return { createClient: () => client };
@@ -536,6 +541,10 @@ function harness(options = {}) {
               to: ["files@inbound.moneko.io"],
               created_at: "2026-10-03T12:00:00Z",
               ...(options.subject ? { subject: options.subject } : {}),
+              // The files the webhook names; without the option it does not say.
+              ...(options.namedFiles
+                ? { attachments: options.namedFiles.map((filename) => ({ id: filename, filename })) }
+                : {}),
             },
           }),
         }),
@@ -1039,4 +1048,42 @@ test("the account is found by the mailbox of From, not by an address in its disp
   const app = harness({ from: '"<sender@example.com>" <x@attacker.test>', onSenderLookup: (email) => looked.push(email) });
   await app.deliver();
   assert.deepEqual([...new Set(looked)], ["x@attacker.test"]);
+});
+
+// Files that cannot be listed: finishing with the mail's text would lose them.
+const storedAmounts = (app) => app.storedRows.map(({ semanticKey }) => JSON.parse(semanticKey)[1]);
+for (const [what, namedFiles] of [["names a file", ["a.pdf"]], ["does not say", undefined]]) {
+  test(`a file list that cannot be read is retried, not skipped (the webhook ${what})`, async () => {
+    const app = harness({ recipients: [userA], files: [{ filename: "a.pdf", items: [ticket] }], namedFiles,
+      attachmentListFails: true });
+    assert.equal((await app.deliver()).status, 503);
+    assert.deepEqual([app.saves.length, app.emails.length], [0, 0], "the text's transaction is not saved alone, and nothing is claimed");
+    assert.equal(app.events[0].status, "processing");
+
+    app.options.attachmentListFails = false;
+    assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+    assert.equal((await app.deliver()).status, 200);
+    assert.deepEqual(storedAmounts(app), [2.5, 12.5], "the file's and the text's, once each");
+    assert.equal(app.emails.length, 1);
+  });
+}
+
+test("the file list failing on the retry of a partly saved mail stores nothing twice", async () => {
+  const app = harness({ recipients: [userA], files: [{ filename: "a.pdf", items: [ticket] }], namedFiles: ["a.pdf"],
+    failSave: (_, index) => index === 1 });
+  assert.equal((await app.deliver()).status, 503);
+  assert.deepEqual(storedAmounts(app), [2.5]);
+  app.options.failSave = undefined;
+  app.options.attachmentListFails = true;
+  assert.equal((await app.deliver()).status, 503);
+  assert.equal(app.saves.length, 1, "without its files the mail is not saved at all");
+  app.options.attachmentListFails = false;
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(storedAmounts(app), [2.5, 12.5]);
+});
+
+test("a mail the webhook names no files for is imported although the list cannot be read", async () => {
+  const app = harness({ recipients: [userA], namedFiles: [], attachmentListFails: true });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(storedAmounts(app), [12.5]);
 });

@@ -1854,18 +1854,19 @@ export async function handleResendInboundWebhook(
           return jsonResponse({ success: true, ignored: true });
         }
 
-        if (
-          attachmentListResponse.error != null &&
-          !emailContent?.text &&
-          !emailContent?.html
-        ) {
-          throw new Error("ATTACHMENT_FETCH_FAILED");
-        }
         if (attachmentListResponse.error != null) {
-          console.warn(
-            "[resend-inbound-webhook] attachment list unavailable; processing email body only",
-            { emailId: emailData.email_id },
-          );
+          // Finishing with the text alone would lose the files without a word.
+          // This attempt has saved nothing yet: Resend delivers the mail again.
+          // Only text whose webhook names no files does not need the list.
+          const isTextOnly =
+            emailData.attachments?.length === 0 &&
+            Boolean(emailContent?.text || emailContent?.html);
+          console.warn("[resend-inbound-webhook] attachment list unavailable", {
+            emailId: emailData.email_id,
+            isTextOnly,
+            error: String(attachmentListResponse.error),
+          });
+          if (!isTextOnly) throw new Error("ATTACHMENT_FETCH_FAILED");
         }
 
         const allSupportedAttachments = filterSupportedImportAttachments(
