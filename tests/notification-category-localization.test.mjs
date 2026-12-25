@@ -142,10 +142,16 @@ test(
         ),
       );
       const generatedFile = language === "zh_TW" ? "zh" : language;
-      const generatedSource = readFileSync(
-        new URL(`lib/l10n/app_localizations_${generatedFile}.dart`, mobileRoot),
-        "utf8",
+      const generatedPath = new URL(
+        `lib/l10n/app_localizations_${generatedFile}.dart`,
+        mobileRoot,
       );
+      // Generated, not committed: a fresh checkout of the app does not have it.
+      assert.ok(
+        existsSync(generatedPath),
+        `Mobile's generated language file ${generatedPath.pathname} is missing: run "flutter gen-l10n" in moneko-mobile, then run this test again`,
+      );
+      const generatedSource = readFileSync(generatedPath, "utf8");
       const generated = language === "zh_TW"
         ? generatedSource.split("class AppLocalizationsZhTw ")[1]
         : generatedSource;
