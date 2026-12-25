@@ -248,55 +248,6 @@ Deno.test("process-notifications: batches events efficiently", async () => {
 });
 
 // ====================
-// FEATURE-FLAGS-CHECK TESTS
-// ====================
-
-Deno.test("feature-flags-check: requires authentication", async () => {
-  const response = await fetch(`${SUPABASE_URL}/functions/v1/feature-flags-check`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      feature_key: 'households.enabled'
-    })
-  });
-
-  assertEquals(response.status, 401);
-});
-
-Deno.test("feature-flags-check: validates feature_key", async () => {
-  const response = await makeRequest('feature-flags-check', {
-    // Missing feature_key
-  });
-
-  assertEquals(response.status, 400);
-});
-
-Deno.test("feature-flags-check: returns metadata", async () => {
-  const response = await makeRequest('feature-flags-check', {
-    feature_key: 'households.enabled'
-  });
-
-  const data = await response.json();
-
-  assertExists(data.enabled);
-  assertExists(data.feature_key);
-  assertEquals(data.feature_key, 'households.enabled');
-  // metadata may be null if flag doesn't exist
-});
-
-Deno.test("feature-flags-check: respects rollout percentage", async () => {
-  // Test that percentage-based rollout works correctly
-  // This requires deterministic user_id hashing
-  // Skipping implementation
-});
-
-Deno.test("feature-flags-check: respects whitelist/blacklist", async () => {
-  // Test that user_whitelist overrides percentage
-  // Test that user_blacklist blocks all access
-  // Skipping implementation
-});
-
-// ====================
 // CORS TESTS
 // ====================
 
@@ -306,8 +257,7 @@ Deno.test("CORS: all functions support OPTIONS preflight", async () => {
     'households-accept-invite',
     'households-register-device',
     'households-send-nudge',
-    'households-process-notifications',
-    'feature-flags-check'
+    'households-process-notifications'
   ];
 
   for (const func of functions) {

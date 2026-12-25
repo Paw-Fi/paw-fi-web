@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { client } from "./actors.mjs";
-import { actor, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
+import { actor, grantPlus, literal, ok, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 
 // What every app launch and the onboarding flow read and write, through the
 // exact calls the apps make:
 // - initialize_app_v2 (Mobile core/app/app_initialization_provider_v2.dart),
 // - get_user_profile_snapshot_v1 (Mobile features/home/.../analytics_notifier.dart),
-// - feature flags through "feature-flags-check" (Mobile core/services/feature_flag_service.dart;
-//   is_feature_enabled itself is service-role only since 20261212123500),
+// - is_feature_enabled (the server's shared/category-resolver.ts; service-role
+//   only since 20261212123500),
 // - upsert_onboarding_flow_session_checkpoint (Mobile core/analytics/onboarding_flow_analytics_service.dart),
 // - get_shared_subscription_seat_availability (Mobile features/subscription/.../shared_subscription_seats_provider.dart).
 // Desktop calls none of these. Preferences are set through the Edge
 // endpoints the apps use; Plus comes from grantPlus (a store webhook stand-in).
 // Edge endpoints exercised (register in backend-inventory.mjs):
-// "feature-flags-check", "update-preferred-currency", "update-preferred-timezone",
+// "update-preferred-currency", "update-preferred-timezone",
 // "update-preferred-language", "update-financial-month-start-day", "save-wallet",
 // "list-wallets", "save-expense", "households-create-invite", "households-accept-invite".
 
@@ -223,17 +223,17 @@ function inRollout(userId, key, percentage) {
   return Math.abs(value) % 100 < percentage;
 }
 
-test("app-start: feature flags are evaluated by feature-flags-check for the signed-in user only", { timeout: 180_000 }, async () => {
+test("app-start: a feature flag is on or off for each user as it says, and only the server may ask", { timeout: 180_000 }, async () => {
   const [user, other] = await Promise.all([actor(), actor()]);
   const tag = randomUUID().slice(0, 8);
   const key = (name) => `qa.${tag}.${name}`;
   // Flags are operator-managed state (no client writes them).
-  const flag = (name, { enabled = true, rollout = 100, environment = "production", whitelist = [], blacklist = [], metadata = {} } = {}) =>
+  const flag = (name, { enabled = true, rollout = 100, environment = "production", whitelist = [], blacklist = [] } = {}) =>
     `(${literal(key(name))}, ${enabled}, ${Number(rollout)}, ${literal(environment)},
-      array[${whitelist.map(literal).join(",")}]::uuid[], array[${blacklist.map(literal).join(",")}]::uuid[], ${literal(JSON.stringify(metadata))}::jsonb)`;
-  await sql(`insert into public.feature_flags (key, enabled, rollout_percentage, environment, user_whitelist, user_blacklist, metadata)
+      array[${whitelist.map(literal).join(",")}]::uuid[], array[${blacklist.map(literal).join(",")}]::uuid[])`;
+  await sql(`insert into public.feature_flags (key, enabled, rollout_percentage, environment, user_whitelist, user_blacklist)
     values ${[
-    flag("on", { metadata: { documentation_url: "https://example.test/flag" } }),
+    flag("on"),
     flag("off", { enabled: false }),
     flag("dev", { environment: "development" }),
     flag("all", { environment: "all" }),
@@ -242,31 +242,23 @@ test("app-start: feature flags are evaluated by feature-flags-check for the sign
     flag("half", { rollout: 50 }),
   ].join(",")}`);
 
-  // The app sends only the key.
-  const check = async (caller, name, extra = {}) => ok(caller, "feature-flags-check", { feature_key: key(name), ...extra });
-  const on = await check(user, "on");
-  assert.deepEqual(on, { enabled: true, feature_key: key("on"), metadata: { documentation_url: "https://example.test/flag" } });
+  const enabled = async (caller, name, environment = "production") => (await sqlJson(
+    `select public.is_feature_enabled(${literal(key(name))}, ${literal(caller.id)}::uuid, ${literal(environment)}) as enabled`))[0].enabled;
   const expected = {
-    off: [false, false], dev: [false, false], all: [true, true], listed: [true, false], blocked: [false, true],
+    on: [true, true], off: [false, false], dev: [false, false], all: [true, true], listed: [true, false], blocked: [false, true],
     missing: [false, false],
   };
   for (const [name, [forUser, forOther]] of Object.entries(expected)) {
-    assert.equal((await check(user, name)).enabled, forUser, `${name} for the user`);
-    assert.equal((await check(other, name)).enabled, forOther, `${name} for another user`);
+    assert.equal(await enabled(user, name), forUser, `${name} for the user`);
+    assert.equal(await enabled(other, name), forOther, `${name} for another user`);
   }
-  assert.equal((await check(user, "missing")).metadata, null);
-  assert.equal((await check(user, "dev", { environment: "development" })).enabled, true);
+  assert.equal(await enabled(user, "dev", "development"), true);
   for (const caller of [user, other]) {
-    const first = (await check(caller, "half")).enabled;
+    const first = await enabled(caller, "half");
     assert.equal(first, inRollout(caller.id, key("half"), 50), "deterministic rollout bucket");
-    assert.equal((await check(caller, "half")).enabled, first, "stable across launches");
+    assert.equal(await enabled(caller, "half"), first, "stable");
   }
 
-  // A flag is evaluated only for the caller.
-  assert.equal((await check(user, "listed", { user_id: user.id })).enabled, true);
-  await refused(user, "feature-flags-check", { feature_key: key("blocked"), user_id: other.id }, 403);
-  await refused(user, "feature-flags-check", {}, 400);
-  await refused(null, "feature-flags-check", { feature_key: key("on") }, 401);
   // The database function is service-role only (20261212123500); clients cannot probe other users' flags.
   await refusedRpc(rpc(user, "is_feature_enabled", { feature_key: key("listed"), user_id: user.id }));
   await refusedRpc(rpc(other, "is_feature_enabled", { feature_key: key("listed"), user_id: user.id }));

@@ -166,7 +166,7 @@ export const liveSuites = {
     "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense", "list-wallets",
   ],
   "app-start.local.mjs": [
-    "feature-flags-check", "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
+    "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
     "update-financial-month-start-day", "save-wallet", "list-wallets", "save-expense", "households-create-invite",
     "households-accept-invite",
   ],
@@ -192,7 +192,6 @@ export const isolatedSuites = {
   "tests/email-import-review-submit-handler.test.mjs": ["email-import-review-submit"],
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
   "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
-  "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
   "tests/security-bot-link-handler.test.mjs": ["verify-whatsapp-binding", "verify-telegram-binding"],
   "tests/security-preferred-currency-handler.test.mjs": ["update-preferred-currency"],
   "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],

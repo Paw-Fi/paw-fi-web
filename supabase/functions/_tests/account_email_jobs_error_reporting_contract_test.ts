@@ -22,7 +22,6 @@ const wrapped = [
   "send-email",
   "send-email-raw",
   "support-ticket-create",
-  "feature-flags-check",
   "expense-daily-nudges",
   "creator-notification-delivery-health",
   "creator-user-lookup",
