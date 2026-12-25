@@ -776,7 +776,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "rpc finalize_android_wallet_capture_event",
   ];
   // Deliberate change: what needs nothing from each other starts together. The
-  // calls themselves are the same.
+  // calls themselves are the same, only the split just stored is not read again.
   const together = [
     "auth getUser",
     "select subscriptions",
@@ -791,13 +791,12 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "rpc households_create_transaction_with_split_v1",
     "update expenses",
     "select users",
-    "select expense_split_groups",
     "select household_members",
     "update idempotency_keys",
     "rpc finalize_android_wallet_capture_event",
   ];
   assert.deepEqual(trips(shared.db), PRODUCTION ? oneByOne : together);
-  assert.deepEqual([...together].sort(), [...oneByOne].sort());
+  assert.deepEqual([...together, "select expense_split_groups"].sort(), [...oneByOne].sort());
   assertNothingNew(shared.db);
   assert.equal(shared.categoryModelCalls().length, 1);
 });
