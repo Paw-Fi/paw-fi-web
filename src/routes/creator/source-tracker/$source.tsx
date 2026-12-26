@@ -27,7 +27,7 @@ import {
   getAttributionSource,
   matchesAttributionSearch,
   summarizeDownloadAttributionRows,
-  useDownloadAttributionSessions,
+  useDownloadAttributionSessionsOfSource,
   type DownloadAttributionSession,
 } from "@/hooks/use-download-attribution-sessions";
 import { useCreatorDateRange } from "@/hooks/use-creator-date-range";
@@ -65,7 +65,10 @@ function SourceTrackerDetailPage() {
     applyPreset,
   } = useCreatorDateRange();
 
-  const { rows, isLoading, error } = useDownloadAttributionSessions(refreshKey);
+  const { rows, isLoading, error } = useDownloadAttributionSessionsOfSource(
+    sourceName,
+    refreshKey,
+  );
 
   // All-time rows for this source
   const allTimeSourceRows = useMemo(

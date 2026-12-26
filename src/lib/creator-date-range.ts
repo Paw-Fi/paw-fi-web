@@ -1,4 +1,10 @@
-import { eachDayOfInterval, format, parseISO, subDays } from "date-fns";
+import {
+  addDays,
+  eachDayOfInterval,
+  format,
+  parseISO,
+  subDays,
+} from "date-fns";
 
 export type RangePreset =
   | "today"
@@ -132,6 +138,34 @@ export function buildCompareRange(normalized: DateRange): DateRange {
     start: dateToIso(priorStart),
     end: dateToIso(priorEnd),
   };
+}
+
+/** The same days with overlapping and neighbouring ranges made one. */
+export function joinRanges(ranges: DateRange[]): DateRange[] {
+  const joined: DateRange[] = [];
+
+  for (const range of [...ranges].sort((a, b) =>
+    a.start < b.start ? -1 : a.start > b.start ? 1 : 0,
+  )) {
+    const last = joined[joined.length - 1];
+
+    if (last && range.start <= dateToIso(addDays(parseISO(last.end), 1))) {
+      joined[joined.length - 1] = {
+        start: last.start,
+        end: range.end > last.end ? range.end : last.end,
+      };
+    } else {
+      joined.push(range);
+    }
+  }
+
+  return joined;
+}
+
+export function coversRanges(ranges: DateRange[], days: DateRange[]): boolean {
+  return days.every(({ start, end }) =>
+    ranges.some((range) => range.start <= start && end <= range.end),
+  );
 }
 
 export function formatRangeLabel(range: DateRange): string {

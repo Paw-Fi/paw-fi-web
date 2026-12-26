@@ -45,7 +45,7 @@ import {
   getAttributionSource,
   matchesAttributionSearch,
   summarizeDownloadAttributionRows,
-  useDownloadAttributionSessions,
+  useDownloadAttributionSessionsOnDays,
   type DownloadAttributionSession,
   type DownloadAttributionSourceSummary,
 } from "@/hooks/use-download-attribution-sessions";
@@ -88,7 +88,10 @@ function SourceTrackerPage() {
     applyPreset,
   } = useCreatorDateRange();
 
-  const { rows, isLoading, error } = useDownloadAttributionSessions(refreshKey);
+  const { rows, isLoading, error } = useDownloadAttributionSessionsOnDays(
+    [normalizedRange, compareRange],
+    refreshKey,
+  );
 
   const onboardingSourcesQuery = useQuery({
     queryKey: [

@@ -1,5 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { addDays, parseISO } from "date-fns";
 
+import {
+  coversRanges,
+  joinRanges,
+  type DateRange,
+} from "@/lib/creator-date-range";
 import { supabase } from "@/lib/supabase";
 import type { Database } from "@/types/database.types";
 
@@ -18,72 +24,80 @@ export interface DownloadAttributionSourceSummary {
   lastSeenAt: string | null;
 }
 
-export interface DownloadAttributionTotals {
-  sessionCount: number;
-  sourceCount: number;
-  downloadedCount: number;
-  downloadClickCount: number;
+const PAGE_SIZE = 1000;
+const PARALLEL_PAGES = 4;
+const NO_ROWS: DownloadAttributionSession[] = [];
+
+/** The sessions that began on the given days, in the browser's time zone. */
+export function useDownloadAttributionSessionsOnDays(
+  ranges: DateRange[],
+  refreshKey = 0,
+) {
+  const needed = joinRanges(ranges);
+  const [days, setDays] = useState(needed);
+
+  // A period inside the loaded days needs no new request.
+  if (!coversRanges(days, needed)) {
+    setDays(needed);
+  }
+
+  return useDownloadAttributionSessions(sessionsOnDays(days), refreshKey);
 }
 
-export function useDownloadAttributionSessions(refreshKey = 0) {
-  const [rows, setRows] = useState<DownloadAttributionSession[]>([]);
+/** Every session that names the source; see getAttributionSource. */
+export function useDownloadAttributionSessionsOfSource(
+  source: string,
+  refreshKey = 0,
+) {
+  return useDownloadAttributionSessions(sessionsOfSource(source), refreshKey);
+}
+
+function useDownloadAttributionSessions(filter: string, refreshKey: number) {
+  const [loaded, setLoaded] = useState({ filter: "", rows: NO_ROWS });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let isCancelled = false;
+    const controller = new AbortController();
 
     async function fetchRows() {
       setIsLoading(true);
       setError(null);
 
+      let rows = NO_ROWS;
+      let message: string | null = null;
       try {
-        const nextRows = await fetchAllDownloadAttributionSessions();
-
-        if (!isCancelled) {
-          setRows(nextRows);
-        }
+        rows = await fetchDownloadAttributionSessions(
+          filter,
+          controller.signal,
+        );
       } catch (fetchError) {
-        if (!isCancelled) {
-          setError(
-            fetchError instanceof Error
-              ? fetchError.message
-              : "Unable to load source tracker data",
-          );
-          setRows([]);
-        }
-      } finally {
-        if (!isCancelled) {
-          setIsLoading(false);
-        }
+        message =
+          fetchError instanceof Error
+            ? fetchError.message
+            : "Unable to load source tracker data";
+      }
+
+      if (!controller.signal.aborted) {
+        setLoaded({ filter, rows });
+        setError(message);
+        setIsLoading(false);
       }
     }
 
     void fetchRows();
 
-    return () => {
-      isCancelled = true;
-    };
-  }, [refreshKey]);
+    return () => controller.abort();
+  }, [filter, refreshKey]);
 
-  const summaries = useMemo(
-    () => summarizeDownloadAttributionRows(rows),
-    [rows],
-  );
-  const totals = useMemo<DownloadAttributionTotals>(
-    () => ({
-      sessionCount: rows.length,
-      sourceCount: summaries.length,
-      downloadedCount: rows.filter((row) => row.downloaded).length,
-      downloadClickCount: rows.reduce(
-        (total, row) => total + row.download_click_count,
-        0,
-      ),
-    }),
-    [rows, summaries.length],
-  );
+  // The rows of other days or another source would add up to wrong numbers.
+  const isCurrent = loaded.filter === filter;
 
-  return { rows, summaries, totals, isLoading, error };
+  return {
+    rows: isCurrent ? loaded.rows : NO_ROWS,
+    isLoading: isLoading || !isCurrent,
+    error,
+  };
 }
 
 export function getAttributionSource(row: DownloadAttributionSession): string {
@@ -164,33 +178,86 @@ export function summarizeDownloadAttributionRows(
   });
 }
 
-async function fetchAllDownloadAttributionSessions(): Promise<
-  DownloadAttributionSession[]
-> {
-  const pageSize = 1000;
-  let from = 0;
-  let rows: DownloadAttributionSession[] = [];
+export async function fetchDownloadAttributionSessions(
+  filter: string,
+  signal: AbortSignal,
+): Promise<DownloadAttributionSession[]> {
+  const first = await fetchPage(filter, 0, signal);
+  const pages = [first.rows];
+  let nextPage = 1;
 
-  while (true) {
-    const { data, error } = await supabase
-      .from("download_attribution_sessions")
-      .select("*")
-      .order("updated_at", { ascending: false })
-      .range(from, from + pageSize - 1);
-
-    if (error) {
-      throw error;
+  async function fetchRemainingPages() {
+    while (nextPage * PAGE_SIZE < first.total) {
+      const page = nextPage++;
+      pages[page] = (await fetchPage(filter, page, signal)).rows;
     }
-
-    const page = data ?? [];
-    rows = [...rows, ...page];
-
-    if (page.length < pageSize) {
-      return rows;
-    }
-
-    from += pageSize;
   }
+
+  try {
+    await Promise.all(
+      Array.from({ length: PARALLEL_PAGES }, fetchRemainingPages),
+    );
+  } finally {
+    // After an error the others stop too.
+    nextPage = Infinity;
+  }
+
+  return pages.flat().sort(byLatestUpdate);
+}
+
+async function fetchPage(filter: string, page: number, signal: AbortSignal) {
+  const { data, count, error } = await supabase
+    .from("download_attribution_sessions")
+    .select("*", { count: page === 0 ? "exact" : undefined })
+    .or(filter)
+    // New sessions come last, so none moves to another page in the meantime.
+    .order("created_at")
+    .order("id")
+    .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+    .abortSignal(signal);
+
+  if (error) {
+    throw error;
+  }
+
+  return { rows: data ?? [], total: count ?? 0 };
+}
+
+export function sessionsOnDays(ranges: DateRange[]): string {
+  return ranges
+    .map(({ start, end }) => {
+      const from = parseISO(start).toISOString();
+      const until = addDays(parseISO(end), 1).toISOString();
+      return `and(created_at.gte.${quoted(from)},created_at.lt.${quoted(until)})`;
+    })
+    .join(",");
+}
+
+export function sessionsOfSource(source: string): string {
+  const columns = ["source", "last_source", "first_source"];
+  const filters = columns.map((column) => `${column}.eq.${quoted(source)}`);
+
+  // Sessions without any source count as "direct".
+  if (source === "direct") {
+    const empty = columns.map(
+      (column) => `or(${column}.is.null,${column}.eq."")`,
+    );
+    filters.push(`and(${empty.join(",")})`);
+  }
+
+  return filters.join(",");
+}
+
+/** A text inside a PostgREST filter, whatever characters it holds. */
+function quoted(text: string): string {
+  return `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+function byLatestUpdate(
+  a: DownloadAttributionSession,
+  b: DownloadAttributionSession,
+): number {
+  return a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0;
 }
 
 function earliestTimestamp(current: string | null, candidate: string): string {
