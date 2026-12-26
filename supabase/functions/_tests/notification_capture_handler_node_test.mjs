@@ -9,6 +9,7 @@ import ts from "typescript";
 import * as recurring from "../shared/android-recurring-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import * as walletCapture from "../shared/wallet-capture.ts";
+import * as localization from "../shared/notification-localization.ts";
 import * as plusEntitlement from "../shared/plus-entitlement.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { getExpenseCategories, getIncomeCategories } from "../shared/category-colors.ts";
@@ -122,7 +123,7 @@ async function handlerFixture(options = {}) {
               data: {
                 preferred_currency: "THB",
                 preferred_timezone: "Asia/Bangkok",
-                preferred_language: "ja",
+                preferred_language: options.language === undefined ? "ja" : options.language,
                 wallet_capture_enabled: options.walletCaptureEnabled ?? true,
               },
               error: null,
@@ -220,6 +221,7 @@ async function handlerFixture(options = {}) {
       },
     },
     "android-recurring-capture.ts": recurring,
+    "notification-localization.ts": localization,
     "accounts.ts": {
       assertAccountInScope: async () => options.accountAllowed ?? true,
       assertScopeAccess: async () => {
@@ -313,6 +315,7 @@ async function handlerFixture(options = {}) {
     },
     fetch: async (url, init) => {
       requests.push({ url, body: JSON.parse(init.body) });
+      options.checkInternalHeaders?.(init.headers);
       if (options.saveError) throw options.saveError;
       const answer = options.answer?.(url);
       if (answer) {
@@ -360,7 +363,7 @@ async function handlerFixture(options = {}) {
       body: JSON.stringify({
         captureSource: options.captureSource ?? "ios_notification_shortcut",
         clientCreatedAt: options.clientCreatedAt,
-        idempotencyKey: "native-event",
+        idempotencyKey: options.eventKey ?? "native-event",
         householdId: options.householdId,
         accountId: options.accountId,
         accountCurrency: options.accountCurrency,
@@ -476,6 +479,227 @@ const modelResponse = (value, raw) => ({ response: { text: () => JSON.stringify(
 async function flushMicrotasks() {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 }
+// Synthetic model responses. Exercise the real HTTP parser, both classifier
+// stages, and the internal save request without sending notification data.
+const app = "Example Pay";
+const alert = {
+  title: "交易提醒", text: "你有一笔44.91元的支出，点此查看详情。",
+  amount: 44.91, fragment: "44.91", kind: "activity_alert",
+};
+const card = {
+  ...alert, title: "你的亲情卡剩余156.22元", text: "A*** 使用你赠送的亲情卡消费44.91元",
+  kind: "account_movement",
+};
+const refund = {
+  title: "退款提醒", text: "你收到一笔0.41元退款，点此查看账单详情！",
+  amount: 0.41, fragment: "0.41", kind: "activity_alert", credit: true,
+};
+
+async function runNotice(notice, changes = {}, options = {}) {
+  const { title, text, amount, fragment, kind, credit, currency = "CNY", marker = "元" } = notice;
+  const android = options.android;
+  const notification = {
+    packageName: android ? "example.pay" : "ios.notification.shortcut",
+    sourceAppLabel: options.unlabelled ? undefined : options.label ?? app,
+    title,
+    ...(android ? { bigText: text, textLines: [text] } : { text }),
+  };
+  const proposal = {
+    action: "save_transaction", eventStatus: "posted", confidence: 0.99,
+    transactionType: credit ? "income" : "expense", subtype: credit ? "refund" : "purchase",
+    moneyDirection: credit ? "in" : "out", movementScope: "external",
+    amount, amountEvidenceRaw: fragment, currency, currencyEvidenceRaw: marker,
+    currencySource: marker === currency ? "notification_explicit" : "account_context",
+    merchant: app, merchantEntityType: "organization", reportKind: kind,
+    directionEvidenceRaw: text, completionEvidenceRaw: text, transactionEvidenceRaw: text,
+    ...changes,
+  };
+  const stages = [];
+  let internal = false;
+  const result = await handlerFixture({
+    notification, accountId: wallet, householdId: household, language: options.language,
+    captureSource: android ? "android_notification_listener" : "ios_notification_shortcut",
+    eventKey: options.key ?? kind, walletRow: { currency: options.wallet ?? currency },
+    checkInternalHeaders: (headers) => { internal = !!headers["x-internal-function-key"]; },
+    payload: { success: true, data: { id: "stored" } },
+    classify: (params) => classifier.classifyAndroidNotification({
+      ...params,
+      ...(options.noContext ? { accountCurrency: null, preferredCurrency: null } : {}),
+      checkpoint: options.resume ? { version: 1, model: fast, proposal } : undefined,
+      genAI: {
+        getGenerativeModel: ({ systemInstruction }) => ({
+          generateContent: (request) => {
+            const verifying = systemInstruction.includes("independent");
+            stages.push(verifying ? "verification" : "classification");
+            if (verifying) {
+              const prompt = request.contents[0].parts[0].text;
+              assert.ok(prompt.includes(text));
+            }
+            const verdict = options.reject ? { ...approval, financialVerdict: "REJECT" } : approval;
+            return Promise.resolve(modelResponse(verifying ? verdict : proposal));
+          },
+        }),
+      },
+    }),
+  });
+  return { ...result, stages, internal };
+}
+
+for (const [label, notice] of [["alert", alert], ["card", card], ["refund", refund]]) {
+  test(`provider-only ${label} is verified and sent once from both native sources`, async () => {
+    for (const android of [false, true]) {
+      for (const resume of [false, true]) {
+        const f = await runNotice(notice, {}, { android, resume, key: label });
+        assert.equal(f.requests.length, 1, f.body.reasonCode);
+        assert.deepEqual(f.stages, resume ? ["verification"] : ["classification", "verification"]);
+        assert.equal(f.internal, true);
+        const { body, url } = f.requests[0];
+        assert.ok(url.endsWith("/save-wallet-transaction"));
+        assert.equal(body.userId, user);
+        assert.equal(body.accountId, wallet);
+        assert.equal(body.householdId, household);
+        assert.equal(body.captureSource, android ? "android_notification_listener" : "ios_notification_shortcut");
+        assert.ok(body.idempotencyKey.endsWith(label + "|transaction"));
+        const tx = body.transaction;
+        assert.equal(tx.merchantName, app);
+        assert.equal(tx.merchantEntityType, "unknown");
+        assert.equal(tx.reportKind, notice.kind);
+        assert.equal(tx.amount, notice.amount);
+        assert.equal(tx.type, notice.credit ? "income" : "expense");
+        assert.equal(tx.currency, "CNY");
+        assert.equal(tx.isRecurring, false);
+        assert.equal(f.writes.at(-1).expense_id, "stored");
+      }
+    }
+  });
+}
+
+test("provider-only provenance does not replace a different payee or contradictory evidence", async () => {
+  for (const changes of [
+    { merchant: "Example Shop" }, { merchant: app.toLowerCase() },
+    { merchantEvidenceRaw: "Example Shop" }, { merchantEvidenceRaw: card.title },
+    { merchant: "Example Shop", merchantEvidenceRaw: app },
+    { merchant: undefined, merchantEvidenceRaw: "Example Shop" },
+    { merchant: undefined, merchantEvidenceRaw: card.title },
+  ]) {
+    const f = await runNotice(card, changes);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.body.ignored, true);
+  }
+  const spaced = "Example  Pay";
+  const exact = await runNotice(alert, { merchant: spaced }, { label: spaced });
+  assert.equal(exact.requests.length, 1);
+  assert.equal(exact.requests[0].body.transaction.merchantName, spaced);
+  const pkg = "ios.notification.shortcut";
+  const spoof = await runNotice(alert, { merchant: pkg, merchantEvidenceRaw: pkg }, { label: pkg });
+  assert.equal(spoof.requests.length, 0);
+  for (const merchant of [undefined, app]) {
+    const f = await runNotice(card, { merchant, merchantEvidenceRaw: " " });
+    assert.equal(f.requests.length, 1, f.body.reasonCode);
+  }
+});
+
+test("provider-only refusals distinguish attribution, currency and financial disagreement", async () => {
+  for (const [changes, options, reason] of [
+    [{ merchant: "Unquoted" }, { unlabelled: true }, "missing_notification_attribution"],
+    [{ currency: "EUR" }, { wallet: "EUR" }, "ambiguous_notification_currency"],
+    [{}, { reject: true }, "classification_conflict"],
+    [{ moneyDirection: "in" }, {}, "unclear_or_conflicting_direction"],
+    [{ confidence: 0.5 }, {}, "uncertain"],
+    [{ amount: 44.911 }, {}, "unsupported_amount_precision"],
+    [{ movementScope: "own_accounts" }, {}, "internal_transfer_requires_wallets"],
+  ]) {
+    const f = await runNotice(alert, changes, options);
+    assert.equal(f.body.reasonCode, reason);
+    assert.equal(f.requests.length, 0);
+  }
+});
+
+test("provider-only movements preserve local number formats, explicit currency and actual credits", async () => {
+  for (const [text, fragment, amount, currency, marker, credit, eventStatus] of [
+    ["Débit de 1 234,56 EUR effectué.", "1 234,56", 1234.56, "EUR", "EUR"],
+    ["خُصم ١٬٢٣٤٫٥٦ SAR من بطاقتك", "١٬٢٣٤٫٥٦", 1234.56, "SAR", "SAR"],
+    ["¥1,230のお支払いが完了しました", "1,230", 1230, "JPY", "¥"],
+    ["आपके खाते से Rs १,२५०.५० काटे गए", "१,२५०.५०", 1250.5, "INR", "Rs"],
+    ["Tilbageført 50 kr til dit kort", "50", 50, "DKK", "kr", true, "reversed"],
+    ["Reembolso parcial de $2,50 abonado por la compra de $23,00", "2,50", 2.5, "MXN", "$", true],
+    ["Refund of USD 44.91 credited in full", "44.91", 44.91, "USD", "USD", true],
+  ]) {
+    for (const android of [true, false]) {
+      const f = await runNotice({ text, fragment, amount, currency, marker, credit },
+        { eventStatus: eventStatus ?? "posted", reportKind: "unknown", isRecurring: true, frequency: "monthly" },
+        { android });
+      assert.equal(f.requests.length, 1, f.body.reasonCode);
+      const tx = f.requests[0].body.transaction;
+      assert.equal(tx.amount, amount);
+      assert.equal(tx.currency, currency);
+      assert.equal(tx.type, credit ? "income" : "expense");
+      assert.equal(tx.reportKind, undefined);
+      assert.equal(f.body.classification.isRecurring, false);
+    }
+  }
+});
+
+test("provider-only evidence cannot override exclusions or a verifier rejecting the wrong amount", async () => {
+  for (const [text, eventStatus, subtype] of [
+    ["余额44.91元", "informational", "statement"],
+    ["Autorisation de 44,91 EUR en attente", "pending", "purchase"],
+    ["تم رفض عملية ٤٤٫٩١", "declined", "purchase"],
+    ["仮押さえを取り消しました", "reversed", "purchase"],
+    ["Solicitud de reembolso recibida", "pending", "refund"],
+    ["La somme sera remboursée demain", "pending", "refund"],
+    ["再消费44.91元即可返现", "informational", "promotion"],
+    ["आपका सत्यापन कोड 4491 है", "informational", "security"],
+    ["他人在自己的账户消费44.91元", "posted", "other"],
+    ["支出或收入44.91元", "unknown", "other"],
+  ]) {
+    const f = await runNotice({ ...alert, text }, {
+      action: "ignore", eventStatus, subtype, moneyDirection: "unknown", movementScope: "unknown",
+    });
+    assert.equal(f.body.ignored, true);
+    assert.deepEqual(f.stages, ["classification", "verification"]);
+    assert.equal(f.requests.length, 0);
+  }
+  const f = await runNotice(card, { amount: 156.22, amountEvidenceRaw: "156.22" }, { reject: true });
+  assert.equal(f.body.reasonCode, "classification_conflict");
+  assert.equal(f.requests.length, 0);
+});
+
+test("unlabelled movements have no merchant, use the actor's language and still require verification", async () => {
+  for (const [notice, language, description] of [
+    [alert, "zh", "通知自动记账"], [card, "ja", "通知から自動記録"],
+    [refund, "fr", "Enregistrement via les notifications"], [refund, null, "Notification capture"],
+  ]) {
+    for (const resume of [false, true]) {
+      const noPayee = { merchant: undefined, description: "untrusted", isRecurring: true, frequency: "monthly" };
+      const f = await runNotice(notice, noPayee, { unlabelled: true, resume, language });
+      assert.equal(f.requests.length, 1, f.body.reasonCode);
+      assert.equal(f.stages.at(-1), "verification");
+      const tx = f.requests[0].body.transaction;
+      assert.equal(tx.merchantName, null);
+      assert.equal(tx.merchantEntityType, "unknown");
+      assert.equal(tx.note, description);
+      assert.equal(tx.amount, notice.amount);
+      assert.equal(tx.type, notice.credit ? "income" : "expense");
+      assert.equal(tx.isRecurring, false);
+      assert.equal(f.writes.at(-1).field_provenance.evidence.merchant, false);
+    }
+  }
+  for (const [changes, options] of [
+    [{ merchant: undefined }, { reject: true }],
+    [{ merchant: undefined, merchantEvidenceRaw: card.title }, {}],
+    [{ merchant: "Other" }, {}],
+    [{ merchant: undefined, currency: "EUR" }, { wallet: "EUR" }],
+    [{ merchant: undefined }, { noContext: true }],
+    [{ merchant: undefined, movementScope: "unknown" }, {}],
+    [{ merchant: undefined, eventStatus: "pending" }, {}],
+    [{ merchant: undefined, completionEvidenceRaw: undefined }, {}],
+  ]) {
+    const f = await runNotice(card, changes, { unlabelled: true, ...options });
+    assert.equal(f.requests.length, 0);
+  }
+});
+
 function fakeClassifierClock(t) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
   classifierContext.Date = Date;

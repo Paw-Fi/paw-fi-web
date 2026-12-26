@@ -17,7 +17,7 @@ before(async () => {
       'select gen_random_uuid()';
     create table expenses (
       id uuid primary key default gen_random_uuid(), user_id uuid not null,
-      household_id uuid, account_id uuid, category text default 'other',
+      household_id uuid, account_id uuid, category text default 'other', type text,
       amount_cents integer default 1299, currency text default 'MYR',
       wallet_capture_idempotency_key text unique, deleted_at timestamptz,
       split_group_id uuid, is_recurring boolean default false,
@@ -110,6 +110,7 @@ before(async () => {
     "20261201130000_wallet_capture_channel_dedup.sql",
     "20261223100000_wallet_capture_payment_identity.sql",
     "20261226080000_wallet_capture_unavailable_destination.sql",
+    "20261229000100_unlabelled_ios_notification_pairing.sql",
   ]) {
     if (file === "20261022090000_wallet_capture_claim_lifecycle.sql") {
       const sourceClasses = await readFile(
@@ -428,11 +429,87 @@ test("repeat purchases through one iOS app stay separate and pair with a second 
   assert.notEqual(first, second);
 });
 
-test("an iOS notification without an app label matches once per expense", async () => {
-  await crossClaim("first", iosApp(null));
+test("two distinct unlabelled iOS events of the same or unknown kind stay independent", async () => {
+  for (const [index, kind] of ["activity_alert", null].entries()) {
+    const report = iosApp(null, { merchant: null, kind, amount: 4491 + index, currency: "CNY" });
+    const first = await capture("first-" + index, report);
+    assert.equal((await crossClaim("first-" + index, report)).expenseId, first);
+    const second = await capture("second-" + index, report);
+    assert.notEqual(first, second);
+  }
+  assert.equal(await expenseCount(), 4);
+});
+
+const unlabelled = (kind, seconds, fields = {}) => iosApp(null, {
+  merchant: null, kind, amount: 4491, currency: "CNY",
+  time: new Date(Date.parse("2026-10-21T12:00:00Z") + seconds * 1000).toISOString(),
+  ...fields,
+});
+
+for (const [first, second] of [
+  ["activity_alert", "account_movement"],
+  ["account_movement", "activity_alert"],
+]) {
+  for (const gap of [15, 30, 30.001, 31]) {
+    test(`unlabelled iOS: ${first} received first, ${gap}s between captures`, async () => {
+      // The second report can be the earlier one in the original queue.
+      const reverse = first === "account_movement";
+      const lead = unlabelled(first, reverse ? gap : 0);
+      const follow = unlabelled(second, reverse ? 0 : gap, { label: "  " });
+      const id = await capture("lead", lead);
+      await db.exec("update wallet_capture_events set created_at = now() - interval '1 day'");
+      if (gap <= 30) {
+        const pair = await crossClaim("follow", follow);
+        assert.equal(pair.status, "duplicate");
+        assert.equal(pair.expenseId, id);
+        assert.equal((await crossClaim("follow", follow)).expenseId, id);
+      } else {
+        const next = await capture("follow", follow);
+        assert.notEqual(next, id);
+        assert.equal((await crossClaim("follow", follow)).expenseId, next);
+      }
+      assert.equal((await crossClaim("lead", lead)).expenseId, id);
+      assert.equal(await expenseCount(), gap <= 30 ? 1 : 2);
+    });
+  }
+}
+
+test("unlabelled iOS pairs two real equal-price purchases one report each, including pending delivery", async () => {
+  const first = unlabelled("activity_alert", 0);
+  const card = unlabelled("account_movement", 4);
+  const pending = await crossClaim("first", first);
+  const waiting = await crossClaim("card", card);
+  assert.equal(waiting.status, "processing");
+  assert.equal(waiting.claimId, pending.claimId);
+  const id = await save("first", user, { account_id: wallet, amount_cents: 4491, currency: "CNY" });
+  const next = await capture("next", unlabelled("activity_alert", 15));
+  assert.notEqual(next, id);
+  assert.equal((await crossClaim("card", card)).expenseId, id);
+  assert.equal((await crossClaim("another", unlabelled("account_movement", 19))).expenseId, next);
+  assert.equal(await expenseCount(), 2);
+});
+
+test("unlabelled iOS requires the same financial identity and two known kinds", async () => {
+  await capture("first", unlabelled("activity_alert", 0));
+  for (const [index, fields] of [
+    { user: other }, { scope: "another" }, { household: space },
+    { wallet: eurWallet }, { amount: 4492 }, { type: "income" },
+    { currency: "USD", originalAmount: 4491, originalCurrency: "CNY" },
+    { kind: null }, { kind: "invalid" }, { time: null },
+  ].entries()) {
+    const result = await crossClaim("different-" + index, unlabelled("account_movement", 10, fields));
+    assert.equal(result.status, "claimed", "different field " + index);
+    await release(result.claimId);
+  }
+  assert.equal(await expenseCount(), 1);
+});
+
+test("an iOS notification without an app label matches once per complementary kind", async () => {
+  await crossClaim("first", iosApp(null, { kind: "activity_alert" }));
   const id = await save("first");
-  assert.equal((await crossClaim("second", iosApp("  "))).expenseId, id);
-  assert.equal((await crossClaim("third", iosApp(null))).status, "claimed");
+  const second = iosApp("  ", { kind: "account_movement" });
+  assert.equal((await crossClaim("second", second)).expenseId, id);
+  assert.equal((await crossClaim("third", second)).status, "claimed");
   assert.equal((await crossClaim("labelled", iosApp("Bank"))).expenseId, id);
 });
 
@@ -1214,6 +1291,49 @@ const noticesOn = {
 };
 const at = (seconds) => ({ time: `2026-10-21T12:00:${seconds}Z` });
 for (const [device, notice] of Object.entries(noticesOn)) {
+  for (const [first, second] of [
+    ["activity_alert", "account_movement"],
+    ["account_movement", "activity_alert"],
+  ]) {
+    test(`one debit, two credits on ${device} with ${first} first, overlap and lost response`, async () => {
+      const payment = (kind, fields) => notice(kind, {
+        amount: 4491, household: space, scope: "space", ambiguous: true, ...fields,
+      });
+      const lead = payment(first);
+      const follow = payment(second);
+      const owner = await crossClaim("lead", lead);
+      assert.equal(owner.status, "claimed");
+      assert.equal((await crossClaim("follow", follow)).status, "processing");
+      const debit = await save("lead", user, {
+        amount_cents: 4491, currency: "CNY", account_id: wallet, household_id: space, type: "expense",
+      });
+      // Lose the HTTP response after the insert, before application finalization.
+      for (const [key, report] of [["lead", lead], ["follow", follow], ["follow", follow]]) {
+        const replay = await crossClaim(key, report);
+        assert.equal(replay.status, "duplicate");
+        assert.equal(replay.expenseId, debit);
+        assert.equal((await claimOf(key)).report_kind, report.kind);
+      }
+      for (const amount of [41, 4491]) {
+        const key = "refund-" + amount;
+        const credit = payment(first, { type: "income", amount });
+        assert.equal((await crossClaim(key, credit)).status, "claimed");
+        const id = await save(key, user, {
+          amount_cents: amount, currency: "CNY", account_id: wallet, household_id: space, type: "income",
+        });
+        assert.notEqual(id, debit);
+        assert.equal((await crossClaim(key, credit)).expenseId, id);
+      }
+      const { rows } = await db.query(
+        "select type, amount_cents, currency, account_id, user_id, household_id from expenses order by type, amount_cents",
+      );
+      assert.deepEqual(rows, [["expense", 4491], ["income", 41], ["income", 4491]].map(
+        ([type, amount_cents]) => ({ type, amount_cents, currency: "CNY",
+          account_id: wallet, user_id: user, household_id: space }),
+      ));
+    });
+  }
+
   test(`two kinds of notice from one app on ${device} about one payment save one transaction`, async () => {
     const id = await capture("payment", notice("payment_confirmation"));
     for (const [key, kind] of [

@@ -25,6 +25,7 @@ import {
   NOTIFICATION_CAPTURE_AI_BUDGET_MS,
   NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
 } from "../shared/android-notification-classifier.ts";
+import { createNotificationTranslator } from "../shared/notification-localization.ts";
 import {
   assertAccountInScope,
   assertScopeAccess,
@@ -976,6 +977,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     // recurrence. Only independently verified recurring semantics authorize it.
     setStage("recurring_resolution");
     const schedules =
+      classification.merchant &&
       classification.isRecurring &&
       classification.recurrenceRule &&
       !notificationUsesProviderSource(notification, classification)
@@ -990,7 +992,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
     const occurrence = await resolveNotificationRecurringOccurrence(
       schedules,
       {
-        merchant: classification.merchant!,
+        merchant: classification.merchant ?? "",
         currency: classification.currency!,
         transactionType: classification.transactionType!,
         // A series kept in the wallet that is gone is still this payment's.
@@ -1015,7 +1017,14 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
         body,
         userId,
         notification,
-        classification,
+        // Generate display copy only after approval. It is never evidence.
+        classification: classification.merchant
+          ? classification
+          : {
+              ...classification,
+              description: createNotificationTranslator(contact?.preferred_language)
+                .t("Notification capture"),
+            },
         eventKey,
         accountId: withoutWallet ? requestedAccountId : captureAccountId,
         accountCurrency: classification.currency!,

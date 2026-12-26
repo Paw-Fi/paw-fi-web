@@ -147,6 +147,28 @@ Deno.test(
   },
 );
 
+Deno.test("new pipeline retries stale ignores but never reopens a saved capture", async () => {
+  const { db, claim } = await fixture();
+  try {
+    const old = "android_notification_classifier_v23";
+    const current = "android_notification_classifier_v24";
+    await claim(context, old);
+    await db.query(
+      "update notification_capture_classifications set status='ignored', result=$1::jsonb",
+      [JSON.stringify({ ignored: true, success: true, pipelineVersion: old })],
+    );
+    assertEquals((await claim(context, old)).status, "cached");
+    assertEquals((await claim(context, current)).status, "claimed");
+    await db.query(
+      "update notification_capture_classifications set status='saved', result=$1::jsonb",
+      [JSON.stringify({ data: { id: "stored" }, success: true, pipelineVersion: old })],
+    );
+    assertEquals((await claim(context, current)).status, "cached");
+  } finally {
+    await db.close();
+  }
+});
+
 Deno.test(
   "checkpoint migration bounds storage and does not expose proposals to client roles",
   async () => {

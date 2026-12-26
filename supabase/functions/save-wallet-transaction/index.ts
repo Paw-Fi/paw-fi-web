@@ -1985,7 +1985,8 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         sourceAppLabel: tx.sourceAppLabel ?? null,
         exactEventKey: requestIdempotencyKey,
         transactionType,
-        merchantDisplay,
+        // A localized fallback description is never a merchant identity.
+        merchantDisplay: isNotificationCapture ? merchantForStorage ?? "" : merchantDisplay,
         amountCents,
         currency,
         date: normalizedDate,
@@ -2146,7 +2147,34 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
           { captureId: idempotencyClaimId, captureSource },
         );
       }
-      if (categoryResolverEnabled) {
+      // Provider labels and localized placeholders span unrelated payments.
+      // No merchant/description memory or second model pass may categorize
+      // from it. Keep independent category verification and explicit rules.
+      const withoutCounterparty =
+        isNotificationCapture &&
+        tx.merchantEntityType === "unknown" &&
+        (!merchantForStorage || merchantForStorage === tx.sourceAppLabel);
+      if (withoutCounterparty) {
+        const verified = categoryHintVerified && tx.categoryHint
+          ? normalizeStoredUserCategory(tx.categoryHint)
+          : null;
+        const remapped = verified
+          ? await fetchCategoryRemapTarget({
+              supabase,
+              userId,
+              transactionType,
+              allowed: supportedCategories,
+              category: verified,
+            })
+          : null;
+        resolvedCategory = remapped ??
+          (verified && supportedCategories.has(verified) ? verified : "other");
+        categoryResolutionOrigin = remapped
+          ? "explicit_remap"
+          : verified && supportedCategories.has(verified)
+            ? "upstream_specific"
+            : "review_unavailable";
+      } else if (categoryResolverEnabled) {
         const hinted =
           typeof tx.categoryHint === "string"
             ? sanitizeCategoryName(tx.categoryHint)

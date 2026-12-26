@@ -76,6 +76,7 @@ export const liveSuites = {
     "update-financial-month-start-day", "update-preferred-timezone", "update-recurring-occurrence",
     "update-transactions-batch",
   ],
+  // Includes unlabelled iOS report pairing through the internal wallet save.
   "automation-journeys.local.mjs": [
     "archive-wallet", "classify-notification-capture", "delete-wallet", "email-import-review-inspect", "email-import-review-submit",
     "file-import-maintenance",

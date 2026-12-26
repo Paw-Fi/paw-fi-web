@@ -1025,6 +1025,33 @@ test("regression: \"save-wallet-transaction\" saves one payment once when one ap
   assert.equal(await walletBalance(user, cny.id, "CNY"), 10_000 - 2 * 3500);
 });
 
+test("regression: unlabelled iOS notices at \"save-wallet-transaction\" pair by original time and different known kinds only", { timeout: 240_000 }, async () => {
+  const user = await actor();
+  await grantPlus(user.id);
+  const cny = await wallet(user, "CNY");
+  const notice = (reportKind, at) => classifiedNotice(user.id, { accountId: cny.id }, {
+    packageName: "ios.notification.shortcut", sourceAppLabel: null, merchantName: null,
+    merchantEntityType: "unknown", note: "通知自动记账", amount: 10, currency: "CNY",
+    reportKind, notificationPostTime: `${date}T09:${at}Z`,
+  });
+  const first = notice("activity_alert", "20:00");
+  const debit = await saveClassified(first);
+  const card = await saveClassified(notice("account_movement", "20:30"));
+  assert.deepEqual([card.duplicate, card.data.id], [true, debit.data.id]);
+  assert.equal((await saveClassified(first)).data.id, debit.data.id);
+  for (const [kind, at] of [
+    ["activity_alert", "20:01"], [null, "20:02"], ["account_movement", "20:32"],
+  ]) {
+    assert.equal((await saveClassified(notice(kind, at))).duplicate, false);
+  }
+  const rows = await sqlJson(`select merchant, raw_text, currency, amount_cents, account_id
+    from public.expenses where user_id = ${literal(user.id)}`);
+  assert.equal(rows.length, 4);
+  assert(rows.every((row) => row.merchant === null && row.raw_text === "通知自动记账" &&
+    row.currency === "CNY" && row.amount_cents === 1000 && row.account_id === cny.id));
+  assert.equal(await walletBalance(user, cny.id, "CNY"), 6000);
+});
+
 // ── provider-fed entry points: they boot and fail closed with no provider, signature or key ──
 
 test("contracts: the provider-fed entry points boot and persist nothing without a verified provider message", { timeout: 240_000 }, async (t) => {

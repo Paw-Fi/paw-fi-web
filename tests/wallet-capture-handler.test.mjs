@@ -301,6 +301,10 @@ async function fixture(options = {}) {
     loadLatestSubscriptionForUser: async () =>
       options.subscription ?? { plan: "lifetime", status: "active" },
     queueCapturePlusRequiredNotification: async () => {},
+    sendWalletPocketNotificationBestEffort: ({ expenseId }) => {
+      options.confirmations?.push(expenseId);
+      return Promise.resolve();
+    },
     normalizePreferredCurrency: (value) => value,
     // Like the real check: a currency, when given, must be the wallet's.
     assertAccountInScope: async (_client, id, scope) =>
@@ -909,12 +913,12 @@ test("original notification time survives replay and multilingual merchant norma
         merchantName: merchant,
         amount: 12.99,
         currency: "MYR",
-        notificationPostTime: "2026-10-21T12:00:00Z",
+        notificationPostTime: "2026-10-21T12:00:00.125Z",
       },
     });
     assert.equal(
       f.rpcCalls[0].args.p_notification_posted_at,
-      "2026-10-21T12:00:00.000Z",
+      "2026-10-21T12:00:00.125Z",
     );
     assert.equal(f.rpcCalls[0].args.p_merchant_key, expected);
   }
@@ -2025,6 +2029,87 @@ const claimArgs = (f) =>
 const storesOriginalAmount = (row) =>
   Object.hasOwn(row, "original_amount_cents") ||
   Object.hasOwn(row, "original_currency");
+
+test("provider-only notices never learn a category or merchant from the app", async () => {
+  for (const resolverMode of ["off", "on"]) {
+    for (const verified of [false, true]) {
+      const f = await fixture({ claim: claimed, internalService: true, resolverMode, walletCurrency: "CNY" });
+      const result = await f.send("ios_notification_shortcut", {
+        transaction: {
+          merchantName: "Example Pay", sourceAppLabel: "Example Pay", merchantEntityType: "unknown",
+          type: "expense", amount: 44.91, currency: "CNY", currencyEvidenceRaw: "元",
+          currencyEvidenceType: "ai_account_context", currencyAmbiguous: true,
+          reportKind: "activity_alert", categoryHint: "groceries", categoryHintVerified: verified,
+        },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(claimArgs(f).p_report_kind, "activity_alert");
+      assert.equal(f.inserts.length, 1);
+      assert.equal(f.inserts[0].amount_cents, 4491);
+      assert.equal(f.inserts[0].category, verified ? "groceries" : "other");
+      assert.equal(f.inserts[0].merchant_structured_name, null);
+      assert.equal(f.enrichments, 0);
+      assert.equal(f.categoryReviews, 0);
+    }
+  }
+});
+
+test("a saved notification sends one confirmation and cached and logical duplicates send none", async () => {
+  const confirmations = [];
+  const settings = { internalService: true, walletCurrency: "CNY", confirmations };
+  const transaction = {
+    merchantName: "Example Pay", sourceAppLabel: "Example Pay", merchantEntityType: "unknown",
+    amount: 44.91, currency: "CNY", reportKind: "account_movement",
+  };
+  const first = await fixture({ ...settings, claim: claimed });
+  const result = await first.send("android_notification_listener", { transaction, suppressNotification: false });
+  assert.equal(result.status, 200);
+  const id = result.body.data.id;
+  assert.deepEqual(confirmations, [id]);
+  for (const options of [
+    { cached: result.body },
+    { claim: { status: "duplicate", expenseId: id, amountCents: 4491, currency: "CNY", category: "other" } },
+  ]) {
+    const replay = await fixture({ ...settings, ...options });
+    const answer = await replay.send("android_notification_listener", {
+      transaction: options.cached ? transaction : { ...transaction, reportKind: "activity_alert" },
+      idempotencyKey: options.cached ? "original-request" : "another-report",
+      suppressNotification: false,
+    });
+    assert.equal(answer.body.duplicate, true);
+    assert.equal(answer.body.data.id, id);
+    assert.equal(replay.inserts.length, 0);
+    assert.deepEqual(confirmations, [id]);
+  }
+});
+
+test("unlabelled notification stores only a localized description, never a package or synthetic merchant", async () => {
+  for (const [type, cents] of [["expense", 4491], ["income", 41]]) {
+    const f = await fixture({ claim: claimed, internalService: true, walletCurrency: "CNY" });
+    const result = await f.send("ios_notification_shortcut", {
+      transaction: {
+        type, amount: cents / 100, currency: "CNY", packageName: "ios.notification.shortcut",
+        merchantName: null, merchantEntityType: "unknown", note: "通知自动记账",
+        currencyEvidenceType: "ai_account_context", currencyEvidenceRaw: "元",
+        reportKind: "activity_alert",
+      },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(claimArgs(f).p_source_app_label, null);
+    assert.equal(claimArgs(f).p_merchant_key, null);
+    assert.equal(f.inserts.length, 1);
+    const [row] = f.inserts;
+    assert.equal(row.raw_text, "通知自动记账");
+    assert.equal(row.merchant, null);
+    assert.equal(row.merchant_structured_name, null);
+    assert.equal(row.type, type);
+    assert.equal(row.amount_cents, cents);
+    assert.equal(row.user_id, user);
+    assert.equal(row.account_id, wallet);
+    assert.equal(row.currency, "CNY");
+    assert.equal(f.enrichments + f.categoryReviews, 0);
+  }
+});
 
 test("the classifier's report evidence reaches the claim and the transaction", async () => {
   const f = await abroadFixture();
