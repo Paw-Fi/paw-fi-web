@@ -1,5 +1,5 @@
 import { createFileRoute, FileRoutesByPath } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { seo } from "@/utils/seo";
 import { Entrance, type EntranceProps } from "@/components/ui/entrance";
@@ -75,6 +75,18 @@ function formatPlanName(plan: CheckoutPlan): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
 
+/** Only a payment form on this page needs it, Stripe's own page does not. */
+function loadStripeScript(failureMessage: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://js.stripe.com/v3/";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(failureMessage));
+    document.body.appendChild(script);
+  });
+}
+
 function CheckoutPage() {
   const t = useT("checkout");
   const navigate = useNavigate();
@@ -106,7 +118,6 @@ function CheckoutPage() {
 
   const { user, isLoading: authLoading } = useAuth();
   const [checkoutLoading, setCheckoutLoading] = useState(true);
-  const [stripeLoaded, setStripeLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validatedUserId, setValidatedUserId] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<
@@ -123,29 +134,6 @@ function CheckoutPage() {
 
   // Determine if this is a mobile checkout
   const isMobileCheckout = source === "mobile" || !!redirectUrl;
-
-  // Load Stripe.js
-  useEffect(() => {
-    // Load Stripe.js script
-    const script = document.createElement("script");
-    script.src = "https://js.stripe.com/v3/";
-    script.async = true;
-    script.onload = () => {
-      setStripeLoaded(true);
-    };
-    script.onerror = () => {
-      setError(t("failed_to_load_stripe_please_try_again"));
-      setCheckoutLoading(false);
-    };
-    document.body.appendChild(script);
-
-    return () => {
-      // Clean up script when component unmounts
-      if (script.parentNode) {
-        document.body.removeChild(script);
-      }
-    };
-  }, []);
 
   // Only the visitor's own session pays: a link never signs anyone in here.
   useEffect(() => {
@@ -245,9 +233,12 @@ function CheckoutPage() {
     v,
   ]);
 
-  // Initialize Stripe when loaded
+  // The signed-in state arrives twice in a row; one payment session is enough.
+  const startingForRef = useRef<string | null>(null);
+
+  // Start the payment as soon as it is known who pays
   useEffect(() => {
-    if (!stripeLoaded || status || authLoading || isMobileCheckout) {
+    if (status || authLoading || isMobileCheckout) {
       return;
     }
 
@@ -258,16 +249,15 @@ function CheckoutPage() {
     }
 
     const initializeStripe = async () => {
+      setCheckoutLoading(true);
+      setPaymentStatus("processing");
+
+      if (validatedUserId && startingForRef.current === validatedUserId) {
+        return;
+      }
+      startingForRef.current = validatedUserId;
+
       try {
-        setCheckoutLoading(true);
-        setPaymentStatus("processing");
-
-        // @ts-ignore - Stripe is loaded via script tag and window.Stripe is available
-        const stripeKey = (import.meta as any).env
-          ?.VITE_STRIPE_PUBLISHABLE_KEY as string;
-        // @ts-ignore
-        const stripe = window.Stripe(stripeKey);
-
         // Check if we have a validated user ID (either from auth or param)
         if (!validatedUserId) {
           console.error(
@@ -437,6 +427,13 @@ function CheckoutPage() {
 
         // Only use Express Checkout if no promo code (to avoid client secret issues)
         if (!promo) {
+          await loadStripeScript(t("failed_to_load_stripe_please_try_again"));
+          // @ts-ignore - Stripe is loaded via script tag and window.Stripe is available
+          const stripeKey = (import.meta as any).env
+            ?.VITE_STRIPE_PUBLISHABLE_KEY as string;
+          // @ts-ignore
+          const stripe = window.Stripe(stripeKey);
+
           // Configure Stripe Elements
           const options = {
             clientSecret: data.clientSecret,
@@ -486,6 +483,8 @@ function CheckoutPage() {
         setCheckoutLoading(false);
         // NOTE: We no longer redirect to register on errors - user is already authenticated
         // The error will be displayed on the page for them to retry
+      } finally {
+        startingForRef.current = null;
       }
     };
 
@@ -493,7 +492,6 @@ function CheckoutPage() {
   }, [
     authLoading,
     user,
-    stripeLoaded,
     selectedPlan,
     selectedBilling,
     isLifetimePlan,

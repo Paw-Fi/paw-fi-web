@@ -36,9 +36,18 @@ const UNSAFE = [
 ];
 
 /** Runs the production page and records every address it sends the browser to. */
-async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
+async function open(
+  search,
+  {
+    user = { id: "user-1" },
+    paymentStatus,
+    answer = { checkoutUrl: "https://checkout.stripe.com/x" },
+  } = {},
+) {
   const visited = [];
   const requests = [];
+  const forms = [];
+  let scripts = 0;
   const addresses = [];
   const signIns = [];
   const navigations = [];
@@ -80,6 +89,7 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
         states[slot] = { deps };
         effects.push(run);
       },
+      useRef: (current) => (states[index++] ??= { current }),
     },
     "react/jsx-runtime": {
       jsx: (type, props) => ({ type, props }),
@@ -120,7 +130,10 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   };
   const navigate = (target) => navigations.push(target);
   const auth = { user, isLoading: false };
-  const window = { location, Stripe: () => ({}) };
+  const elements = ({ clientSecret }) => ({
+    create: () => ({ mount: () => forms.push(clientSecret) }),
+  });
+  const window = { location, Stripe: () => ({ elements }) };
   const exports = {};
   runInNewContext(compiled, {
     exports,
@@ -130,15 +143,19 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
     console: { log() {}, error() {}, warn() {} },
     document: {
       createElement: () => script,
-      body: { appendChild() {}, removeChild() {} },
+      body: { appendChild: () => scripts++, removeChild() {} },
     },
     fetch: async (url, init) => {
       addresses.push(url);
       requests.push(JSON.parse(init.body));
-      return {
-        ok: true,
-        json: async () => ({ checkoutUrl: "https://checkout.stripe.com/x" }),
-      };
+      // The session is read and announced, so the same user arrives twice.
+      if (requests.length === 1) {
+        auth.user = { ...user };
+        dirty = true;
+      }
+      for (let round = 0; round < 5; round++)
+        await new Promise((resolve) => setImmediate(resolve));
+      return { ok: true, json: async () => answer };
     },
     require: (name) =>
       modules[name] ??
@@ -191,7 +208,16 @@ async function open(search, { user = { id: "user-1" }, paymentStatus } = {}) {
   };
   collect(tree);
   for (const button of buttons) button.props.onClick();
-  return { visited, requests, addresses, signIns, navigations, text };
+  return {
+    visited,
+    requests,
+    addresses,
+    signIns,
+    navigations,
+    text,
+    scripts,
+    forms,
+  };
 }
 
 const statuses = ["success", "failed", "canceled", undefined];
@@ -272,6 +298,21 @@ test("a checkout on the Web keeps its own return pages", async () => {
   assert.match(requests[0].successUrl, /^https:\/\/moneko\.io\/checkout\?/);
   const done = await open({ status: "success", session_id: "cs_1" });
   assert.equal(done.navigations[0].to, "/payment-status");
+});
+
+test("a payment on Stripe's page starts once and does not wait for Stripe's script", async () => {
+  const { requests, visited, scripts } = await open({ plan: "plus" });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(visited, ["https://checkout.stripe.com/x"]);
+  assert.equal(scripts, 0);
+});
+
+test("a payment form inside the page still gets Stripe's script first", async () => {
+  const { visited, scripts, forms } = await open(
+    { plan: "plus" },
+    { answer: { clientSecret: "secret" } },
+  );
+  assert.deepEqual([visited, scripts, forms], [[], 1, ["secret"]]);
 });
 
 test("a payment is started in the project the website is built for", async () => {
