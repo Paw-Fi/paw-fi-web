@@ -289,7 +289,12 @@ Deno.test(
 Deno.test(
   "upsertEnvelope writes nothing when the carry-over cannot be looked up",
   async () => {
-    const error = { code: "57014", message: "canceling statement" };
+    const error = {
+      code: "57014",
+      message: "canceling statement",
+      details: "",
+      hint: "",
+    };
     const envelope = envelopeClient({ data: null, error });
 
     assertEquals(await envelope.save(), { data: null, error });
