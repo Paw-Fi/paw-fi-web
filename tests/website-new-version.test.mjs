@@ -2,10 +2,15 @@
 // or the browser still names the old ones, and the page then stayed broken
 // until that copy ran out. It now opens the current version by itself, once.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { createElement } from "react";
+import { renderToPipeableStream } from "react-dom/server";
+import { Writable } from "node:stream";
 import ts from "typescript";
+import { createServer } from "vite";
 
 import { FRESH_PAGE_PARAM, freshPageScript } from "../src/lib/fresh-page.ts";
 
@@ -69,6 +74,7 @@ function openPage(
     opened,
     settle,
     later: (ms) => (now += ms),
+    answerWith: (next) => (answer = next),
     async chunkFails() {
       listeners["vite:preloadError"]({});
       await settle();
@@ -125,6 +131,63 @@ test("a blocked file or a lost connection reloads nothing", async () => {
     assert.deepEqual(page.opened, []);
     assert.equal(page.location.href, `${site}/blogs`);
   }
+});
+
+test("a check without a connection does not stand in the way of the next one", async () => {
+  const page = openPage("/blogs", { answer: new Error("offline") });
+  await page.chunkFails();
+  page.answerWith(newPage);
+  await page.chunkFails();
+  assert.equal(page.opened.length, 1);
+});
+
+test("without the file of its moving background a page shows the still one", async (t) => {
+  const missing = "Failed to fetch dynamically imported module";
+  const server = await createServer({
+    root: realpathSync(fileURLToPath(root)),
+    configFile: false,
+    cacheDir: "node_modules/.vite-tests",
+    esbuild: { jsx: "automatic" },
+    resolve: {
+      alias: { "@": `${realpathSync(fileURLToPath(root))}/src` },
+    },
+    plugins: [
+      {
+        name: "missing-background",
+        enforce: "pre",
+        load(id) {
+          if (id.includes("background-beams"))
+            return `throw new TypeError(${JSON.stringify(missing)});`;
+          // A computer that shows the moving background.
+          if (id.includes("use-reduced-visual-effects"))
+            return "export const useReducedVisualEffects = () => false;";
+        },
+      },
+    ],
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: "custom",
+  });
+  t.after(() => server.close());
+  const { default: AmbientHalo } = await server.ssrLoadModule(
+    "/src/components/ui/ambient-halo.tsx",
+  );
+  const errors = [];
+  let html = "";
+  await new Promise((done, failed) => {
+    const stream = renderToPipeableStream(createElement(AmbientHalo), {
+      onError: (error) => errors.push(error.message),
+      onShellError: failed,
+      onAllReady: () =>
+        stream.pipe(
+          new Writable({
+            write: (chunk, _encoding, next) => ((html += chunk), next()),
+            final: (next) => (next(), done()),
+          }),
+        ),
+    });
+  });
+  assert.deepEqual(errors, []);
+  assert.match(html, /radial-gradient/);
 });
 
 test("missing scripts and style sheets of the page itself count, others do not", async () => {

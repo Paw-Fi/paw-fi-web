@@ -59,7 +59,8 @@ export const freshPageScript = `(() => {
         return;
       }
     } catch {
-      // No connection: leave the page as it is.
+      // No connection: leave the page as it is, and ask again next time.
+      checkedAt = 0;
     }
     if (location.href === fresh.href) showAddress(shown);
   };
