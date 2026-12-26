@@ -464,6 +464,7 @@ test("household events leave an unknown actor empty for recipient-language fallb
     resolvedCategory: "groceries",
     description: "User description",
     isRecurring: false,
+    storedSplit: null,
     notifyHouseholdTransactionMembers: (client, params) =>
       client.rpc("notify_household_members_expense", params),
     supabase: {
