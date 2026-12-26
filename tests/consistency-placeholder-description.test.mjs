@@ -49,16 +49,6 @@ test("the placeholder is recognised by its match key and nothing else is", () =>
     assert.equal(isPlaceholderDescription(value), false, String(value));
 });
 
-test("the localized description of a capture without attribution cannot anchor preferences", async () => {
-  const messages = JSON.parse(await readFile(
-    new URL("../supabase/functions/shared/notification-translations.json", import.meta.url), "utf8",
-  ));
-  for (const text of Object.values(messages.notificationCapture)) {
-    assert.equal(isPlaceholderDescription(text), true);
-    assert.equal(isPlaceholderDescription(text + " – lunch"), false);
-  }
-});
-
 test("wallet capture stores the shared placeholder, not its own copy", async () => {
   const source = await readFile(
     new URL(

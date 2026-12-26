@@ -1031,7 +1031,7 @@ test("regression: unlabelled iOS notices at \"save-wallet-transaction\" pair by 
   const cny = await wallet(user, "CNY");
   const notice = (reportKind, at) => classifiedNotice(user.id, { accountId: cny.id }, {
     packageName: "ios.notification.shortcut", sourceAppLabel: null, merchantName: null,
-    merchantEntityType: "unknown", note: "通知自动记账", amount: 10, currency: "CNY",
+    merchantEntityType: "unknown", note: "亲情卡消费", amount: 10, currency: "CNY",
     reportKind, notificationPostTime: `${date}T09:${at}Z`,
   });
   const first = notice("activity_alert", "20:00");
@@ -1047,7 +1047,7 @@ test("regression: unlabelled iOS notices at \"save-wallet-transaction\" pair by 
   const rows = await sqlJson(`select merchant, raw_text, currency, amount_cents, account_id
     from public.expenses where user_id = ${literal(user.id)}`);
   assert.equal(rows.length, 4);
-  assert(rows.every((row) => row.merchant === null && row.raw_text === "通知自动记账" &&
+  assert(rows.every((row) => row.merchant === null && row.raw_text === "亲情卡消费" &&
     row.currency === "CNY" && row.amount_cents === 1000 && row.account_id === cny.id));
   assert.equal(await walletBalance(user, cny.id, "CNY"), 6000);
 });

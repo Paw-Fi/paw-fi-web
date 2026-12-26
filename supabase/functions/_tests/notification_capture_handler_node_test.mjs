@@ -9,7 +9,6 @@ import ts from "typescript";
 import * as recurring from "../shared/android-recurring-capture.ts";
 import { SAVED_NOT_ACCESSIBLE } from "../shared/saved-not-accessible.ts";
 import * as walletCapture from "../shared/wallet-capture.ts";
-import * as localization from "../shared/notification-localization.ts";
 import * as plusEntitlement from "../shared/plus-entitlement.ts";
 import { classifyTransactionCategories } from "../shared/ai-category-classifier.ts";
 import { getExpenseCategories, getIncomeCategories } from "../shared/category-colors.ts";
@@ -221,7 +220,6 @@ async function handlerFixture(options = {}) {
       },
     },
     "android-recurring-capture.ts": recurring,
-    "notification-localization.ts": localization,
     "accounts.ts": {
       assertAccountInScope: async () => options.accountAllowed ?? true,
       assertScopeAccess: async () => {
@@ -503,6 +501,7 @@ async function runNotice(notice, changes = {}, options = {}) {
     sourceAppLabel: options.unlabelled ? undefined : options.label ?? app,
     title,
     ...(android ? { bigText: text, textLines: [text] } : { text }),
+    ...options.fields,
   };
   const proposal = {
     action: "save_transaction", eventStatus: "posted", confidence: 0.99,
@@ -517,7 +516,7 @@ async function runNotice(notice, changes = {}, options = {}) {
   const stages = [];
   let internal = false;
   const result = await handlerFixture({
-    notification, accountId: wallet, householdId: household, language: options.language,
+    notification, accountId: wallet, householdId: options.personal ? null : household, language: options.language,
     captureSource: android ? "android_notification_listener" : "ios_notification_shortcut",
     eventKey: options.key ?? kind, walletRow: { currency: options.wallet ?? currency },
     checkInternalHeaders: (headers) => { internal = !!headers["x-internal-function-key"]; },
@@ -534,8 +533,16 @@ async function runNotice(notice, changes = {}, options = {}) {
             if (verifying) {
               const prompt = request.contents[0].parts[0].text;
               assert.ok(prompt.includes(text));
+              if (options.unlabelled && changes.description) {
+                assert.ok(prompt.includes(changes.description));
+                assert.equal(request.generationConfig.responseSchema.properties.descriptionSupported.type, "BOOLEAN");
+              }
             }
-            const verdict = options.reject ? { ...approval, financialVerdict: "REJECT" } : approval;
+            const verdict = {
+              ...approval,
+              ...(options.reject ? { financialVerdict: "REJECT" } : {}),
+              descriptionSupported: options.descriptionSupported,
+            };
             return Promise.resolve(modelResponse(verifying ? verdict : proposal));
           },
         }),
@@ -665,16 +672,42 @@ test("provider-only evidence cannot override exclusions or a verifier rejecting 
   assert.equal(f.requests.length, 0);
 });
 
+test("unlabelled movements preserve the full message if no summary passes verification", async () => {
+  const long = { ...card, text: card.text + "。".repeat(300) };
+  for (const [notice, description, descriptionSupported, options] of [
+    [long, undefined, undefined, { personal: true }],
+    [card, "Invented purchase", false, { resume: true }],
+    [long, "Unverified", undefined, { android: true, fields: { text: "short" } }],
+    [refund, "Unverified", "true", { android: true, personal: true, resume: true }],
+    [alert, undefined, undefined, { fields: { title: alert.text, text: null } }],
+    [card, undefined, undefined, { android: true, fields: { bigText: null, textLines: [], messages: [card.text] } }],
+  ]) {
+    const f = await runNotice(notice, { merchant: undefined, description }, {
+      unlabelled: true, descriptionSupported, ...options,
+    });
+    assert.deepEqual(f.stages, options.resume ? ["verification"] : ["classification", "verification"]);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].body.householdId ?? null, options.personal ? null : household);
+    const tx = f.requests[0].body.transaction;
+    assert.ok(tx.note === notice.text);
+    assert.equal(tx.merchantName, null);
+    assert.equal(tx.reportKind, notice.kind);
+    assert.ok(!JSON.stringify(f.body).includes(notice.text));
+  }
+});
+
 test("unlabelled movements have no merchant, use the actor's language and still require verification", async () => {
   for (const [notice, language, description] of [
-    [alert, "zh", "通知自动记账"], [card, "ja", "通知から自動記録"],
-    [refund, "fr", "Enregistrement via les notifications"], [refund, null, "Notification capture"],
+    [alert, "zh", "消费支出"], [card, "ja", "家族カードでの支払い"],
+    [refund, "fr", "Remboursement reçu"], [refund, null, "退款到账"],
   ]) {
-    for (const resume of [false, true]) {
-      const noPayee = { merchant: undefined, description: "untrusted", isRecurring: true, frequency: "monthly" };
-      const f = await runNotice(notice, noPayee, { unlabelled: true, resume, language });
+    for (const [android, resume] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const noPayee = { merchant: undefined, description, isRecurring: true, frequency: "monthly" };
+      const f = await runNotice(notice, noPayee, {
+        unlabelled: true, android, resume, language, descriptionSupported: true,
+      });
       assert.equal(f.requests.length, 1, f.body.reasonCode);
-      assert.equal(f.stages.at(-1), "verification");
+      assert.deepEqual(f.stages, resume ? ["verification"] : ["classification", "verification"]);
       const tx = f.requests[0].body.transaction;
       assert.equal(tx.merchantName, null);
       assert.equal(tx.merchantEntityType, "unknown");

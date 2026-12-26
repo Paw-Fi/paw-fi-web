@@ -25,7 +25,6 @@ import {
   NOTIFICATION_CAPTURE_AI_BUDGET_MS,
   NOTIFICATION_CAPTURE_HEDGE_AFTER_MS,
 } from "../shared/android-notification-classifier.ts";
-import { createNotificationTranslator } from "../shared/notification-localization.ts";
 import {
   assertAccountInScope,
   assertScopeAccess,
@@ -1017,14 +1016,7 @@ Deno.serve(withEdgeErrorReporting("classify-notification-capture", async (req: R
         body,
         userId,
         notification,
-        // Generate display copy only after approval. It is never evidence.
-        classification: classification.merchant
-          ? classification
-          : {
-              ...classification,
-              description: createNotificationTranslator(contact?.preferred_language)
-                .t("Notification capture"),
-            },
+        classification,
         eventKey,
         accountId: withoutWallet ? requestedAccountId : captureAccountId,
         accountCurrency: classification.currency!,

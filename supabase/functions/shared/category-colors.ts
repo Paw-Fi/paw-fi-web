@@ -904,28 +904,6 @@ export function normalizeCategoryMatchKey(
 /** Stored as the description of a wallet capture with no merchant and no note. */
 export const WALLET_CAPTURE_PLACEHOLDER_DESCRIPTION = "Wallet auto capture";
 
-// Stored in the actor's language at capture time, even in a shared Space.
-// Preserve these exact historical values if the notification catalog changes.
-// The consistency test checks the current catalog without loading all its
-// push translations into every category consumer.
-const notificationCaptureDescriptions = new Set([
-  "Notification capture",
-  "Benachrichtigungen erfassen",
-  "Registro desde notificaciones",
-  "Enregistrement via les notifications",
-  "Registrazione dalle notifiche",
-  "通知から自動記録",
-  "알림 자동 기록",
-  "Transacties uit meldingen vastleggen",
-  "نوٹیفکیشن سے خودکار اندراج",
-  "Учёт по уведомлениям",
-  "บันทึกจากการแจ้งเตือน",
-  "Облік за сповіщеннями",
-  "通知自动记账",
-  "通知自動記帳",
-  "Ghi giao dịch từ thông báo",
-]);
-
 /**
  * Whether a description is that system placeholder rather than text about the
  * transaction. Unrelated transactions share it, so it must never anchor a
@@ -935,7 +913,6 @@ const notificationCaptureDescriptions = new Set([
 export function isPlaceholderDescription(
   raw: string | null | undefined,
 ): boolean {
-  if (raw && notificationCaptureDescriptions.has(raw.trim())) return true;
   const key = normalizeCategoryMatchKey(raw);
   return (
     key !== null &&

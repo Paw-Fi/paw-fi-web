@@ -2083,13 +2083,13 @@ test("a saved notification sends one confirmation and cached and logical duplica
   }
 });
 
-test("unlabelled notification stores only a localized description, never a package or synthetic merchant", async () => {
-  for (const [type, cents] of [["expense", 4491], ["income", 41]]) {
+test("unlabelled notification stores the summary without a package or synthetic merchant", async () => {
+  for (const [type, cents, note] of [["expense", 4491, "亲情卡消费"], ["income", 41, "退款到账"]]) {
     const f = await fixture({ claim: claimed, internalService: true, walletCurrency: "CNY" });
     const result = await f.send("ios_notification_shortcut", {
       transaction: {
         type, amount: cents / 100, currency: "CNY", packageName: "ios.notification.shortcut",
-        merchantName: null, merchantEntityType: "unknown", note: "通知自动记账",
+        merchantName: null, merchantEntityType: "unknown", note,
         currencyEvidenceType: "ai_account_context", currencyEvidenceRaw: "元",
         reportKind: "activity_alert",
       },
@@ -2099,7 +2099,7 @@ test("unlabelled notification stores only a localized description, never a packa
     assert.equal(claimArgs(f).p_merchant_key, null);
     assert.equal(f.inserts.length, 1);
     const [row] = f.inserts;
-    assert.equal(row.raw_text, "通知自动记账");
+    assert.equal(row.raw_text, note);
     assert.equal(row.merchant, null);
     assert.equal(row.merchant_structured_name, null);
     assert.equal(row.type, type);

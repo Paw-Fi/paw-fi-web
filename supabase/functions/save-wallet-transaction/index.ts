@@ -1985,7 +1985,7 @@ Deno.serve(withEdgeErrorReporting("save-wallet-transaction", async (req: Request
         sourceAppLabel: tx.sourceAppLabel ?? null,
         exactEventKey: requestIdempotencyKey,
         transactionType,
-        // A localized fallback description is never a merchant identity.
+        // A summary or notification body is never a merchant identity.
         merchantDisplay: isNotificationCapture ? merchantForStorage ?? "" : merchantDisplay,
         amountCents,
         currency,

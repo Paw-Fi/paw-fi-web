@@ -150,8 +150,8 @@ Deno.test(
 Deno.test("new pipeline retries stale ignores but never reopens a saved capture", async () => {
   const { db, claim } = await fixture();
   try {
-    const old = "android_notification_classifier_v23";
-    const current = "android_notification_classifier_v24";
+    const old = "android_notification_classifier_v24";
+    const current = "android_notification_classifier_v25";
     await claim(context, old);
     await db.query(
       "update notification_capture_classifications set status='ignored', result=$1::jsonb",
