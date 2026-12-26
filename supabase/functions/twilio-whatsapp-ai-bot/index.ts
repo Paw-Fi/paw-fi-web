@@ -489,7 +489,7 @@ async function validateTwilioRequest(
   const url = Deno.env.get("TWILIO_WEBHOOK_URL") || req.url;
   // Twilio signs the address it calls. That may name the region to run in.
   const regionalUrl = new URL(url);
-  regionalUrl.searchParams.set("forceFunctionRegion", "us-east-2");
+  regionalUrl.searchParams.set("forceFunctionRegion", "us-east-1");
   const rawBody = await req.clone().text();
   const params = new URLSearchParams(rawBody);
 

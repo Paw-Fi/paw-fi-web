@@ -9,9 +9,9 @@ import {
 } from "../src/lib/function-region.ts";
 
 const FUNCTION = "https://x.supabase.co/functions/v1/create-checkout-session";
-const NAMED = `${FUNCTION}?forceFunctionRegion=us-east-2`;
+const NAMED = `${FUNCTION}?forceFunctionRegion=us-east-1`;
 
-test("the website's function calls run where the database is, other requests are not touched", async () => {
+test("the website's function calls run close to the database, other requests are not touched", async () => {
   resetFunctionRegionForTests();
   const sent = [];
   const answer = async (address) => {

@@ -318,7 +318,7 @@ test("a payment form inside the page still gets Stripe's script first", async ()
 test("a payment is started in the project the website is built for", async () => {
   const { addresses } = await open({ plan: "plus" });
   assert.deepEqual(addresses, [
-    "https://api.example/functions/v1/create-checkout-session?forceFunctionRegion=us-east-2",
+    "https://api.example/functions/v1/create-checkout-session?forceFunctionRegion=us-east-1",
   ]);
 });
 

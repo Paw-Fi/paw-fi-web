@@ -579,18 +579,18 @@ async function runWhatsAppWebhook(
 
 Deno.test({
   name:
-    "twilio-whatsapp-ai-bot: Twilio's address may name the database's region, and nothing else may differ",
+    "twilio-whatsapp-ai-bot: Twilio's address may name the region close to the database, and nothing else may differ",
   sanitizeOps: false,
   sanitizeResources: false,
   fn: async () => {
     const url = "https://bot.test.invalid/twilio-whatsapp-ai-bot";
     await runWhatsAppWebhook(`SM${"a".repeat(31)}3`, true, {
-      signedUrl: `${url}?forceFunctionRegion=us-east-2`,
+      signedUrl: `${url}?forceFunctionRegion=us-east-1`,
     });
     for (
       const signedUrl of [
         `${url}?forceFunctionRegion=eu-west-1`,
-        `${url}?other=us-east-2`,
+        `${url}?other=us-east-1`,
         "https://elsewhere.test.invalid/twilio-whatsapp-ai-bot",
       ]
     ) {
