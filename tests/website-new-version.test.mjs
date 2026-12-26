@@ -26,7 +26,10 @@ function openPage(
   const location = {
     href: `${site}${address}`,
     origin: site,
-    replace: (url) => opened.push(url),
+    reload: () => opened.push(location.href),
+    // Like a browser: the same address with an anchor only scrolls.
+    replace: (url) =>
+      (url === location.href && url.includes("#")) || opened.push(url),
   };
   let now = 1_000_000;
   class History {
@@ -74,6 +77,10 @@ function openPage(
       listeners.error({ target });
       await settle();
     },
+    async promiseFails(reason) {
+      listeners.unhandledrejection({ reason });
+      await settle();
+    },
   };
 }
 
@@ -89,6 +96,14 @@ test("a missing part of an old page opens the current version once", async () =>
   ]);
   // The router's own reload of a page would take the same way.
   assert.equal(page.location.href, page.opened[0]);
+});
+
+test("whoever clicked on in the meantime gets the page they chose", async () => {
+  const page = openPage("/pricing");
+  const failed = page.chunkFails();
+  page.location.href = `${site}/blogs`;
+  await failed;
+  assert.deepEqual(page.opened, [`${site}/blogs?${FRESH_PAGE_PARAM}=1000000`]);
 });
 
 test("the reopened page shows its normal address and does not go in circles", async () => {
@@ -136,6 +151,24 @@ test("missing scripts and style sheets of the page itself count, others do not",
   const unstyled = openPage("/", { styleSheetFailed: true });
   await unstyled.settle();
   assert.equal(unstyled.opened.length, 1);
+});
+
+test("a page that cannot start counts even if the file's own event came too early", async () => {
+  // Behind a slow style sheet the script hears of the missing file only here.
+  for (const message of [
+    `Failed to fetch dynamically imported module: ${site}/assets/index-old.js`,
+    `error loading dynamically imported module: ${site}/assets/index-old.js`,
+    "Importing a module script failed.",
+  ]) {
+    const page = openPage("/");
+    await page.promiseFails(new TypeError(message));
+    assert.equal(page.opened.length, 1, message);
+  }
+
+  const page = openPage("/");
+  for (const reason of [new TypeError("Failed to fetch"), "closed", undefined])
+    await page.promiseFails(reason);
+  assert.equal(page.asked.length, 0);
 });
 
 test("the script is part of every page and Rocket Loader leaves it alone", () => {

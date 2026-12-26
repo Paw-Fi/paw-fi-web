@@ -50,7 +50,12 @@ export const freshPageScript = `(() => {
       });
       const html = page.ok ? await page.text() : "";
       if (html && readVersion() && !html.includes(version)) {
-        location.replace(fresh.href);
+        // Opening an address that is shown already would only scroll to its
+        // anchor. The visitor may also have clicked on in the meantime.
+        const next = new URL(location.href);
+        next.searchParams.set(param, checkedAt);
+        showAddress(next.href);
+        location.reload();
         return;
       }
     } catch {
@@ -73,6 +78,11 @@ export const freshPageScript = `(() => {
     },
     true,
   );
+  // Browsers run this script only after the style sheet before it, so the
+  // event above can be over by then. The page starts with an import below it.
+  addEventListener("unhandledrejection", ({ reason }) => {
+    if (String(reason?.message).includes("module")) check();
+  });
   // The style sheet comes before this script and may have failed already.
   document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
     if (!link.sheet && link.href.startsWith(files)) check();
