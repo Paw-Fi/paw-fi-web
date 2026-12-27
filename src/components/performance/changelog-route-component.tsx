@@ -86,6 +86,29 @@ function getChangelogGroups(
 
 const mobileChangelogsMessages: ChangelogEntry[] = [
   {
+    title: "t:changelog.v605_title",
+    date: "2026-12-24",
+    version: "6.0.5",
+    tags: [
+      "t:changelog.fix",
+      "t:changelog.import",
+      "t:changelog.pockets",
+      "t:changelog.recurring",
+    ],
+    description: "t:changelog.v605_description",
+    sections: {
+      improvements: ["t:changelog.v605_onboarding"],
+      fixes: [
+        "t:changelog.v605_saving",
+        "t:changelog.v605_import",
+        "t:changelog.v605_pockets",
+        "t:changelog.v605_recurring",
+        "t:changelog.v605_wallets",
+        "t:changelog.v605_spaces",
+      ],
+    },
+  },
+  {
     title: "t:changelog.more_reliable_saving_smarter_imports",
     date: "2026-12-23",
     version: "6.0.3",
@@ -1029,6 +1052,31 @@ const mobileChangelogsMessages: ChangelogEntry[] = [
 ];
 
 const desktopChangelogsMessages: ChangelogEntry[] = [
+  {
+    title: "t:changelog.v605_title",
+    date: "2026-12-24",
+    version: "6.0.5",
+    tags: [
+      "t:changelog.fix",
+      "t:changelog.import",
+      "t:changelog.pockets",
+      "t:changelog.recurring",
+    ],
+    description: "t:changelog.v605_description",
+    sections: {
+      improvements: [
+        "t:changelog.v605_onboarding",
+        "t:changelog.v605_desktop_preview",
+      ],
+      fixes: [
+        "t:changelog.v605_import",
+        "t:changelog.v605_pockets",
+        "t:changelog.v605_recurring",
+        "t:changelog.v605_wallets",
+        "t:changelog.v605_spaces",
+      ],
+    },
+  },
   {
     title: "t:changelog.smarter_imports_more_reliable_saving",
     date: "2026-12-23",

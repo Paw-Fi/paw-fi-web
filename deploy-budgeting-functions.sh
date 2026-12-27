@@ -20,16 +20,7 @@ echo "════════════════════════�
 echo ""
 
 # Step 4: Deploy verify-whatsapp-binding
-echo "📦 [2/22] Deploying verify-whatsapp-binding function..."
-supabase functions deploy verify-whatsapp-binding --project-ref "$PROJECT_REF"
-echo "✅ verify-whatsapp-binding deployed"
-echo ""
 
-# Step 6: Deploy update-preferred-currency
-echo "📦 [4/22] Deploying update-preferred-currency function..."
-supabase functions deploy update-preferred-currency --project-ref "$PROJECT_REF"
-echo "✅ update-preferred-currency deployed"
-echo ""
 
 echo "📦 [5/22] Deploying save-income function..."
 supabase functions deploy save-income --project-ref "$PROJECT_REF"

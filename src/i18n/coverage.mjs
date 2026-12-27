@@ -1,5 +1,5 @@
 /**
- * Reads translations.json into namespaces and works out which languages are
+ * Groups translations into namespaces and works out which languages are
  * translated enough to be advertised to search engines. Shared by the Vite
  * plugin and the sitemap script.
  */

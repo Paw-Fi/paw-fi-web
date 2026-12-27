@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
@@ -50,7 +50,7 @@ const sources = listFiles(SRC)
   .filter(
     (file) =>
       /\.([tj]sx?|json)$/.test(file) &&
-      !file.endsWith("translations.json") &&
+      !file.startsWith(`${join(SRC, "i18n", "translations")}${sep}`) &&
       !file.endsWith("routeTree.gen.ts"),
   )
   .map((file) => [relative(SRC, file), readFileSync(file, "utf8")]);

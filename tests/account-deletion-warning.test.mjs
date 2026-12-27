@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountDeletionSubscriptionNotice } from "../src/lib/account-deletion-warning.ts";
+import { translations } from "./support/i18n.mjs";
 
 /** What get-subscription answers for an account with this row. */
 const account = (row = {}) => ({
@@ -54,7 +55,7 @@ test("a subscription that could not be loaded is not taken for none", () => {
 });
 
 test("both sentences are translated into every language", () => {
-  const catalog = JSON.parse(readFileSync(new URL("../src/i18n/translations.json", import.meta.url), "utf8"));
+  const catalog = translations;
   const store = catalog["account.delete_account_store_subscription_warning"];
   const endsNow = catalog["account.delete_account_subscription_ends_warning"];
   assert.ok(store && endsNow, "both messages exist");

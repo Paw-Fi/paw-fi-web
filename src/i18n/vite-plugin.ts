@@ -1,5 +1,5 @@
 /**
- * Splits the single translations.json into one lazy chunk per language and
+ * Builds one lazy chunk per language and
  * namespace, so a visitor only downloads the strings of the page they open.
  *
  * virtual:i18n/index               loaders, coverage and route -> namespaces
@@ -12,6 +12,7 @@ import ts from "typescript";
 import type { Plugin } from "vite";
 
 import { computeCoverage, groupByNamespace } from "./coverage.mjs";
+import { loadTranslationCatalog } from "./catalog.mjs";
 import { LOCALES } from "./locales";
 
 const PUBLIC_ID = "virtual:i18n/";
@@ -45,12 +46,13 @@ export function i18nPlugin(): Plugin {
     routes: Record<string, string[]>;
   } | null = null;
 
-  const translationsPath = () => resolve(root, "src/i18n/translations.json");
+  const translationsPath = () => resolve(root, "src/i18n/translations");
 
   const load = () => {
     if (cache) return cache;
-    const translations = JSON.parse(
-      readFileSync(translationsPath(), "utf8"),
+    const translations = loadTranslationCatalog(
+      translationsPath(),
+      LOCALES.map(({ code }) => code),
     ) as Translations;
     cache = {
       translations,
@@ -71,7 +73,9 @@ export function i18nPlugin(): Plugin {
     },
     buildStart() {
       cache = null;
-      this.addWatchFile(translationsPath());
+      for (const { code } of LOCALES) {
+        this.addWatchFile(join(translationsPath(), `${code}.json`));
+      }
     },
     resolveId(id) {
       if (id.startsWith(PUBLIC_ID)) return `\0${id}`;
@@ -117,7 +121,7 @@ export function i18nPlugin(): Plugin {
       const isSource = file.startsWith(resolve(root, "src"));
       if (!isSource) return;
       cache = null;
-      if (file !== translationsPath()) return;
+      if (dirname(file) !== translationsPath()) return;
       for (const module of server.moduleGraph.idToModuleMap.values()) {
         if (module.id?.startsWith(RESOLVED_ID)) {
           server.moduleGraph.invalidateModule(module);

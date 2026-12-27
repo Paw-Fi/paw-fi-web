@@ -1,16 +1,16 @@
 /**
  * English reading of localized sources for tests. Strings moved into
- * translations.json, so assertions about wording resolve them from there.
+ * language catalogs, so assertions about wording resolve them from there.
  */
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { interpolate, parseRich } from "../../src/i18n/format.ts";
+import { loadTranslationCatalog } from "../../src/i18n/catalog.mjs";
+import { LOCALES } from "../../src/i18n/locales.ts";
 
-export const translations = JSON.parse(
-  readFileSync(
-    new URL("../../src/i18n/translations.json", import.meta.url),
-    "utf8",
-  ),
+export const translations = loadTranslationCatalog(
+  fileURLToPath(new URL("../../src/i18n/translations/", import.meta.url)),
+  LOCALES.map(({ code }) => code),
 );
 
 export function english(key) {

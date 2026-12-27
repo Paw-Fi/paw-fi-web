@@ -1,5 +1,5 @@
 /**
- * Supported website languages. `code` is the field name in translations.json,
+ * Supported website languages. `code` is the language catalog filename,
  * `prefix` the URL segment (English is served unprefixed).
  */
 export const LOCALES = [

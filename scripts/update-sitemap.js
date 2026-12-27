@@ -6,6 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { createServer } from "vite";
 import { computeCoverage, groupByNamespace } from "../src/i18n/coverage.mjs";
+import { loadTranslationCatalog } from "../src/i18n/catalog.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,9 +119,6 @@ function stripLanguageAlternates(xmlContent) {
  */
 async function loadSitemapLocales() {
   const root = path.resolve(__dirname, "..");
-  const translations = JSON.parse(
-    fs.readFileSync(path.join(root, "src/i18n/translations.json"), "utf8"),
-  );
   const vite = await createServer({
     root,
     configFile: false,
@@ -131,6 +129,10 @@ async function loadSitemapLocales() {
   try {
     const { LOCALES, isUnlocalizedPath, localizePath } =
       await vite.ssrLoadModule("/src/i18n/locales.ts");
+    const translations = loadTranslationCatalog(
+      path.join(root, "src/i18n/translations"),
+      LOCALES.map(({ code }) => code),
+    );
     const coverage = computeCoverage(
       translations,
       LOCALES.map(({ code }) => code),
