@@ -1,6 +1,10 @@
 "use client";
 
-import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  lazyRouteComponent,
+  notFound,
+} from "@tanstack/react-router";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { resources } from "@/data/resources";
@@ -10,9 +14,7 @@ export const Route = createFileRoute("/resources/$resourceId")({
   loader: async ({ params, context }) => {
     const resource = resources.find((r) => r.id === params.resourceId);
     if (!resource) {
-      throw new Error(
-        getT(context.locale, "resources_resourceId")("resource_not_found"),
-      );
+      throw notFound();
     }
     return context.i18n.localize(context.locale, { resource });
   },

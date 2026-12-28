@@ -51,7 +51,7 @@ Use one consistent formula:
 
 Start with the income available for this budget period. For an employee, take-home pay is often a practical starting point because taxes and payroll deductions have already been taken from the paycheck. Add other income that is reasonably expected during the month.
 
-If your income varies, avoid building the plan around your best month. Use an amount you can reasonably plan with, then revise the budget when more money arrives. Moneko’s [monthly budget guide](https://www.moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget) likewise starts with take-home income and suggests a realistic estimate when income changes.
+If your income varies, avoid building the plan around your best month. Use an amount you can reasonably plan with, then revise the budget when more money arrives. Moneko’s [monthly budget guide](https://moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget) likewise starts with take-home income and suggests a realistic estimate when income changes.
 
 If you start with gross income instead, account for the relevant taxes and deductions before applying the household formula. Do not subtract them again from take-home pay.
 
@@ -116,7 +116,7 @@ A bill can also be required without every choice behind it being unavoidable. A 
 | Restaurant meal | Usually discretionary | It is separate from a basic food budget. |
 | Savings contribution | Planned use of available income | Give it priority if that fits your goals; do not count it twice. |
 
-These labels are tools for planning, not judgments about whether a purchase is worthwhile. Their purpose is to show which costs must be covered first and how much room remains for decisions. If you need help listing periodic household bills, Moneko’s [household expenses guide](https://www.moneko.io/solutions/budgeting-for-couples/household-expenses) includes recurring and irregular cost examples.
+These labels are tools for planning, not judgments about whether a purchase is worthwhile. Their purpose is to show which costs must be covered first and how much room remains for decisions. If you need help listing periodic household bills, Moneko’s [household expenses guide](https://moneko.io/solutions/budgeting-for-couples/household-expenses) includes recurring and irregular cost examples.
 
 ## Discretionary income versus disposable income
 

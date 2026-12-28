@@ -1,6 +1,6 @@
 "use client";
 
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { Clock3 } from "lucide-react";
 import { HomeHeader } from "@/components/index/header";
 import { Markdown } from "@/components/ui/markdown";
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/solutions/$categorySlug/$solutionSlug")({
     const guide = findSolutionGuide(params.categorySlug, params.solutionSlug);
 
     if (!category || !guide) {
-      throw new Response("Not Found", { status: 404 });
+      throw notFound();
     }
 
     return context.i18n.localize(context.locale, {

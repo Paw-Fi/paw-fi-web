@@ -90,7 +90,7 @@ For a household spending plan, start with the money you can actually use: take-h
 
 If your pay varies, estimate using recent pay stubs and keep uncertain bonuses or overtime separate. If you do not receive income monthly, you can convert a yearly estimate to a monthly average, then plan around the timing of deposits and bills. The [Consumer Financial Protection Bureau’s paycheck guide]([https://files.consumerfinance.gov/f/documents/cfpb_building_block_activities_understanding-taxes-paycheck_guide.pdf](https://files.consumerfinance.gov/f/documents/cfpb_building_block_activities_understanding-taxes-paycheck_guide.pdf)) explains the distinction between gross income and the net amount received after deductions.
 
-Once you know your usable income, list recurring bills, flexible spending, debt payments, and savings goals. Moneko’s [monthly budgeting guide]([https://www.moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget](https://www.moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget)) recommends building a plan from take-home income and recurring bills; it can be a useful next read if you are moving from an income calculation to a monthly plan.
+Once you know your usable income, list recurring bills, flexible spending, debt payments, and savings goals. Moneko’s [monthly budgeting guide]([https://moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget](https://moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget)) recommends building a plan from take-home income and recurring bills; it can be a useful next read if you are moving from an income calculation to a monthly plan.
 
 ## Frequently asked questions
 

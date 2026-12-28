@@ -103,7 +103,7 @@ It may be too restrictive if needs already exceed 60% or if reducing wants to 20
 
 Use the percentages as a comparison tool. If your best workable plan is 63/22/15, that honest plan is more useful than a 60/20/20 table that leaves out bills.
 
-Moneko’s [Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) let you set category budgets for essentials, optional spending, and goals. Seeing planned, spent, and remaining amounts in each Pocket can help you keep a higher-needs plan realistic as the month unfolds.
+Moneko’s [Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) let you set category budgets for essentials, optional spending, and goals. Seeing planned, spent, and remaining amounts in each Pocket can help you keep a higher-needs plan realistic as the month unfolds.
 
 ## Frequently asked questions
 

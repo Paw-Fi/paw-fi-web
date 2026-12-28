@@ -1,7 +1,12 @@
 "use client";
 
 import { Suspense, lazy } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  notFound,
+  redirect,
+} from "@tanstack/react-router";
 import { Clock, FileText, ArrowRight } from "lucide-react";
 import { StructuredData } from "@/components/seo/structured-data";
 import {
@@ -34,11 +39,22 @@ const Markdown = lazy(() =>
 
 export const Route = createFileRoute("/help/$helpId")({
   component: HelpArticlePage,
+  beforeLoad: ({ params, location }) => {
+    if (params.helpId === "bank-sync-security-moneko") {
+      throw redirect({
+        to: "/help/$helpId",
+        params: { helpId: "is-bank-information-secure-after-syncing" },
+        search: location.search,
+        hash: location.hash,
+        statusCode: 301,
+      });
+    }
+  },
   loader: async ({ params, context }) => {
     const article = findHelpArticleBySlug(params.helpId);
 
     if (!article) {
-      throw new Response("Not Found", { status: 404 });
+      throw notFound();
     }
 
     return context.i18n.localize(context.locale, {

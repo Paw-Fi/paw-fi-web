@@ -1,6 +1,6 @@
 "use client";
 
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2, Star } from "lucide-react";
 import { HomeHeader } from "@/components/index/header";
 import { FaqSection } from "@/components/ui/faq-section";
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/solutions/$categorySlug/")({
     const category = findSolutionCategory(params.categorySlug);
 
     if (!category) {
-      throw new Response("Not Found", { status: 404 });
+      throw notFound();
     }
 
     const { sourceMarkdown, ...shown } = category;

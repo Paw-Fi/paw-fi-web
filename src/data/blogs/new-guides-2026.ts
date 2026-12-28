@@ -884,7 +884,7 @@ Avoid entering bank passwords, card security codes, or other sensitive informati
 
 Moneko describes itself as a budgeting app with zero-based budgeting using Pockets, rollover budgets, shared budgeting, multiple currencies, and AI expense capture through chat, voice, and receipt photos. Its help guide says users can review a saved AI-captured entry and correct or delete it. Check Moneko’s current product information for feature availability and details. [Moneko expense tracker](https://moneko.io/expense-tracker-app) · [Moneko AI assistant guidance](https://moneko.io/help/what-moneko-ai-assistant-can-and-cannot-do)
 
-Moneko also describes its AI assistant as a tool for understanding tracked money and exploring planning questions. Its scenario-planning feature is identified as beta, and its guidance says AI answers are not guaranteed. [Moneko scenario planning guide](https://www.moneko.io/help/ai-scenario-planning-moneko)
+Moneko also describes its AI assistant as a tool for understanding tracked money and exploring planning questions. Its scenario-planning feature is identified as beta, and its guidance says AI answers are not guaranteed. [Moneko scenario planning guide](https://moneko.io/help/ai-scenario-planning-moneko)
 
 ## **Frequently asked questions**
 
@@ -1025,7 +1025,7 @@ If you don’t want to connect an account, you can look for an app that supports
 
 ## **A Moneko example**
 
-Moneko organizes budgets into **Pockets** and supports expense capture using text, voice, and receipt photos. Its help guide says receipt details are extracted when possible and that users can review or edit saved entries. Moneko also supports shared Spaces for collaborative budgeting. These features can suit someone who wants to record purchases and organize spending by category; check current product information for details and availability. [How to log an expense in Moneko](https://www.moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://moneko.io/help/managing-shared-spaces-households-moneko)
+Moneko organizes budgets into **Pockets** and supports expense capture using text, voice, and receipt photos. Its help guide says receipt details are extracted when possible and that users can review or edit saved entries. Moneko also supports shared Spaces for collaborative budgeting. These features can suit someone who wants to record purchases and organize spending by category; check current product information for details and availability. [How to log an expense in Moneko](https://moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://moneko.io/help/managing-shared-spaces-households-moneko)
 
 ## **Frequently asked questions**
 
@@ -1136,9 +1136,9 @@ There is no single best option for everyone. Consider whether you primarily need
 
 ## **A note on Moneko AI**
 
-Moneko’s current product guidance describes expense capture through text, voice, and receipt photos, with saved entries that users can review or edit. It also describes Pockets for organizing spending and shared Spaces for collaborative budgeting. These are app features; check Moneko’s current documentation for availability and details. [How to log an expense in Moneko](https://www.moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://moneko.io/help/managing-shared-spaces-households-moneko)
+Moneko’s current product guidance describes expense capture through text, voice, and receipt photos, with saved entries that users can review or edit. It also describes Pockets for organizing spending and shared Spaces for collaborative budgeting. These are app features; check Moneko’s current documentation for availability and details. [How to log an expense in Moneko](https://moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://moneko.io/help/managing-shared-spaces-households-moneko)
 
-For messaging-based finance services, including any third-party integrations, review the relevant privacy information separately. Moneko’s policy says it is not an end-to-end encrypted service and describes the information its AI features may process. [Moneko Privacy Policy](https://www.moneko.io/privacy-policy)
+For messaging-based finance services, including any third-party integrations, review the relevant privacy information separately. Moneko’s policy says it is not an end-to-end encrypted service and describes the information its AI features may process. [Moneko Privacy Policy](https://moneko.io/privacy-policy)
 
 ## **Frequently asked questions**
 

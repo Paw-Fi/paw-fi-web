@@ -1,7 +1,12 @@
 "use client";
 
 import { Suspense, lazy, useMemo } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  notFound,
+  useNavigate,
+} from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -49,6 +54,8 @@ const Markdown = lazy(() =>
 export const Route = createFileRoute("/blogs/$blogId")({
   component: BlogDetailPage,
   loader: async ({ params }) => {
+    if (params.blogId.startsWith("$")) throw notFound();
+
     try {
       const redditBlogs = await fetchSubredditBlogs();
       const redditBlog = redditBlogs.find(
@@ -71,7 +78,7 @@ export const Route = createFileRoute("/blogs/$blogId")({
       findStaticBlogBySlug(params.blogId),
     ]);
     if (!staticBlog) {
-      throw new Response("Not Found", { status: 404 });
+      throw notFound();
     }
 
     return { blog: staticBlog, allBlogs: staticBlogs };

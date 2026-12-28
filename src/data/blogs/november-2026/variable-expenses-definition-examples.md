@@ -115,7 +115,7 @@ Finally, check the total. Raising groceries by $50 without changing income, anot
 
 A weekly check is usually enough to spot a changing category before the month ends. Compare what you planned with what you have spent, then note upcoming purchases. The goal is to make a decision while you still have choices, not to reconstruct every transaction weeks later.
 
-With Moneko, you can set custom category budgets in [Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) and see planned, spent, and remaining amounts as the month progresses. Its [expense-logging guide](https://moneko.io/help/how-to-log-expense-moneko) explains how to record purchases by text, voice, or receipt. That makes it easier to spot a variable category that needs attention and set a better estimate for next month.
+With Moneko, you can set custom category budgets in [Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) and see planned, spent, and remaining amounts as the month progresses. Its [expense-logging guide](https://moneko.io/help/how-to-log-expense-moneko) explains how to record purchases by text, voice, or receipt. That makes it easier to spot a variable category that needs attention and set a better estimate for next month.
 
 ## Frequently asked questions
 

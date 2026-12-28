@@ -106,7 +106,7 @@ Divide a predictable quarterly, semiannual, or annual bill by the number of mont
 
 Update your budget when rent renews, a subscription price changes, insurance renews, or a loan is paid off. Some costs may be adjustable, but check the terms and trade-offs before changing a plan or contract.
 
-Moneko’s [monthly budgeting guide](https://www.moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget) recommends listing recurring bills before estimating everyday spending. Its [Household Expenses guide](https://www.moneko.io/solutions/budgeting-for-couples/household-expenses) provides a broader household checklist. Moneko Pockets are budget categories that can help organize planned amounts for bills and other spending; the [Pockets help page](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) explains how they work. A budget category is not a bill payment or an automatic transfer.
+Moneko’s [monthly budgeting guide](https://moneko.io/solutions/budgeting-for-individuals/how-to-create-a-monthly-budget) recommends listing recurring bills before estimating everyday spending. Its [Household Expenses guide](https://moneko.io/solutions/budgeting-for-couples/household-expenses) provides a broader household checklist. Moneko Pockets are budget categories that can help organize planned amounts for bills and other spending; the [Pockets help page](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) explains how they work. A budget category is not a bill payment or an automatic transfer.
 
 ## Frequently asked questions
 

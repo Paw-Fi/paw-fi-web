@@ -118,7 +118,7 @@ That is not an immediate refund or a prediction of anyone’s savings. A charge 
 
 Review the price and renewal date of each active service when you review your budget. For an annual charge, setting aside part of the cost each month can make the renewal easier to plan for. Revisit a service when its price or your use of it changes.
 
-Moneko’s [Recurring feature](https://www.moneko.io/help/recurring-expenses-income-moneko) helps you keep regular subscription costs visible in your budget, while a [Subscriptions Pocket](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) lets you monitor what you’ve planned and spent in that category. Recording renewal dates and reviewing those expenses can make upcoming charges easier to plan for. When you decide to end a subscription, complete the cancellation through the service provider or billing platform and check your statement afterward.
+Moneko’s [Recurring feature](https://moneko.io/help/recurring-expenses-income-moneko) helps you keep regular subscription costs visible in your budget, while a [Subscriptions Pocket](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) lets you monitor what you’ve planned and spent in that category. Recording renewal dates and reviewing those expenses can make upcoming charges easier to plan for. When you decide to end a subscription, complete the cancellation through the service provider or billing platform and check your statement afterward.
 
 ## Frequently asked questions
 

@@ -41,7 +41,16 @@ const FeaturesSection = lazy(() =>
 );
 
 export const Route = createFileRoute("/$slug")({
-  loader: ({ params, context }) => {
+  loader: ({ params, context, location }) => {
+    if (params.slug === "team") {
+      throw redirect({
+        to: "/about",
+        search: location.search,
+        hash: "team",
+        statusCode: 301,
+      });
+    }
+
     if (params.slug === "best-budgeting-app") {
       throw redirect({
         to: "/$slug",

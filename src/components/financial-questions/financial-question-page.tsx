@@ -148,7 +148,6 @@ export function FinancialQuestionPage({
           >
             <Link
               to="/download"
-              search={{ q: questionData.question }}
               className="inline-flex items-center gap-3 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
             >
               <FontAwesomeIcon icon={faRocket} className="h-5 w-5" />
@@ -230,7 +229,6 @@ export function FinancialQuestionPage({
               <div className="call-to-action">
                 <Link
                   to="/download"
-                  search={{ q: questionData.question }}
                   className="inline-flex items-center gap-2 font-semibold text-green-600 hover:underline dark:text-green-400"
                 >
                   {t("start_solving_this_now")}
@@ -392,7 +390,6 @@ export function FinancialQuestionPage({
               </p>
               <Link
                 to="/download"
-                search={{ q: questionData.question }}
                 className="inline-flex items-center gap-3 rounded-xl bg-white px-8 py-4 text-lg font-semibold text-purple-600 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
               >
                 <FontAwesomeIcon icon={faRocket} className="h-5 w-5" />

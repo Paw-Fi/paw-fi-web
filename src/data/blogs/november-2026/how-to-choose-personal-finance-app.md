@@ -103,9 +103,9 @@ For example, if you often forget cash purchases, a tool with quick manual entry 
 
 ## Example: Moneko AI
 
-Moneko is a budgeting and expense tracking app that organizes spending into Pockets and supports shared Spaces. Its help guidance describes expense entry through text, voice, and receipt photos. It also says receipt details are extracted when possible and saved entries can be reviewed or edited. Check the current product documentation for feature availability and details. [How to log an expense in Moneko](https://www.moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://www.moneko.io/help/managing-shared-spaces-households-moneko)
+Moneko is a budgeting and expense tracking app that organizes spending into Pockets and supports shared Spaces. Its help guidance describes expense entry through text, voice, and receipt photos. It also says receipt details are extracted when possible and saved entries can be reviewed or edited. Check the current product documentation for feature availability and details. [How to log an expense in Moneko](https://moneko.io/help/how-to-log-expense-moneko) · [How to use Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) · [Managing shared Spaces](https://moneko.io/help/managing-shared-spaces-households-moneko)
 
-Before choosing any finance app, including Moneko, review its current [privacy and security information](https://www.moneko.io/help/moneko-privacy-and-security-standards) and the specific features you expect to use.
+Before choosing any finance app, including Moneko, review its current [privacy and security information](https://moneko.io/help/moneko-privacy-and-security-standards) and the specific features you expect to use.
 
 ## Frequently asked questions
 

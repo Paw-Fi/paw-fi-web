@@ -21,6 +21,10 @@ Allow: /help/
 Allow: /referral$
 Allow: /referral/$
 
+# Let crawlers see the dashboard redirect and sign-in page's noindex directive.
+Allow: /dashboard/$
+Allow: /login$
+
 # Non-public app routes and flows
 Disallow: /dashboard/
 Disallow: /auth/

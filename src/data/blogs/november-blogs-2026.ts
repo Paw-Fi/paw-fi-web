@@ -163,7 +163,7 @@ export const NOVEMBER_BLOGS_2026: Blog[] = articles.map((article) => {
       "$900 every six months, the monthly planning amount is `$900 ÷ 6 = $150`. If an annual membership costs $480, its monthly planning amount is `$480 ÷ 12 = $40`.",
     )
     .replace(
-      ", and [goal Pockets](https://www.moneko.io/solutions/budgeting-for-individuals/financial-goals-for-individuals) can help you follow progress toward a target",
+      ", and [goal Pockets](https://moneko.io/solutions/budgeting-for-individuals/financial-goals-for-individuals) can help you follow progress toward a target",
       "",
     );
 

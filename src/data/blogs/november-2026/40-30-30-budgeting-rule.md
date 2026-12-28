@@ -98,7 +98,7 @@ It may be unsuitable when housing and other required costs are already above the
 
 Review the plan after a month. Check what you actually spent, whether any annual or seasonal bills were missing, and whether the goals money remained available. If needs came in above plan, identify the reason before assuming the same percentages will work next month.
 
-Moneko’s [Pockets](https://www.moneko.io/help/how-to-use-pockets-to-organize-your-spending) let you set custom budgets for essentials, flexible spending, and goals. Their planned, spent, and remaining amounts make it easier to see whether your real costs leave room for a 30% goals target.
+Moneko’s [Pockets](https://moneko.io/help/how-to-use-pockets-to-organize-your-spending) let you set custom budgets for essentials, flexible spending, and goals. Their planned, spent, and remaining amounts make it easier to see whether your real costs leave room for a 30% goals target.
 
 ## Frequently asked questions
 

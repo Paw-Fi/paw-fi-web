@@ -48,12 +48,15 @@ declare module "@tanstack/react-router" {
 
 export const Route = createFileRoute("/checkout/")({
   component: CheckoutPage,
-  loader: () => {
+  head: () => {
     return {
-      meta: seo({
-        title: "Checkout | Moneko",
-        description: "Complete your subscription purchase.",
-      }),
+      meta: [
+        ...seo({
+          title: "Checkout | Moneko",
+          description: "Complete your subscription purchase.",
+        }),
+        { name: "robots", content: "noindex, nofollow" },
+      ],
     };
   },
 });
