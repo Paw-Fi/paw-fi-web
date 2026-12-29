@@ -101,6 +101,7 @@ function PrivacyPolicy() {
             <li>{t("provide_and_improve_our_services")}</li>
             <li>{t("communicate_with_you_about_updates_or_changes")}</li>
             <li>{t("personalize_your_experience")}</li>
+            <li>{t("create_your_year_in_review_once_a_year")}</li>
             <li>{t("analyze_usage_patterns_to_improve_functionality")}</li>
           </ul>
 

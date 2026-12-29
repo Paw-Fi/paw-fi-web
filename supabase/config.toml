@@ -221,6 +221,9 @@ verify_jwt = false
 [functions.subscription-founder-followup]
 verify_jwt = false
 
+[functions.year-review-worker]
+verify_jwt = false
+
 # Called by the apps with a user's session and by the WhatsApp and Telegram
 # assistants, the payment capture or the bank sync with the internal key.
 # Each verifies the session through Supabase Auth itself.
@@ -287,6 +290,10 @@ verify_jwt = false
 [functions.wallets-overview]
 verify_jwt = false
 
+# Called by the apps with a user's session only.
+[functions.year-review]
+verify_jwt = false
+
 # Called by a provider (signature or the provider's own lookup) or by a
 # visitor who is not signed in (a secret link, a code, a payment reference).
 [functions.app-store-notifications]
@@ -323,4 +330,8 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.verify-payment]
+verify_jwt = false
+
+# The random token of the yearly email. Mail apps call it without a session.
+[functions.year-review-unsubscribe]
 verify_jwt = false

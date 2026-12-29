@@ -57,6 +57,8 @@ const bodies = {
     transaction: { amount: 12.5, currency: "EUR", merchant: "Cafe", note: "Cafe", type: "expense", date: "2026-12-01" },
   },
   "wallets-overview": { selectedCurrency: "EUR", currentMonthStart: "2026-12-01", currentMonthEnd: "2026-12-31" },
+  "year-review": { action: "read", year: 2026 },
+  "year-review-worker": { action: "send", year: 2026 },
 };
 
 // name: who may call it. "internal" = the internal key only; "user or internal"
@@ -73,6 +75,7 @@ const functions = {
   "bank-sync-processor": "internal",
   "plaid-maintenance": "internal",
   "merchant-resolution-worker": "internal",
+  "year-review-worker": "internal",
   "households-send-push-notification": "server key",
   "households-process-notifications": "server key",
   "expense-daily-nudges": "server key",
@@ -110,6 +113,7 @@ const functions = {
   "plaid-webhook": "internal",
   // Already without the gateway check: the apps call it with a session.
   "update-transactions-batch": "user",
+  "year-review": "user",
 };
 
 // What the caller a function is made for sends.
@@ -343,6 +347,7 @@ const beforeLogin = [
   "verify-payment", // the page or deep link a checkout returns to
   "email-import-sender-verify", // the link in the verification email
   "email-import-review-inspect", "email-import-review-submit", // the review link
+  "year-review-unsubscribe", // the unsubscribe link in the yearly email
   "households-validate-invite", // an invitation opened before signing up
   "validate-referral-code", // the public referral page
   "currency-rates", // Mobile's preview

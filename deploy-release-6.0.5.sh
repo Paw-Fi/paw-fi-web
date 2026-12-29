@@ -9,7 +9,7 @@
 #   ./deploy-release-6.0.5.sh --prod
 #   (--dev targets the development project instead)
 #
-# All 109 functions are deployed, not only the changed ones: from this release
+# All 112 functions are deployed, not only the changed ones: from this release
 # on every function reads the Supabase keys through shared/supabase-keys.ts,
 # so every one of them is new. Left out on purpose, although they are in the
 # repository: the abandoned Goals functions, associate-recurring-series,
@@ -141,6 +141,8 @@ FUNCTIONS=(
   verify-telegram-binding
   verify-whatsapp-binding
   wallets-overview
+  year-review-unsubscribe
+  year-review-worker
 )
 
 # Functions that call other functions with the internal key. Deployed last.
@@ -152,6 +154,7 @@ CALLERS=(
   resend-inbound-webhook
   telegram-ai-bot
   twilio-whatsapp-ai-bot
+  year-review
 )
 
 NO_VERIFY_JWT=(
@@ -209,6 +212,9 @@ NO_VERIFY_JWT=(
   validate-referral-code
   verify-payment
   wallets-overview
+  year-review
+  year-review-unsubscribe
+  year-review-worker
 )
 
 ALL=("${FUNCTIONS[@]}" "${CALLERS[@]}")

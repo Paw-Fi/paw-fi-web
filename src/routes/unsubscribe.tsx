@@ -16,6 +16,8 @@ type UnsubscribeStatus =
 export const Route = createFileRoute("/unsubscribe")({
   validateSearch: (search: Record<string, unknown>) => ({
     email: typeof search.email === "string" ? search.email.trim() : "",
+    // The yearly email: a random token instead of the address.
+    token: typeof search.token === "string" ? search.token.trim() : "",
   }),
   component: Unsubscribe,
   head: ({ match }) => {
@@ -46,7 +48,7 @@ export const Route = createFileRoute("/unsubscribe")({
 
 function Unsubscribe() {
   const t = useT("unsubscribe");
-  const { email } = Route.useSearch();
+  const { email, token } = Route.useSearch();
   const [status, setStatus] = useState<UnsubscribeStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
@@ -57,6 +59,16 @@ function Unsubscribe() {
 
   useEffect(() => {
     const run = async () => {
+      if (token) {
+        setStatus("working");
+        const { error } = await supabase.functions.invoke(
+          `year-review-unsubscribe?token=${encodeURIComponent(token)}`,
+          { method: "POST" },
+        );
+        setStatus(error ? "error" : "success");
+        return;
+      }
+
       if (!normalizedEmail) {
         setStatus("missingEmail");
         return;
@@ -80,7 +92,7 @@ function Unsubscribe() {
     };
 
     void run();
-  }, [normalizedEmail]);
+  }, [normalizedEmail, token]);
 
   const titleByStatus: Record<Exclude<UnsubscribeStatus, "idle">, string> = {
     missingEmail: t("missing_email"),

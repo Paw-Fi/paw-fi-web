@@ -9522,6 +9522,7 @@
   "privacy-policy.complete_data_deletion": "การลบข้อมูลทั้งหมด",
   "privacy-policy.contact_information_such_as_name_and_email": "ข้อมูลติดต่อ (เช่น ชื่อและที่อยู่อีเมล)",
   "privacy-policy.cookie_policy": "นโยบายคุกกี้",
+  "privacy-policy.create_your_year_in_review_once_a_year": "จัดทำสรุปปีส่วนตัวของคุณปีละครั้ง และส่งอีเมลแจ้งเมื่อพร้อม (อีเมลไม่มียอดเงินของคุณ และคุณยกเลิกการรับได้ทุกเมื่อ)",
   "privacy-policy.csv_format_exports_for_compatibility_with_other": "ส่งออกเป็น Excel (XLSX) และไฟล์ ZIP รวมรูปใบเสร็จของคุณ",
   "privacy-policy.data_export": "การส่งออกข้อมูล",
   "privacy-policy.data_location": "ที่ตั้งของข้อมูล",

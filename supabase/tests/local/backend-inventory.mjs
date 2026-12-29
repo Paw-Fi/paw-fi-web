@@ -240,6 +240,7 @@ export const isolatedSuites = {
     "households-process-notifications", "households-send-nudge", "households-send-push-notification",
   ],
   "tests/subscription-founder-followup.test.mjs": ["subscription-founder-followup"],
+  "tests/year-in-review-postgres.test.mjs": ["year-review", "year-review-unsubscribe", "year-review-worker"],
   "tests/ticket-closed-email.test.mjs": ["send-email-raw"],
   "supabase/functions/_tests/analyze_expense_interactive_handler_node_test.mjs": ["analyze-expense"],
   "supabase/functions/_tests/associate_recurring_series_node_test.mjs": ["associate-recurring-series"],

@@ -28,6 +28,8 @@ export interface EmailOptions {
   cc?: string | string[];
   bcc?: string | string[];
   attachments?: any[];
+  /** Sent along as they are, such as List-Unsubscribe. */
+  headers?: Record<string, string>;
   idempotencyKey?: string;
   localize?: (language: string) => EmailContent;
   recipientUserId?: string;
@@ -78,6 +80,7 @@ export async function sendEmail({
   cc,
   bcc,
   attachments,
+  headers = {},
   idempotencyKey,
   localize,
   recipientUserId,
@@ -137,7 +140,7 @@ export async function sendEmail({
             attachments,
             // CRITICAL: Disable click tracking to prevent breaking Supabase auth URLs
             tags: [],
-            headers: {},
+            headers,
           }),
         });
 
@@ -236,7 +239,12 @@ export async function sendEmail({
     // The provider retries above are exhausted (or the failure is final), so
     // the email is lost unless the caller queues it again.
     if (failureReport === "caller") {
-      return { success: false, error: (error as any).message };
+      return {
+        success: false,
+        error: (error as any).message,
+        /** Null: the provider did not answer. */
+        providerStatus: providerStatus as number | null,
+      };
     }
     await reportEdgeFunctionError({
       functionName: "email-service",
