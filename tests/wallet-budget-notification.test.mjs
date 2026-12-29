@@ -3,14 +3,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
-import { formatMoney } from "../supabase/functions/shared/currency-symbols.ts";
 import { householdSpendingEffectCents } from "../supabase/functions/shared/household-summary-economics.ts";
 import { readWalletLedgerPages } from "../supabase/functions/shared/wallet-ledger-pages.ts";
-import {
-  createNotificationTranslator,
-  localizeNotificationCategory,
-  notificationCatalogs,
-} from "../supabase/functions/shared/notification-localization.ts";
+import { createNotificationCopy } from "../supabase/functions/shared/notification-copy.ts";
+import { notificationCatalogs } from "../supabase/functions/shared/notification-localization.ts";
 import messages from "../supabase/functions/shared/notification-translations.json" with {
   type: "json",
 };
@@ -39,9 +35,7 @@ const code = extract("../supabase/functions/shared/wallet-pocket-notification.ts
   "resolveWalletBudgetScope",
   "applyWalletScopeFilter",
   "buildWalletPocketInsight",
-  "buildWalletPocketNotificationMessage",
-  "formatCurrencyAmount",
-  "formatWalletNotificationCategory",
+  "describeBudgetPosition",
 ]);
 const cycleCode = extract("../supabase/functions/shared/budgets-helpers.ts", [
   "normalizeFinancialMonthStartDay",
@@ -299,33 +293,28 @@ function fixture(options = {}) {
     exports: {},
     householdSpendingEffectCents,
     readWalletLedgerPages,
-    formatMoney,
-    createNotificationTranslator,
-    localizeNotificationCategory,
   };
   runInNewContext(cycleCode + "\n" + code, scope);
   return {
     calls,
     insight: (params = {}) =>
       scope.buildWalletPocketInsight({ ...base, ...params, supabase: client }),
-    message: (insight) =>
-      scope.buildWalletPocketNotificationMessage({
+    message: (insight, language = "en") =>
+      scope.describeBudgetPosition(
+        createNotificationCopy(language),
         insight,
-        amountCents: 25000,
-        currency: "EUR",
-        category: "groceries",
-        spaceLabel: "Family",
-      }),
-    render: scope.buildWalletPocketNotificationMessage,
+        "EUR",
+      ),
   };
 }
-const thirdLine = (message) => message.body.split("\n")[2];
+// What the push says after the category and Space.
+const lastLine = (message) => message.text;
 
 for (
   const [spent, expected] of [
-    [25000, "🪙 €750.00 left in your budget this month"],
-    [100000, "🪙 €0.00 left in your budget this month"],
-    [125000, "⚠️ €250.00 over budget this month"],
+    [25000, "€750 left in your budget"],
+    [100000, "€0 left in your budget"],
+    [125000, "€250 over your budget"],
   ]
 ) {
   test(`budget without pockets reports actual balance after ${spent} cents`, async () => {
@@ -333,7 +322,7 @@ for (
     const insight = await app.insight();
     assert.equal(insight.monthTotalSpentCents, spent);
     assert.equal(insight.monthTotalRemainingCents, 100000 - spent);
-    assert.equal(thirdLine(app.message(insight)), expected);
+    assert.equal(lastLine(app.message(insight)), expected);
   });
 }
 
@@ -346,8 +335,8 @@ test("without a budget, all recorded cycle spending is reported", async () => {
     ],
   });
   assert.equal(
-    thirdLine(app.message(await app.insight())),
-    "💰 €250.00 spent this month",
+    lastLine(app.message(await app.insight())),
+    "€250 spent this month",
   );
 });
 
@@ -355,22 +344,22 @@ test("zero budget does not claim an allowance, and an empty cycle reports zero s
   for (const budgets of [[], [{ ...budget, total_budget_cents: 0 }]]) {
     const app = fixture({ budgets, expenses: [] });
     assert.equal(
-      thirdLine(app.message(await app.insight())),
-      "💰 €0.00 spent this month",
+      lastLine(app.message(await app.insight())),
+      "€0 spent this month",
     );
   }
 });
 
 for (
   const [spent, expected] of [
-    [25000, "🪙 €250.00 left for 家族 {0} $& this month"],
-    [50000, "🪙 €0.00 left for 家族 {0} $& this month"],
-    [65000, "⚠️ €150.00 over budget for 家族 {0} $& this month"],
+    [25000, "家族 {0} $&: €250 left"],
+    [50000, "家族 {0} $&: €0 left"],
+    [65000, "家族 {0} $&: €150 over budget"],
   ]
 ) {
   test(`linked pocket takes priority after ${spent} cents, preserving its name`, async () => {
     const app = fixture({ pockets: [pocket], expenses: [expense(spent)] });
-    assert.equal(thirdLine(app.message(await app.insight())), expected);
+    assert.equal(lastLine(app.message(await app.insight())), expected);
   });
 }
 
@@ -386,8 +375,8 @@ test("an unlinked category or unlimited pocket uses the overall budget", async (
   ) {
     const app = fixture({ pockets: [pocket], ...options });
     assert.equal(
-      thirdLine(app.message(await app.insight())),
-      "🪙 €750.00 left in your budget this month",
+      lastLine(app.message(await app.insight())),
+      "€750 left in your budget",
     );
   }
 });
@@ -399,8 +388,8 @@ test("an unlinked category without an overall budget uses monthly spending", asy
     links: [],
   });
   assert.equal(
-    thirdLine(app.message(await app.insight())),
-    "💰 €250.00 spent this month",
+    lastLine(app.message(await app.insight())),
+    "€250 spent this month",
   );
 });
 
@@ -449,8 +438,8 @@ test("rollover and opening carry are included, including negative remaining", as
     const insight = await app.insight();
     assert.equal(insight.pocket.remainingCents, expected);
     assert.ok(
-      thirdLine(app.message(insight)).includes(
-        expected < 0 ? "over budget for" : "left for",
+      lastLine(app.message(insight)).includes(
+        expected < 0 ? "€200 over budget" : "€400 left",
       ),
     );
     assert.deepEqual(
@@ -496,6 +485,12 @@ test("refunds exceeding purchases retain their signed net effect", async () => {
   assert.equal(insight.monthTotalSpentCents, -5000);
   assert.equal(insight.monthTotalRemainingCents, 105000);
   assert.equal(insight.pocket.remainingCents, 55000);
+  // Without a budget the push says it with its sign, not as money spent.
+  const unplanned = await fixture({
+    budgets: [],
+    expenses: [expense(5000, { analytics_spending_multiplier: -1 })],
+  }).insight();
+  assert.equal(lastLine(app.message(unplanned)), "-€50 spent this month");
 });
 
 test("shared totals include visible other members but isolate other Spaces and currencies", async () => {
@@ -643,11 +638,11 @@ test("missing rollover and unsafe monetary values never become valid balances", 
 
 test("new monthly summaries remain in the manual catalog with English fallbacks", async () => {
   const keys = [
-    "walletCapturePocketMonthlyRemaining",
-    "walletCapturePocketMonthlyOverBudget",
-    "walletCaptureMonthlyBudgetRemaining",
-    "walletCaptureMonthlyOverBudget",
-    "walletCaptureMonthlySpent",
+    "pocketLeft",
+    "budgetOver",
+    "monthLeftInBudget",
+    "monthOverBudget",
+    "monthSpent",
   ];
   for (const key of keys) {
     assert.equal(Object.keys(messages[key]).length, 15);
@@ -661,24 +656,14 @@ test("new monthly summaries remain in the manual catalog with English fallbacks"
   const saved = notificationCatalogs.fr;
   notificationCatalogs.fr = {
     ...saved,
-    "🪙 {0} left in your budget this month": "RESTE {0}",
+    "{0} left in your budget": "RESTE {0}",
   };
   try {
-    const params = {
-      insight,
-      amountCents: 25000,
-      currency: "EUR",
-      category: "groceries",
-      spaceLabel: "Family",
-    };
+    assert.equal(lastLine(app.message(insight, "fr")), "RESTE 750\u00a0€");
+    notificationCatalogs.fr = { "{0} left in your budget": "" };
     assert.equal(
-      thirdLine(app.render({ ...params, language: "fr" })),
-      "RESTE €750.00",
-    );
-    notificationCatalogs.fr = { "🪙 {0} left in your budget this month": "" };
-    assert.equal(
-      thirdLine(app.render({ ...params, language: "fr" })),
-      "🪙 €750.00 left in your budget this month",
+      lastLine(app.message(insight, "fr")),
+      "750\u00a0€ left in your budget",
     );
   } finally {
     notificationCatalogs.fr = saved;
@@ -694,8 +679,8 @@ test("a named pocket with a limit is chosen ahead of another linked pocket witho
     }],
   });
   assert.equal(
-    thirdLine(app.message(await app.insight())),
-    "🪙 €250.00 left for 家族 {0} $& this month",
+    lastLine(app.message(await app.insight())),
+    "家族 {0} $&: €250 left",
   );
 });
 
@@ -705,7 +690,7 @@ test("a configured pocket allowance works even when there is no overall monthly 
     pockets: [pocket],
   });
   assert.equal(
-    thirdLine(app.message(await app.insight())),
-    "🪙 €250.00 left for 家族 {0} $& this month",
+    lastLine(app.message(await app.insight())),
+    "家族 {0} $&: €250 left",
   );
 });

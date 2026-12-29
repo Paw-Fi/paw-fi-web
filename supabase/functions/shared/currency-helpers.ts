@@ -3,6 +3,7 @@ import {
   type SupabaseClient as SupabaseJsClient,
 } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
+import { resolveEmailLanguage } from "./email-language.ts";
 
 export type SupabaseClient = SupabaseJsClient;
 
@@ -98,6 +99,7 @@ const LANGUAGE_NAME_TO_CODE: Record<string, string> = {
   "tieng viet": "vi",
   vi: "vi",
   chinese: "zh",
+  "traditional chinese": "zh-TW",
   mandarin: "zh",
   cantonese: "zh",
   zh: "zh",
@@ -113,10 +115,13 @@ export function normalizePreferredLanguage(language: string): string | null {
   const byName = LANGUAGE_NAME_TO_CODE[normalized];
   if (byName) return byName;
 
-  const primary = normalized.includes("-")
-    ? normalized.split("-")[0]
-    : normalized;
+  const primary = normalized.replaceAll("_", "-").split("-")[0];
   const mappedPrimary = LANGUAGE_NAME_TO_CODE[primary] ?? primary;
+  // Traditional Chinese has texts of its own. Every other language has one set
+  // for all its regions and is stored without them.
+  if (mappedPrimary === "zh" && resolveEmailLanguage(normalized) === "zh-TW") {
+    return "zh-TW";
+  }
   return /^[a-z]{2,8}$/.test(mappedPrimary) ? mappedPrimary : null;
 }
 

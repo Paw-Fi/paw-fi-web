@@ -26,7 +26,7 @@ const env = {
 };
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-async function saveBatch(transactions) {
+async function saveBatch(transactions, options = {}, headers = { Authorization: "Bearer session" }) {
   let next = 500;
   const stored = (row) => ({
     privacy_scope: "full", // the column default
@@ -58,11 +58,8 @@ async function saveBatch(transactions) {
     env,
   });
   const result = await f.exports.saveTransactionsBatchInternal(
-    new Request("https://example.invalid/save-transactions-batch", {
-      method: "POST",
-      headers: { Authorization: "Bearer session" },
-    }),
-    { householdId: SPACE, transactions },
+    new Request("https://example.invalid/save-transactions-batch", { method: "POST", headers }),
+    { householdId: SPACE, transactions, ...options },
   );
   await settle();
   const saved = plain(result.data ?? []);
@@ -124,4 +121,34 @@ test("'full' transactions are announced as before", async () => {
   assert.equal(expenses.notifications[0].trip, "insert notification_events");
   assert.deepEqual(expenses.notifications[0].rows.map((row) => [row.user_id, row.event_type,
     row.payload.batch_count]), [[MEMBER, "expense_added", 2]]);
+});
+
+test("members are told which transactions were added, but of an imported file only how many", async () => {
+  // An imported file has no merchants: its text can hold account and card numbers.
+  const file = { manualImportMode: true };
+  // An email goes through the same mode, but its transactions were read by a model.
+  const email = [{ manualImportMode: true, userId: OWNER }, { "X-Moneko-Internal-Key": env.INTERNAL_SERVICE_SECRET }];
+  for (const [make, type] of [[expense, "expense_added"], [income, "income_added"]]) {
+    const added = [make("One"), make("Two"), make("Three"), make("Four")];
+    const manual = await saveBatch(added);
+    const mailed = await saveBatch(added, ...email);
+    const imported = await saveBatch(added, file);
+    for (const f of [manual, mailed, imported]) {
+      assert.equal(f.notifications.length, 1);
+      const [{ event_type, payload }] = f.notifications[0].rows;
+      assert.deepEqual([event_type, payload.batch_count], [type, 4]);
+    }
+    for (const f of [manual, mailed])
+      assert.deepEqual(f.notifications[0].rows[0].payload.expense_ids, f.saved.slice(0, 3).map(({ id }) => id));
+    assert.doesNotMatch(JSON.stringify(imported.notifications), /expense_ids|One|Market|Employer/);
+
+    // One of them opens itself, so its id is there: it is marked instead.
+    const isImport = async (...options) => {
+      const [{ args, rows }] = (await saveBatch([make("One")], ...options)).notifications;
+      const { expense_id, expense_data } = rows?.[0].payload ?? { expense_id: args.p_expense_id, expense_data: args.p_expense_data };
+      assert.ok(expense_id);
+      return expense_data.is_import;
+    };
+    assert.deepEqual([await isImport(), await isImport(...email), await isImport(file)], [false, false, true]);
+  }
 });

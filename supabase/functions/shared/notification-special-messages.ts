@@ -1,39 +1,18 @@
-import { createNotificationTranslator } from "./notification-localization.ts";
-import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
+import { cleanName, cleanPersonName, type NotificationCopy } from "./notification-copy.ts";
 import { PRICING_URL } from "./plus-entitlement.ts";
 
-export function getSettlementNote(
-  payload: Record<string, unknown>,
-): string | null {
-  const candidates = [
-    payload.settlement_note,
-    payload.message,
-    payload.note,
-    payload.settlement_message,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-  return null;
-}
-
+/** Pushes about the account, its connections and invitations. */
 export function buildSpecialNotificationMessage(
   eventType:
     | "bank_sign_in_required"
     | "capture_plus_required"
     | "email_import_review_expiring"
     | "invite_reminder_inviter"
-    | "invite_reminder_invitee"
-    | "settlement_completed"
-    | "split_settled",
+    | "invite_reminder_invitee",
   payload: Record<string, unknown>,
-  language = "en",
+  { t }: NotificationCopy,
+  space: string,
 ): { title: string; body: string; data: Record<string, string> } {
-  const { t } = createNotificationTranslator(language);
-  const householdName =
-    (payload.household_name || t("your household")) as string;
   switch (eventType) {
     // Without the bank's name, and without asking to sign in: this shows on a
     // locked phone, and a push that asks for a bank login reads like fraud.
@@ -68,9 +47,8 @@ export function buildSpecialNotificationMessage(
         ? t("Apple Pay capture")
         : t("Notification capture");
       return {
-        title: t("Moneko Plus required"),
-        body:
-          t`${feature} is available with an active Moneko Plus plan. Start a trial or subscribe to continue.`,
+        title: t("A payment wasn’t added"),
+        body: t`${feature} needs Moneko Plus. You can still add the payment yourself.`,
         data: {
           capture_source: captureSource,
           pricing_url: PRICING_URL,
@@ -81,11 +59,11 @@ export function buildSpecialNotificationMessage(
 
     case "invite_reminder_inviter": {
       // Only what the inviter typed: never what the account behind it is called.
-      const invitee = (payload.invited_email || t("Your invitee")) as string;
+      const invitee = cleanName(payload.invited_email) ?? t("Your invitee");
       const householdId = String(payload.household_id || "");
       return {
-        title: t("Pending Invitation"),
-        body: t`${invitee} hasn't joined ${householdName} yet`,
+        title: t("Your invitation is still open"),
+        body: t`${invitee} hasn’t joined ${space} yet.`,
         data: {
           invite_id: String(payload.invite_id || ""),
           household_id: householdId,
@@ -95,23 +73,24 @@ export function buildSpecialNotificationMessage(
     }
 
     case "invite_reminder_invitee": {
-      const inviterName = (payload.inviter_name || t("Someone")) as string;
+      const inviter = cleanPersonName(payload.inviter_name) ?? t("Someone");
       const inviteToken = String(payload.invite_token || "");
       const tier = Number(payload.reminder_tier);
-      const [title, body] = tier === 3
-        ? [
-          t("Invitation Expiring Soon"),
-          t`${inviterName} invited you to join "${householdName}"`,
-        ]
-        : tier === 2
-        ? [
-          t`${inviterName} is waiting`,
-          t`Accept your invitation to ${householdName} on Moneko`,
-        ]
-        : [
-          t`Invitation from ${inviterName}`,
-          t`Join ${householdName} on Moneko to track finances together`,
-        ];
+      const [title, body] =
+        tier === 3
+          ? [
+              t("Your invitation expires soon"),
+              t`${inviter} invited you to join ${space}.`,
+            ]
+          : tier === 2
+            ? [
+                t`Your invitation from ${inviter} is still open`,
+                t`You can join ${space} whenever you’re ready.`,
+              ]
+            : [
+                t`Invitation from ${inviter}`,
+                t`Join ${space} on Moneko to track shared expenses together.`,
+              ];
       return {
         title,
         body,
@@ -122,46 +101,6 @@ export function buildSpecialNotificationMessage(
           deep_link: `moneko://households/join?token=${
             encodeURIComponent(inviteToken)
           }`,
-        },
-      };
-    }
-
-    case "settlement_completed":
-    case "split_settled": {
-      const actorName = (payload.actor_name || t("Someone")) as string;
-      const code = payload.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
-      const amountsBefore = payload.amounts_before &&
-          typeof payload.amounts_before === "object" &&
-          !Array.isArray(payload.amounts_before)
-        ? payload.amounts_before as Record<string, unknown>
-        : {};
-      const youOweCents = Number(
-        amountsBefore.you_owe_cents ?? payload.amount_cents ?? 0,
-      );
-      const youAreOwedCents = Number(
-        amountsBefore.you_are_owed_cents ?? 0,
-      );
-      const netPayCents = Number(
-        amountsBefore.net_pay_cents ??
-          Math.max(youOweCents - youAreOwedCents, 0),
-      );
-
-      // First-person toward the recipient: actor settled with you
-      const note = getSettlementNote(payload);
-      const title = actorName;
-      const baseBody = netPayCents > 0
-        ? t`settled ${symbol}${
-          formatMoneyNumber(netPayCents, code)
-        } with you in ${householdName}`
-        : t`settled up with you in ${householdName}`;
-      const body = note ? `${baseBody}: ${note}` : baseBody;
-
-      return {
-        title,
-        body,
-        data: {
-          household_id: String(payload.household_id || ""),
         },
       };
     }

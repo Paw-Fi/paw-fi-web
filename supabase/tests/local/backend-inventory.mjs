@@ -228,6 +228,9 @@ export const isolatedSuites = {
   "tests/recurring-confirm-push-postgres.test.mjs": [
     "households-process-notifications", "households-send-push-notification",
   ],
+  "tests/notification-messages-postgres.test.mjs": [
+    "households-process-notifications", "households-send-push-notification",
+  ],
   "tests/notification-localization.test.mjs": [
     "households-process-notifications", "households-send-nudge", "households-send-push-notification",
   ],

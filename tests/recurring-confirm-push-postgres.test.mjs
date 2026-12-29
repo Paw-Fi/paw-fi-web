@@ -9,6 +9,14 @@ const MONDAY = Date.parse("2027-01-11T00:00:00Z");
 const NINE = MONDAY + 9 * HOUR + 5000;
 const day = (offset) => new Date(MONDAY + offset * DAY).toISOString().slice(0, 10);
 
+/** What a push is about: several are listed in its text, a single one is named in the title. */
+const about = ({ notification, data }) => {
+  const { title, body } = notification ?? data;
+  const [, list] = body.match(/^(.+)\nAll from the last few days\./) ?? [];
+  const [, name] = title.match(/^(?:Did |Checking in on |Still to confirm: )?(.+?)(?: go through\?| needs a quick check| is still unconfirmed)?$/);
+  return list ?? name;
+};
+
 /** People with recurring payments. Monday is day 0; the clock starts on Friday. */
 async function payments(t) {
   const w = await world(t);
@@ -25,14 +33,14 @@ async function payments(t) {
   /** The database job that runs every ten minutes. */
   w.enqueue = async () =>
     (await w.rows("select public.enqueue_recurring_overdue_confirmation_nudges_v1() as queued"))[0].queued;
-  /** One run of it, and the pushes people get from it: [[name, body]]. */
+  /** One run of it, and what the pushes people get from it are about: [[name, payments]]. */
   w.ask = async () => {
     await w.enqueue();
     await w.webhooks();
     w.received();
-    return w.last.map(({ token, notification, data }) => [token, (notification ?? data).body]).sort();
+    return w.last.map((push) => [push.token, about(push)]).sort();
   };
-  /** The same at nine on each of these days: { day: [[name, body]] }. */
+  /** The same at nine on each of these days: { day: [[name, payments]] }. */
   w.askOn = async (...days) => {
     const asked = {};
     for (const offset of days) {
@@ -67,9 +75,9 @@ test("everything one or three days late is one push at nine, not one each", asyn
   for (let minute = 0; minute < 24 * 60; minute += 10) {
     w.at(MONDAY + minute * MINUTE + 5000);
     await w.ask();
-    for (const { notification } of w.last) seen.push([minute / 60, notification]);
+    for (const push of w.last) seen.push([minute / 60, about(push), push.notification.title.match(/\d+ recurring items/)[0]]);
   }
-  assert.deepEqual(seen, [[9, { title: "Still to confirm", body: "Salary, Netflix, Water plants, and Rent" }]]);
+  assert.deepEqual(seen, [[9, "Salary, Netflix, Water plants, Rent", "4 recurring items"]]);
   assert.deepEqual(w.reports, []);
 });
 
@@ -110,12 +118,12 @@ test("a payment that a bank usually confirms is asked about on the third day onl
   const w = await payments(t);
   const ana = await w.person("ana");
   const fromBank = { provider_fields: { source: "plaid_recurring_template" } };
-  await w.series(ana, "Spotify", -1, fromBank);
-  const seen = await w.series(ana, "Electricity", -1, fromBank);
+  await w.series(ana, "Spotify", -1, { merchant: "Spotify", ...fromBank });
+  const seen = await w.series(ana, "Electricity", -1, { merchant: "Electricity", ...fromBank });
   await w.series(ana, "Rent", -1, { amount_cents: 90000 });
   assert.deepEqual(await w.askOn(0), { 0: [["ana", "Rent"]] });
   await w.confirm(ana, seen, -1); // The bank did.
-  assert.deepEqual(await w.askOn(1, 2, 3), { 1: [], 2: [["ana", "Rent and Spotify"]], 3: [] });
+  assert.deepEqual(await w.askOn(1, 2, 3), { 1: [], 2: [["ana", "Rent, Spotify"]], 3: [] });
 });
 
 test("after three pushes without an answer there are no more until the next answer in that Space", async (t) => {
@@ -179,10 +187,13 @@ test("Personal, a Private Space and a Shared Space each have their own push, for
   w.at(NINE);
   assert.deepEqual(await w.ask(), [
     ["ana", "Ana's flat"], ["ana", "Ana's gym"], ["ana", "Shared rent"],
-    ["ben", "Shared rent, Ben's secret, Ben's balance, and Ben's old one"], ["cat", "Shared rent"],
+    ["ben", "Shared rent, Ben's secret, Ben's balance, Ben's old one"], ["cat", "Shared rent"],
   ]);
-  const spaces = w.last.map(({ notification, data }) => [notification.body, data.household_id]).sort();
-  assert.deepEqual(spaces.filter(([body]) => body.startsWith("Ana")), [["Ana's flat", own], ["Ana's gym", ""]]);
+  const spaces = w.last.map((push) => [about(push), push.data.household_id]).sort();
+  assert.deepEqual(spaces.filter(([name]) => name.startsWith("Ana")), [["Ana's flat", own], ["Ana's gym", ""]]);
+  // Only what the others see as well is called shared.
+  const shares = ({ notification }) => notification.body.includes("Shared in");
+  assert.deepEqual(w.last.filter(shares).map((push) => [push.token, about(push)]).sort(), [["ana", "Shared rent"], ["cat", "Shared rent"]]);
 });
 
 // The check right before it is sent
@@ -218,9 +229,9 @@ test("a push that had to wait says what is still open when it is sent", async (t
   w.firebaseDown = false;
   w.wait(2 * MINUTE);
   await w.fallback();
-  assert.deepEqual(Object.fromEntries(w.last.map(({ token, notification }) => [token, notification.body])), {
-    "nothing": "First and Second",
-    "renamed the first": "Renamed and Second",
+  assert.deepEqual(Object.fromEntries(w.last.map((push) => [push.token, about(push)])), {
+    "nothing": "First, Second",
+    "renamed the first": "Renamed, Second",
     "confirmed the second": "First",
     "skipped the first": "Second",
     "deleted the second series": "First",
@@ -247,12 +258,13 @@ test("what is stored says which payments, not what they are: that would outlive 
   const space = await createSpace(w.db, ana, [ben]);
   const rent = await w.series(ana, "Old name", -1, { household_id: space });
   await w.series(ana, "Water plants", -1, { amount_cents: 0, rule: { is_reminder: true } });
-  // The day that is already due keeps the terms of before.
+  // The day that is already due keeps the terms of before: the push says what the apps ask to confirm.
   w.at(NINE - HOUR);
   await w.rows("update public.expenses set amount_cents = 2222 where id = $1", [rent]);
   await w.rows("update public.expenses set raw_text = 'New name' where id = $1", [rent]);
   w.at(NINE);
-  assert.deepEqual(await w.ask(), [["ana", "New name"], ["ana", "Water plants"], ["ben", "New name"]]);
+  assert.deepEqual(await w.ask(), [["ana", "Old name"], ["ana", "Water plants"], ["ben", "Old name"]]);
+  for (const { notification, data } of w.last) if (data.expense_id === rent) assert.match(notification.body, /^€12\.34 was due yesterday\./);
   for (const { payload } of await w.events("recurring_reminder")) {
     assert.deepEqual(Object.keys(payload).sort(), ["expires_at", "payments", "phase"]);
     assert.deepEqual(payload.payments.map((payment) => Object.keys(payment).sort()), [["expense_id", "occurrence_date"]]);
@@ -285,7 +297,7 @@ test("a payment settled while its push is on the way is not named either", async
       settle.push(ids[0]);
       if (sender === "first") await w.ask();
       else await w.fallback();
-      told[`${sender}: ${names}`] = w.last.map(({ notification }) => notification.body);
+      told[`${sender}: ${names}`] = w.last.map(about);
     }
   assert.deepEqual(told, {
     "first: Gym,Phone": ["Phone"], "first: Rent": [], "second: Gym,Phone": ["Phone"], "second: Rent": [],
@@ -319,7 +331,7 @@ test("a push queued by the previous version is still checked and sent", async (t
   // As a confirmation leaves it if the event is already being sent.
   await w.rows("insert into public.recurring_occurrences(recurring_id, scheduled_occurrence_date, status) values ($1, $2, 'skipped')", [paid, day(-1)]);
   await w.webhooks();
-  assert.deepEqual(w.pushes.map(({ notification }) => notification), [{ title: "Still to confirm", body: "Netflix" }]);
+  assert.deepEqual(w.pushes.map(about), ["Netflix"]);
 });
 
 // What reaches the phone
@@ -341,14 +353,15 @@ test("the names are what the apps show, and the tap opens the payment or the lis
     for (const message of messages) {
       const { space, single } = own[message.token];
       const { title, body } = message.token === "phone" ? message.notification : message.data;
-      assert.equal(title, "Noch zu bestätigen");
       const { deep_link, household_id, expense_id, occurrence_date } = message.data;
       if (household_id) {
-        assert.equal(body, "Hausratversicherung für die Wohnung am…, Miete, Vodafone und Lebensmittel");
+        assert.match(title, /6 wiederkehrende Einträge/);
+        assert.equal(body.split("\n")[0], "Hausratversicherung für die Wohnung am…, Miete ×2, Vodafone, Lebensmittel ×2");
         // With an id, older apps would open only that one.
         assert.deepEqual([household_id, deep_link, expense_id, occurrence_date], [space, "moneko://recurring", undefined, undefined]);
       } else {
-        assert.equal(body, "Netflix");
+        assert.match(title, /Netflix/);
+        assert.match(body, /^Der Betrag von 12,34\u00a0€ war gestern fällig\./);
         assert.deepEqual([deep_link, expense_id, occurrence_date],
           [`moneko://recurring/${single}?occurrence_date=${day(-1)}`, single, day(-1)]);
       }
@@ -393,14 +406,19 @@ test("the reminder before the due date says what, when and how much", async (t) 
   await w.rows("select public.check_recurring_reminders(now())");
   await w.rows("update public.expenses set recurrence_rule = recurrence_rule || $2 where id = $1", [off, { reminder: { enabled: false } }]);
   await w.webhooks();
-  const texts = w.pushes.map(({ notification }) => [notification.title, notification.body]);
-  assert.deepEqual(texts.sort(), [
-    ["Courses", "Échéance dans 3 jours · 12,34\u00a0€"],
-    ["Netflix", "Due tomorrow · €12.34"],
-    ["Renew passport", "Due today"],
-    ["Salary", "Expected in 3 days · €2,000"],
-  ].sort());
-  const netflix = w.pushes.find(({ notification }) => notification.title === "Netflix");
+  assert.equal(w.pushes.length, 4);
+  const named = (name) => w.pushes.find(({ notification }) => notification.title.includes(name));
+  for (const [name, ...facts] of [
+    ["Courses", "dans 3 jours", "12,34\u00a0€"],
+    ["Netflix", "tomorrow", "€12.34"],
+    ["Renew passport", "today"],
+    ["Salary", "expected in 3 days", "€2,000"],
+  ]) {
+    const { title, body } = named(name).notification;
+    for (const fact of facts) assert.ok(`${title}\n${body}`.toLowerCase().includes(fact.toLowerCase()), `${fact}: ${title}\n${body}`);
+  }
+  assert.doesNotMatch(named("Renew passport").notification.body, /€|\d/);
+  const netflix = named("Netflix");
   assert.match(netflix.data.deep_link, new RegExp(`^moneko://recurring/${netflix.data.expense_id}\\?occurrence_date=${day(1)}$`));
   assert.equal(netflix.android.ttl, "43200s");
 });

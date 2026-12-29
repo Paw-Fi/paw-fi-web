@@ -92,7 +92,7 @@ export function buildHelpMessage(helpImageUrl?: string): WhatsAppReply {
 }
 
 export function buildVerificationPrompt(): string {
-  return `🔐 *Account Not Verified*\n\nTo use Moneko, you need to verify your WhatsApp number.\n\n📱 *To get started, simply reply:*\n*Start Verification*\n\nYou'll receive a verification link to connect your account.`;
+  return `🔐 *This chat isn’t connected to your Moneko account yet*\n\n📱 *To get started, simply reply:*\n*Start Verification*\n\nYou'll receive a verification link to connect your account.`;
 }
 
 /**

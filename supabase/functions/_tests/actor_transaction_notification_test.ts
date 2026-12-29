@@ -15,6 +15,7 @@ import {
   parseActorNotificationRequest,
   readMonthIncomeCents,
 } from "../shared/actor-transaction-notification.ts";
+import { createNotificationCopy } from "../shared/notification-copy.ts";
 import notificationMessages from "../shared/notification-translations.json" with {
   type: "json",
 };
@@ -120,19 +121,35 @@ const untouchedSupabase = {
 Deno.test(
   "income confirmation shows the amount, Space, category and month income",
   () => {
-    const message = buildIncomeNotificationMessage({
+    const income = {
+      name: "Acme",
       amountCents: 250000,
       currency: "USD",
       category: "salary",
-      spaceLabel: "your personal space",
+      householdId: null as string | null,
+      spaceName: null as string | null,
       monthIncomeCents: 410000,
-      language: "en",
-    });
+    };
+    const copy = createNotificationCopy("en");
+    const message = buildIncomeNotificationMessage(copy, income);
 
-    assertEquals(message.title, "Moneko captured $2500.00");
+    assertEquals(message.title, "Got it: Acme, $2,500");
     assertEquals(
       message.body,
-      "💰 $2500.00 -> your personal space\n🏷️ Salary\n📈 $4100.00 income so far this month",
+      "Salary · Personal\n$4,100 income so far this month",
+    );
+    // Without a name the amount says which income it is.
+    assertEquals(
+      buildIncomeNotificationMessage(copy, {
+        ...income,
+        name: null,
+        householdId: HOUSEHOLD,
+        spaceName: "Family",
+      }),
+      {
+        title: "Got it: $2,500",
+        body: "Salary · Family\n$4,100 income so far this month",
+      },
     );
   },
 );
@@ -140,50 +157,58 @@ Deno.test(
 Deno.test(
   "summary lists expenses, income and Space on separate rows in native currencies",
   () => {
-    const message = buildTransactionSummaryMessage({
+    const saved = {
       transactions: [
-        { type: "expense", amountCents: 1200, currency: "USD" },
-        { type: "income", amountCents: 100000, currency: "USD" },
-        { type: "expense", amountCents: 3320, currency: "USD" },
-        { type: "expense", amountCents: 1000, currency: "EUR" },
+        { type: "expense" as const, amountCents: 1200, currency: "USD" },
+        { type: "income" as const, amountCents: 100000, currency: "USD" },
+        { type: "expense" as const, amountCents: 3320, currency: "USD" },
+        { type: "expense" as const, amountCents: 1000, currency: "EUR" },
       ],
-      spaceLabels: ["your personal space", "Family"],
-      language: "en",
-    });
+      names: ["Tesco", "Salary", "Tesco"],
+      spaceNames: ["Personal", "Family"],
+    };
+    const copy = createNotificationCopy("en");
+    const message = buildTransactionSummaryMessage(copy, saved);
 
-    assertEquals(message.title, "Moneko logged 4 transactions");
+    assertEquals(message.title, "All saved: Tesco, Salary…");
     assertEquals(
       message.body,
-      "💸 3 expenses · $45.20 + €10.00\n💰 1 income · $1000.00\n-> your personal space, Family",
+      "Expenses: 3 · $45.20 + €10\nIncome: 1 · $1,000\nPersonal, Family",
     );
+    // Names could not be read: the count still says how many there are.
+    assertEquals(buildTransactionSummaryMessage(copy, { ...saved, names: [] }), {
+      title: "Transactions saved: 4",
+      body: message.body,
+    });
   },
 );
 
 Deno.test(
   "summary omits an empty transaction kind and uses singular and plural rows",
   () => {
-    const expensesOnly = buildTransactionSummaryMessage({
+    const copy = createNotificationCopy("en");
+    const expensesOnly = buildTransactionSummaryMessage(copy, {
       transactions: [
         { type: "expense", amountCents: 500, currency: "EUR" },
         { type: "expense", amountCents: 700, currency: "EUR" },
       ],
-      spaceLabels: ["Family"],
-      language: "en",
+      names: [],
+      spaceNames: ["Family"],
     });
-    assertEquals(expensesOnly.body, "💸 2 expenses · €12.00\n-> Family");
+    assertEquals(expensesOnly.body, "Expenses: 2 · €12\nFamily");
 
-    const incomeOnly = buildTransactionSummaryMessage({
+    const incomeOnly = buildTransactionSummaryMessage(copy, {
       transactions: [
         { type: "income", amountCents: 500, currency: "EUR" },
         { type: "income", amountCents: 700, currency: "USD" },
         { type: "expense", amountCents: 100, currency: "EUR" },
       ],
-      spaceLabels: ["Family"],
-      language: "en",
+      names: [],
+      spaceNames: ["Family"],
     });
     assertEquals(
       incomeOnly.body,
-      "💸 1 expense · €1.00\n💰 2 incomes · €5.00 + $7.00\n-> Family",
+      "Expenses: 1 · €1\nIncome: 2 · €5 + $7\nFamily",
     );
   },
 );
@@ -768,26 +793,19 @@ const NOTIFICATION_LANGUAGES = [
 // Every catalog entry these confirmations render, including the reused wallet
 // capture copy.
 const CONFIRMATION_MESSAGE_KEYS = [
-  "actorIncomeDestination",
-  "actorIncomeMonthTotal",
-  "actorSummaryTitle",
-  "actorSummaryExpenseOne",
-  "actorSummaryExpenseMany",
-  "actorSummaryIncomeOne",
-  "actorSummaryIncomeMany",
-  "actorSummaryDestination",
-  "walletCaptureTitle",
-  "walletCaptureDestination",
-  "walletCaptureCategory",
-  "walletCaptureOtherCategory",
-  "walletCapturePersonalSpace",
-  "walletCapturePrivateSpace",
-  "walletCaptureSharedSpace",
-  "walletCaptureMonthlySpent",
-  "walletCaptureMonthlyBudgetRemaining",
-  "walletCaptureMonthlyOverBudget",
-  "walletCapturePocketMonthlyRemaining",
-  "walletCapturePocketMonthlyOverBudget",
+  "savedGotIt",
+  "savedTitle",
+  "savedAllTitle",
+  "savedCountTitle",
+  "savedExpenses",
+  "savedIncome",
+  "personalSpace",
+  "monthIncome",
+  "monthSpent",
+  "monthLeftInBudget",
+  "monthOverBudget",
+  "pocketLeft",
+  "budgetOver",
 ];
 
 Deno.test("every confirmation message is translated for every app language", () => {
@@ -810,35 +828,36 @@ Deno.test("every confirmation message is translated for every app language", () 
 });
 
 Deno.test("income confirmation is rendered in the recipient's language", () => {
-  const message = buildIncomeNotificationMessage({
+  const message = buildIncomeNotificationMessage(createNotificationCopy("de"), {
+    name: "Acme",
     amountCents: 250000,
     currency: "USD",
     category: "salary",
-    spaceLabel: "dein persönlicher Bereich",
+    householdId: null,
+    spaceName: null,
     monthIncomeCents: 410000,
-    language: "de",
   });
-  assertEquals(message.title, "Moneko hat $2500.00 erfasst");
+  assertEquals(message.title, "Notiert: Acme, 2.500\u00a0$");
   assertEquals(
     message.body,
-    "💰 $2500.00 -> dein persönlicher Bereich\n🏷️ Gehalt\n📈 Diesen Monat bisher $4100.00 Einnahmen",
+    "Gehalt · Persönlich\n4.100\u00a0$ Einnahmen bisher diesen Monat",
   );
 });
 
 Deno.test("summary is rendered in the recipient's language without plural guesses", () => {
-  const message = buildTransactionSummaryMessage({
+  const message = buildTransactionSummaryMessage(createNotificationCopy("ru"), {
     transactions: [
       { type: "expense", amountCents: 1200, currency: "USD" },
       { type: "income", amountCents: 100000, currency: "USD" },
       { type: "expense", amountCents: 3320, currency: "USD" },
       { type: "expense", amountCents: 1000, currency: "EUR" },
     ],
-    spaceLabels: ["ваше личное пространство"],
-    language: "ru",
+    names: [],
+    spaceNames: ["Личное"],
   });
-  assertEquals(message.title, "Moneko записал транзакции: 4");
+  assertEquals(message.title, "Сохранено операций: 4");
   assertEquals(
     message.body,
-    "💸 Расходы: 3 · $45.20 + €10.00\n💰 1 доход · $1000.00\n-> ваше личное пространство",
+    "Расходы: 3 · 45,20\u00a0$ + 10\u00a0€\nДоходы: 1 · 1\u00a0000\u00a0$\nЛичное",
   );
 });

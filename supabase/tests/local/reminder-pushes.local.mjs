@@ -236,6 +236,11 @@ const confirm = (who, recurringId, day) => ok(who, "confirm-recurring-occurrence
   clientRecordId: randomUUID(), idempotencyKey: randomUUID(),
 });
 const askAboutLatePayments = () => sql("select public.enqueue_recurring_overdue_confirmation_nudges_v1()");
+/** The payments a push names, in its title or its text: "Synthetic rent", but not the "Synthetic Space". */
+const named = ({ notification, data }) => {
+  const { title, body } = notification ?? data;
+  return `${title}\n${body}`.match(/Synthetic [a-z]+/g).join(", ");
+};
 
 test("journey: late payments reach each person as one push a day per Space", { timeout: 300_000 }, async () => {
   const { timezone, day } = tenPastNine();
@@ -253,14 +258,11 @@ test("journey: late payments reach each person as one push a day per Space", { t
   await Promise.all([askAboutLatePayments(), askAboutLatePayments()]);
   await settled([owner, member]);
   const messages = received([owner, member]);
-  const seen = (list) => list.map(({ notification, data }) =>
-    [(notification ?? data).title, (notification ?? data).body, data.household_id, data.deep_link]).sort();
+  const seen = (list) => list.map((push) => [named(push), push.data.household_id, push.data.deep_link]).sort();
   const internet = ["Synthetic internet", space, `moneko://recurring/${shared}?occurrence_date=${day(1)}`];
-  assert.deepEqual(seen(messages.owner), [
-    ["تصدیق باقی ہے", ...internet],
-    ["تصدیق باقی ہے", "Synthetic rent اور Synthetic gym", "", "moneko://recurring"],
-  ]);
-  assert.deepEqual(seen(messages.member), [["Still to confirm", ...internet]]);
+  assert.deepEqual(seen(messages.owner), [internet, ["Synthetic rent, Synthetic gym", "", "moneko://recurring"]]);
+  assert.deepEqual(seen(messages.member), [internet]);
+  for (const { notification } of messages.owner) assert.match(`${notification.title}\n${notification.body}`, /تصدیق/);
   await askAboutLatePayments();
   assert.equal((await eventsOf([owner, member])).length, 3, "once a day");
 });
@@ -268,12 +270,13 @@ test("journey: late payments reach each person as one push a day per Space", { t
 test("journey: before the due date, day and amount are written as each language does", { timeout: 300_000 }, async () => {
   const { timezone, day } = tenPastNine();
   const texts = {
-    de: "Fällig in 3 Tagen · 1.234,50 €",
-    ja: "期限は3 日後 · €1,234.50",
-    ru: "Срок: через 3 дня · 1 234,50 €",
-    th: "ครบกำหนดในอีก 3 วัน · €1,234.50",
-    ur: "مقررہ تاریخ: 3 دنوں میں · €1,234.50",
-    zh: "3天后到期 · €1,234.50",
+    de: ["in 3 Tagen", "1.234,50 €"],
+    ja: ["3日後", "€1,234.50"],
+    ru: ["через 3 дня", "1 234,50 €"],
+    th: ["ในอีก 3 วัน", "€1,234.50"],
+    ur: ["3 دنوں میں", "€1,234.50"],
+    zh: ["3天后", "€1,234.50"],
+    "zh-TW": ["3天後", "€1,234.50"],
   };
   const people = [];
   for (const language of Object.keys(texts)) {
@@ -287,9 +290,12 @@ test("journey: before the due date, day and amount are written as each language 
   await webhooksOn(people);
   await sql("select public.check_recurring_reminders(now())");
   await settled(people);
-  const seen = Object.entries(received(people)).map(([language, [{ notification }]]) =>
-    [language, notification.body.replaceAll("\u00a0", " ")]);
-  assert.deepEqual(Object.fromEntries(seen.sort()), texts);
+  const seen = Object.entries(received(people));
+  assert.equal(seen.length, people.length);
+  for (const [language, [{ notification }]] of seen) {
+    const text = `${notification.title}\n${notification.body}`.replaceAll("\u00a0", " ");
+    for (const fact of ["Synthetic rent", ...texts[language]]) assert.ok(text.includes(fact), `${language}, “${fact}”: ${text}`);
+  }
 });
 
 test("regression: a push about late payments that had to wait names what is still open, for those still in the Space", { timeout: 300_000 }, async () => {
@@ -311,8 +317,8 @@ test("regression: a push about late payments that had to wait names what is stil
   unwrap(await host.client.from("household_members").delete().eq("household_id", space).eq("user_id", guest.id));
   stub.firebase.isDown = false;
   await worker(people);
-  const bodies = Object.entries(received(people)).map(([name, [{ notification }]]) => [name, notification.body]);
-  assert.deepEqual(bodies.sort(), [
+  const asked = Object.entries(received(people)).map(([name, [push]]) => [name, named(push)]);
+  assert.deepEqual(asked.sort(), [
     ["host", "Synthetic internet"], ["payer", "Synthetic gym"], ["waiting", "Synthetic streaming"],
   ]);
   assert.equal((await outcome([guest])).guest, "Withdrawn: no longer needed");

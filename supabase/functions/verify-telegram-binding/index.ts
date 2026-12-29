@@ -14,6 +14,7 @@ import {
   returnBotLinkAttempt,
   tooManyBotLinkAttemptsResponse,
 } from "../shared/bot-link-attempts.ts";
+import { createNotificationTranslator } from "../shared/notification-localization.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface UserContactRow {
@@ -462,19 +463,31 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
 
     try {
       if (Number.isFinite(chatId)) {
-        const onboardingText =
-          "👋 Hi! I’m Moneko, your personal budgeting assistant.\n\n" +
-          "Snap a photo of your receipt or\n" +
-          "type something like “spent 3 on coffee” — I’ll handle the rest!";
+        const { data: contact } = await supabase
+          .from("user_contacts")
+          .select("preferred_language")
+          .eq("user_id", user.id)
+          .order("id", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const { t } = createNotificationTranslator(contact?.preferred_language);
 
-        await sendTelegramMessage(TELEGRAM_BOT_TOKEN, chatId, onboardingText);
+        await sendTelegramMessage(
+          TELEGRAM_BOT_TOKEN,
+          chatId,
+          t(
+            "👋 Hi! I’m Moneko, your personal budgeting assistant.\n\nSnap a photo of your receipt or\ntype something like “spent 3 on coffee” — I’ll handle the rest!",
+          ),
+        );
 
         // Best-effort: include a receipt-upload example image (Telegram supports URL photos).
         await sendTelegramPhoto(
           TELEGRAM_BOT_TOKEN,
           chatId,
           "https://pbopcsmrcykdzbilpilf.supabase.co/storage/v1/object/public/web/Image_20251009092544_21_329.png",
-          "📸 Receipt upload\nLog your expenses by simply snapping a photo of your receipt!",
+          t(
+            "📸 Receipt upload\nLog your expenses by simply snapping a photo of your receipt!",
+          ),
         );
 
         const { data: subscription } = await supabase
@@ -486,7 +499,7 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
           await sendTelegramMessage(
             TELEGRAM_BOT_TOKEN,
             chatId,
-            "You're on the free plan. Upgrade to unlock full features.",
+            t("You’re on the free plan. Moneko Plus unlocks all features."),
           );
         }
       }

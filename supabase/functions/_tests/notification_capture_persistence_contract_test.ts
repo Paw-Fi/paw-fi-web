@@ -1,6 +1,11 @@
 /// <reference lib="deno.ns" />
 
-import { assertStringIncludes } from "https://deno.land/std@0.168.0/testing/asserts.ts";
+import {
+  assertEquals,
+  assertStringIncludes,
+} from "https://deno.land/std@0.168.0/testing/asserts.ts";
+import { buildNotificationMessage } from "../shared/notification-messages.ts";
+import { PRICING_URL } from "../shared/plus-entitlement.ts";
 
 const saveSource = await Deno.readTextFile(
   new URL("../save-wallet-transaction/index.ts", import.meta.url),
@@ -10,9 +15,6 @@ const classificationSource = await Deno.readTextFile(
 );
 const pushSource = await Deno.readTextFile(
   new URL("../households-send-push-notification/index.ts", import.meta.url),
-);
-const specialMessageSource = await Deno.readTextFile(
-  new URL("../shared/notification-special-messages.ts", import.meta.url),
 );
 const provenanceMigration = await Deno.readTextFile(
   new URL(
@@ -43,16 +45,27 @@ Deno.test(
     );
     assertStringIncludes(saveSource, "hasPlusEntitlement");
     assertStringIncludes(saveSource, "queueCapturePlusRequiredNotification");
-    assertStringIncludes(pushSource, 'case "capture_plus_required"');
     assertStringIncludes(
       pushSource,
-      "buildSpecialNotificationMessage(eventType, payload, language)",
+      "buildNotificationMessage(event, details, {",
     );
-    assertStringIncludes(
-      specialMessageSource,
-      'title: t("Moneko Plus required")',
+    // What was missed, why, and what they can still do; the tap shows the plans.
+    const { title, body, data } = buildNotificationMessage(
+      {
+        id: "event-1",
+        household_id: null,
+        event_type: "capture_plus_required",
+        payload: { capture_source: "android_notification" },
+      },
+      { items: new Map(), space: null, person: null, settlementNote: null },
+      { id: "user-1" },
     );
-    assertStringIncludes(specialMessageSource, "deep_link: PRICING_URL");
+    assertEquals(title, "A payment wasn’t added");
+    assertEquals(
+      body,
+      "Notification capture needs Moneko Plus. You can still add the payment yourself.",
+    );
+    assertEquals(data.deep_link, PRICING_URL);
     assertStringIncludes(capturePlusEventMigration, "capture_plus_required");
   },
 );
@@ -172,10 +185,7 @@ Deno.test(
     );
     assertStringIncludes(classificationSource, "params.body.captureSource,");
     assertStringIncludes(saveSource, '"ios_notification_shortcut",');
-    assertStringIncludes(
-      saveSource,
-      'p_capture_source: params.captureSource',
-    );
+    assertStringIncludes(saveSource, "p_capture_source: params.captureSource");
     assertStringIncludes(
       saveSource,
       "buildWalletLogicalDuplicateResponse(result, params.captureSource)",

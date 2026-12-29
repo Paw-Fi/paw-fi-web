@@ -1263,7 +1263,7 @@ export function buildSetLanguageTool(
           ? {
             type: "STRING",
             description:
-              "Language code or language name, e.g. en, es, English, Spanish, zh, Chinese",
+              "Language code or language name, e.g. en, es, English, Spanish, zh, Chinese, or zh-TW for Traditional Chinese",
           }
           : stringSchema,
       },

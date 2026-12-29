@@ -141,18 +141,22 @@ export function buildNotificationDeepLink(
       break;
     case "expense_deleted":
     case "member_joined":
+    case "member_left":
+    case "member_removed":
     case "invite_accepted":
     case "member_reminded":
     case "settlement_completed":
     case "split_settled":
+    case "transactions_logged":
       if (data.household_id) {
         return `${appScheme}household/${data.household_id}`;
       }
       break;
     case "budget_warn":
     case "budget_alert":
-      if (data.budget_id) return `${appScheme}budget/${data.budget_id}`;
-      break;
+      return data.budget_id
+        ? `${appScheme}budget/${data.budget_id}`
+        : `${appScheme}pockets`;
     case "split_created":
       if (data.split_group_id || data.split_id) {
         return `${appScheme}split/${data.split_group_id || data.split_id}`;

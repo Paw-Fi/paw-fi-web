@@ -16,6 +16,9 @@ const pushDelivery = await Deno.readTextFile(
 const fallbackWorker = await Deno.readTextFile(
   new URL("../households-process-notifications/index.ts", import.meta.url),
 );
+const messages = await Deno.readTextFile(
+  new URL("../shared/notification-messages.ts", import.meta.url),
+);
 
 Deno.test(
   "overdue nudge producer is recipient-local, idempotent, and bounded",
@@ -114,11 +117,17 @@ Deno.test(
 Deno.test(
   "primary delivery gives overdue nudges gentle occurrence-aware copy",
   () => {
+    // tests/notification-messages-postgres.test.mjs delivers them by both.
+    for (const sender of [pushDelivery, fallbackWorker]) {
+      assert(
+        sender.includes("loadNotificationDetails(") &&
+          sender.includes("buildNotificationMessage("),
+        "Primary and fallback push delivery must share the exact text, item names and occurrence deep link",
+      );
+    }
     assert(
-      pushDelivery.includes("buildRecurringReminderNotification") &&
-        fallbackWorker.includes("buildRecurringReminderNotification") &&
-        fallbackWorker.includes("messageData = recurringReminder.data"),
-      "Primary and fallback push delivery must share the exact recurring formatter and occurrence deep link",
+      messages.includes("buildRecurringReminderNotification("),
+      "The shared message must use the recurring formatter",
     );
   },
 );

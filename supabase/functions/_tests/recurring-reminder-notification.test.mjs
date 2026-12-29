@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
+import { createNotificationCopy } from "../shared/notification-copy.ts";
+import {
+  buildOpenRecurringNotification,
+  buildRecurringReminderNotification,
+} from "../shared/recurring-reminder-notification.ts";
 import { getLocalDate, getLocalTimeMinutes } from "../shared/timezone.ts";
 
 const base = {
@@ -9,98 +13,104 @@ const base = {
 };
 const now = new Date("2026-03-14T00:00:00Z");
 /** Every language has its own space before or in an amount. */
-const plain = (text) => text.replaceAll("\u00a0", " ").replaceAll("\u202f", " ");
+const plain = (text) => text.replaceAll("\u00a0", " ").replaceAll("\u202f", " ").replaceAll(/[\u2068\u2069]/g, "");
+const build = (payload, item, { language = "en", at = now, timezone } = {}) =>
+  buildRecurringReminderNotification(payload, createNotificationCopy(language, { now: at, timezone }), item);
 
 test("nonfinancial reminders never mention an amount", () => {
-  const labelled = buildRecurringReminderNotification(
-    { ...base, is_reminder: true, amount_cents: 0, payments: [{ ...base, name: " Water plants " }] },
-    now,
-    "de",
-  );
+  const reminder = { ...base, is_reminder: true, amount_cents: 0, currency: "EUR" };
+  const labelled = build(reminder, { name: "Water plants" }, { language: "de" });
   assert.equal(labelled.title, "Water plants");
-  assert.equal(labelled.body, "Fällig morgen");
+  assert.equal(labelled.body, "Steht morgen an.");
   assert.equal(labelled.data.deep_link, `moneko://recurring/${base.expense_id}?occurrence_date=2026-03-15`);
-  const unlabelled = buildRecurringReminderNotification({ ...base, is_reminder: true }, now, "ja");
-  assert.equal(unlabelled.title, "定期リマインダー");
+  const unlabelled = build(reminder, {}, { language: "ja" });
+  assert.equal(unlabelled.title, "リマインダーがあります");
+  for (const at of ["2026-03-14", "2026-03-15", "2026-03-16", "2026-03-18"]) {
+    const { title, body } = build(reminder, { name: "Water plants" }, { at: new Date(`${at}T09:00:00Z`) });
+    assert.doesNotMatch(title + body, /€|0\.00|paid|confirm/i, body);
+  }
 });
 
-test("a payment is called what the apps call it", () => {
-  const text = ({ name, ...fields }) => {
-    const { title, body } = buildRecurringReminderNotification(
-      { ...base, amount_cents: 1000, currency: "EUR", ...fields, payments: [{ ...base, name }] },
-      now,
-      "es",
-    );
-    return [title, plain(body)];
-  };
-  assert.deepEqual(text({ category: "rent", name: "Piso" }), ["Piso", "Vence mañana · 10 €"]);
-  assert.deepEqual(text({ category: "my own things" }), ["My own things", "Vence mañana · 10 €"]);
-  assert.deepEqual(text({ type: "income", category: "salary" }), ["Salario", "Previsto: mañana · 10 €"]);
-  assert.deepEqual(text({}), ["Gasto", "Vence mañana · 10 €"]);
-});
-
-test("an amount looks as it does in the apps", () => {
+test("an amount is written as the reader's language does, with the symbol of the apps", () => {
   for (const [cents, currency, language, expected] of [
     [1299, "USD", "en", "$12.99"],
     [1299, "CAD", "fr", "12,99 C$"],
+    [1000, "EUR", "de", "10 €"],
     [150000, "JPY", "ja", "¥1,500"],
+    // Half of a split can be a fraction of a yen.
+    [5050, "JPY", "en", "¥50.50"],
     [15000000, "VND", "vi", "150.000 ₫"],
     [15000050, "PKR", "ur", "₨ 150,000.50"],
     [350, "KWD", "de", "3,500 KWD"],
     [120000000000, "IDR", "nl", "Rp 1.200.000.000"],
-    // Old rows: no ISO code, or none at all. Never a dollar.
+    // Old rows: no ISO code.
     [1299, "RMB", "zh", "12.99 RMB"],
-    [1299, null, "it", "12,99"],
   ]) {
-    const { body } = buildRecurringReminderNotification({ ...base, amount_cents: cents, currency }, now, language);
-    assert.equal(plain(body).split(" · ")[1], expected);
+    const { body } = build({ ...base, type: "expense", amount_cents: cents, currency }, { name: "Rent" }, { language });
+    assert.ok(plain(body).includes(expected), `${expected}: ${body}`);
   }
+  // Or none at all: then no amount, and never a dollar.
+  const { title, body } = build({ ...base, type: "expense", amount_cents: 1299, currency: null }, { name: "Rent" });
+  assert.doesNotMatch(title + body, /\$|12|null/);
 });
 
 test("every language has its own way to say the day and to list the payments", () => {
   const names = ["Netflix", "Spotify", "Gym", "Rent", "Phone"];
   // Five digits: whether four are grouped too depends on the runtime's version.
-  for (const [language, late, due, income] of [
-    ["en", "Netflix, Spotify, Gym, and 2 more", "Due in 3 days · €12,345.50", "Expected tomorrow · €20,000"],
-    ["de", "Netflix, Spotify, Gym und 2 weitere", "Fällig in 3 Tagen · 12.345,50 €", "Erwartet: morgen · 20.000 €"],
-    ["es", "Netflix, Spotify, Gym y 2 más", "Vence dentro de 3 días · 12.345,50 €", "Previsto: mañana · 20.000 €"],
-    ["fr", "Netflix, Spotify, Gym et 2 autres", "Échéance dans 3 jours · 12 345,50 €", "Attendu demain · 20 000 €"],
-    ["it", "Netflix, Spotify, Gym e altri 2", "Scade tra 3 giorni · 12.345,50 €", "Previsto domani · 20.000 €"],
-    ["ja", "Netflix、Spotify、Gym、ほか2件", "期限は3 日後 · €12,345.50", "明日入金予定 · €20,000"],
-    ["ko", "Netflix, Spotify, Gym 및 2건 더", "3일 후 예정 · €12,345.50", "내일 입금 예정 · €20,000"],
-    ["nl", "Netflix, Spotify, Gym en nog 2", "Gepland: over 3 dagen · € 12.345,50", "Verwacht: morgen · € 20.000"],
-    ["ru", "Netflix, Spotify, Gym и ещё 2", "Срок: через 3 дня · 12 345,50 €", "Ожидается завтра · 20 000 €"],
-    ["th", "Netflix Spotify Gym และอีก 2 รายการ", "ครบกำหนดในอีก 3 วัน · €12,345.50", "คาดว่าจะเข้าพรุ่งนี้ · €20,000"],
-    ["uk", "Netflix, Spotify, Gym і ще 2", "Термін: через 3 дні · 12 345,50 €", "Очікується завтра · 20 000 €"],
-    ["ur", "Netflix، Spotify، Gym، اور 2 مزید", "مقررہ تاریخ: 3 دنوں میں · €12,345.50", "متوقع: آئندہ کل · €20,000"],
-    ["vi", "Netflix, Spotify, Gym và 2 khoản khác", "Đến hạn: sau 3 ngày nữa · 12.345,50 €", "Dự kiến nhận: Ngày mai · 20.000 €"],
-    ["zh", "Netflix、Spotify、Gym和另外2笔", "3天后到期 · €12,345.50", "预计明天到账 · €20,000"],
-    ["zh-TW", "Netflix、Spotify、Gym和另外 2 筆", "3 天後到期 · €12,345.50", "預計明天入帳 · €20,000"],
+  for (const [language, late, inThreeDays, amount, tomorrow, income] of [
+    ["en", "Netflix, Spotify, Gym…", "in 3 days", "€12,345.50", "tomorrow", "€20,000"],
+    ["de", "Netflix, Spotify, Gym…", "in 3 Tagen", "12.345,50 €", "morgen", "20.000 €"],
+    ["es", "Netflix, Spotify, Gym…", "dentro de 3 días", "12.345,50 €", "mañana", "20.000 €"],
+    ["fr", "Netflix, Spotify, Gym…", "dans 3 jours", "12 345,50 €", "demain", "20 000 €"],
+    ["it", "Netflix, Spotify, Gym…", "tra 3 giorni", "12.345,50 €", "domani", "20.000 €"],
+    ["ja", "Netflix、Spotify、Gym…", "3日後", "€12,345.50", "明日", "€20,000"],
+    ["ko", "Netflix, Spotify, Gym…", "3일 후", "€12,345.50", "내일", "€20,000"],
+    ["nl", "Netflix, Spotify, Gym…", "over 3 dagen", "€ 12.345,50", "morgen", "€ 20.000"],
+    ["ru", "Netflix, Spotify, Gym…", "через 3 дня", "12 345,50 €", "завтра", "20 000 €"],
+    ["th", "Netflix, Spotify, Gym…", "ในอีก 3 วัน", "€12,345.50", "พรุ่งนี้", "€20,000"],
+    ["uk", "Netflix, Spotify, Gym…", "через 3 дні", "12 345,50 €", "завтра", "20 000 €"],
+    ["ur", "Netflix، Spotify، Gym…", "3 دنوں میں", "€12,345.50", "کل", "€20,000"],
+    ["vi", "Netflix, Spotify, Gym…", "sau 3 ngày nữa", "12.345,50 €", "ngày mai", "20.000 €"],
+    ["zh", "Netflix、Spotify、Gym…", "3天后", "€12,345.50", "明天", "€20,000"],
+    ["zh-TW", "Netflix、Spotify、Gym…", "3天後", "€12,345.50", "明天", "€20,000"],
   ]) {
-    const body = (fields) => plain(buildRecurringReminderNotification({ ...base, currency: "EUR", ...fields }, now, language).body);
-    assert.equal(body({ phase: "overdue", payments: names.map((name) => ({ ...base, name })) }), late);
-    assert.equal(body({ occurrence_date: "2026-03-17", amount_cents: 1234550 }), due);
-    assert.equal(body({ type: "income", amount_cents: 2000000 }), income);
+    const list = buildOpenRecurringNotification(names.length, names, createNotificationCopy(language)).body.split("\n")[0];
+    assert.equal(plain(list), late);
+    const says = (fields, ...facts) => {
+      const { title, body } = build({ ...base, type: "expense", currency: "EUR", ...fields }, { name: "Netflix" }, { language });
+      for (const fact of facts) assert.ok(plain(`${title}\n${body}`).includes(fact), `${language}, “${fact}”: ${title}\n${body}`);
+    };
+    says({ occurrence_date: "2026-03-17", amount_cents: 1234550 }, inThreeDays, amount);
+    says({ type: "income", amount_cents: 2000000 }, tomorrow, income);
   }
 });
 
-test("payments to confirm are listed once each, four at most, without amounts", () => {
-  const list = (names) =>
-    buildRecurringReminderNotification({
-      phase: "overdue",
-      payments: names.map((name) => ({ ...base, name, category: null })),
-    }).body;
-  assert.equal(list(["Rent"]), "Rent");
-  assert.equal(list(["Rent", "Gym", "Rent"]), "Rent and Gym");
-  // Never "and 1 more": its name fits in the same place.
-  assert.equal(list(["Rent", "Gym", "Phone", "Water"]), "Rent, Gym, Phone, and Water");
-  assert.equal(list(["Rent", "Gym", "Phone", "Water", "Power"]), "Rent, Gym, Phone, and 2 more");
+test("a payment goes by its name, else by its category, else by what it is", () => {
+  const title = (fields, item) => build({ ...base, type: "expense", amount_cents: 1000, currency: "EUR", ...fields }, item, { language: "es" }).title;
+  assert.match(title({}, { name: "Piso", category: "Alquiler" }), /Piso/);
+  assert.equal(title({}, { category: "My own things" }), "Pago mañana: My own things");
+  assert.equal(title({ type: "income" }, { category: "Salario" }), "Previsto para mañana: Salario");
+  assert.equal(title({}, {}), "Pago mañana: Pago recurrente");
+});
+
+test("payments to confirm are listed by name, four at most, without amounts", () => {
+  const push = (names, count = names.length) => buildOpenRecurringNotification(count, names, createNotificationCopy("en"));
+  const list = (names, count) => push(names, count).body.split("\n")[0];
+  assert.equal(push(["Rent", "Gym"]).title, "2 recurring items still to confirm");
+  // Two of the same name are still two.
+  assert.equal(list(["Rent", "Gym", "Rent"]), "Rent ×2, Gym");
+  // Never "…" for only one more: its name fits in the same place.
+  assert.equal(list(["Rent", "Gym", "Phone", "Water"]), "Rent, Gym, Phone, Water");
+  assert.equal(list(["Rent", "Gym", "Phone", "Water", "Power"]), "Rent, Gym, Phone…");
+  // One has neither a name nor a category.
+  assert.equal(list(["Rent", "Gym"], 3), "Rent, Gym…");
   // A long name is cut between letters, not in the middle of one.
   for (const letter of ["🏠", "👩‍👩‍👧", "ที่", "किं"]) {
-    assert.equal(list([letter.repeat(40)]), letter.repeat(40));
-    assert.equal(list([letter.repeat(41), "Gym"]), `${letter.repeat(39)}… and Gym`);
+    assert.equal(list([letter.repeat(60), "Gym"]), `${letter.repeat(60)}, Gym`);
+    assert.equal(list([letter.repeat(61), "Gym"]), `${letter.repeat(59)}…, Gym`);
   }
-  assert.equal(list([null]), "Recurring reminder");
+  assert.equal(push([], 2).body, "All from the last few days. Tap to go through them.");
+  assert.deepEqual(push(["Rent", "Gym"]).data, { deep_link: "moneko://recurring" });
 });
 
 test("the day is counted on the recipient's calendar", () => {
@@ -122,13 +132,12 @@ test("the day is counted on the recipient's calendar", () => {
     [null, "2026-12-24T09:00:00Z", "2026-12-25", "tomorrow"],
     ["Not/AZone", "2026-12-24T09:00:00Z", "2026-12-25", "tomorrow"],
   ]) {
-    const { body } = buildRecurringReminderNotification(
-      { ...base, occurrence_date: day, amount_cents: 1000, currency: "EUR" },
-      new Date(instant),
-      "en",
-      zone,
+    const { title, body } = build(
+      { ...base, occurrence_date: day, type: "expense", amount_cents: 1000, currency: "EUR" },
+      { name: "Rent" },
+      { at: new Date(instant), timezone: zone },
     );
-    assert.equal(body, `Due ${expected} · €10`, `${zone} ${instant}`);
+    assert.ok(`${title}\n${body}`.includes(` due ${expected}`), `${zone} ${instant}: ${title}\n${body}`);
   }
 });
 

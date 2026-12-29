@@ -211,6 +211,13 @@ export async function notifyHouseholdExpenseBatch({
           actor_name: included[0].data.actor_name,
           actor_user_id: actorUserId,
           batch_count: included.length,
+          // The push names the first ones, but not those of an import: they
+          // hold the text of a statement.
+          ...(included[0].data.is_import
+            ? {}
+            : {
+              expense_ids: included.slice(0, 3).map((expense) => expense.id),
+            }),
           recurring_count: included.filter((expense) =>
             expense.data.is_recurring === true
           ).length,

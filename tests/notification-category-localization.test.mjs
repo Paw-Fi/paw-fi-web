@@ -98,13 +98,14 @@ test("missing and invalid category translations preserve the caller's English fa
 
 test("category labels do not overwrite ordinary messages with the same English text", () => {
   assert.equal(
-    createNotificationTranslator("fr").t("Other"),
-    messages.walletCaptureOtherCategory.fr,
+    createNotificationTranslator("de").t("Income"),
+    messages.income2.de,
   );
   assert.equal(
-    localizeNotificationCategory("other", "fr"),
-    catalog.fr.other,
+    localizeNotificationCategory("income", "de"),
+    catalog.de.income,
   );
+  assert.notEqual(messages.income2.de, catalog.de.income);
 });
 
 const mobileRoot = new URL("../../moneko-mobile/", import.meta.url);

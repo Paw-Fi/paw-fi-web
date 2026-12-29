@@ -1,16 +1,30 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+} from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { createNotificationCopy } from "../shared/notification-copy.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
 
-Deno.test(
-  "overdue recurring notifications use gentle exact-occurrence routing",
-  () => {
-    const message = buildRecurringReminderNotification({
-      expense_id: "series-1",
-      occurrence_date: "2026-10-03",
-      phase: "overdue",
-    });
+const now = new Date("2026-10-04T09:00:00Z");
 
-    assertEquals(message.title, "Still to confirm");
+Deno.test(
+  "overdue recurring notifications name the item and open its exact occurrence",
+  () => {
+    const message = buildRecurringReminderNotification(
+      {
+        expense_id: "series-1",
+        occurrence_date: "2026-10-03",
+        phase: "overdue",
+        type: "expense",
+      },
+      createNotificationCopy("en", { now }),
+      { name: "Netflix" },
+    );
+
+    assertStringIncludes(message.title, "Netflix");
+    assertStringIncludes(message.body, "It was due yesterday.");
+    assertStringIncludes(message.body, "confirm");
     assertEquals(
       message.data.deep_link,
       "moneko://recurring/series-1?occurrence_date=2026-10-03",
@@ -24,17 +38,18 @@ Deno.test(
     const message = buildRecurringReminderNotification(
       {
         expense_id: "series-1",
-        occurrence_date: "2099-01-02",
+        occurrence_date: "2026-10-05",
         type: "expense",
-        category: "Rent",
         amount_cents: 1250,
         currency: "USD",
       },
-      new Date("2099-01-01T00:00:00Z"),
+      createNotificationCopy("en", { now }),
+      { category: "Rent" },
     );
 
-    assertEquals(message.title, "Rent");
-    assertEquals(message.body, "Due tomorrow · $12.50");
-    assertEquals(message.data.occurrence_date, "2099-01-02");
+    assertEquals(message.title, "Due tomorrow: Rent");
+    assertStringIncludes(message.body, "$12.50");
+    assert(!message.body.includes("onfirm it"));
+    assertEquals(message.data.occurrence_date, "2026-10-05");
   },
 );

@@ -1,9 +1,4 @@
 import { deliverFileImportPush } from "../shared/file-import-push.ts";
-import { fileImportMessage } from "../shared/file-import-message.ts";
-import {
-  createNotificationTranslator,
-  localizeNotificationCategory,
-} from "../shared/notification-localization.ts";
 /// <reference lib="deno.ns" />
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -17,16 +12,14 @@ import {
   getInviteReminderDelivery,
   isInviteReminder,
 } from "../shared/invite-reminders.ts";
-import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
-import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
+import { loadNotificationDetails } from "../shared/notification-details.ts";
+import { buildNotificationMessage } from "../shared/notification-messages.ts";
 import { getLocalTimeMinutes } from "../shared/timezone.ts";
 import {
   buildFcmDeliveryContent,
   buildPushLifetime,
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
-import { buildSpecialNotificationMessage } from "../shared/notification-special-messages.ts";
-import { formatMoney } from "../shared/currency-symbols.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -199,7 +192,6 @@ async function sendFCMv1Notification(
   }
 
   try {
-    const deepLink = data.deep_link || buildDeepLink(data.event_type, data);
     const isWeb =
       typeof platform === "string" &&
       /^(web|webpush|web_push|browser)$/i.test(platform);
@@ -208,14 +200,13 @@ async function sendFCMv1Notification(
     const message = {
       message: {
         token: deviceToken,
-        ...buildFcmDeliveryContent(
-          title, body, { ...data, deep_link: deepLink }, isWeb, imageUrl,
-        ),
+        ...buildFcmDeliveryContent(title, body, data, isWeb, imageUrl),
         android: {
           priority: "high",
           ...lifetime?.android,
           notification: {
-            ...(data.event_type === "file_import_status" ? { tag: data.event_id } : {}),
+            // Delivered twice, it still shows once.
+            tag: data.notification_id,
             channel_id: androidNotificationChannelId,
             click_action: androidNotificationClickAction,
             notification_priority: "PRIORITY_HIGH",
@@ -225,7 +216,7 @@ async function sendFCMv1Notification(
         },
         apns: {
           headers: {
-            ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.event_id } : {}),
+            "apns-collapse-id": data.notification_id,
             ...lifetime?.apnsHeaders,
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
@@ -233,7 +224,6 @@ async function sendFCMv1Notification(
           },
           payload: {
             ...data,
-            deep_link: deepLink,
             aps: {
               sound: "default",
               ...(imageUrl ? { ["mutable-content"]: 1 } : {}),
@@ -294,156 +284,6 @@ async function sendFCMv1Notification(
     onProviderFailure?.();
     return false;
   }
-}
-
-function buildDeepLink(
-  eventType: string | undefined,
-  data: Record<string, string>,
-): string {
-  const appScheme = "moneko://";
-
-  switch (eventType) {
-    case "expense_added":
-    case "expense_edited":
-    case "income_added":
-    case "income_edited":
-    case "income_acknowledged":
-      if (data.expense_id) {
-        return `${appScheme}expense/${data.expense_id}`;
-      }
-      if (data.household_id) {
-        return `${appScheme}household/${data.household_id}`;
-      }
-      return `${appScheme}home`;
-
-    case "expense_deleted":
-      return data.household_id
-        ? `${appScheme}household/${data.household_id}`
-        : `${appScheme}home`;
-
-    case "budget_warn":
-    case "budget_alert":
-      return data.budget_id
-        ? `${appScheme}budget/${data.budget_id}`
-        : `${appScheme}pockets`;
-
-    case "split_created":
-      if (data.split_group_id) {
-        return `${appScheme}split/${data.split_group_id}`;
-      }
-      if (data.split_id) {
-        return `${appScheme}split/${data.split_id}`;
-      }
-      if (data.household_id) {
-        return `${appScheme}household/${data.household_id}`;
-      }
-      return `${appScheme}home`;
-
-    case "split_settled":
-    case "settlement_completed":
-    case "invite_accepted":
-    case "member_joined":
-    case "member_left":
-    case "member_removed":
-    case "member_reminded":
-      return data.household_id
-        ? `${appScheme}household/${data.household_id}`
-        : `${appScheme}home`;
-
-    case "invite_reminder_inviter":
-      return data.household_id
-        ? `${appScheme}household/${data.household_id}/settings?tab=2`
-        : `${appScheme}home`;
-
-    case "invite_reminder_invitee":
-      return data.invite_token
-        ? `${appScheme}households/join?token=${encodeURIComponent(
-            data.invite_token,
-          )}`
-        : `${appScheme}home`;
-
-    case "recurring_reminder":
-      return data.recurring_id
-        ? `${appScheme}recurring/${data.recurring_id}`
-        : data.expense_id
-          ? `${appScheme}recurring/${data.expense_id}`
-          : `${appScheme}recurring`;
-
-    case "log_expense_reminder":
-      return `${appScheme}expenses/log`;
-
-    default:
-      return `${appScheme}home`;
-  }
-}
-
-function normalizeNotificationPayloadData(
-  payloadData: Record<string, string>,
-  messageData: Record<string, string>,
-): Record<string, string> {
-  const merged = {
-    ...payloadData,
-    ...messageData,
-  };
-
-  const parseObject = (value: string | undefined): Record<string, unknown> => {
-    if (!value) return {};
-    try {
-      const parsed = JSON.parse(value);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {};
-    } catch {
-      return {};
-    }
-  };
-
-  const nestedExpenseData = parseObject(merged.expense_data);
-  const nestedPayload = parseObject(merged.payload);
-
-  const readValue = (...keys: string[]): string | null => {
-    for (const key of keys) {
-      const direct = merged[key];
-      if (typeof direct === "string" && direct.trim().length > 0) {
-        return direct.trim();
-      }
-
-      const fromExpense = nestedExpenseData[key];
-      if (fromExpense != null && String(fromExpense).trim().length > 0) {
-        return String(fromExpense).trim();
-      }
-
-      const fromPayload = nestedPayload[key];
-      if (fromPayload != null && String(fromPayload).trim().length > 0) {
-        return String(fromPayload).trim();
-      }
-    }
-    return null;
-  };
-
-  const normalized = { ...merged };
-  const expenseId = readValue("expense_id", "transaction_id", "id");
-  const splitGroupId = readValue("split_group_id", "split_id");
-  const recurringId = readValue("recurring_id", "expense_id");
-  const budgetId = readValue("budget_id");
-  const inviteToken = readValue("invite_token");
-  const householdId = readValue("household_id");
-
-  if (expenseId) normalized.expense_id = expenseId;
-  if (splitGroupId) {
-    normalized.split_group_id = splitGroupId;
-    if (!normalized.split_id || normalized.split_id.trim().length === 0) {
-      normalized.split_id = splitGroupId;
-    }
-  }
-  if (recurringId) {
-    normalized.recurring_id = recurringId;
-  }
-  if (budgetId) normalized.budget_id = budgetId;
-  if (inviteToken) normalized.invite_token = inviteToken;
-  if (householdId) normalized.household_id = householdId;
-
-  return normalized;
 }
 
 /**
@@ -605,8 +445,8 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         let message = event;
         if (event.event_type === "recurring_reminder") {
           // Resolved, stopped, unscheduled or no-longer-authorized occurrences
-          // are not delivered; the database owns that decision, and knows their
-          // names. They are for the text only: the event is stored again below.
+          // are not delivered; the database owns that decision. The push is about
+          // those that are left; the event is stored again below as it was.
           const { data: payments, error: paymentsError } = await supabase
             .rpc("recurring_reminder_payments_v1", {
               p_event_id: event.id,
@@ -630,10 +470,6 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         // Determine notification content based on event type
 
         const targetUserId: string | null = event.user_id;
-        const messageNow = new Date();
-        const { data: messageData } = buildQueuedNotificationMessage(
-          message, "en", messageNow,
-        );
 
         if (event.event_type === "pockets_month_review") {
           const expiresAt = typeof event.payload?.expires_at === "string"
@@ -914,78 +750,42 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           continue;
         }
 
-        // Fetch household cover image for richer notifications
-        let imageUrl: string | undefined = undefined;
-        if (event.household_id) {
-          try {
-            const { data: hh } = await supabase
-              .from("households")
-              .select("cover_image_url")
-              .eq("id", event.household_id)
-              .maybeSingle();
-            if (
-              hh?.cover_image_url &&
-              /^https?:\/\//i.test(hh.cover_image_url)
-            ) {
-              imageUrl = hh.cover_image_url as string;
-            }
-          } catch (_) {}
-        }
-
         // Send push notifications using FCM V1 API
         let eventSentCount = 0;
         let eventFailedCount = 0;
 
-        // A recurring reminder's message says all the apps read. Its payload can
-        // name more payments than a push has room for.
-        const payloadData = event.event_type !== "recurring_reminder" &&
-            event.payload &&
-            typeof event.payload === "object" &&
-            !Array.isArray(event.payload)
-          ? Object.fromEntries(
-            Object.entries(event.payload).map(([k, v]) => [
-              k,
-              v != null && typeof v === "object"
-                ? JSON.stringify(v)
-                : String(v),
-            ]),
-          )
-          : {};
-        const normalizedPayloadData = normalizeNotificationPayloadData(
-          payloadData,
-          messageData,
+        // One text per recipient: names depend on what they may see.
+        const pushes = new Map(
+          await Promise.all(
+            [...new Set<string>(devices.map((device) => device.user_id))].map(
+              async (userId) => {
+                const contact = contacts?.find((row) => row.user_id === userId);
+                const details = await loadNotificationDetails(
+                  supabase, message, userId,
+                );
+                const push = buildNotificationMessage(message, details, {
+                  id: userId,
+                  language: contact?.preferred_language,
+                  timezone: contact?.preferred_timezone,
+                });
+                return [
+                  userId,
+                  { ...push, imageUrl: details.space?.coverImageUrl },
+                ] as const;
+              },
+            ),
+          ),
         );
-        const mergedData = {
-          ...normalizedPayloadData,
-          deep_link: payloadData.deep_link ||
-            messageData.deep_link ||
-            buildDeepLink(event.event_type, {
-              ...normalizedPayloadData,
-            }),
-        };
 
         const pushPromises = devices.map(async (device) => {
-          const contact = contacts?.find((row) =>
-            row.user_id === device.user_id
-          );
-          const { title, body } = buildQueuedNotificationMessage(
-            message,
-            contact?.preferred_language,
-            messageNow,
-            contact?.preferred_timezone,
-          );
+          const push = pushes.get(device.user_id)!;
           const send = () => sendFCMv1Notification(
             device.push_token,
-            title,
-            body,
-            {
-              event_type: event.event_type,
-              household_id: event.household_id || "",
-              event_id: event.id,
-              ...mergedData,
-            },
+            push.title,
+            push.body,
+            push.data,
             accessToken,
-            imageUrl,
+            push.imageUrl,
             device.platform,
             device.user_id,
             () => {
@@ -1147,257 +947,3 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
     );
   }
 }));
-
-function buildQueuedNotificationMessage(
-  event: {
-    event_type: string;
-    payload: Record<string, unknown> & {
-      expense_data?: Record<string, unknown>;
-    };
-  },
-  language = "en",
-  now = new Date(),
-  timezone?: string | null,
-) {
-  const { t } = createNotificationTranslator(language);
-  let title = "";
-  let body = "";
-  let messageData: Record<string, string> = {};
-  const payloadExpenseData = event.payload?.expense_data &&
-      typeof event.payload.expense_data === "object" &&
-      !Array.isArray(event.payload.expense_data)
-    ? event.payload.expense_data
-    : {};
-  const isRecurringEvent = event.payload?.is_recurring === true ||
-    payloadExpenseData.is_recurring === true;
-  switch (event.event_type) {
-    case "file_import_status": {
-      const message = fileImportMessage(event.payload, language);
-      return { ...message, data: { deep_link: "moneko://import" } };
-    }
-    case "invite_accepted":
-    case "member_joined": {
-      const memberName = (event.payload?.member_name ||
-        t("Someone")) as string;
-      title = t("🎉 New Member!");
-      body = t`${memberName} just joined your household "${
-        event.payload.household_name || t("household")
-      }"`;
-      // Target all household members except the joiner
-      break;
-    }
-    case "member_left":
-    case "member_removed": {
-      const memberName = (event.payload?.member_name ||
-        t("A member")) as string;
-      title = t("👋 Member Left");
-      body = t`${memberName} has left "${
-        event.payload.household_name || t("household")
-      }"`;
-      break;
-    }
-    case "member_reminded": {
-      const senderName = (event.payload?.sender_name ||
-        t("A member")) as string;
-      const householdName = (event.payload?.household_name ||
-        t("your household")) as string;
-      const customMessage = (event.payload?.message || "") as string;
-
-      title = t("🔔 Household Reminder");
-      body = customMessage.trim().length > 0
-        ? t`${senderName} reminded you in "${householdName}": ${customMessage.trim()}`
-        : t`${senderName} reminded you about "${householdName}"`;
-      break;
-    }
-    case "split_created":
-      title = t("💰 New Expense Split");
-      body = t`A new expense has been split in "${
-        event.payload.household_name || t("household")
-      }"`;
-      break;
-    case "bank_sign_in_required":
-    case "capture_plus_required":
-    case "email_import_review_expiring":
-    case "invite_reminder_inviter":
-    case "invite_reminder_invitee":
-    case "settlement_completed":
-      return buildSpecialNotificationMessage(
-        event.event_type, event.payload, language,
-      );
-    case "split_settled":
-      title = t("✅ Split Settled");
-      body = t`An expense split has been marked as settled`;
-      break;
-    case "expense_added":
-      {
-        const batchCount = Number(event.payload?.batch_count ?? 0);
-        const recurringCount = Number(
-          event.payload?.recurring_count ?? 0,
-        );
-        const isRecurring = isRecurringEvent;
-        if (batchCount > 1) {
-          title = t("💸 Expenses Added");
-          const recurringSuffix = recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-          body =
-            t`${batchCount} expenses were added in your household${recurringSuffix}`;
-        } else {
-          title = isRecurring
-            ? t("🔁 New Recurring Expense Added")
-            : t("💸 New Expense Added");
-          body = isRecurring
-            ? t`A new recurring expense was added in your household`
-            : t`A new expense was added in your household`;
-        }
-      }
-      break;
-    case "expense_edited":
-      if (isRecurringEvent) {
-        title = t("🔁 Recurring Expense Updated");
-        body = t`A recurring expense was modified in your household`;
-      } else {
-        title = t("✏️ Expense Updated");
-        body = t`An expense was modified in your household`;
-      }
-      break;
-    case "expense_deleted":
-      {
-        const batchCount = Number(event.payload?.batch_count ?? 0);
-        const recurringCount = Number(
-          event.payload?.recurring_count ?? 0,
-        );
-        const isRecurring = isRecurringEvent;
-        if (batchCount > 1) {
-          title = t("🗑️ Expenses Deleted");
-          const recurringSuffix = recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-          body =
-            t`${batchCount} expenses were deleted in your household${recurringSuffix}`;
-        } else {
-          title = isRecurring
-            ? t("🔁 Recurring Expense Deleted")
-            : t("🗑️ Expense Deleted");
-          body = isRecurring
-            ? t`A recurring expense was deleted in your household`
-            : t`An expense was deleted in your household`;
-        }
-      }
-      break;
-    case "income_added": {
-      const batchCount = Number(event.payload?.batch_count ?? 0);
-      const recurringCount = Number(event.payload?.recurring_count ?? 0);
-      const isRecurring = isRecurringEvent;
-      if (batchCount > 1) {
-        title = t("💰 Income Added");
-        const recurringSuffix = recurringCount > 0
-          ? recurringCount === batchCount
-            ? t(" (all recurring)")
-            : t` (${recurringCount} recurring)`
-          : "";
-        body =
-          t`${batchCount} income entries were added in your household${recurringSuffix}`;
-      } else {
-        title = isRecurring
-          ? t("🔁 Recurring Income Added")
-          : t("💰 Income Added");
-        body = isRecurring
-          ? t`A new recurring income entry was added in your household`
-          : t`A new income entry was added in your household`;
-      }
-      break;
-    }
-    case "income_edited":
-      if (isRecurringEvent) {
-        title = t("🔁 Recurring Income Updated");
-        body = t`A recurring income entry was modified in your household`;
-      } else {
-        title = t("✏️ Income Updated");
-        body = t`An income entry was modified in your household`;
-      }
-      break;
-    case "income_acknowledged": {
-      const acknowledgerName = String(
-        payloadExpenseData.acknowledger_name || t("Someone"),
-      );
-      const amount = formatMoney(
-        Number(payloadExpenseData.amount_cents ?? 0),
-        payloadExpenseData.currency as string | undefined,
-      );
-      const rawCategory = String(payloadExpenseData.category || t("income"));
-      const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
-      title = acknowledgerName;
-      body = t`acknowledged your ${amount} ${category} income`;
-      break;
-    }
-    case "recurring_reminder": {
-      const recurringReminder = buildRecurringReminderNotification(
-        event.payload ?? {},
-        now,
-        language,
-        timezone,
-      );
-      title = recurringReminder.title;
-      body = recurringReminder.body;
-      messageData = recurringReminder.data;
-      break;
-    }
-    case "log_expense_reminder": {
-      const reminderMessage = buildLogExpenseReminderMessage(
-        event.payload ?? {},
-        language,
-      );
-      title = reminderMessage.title;
-      body = reminderMessage.body;
-      messageData = reminderMessage.data;
-      break;
-    }
-    case "pockets_month_review": {
-      const cycleLabel = String(
-        event.payload?.financial_cycle_label || t("this cycle"),
-      );
-      title = t`Review your ${cycleLabel} plan`;
-      body = t("Review and update your pockets whenever you are ready.");
-      messageData = {
-        type: "openPocketsPage",
-        action: "openPocketsPage",
-        cycle_start: String(event.payload?.cycle_start || ""),
-        deep_link: "moneko://pockets",
-      };
-      break;
-    }
-    case "budget_warn":
-    case "budget_alert": {
-      const percentage = Number(event.payload?.percentage_used ?? 0);
-      title = event.event_type === "budget_alert"
-        ? t("Purr-suasive Nudge! 😸")
-        : t("Budget Boop! 🐾");
-      body = event.event_type === "budget_alert"
-        ? t`Your ${
-          String(
-            event.payload?.currency || "",
-          )
-        } budget has reached ${
-          percentage.toFixed(
-            0,
-          )
-        }%. Time to pause and review!`
-        : t`Your ${
-          String(
-            event.payload?.currency || "",
-          )
-        } budget has used ${
-          percentage.toFixed(
-            0,
-          )
-        }%. Keep an eye on spending!`;
-      break;
-    }
-  }
-  return { title, body, data: messageData };
-}

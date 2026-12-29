@@ -1273,7 +1273,7 @@ export const inviteReminderInviterTemplate = localizedEmailTemplate((data: {
       content,
       renderFooter({
         customReason: t(
-          "You're receiving this email because you sent a household invitation that is still pending.",
+          "You're receiving this email because you sent an invitation to your Space that is still open.",
         ),
       }, language),
       language,

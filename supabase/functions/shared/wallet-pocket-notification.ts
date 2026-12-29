@@ -1,18 +1,19 @@
 /**
  * Post-save expense confirmation shared by automatic wallet capture and
- * explicitly requested chat/app confirmations: amount, Space, category and
- * the Pocket or monthly budget position in the saved native currency.
+ * explicitly requested chat/app confirmations: what was saved, its category
+ * and Space, and the Pocket or monthly budget position in the saved native
+ * currency.
  */
 
-import { formatMoney } from "./currency-symbols.ts";
 import {
   buildFcmDeliveryContent,
   buildNotificationDeepLink,
 } from "./notification-delivery.ts";
 import {
-  createNotificationTranslator,
-  localizeNotificationCategory,
-} from "./notification-localization.ts";
+  createNotificationCopy,
+  type NotificationCopy,
+} from "./notification-copy.ts";
+import { loadNotificationDetails } from "./notification-details.ts";
 import {
   ensurePocketMonthsForSpace,
   loadPocketSpentCents,
@@ -91,27 +92,6 @@ export function applyWalletScopeFilter(params: {
     return query.eq("user_id", userId).eq("household_id", householdId);
   }
   return query.eq("household_id", householdId);
-}
-
-export function formatCurrencyAmount(cents: number, currency: string): string {
-  return formatMoney(cents, currency);
-}
-
-export function formatWalletNotificationCategory(
-  value: string,
-  language: unknown = "en",
-): string {
-  const { t } = createNotificationTranslator(language);
-  const translated = localizeNotificationCategory(value, language);
-  if (translated) return translated;
-  const normalized = value.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-
-  if (!normalized || normalized === "other") return t("Other");
-
-  return normalized
-    .split(" ")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 export async function getFcmAccessToken(): Promise<string | null> {
@@ -649,122 +629,69 @@ async function buildWalletPocketInsight(params: {
   };
 }
 
-export async function resolveWalletNotificationSpaceLabel(params: {
-  supabase: any;
-  householdId: string | null;
-  isPortfolio: boolean;
-  language?: unknown;
-}): Promise<string> {
-  const { supabase, householdId, isPortfolio, language } = params;
-  const { t } = createNotificationTranslator(language);
-
-  if (!householdId) {
-    return t("your personal space");
-  }
-
-  try {
-    const { data: household, error } = await supabase
-      .from("households")
-      .select("name")
-      .eq("id", householdId)
-      .maybeSingle();
-
-    if (!error && typeof household?.name === "string") {
-      const trimmedName = household.name.replace(/\s+/g, " ").trim();
-      if (trimmedName.length > 0) {
-        const displayName =
-          trimmedName.length <= 40
-            ? trimmedName
-            : `${trimmedName.slice(0, 37)}...`;
-        return displayName;
-      }
-    }
-  } catch (_) {
-    // Non-blocking best-effort lookup only.
-  }
-
-  return isPortfolio ? t("your private space") : t("your shared space");
+/** "Groceries · Flat 4". */
+export function describeSavedPlace(
+  copy: NotificationCopy,
+  category: string,
+  householdId: string | null,
+  spaceName: string | null | undefined,
+): string {
+  return [
+    copy.category(category),
+    householdId ? spaceName : copy.t("Personal"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-function buildWalletPocketNotificationMessage(params: {
-  insight: WalletPocketInsight;
-  amountCents: number;
-  currency: string;
-  category: string;
-  spaceLabel: string;
-  language?: unknown;
-}): { title: string; body: string; scenario: string } {
-  const { insight, amountCents, currency, category, spaceLabel, language } =
-    params;
-  const { t } = createNotificationTranslator(language);
-  const amountLabel = formatCurrencyAmount(amountCents, currency);
-  const displayCategory = formatWalletNotificationCategory(category, language);
-  const title = t`Moneko captured ${amountLabel}`;
-  const headerLine = t`💸 ${amountLabel} -> ${spaceLabel}`;
-  const categoryLine = t`🏷️ ${displayCategory}`;
-  const buildBody = (thirdLine: string) =>
-    `${headerLine}\n${categoryLine}\n${thirdLine}`;
+/** "Got it: Tesco, €24.50". */
+export function describeSavedItem(
+  copy: NotificationCopy,
+  name: string | null | undefined,
+  amount: string | null,
+): string {
+  const { t } = copy;
+  if (name && amount) {
+    return copy.pick([
+      t`Got it: ${name}, ${amount}`,
+      t`Saved: ${name}, ${amount}`,
+    ]);
+  }
+  const saved = name ?? amount ?? "";
+  return copy.pick([t`Got it: ${saved}`, t`Saved: ${saved}`]);
+}
 
+function describeBudgetPosition(
+  copy: NotificationCopy,
+  insight: WalletPocketInsight,
+  currency: string,
+): { text: string; scenario: string } {
+  const { t } = copy;
+  const amount = (cents: number) => copy.amount(cents, currency);
   const pocket = insight.scenario === "linked" ? insight.pocket : undefined;
-  const hasPocketLimit = pocket && pocket.hasLimit && pocket.name;
-  if (hasPocketLimit) {
-    if (pocket.remainingCents < 0) {
-      const overLabel = formatCurrencyAmount(
-        Math.abs(pocket.remainingCents),
-        currency,
-      );
-      return {
-        title,
-        body: buildBody(
-          t`⚠️ ${overLabel} over budget for ${pocket.name} this month`,
-        ),
-        scenario: "linked_over",
-      };
-    }
-    const remainingLabel = formatCurrencyAmount(
-      pocket.remainingCents,
-      currency,
-    );
-    return {
-      title,
-      body: buildBody(
-        t`🪙 ${remainingLabel} left for ${pocket.name} this month`,
-      ),
-      scenario: "linked",
-    };
+  if (pocket?.hasLimit && pocket.name) {
+    const left = pocket.remainingCents;
+    return left < 0
+      ? {
+          text: t`${pocket.name}: ${amount(-left)} over budget`,
+          scenario: "linked_over",
+        }
+      : { text: t`${pocket.name}: ${amount(left)} left`, scenario: "linked" };
   }
-
+  const { scenario } = insight;
   if (insight.monthTotalBudgetCents > 0) {
-    if (insight.monthTotalRemainingCents < 0) {
-      const overLabel = formatCurrencyAmount(
-        Math.abs(insight.monthTotalRemainingCents),
-        currency,
-      );
-      return {
-        title,
-        body: buildBody(t`⚠️ ${overLabel} over budget this month`),
-        scenario: insight.scenario,
-      };
-    }
-    const remainingLabel = formatCurrencyAmount(
-      insight.monthTotalRemainingCents,
-      currency,
-    );
+    const left = insight.monthTotalRemainingCents;
     return {
-      title,
-      body: buildBody(t`🪙 ${remainingLabel} left in your budget this month`),
-      scenario: insight.scenario,
+      text:
+        left < 0
+          ? t`${amount(-left)} over your budget`
+          : t`${amount(left)} left in your budget`,
+      scenario,
     };
   }
-
-  const spentLabel = formatCurrencyAmount(
-    insight.monthTotalSpentCents,
-    currency,
-  );
   return {
-    title,
-    body: buildBody(t`💰 ${spentLabel} spent this month`),
-    scenario: insight.scenario,
+    text: t`${amount(insight.monthTotalSpentCents)} spent this month`,
+    scenario,
   };
 }
 
@@ -804,35 +731,35 @@ export async function sendWalletPocketNotificationBestEffort(params: {
       .maybeSingle();
     if (contactError)
       throw new Error("Wallet notification language lookup failed");
-    const language = contact?.preferred_language;
 
     const accessToken = await getFcmAccessToken();
     if (!accessToken) return;
 
-    const spaceLabel = await resolveWalletNotificationSpaceLabel({
-      supabase,
-      householdId,
-      isPortfolio,
-      language,
+    const [details, insight] = await Promise.all([
+      loadNotificationDetails(
+        supabase,
+        {
+          id: expenseId,
+          household_id: householdId,
+          event_type: "expense_added",
+          payload: { expense_id: expenseId },
+        },
+        userId,
+      ),
+      buildWalletPocketInsight({
+        supabase,
+        userId,
+        householdId,
+        isPortfolio,
+        category,
+        currency,
+        dateYmd,
+      }),
+    ]);
+    const copy = createNotificationCopy(contact?.preferred_language, {
+      eventId: expenseId,
     });
-
-    const insight = await buildWalletPocketInsight({
-      supabase,
-      userId,
-      householdId,
-      isPortfolio,
-      category,
-      currency,
-      dateYmd,
-    });
-    const message = buildWalletPocketNotificationMessage({
-      insight,
-      amountCents,
-      currency,
-      category,
-      spaceLabel,
-      language,
-    });
+    const position = describeBudgetPosition(copy, insight, currency);
     const deepLink = buildNotificationDeepLink("expense_added", {
       expense_id: expenseId,
       household_id: householdId ?? "",
@@ -844,7 +771,7 @@ export async function sendWalletPocketNotificationBestEffort(params: {
       notification_type: "wallet_pocket_update",
       expense_id: expenseId,
       scope,
-      scenario: message.scenario,
+      scenario: position.scenario,
       currency,
       category,
       amount_cents: String(amountCents),
@@ -857,8 +784,15 @@ export async function sendWalletPocketNotificationBestEffort(params: {
         sendFcmV1Notification({
           supabase,
           deviceToken: device.token,
-          title: message.title,
-          body: message.body,
+          title: describeSavedItem(
+            copy,
+            details.items.get(expenseId)?.name,
+            copy.amount(amountCents, currency),
+          ),
+          body: [
+            describeSavedPlace(copy, category, householdId, details.space?.name),
+            position.text,
+          ].join("\n"),
           data: payloadData,
           accessToken,
           platform: device.platform ?? undefined,

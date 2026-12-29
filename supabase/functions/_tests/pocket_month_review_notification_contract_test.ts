@@ -1,5 +1,7 @@
 /// <reference lib="deno.ns" />
 
+import { buildNotificationMessage } from "../shared/notification-messages.ts";
+
 function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message);
 }
@@ -45,8 +47,25 @@ Deno.test(
   () => {
     assert(
       fallbackWorker.includes('case "pockets_month_review"') &&
-        fallbackWorker.includes("openPocketsPage"),
+        fallbackWorker.includes("buildNotificationMessage("),
       "The fallback worker must recognize pocket review events and retain the Pockets deep link",
+    );
+    const { data } = buildNotificationMessage(
+      {
+        id: "event-1",
+        household_id: null,
+        event_type: "pockets_month_review",
+        payload: { cycle_start: "2026-10-01" },
+      },
+      { items: new Map(), space: null, person: null, settlementNote: null },
+      { id: "user-1" },
+    );
+    assert(
+      data.action === "openPocketsPage" &&
+        data.type === "openPocketsPage" &&
+        data.cycle_start === "2026-10-01" &&
+        data.deep_link === "moneko://pockets",
+      "A pocket review event must open Pockets",
     );
     assert(
       fallbackWorker.includes("Pocket month review expired before delivery"),
@@ -63,7 +82,9 @@ Deno.test(
         pushDelivery.includes("notificationTemplate") &&
         pushDelivery.includes('const pocketsLink = "moneko://pockets"') &&
         pushDelivery.includes('actionText: t("Build My New Plan")') &&
-        pushDelivery.includes('subject: t("Your new budget cycle starts today ✨")') &&
+        pushDelivery.includes(
+          'subject: t("Your new budget cycle starts today ✨")',
+        ) &&
         pushDelivery.includes("pockets-month-review:${notificationEventId}"),
       "The primary delivery path must use the shared notification template, compelling Pocket-plan CTA copy, the Pockets deep link, and an event-scoped idempotency key",
     );

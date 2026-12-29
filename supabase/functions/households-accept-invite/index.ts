@@ -821,7 +821,7 @@ function buildInviterSubscriptionBindingEmail(data: {
       data.planName,
     )
   } access through ${ownershipText}.</p>
-    <p>Your household is using <strong>${data.grantedUserCount}/${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT}</strong> shared subscription seats.</p>
+    <p>Your Space is using <strong>${data.grantedUserCount}/${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT}</strong> shared subscription seats.</p>
     <p>You can still share subscription access with <strong>${
     escapeHtml(
       remainingText,
@@ -838,7 +838,7 @@ function buildInviterSubscriptionBindingEmail(data: {
   }
     <hr style="border: none; border-top: 1px solid #E5E7EB; margin: 28px 0;" />
     <p><strong>FAQ: What if I invite more than ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT} users?</strong></p>
-    <p>You can invite unlimited people to your household, but only ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT} users can share subscription access with your current plan. Additional members can still join the household; they just keep their own subscription status.</p>
+    <p>You can invite unlimited people to your Space, but only ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT} users can share subscription access with your current plan. Additional members can still join the Space; they just keep their own subscription status.</p>
     <p>The Moneko Team</p>
   `;
 
@@ -847,7 +847,7 @@ function buildInviterSubscriptionBindingEmail(data: {
       content,
       renderFooter({
         customReason: t(
-          "You're receiving this email because a household member joined and received shared subscription access.",
+          "You're receiving this email because a new member joined your Space and received shared subscription access.",
         ),
       }, language),
       language,
@@ -893,7 +893,7 @@ function buildInviteeSubscriptionBindingEmail(data: {
       content,
       renderFooter({
         customReason: t(
-          "You're receiving this email because you joined a household with shared subscription access.",
+          "You're receiving this email because you joined a Space with shared subscription access.",
         ),
       }, language),
       language,

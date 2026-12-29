@@ -164,6 +164,8 @@ export function formatLocalizedMoney(
     style: "currency",
     currency: code,
     trailingZeroDisplay: "stripIfInteger",
+    // A stored fraction of a yen, such as half of a split, stays visible.
+    ...(currencyMinorUnits(code) === 0 && { minimumFractionDigits: 2 }),
   })
     .formatToParts(cents / 100)
     .map(({ type, value }) =>

@@ -29,7 +29,7 @@ const TOKEN = { owner: "owner-token", member: "member-token", outsider: "outside
 // Values built inside the handler's realm compare by content only.
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-function scriptedDatabase() {
+function scriptedDatabase({ ownerHasLeft = false } = {}) {
   const income = (privacyScope, householdId = SPACE) => ({
     user_id: OWNER,
     household_id: householdId,
@@ -46,7 +46,7 @@ function scriptedDatabase() {
     [INCOME.unscoped]: income(null),
     [INCOME.personal]: income("full", null),
   };
-  const members = new Set([OWNER, MEMBER]);
+  const members = new Set(ownerHasLeft ? [MEMBER] : [OWNER, MEMBER]);
   const client = createScriptedClient({
     sessions: { [TOKEN.owner]: OWNER, [TOKEN.member]: MEMBER, [TOKEN.outsider]: OUTSIDER },
     respond(q) {
@@ -58,6 +58,10 @@ function scriptedDatabase() {
           : { data: null, error: null };
       }
       if (q.table === "users") return { data: { full_name: "Mina" }, error: null };
+      if (q.table === "household_members") {
+        const { user_id } = q.filters;
+        return { data: members.has(user_id) ? { user_id } : null, error: null };
+      }
       return undefined;
     },
     rpc(name, args) {
@@ -73,8 +77,8 @@ function scriptedDatabase() {
   return { client, rows };
 }
 
-async function acknowledgeIncome() {
-  const { client, rows } = scriptedDatabase();
+async function acknowledgeIncome(options) {
+  const { client, rows } = scriptedDatabase(options);
   const { send } = await loadHandler("acknowledge-income/index.ts", { client });
   return {
     send,
@@ -83,7 +87,11 @@ async function acknowledgeIncome() {
       return plain(client.rpcCalls.filter((call) => call.name === "acknowledge_transaction"));
     },
     get notifications() {
-      return plain(client.rpcCalls.filter((call) => call.name === "notify_household_members_expense"));
+      return plain(
+        client.queries
+          .filter((q) => q.table === "notification_events" && q.operation === "insert")
+          .map((q) => q.value),
+      );
     },
   };
 }
@@ -110,7 +118,7 @@ test("a signed-in user cannot acknowledge as another member", async () => {
   }
 });
 
-test("the signed-in member acknowledges as themselves and the Space hears it from them", async () => {
+test("the signed-in member acknowledges as themselves and the owner, nobody else, hears it from them", async () => {
   for (const body of [{ userId: MEMBER, incomeId: INCOME.full }, { incomeId: INCOME.full }]) {
     const f = await acknowledgeIncome();
     const result = await f.send(body, sessionHeaders(TOKEN.member));
@@ -120,19 +128,29 @@ test("the signed-in member acknowledges as themselves and the Space hears it fro
     assert.deepEqual(f.acknowledgements.map((call) => call.args), [
       { p_transaction_id: INCOME.full, p_user_id: MEMBER },
     ]);
+    // "Mina has seen your income" is true for the owner only.
     assert.equal(f.notifications.length, 1);
-    const [{ args }] = f.notifications;
-    assert.equal(args.p_household_id, SPACE);
-    assert.equal(args.p_expense_id, INCOME.full);
-    assert.equal(args.p_actor_user_id, MEMBER);
-    assert.equal(args.p_event_type, "income_acknowledged");
-    assert.deepEqual(args.p_expense_data, {
+    const [row] = f.notifications;
+    assert.equal(row.user_id, OWNER);
+    assert.equal(row.household_id, SPACE);
+    assert.equal(row.payload.expense_id, INCOME.full);
+    assert.equal(row.payload.actor_user_id, MEMBER);
+    assert.equal(row.event_type, "income_acknowledged");
+    assert.deepEqual(row.payload.expense_data, {
       acknowledger_name: "Mina",
       category: "salary",
       amount_cents: 250000,
       currency: "EUR",
     });
   }
+});
+
+test("an owner who has left the Space is not told about it any more", async () => {
+  const f = await acknowledgeIncome({ ownerHasLeft: true });
+  const result = await f.send({ incomeId: INCOME.full }, sessionHeaders(TOKEN.member));
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(result.body.data.acknowledgedBy, [MEMBER]);
+  assert.deepEqual(f.notifications, []);
 });
 
 test("Space membership is still enforced for the signed-in user, without revealing the income", async () => {

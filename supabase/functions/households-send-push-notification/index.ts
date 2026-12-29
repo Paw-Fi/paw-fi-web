@@ -1,9 +1,4 @@
 import { deliverFileImportPush } from "../shared/file-import-push.ts";
-import { fileImportMessage } from "../shared/file-import-message.ts";
-import {
-  createNotificationTranslator,
-  localizeNotificationCategory,
-} from "../shared/notification-localization.ts";
 import { createEmailTranslator } from "../shared/automated-email-localization.ts";
 /// <reference lib="deno.ns" />
 
@@ -14,32 +9,22 @@ import {
   reportEdgeFunctionError,
   withEdgeErrorReporting,
 } from "../shared/edge-error-alert.ts";
-import {
-  formatMoney,
-  formatMoneyNumber,
-  getCurrencySymbol,
-} from "../shared/currency-symbols.ts";
 import { sendUserEmail } from "../shared/email-service.ts";
 import { notificationTemplate } from "../shared/email-templates.ts";
 import {
   getInviteReminderDelivery,
   isInviteReminder,
 } from "../shared/invite-reminders.ts";
-import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
-import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
+import { loadNotificationDetails } from "../shared/notification-details.ts";
+import { buildNotificationMessage } from "../shared/notification-messages.ts";
 import { getLocalTimeMinutes } from "../shared/timezone.ts";
 import { resolveUserDisplayName as resolveEmailDisplayName } from "../shared/user-display-name.ts";
 import {
   buildFcmDeliveryContent,
-  buildNotificationDeepLink,
   buildPushLifetime,
   isServiceRoleRequest,
   shouldSkipPushEvent,
 } from "../shared/notification-delivery.ts";
-import {
-  buildSpecialNotificationMessage,
-  getSettlementNote,
-} from "../shared/notification-special-messages.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -78,11 +63,9 @@ function getServiceAccountMeta() {
 async function sendPocketsMonthReviewEmail({
   userId,
   notificationEventId,
-  cycleLabel,
 }: {
   userId: string;
   notificationEventId: string;
-  cycleLabel: string;
 }): Promise<boolean> {
   const { data: user, error } = await supabase
     .from("users")
@@ -109,7 +92,7 @@ async function sendPocketsMonthReviewEmail({
       preheader: t(
         "See how last cycle went and let Moneko AI plan your next one.",
       ),
-      title: t`A fresh start for ${cycleLabel} ✨`,
+      title: t("A fresh start for your budget ✨"),
       message: t(
         "Your new budget cycle is here! Moneko AI can review how you did last cycle, spot where your money went, and help you build personalized Pockets and budgets for the weeks ahead.",
       ),
@@ -165,6 +148,7 @@ interface FCMv1Message {
       ttl?: string;
       notification: {
         sound: string;
+        tag?: string;
         color?: string;
         click_action?: string;
         channel_id?: string;
@@ -197,181 +181,6 @@ interface FCMv1Message {
       headers?: Record<string, string>;
       data?: Record<string, string>;
     };
-  };
-}
-
-type RecipientSplitContext = {
-  isSplitForRecipient: boolean;
-  shareCents: number | null;
-  totalCents: number | null;
-  currency: string | null;
-};
-
-type SettlementNoteLookup = {
-  householdId: string;
-  actorUserId: string;
-  otherUserId: string;
-  amountCents?: number | null;
-  currency?: string | null;
-};
-
-async function getRecipientSplitContext(
-  expenseId: string,
-  targetUserId: string,
-): Promise<RecipientSplitContext> {
-  try {
-    // Get split group id and expense totals
-    const { data: group } = await supabase
-      .from("expense_split_groups")
-      .select("id, currency, total_amount_cents, expense_id")
-      .eq("expense_id", expenseId)
-      .maybeSingle();
-
-    if (!group) {
-      return {
-        isSplitForRecipient: false,
-        shareCents: null,
-        totalCents: null,
-        currency: null,
-      };
-    }
-
-    const { data: line } = await supabase
-      .from("expense_split_lines")
-      .select("amount_cents")
-      .eq("split_group_id", group.id)
-      .eq("user_id", targetUserId)
-      .maybeSingle();
-
-    const share = line?.amount_cents ?? 0;
-    return {
-      isSplitForRecipient: share > 0,
-      shareCents: share,
-      totalCents: group.total_amount_cents ?? null,
-      currency: group.currency ?? null,
-    };
-  } catch (_) {
-    return {
-      isSplitForRecipient: false,
-      shareCents: null,
-      totalCents: null,
-      currency: null,
-    };
-  }
-}
-
-function getSettlementAmountCents(payload: Record<string, any>): number | null {
-  const rawAmount =
-    payload.amount_cents ?? payload.amounts_before?.net_pay_cents;
-  const amount = Number(rawAmount);
-  if (!Number.isFinite(amount)) return null;
-  const normalized = Math.abs(amount);
-  return normalized > 0 ? normalized : null;
-}
-
-
-async function resolveUserDisplayName(userId?: string): Promise<string | null> {
-  if (!userId || userId.trim().length === 0) return null;
-  try {
-    const { data, error } = await supabase
-      .from("users")
-      .select("full_name, email")
-      .eq("id", userId)
-      .maybeSingle();
-    if (error) return null;
-    const fullName =
-      typeof data?.full_name === "string" ? data.full_name.trim() : "";
-    if (fullName.length > 0) return fullName;
-    const email = typeof data?.email === "string" ? data.email.trim() : "";
-    return email.length > 0 ? email : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-async function resolveSettlementNote(
-  lookup: SettlementNoteLookup,
-): Promise<string | null> {
-  try {
-    let query = supabase
-      .from("household_settlement_events")
-      .select("settlement_note")
-      .eq("household_id", lookup.householdId)
-      .eq("actor_user_id", lookup.actorUserId)
-      .or(
-        `payer_user_id.eq.${lookup.otherUserId},participant_user_id.eq.${lookup.otherUserId}`,
-      );
-
-    if (lookup.amountCents && lookup.amountCents > 0) {
-      query = query.eq("amount_cents", lookup.amountCents);
-    }
-    if (lookup.currency && lookup.currency.trim().length > 0) {
-      query = query.eq("currency", lookup.currency.trim().toUpperCase());
-    }
-
-    const { data, error } = await query
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) return null;
-    const note =
-      typeof data?.settlement_note === "string"
-        ? data.settlement_note.trim()
-        : "";
-    return note.length > 0 ? note : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-async function enrichSettlementPayload(
-  payload: Record<string, any>,
-  householdId?: string,
-): Promise<Record<string, any>> {
-  const actorId =
-    payload.actor_user_id || payload.from_user_id || payload.settled_by_user_id;
-  const otherUserId = payload.to_user_id;
-  const rawActorName =
-    typeof payload.actor_name === "string" ? payload.actor_name.trim() : "";
-  const existingActorName =
-    rawActorName && rawActorName.toLowerCase() !== "someone"
-      ? rawActorName
-      : "";
-  const existingNote = getSettlementNote(payload);
-
-  let actorName = existingActorName;
-  let settlementNote = existingNote;
-
-  if (!actorName && typeof actorId === "string") {
-    const resolved = await resolveUserDisplayName(actorId);
-    if (resolved) actorName = resolved;
-  }
-
-  if (
-    !settlementNote &&
-    householdId &&
-    typeof actorId === "string" &&
-    typeof otherUserId === "string"
-  ) {
-    const amountCents = getSettlementAmountCents(payload);
-    const currency =
-      typeof payload.currency === "string" ? payload.currency : null;
-    const resolved = await resolveSettlementNote({
-      householdId,
-      actorUserId: actorId,
-      otherUserId,
-      amountCents,
-      currency,
-    });
-    if (resolved) settlementNote = resolved;
-  }
-
-  if (!actorName && !settlementNote) return payload;
-
-  return {
-    ...payload,
-    ...(actorName ? { actor_name: actorName } : {}),
-    ...(settlementNote ? { settlement_note: settlementNote } : {}),
   };
 }
 
@@ -512,24 +321,14 @@ async function sendFCMv1Notification(
   }
 
   try {
-    // Build deep link for navigation
-    const deepLink =
-      data.deep_link || buildNotificationDeepLink(data.event_type, data);
     const isWeb =
       typeof platform === "string" &&
       /^(web|webpush|web_push|browser)$/i.test(platform);
 
-    // Enhanced data payload with deep link and click action
-    const enhancedData = {
-      ...data,
-      click_action: "FLUTTER_NOTIFICATION_CLICK",
-      deep_link: deepLink || "/home",
-    };
-
     const deliveryContent = buildFcmDeliveryContent(
       title,
       body,
-      enhancedData,
+      { ...data, click_action: "FLUTTER_NOTIFICATION_CLICK" },
       isWeb,
       imageUrl,
     );
@@ -543,8 +342,9 @@ async function sendFCMv1Notification(
           ...lifetime?.android,
           notification: {
             sound: "default",
+            // Delivered twice, it still shows once.
+            tag: data.notification_id,
             // Brand accent color (affects small icon/accents on many Android versions)
-            ...(data.event_type === "file_import_status" ? { tag: data.notification_id } : {}),
             color: "#7458FF",
             // Android: click_action triggers intent filter in AndroidManifest
             click_action: "FLUTTER_NOTIFICATION_CLICK",
@@ -554,7 +354,7 @@ async function sendFCMv1Notification(
         },
         apns: {
           headers: {
-            ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.notification_id } : {}),
+            "apns-collapse-id": data.notification_id,
             ...lifetime?.apnsHeaders,
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
@@ -573,7 +373,7 @@ async function sendFCMv1Notification(
               },
             },
             // Custom data for deep linking (accessible in Flutter)
-            deep_link: deepLink || "/home",
+            deep_link: data.deep_link,
             click_action: "FLUTTER_NOTIFICATION_CLICK",
           },
           // iOS: Only allowed fields; no `link`. Use image if provided and set mutable-content above.
@@ -888,7 +688,6 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         ? await sendPocketsMonthReviewEmail({
             userId: user_id,
             notificationEventId: notification_event_id,
-            cycleLabel: String(payload.financial_cycle_label || "this cycle"),
           })
         : false;
 
@@ -1132,54 +931,10 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       platform: devices.map((d: any) => d.platform),
     });
 
-    // Fetch household image (cover)
-    let imageUrl: string | undefined = undefined;
-    if (household_id) {
-      try {
-        const { data: hh } = await supabase
-          .from("households")
-          .select("cover_image_url")
-          .eq("id", household_id)
-          .maybeSingle();
-        if (hh?.cover_image_url && /^https?:\/\//i.test(hh.cover_image_url)) {
-          imageUrl = hh.cover_image_url as string;
-        }
-      } catch (_) {}
-    }
-
-    // Build notification message based on event type (with per-recipient split context)
-    let recipientSplit: RecipientSplitContext | undefined = undefined;
-    const capturedSplit = payload.recipient_split;
-    const hasCapturedSplit = capturedSplit?.version === 1 &&
-      capturedSplit.recipient_user_id === user_id &&
-      typeof capturedSplit.has_split === "boolean" &&
-      Number.isSafeInteger(capturedSplit.share_cents) &&
-      capturedSplit.share_cents >= 0;
-    if (event_type === "expense_added" && hasCapturedSplit) {
-      if (capturedSplit.has_split) {
-        recipientSplit = {
-          isSplitForRecipient: capturedSplit.share_cents > 0,
-          // A zero-share payer is financially involved. The activity message
-          // describes the expense total rather than claiming they owe zero.
-          shareCents: capturedSplit.share_cents > 0
-            ? capturedSplit.share_cents
-            : null,
-          totalCents: capturedSplit.total_cents,
-          currency: capturedSplit.currency,
-        };
-      }
-    } else if (
-      event_type === "expense_added" &&
-      (payload.expense_id || payload?.expense_data?.expense_id)
-    ) {
-      const expId = (payload.expense_id ||
-        payload?.expense_data?.expense_id) as string;
-      recipientSplit = await getRecipientSplitContext(expId, user_id);
-    }
-
     if (event_type === "recurring_reminder") {
       // Resolved, stopped, unscheduled or no-longer-authorized occurrences are
-      // not delivered; the database owns that decision, and knows their names.
+      // not delivered; the database owns that decision. The push is about those
+      // that are left.
       const { data: payments, error: paymentsError } = await supabase
         .rpc("recurring_reminder_payments_v1", {
           p_event_id: notification_event_id,
@@ -1209,17 +964,19 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       }
     }
 
-    const hydratedPayload =
-      event_type === "settlement_completed" || event_type === "split_settled"
-        ? await enrichSettlementPayload(payload, household_id)
-        : payload;
-    const notificationMessage = buildNotificationMessage(
+    const event = {
+      id: notification_event_id,
+      household_id,
       event_type,
-      hydratedPayload,
-      recipientSplit,
-      contact?.preferred_language,
-      contact?.preferred_timezone,
-    );
+      payload,
+    };
+    const details = await loadNotificationDetails(supabase, event, user_id);
+    const imageUrl = details.space?.coverImageUrl;
+    const notificationMessage = buildNotificationMessage(event, details, {
+      id: user_id,
+      language: contact?.preferred_language,
+      timezone: contact?.preferred_timezone,
+    });
 
     if (isInviteReminder(event_type)) {
       const delivery = await getInviteReminderDelivery(
@@ -1266,12 +1023,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         device.push_token,
         notificationMessage.title,
         notificationMessage.body,
-        {
-          event_type,
-          household_id: household_id || "",
-          notification_id: notification_event_id,
-          ...notificationMessage.data,
-        },
+        notificationMessage.data,
         accessToken,
         imageUrl,
         device.platform,
@@ -1403,419 +1155,3 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
     );
   }
 }));
-
-/**
- * Build notification message based on event type
- * Format: Title = Sender Name, Body = Descriptive action message
- */
-function buildNotificationMessage(
-  eventType: string,
-  payload: Record<string, any>,
-  recipientSplit?: RecipientSplitContext,
-  language = "en",
-  timezone?: string | null,
-): {
-  title: string;
-  body: string;
-  data: Record<string, string>;
-} {
-  const { t } = createNotificationTranslator(language);
-  const expenseData = (payload.expense_data || {}) as Record<string, any>;
-  const actor = (expenseData.actor_name ||
-    payload.actor_name ||
-    t("Someone")) as string;
-  const householdName = (payload.household_name || t("your household")) as string;
-  const isRecurring =
-    payload.is_recurring === true || expenseData.is_recurring === true;
-  const recurringLabel = isRecurring ? t("recurring ") : "";
-
-  switch (eventType) {
-    case "file_import_status":
-      return { ...fileImportMessage(payload, language), data: { deep_link: "moneko://import" } };
-    case "expense_added": {
-      const batchCount = Number(payload.batch_count ?? payload.count ?? 0);
-      const recurringCount = Number(payload.recurring_count ?? 0);
-      if (batchCount > 1) {
-        const recurringSuffix =
-          recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-        return {
-          title: actor,
-          body: t`added ${batchCount} expenses${recurringSuffix} to ${householdName}`,
-          data: {
-            household_id: payload.household_id || "",
-          },
-        };
-      }
-      const note = (expenseData.note || "").toString().trim();
-      const code = (recipientSplit?.currency || expenseData.currency) as
-        | string
-        | undefined;
-      const cents = Number(
-        recipientSplit?.shareCents ?? expenseData.amount_cents ?? 0,
-      );
-      const amount = formatMoney(cents, code);
-      const isSplit = recipientSplit?.isSplitForRecipient === true;
-
-      const body = isSplit
-        ? t`split ${amount} ${recurringLabel}expense with you${
-            note ? `: ${note}` : t` in ${householdName}`
-          }`
-        : t`added ${amount} ${recurringLabel}expense${
-            note ? `: ${note}` : t` to ${householdName}`
-          }`;
-
-      return {
-        title: actor,
-        body,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "expense_edited": {
-      const fields: string[] = (expenseData.updated_fields || []) as string[];
-      const code = (expenseData.currency ||
-        payload.currency ||
-        expenseData.new_currency) as string | undefined;
-      const symbol = getCurrencySymbol(code);
-
-      let body = t`modified a ${recurringLabel}expense in ${householdName}`;
-
-      // Show specific change for single field edits
-      if (fields.length === 1) {
-        if (fields.indexOf("amount_cents") !== -1) {
-          const oldC = Number(expenseData.old_amount_cents ?? 0);
-          const newC = Number(expenseData.new_amount_cents ?? 0);
-          body = t`changed expense amount from ${symbol}${formatMoneyNumber(
-            oldC,
-            code,
-          )} to ${symbol}${formatMoneyNumber(newC, code)}`;
-        } else if (fields.indexOf("category") !== -1) {
-          const rawCategory = String(expenseData.new_category ?? "");
-          const newCat = localizeNotificationCategory(rawCategory, language) ??
-            rawCategory;
-          body = t`changed expense category to ${newCat}`;
-        } else if (fields.indexOf("currency") !== -1) {
-          const newCur = String(expenseData.new_currency ?? "");
-          body = t`changed expense currency to ${newCur}`;
-        } else if (fields.indexOf("date") !== -1) {
-          const newDate = String(expenseData.new_date ?? "");
-          body = t`changed expense date to ${newDate}`;
-        } else if (fields.indexOf("raw_text") !== -1) {
-          const newN = String(expenseData.new_note ?? "").trim();
-          body = newN
-            ? t`updated expense note: ${newN}`
-            : t`removed expense note`;
-        }
-      }
-
-      return {
-        title: actor,
-        body,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "expense_deleted": {
-      const batchCount = Number(payload.batch_count ?? payload.count ?? 0);
-      const recurringCount = Number(payload.recurring_count ?? 0);
-      if (batchCount > 1) {
-        const recurringSuffix =
-          recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-        return {
-          title: actor,
-          body: t`deleted ${batchCount} expenses${recurringSuffix} from ${householdName}`,
-          data: {
-            household_id: payload.household_id || "",
-          },
-        };
-      }
-      const code = expenseData.currency as string | undefined;
-      const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = formatMoney(cents, code);
-      const body = t`deleted ${amount} ${recurringLabel}expense from ${householdName}`;
-
-      return {
-        title: actor,
-        body,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "budget_warn": {
-      const budgetName = (payload.budget_name || t("Budget")) as string;
-      const code = payload.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
-      const budgetCents = Number(payload.budget_cents ?? 0);
-      const spentCents = Number(payload.spent_cents ?? 0);
-      const percentage = Number(payload.percentage_used ?? 0).toFixed(0);
-
-      return {
-        title: t`${budgetName} Budget`,
-        body: t`⚠️ ${percentage}% used - ${symbol}${formatMoneyNumber(
-          spentCents,
-          code,
-        )} of ${symbol}${formatMoneyNumber(budgetCents, code)} spent in ${householdName}`,
-        data: {
-          budget_id: payload.budget_id || "",
-          budget_name: payload.budget_name || "Budget",
-          spent_cents: String(payload.spent_cents ?? 0),
-          budget_cents: String(payload.budget_cents ?? 0),
-          percentage_used: String(percentage),
-        },
-      };
-    }
-
-    case "budget_alert": {
-      const budgetName = (payload.budget_name || t("Budget")) as string;
-      const code = payload.currency as string | undefined;
-      const symbol = getCurrencySymbol(code);
-      const budgetCents = Number(payload.budget_cents ?? 0);
-      const spentCents = Number(payload.spent_cents ?? 0);
-      const percentage = Number(payload.percentage_used ?? 0).toFixed(0);
-      const overAmount = formatMoneyNumber(spentCents - budgetCents, code);
-
-      return {
-        title: t`${budgetName} Budget`,
-        body: t`🚨 Over budget! ${percentage}% used - ${symbol}${overAmount} over limit in ${householdName}`,
-        data: {
-          budget_id: payload.budget_id || "",
-          budget_name: payload.budget_name || "Budget",
-          spent_cents: String(payload.spent_cents ?? 0),
-          budget_cents: String(payload.budget_cents ?? 0),
-          percentage_used: String(percentage),
-        },
-      };
-    }
-
-    case "invite_accepted": {
-      const memberName = (payload.member_name ||
-        payload.member_email ||
-        t("Someone")) as string;
-      return {
-        title: memberName,
-        body: t`accepted your invitation and joined ${householdName}`,
-        data: {
-          invite_id: payload.invite_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "member_joined": {
-      const memberName = (payload.member_name ||
-        payload.member_email ||
-        t("Someone")) as string;
-      return {
-        title: memberName,
-        body: t`joined ${householdName}`,
-        data: {
-          member_id: payload.member_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "split_created": {
-      const code = payload.currency as string | undefined;
-      const cents = Number(payload.amount_cents ?? 0);
-      const amount = formatMoney(cents, code);
-
-      return {
-        title: actor,
-        body: t`created a ${amount} expense split for you in ${householdName}`,
-        data: {
-          split_group_id: payload.split_group_id || payload.split_id || "",
-          split_id: payload.split_id || payload.split_group_id || "",
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "income_acknowledged": {
-      const acknowledgerName = String(
-        expenseData.acknowledger_name || payload.acknowledger_name || t("Someone"),
-      );
-      const code = expenseData.currency as string | undefined;
-      const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = formatMoney(cents, code);
-      const rawCategory = String(expenseData.category || t("income"));
-      const category = localizeNotificationCategory(rawCategory, language) ?? rawCategory;
-      return {
-        title: acknowledgerName,
-        body: t`acknowledged your ${amount} ${category} income`,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "income_added": {
-      const batchCount = Number(payload.batch_count ?? payload.count ?? 0);
-      const recurringCount = Number(payload.recurring_count ?? 0);
-      if (batchCount > 1) {
-        const recurringSuffix =
-          recurringCount > 0
-            ? recurringCount === batchCount
-              ? t(" (all recurring)")
-              : t` (${recurringCount} recurring)`
-            : "";
-        return {
-          title: actor,
-          body: t`added ${batchCount} income entries${recurringSuffix} to ${householdName}`,
-          data: {
-            household_id: payload.household_id || "",
-          },
-        };
-      }
-
-      const code = expenseData.currency as string | undefined;
-      const cents = Number(expenseData.amount_cents ?? 0);
-      const amount = formatMoney(cents, code);
-      const source = String(expenseData.source ?? "").trim();
-      const body = source
-        ? t`added ${amount} ${recurringLabel}income from ${source} in ${householdName}`
-        : t`added ${amount} ${recurringLabel}income in ${householdName}`;
-
-      return {
-        title: actor,
-        body,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "income_edited": {
-      const fields: string[] = (expenseData.updated_fields || []) as string[];
-      const code = (expenseData.currency ||
-        payload.currency ||
-        expenseData.new_currency) as string | undefined;
-      const symbol = getCurrencySymbol(code);
-
-      let body = t`modified a ${recurringLabel}income entry in ${householdName}`;
-
-      if (fields.length === 1) {
-        if (fields.indexOf("amount_cents") !== -1) {
-          const oldC = Number(expenseData.old_amount_cents ?? 0);
-          const newC = Number(expenseData.new_amount_cents ?? 0);
-          body = t`changed income amount from ${symbol}${formatMoneyNumber(
-            oldC,
-            code,
-          )} to ${symbol}${formatMoneyNumber(newC, code)}`;
-        } else if (fields.indexOf("category") !== -1) {
-          const rawCategory = String(expenseData.new_category ?? "");
-          const newCat = localizeNotificationCategory(rawCategory, language) ??
-            rawCategory;
-          body = t`changed income category to ${newCat}`;
-        } else if (fields.indexOf("currency") !== -1) {
-          const newCur = String(expenseData.new_currency ?? "");
-          body = t`changed income currency to ${newCur}`;
-        } else if (fields.indexOf("date") !== -1) {
-          const newDate = String(expenseData.new_date ?? "");
-          body = t`changed income date to ${newDate}`;
-        } else if (fields.indexOf("raw_text") !== -1) {
-          const newN = String(expenseData.new_note ?? "").trim();
-          body = newN ? t`updated income note: ${newN}` : t`removed income note`;
-        } else if (fields.indexOf("source") !== -1) {
-          const newSource = String(expenseData.source ?? "").trim();
-          body = newSource
-            ? t`changed income source to ${newSource}`
-            : t`removed income source`;
-        }
-      }
-
-      return {
-        title: actor,
-        body,
-        data: {
-          expense_id: payload.expense_id || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "member_reminded": {
-      const senderName = (payload.sender_name || t("A member")) as string;
-      const customMessage = payload.message as string | undefined;
-
-      const body =
-        customMessage && customMessage.trim().length > 0
-          ? customMessage
-          : t`sent you a spending reminder for ${householdName}`;
-
-      return {
-        title: senderName,
-        body,
-        data: {
-          sender_id: payload.sender_id || "",
-          sender_name: payload.sender_name || "A member",
-          message: customMessage || "",
-          household_id: payload.household_id || "",
-        },
-      };
-    }
-
-    case "recurring_reminder": {
-      return buildRecurringReminderNotification(
-        payload,
-        undefined,
-        language,
-        timezone,
-      );
-    }
-
-    case "log_expense_reminder": {
-      return buildLogExpenseReminderMessage(payload, language);
-    }
-
-    case "pockets_month_review": {
-      const cycleLabel = String(payload.financial_cycle_label || t("this cycle"));
-      return {
-        title: t`Review your ${cycleLabel} plan`,
-        body: t("Review and update your pockets whenever you are ready."),
-        data: {
-          type: "openPocketsPage",
-          action: "openPocketsPage",
-          cycle_start: String(payload.cycle_start || ""),
-          deep_link: "moneko://pockets",
-        },
-      };
-    }
-
-    case "bank_sign_in_required":
-    case "capture_plus_required":
-    case "email_import_review_expiring":
-    case "invite_reminder_inviter":
-    case "invite_reminder_invitee":
-    case "settlement_completed":
-    case "split_settled":
-      return buildSpecialNotificationMessage(eventType, payload, language);
-
-    default:
-      return {
-        title: t("Moneko"),
-        body: t`New activity in ${householdName}`,
-        data: {},
-      };
-  }
-}

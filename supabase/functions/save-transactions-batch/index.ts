@@ -2180,6 +2180,7 @@ export async function saveTransactionsBatchInternal(
               privacy_scope: row.privacy_scope,
               owner_type: row.owner_type,
               is_recurring: row.is_recurring === true,
+              is_import: isUserFileImport,
             },
           },
         );
@@ -2205,6 +2206,7 @@ export async function saveTransactionsBatchInternal(
                 category: row.category,
                 note: row.raw_text || "",
                 is_recurring: row.is_recurring === true,
+                is_import: isUserFileImport,
               },
             })),
           });
@@ -2225,6 +2227,11 @@ export async function saveTransactionsBatchInternal(
             actor_name: actorName,
             actor_user_id: resolvedUserId,
             batch_count: savedRows.length,
+            // The push names the first ones, but not those of an import: they
+            // hold the text of a statement.
+            ...(isUserFileImport
+              ? {}
+              : { expense_ids: savedRows.slice(0, 3).map((row) => row.id) }),
             recurring_count: savedRows.filter(
               (row) => row.is_recurring === true,
             ).length,

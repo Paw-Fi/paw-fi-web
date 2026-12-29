@@ -1,8 +1,8 @@
 /**
  * Push confirmations sent only to the person who stored a transaction.
  *
- * Expenses use the wallet capture message (amount, Space, category and the
- * Pocket or monthly budget position). Income reports the cycle's income so
+ * Expenses use the wallet capture message (what was saved, category, Space and
+ * the Pocket or monthly budget position). Income reports the cycle's income so
  * far. Several transactions logged together produce one summary. Other Space
  * members keep receiving their existing household notifications separately.
  *
@@ -14,7 +14,12 @@
  */
 
 import { buildNotificationDeepLink } from "./notification-delivery.ts";
-import { createNotificationTranslator } from "./notification-localization.ts";
+import {
+  createNotificationCopy,
+  itemLabels,
+  type NotificationCopy,
+} from "./notification-copy.ts";
+import { loadNotificationDetails } from "./notification-details.ts";
 import { resolveFinancialPeriodRangeForUser } from "./budgets-helpers.ts";
 import {
   type HouseholdEconomicTransaction,
@@ -23,16 +28,16 @@ import {
 import { readWalletLedgerPages } from "./wallet-ledger-pages.ts";
 import {
   applyWalletScopeFilter,
+  describeSavedItem,
+  describeSavedPlace,
   fetchActiveDevices,
-  formatCurrencyAmount,
-  formatWalletNotificationCategory,
   getFcmAccessToken,
   requireWalletNotificationCents,
   resolveWalletBudgetScope,
-  resolveWalletNotificationSpaceLabel,
   sendFcmV1Notification,
   sendWalletPocketNotificationBestEffort,
 } from "./wallet-pocket-notification.ts";
+
 // ─── Actor confirmations for ordinary saves ─────────────────────────────────
 
 const MAX_GROUP_IDEMPOTENCY_KEYS = 500;
@@ -194,40 +199,48 @@ export async function readMonthIncomeCents(params: {
   return totalCents;
 }
 
-export function buildIncomeNotificationMessage(params: {
-  amountCents: number;
-  currency: string;
-  category: string;
-  spaceLabel: string;
-  monthIncomeCents: number;
-  language?: unknown;
-}): { title: string; body: string } {
-  const { t } = createNotificationTranslator(params.language);
-  const amountLabel = formatCurrencyAmount(params.amountCents, params.currency);
-  const displayCategory = formatWalletNotificationCategory(
-    params.category,
-    params.language,
-  );
-  const totalLabel = formatCurrencyAmount(
-    params.monthIncomeCents,
-    params.currency,
-  );
+export function buildIncomeNotificationMessage(
+  copy: NotificationCopy,
+  income: {
+    name: string | null | undefined;
+    amountCents: number;
+    currency: string;
+    category: string;
+    householdId: string | null;
+    spaceName: string | null | undefined;
+    monthIncomeCents: number;
+  },
+): { title: string; body: string } {
+  const { t } = copy;
+  const total = copy.amount(income.monthIncomeCents, income.currency);
   return {
-    title: t`Moneko captured ${amountLabel}`,
+    title: describeSavedItem(
+      copy,
+      income.name,
+      copy.amount(income.amountCents, income.currency),
+    ),
     body: [
-      t`💰 ${amountLabel} -> ${params.spaceLabel}`,
-      t`🏷️ ${displayCategory}`,
-      t`📈 ${totalLabel} income so far this month`,
+      describeSavedPlace(
+        copy,
+        income.category,
+        income.householdId,
+        income.spaceName,
+      ),
+      t`${total} income so far this month`,
     ].join("\n"),
   };
 }
 
+type SavedAmount = Pick<
+  ActorNotificationTransaction,
+  "type" | "amountCents" | "currency"
+>;
+
 // Amounts stay in their own currencies; they are never converted or added
 // across currencies.
 function formatNativeAmounts(
-  transactions: Array<
-    Pick<ActorNotificationTransaction, "amountCents" | "currency">
-  >,
+  copy: NotificationCopy,
+  transactions: SavedAmount[],
 ): string {
   const totals = new Map<string, number>();
   for (const transaction of transactions) {
@@ -239,39 +252,42 @@ function formatNativeAmounts(
     );
   }
   return [...totals]
-    .map(([currency, cents]) => formatCurrencyAmount(cents, currency))
+    .map(([currency, cents]) => copy.amount(cents, currency))
     .join(" + ");
 }
 
-export function buildTransactionSummaryMessage(params: {
-  transactions: Array<
-    Pick<ActorNotificationTransaction, "type" | "amountCents" | "currency">
-  >;
-  spaceLabels: string[];
-  language?: unknown;
-}): { title: string; body: string } {
-  const { t } = createNotificationTranslator(params.language);
-  const expenses = params.transactions.filter(
-    (item) => item.type === "expense",
-  );
-  const income = params.transactions.filter((item) => item.type === "income");
-  const rows: string[] = [];
-  if (expenses.length === 1) {
-    rows.push(t`💸 1 expense · ${formatNativeAmounts(expenses)}`);
-  } else if (expenses.length > 1) {
-    rows.push(
-      t`💸 ${expenses.length} expenses · ${formatNativeAmounts(expenses)}`,
-    );
-  }
-  if (income.length === 1) {
-    rows.push(t`💰 1 income · ${formatNativeAmounts(income)}`);
-  } else if (income.length > 1) {
-    rows.push(t`💰 ${income.length} incomes · ${formatNativeAmounts(income)}`);
-  }
-  rows.push(t`-> ${params.spaceLabels.join(", ")}`);
+export function buildTransactionSummaryMessage(
+  copy: NotificationCopy,
+  {
+    transactions,
+    names,
+    spaceNames,
+  }: {
+    transactions: SavedAmount[];
+    /** What the first of them are called; empty when that is not known. */
+    names: string[];
+    spaceNames: string[];
+  },
+): { title: string; body: string } {
+  const { t } = copy;
+  const count = transactions.length;
+  const saved = copy.list([...new Set(names)], names.length < count);
+  const expenses = transactions.filter((item) => item.type === "expense");
+  const income = transactions.filter((item) => item.type === "income");
   return {
-    title: t`Moneko logged ${params.transactions.length} transactions`,
-    body: rows.join("\n"),
+    title:
+      names.length > 0
+        ? t`All saved: ${saved}`
+        : t`Transactions saved: ${count}`,
+    body: [
+      expenses.length > 0 &&
+        t`Expenses: ${expenses.length} · ${formatNativeAmounts(copy, expenses)}`,
+      income.length > 0 &&
+        t`Income: ${income.length} · ${formatNativeAmounts(copy, income)}`,
+      copy.list(spaceNames),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   };
 }
 
@@ -440,28 +456,35 @@ export async function sendActorTransactionNotificationBestEffort(params: {
     const accessToken = await getFcmAccessToken();
     if (!accessToken) return;
 
-    const spaceLabel = await resolveWalletNotificationSpaceLabel({
-      supabase,
-      householdId: transaction.householdId,
-      isPortfolio: transaction.isPortfolio,
-      language,
-    });
-    const monthIncomeCents = await readMonthIncomeCents({
-      supabase,
-      userId,
-      householdId: transaction.householdId,
-      isPortfolio: transaction.isPortfolio,
-      currency: transaction.currency,
-      dateYmd: transaction.dateYmd,
-    });
-    const message = buildIncomeNotificationMessage({
-      amountCents: transaction.amountCents,
-      currency: transaction.currency,
-      category: transaction.category,
-      spaceLabel,
-      monthIncomeCents,
-      language,
-    });
+    const [details, monthIncomeCents] = await Promise.all([
+      loadNotificationDetails(
+        supabase,
+        {
+          id: transaction.id,
+          household_id: transaction.householdId,
+          event_type: "income_added",
+          payload: { expense_id: transaction.id },
+        },
+        userId,
+      ),
+      readMonthIncomeCents({
+        supabase,
+        userId,
+        householdId: transaction.householdId,
+        isPortfolio: transaction.isPortfolio,
+        currency: transaction.currency,
+        dateYmd: transaction.dateYmd,
+      }),
+    ]);
+    const message = buildIncomeNotificationMessage(
+      createNotificationCopy(language, { eventId: transaction.id }),
+      {
+        ...transaction,
+        name: details.items.get(transaction.id)?.name,
+        spaceName: details.space?.name,
+        monthIncomeCents,
+      },
+    );
     const householdId = transaction.householdId ?? "";
     await deliverActorNotification({
       supabase,
@@ -518,38 +541,40 @@ export async function sendActorTransactionSummaryBestEffort(params: {
     const accessToken = await getFcmAccessToken();
     if (!accessToken) return;
 
-    const spaces = new Map<
-      string,
-      { householdId: string | null; isPortfolio: boolean }
-    >();
-    for (const transaction of transactions) {
-      spaces.set(
-        `${transaction.householdId ?? ""}|${transaction.isPortfolio}`,
-        {
-          householdId: transaction.householdId,
-          isPortfolio: transaction.isPortfolio,
-        },
-      );
-    }
-    const spaceLabels = [
-      ...new Set(
-        await Promise.all(
-          [...spaces.values()].map((space) =>
-            resolveWalletNotificationSpaceLabel({
-              supabase,
-              householdId: space.householdId,
-              isPortfolio: space.isPortfolio,
-              language,
-            }),
-          ),
+    const copy = createNotificationCopy(language, {
+      eventId: transactions[0].id,
+    });
+    const spaceIds = [...new Set(transactions.map((item) => item.householdId))];
+    const details = await Promise.all(
+      spaceIds.map((spaceId) =>
+        loadNotificationDetails(
+          supabase,
+          {
+            id: transactions[0].id,
+            household_id: spaceId,
+            event_type: "transactions_logged",
+            payload: {
+              expense_ids: transactions
+                .filter((item) => item.householdId === spaceId)
+                .slice(0, 3)
+                .map((item) => item.id),
+            },
+          },
+          userId,
         ),
       ),
-    ];
-    const message = buildTransactionSummaryMessage({
+    );
+    const message = buildTransactionSummaryMessage(copy, {
       transactions,
-      spaceLabels,
-      language,
+      names: itemLabels(
+        details.flatMap((space) => [...space.items.values()]),
+        copy,
+      ).slice(0, 3),
+      spaceNames: spaceIds.flatMap((spaceId, index) =>
+        spaceId ? (details[index].space?.name ?? []) : copy.t("Personal"),
+      ),
     });
+    const householdId = spaceIds.length === 1 ? (spaceIds[0] ?? "") : "";
     await deliverActorNotification({
       supabase,
       devices,
@@ -560,6 +585,10 @@ export async function sendActorTransactionSummaryBestEffort(params: {
         event_type: "transactions_logged",
         notification_type: "actor_transaction_summary",
         transaction_count: String(transactions.length),
+        household_id: householdId,
+        deep_link: buildNotificationDeepLink("transactions_logged", {
+          household_id: householdId,
+        }),
       },
     });
   } catch (error) {

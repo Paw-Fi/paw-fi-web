@@ -57,7 +57,7 @@ Deno.test("email delivery is independent of push tokens, honors opt-out and reus
     async (options) => {
       sent.push(String(options.idempotencyKey));
       assertEquals(options.to, "enabled@example.com");
-      assertEquals(options.localize!("de").subject, "Dateiimport gestartet");
+      assertEquals(options.localize!("de").subject, "Dein Dateiimport läuft");
       return { success: true, id: "fixture" };
     };
   await deliverFileImportEmails(db, transport);
@@ -66,7 +66,11 @@ Deno.test("email delivery is independent of push tokens, honors opt-out and reus
   assertEquals(acknowledged.size, 2);
   assertEquals(
     fileImportMessage({ status: "completed", imported: 32, skipped: 4 }).body,
-    "Imported 32 transactions. Skipped 4 duplicate or grouped rows.",
+    "Transactions added: 32. Rows skipped: 4.",
+  );
+  assertEquals(
+    fileImportMessage({ status: "completed", imported: 1, skipped: 0 }).body,
+    "Transactions added: 1.",
   );
   assertEquals(
     fileImportMessage({

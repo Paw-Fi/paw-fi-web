@@ -11,17 +11,23 @@ import {
   localizeNotificationCategory,
   notificationCatalogs,
 } from "../supabase/functions/shared/notification-localization.ts";
+import { createNotificationCopy } from "../supabase/functions/shared/notification-copy.ts";
 import { buildLogExpenseReminderMessage } from "../supabase/functions/shared/log-expense-reminder.ts";
 import { emailImportMessage } from "../supabase/functions/shared/email-import-message.ts";
 import { buildRecurringReminderNotification } from "../supabase/functions/shared/recurring-reminder-notification.ts";
-import * as currency from "../supabase/functions/shared/currency-symbols.ts";
 import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
 import * as delivery from "../supabase/functions/shared/notification-delivery.ts";
-import * as specialMessages from "../supabase/functions/shared/notification-special-messages.ts";
+import * as notificationMessages from "../supabase/functions/shared/notification-messages.ts";
 import * as timezone from "../supabase/functions/shared/timezone.ts";
 import messages from "../supabase/functions/shared/notification-translations.json" with {
   type: "json",
 };
+import { loadModule } from "./verify-harness.mjs";
+
+const { exports: notificationDetails } = await loadModule(
+  "shared/notification-details.ts",
+  { stubs: { "shared/edge-error-alert.ts": {} } },
+);
 
 export function loadEndpoint(name, {
   client = {},
@@ -68,21 +74,12 @@ export function loadEndpoint(name, {
           },
         };
       }
-      if (path.endsWith("notification-localization.ts")) {
-        return { createNotificationTranslator, localizeNotificationCategory };
+      if (path.endsWith("notification-messages.ts")) {
+        return notificationMessages;
       }
-      if (path.endsWith("log-expense-reminder.ts")) {
-        return { buildLogExpenseReminderMessage };
-      }
-      if (path.endsWith("recurring-reminder-notification.ts")) {
-        return { buildRecurringReminderNotification };
-      }
+      if (path.endsWith("notification-details.ts")) return notificationDetails;
       if (path.endsWith("/invite-reminders.ts")) return inviteReminders;
-      if (path.endsWith("currency-symbols.ts")) return currency;
       if (path.endsWith("notification-delivery.ts")) return delivery;
-      if (path.endsWith("notification-special-messages.ts")) {
-        return specialMessages;
-      }
       if (path.endsWith("timezone.ts")) return timezone;
       if (path.endsWith("plus-entitlement.ts")) {
         return { PRICING_URL: "https://moneko.io/pricing" };
@@ -101,7 +98,7 @@ export function loadEndpoint(name, {
     },
   };
   const expose =
-    `\nglobalThis.render = typeof buildNotificationMessage === "function" ? buildNotificationMessage : typeof buildQueuedNotificationMessage === "function" ? buildQueuedNotificationMessage : typeof buildBudgetNudgeMessage === "function" ? buildBudgetNudgeMessage : createReminderNotifications;\n${
+    `\nglobalThis.render = typeof buildNotificationMessage === "function" ? buildNotificationMessage : createReminderNotifications;\n${
       text.includes("function getAccessToken")
         ? 'getAccessToken = () => Promise.resolve("test-token");'
         : ""
@@ -117,9 +114,40 @@ export function loadEndpoint(name, {
   );
   return scope;
 }
-const primary = loadEndpoint("households-send-push-notification");
-const queued = loadEndpoint("households-process-notifications");
-const nudge = loadEndpoint("households-send-nudge");
+/**
+ * What a worker makes of an event, with the names this payload carries. Those
+ * of a transaction come from the database: notification-messages-postgres.
+ */
+function loadRenderer(name) {
+  const worker = loadEndpoint(name);
+  return {
+    render: (event_type, value, language, now) =>
+      worker.render(
+        {
+          id: "event-id",
+          household_id: value.household_id ?? null,
+          event_type,
+          payload: value,
+        },
+        {
+          items: new Map(),
+          space: value.household_name
+            ? { name: value.household_name, isShared: true }
+            : null,
+          person: value.expense_data?.actor_name ?? value.actor_name ?? null,
+          settlementNote: value.settlement_note ?? null,
+        },
+        { id: "recipient", language },
+        now,
+      ),
+  };
+}
+const primary = loadRenderer("households-send-push-notification");
+const queued = loadRenderer("households-process-notifications");
+const nudge = loadRenderer("households-send-nudge");
+// In Urdu every name and amount is marked as its own piece of text.
+const unmarked = (value) =>
+  JSON.parse(JSON.stringify(value).replaceAll(/[\u2068\u2069]/g, ""));
 const events = [
   "expense_added",
   "expense_edited",
@@ -154,6 +182,7 @@ export const payload = {
   invite_token: "keep+token/文",
   invite_id: "invite-id",
   expense_id: "expense-id",
+  type: "expense",
   occurrence_date: "2099-01-02",
   local_date: "2099-01-01",
   variant: 3,
@@ -222,14 +251,19 @@ for (const tier of [1, 2, 3]) {
 for (const custom of ["秘密 $& {0}", "", "  "]) {
   primaryCases.push(["member_reminded", { ...payload, message: custom }]);
 }
-primaryCases.push(["expense_added", payload, {
-  shareCents: 1234,
+const recipient_split = {
+  recipient_user_id: "recipient",
+  share_cents: 1234,
   currency: "EUR",
-  isSplitForRecipient: true,
-}], ["expense_added", {
-  ...payload,
-  expense_data: { ...payload.expense_data, note: "" },
-}, { shareCents: 1234, currency: "EUR", isSplitForRecipient: true }]);
+};
+primaryCases.push(["expense_added", { ...payload, recipient_split }], [
+  "expense_added",
+  {
+    ...payload,
+    recipient_split,
+    expense_data: { ...payload.expense_data, note: "" },
+  },
+]);
 export const queueCases = [
   ...new Set([
     ...events.filter((x) =>
@@ -263,37 +297,33 @@ const baseline = JSON.parse(
 for (
   const [name, cases, render] of [
     ["primary", primaryCases, (value) => primary.render(...value)],
-    ["queue", queueCases, (value) => queued.render(value)],
+    ["queue", queueCases, ({ event_type, payload }) =>
+      queued.render(event_type, payload)],
     ["recurring", recurringCases, (value) =>
       buildRecurringReminderNotification(
         value,
-        new Date("2099-01-01T00:00:00Z"),
+        createNotificationCopy("en", { now: new Date("2099-01-01T00:00:00Z") }),
+        { name: "Netflix" },
       )],
-    [
-      "nudge",
-      ["warn", "alert"],
-      (type) =>
-        nudge.render(type, { name: payload.household_name }, 125, "EUR"),
-    ],
+    ["nudge", ["warn", "alert"], (type) =>
+      nudge.render(`budget_${type}`, payload)],
   ]
 ) {
-  test(`${name}: English copy and routing data match the original implementation`, (context) => {
-    const originalDate = Date;
+  // notification-messages.test.mjs has the texts to read. These also cover
+  // payloads with almost nothing in them.
+  test(`${name}: English copy and routing data match the recorded baseline`, (context) => {
     const originalTimezone = process.env.TZ;
     process.env.TZ = "UTC";
     context.mock.timers.enable({
       apis: ["Date"],
       now: new Date("2026-10-16T12:00:00Z"),
     });
-    // Endpoint renderers run in VM contexts; use the same clock as their imports.
-    for (const scope of [primary, queued, nudge]) scope.Date = Date;
     try {
       assert.deepEqual(
         cases.map((value) => hash(render(value))),
         baseline[name],
       );
     } finally {
-      for (const scope of [primary, queued, nudge]) scope.Date = originalDate;
       if (originalTimezone === undefined) delete process.env.TZ;
       else process.env.TZ = originalTimezone;
     }
@@ -338,29 +368,57 @@ test("one notification catalog contains English plus all 14 supported languages"
   }
 });
 
+test("every language with texts can be stored, so its readers get them", async () => {
+  const { exports: { normalizePreferredLanguage } } = await loadModule(
+    "shared/currency-helpers.ts",
+    {
+      stubs: {
+        "shared/edge-error-alert.ts": {},
+        "https://esm.sh/@supabase/supabase-js@2.39.7": {},
+      },
+    },
+  );
+  const languages = Object.keys(Object.values(messages)[0]);
+  assert.equal(languages.length, 15);
+  for (const language of languages) {
+    const tag = language.replace("_", "-");
+    const stored = normalizePreferredLanguage(tag);
+    assert.equal(stored, tag);
+    assert.equal(createNotificationTranslator(stored).locale, tag);
+  }
+  // Hong Kong writes Traditional Chinese too; other regions share their language's texts.
+  for (
+    const [sent, stored] of Object.entries({
+      zh_TW: "zh-TW",
+      "zh-Hant-HK": "zh-TW",
+      "zh-HK": "zh-TW",
+      "zh-CN": "zh",
+      "zh-Hans-SG": "zh",
+      "zh-?": "zh",
+      Chinese: "zh",
+      "Traditional Chinese": "zh-TW",
+      kr: "ko",
+      "de-AT": "de",
+      "pt-BR": "pt",
+      "123": null,
+    })
+  ) {
+    assert.equal(normalizePreferredLanguage(sent), stored, sent);
+  }
+});
+
 test("blank, unsupported and damaged translations use exact English", () => {
   const saved = notificationCatalogs.fr;
   const savedTraditionalChinese = notificationCatalogs["zh-TW"];
   const savedUrdu = notificationCatalogs.ur;
-  notificationCatalogs.fr = { "Review your {0} plan": "incorrect {1}" };
+  notificationCatalogs.fr = { "A change in {0}": "incorrect {1}" };
   notificationCatalogs["zh-TW"] = {};
   notificationCatalogs.ur = {};
   try {
     for (const language of [undefined, "pt-BR", "fr-CA", "zh_TW", "ur"]) {
       assert.deepEqual(
-        JSON.parse(
-          JSON.stringify(
-            primary.render(
-              "pockets_month_review",
-              payload,
-              undefined,
-              language,
-            ),
-          ),
-        ),
-        JSON.parse(
-          JSON.stringify(primary.render("pockets_month_review", payload)),
-        ),
+        unmarked(primary.render("member_left", payload, language)),
+        unmarked(primary.render("member_left", payload)),
       );
     }
   } finally {
@@ -373,32 +431,30 @@ test("blank, unsupported and damaged translations use exact English", () => {
 test("translated copy keeps names, custom notes, money and routing data opaque", () => {
   const saved = notificationCatalogs.fr;
   notificationCatalogs.fr = {
+    "A change in {0}": "Un changement dans {0}",
     "Review your {0} plan": "Consultez votre plan {0}",
-    "Review and update your pockets whenever you are ready.":
-      "Modifiez vos enveloppes quand vous le souhaitez.",
     "Your invitee": "Votre invité",
     "Someone": "Quelqu’un",
     "Budget": "Budget traduit",
-    "A member": "Un membre",
-    "sent you a spending reminder for {0}":
-      "vous rappelle vos dépenses pour {0}",
+    "your shared Space": "votre Espace partagé",
+    "A friendly reminder to keep an eye on spending in {0}.":
+      "Pensez à vos dépenses dans {0}.",
   };
   try {
     assert.equal(
-      primary.render("pockets_month_review", payload, undefined, "fr_CA").title,
-      "Consultez votre plan Oct–Nov",
+      primary.render("member_left", payload, "fr_CA").title,
+      "Un changement dans 家族 {0} $&",
     );
     const custom = primary.render(
       "member_reminded",
-      { ...payload, message: "Review your {0} plan" },
-      undefined,
+      { ...payload, message: "A change in {0}" },
       "fr",
     );
-    assert.equal(custom.body, "Review your {0} plan");
+    assert.equal(custom.body, "A change in {0}");
     for (const type of events) {
       assert.deepEqual(
         JSON.parse(
-          JSON.stringify(primary.render(type, payload, undefined, "fr").data),
+          JSON.stringify(primary.render(type, payload, "fr").data),
         ),
         JSON.parse(JSON.stringify(primary.render(type, payload).data)),
       );
@@ -406,7 +462,7 @@ test("translated copy keeps names, custom notes, money and routing data opaque",
     for (const type of ["budget_warn", "budget_alert", "member_reminded"]) {
       assert.deepEqual(
         JSON.parse(
-          JSON.stringify(primary.render(type, {}, undefined, "fr").data),
+          JSON.stringify(primary.render(type, {}, "fr").data),
         ),
         JSON.parse(JSON.stringify(primary.render(type, {}).data)),
       );
@@ -462,7 +518,15 @@ function deliveryHarness(
     is_sent: false,
   };
   const client = {
-    rpc: () => Promise.resolve({ data: true, error: null }),
+    rpc: (name) =>
+      Promise.resolve({
+        // The payments of a recurring event that are still open.
+        data: name !== "recurring_reminder_payments_v1" || [{
+          expense_id: eventPayload.expense_id,
+          occurrence_date: eventPayload.occurrence_date,
+        }],
+        error: null,
+      }),
     from(table) {
       let action = "read", single = false, limit;
       const filters = [];
@@ -543,6 +607,8 @@ function deliveryHarness(
             ? contacts
             : table === "households"
             ? [{ name: payload.household_name }]
+            : table === "household_settlement_events"
+            ? [{ settlement_note: eventPayload.settlement_note }]
             : [];
           if (table === "devices" || table === "user_contacts") {
             for (const [key, values] of filters) {
@@ -631,16 +697,8 @@ for (
       expires_at: "2099-01-01T00:00:00Z",
     };
     for (const language of ["en", ...Object.keys(notificationCatalogs)]) {
-      const expected = primary.render(
-        eventType,
-        eventPayload,
-        undefined,
-        language,
-      );
-      const actual = queued.render({
-        event_type: eventType,
-        payload: eventPayload,
-      }, language);
+      const expected = primary.render(eventType, eventPayload, language);
+      const actual = queued.render(eventType, eventPayload, language);
       assert.equal(actual.title, expected.title, language);
       assert.equal(actual.body, expected.body, language);
       assert.deepEqual(
@@ -659,22 +717,23 @@ for (
         "zh-TW",
       ]]
     ) {
-      const expected = primary.render(
-        eventType,
-        eventPayload,
-        undefined,
-        language,
-      );
+      const expected = primary.render(eventType, eventPayload, language);
       const actual = harness.sent.find((message) =>
         message.token === `${user}-token`
       );
       assert.equal(actual.notification.title, expected.title);
       assert.equal(actual.notification.body, expected.body);
-      assert.equal(
-        actual.data.deep_link,
-        expected.data.deep_link || `moneko://household/${payload.household_id}`,
-      );
+      assert.equal(actual.data.deep_link, expected.data.deep_link);
+      assert.ok(actual.data.deep_link);
     }
+    // The primary sender itself, for the one recipient it has here.
+    const first = deliveryHarness("primary", { eventType, eventPayload });
+    assert.equal((await first.invoke()).status, 200);
+    const [{ notification, token, data: { click_action: _, ...data } }] =
+      first.sent;
+    const second = harness.sent.find((message) => message.token === token);
+    assert.deepEqual(second.notification, notification);
+    assert.deepEqual(second.data, data);
   });
 }
 
@@ -692,8 +751,8 @@ test("an invite reminder reads the same whichever worker sends it, and different
         "invite_reminder_invitee",
       ].map((event_type) => {
         const value = { ...reminder, reminder_tier };
-        const first = primary.render(event_type, value, undefined, language);
-        const later = queued.render({ event_type, payload: value }, language);
+        const first = primary.render(event_type, value, language);
+        const later = queued.render(event_type, value, language);
         assert.deepEqual([later.title, later.body], [first.title, first.body]);
         assert.ok(!/\d/.test(first.title + first.body.replace("{0}", "")));
         return first;
@@ -740,11 +799,9 @@ for (const kind of ["primary", "queue"]) {
         preferredTimezone,
       });
       assert.equal((await harness.invoke()).status, 200);
-      assert.ok(
-        harness.sent.find((x) => x.token === "fr-user-token").notification.body
-          .includes("demain"),
-        preferredTimezone,
-      );
+      const { title, body } =
+        harness.sent.find((x) => x.token === "fr-user-token").notification;
+      assert.ok(`${title}\n${body}`.includes("demain"), preferredTimezone);
     }
   });
 }
@@ -754,14 +811,17 @@ for (const kind of ["primary", "queue", "nudge"]) {
     const savedFr = notificationCatalogs.fr,
       savedZh = notificationCatalogs["zh-TW"];
     notificationCatalogs.fr = {
-      "🎉 New Member!": "Nouveau membre !",
-      "joined {0}": "a rejoint {0}",
-      "Budget Boop! 🐾": "Petit rappel du budget 🐾",
+      "Say hello to {0} 🎉": "Dites bonjour à {0}",
+      "There’s a new member in {0}.": "Du monde dans {0}",
+      "{0}: {1} over budget": "{0} : {1} de trop",
+      "Budget": "Budget FR",
     };
     notificationCatalogs["zh-TW"] = {
-      "🎉 New Member!": "新成員！",
-      "Budget Boop! 🐾": "預算提醒 🐾",
+      "Say hello to {0} 🎉": "歡迎{0}",
+      "{0}: {1} over budget": "{0}超支{1}",
+      "Budget": "預算",
     };
+    const name = "\u2068أحمد\u2069";
     try {
       const harness = deliveryHarness(kind), response = await harness.invoke();
       assert.equal(response.status, 200);
@@ -772,23 +832,23 @@ for (const kind of ["primary", "queue", "nudge"]) {
       if (kind === "primary") {
         assert.equal(
           fr.notification.body,
-          `a rejoint ${payload.household_name}`,
+          `Du monde dans ${payload.household_name}`,
         );
         assert.equal(harness.sent.length, 1);
       } else {
         assert.equal(
           fr.notification.title,
-          kind === "queue" ? "Nouveau membre !" : "Petit rappel du budget 🐾",
+          kind === "queue" ? `Dites bonjour à ${name}` : "Budget FR : 25\u00a0€ de trop",
         );
         assert.equal(
           harness.sent.find((x) => x.token === "en-user-token").notification
             .title,
-          kind === "queue" ? "🎉 New Member!" : "Budget Boop! 🐾",
+          kind === "queue" ? `Say hello to ${name} 🎉` : "Budget: €25 over budget",
         );
         assert.equal(
           harness.sent.find((x) => x.token === "zh-user-token").notification
             .title,
-          kind === "queue" ? "新成員！" : "預算提醒 🐾",
+          kind === "queue" ? `歡迎${name}` : "預算超支€25",
         );
       }
       assert.ok(
@@ -822,18 +882,14 @@ test("both workers localize shared log and recurring reminders without changing 
     "Anything to add?": "Un petit point dépenses",
     "Add any recent spending to keep your overview current.":
       "Notez un achat récent.",
-    "Still to confirm": "Un petit point récurrences",
+    "Still to confirm: {0}": "Un petit point sur {0}",
+    "Recurring payment": "ce paiement",
   };
   try {
     const log = { ...payload, kind: "lapsed", step: 1 };
-    for (
-      const render of [
-        (type, value, language) =>
-          primary.render(type, value, undefined, language),
-        (type, value, language) =>
-          queued.render({ event_type: type, payload: value }, language),
-      ]
-    ) {
+    const missed = { ...payload, phase: "overdue" };
+    const now = new Date("2099-01-03T12:00:00Z");
+    for (const { render } of [primary, queued]) {
       assert.equal(
         render("log_expense_reminder", log, "fr").title,
         "Un petit point dépenses",
@@ -851,9 +907,12 @@ test("both workers localize shared log and recurring reminders without changing 
         ),
       );
       assert.equal(
-        render("recurring_reminder", { ...payload, phase: "overdue" }, "fr")
-          .title,
-        "Un petit point récurrences",
+        render("recurring_reminder", missed, "fr", now).title,
+        "Un petit point sur ce paiement",
+      );
+      assert.deepEqual(
+        render("recurring_reminder", missed, "fr", now).data,
+        render("recurring_reminder", missed, "en", now).data,
       );
     }
   } finally {
@@ -906,73 +965,72 @@ test("invitation reminders queue distinct recipients and original payloads for d
 
 test("every authored translation lookup in these notification builders exists in the single catalog", () => {
   const english = new Set(Object.values(messages).map((entry) => entry.en));
+  const used = new Set();
   for (
-    const [file, name] of [
-      [
-        "households-send-push-notification/index.ts",
-        "buildNotificationMessage",
-      ],
-      [
-        "households-process-notifications/index.ts",
-        "buildQueuedNotificationMessage",
-      ],
-      ["households-send-nudge/index.ts", "buildBudgetNudgeMessage"],
-      [
-        "shared/notification-special-messages.ts",
-        "buildSpecialNotificationMessage",
-      ],
-      ["shared/log-expense-reminder.ts", "buildLogExpenseReminderMessage"],
-      ["shared/email-import-message.ts", "emailImportMessage"],
-      [
-        "shared/recurring-reminder-notification.ts",
-        "buildRecurringReminderNotification",
-      ],
+    const file of [
+      "notification-messages.ts",
+      "notification-special-messages.ts",
+      "recurring-reminder-notification.ts",
+      "log-expense-reminder.ts",
+      "email-import-message.ts",
+      "file-import-message.ts",
+      "wallet-pocket-notification.ts",
+      "actor-transaction-notification.ts",
+      "../verify-telegram-binding/index.ts",
     ]
   ) {
     const source = readFileSync(
-      new URL(`../supabase/functions/${file}`, import.meta.url),
+      new URL(`../supabase/functions/shared/${file}`, import.meta.url),
       "utf8",
     );
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-    const builder = ast.statements.find((node) =>
-      ts.isFunctionDeclaration(node) && node.name?.text === name
-    );
-    assert.ok(builder);
+    const before = used.size;
     const visit = (node) => {
       const value =
-        ts.isCallExpression(node) && node.expression.getText(ast) === "t"
+        ts.isCallExpression(node) &&
+          ["t", "copy.t"].includes(node.expression.getText(ast))
           ? node.arguments[0]
           : ts.isTaggedTemplateExpression(node) && node.tag.getText(ast) === "t"
           ? node.template
           : undefined;
-      if (value) {
+      // A text that is only known when it is sent, an import's reason, has its
+      // own test in notification-messages.test.mjs.
+      if (value && !ts.isIdentifier(value)) {
         const key = ts.isTemplateExpression(value)
           ? value.head.text +
             value.templateSpans.map((part, index) =>
               `{${index}}${part.literal.text}`
             ).join("")
           : value.text;
-        assert.ok(
-          english.has(key.trim().replace(/\s+/g, " ")),
-          `${file}: ${key}`,
-        );
+        const text = key.trim().replace(/\s+/g, " ");
+        assert.ok(english.has(text), `${file}: ${key}`);
+        used.add(text);
       }
       ts.forEachChild(node, visit);
     };
-    visit(builder);
+    visit(ast);
+    assert.ok(used.size > before, `${file} has no texts of its own`);
   }
+  // Nothing is translated 14 times for nobody.
+  assert.deepEqual(
+    Object.entries(messages).filter(([key, { en }]) =>
+      !used.has(en) && !key.startsWith("notificationCategory") &&
+      !key.startsWith("fileImportReason")
+    ).map(([, { en }]) => en),
+    [],
+  );
 });
 
 test("queued recipients share one rendering clock for due-day copy", () => {
   const now = new Date("2099-01-01T00:00:00Z");
-  const event = {
-    event_type: "recurring_reminder",
-    payload: { ...payload, occurrence_date: "2099-01-02" },
-  };
-  const english = queued.render(event, "en", now),
-    french = queued.render(event, "fr", now);
-  assert.ok(english.body.includes("tomorrow"));
-  assert.ok(french.body.includes("demain"));
+  const event = [
+    "recurring_reminder",
+    { ...payload, occurrence_date: "2099-01-02" },
+  ];
+  const english = queued.render(...event, "en", now),
+    french = queued.render(...event, "fr", now);
+  assert.ok(english.title.includes("tomorrow"));
+  assert.ok(french.title.includes("demain"));
   assert.deepEqual(
     JSON.parse(JSON.stringify(french.data)),
     JSON.parse(JSON.stringify(english.data)),
@@ -1104,31 +1162,28 @@ test("category edits, acknowledgements and recurring reminders display mobile la
     for (
       const type of ["expense_edited", "income_edited", "income_acknowledged"]
     ) {
-      const english = primary.render(type, value, undefined, "en");
-      const localized = primary.render(type, value, undefined, language);
+      const english = primary.render(type, value, "en");
+      const localized = primary.render(type, value, language);
       assert.ok(localized.body.includes(label), `${type}/${language}`);
       assert.deepEqual(localized.data, english.data);
     }
-    const acknowledged = queued.render({
-      event_type: "income_acknowledged",
-      payload: value,
-    }, language);
+    const acknowledged = queued.render("income_acknowledged", value, language);
     assert.ok(acknowledged.body.includes(label));
-    const recurring = buildRecurringReminderNotification(
-      value,
-      new Date("2099-01-01T00:00:00Z"),
-      language,
+    const recurring = queued.render("recurring_reminder", value, language);
+    assert.ok(recurring.title.includes(label));
+    assert.deepEqual(
+      recurring.data,
+      queued.render("recurring_reminder", value, "en").data,
     );
-    assert.equal(recurring.title, label);
-    assert.equal(recurring.data.category, "groceries");
   }
 });
 
-test("amounts use the currency's own decimals: ¥1500, not ¥1500.00 (B-52)", () => {
+test("amounts use the currency's own decimals: ¥1,500, not ¥1,500.00 (B-52)", () => {
   const yen = (cents) => ({
     ...payload,
     currency: "JPY",
     amount_cents: cents,
+    total_amount_cents: 300_000,
     budget_cents: 100_000,
     spent_cents: 150_000,
     amounts_before: { you_owe_cents: cents },
@@ -1142,22 +1197,26 @@ test("amounts use the currency's own decimals: ¥1500, not ¥1500.00 (B-52)", ()
     },
   });
   const body = (type, value = yen(150_000)) => primary.render(type, value).body;
-  assert.match(body("expense_added"), /¥1500 /);
-  assert.match(body("expense_deleted"), /¥1500 /);
-  assert.match(body("income_added"), /¥1500 /);
-  assert.match(body("income_acknowledged"), /¥1500 /);
-  assert.match(body("split_created"), /¥1500 /);
-  assert.match(body("split_settled"), /¥1500 /);
-  assert.match(body("expense_edited"), /¥1200 to ¥1500$/);
-  assert.match(body("income_edited"), /¥1200 to ¥1500$/);
-  assert.match(body("budget_warn"), /¥1500 of ¥1000 /);
-  assert.match(body("budget_alert"), /¥500 over/);
-  const acknowledged = { event_type: "income_acknowledged", payload: yen(150_000) };
-  assert.match(queued.render(acknowledged).body, /¥1500 /);
-  const reminder = buildRecurringReminderNotification(yen(150_000));
-  // This one also groups them as the reader's language does.
-  assert.match(reminder.body, /¥1,500$/);
+  assert.match(body("expense_added"), /¥1,500\.$/);
+  assert.match(body("expense_deleted"), /^¥1,500 /);
+  assert.match(body("income_added"), /¥1,500\.$/);
+  assert.match(body("income_acknowledged"), /¥1,500 /);
+  assert.match(body("split_created"), /¥1,500 of ¥3,000\.$/);
+  assert.match(primary.render("split_settled", yen(150_000)).title, / ¥1,500 /);
+  assert.match(body("expense_edited"), /¥1,500 instead of ¥1,200\.$/);
+  assert.match(body("income_edited"), /¥1,500 instead of ¥1,200\.$/);
+  assert.match(body("budget_warn"), /^¥1,500 of ¥1,000 /);
+  assert.match(primary.render("budget_alert", yen(1)).title, /¥500 over/);
+  assert.match(queued.render("income_acknowledged", yen(150_000)).body, /¥1,500 /);
+  const reminder = buildRecurringReminderNotification(
+    { ...yen(150_000), type: "expense" },
+    createNotificationCopy("en"),
+  );
+  assert.match(reminder.body, /¥1,500 /);
   // Half of a split can be a fraction of a yen: shown as the apps show it.
   assert.match(body("split_created", yen(5_050)), /¥50\.50 /);
-  assert.match(body("split_created", payload), /€123\.45 /);
+  assert.match(
+    body("split_created", { ...payload, total_amount_cents: 24690 }),
+    /€123\.45 /,
+  );
 });

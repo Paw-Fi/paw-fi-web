@@ -1,4 +1,3 @@
-import { createNotificationTranslator } from "../shared/notification-localization.ts";
 /// <reference lib="deno.ns" />
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -12,6 +11,7 @@ import {
   buildBudgetNudgeData,
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
+import { buildNotificationMessage } from "../shared/notification-messages.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -471,13 +471,25 @@ serve(withEdgeErrorReporting("households-send-nudge", async (req) => {
     let failedCount = 0;
 
     const pushPromises = devices.map(async (device) => {
-      const { title, body } = buildBudgetNudgeMessage(
-        nudge_type,
-        household,
-        percentage_used,
-        currency,
-        contacts?.find((contact) => contact.user_id === device.user_id)
-          ?.preferred_language,
+      const { title, body } = buildNotificationMessage(
+        {
+          id: budget_id,
+          household_id,
+          event_type: nudge_type === "warn" ? "budget_warn" : "budget_alert",
+          payload: { currency, spent_cents, budget_cents, percentage_used },
+        },
+        {
+          items: new Map(),
+          space: { name: household.name, isShared: true },
+          person: null,
+          settlementNote: null,
+        },
+        {
+          id: device.user_id,
+          language: contacts?.find((contact) =>
+            contact.user_id === device.user_id
+          )?.preferred_language,
+        },
       );
       const success = await sendFCMv1Notification(
         device.push_token,
@@ -554,28 +566,3 @@ serve(withEdgeErrorReporting("households-send-nudge", async (req) => {
     );
   }
 }));
-
-function buildBudgetNudgeMessage(
-  nudge_type: NudgeType,
-  household: { name: string },
-  percentage_used: number,
-  currency: string,
-  language = "en",
-) {
-  const { t } = createNotificationTranslator(language);
-  let title: string;
-  let body: string;
-  if (nudge_type === "warn") {
-    title = t("Budget Boop! 🐾");
-    body = t`"${household.name}" has used ${
-      percentage_used.toFixed(0)
-    }% of your ${currency} budget. Gentle reminder to keep an eye on spending!`;
-  } else {
-    title = t("Purr-suasive Nudge! 😸");
-    body = t`"${household.name}" has reached ${
-      percentage_used.toFixed(0)
-    }% of your ${currency} budget. Time to pause and review!`;
-  }
-
-  return { title, body };
-}

@@ -183,19 +183,31 @@ Deno.serve(withEdgeErrorReporting('acknowledge-income', withCors(async (req: Req
         acknowledgerName = appUser.full_name as string;
       }
 
-      // Create notification
-      await supabase.rpc('notify_household_members_expense', {
-        p_household_id: incomeOwner.household_id,
-        p_expense_id: incomeId,
-        p_actor_user_id: userId,
-        p_event_type: 'income_acknowledged',
-        p_expense_data: {
-          acknowledger_name: acknowledgerName,
-          category: incomeOwner.category,
-          amount_cents: incomeOwner.amount_cents,
-          currency: incomeOwner.currency,
-        },
-      });
+      // Only for the owner, while they are in the Space: to everybody else the
+      // push would say that somebody has seen "your" income.
+      const { data: ownerMembership } = await supabase
+        .from('household_members')
+        .select('user_id')
+        .eq('household_id', incomeOwner.household_id)
+        .eq('user_id', incomeOwner.user_id)
+        .maybeSingle();
+      if (ownerMembership) {
+        await supabase.from('notification_events').insert({
+          household_id: incomeOwner.household_id,
+          user_id: incomeOwner.user_id,
+          event_type: 'income_acknowledged',
+          payload: {
+            expense_id: incomeId,
+            actor_user_id: userId,
+            expense_data: {
+              acknowledger_name: acknowledgerName,
+              category: incomeOwner.category,
+              amount_cents: incomeOwner.amount_cents,
+              currency: incomeOwner.currency,
+            },
+          },
+        });
+      }
     }
 
     return new Response(
