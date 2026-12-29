@@ -229,6 +229,8 @@ export function buildOpenRecurringNotification(
   labels: string[],
   copy: NotificationCopy,
   space?: string | null,
+  /** The page lists them by currency, and other ones can be selected there. */
+  currencies: string[] = [],
 ) {
   const { t, sentences } = copy;
   const times = new Map<string, number>();
@@ -265,6 +267,9 @@ export function buildOpenRecurringNotification(
       .filter(Boolean)
       .join("\n"),
     // With the id of one of them, only that one would open.
-    data: { deep_link: "moneko://recurring" },
+    data: {
+      deep_link: "moneko://recurring",
+      ...(currencies.length > 0 ? { currencies: currencies.join(",") } : {}),
+    },
   };
 }

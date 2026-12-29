@@ -286,6 +286,7 @@ function compose(
             name: null,
             category,
             isShared: false,
+            currency: null,
             terms: {},
           },
       );
@@ -299,6 +300,9 @@ function compose(
           itemLabels(items, copy),
           copy,
           sharedSpace,
+          [...new Set(items.map((item) => item.currency))].filter(
+            (currency) => currency !== null,
+          ),
         );
       }
       const [item] = items;

@@ -339,7 +339,8 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
       .gte("created_at", oneDayAgo)
       .not("fallback_eligible_at", "is", null)
       .lte("fallback_eligible_at", tenMinutesAgo)
-      .order("created_at", { ascending: true })
+      // Those not tried for the longest time.
+      .order("fallback_eligible_at", { ascending: true })
       .limit(100); // Process max 100 at a time to avoid timeouts
 
     if (eventsError) {
@@ -429,10 +430,18 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
     // Process each event
     for (const event of unsentEvents) {
       try {
-        const { data: claimed, error: claimError } = await supabase.rpc(
-          "claim_notification_event",
-          { p_event_id: event.id },
-        );
+        // Behind all others that are due, whatever comes of it: a hundred that
+        // fail or have to wait would keep every later one from its turn.
+        const { error: queueError } = await supabase
+          .from("notification_events")
+          .update({ fallback_eligible_at: tenMinutesAgo })
+          .eq("id", event.id);
+        const { data: claimed, error: claimError } = queueError
+          ? { data: null, error: queueError }
+          : await supabase.rpc(
+            "claim_notification_event",
+            { p_event_id: event.id },
+          );
         if (claimError || claimed !== true) {
           if (claimError) {
             errors.push(`Event ${event.id}: Failed to claim for processing`);

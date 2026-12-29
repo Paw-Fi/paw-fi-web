@@ -353,7 +353,8 @@ test("the names are what the apps show, and the tap opens the payment or the lis
     for (const message of messages) {
       const { space, single } = own[message.token];
       const { title, body } = message.token === "phone" ? message.notification : message.data;
-      const { deep_link, household_id, expense_id, occurrence_date } = message.data;
+      const { deep_link, household_id, expense_id, occurrence_date, currencies } = message.data;
+      assert.equal(currencies, household_id ? "EUR" : undefined);
       if (household_id) {
         assert.match(title, /6 wiederkehrende Einträge/);
         assert.equal(body.split("\n")[0], "Hausratversicherung für die Wohnung am…, Miete ×2, Vodafone, Lebensmittel ×2");
@@ -366,7 +367,7 @@ test("the names are what the apps show, and the tap opens the payment or the lis
           [`moneko://recurring/${single}?occurrence_date=${day(-1)}`, single, day(-1)]);
       }
       assert.equal(message.data.event_type, "recurring_reminder");
-      assert.doesNotMatch(JSON.stringify(message), /1234|1000|EUR|payments/);
+      assert.doesNotMatch(JSON.stringify(message).replaceAll('"currencies":"EUR"', ""), /1234|1000|EUR|payments/);
       if (message.token === "phone") assert.equal(message.android.ttl, "43200s");
       else assert.deepEqual(message.webpush.headers, { TTL: "43200" });
     }
@@ -382,6 +383,29 @@ test("the names are what the apps show, and the tap opens the payment or the lis
   w.wait(12 * MINUTE);
   await w.fallback();
   check(w.last);
+});
+
+test("a push about several payments names the currencies they are listed under", async (t) => {
+  const w = await payments(t);
+  const ana = await w.person("ana");
+  const series = [];
+  for (const [index, currency] of ["USD", "JPY", "USD", "CHF", "EUR"].entries())
+    series.push(await w.series(ana, `Payment ${index}`, -1, { currency, amount_cents: 1000 - index }));
+  const change = (index, currency) => w.rows("update public.expenses set currency = $2 where id = $1", [series[index], currency]);
+  // The late payment stays in francs, but the apps list its series by the currency it has now.
+  w.at(NINE - HOUR);
+  await change(3, "GBP");
+  const [former] = await w.rows("select terms from public.recurring_series_terms where series_id = $1", [series[3]]);
+  assert.equal(former.terms.currency, "CHF");
+  // Older rows can hold what is no currency. The apps cannot ask for it.
+  await w.rows("set session_replication_role = replica");
+  await change(4, "xx$");
+  await w.rows("set session_replication_role = default");
+  w.at(NINE);
+  await w.ask();
+  const [{ notification, data }] = w.last;
+  assert.match(notification.title, /5 recurring items/);
+  assert.equal(data.currencies, "USD,JPY,GBP");
 });
 
 test("two runs at the same moment ask nobody twice", async (t) => {

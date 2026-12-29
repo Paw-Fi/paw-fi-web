@@ -9,8 +9,9 @@ import { startProviderStub } from "./provider-stub.mjs";
 // notification_events, both senders, and the check right before sending. Only
 // Firebase is a stand-in (provider-stub.mjs), which says what it accepted; whether
 // a phone shows it is not tested here. Every rule on its own, with a clock that can
-// be moved, is in tests/logging-reminders-postgres.test.mjs and
-// tests/recurring-confirm-push-postgres.test.mjs. Here the clock is the real one:
+// be moved, is in tests/logging-reminders-postgres.test.mjs,
+// tests/recurring-confirm-push-postgres.test.mjs and
+// tests/push-queue-postgres.test.mjs. Here the clock is the real one:
 // what has to be long ago is moved there, and people live where it is ten past nine.
 // Endpoints invoked without naming them below: "households-send-push-notification"
 // (by the database webhook), "households-create-invite", "households-accept-invite"
@@ -22,8 +23,8 @@ const asJob = { headers: { apikey: SECRET } };
 let stub;
 before(async () => {
   stub = await startProviderStub();
-  // The worker takes the hundred oldest first: what other suites left unsent would
-  // keep it from getting to the events of this one.
+  // The worker takes a hundred at a time: what other suites left unsent would have
+  // its turn before the events of this one.
   await sql("update public.notification_events set fallback_eligible_at = null where not is_sent");
 });
 after(() => stub?.close());
@@ -250,7 +251,7 @@ test("journey: late payments reach each person as one push a day per Space", { t
   ];
   const space = await sharedSpace(owner, [member]);
   await recurring(owner, "Synthetic rent", day(1));
-  await recurring(owner, "Synthetic gym", day(3));
+  await recurring(owner, "Synthetic gym", day(3), { currency: "JPY" });
   await recurring(owner, "Synthetic streaming", day(2)); // Neither one nor three days late.
   const shared = await recurring(owner, "Synthetic internet", day(1), { householdId: space });
 
@@ -263,6 +264,12 @@ test("journey: late payments reach each person as one push a day per Space", { t
   assert.deepEqual(seen(messages.owner), [internet, ["Synthetic rent, Synthetic gym", "", "moneko://recurring"]]);
   assert.deepEqual(seen(messages.member), [internet]);
   for (const { notification } of messages.owner) assert.match(`${notification.title}\n${notification.body}`, /تصدیق/);
+  // The apps read the list by currency: in those of the push, both payments are in it.
+  const { currencies } = messages.owner.find(({ data }) => data.deep_link === "moneko://recurring").data;
+  assert.deepEqual(currencies.split(",").sort(), ["EUR", "JPY"]);
+  const list = await ok(owner, "recurring-read", { operation: "listSeries", currencies: currencies.split(","), reminderHistoryVersion: 1 });
+  const open = list.data.items.filter(({ actionable_count }) => actionable_count > 0).map(({ raw_text }) => raw_text);
+  assert.deepEqual(open.sort(), ["Synthetic gym", "Synthetic rent", "Synthetic streaming"]);
   await askAboutLatePayments();
   assert.equal((await eventsOf([owner, member])).length, 3, "once a day");
 });
@@ -322,4 +329,38 @@ test("regression: a push about late payments that had to wait names what is stil
     ["host", "Synthetic internet"], ["payer", "Synthetic gym"], ["waiting", "Synthetic streaming"],
   ]);
   assert.equal((await outcome([guest])).guest, "Withdrawn: no longer needed");
+});
+
+test("regression: a hundred pushes that have to wait do not keep the next one from going out", { timeout: 300_000 }, async () => {
+  const people = [await person("asleep"), await person("awake")];
+  const [asleep, awake] = people;
+  const space = await sharedSpace(asleep);
+  const quietHours = (from, until) => sql(`insert into public.sharing_prefs
+      (user_id, household_id, nudge_quiet_hours_start, nudge_quiet_hours_end)
+    values (${literal(asleep.id)}, ${literal(space)}, ${from}, ${until})
+    on conflict (user_id, household_id) do update set
+      nudge_quiet_hours_start = excluded.nudge_quiet_hours_start, nudge_quiet_hours_end = excluded.nudge_quiet_hours_end`);
+  /** Events the webhook did not get to: it is off here. */
+  const left = (who, count, minutesAgo, household) => sql(`insert into public.notification_events
+      (user_id, household_id, event_type, payload, created_at, fallback_eligible_at)
+    select ${literal(who.id)}, ${household}, 'member_joined', '{}', made, made
+    from generate_series(now() - interval '${minutesAgo} minutes',
+      now() - interval '${minutesAgo} minutes' + interval '${count - 1} seconds', interval '1 second') made`);
+  /** One run of the worker, and how many pushes each of them gets from it. */
+  const run = async () => {
+    const { processed } = await ok(null, "households-process-notifications", {}, asJob);
+    const pushes = Object.entries(received(people)).map(([name, list]) => [name, list.length]);
+    return { processed, ...Object.fromEntries(pushes) };
+  };
+
+  await quietHours("'00:00'", "'23:59'");
+  await left(asleep, 100, 120, literal(space));
+  await left(awake, 1, 20, "null");
+  assert.deepEqual(await run(), { processed: 100 });
+  assert.deepEqual(await run(), { processed: 100, awake: 1 });
+  // None is lost: they go out with the first run once they may.
+  assert.equal((await eventsOf([asleep])).filter(({ is_sent }) => !is_sent).length, 100);
+  await quietHours("null", "null");
+  assert.deepEqual(await run(), { processed: 100, asleep: 100 });
+  assert.deepEqual(await run(), { processed: 0 });
 });

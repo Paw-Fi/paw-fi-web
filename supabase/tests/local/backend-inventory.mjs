@@ -184,7 +184,8 @@ export const liveSuites = {
   "reminder-pushes.local.mjs": [
     "expense-daily-nudges", "households-send-push-notification", "households-process-notifications",
     "households-register-device", "update-preferred-language", "update-preferred-timezone", "email-import-review-inspect",
-    "save-expense", "confirm-recurring-occurrence", "households-create-invite", "households-accept-invite",
+    "save-expense", "confirm-recurring-occurrence", "recurring-read", "households-create-invite",
+    "households-accept-invite",
   ],
   // RPC-only; loads and removes ~300k synthetic rows, so it runs last.
   "pockets-performance.local.mjs": [],

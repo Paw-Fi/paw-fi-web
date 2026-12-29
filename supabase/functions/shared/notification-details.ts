@@ -1,3 +1,4 @@
+import { parseSupportedCurrency } from "./currency-validator.ts";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 import { cleanName, cleanPersonName } from "./notification-copy.ts";
 import { withAsciiDigits } from "./source-number-provenance.ts";
@@ -29,6 +30,8 @@ export interface NotificationItem {
   category: string | null;
   /** The other members of its Space see it too. */
   isShared: boolean;
+  /** Its own, by which the lists show it: a late slot can ask for another. */
+  currency: string | null;
   /** What a recurring one asks for, in the words of its events. */
   terms: Row;
 }
@@ -166,6 +169,7 @@ async function loadItems(
       name: payload.expense_data?.is_import ? null : itemName(item),
       category: item.category,
       isShared: !isRestrictedTransaction(row.privacy_scope),
+      currency: parseSupportedCurrency(row.currency),
       terms: {
         type: item.type,
         amount_cents: item.amount_cents,
