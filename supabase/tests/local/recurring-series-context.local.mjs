@@ -52,7 +52,8 @@ const confirmation = (recurringId, scheduled, overrides = {}) => ({
 // Exactly what Mobile sends.
 const context = async (caller, seriesIds, actorId = caller.id) => unwrap(await caller.client.rpc(
   "list_recurring_series_lifecycle_context_v1", { p_actor_user_id: actorId, p_series_ids: seriesIds }));
-const entry = ({ history, elapsed = null, terms = null }) => ({ has_history: history, scheduled_elapsed: elapsed, effective_terms: terms });
+const entry = ({ history, elapsed = null, terms = null }) =>
+  ({ has_history: history, can_delete: !history, scheduled_elapsed: elapsed, effective_terms: terms });
 const termsOf = (row) => (row.effective_terms ?? []).map(({ through_date, amount_cents, currency, category, account_id }) =>
   [through_date, Number(amount_cents), currency, category, account_id]);
 

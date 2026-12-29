@@ -11,6 +11,7 @@ import {
   recurringFailureResponse,
   reportRecurringFailure,
 } from "../shared/recurring-failure-reporting.ts";
+import { listRecurringSuggestions } from "../shared/recurring-suggestions.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const FUNCTION_NAME = "recurring-read";
@@ -20,7 +21,8 @@ type Operation =
   | "listSeries"
   | "getSeries"
   | "getOccurrence"
-  | "getReplacementBudget";
+  | "getReplacementBudget"
+  | "listSuggestions";
 
 interface RequestBody {
   operation?: Operation;
@@ -48,6 +50,7 @@ const operations = new Set<Operation>([
   "getSeries",
   "getOccurrence",
   "getReplacementBudget",
+  "listSuggestions",
 ]);
 const validUuid = (value?: string) =>
   value && uuid.test(value.trim()) ? value.trim() : null;
@@ -205,6 +208,13 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
           p_recurring_id: recurringId,
         };
         break;
+      case "listSuggestions":
+        rpcName = "list_recurring_suggestion_evidence_v1";
+        rpcArguments = {
+          p_actor_user_id: actorUserId,
+          p_household_id: householdId,
+        };
+        break;
     }
 
     const { data, error } = await supabase.rpc(rpcName, rpcArguments);
@@ -232,6 +242,44 @@ const handleRequest = withEdgeErrorReporting(FUNCTION_NAME, async (req) => {
             ? 404
             : 400,
       );
+    }
+
+    if (operation === "listSuggestions") {
+      const suggestions = listRecurringSuggestions(data);
+      if (suggestions.length === 0) {
+        return json({ success: true, data: { items: [] } });
+      }
+      // The logo and category icon of each one's latest payment.
+      const { data: identities, error: identityError } = await supabase.rpc(
+        "enrich_merchant_identity_items",
+        {
+          p_items: suggestions.map(({ transaction_ids, category }) => ({
+            id: transaction_ids[transaction_ids.length - 1],
+            category,
+          })),
+        },
+      );
+      if (identityError) {
+        // A card without its logo is still a card.
+        await reportRecurringFailure({
+          functionName: FUNCTION_NAME,
+          phase: "read_suggestion_merchants",
+          error: identityError,
+          status: 200,
+          code: "SERVER_ERROR",
+          refusal: false,
+          userId: actorUserId,
+        });
+      }
+      return json({
+        success: true,
+        data: {
+          items: suggestions.map((suggestion, index) => ({
+            ...identities?.[index],
+            ...suggestion,
+          })),
+        },
+      });
     }
 
     if (operation === "getSeries" || operation === "listSeries") {

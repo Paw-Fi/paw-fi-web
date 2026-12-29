@@ -9,7 +9,9 @@ export interface RecurringLifecycleOperation {
     | "stop_recurring_series_v1"
     | "replace_recurring_schedule_v1"
     | "complete_recurring_reminder_v1"
-    | "revise_recurring_reminder_completion_v1";
+    | "revise_recurring_reminder_completion_v1"
+    | "accept_recurring_suggestion_v1"
+    | "dismiss_recurring_suggestion_v1";
   args: Record<string, unknown>;
 }
 
@@ -20,6 +22,9 @@ const FREQUENCIES = new Set([
   "monthly",
   "yearly",
 ]);
+
+// A suggestion shows at most the last year or so, weekly.
+const MOST_SUGGESTION_PAYMENTS = 200;
 
 // The user a lifecycle command acts for. A signed-in app acts for its own
 // user; a body userId is ignored. The chat bots call with the internal key
@@ -43,6 +48,34 @@ export function recurringLifecycleRequest(
 ): RecurringLifecycleOperation | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const body = withoutSemiMonthly(input as Record<string, unknown>);
+  switch (body.operation) {
+    // There is no series yet: these name the payments the suggestion showed.
+    case "acceptSuggestion":
+    case "dismissSuggestion": {
+      const space = body.householdId == null ? null : uuid(body.householdId);
+      const payments = Array.isArray(body.transactionIds)
+        ? body.transactionIds.map(uuid)
+        : [];
+      if (
+        (body.householdId != null && !space) ||
+        payments.length < 1 ||
+        payments.length > MOST_SUGGESTION_PAYMENTS ||
+        payments.includes(null)
+      ) {
+        return null;
+      }
+      return {
+        rpc: body.operation === "acceptSuggestion"
+          ? "accept_recurring_suggestion_v1"
+          : "dismiss_recurring_suggestion_v1",
+        args: {
+          p_actor_user_id: actor,
+          p_household_id: space,
+          p_transaction_ids: payments,
+        },
+      };
+    }
+  }
   const series = uuid(body.recurringId);
   if (!series) return null;
 

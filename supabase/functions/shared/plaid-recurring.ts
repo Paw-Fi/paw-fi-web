@@ -201,7 +201,11 @@ export async function refreshPlaidRecurringTemplates(params: {
   await params.onStage?.("persist_templates");
   await persistPreparedPlaidRecurringTemplates({
     supabase: params.supabase,
-    candidates,
+    candidates: await withoutOwnSeries(
+      params.supabase,
+      params.userId,
+      candidates,
+    ),
   });
 
   if (providerResponseReceived) {
@@ -247,6 +251,30 @@ export async function refreshPlaidRecurringTemplates(params: {
     providerAvailable: providerResponseReceived,
     providerStreamCount,
   };
+}
+
+/**
+ * A bank stream that names a payment of a series the user manages is that
+ * series: a second one would ask for the same bill twice.
+ */
+async function withoutOwnSeries(
+  supabase: SupabaseClient,
+  userId: string,
+  candidates: PlaidRecurringTemplateCandidate[],
+): Promise<PlaidRecurringTemplateCandidate[]> {
+  const paymentsOf = (candidate: PlaidRecurringTemplateCandidate) =>
+    candidate.providerFields.transaction_ids as string[];
+  const ids = new Set(candidates.flatMap(paymentsOf));
+  if (ids.size === 0) return candidates;
+  const { data, error } = await supabase.rpc("bank_payments_in_own_series_v1", {
+    p_user_id: userId,
+    p_provider_transaction_ids: [...ids],
+  });
+  if (error) throw error;
+  const own = new Set<string>(data || []);
+  return candidates.filter(
+    (candidate) => !paymentsOf(candidate).some((id) => own.has(id)),
+  );
 }
 
 async function retireMissingGeneratedTemplates(params: {

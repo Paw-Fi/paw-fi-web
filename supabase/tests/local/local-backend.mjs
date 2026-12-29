@@ -237,10 +237,13 @@ try {
     const pgModule = process.env.MONEKO_TEST_PG_MODULE;
     if (pgModule) {
       await check("Native PostgreSQL contention and release fixtures", () => run(process.execPath, [
+        // The flags are for the tests that load Edge Functions.
+        "--experimental-strip-types", "--experimental-vm-modules",
         "--test", "--test-concurrency=1",
         "tests/bulk-transaction-edit.postgres.test.mjs",
         "tests/mobile-release-migrations.postgres.test.mjs",
         "tests/mobile-sync-concurrency.postgres.test.mjs",
+        "tests/recurring-suggestions-concurrency.postgres.test.mjs",
       ], {
         cwd: resolve(source, ".."),
         extraEnv: {

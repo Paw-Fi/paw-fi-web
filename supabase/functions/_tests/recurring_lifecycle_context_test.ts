@@ -29,6 +29,7 @@ Deno.test(
           data: {
             "series-1": {
               has_history: true,
+              can_delete: true,
               scheduled_elapsed: null,
               effective_terms: terms,
             },
@@ -42,7 +43,7 @@ Deno.test(
       "user-1",
       [series],
     ))!;
-    assertEquals(row.has_history, true);
+    assertEquals([row.has_history, row.can_delete], [true, true]);
     assertEquals(
       (row.recurrence_rule as Record<string, unknown>).effective_terms,
       terms,

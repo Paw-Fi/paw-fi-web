@@ -21,7 +21,9 @@ test("the internal key may only stop a series, for the user it names", () => {
   assert.equal(recurringLifecycleActor(session, { operation: "stop", recurringId, userId: recurringId }), actor);
   assert.equal(recurringLifecycleActor(session, { operation: "replace", recurringId }), actor);
   assert.equal(recurringLifecycleActor(internal, { operation: "stop", recurringId, userId: actor }), actor);
-  for (const operation of ["replace", "completeReminder", "editReminder", "undoReminder"]) {
+  for (const operation of [
+    "replace", "completeReminder", "editReminder", "undoReminder", "acceptSuggestion", "dismissSuggestion",
+  ]) {
     assert.equal(recurringLifecycleActor(internal, { operation, recurringId, userId: actor }), null);
   }
   assert.equal(recurringLifecycleActor(internal, { operation: "stop", recurringId }), null);
@@ -83,4 +85,25 @@ test("reminder edits and undo require the completion revision", () => {
   assert.equal(recurringLifecycleRequest({ ...body, operation: "editReminder" }, actor), null);
   assert.equal(
     recurringLifecycleRequest({ ...body, operation: "undoReminder", expectedUpdatedAt: "soon" }, actor), null);
+});
+
+test("the answer to a suggestion names the payments it showed and their Space, nothing else", () => {
+  const payments = [recurringId, replacementId];
+  const body = { transactionIds: payments, idempotencyKey: `suggestion:${recurringId}`, userId: "ignored", amount: 100 };
+  assert.deepEqual(recurringLifecycleRequest({ ...body, operation: "acceptSuggestion" }, actor), {
+    rpc: "accept_recurring_suggestion_v1",
+    args: { p_actor_user_id: actor, p_household_id: null, p_transaction_ids: payments },
+  });
+  assert.deepEqual(recurringLifecycleRequest({ ...body, operation: "dismissSuggestion", householdId: replacementId }, actor), {
+    rpc: "dismiss_recurring_suggestion_v1",
+    args: { p_actor_user_id: actor, p_household_id: replacementId, p_transaction_ids: payments },
+  });
+  for (const invalid of [
+    { transactionIds: undefined }, { transactionIds: [] }, { transactionIds: recurringId }, { transactionIds: [recurringId, "x"] },
+    { transactionIds: Array(201).fill(recurringId) },
+    // A Space that cannot be read is no Personal request.
+    { householdId: "not-a-uuid" }, { householdId: "" },
+  ]) {
+    assert.equal(recurringLifecycleRequest({ ...body, operation: "acceptSuggestion", ...invalid }, actor), null, JSON.stringify(invalid));
+  }
 });

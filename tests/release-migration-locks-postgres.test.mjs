@@ -20,6 +20,7 @@ const RECONNECT = "20261224103000_bank_reconnect_keeps_wallet.sql";
 const SPLITS = "20261226032000_splits_follow_space_members.sql";
 const SPLIT_REPAIR = "20261226032500_fit_existing_splits_to_members.sql";
 const EVERY_15_DAYS = "20261226070000_recurring_every_15_days_is_daily.sql";
+const SUGGESTIONS = "20261229100000_recurring_suggestions.sql";
 // Copies what is settled and switches the balance functions in one step, so no
 // settlement may read or write in between. It takes its Space locks first, like
 // a live request, and locks one table that nothing it does afterwards waits for.
@@ -282,6 +283,41 @@ test("the bank reconnect migration that stopped after its first step can run aga
     [
       { tgname: "bank_account_reconnect_uses_wallet_v1" },
       { tgname: "bank_account_removal_keeps_wallet_v1" },
+    ],
+  );
+});
+
+test("the recurring suggestions migration can run again after any of its steps", async (t) => {
+  const db = await fullSchema(t, { until: SUGGESTIONS });
+  const parts = transactionsOf(
+    await readFile(new URL(SUGGESTIONS, migrations), "utf8"),
+  );
+  for (let done = 1; done <= parts.length; done += 1) {
+    for (const part of parts.slice(0, done)) await db.exec(`${part}\ncommit;`);
+  }
+  assert.deepEqual(
+    await rows(
+      db,
+      `select conname as name, convalidated as checked from pg_constraint
+      where conname like '%confirmation_source_check' order by conname`,
+    ),
+    [
+      { name: "expenses_recurring_confirmation_source_check", checked: true },
+      {
+        name: "recurring_occurrences_confirmation_source_check",
+        checked: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    await rows(
+      db,
+      `select tgname as name from pg_trigger
+      where tgname in ('follow_linked_recurring_payment', 'forget_recurring_suggestion_dismissals') order by tgname`,
+    ),
+    [
+      { name: "follow_linked_recurring_payment" },
+      { name: "forget_recurring_suggestion_dismissals" },
     ],
   );
 });

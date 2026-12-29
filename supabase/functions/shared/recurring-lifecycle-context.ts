@@ -30,6 +30,7 @@ export async function withRecurringLifecycleContext(
     return {
       ...row,
       has_history: entry.has_history,
+      can_delete: entry.can_delete,
       scheduled_elapsed: entry.scheduled_elapsed,
       ...(Array.isArray(entry.effective_terms) && rule
         ? {

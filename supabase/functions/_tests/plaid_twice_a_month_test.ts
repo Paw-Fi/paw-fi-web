@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 // Bank detection saves a payment twice a month as daily x 15, under the key of
-// the series it saved before as semi_monthly.
+// the series it saved before as semi_monthly, and none for a series of the user.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { SupabaseClient } from "../shared/bank-sync.ts";
 import { refreshPlaidRecurringTemplates } from "../shared/plaid-recurring.ts";
@@ -13,7 +13,7 @@ const day = (offset: number) =>
 type Row = Record<string, unknown>;
 
 /** The expenses table as the sync uses it: ledger, stored series, writes. */
-function database(ledger: Row[], stored: Row[]) {
+function database(ledger: Row[], stored: Row[], ownPayments: string[] = []) {
   const inserted: Row[] = [];
   const updated: Row[] = [];
   const from = (table: string) => {
@@ -56,7 +56,11 @@ function database(ledger: Row[], stored: Row[]) {
   };
   const client = {
     from,
-    rpc: () => Promise.resolve({ data: 0, error: null }),
+    rpc: (name: string) =>
+      Promise.resolve({
+        data: name === "bank_payments_in_own_series_v1" ? ownPayments : 0,
+        error: null,
+      }),
   } as unknown as SupabaseClient;
   return { client, inserted, updated };
 }
@@ -157,6 +161,21 @@ Deno.test(
     assertEquals(next.updated[0].deleted_at, null);
   },
 );
+
+Deno.test("payments of a series the user made get no second one", async () => {
+  const ledger = [-47, -31, -16, -1].map(payment);
+  const saved = database(ledger, []);
+  await refresh(saved.client);
+
+  const own = database(ledger, [], ["payment-2"]);
+  await refresh(own.client);
+  assertEquals(own.inserted, []);
+
+  // One the sync saved before is left as it is, not retired.
+  const both = database(ledger, [saved.inserted[0]], ["payment-2"]);
+  await refresh(both.client);
+  assertEquals([both.inserted, both.updated], [[], []]);
+});
 
 Deno.test("a Plaid stream twice a month is saved as daily x 15", async () => {
   const originalFetch = globalThis.fetch;

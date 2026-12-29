@@ -9,8 +9,11 @@ import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
 const migrations = new URL("../supabase/migrations/", import.meta.url);
 
 const platform = `
-  create role anon nologin; create role authenticated nologin;
-  create role service_role nologin bypassrls;
+  do $$ begin
+    create role anon nologin; create role authenticated nologin;
+    create role service_role nologin bypassrls;
+  exception when duplicate_object then null; -- Roles belong to the whole server.
+  end $$;
   create schema extensions; create schema auth; create schema storage;
   create schema vault; create schema net; create schema cron;
   grant usage on schema public, auth, extensions, storage to anon, authenticated, service_role;
@@ -68,12 +71,17 @@ const platform = `
 export async function fullSchema(t, { until } = {}) {
   const db = new PGlite({ extensions: { pg_trgm, uuid_ossp } });
   t?.after(() => db.close());
+  await applySchema(db, { until });
+  return db;
+}
+
+/** The same in any empty database: PGlite, or a client of a real server. */
+export async function applySchema(db, { until } = {}) {
   await db.exec(platform);
   for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
     if (until && file >= until) break;
     await applyMigration(db, file);
   }
-  return db;
 }
 
 export async function applyMigration(db, file) {
