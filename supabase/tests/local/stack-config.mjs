@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 
 const portSettings = [
   ["api", "port"],
@@ -71,6 +72,10 @@ export const localEdgeSecretNames = {
   RESEND_API_KEY: "MONEKO_LOCAL_RESEND_API_KEY",
   RESEND_WEBHOOK_SECRET: "MONEKO_LOCAL_RESEND_WEBHOOK_SECRET",
   MONEKO_LOCAL_RESEND_STUB_URL: "MONEKO_LOCAL_RESEND_STUB_URL",
+  // Firebase: a synthetic service account with a key of its own. The staged
+  // functions send its pushes to the provider stub (redirectFirebase).
+  FIREBASE_PROJECT_ID: "MONEKO_LOCAL_FIREBASE_PROJECT_ID",
+  FIREBASE_SERVICE_ACCOUNT_JSON: "MONEKO_LOCAL_FIREBASE_SERVICE_ACCOUNT",
   // The legacy keys are retired. The staged functions read these two names
   // wherever the source names a legacy key variable (retireLegacyKeyNames),
   // and both hold a value no service accepts.
@@ -93,6 +98,15 @@ export function retireLegacyKeyNames(source) {
     staged = staged.replaceAll(name, retired);
   }
   return staged;
+}
+
+// Five functions name Google's two hosts for pushes. Their staged copies name
+// the provider stub instead, so no run can reach Firebase or a real phone.
+export function redirectFirebase(source, basePort) {
+  const stub = `http://host.docker.internal:${providerStubPort(basePort)}`;
+  return source
+    .replaceAll("https://oauth2.googleapis.com", stub)
+    .replaceAll("https://fcm.googleapis.com", stub);
 }
 
 // The stubs listen on the host loopback in the run's private port block
@@ -120,6 +134,18 @@ export function localSecretValues(basePort, random) {
     MONEKO_LOCAL_RESEND_API_KEY: `local-${random(24).toString("hex")}`,
     MONEKO_LOCAL_RESEND_WEBHOOK_SECRET: `whsec_${random(24).toString("base64")}`,
     MONEKO_LOCAL_RESEND_STUB_URL: `http://host.docker.internal:${providerStubPort(basePort)}`,
+    MONEKO_LOCAL_FIREBASE_PROJECT_ID: "moneko-local-push",
+    MONEKO_LOCAL_FIREBASE_SERVICE_ACCOUNT: JSON.stringify({
+      type: "service_account",
+      project_id: "moneko-local-push",
+      client_email: "push@moneko-local-push.invalid",
+      private_key_id: random(8).toString("hex"),
+      private_key: generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: "spki", format: "pem" },
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      }).privateKey,
+    }),
     MONEKO_LOCAL_RETIRED_KEY: `retired-legacy-key-${random(16).toString("hex")}`,
   };
 }

@@ -181,6 +181,11 @@ export const liveSuites = {
     "resend-inbound-webhook", "email-import-settings", "email-import-sender-verify", "email-import-review-inspect",
     "email-import-review-submit",
   ],
+  "reminder-pushes.local.mjs": [
+    "expense-daily-nudges", "households-send-push-notification", "households-process-notifications",
+    "households-register-device", "update-preferred-language", "update-preferred-timezone", "email-import-review-inspect",
+    "save-expense", "confirm-recurring-occurrence", "households-create-invite", "households-accept-invite",
+  ],
   // RPC-only; loads and removes ~300k synthetic rows, so it runs last.
   "pockets-performance.local.mjs": [],
 };
@@ -215,6 +220,13 @@ export const isolatedSuites = {
   ],
   "tests/invite-reminders-postgres.test.mjs": [
     "households-process-invite-reminders", "households-process-notifications", "households-send-push-notification",
+  ],
+  "tests/logging-reminders-postgres.test.mjs": [
+    "email-import-review-inspect", "expense-daily-nudges", "households-process-notifications",
+    "households-send-push-notification",
+  ],
+  "tests/recurring-confirm-push-postgres.test.mjs": [
+    "households-process-notifications", "households-send-push-notification",
   ],
   "tests/notification-localization.test.mjs": [
     "households-process-notifications", "households-send-nudge", "households-send-push-notification",

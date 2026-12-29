@@ -67,6 +67,33 @@ export function shouldSkipPushEvent(eventType: string) {
   return noPushEventTypes.has(eventType);
 }
 
+/**
+ * How long a push may wait for a phone that is off or offline. Firebase and
+ * Apple keep it for weeks unless told otherwise, and these are true only for a
+ * while: somebody who logged offline would be reminded when they reconnect.
+ */
+export function buildPushLifetime(
+  data: Record<string, string>,
+  now = Date.now(),
+) {
+  const hour = 60 * 60 * 1000;
+  const endsAt = (
+    {
+      log_expense_reminder: now + hour,
+      recurring_reminder: now + 12 * hour,
+      bank_sign_in_required: now + 8 * hour,
+      email_import_review_expiring: Date.parse(data.expires_at),
+    } as Record<string, number>
+  )[data.event_type];
+  if (!(endsAt > now)) return null;
+  const seconds = String(Math.floor((endsAt - now) / 1000));
+  return {
+    android: { ttl: `${seconds}s` },
+    apnsHeaders: { "apns-expiration": String(Math.floor(endsAt / 1000)) },
+    webpushHeaders: { TTL: seconds },
+  };
+}
+
 export function buildFcmDeliveryContent(
   title: string,
   body: string,
@@ -85,7 +112,14 @@ export function buildFcmDeliveryContent(
     };
   }
   const webData: Record<string, string> = { ...data, title, body };
-  return { data: webData, webpush: { data: webData } };
+  const lifetime = buildPushLifetime(data);
+  return {
+    data: webData,
+    webpush: {
+      data: webData,
+      ...(lifetime ? { headers: lifetime.webpushHeaders } : {}),
+    },
+  };
 }
 
 export function buildNotificationDeepLink(

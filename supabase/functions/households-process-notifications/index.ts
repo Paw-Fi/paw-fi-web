@@ -19,9 +19,10 @@ import {
 } from "../shared/invite-reminders.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
-import { getLocalTimeMinutes, isInQuietHours } from "../shared/timezone.ts";
+import { getLocalTimeMinutes } from "../shared/timezone.ts";
 import {
   buildFcmDeliveryContent,
+  buildPushLifetime,
   isServiceRoleRequest,
 } from "../shared/notification-delivery.ts";
 import { buildSpecialNotificationMessage } from "../shared/notification-special-messages.ts";
@@ -203,6 +204,7 @@ async function sendFCMv1Notification(
       typeof platform === "string" &&
       /^(web|webpush|web_push|browser)$/i.test(platform);
 
+    const lifetime = buildPushLifetime(data);
     const message = {
       message: {
         token: deviceToken,
@@ -211,6 +213,7 @@ async function sendFCMv1Notification(
         ),
         android: {
           priority: "high",
+          ...lifetime?.android,
           notification: {
             ...(data.event_type === "file_import_status" ? { tag: data.event_id } : {}),
             channel_id: androidNotificationChannelId,
@@ -223,6 +226,7 @@ async function sendFCMv1Notification(
         apns: {
           headers: {
             ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.event_id } : {}),
+            ...lifetime?.apnsHeaders,
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
             "apns-priority": "10",
@@ -598,15 +602,18 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           continue;
         }
 
+        let message = event;
         if (event.event_type === "recurring_reminder") {
           // Resolved, stopped, unscheduled or no-longer-authorized occurrences
-          // are not delivered; the database owns that decision.
-          const { data: deliverable, error: deliverableError } = await supabase
-            .rpc("is_recurring_reminder_deliverable_v1", {
+          // are not delivered; the database owns that decision, and knows their
+          // names. They are for the text only: the event is stored again below.
+          const { data: payments, error: paymentsError } = await supabase
+            .rpc("recurring_reminder_payments_v1", {
               p_event_id: event.id,
             });
-          if (deliverableError) throw deliverableError;
-          if (deliverable !== true) {
+          if (paymentsError) throw paymentsError;
+          message = { ...event, payload: { ...event.payload, payments } };
+          if (payments.length === 0) {
             await supabase
               .from("notification_events")
               .update({
@@ -625,7 +632,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         const targetUserId: string | null = event.user_id;
         const messageNow = new Date();
         const { data: messageData } = buildQueuedNotificationMessage(
-          event, "en", messageNow,
+          message, "en", messageNow,
         );
 
         if (event.event_type === "pockets_month_review") {
@@ -656,7 +663,9 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           case "split_settled":
           case "settlement_completed":
           case "file_import_status":
+          case "bank_sign_in_required":
           case "capture_plus_required":
+          case "email_import_review_expiring":
           case "expense_added":
           case "expense_edited":
           case "expense_deleted":
@@ -764,6 +773,8 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           );
         }
         if (
+          // Not about a Space: what they set for one does not apply.
+          !event.household_id ||
           event.event_type === "file_import_status" ||
           // Not a member yet: their settings in other Spaces do not apply.
           event.event_type === "invite_reminder_invitee"
@@ -814,8 +825,6 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           event.event_type === "income_added" ||
           event.event_type === "income_edited" ||
           event.event_type === "income_acknowledged";
-        const isLogExpenseReminder =
-          event.event_type === "log_expense_reminder";
 
         // Filter users by quiet hours (skip for immediate transaction events)
         const eligibleUserIds = userIds.filter((userId) => {
@@ -836,21 +845,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
 
           // Check quiet hours unless immediate transaction event
           if (!isImmediateTransactionEvent) {
-            if (isLogExpenseReminder) {
-              const quietStart = Number.isFinite(
-                  Number(event.payload?.quiet_start),
-                )
-                ? Number(event.payload.quiet_start)
-                : 22;
-              const quietEnd = Number.isFinite(Number(event.payload?.quiet_end))
-                ? Number(event.payload.quiet_end)
-                : 8;
-              const timezone = event.payload?.timezone as string | undefined;
-              const localMinutes = getLocalTimeMinutes(timezone, currentTime);
-              if (isInQuietHours(localMinutes, quietStart, quietEnd)) {
-                return false;
-              }
-            } else if (
+            if (
               prefs &&
               prefs.nudge_quiet_hours_start &&
               prefs.nudge_quiet_hours_end
@@ -941,7 +936,10 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
         let eventSentCount = 0;
         let eventFailedCount = 0;
 
-        const payloadData = event.payload &&
+        // A recurring reminder's message says all the apps read. Its payload can
+        // name more payments than a push has room for.
+        const payloadData = event.event_type !== "recurring_reminder" &&
+            event.payload &&
             typeof event.payload === "object" &&
             !Array.isArray(event.payload)
           ? Object.fromEntries(
@@ -971,7 +969,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
             row.user_id === device.user_id
           );
           const { title, body } = buildQueuedNotificationMessage(
-            event,
+            message,
             contact?.preferred_language,
             messageNow,
             contact?.preferred_timezone,
@@ -1019,6 +1017,7 @@ serve(withEdgeErrorReporting("households-process-notifications", async (req) => 
           .from("notification_events")
           .update({
             is_sent: delivered,
+            went_out: eventSentCount > 0,
             sent_at: delivered ? new Date().toISOString() : null,
             processing_started_at: null,
             error_message: eventFailedCount > 0
@@ -1216,7 +1215,9 @@ function buildQueuedNotificationMessage(
         event.payload.household_name || t("household")
       }"`;
       break;
+    case "bank_sign_in_required":
     case "capture_plus_required":
+    case "email_import_review_expiring":
     case "invite_reminder_inviter":
     case "invite_reminder_invitee":
     case "settlement_completed":
@@ -1350,7 +1351,6 @@ function buildQueuedNotificationMessage(
       const reminderMessage = buildLogExpenseReminderMessage(
         event.payload ?? {},
         language,
-        now,
       );
       title = reminderMessage.title;
       body = reminderMessage.body;

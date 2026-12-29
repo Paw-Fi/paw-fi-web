@@ -21,7 +21,9 @@ export function getSettlementNote(
 
 export function buildSpecialNotificationMessage(
   eventType:
+    | "bank_sign_in_required"
     | "capture_plus_required"
+    | "email_import_review_expiring"
     | "invite_reminder_inviter"
     | "invite_reminder_invitee"
     | "settlement_completed"
@@ -33,6 +35,33 @@ export function buildSpecialNotificationMessage(
   const householdName =
     (payload.household_name || t("your household")) as string;
   switch (eventType) {
+    // Without the bank's name, and without asking to sign in: this shows on a
+    // locked phone, and a push that asks for a bank login reads like fraud.
+    case "bank_sign_in_required":
+      return {
+        title: t("Reconnect your bank"),
+        body: t(
+          "The connection needs to be renewed so your transactions stay up to date.",
+        ),
+        data: {
+          deep_link: `moneko://bank-connections?connection_id=${
+            String(payload.connection_id || "")
+          }`,
+        },
+      };
+
+    case "email_import_review_expiring":
+      return {
+        title: t("Transactions waiting for your review"),
+        body: t(
+          "Some transactions from your email aren’t in Moneko yet. This review expires within a day.",
+        ),
+        data: {
+          expires_at: String(payload.expires_at || ""),
+          deep_link: `moneko://import-review/${String(payload.review_id || "")}`,
+        },
+      };
+
     case "capture_plus_required": {
       const captureSource = String(payload.capture_source || "");
       const feature = captureSource === "ios_wallet_shortcut"

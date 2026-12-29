@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { loopbackDockerArgs } from "../supabase/tests/local/loopback-docker.mjs";
 import { edgeInventory, liveSuites } from "../supabase/tests/local/backend-inventory.mjs";
 import {
   isolatedConfig, isolatedEnvironment, localConnections, localEdgeSecretNames, localSecretValues, plaidStubPort,
-  retiredLegacyKeyNames, retireLegacyKeyNames,
+  redirectFirebase, retiredLegacyKeyNames, retireLegacyKeyNames,
 } from "../supabase/tests/local/stack-config.mjs";
 
 const config = await readFile(new URL("../supabase/config.toml", import.meta.url), "utf8");
@@ -74,6 +74,23 @@ test("staged functions cannot read a working legacy key", () => {
   }
   const value = localSecretValues(41000, randomBytes).MONEKO_LOCAL_RETIRED_KEY;
   assert(value.startsWith("retired-legacy-key-"), "not a key of either kind");
+});
+
+test("no staged function can reach Firebase", async () => {
+  const functions = new URL("../supabase/functions/", import.meta.url);
+  const sources = await Promise.all((await readdir(functions, { recursive: true }))
+    .filter((name) => name.endsWith(".ts") && !name.startsWith("_"))
+    .map((name) => readFile(new URL(name, functions), "utf8")));
+  const senders = sources.filter((source) => source.includes("auth/firebase.messaging"));
+  assert.equal(senders.length, 5);
+  for (const source of senders) {
+    const staged = redirectFirebase(source, 41000);
+    assert.doesNotMatch(staged, /(oauth2|fcm)\.googleapis\.com/);
+    assert(staged.includes('fetch("http://host.docker.internal:41010/token"'));
+    assert(staged.includes("`http://host.docker.internal:41010/v1/projects/"));
+  }
+  const { MONEKO_LOCAL_FIREBASE_SERVICE_ACCOUNT: first } = localSecretValues(41000, randomBytes);
+  assert.notEqual(first, localSecretValues(41000, randomBytes).MONEKO_LOCAL_FIREBASE_SERVICE_ACCOUNT, "a key of its own per run");
 });
 
 test("only the runner's allocated loopback API and database URLs are accepted", () => {

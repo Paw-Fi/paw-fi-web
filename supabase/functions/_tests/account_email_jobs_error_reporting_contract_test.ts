@@ -76,11 +76,13 @@ Deno.test("financial reset storage cleanup failure is reported", async () => {
   assertStringIncludes(code, '"CLEANUP_JOB_NOT_CLAIMABLE" },\n      409');
 });
 
-Deno.test("daily nudges report degraded inputs once per run", async () => {
+// tests/logging-reminders-postgres.test.mjs runs the failure itself.
+Deno.test("each kind of daily reminder reports its own failure", async () => {
   const code = await source("expense-daily-nudges");
-  assertStringIncludes(code, '"NUDGE_INPUTS_DEGRADED"');
-  assertStringIncludes(code, "lastExpenseFailedChunks++");
-  assertStringIncludes(code, "reminderStatsFailedChunks++");
+  assertStringIncludes(code, '"LOG_REMINDERS_NOT_QUEUED"');
+  assertStringIncludes(code, '"BANK_REMINDERS_NOT_QUEUED"');
+  assertStringIncludes(code, '"IMPORT_REVIEW_REMINDERS_NOT_QUEUED"');
+  assertStringIncludes(code, "reportEdgeFunctionError({");
 });
 
 Deno.test("send-email logs no recipient addresses", async () => {

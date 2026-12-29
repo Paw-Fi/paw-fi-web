@@ -523,6 +523,7 @@ serve(withEdgeErrorReporting("households-send-nudge", async (req) => {
         failed_count: failedCount,
       },
       is_sent: sentCount > 0,
+      went_out: sentCount > 0,
       sent_at: sentCount > 0 ? new Date().toISOString() : null,
     });
 

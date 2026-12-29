@@ -59,10 +59,10 @@ Deno.test("Task 13: delivery rechecks resolved reminders before push", () => {
     notificationWorker,
     'event.event_type === "recurring_reminder"',
   );
-  // The database decides whether the occurrence is still due and unresolved.
+  // The database decides which occurrences are still due and unresolved.
   assertStringIncludes(
     notificationWorker,
-    '.rpc("is_recurring_reminder_deliverable_v1"',
+    '.rpc("recurring_reminder_payments_v1"',
   );
   assertStringIncludes(
     notificationWorker,

@@ -10,7 +10,7 @@ import {
   buildEmailImportReviewItem,
   buildEmailImportReviewSource,
   emailImportDestinationAction,
-  hashEmailImportReviewToken,
+  emailImportReviewAccess,
   isEmailImportDestinationAvailable,
   isValidReviewToken,
 } from "../shared/email-import-review.ts";
@@ -35,13 +35,18 @@ serve(withEdgeErrorReporting("email-import-review-inspect", async (request) => {
   }
   try {
     const body = await readBoundedJson(request, MAX_REQUEST_BYTES);
-    if (!body || !isUuid(body?.reviewId) || !isValidReviewToken(body?.token)) {
+    if (
+      !body ||
+      !isUuid(body?.reviewId) ||
+      (body.token != null && !isValidReviewToken(body.token))
+    ) {
       return invalidResponse(headers);
     }
     const supabase = createClient(url, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const tokenHash = await hashEmailImportReviewToken(body.token);
+    const access = await emailImportReviewAccess(request, supabase, body.token);
+    if (!access) return invalidResponse(headers, 401);
     const { error: cleanupError } = await supabase.rpc(
       "expire_email_import_review_evidence",
     );
@@ -52,11 +57,11 @@ serve(withEdgeErrorReporting("email-import-review-inspect", async (request) => {
         "id, email_import_event_id, user_id, status, version, expires_at, completed_at, declined_at, last_error",
       )
       .eq("id", body.reviewId)
-      .eq("token_hash", tokenHash)
+      .eq(...access)
       .maybeSingle();
     if (reviewError) throw reviewError;
     if (!review) return invalidResponse(headers);
-    // The stored owner of the review whose token the caller presented.
+    // The stored owner of the review.
     recordEdgeErrorAffectedUser(review.user_id);
     if (
       new Date(review.expires_at).getTime() <= Date.now() &&

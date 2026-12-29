@@ -27,6 +27,7 @@ function database({
   importContext = { accountId: eurWallet }, items, rejectExpense, crashOnSavedStatus, holdFirstInsert,
   memberships = [], spaces = [], leaveSpaceOnClaim, expenses = [], otherMembers = [], failHouseholdsRead,
   failRead, // (request) => true answers that round trip with a database error
+  sessions = {}, // bearer token => user id
 } = {}) {
   const token = randomBytes(32).toString("base64url");
   const review = {
@@ -66,6 +67,10 @@ function database({
   function answer(request) {
     if (failRead?.(request)) return { data: null, error: { code: "08006", message: "connection failure" } };
     const { kind, name, operation, filters, single } = request;
+    if (kind === "auth") {
+      const id = sessions[request.token];
+      return { data: { user: id ? { id } : null }, error: id ? null : { message: "invalid JWT" } };
+    }
     if (kind === "rpc") {
       if (name === "claim_email_import_review") {
         const row = tables.email_import_reviews.find((r) => r.id === request.args.p_review_id &&
@@ -157,9 +162,10 @@ async function submitter(state) {
       "shared/edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
     },
   });
-  return async (body) => {
+  return async (body, session) => {
     const response = await handler(new Request("https://example.invalid/email-import-review-submit", {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "POST",
+      headers: { "content-type": "application/json", ...(session ? { Authorization: `Bearer ${session}` } : {}) },
       body: JSON.stringify({ reviewId: state.review.id, token: state.token, version: 1, ...body }),
     }));
     return { status: response.status, body: await response.json() };
@@ -643,6 +649,32 @@ test("an expired review or the wrong token saves nothing", async () => {
   state.tables.email_import_reviews[0].expires_at = new Date(Date.now() - 1000).toISOString();
   assert.deepEqual((await submit(body)).body, { status: "invalid" });
   assert.deepEqual(state.tables.expenses, []);
+});
+
+test("without the secret of the email, a review saves for its signed-in owner and for nobody else", async () => {
+  const state = database({
+    items: [bakery], sessions: { owner: userId, other: randomUUID() }, crashOnSavedStatus: true,
+  });
+  const submit = await submitter(state);
+  const answers = { ...decide(state.tables, [["issue:0:EUR"]]), token: undefined };
+  const refused = async (...args) => {
+    const { status, body } = await submit(...args);
+    assert.deepEqual(body, { status: "invalid" });
+    return status;
+  };
+  assert.equal(await refused(answers), 401, "not signed in");
+  assert.equal(await refused(answers, "ended"), 401, "a session that has ended");
+  assert.equal(await refused(answers, "other"), 404, "somebody else's review");
+  // A secret decides on its own, also for the owner.
+  const wrong = { ...answers, token: randomBytes(32).toString("base64url") };
+  assert.equal(await refused(wrong, "owner"), 404);
+  assert.deepEqual(state.tables.expenses, []);
+
+  // Interrupted after the save: the owner can finish it, and it is saved once.
+  assert.equal((await submit(answers, "owner")).status, 503);
+  const reply = await submit(answers, "owner");
+  assert.deepEqual([reply.status, reply.body.status], [200, "completed"]);
+  assert.equal(state.tables.expenses.length, 1);
 });
 
 // Error reporting: a server failure is reported once, with its cause, and

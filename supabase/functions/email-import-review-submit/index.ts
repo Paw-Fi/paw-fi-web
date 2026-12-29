@@ -16,7 +16,7 @@ import {
   EMAIL_IMPORT_PERSONAL_DESTINATION,
   EMAIL_IMPORT_REVIEW_MAX_ITEMS,
   emailImportDestinationAction,
-  hashEmailImportReviewToken,
+  emailImportReviewAccess,
   isEmailImportDestinationAvailable,
   loadEmailImportSpaceIsPortfolio,
   loadSavedEmailImportRows,
@@ -65,7 +65,7 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
     if (
       !body ||
       !isUuid(body?.reviewId) ||
-      !isValidReviewToken(body?.token) ||
+      (body.token != null && !isValidReviewToken(body.token)) ||
       !Number.isInteger(body?.version) ||
       !Array.isArray(body?.decisions) ||
       body.decisions.length > MAX_REVIEW_ITEMS ||
@@ -80,18 +80,21 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
     const supabase = createClient(url, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const tokenHash = await hashEmailImportReviewToken(body.token);
+    const access = await emailImportReviewAccess(request, supabase, body.token);
+    if (!access) return invalid(headers, 401);
     const { data: existing, error: existingError } = await supabase
       .from("email_import_reviews")
-      .select("id, email_import_event_id, user_id, status, version, expires_at")
+      .select(
+        "id, email_import_event_id, user_id, token_hash, status, version, expires_at",
+      )
       .eq("id", body.reviewId)
-      .eq("token_hash", tokenHash)
+      .eq(...access)
       .maybeSingle();
     if (existingError) throw existingError;
     if (!existing || new Date(existing.expires_at).getTime() <= Date.now()) {
       return invalid(headers);
     }
-    // The stored owner of the review whose token the caller presented.
+    // The stored owner of the review.
     recordEdgeErrorAffectedUser(existing.user_id);
     if (["completed", "declined", "failed"].includes(existing.status)) {
       return inspectTerminal(supabase, existing.id, headers);
@@ -188,7 +191,7 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
 
     const { data: claimed, error: claimError } = await supabase.rpc("claim_email_import_review", {
       p_review_id: existing.id,
-      p_token_hash: tokenHash,
+      p_token_hash: existing.token_hash,
       p_version: body.version,
     });
     if (claimError) throw claimError;
@@ -206,7 +209,7 @@ serve(withEdgeErrorReporting("email-import-review-submit", async (request) => {
     claimedContext = {
       supabase,
       reviewId: existing.id,
-      tokenHash,
+      tokenHash: existing.token_hash,
       attemptCount: claimedAttemptCount,
       userId: existing.user_id,
       householdId: importContext.householdId,

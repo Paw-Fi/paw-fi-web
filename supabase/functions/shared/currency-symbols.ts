@@ -145,3 +145,29 @@ export function formatMoney(
   const symbol = getCurrencySymbol(currencyCode);
   return `${symbol}${formatMoneyNumber(cents, currencyCode)}`;
 }
+
+/**
+ * An amount as the apps show it in a list: their symbol, written the way the
+ * reader's language does ("$12.99", "12,99 €"), and a whole one without
+ * decimals. A currency nobody knows, as in old rows, follows as it is stored.
+ */
+export function formatLocalizedMoney(
+  cents: number,
+  currencyCode: string | null | undefined,
+  locale: string,
+): string {
+  const code = currencyCode?.trim().toUpperCase() ?? "";
+  if (!Intl.supportedValuesOf("currency").includes(code)) {
+    return `${(cents / 100).toLocaleString(locale)} ${code}`.trim();
+  }
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: code,
+    trailingZeroDisplay: "stripIfInteger",
+  })
+    .formatToParts(cents / 100)
+    .map(({ type, value }) =>
+      type === "currency" ? CURRENCY_SYMBOLS[code] ?? value : value
+    )
+    .join("");
+}

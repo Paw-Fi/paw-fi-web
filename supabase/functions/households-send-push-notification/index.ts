@@ -27,11 +27,12 @@ import {
 } from "../shared/invite-reminders.ts";
 import { buildLogExpenseReminderMessage } from "../shared/log-expense-reminder.ts";
 import { buildRecurringReminderNotification } from "../shared/recurring-reminder-notification.ts";
-import { getLocalTimeMinutes, isInQuietHours } from "../shared/timezone.ts";
+import { getLocalTimeMinutes } from "../shared/timezone.ts";
 import { resolveUserDisplayName as resolveEmailDisplayName } from "../shared/user-display-name.ts";
 import {
   buildFcmDeliveryContent,
   buildNotificationDeepLink,
+  buildPushLifetime,
   isServiceRoleRequest,
   shouldSkipPushEvent,
 } from "../shared/notification-delivery.ts";
@@ -161,6 +162,7 @@ interface FCMv1Message {
     data?: Record<string, string>;
     android?: {
       priority: string;
+      ttl?: string;
       notification: {
         sound: string;
         color?: string;
@@ -531,12 +533,14 @@ async function sendFCMv1Notification(
       isWeb,
       imageUrl,
     );
+    const lifetime = buildPushLifetime(data);
     const message: FCMv1Message = {
       message: {
         token: deviceToken,
         ...deliveryContent,
         android: {
           priority: "high",
+          ...lifetime?.android,
           notification: {
             sound: "default",
             // Brand accent color (affects small icon/accents on many Android versions)
@@ -551,6 +555,7 @@ async function sendFCMv1Notification(
         apns: {
           headers: {
             ...(data.event_type === "file_import_status" ? { "apns-collapse-id": data.notification_id } : {}),
+            ...lifetime?.apnsHeaders,
             "apns-topic": iosBundleId,
             "apns-push-type": "alert",
             "apns-priority": "10",
@@ -971,7 +976,6 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       event_type === "income_added" ||
       event_type === "income_edited" ||
       event_type === "income_acknowledged";
-    const isLogExpenseReminder = event_type === "log_expense_reminder";
 
     // Get user's notification preferences
     let prefsQuery = supabase
@@ -1022,38 +1026,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
 
     // Check quiet hours (skip for immediate transaction events)
     if (!isImmediateTransactionEvent) {
-      if (isLogExpenseReminder) {
-        const now = new Date();
-        const quietStart = Number.isFinite(Number(payload.quiet_start))
-          ? Number(payload.quiet_start)
-          : 22;
-        const quietEnd = Number.isFinite(Number(payload.quiet_end))
-          ? Number(payload.quiet_end)
-          : 8;
-        const timezone = payload.timezone as string | undefined;
-        const localMinutes = getLocalTimeMinutes(timezone, now);
-        if (isInQuietHours(localMinutes, quietStart, quietEnd)) {
-          console.log(
-            "[send-push] Log expense reminder in quiet hours, will retry later",
-          );
-          await supabase
-            .from("notification_events")
-            .update({
-              retry_count: 1,
-              last_retry_at: new Date().toISOString(),
-              processing_started_at: null,
-            })
-            .eq("id", notification_event_id);
-
-          return new Response(
-            JSON.stringify({ success: true, skipped: "Quiet hours" }),
-            {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            },
-          );
-        }
-      } else if (
+      if (
         prefs &&
         prefs.nudge_quiet_hours_start &&
         prefs.nudge_quiet_hours_end
@@ -1203,27 +1176,17 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         payload?.expense_data?.expense_id) as string;
       recipientSplit = await getRecipientSplitContext(expId, user_id);
     }
-    const hydratedPayload =
-      event_type === "settlement_completed" || event_type === "split_settled"
-        ? await enrichSettlementPayload(payload, household_id)
-        : payload;
-    const notificationMessage = buildNotificationMessage(
-      event_type,
-      hydratedPayload,
-      recipientSplit,
-      contact?.preferred_language,
-      contact?.preferred_timezone,
-    );
 
     if (event_type === "recurring_reminder") {
       // Resolved, stopped, unscheduled or no-longer-authorized occurrences are
-      // not delivered; the database owns that decision.
-      const { data: deliverable, error: deliverableError } = await supabase
-        .rpc("is_recurring_reminder_deliverable_v1", {
+      // not delivered; the database owns that decision, and knows their names.
+      const { data: payments, error: paymentsError } = await supabase
+        .rpc("recurring_reminder_payments_v1", {
           p_event_id: notification_event_id,
         });
-      if (deliverableError) throw deliverableError;
-      if (deliverable !== true) {
+      if (paymentsError) throw paymentsError;
+      payload.payments = payments;
+      if (payments.length === 0) {
         await supabase
           .from("notification_events")
           .update({
@@ -1245,6 +1208,18 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
         );
       }
     }
+
+    const hydratedPayload =
+      event_type === "settlement_completed" || event_type === "split_settled"
+        ? await enrichSettlementPayload(payload, household_id)
+        : payload;
+    const notificationMessage = buildNotificationMessage(
+      event_type,
+      hydratedPayload,
+      recipientSplit,
+      contact?.preferred_language,
+      contact?.preferred_timezone,
+    );
 
     if (isInviteReminder(event_type)) {
       const delivery = await getInviteReminderDelivery(
@@ -1323,6 +1298,7 @@ serve(withEdgeErrorReporting("households-send-push-notification", async (req: Re
       .from("notification_events")
       .update({
         is_sent: delivered,
+        went_out: sentCount > 0,
         sent_at: delivered ? new Date().toISOString() : null,
         processing_started_at: null,
         delivery_error:
@@ -1826,7 +1802,9 @@ function buildNotificationMessage(
       };
     }
 
+    case "bank_sign_in_required":
     case "capture_plus_required":
+    case "email_import_review_expiring":
     case "invite_reminder_inviter":
     case "invite_reminder_invitee":
     case "settlement_completed":

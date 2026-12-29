@@ -1152,102 +1152,62 @@ test("contracts: recurrence projection and \"is scheduled\" agree on month-end, 
   assert.deepEqual(excluded, { projected: ["2026-01-31", "2026-03-31", "2026-04-30", "2026-05-31"], scheduled: true });
 });
 
-// Overdue-confirmation nudges are queued by the scheduler's SQL job with an
-// explicit "now", so each recipient's own local clock can be fixed exactly.
-const enqueueNudges = (instant) => sqlJson(`select public.enqueue_recurring_overdue_confirmation_nudges_v1(${literal(instant)}::timestamptz) as created`);
-const nudgeEvents = (seriesIds) => sqlJson(`select id, user_id, household_id, is_sent, delivery_error,
-    payload ->> 'expense_id' as series, payload ->> 'occurrence_date' as day, (payload ->> 'stage')::int as stage,
-    payload ->> 'phase' as phase, (payload ->> 'amount_cents')::int as amount, payload ->> 'currency' as currency,
-    payload ->> 'deep_link' as deep_link, payload ->> 'expires_at' as expires_at
-  from public.notification_events
-  where event_type = 'recurring_reminder' and payload ->> 'expense_id' = any(array[${seriesIds.map(literal).join(",")}])
-  order by created_at, id`);
-const nudgeLedger = (seriesIds) => sqlJson(`select expense_id, occurrence_date::text as day, recipient_user_id, stage::int as stage
-  from public.recurring_overdue_nudges_sent where expense_id = any(array[${seriesIds.map(literal).join(",")}]::uuid[])`);
-const deliverable = async (eventId) => {
-  const out = await sql(`begin; select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-    select public.is_recurring_reminder_deliverable_v1(${literal(eventId)}); commit;`);
-  return out.split("\n").map((line) => line.trim()).filter((line) => line === "t" || line === "f").at(-1) === "t";
-};
+// Pushes about late payments are queued by the scheduler's SQL job with an
+// explicit "now", so each recipient's own local clock can be fixed exactly. How
+// they are sent is in reminder-pushes.local.mjs.
+const enqueueNudges = (instant) => sql(`select public.enqueue_recurring_overdue_confirmation_nudges_v1(${literal(instant)}::timestamptz)`);
 
-test("regression: overdue-confirmation nudges reach each Space member on their own local clock, once, and never for a resolved slot", { timeout: 300_000 }, async () => {
-  const owner = await actor();
-  const member = await actor();
-  const solo = await actor();
-  await ok(owner, "update-preferred-timezone", { timezone: "Asia/Kolkata" });
-  await ok(member, "update-preferred-timezone", { timezone: "America/New_York" });
-  await ok(solo, "update-preferred-timezone", { timezone: "UTC" });
+test("regression: late payments are asked about once a day per Space, on each member's own clock, and never for a resolved slot", { timeout: 300_000 }, async () => {
+  const people = [];
+  for (const timezone of ["Asia/Kolkata", "America/New_York", "UTC"]) {
+    const who = await actor();
+    await ok(who, "update-preferred-timezone", { timezone });
+    await ok(who, "households-register-device", { push_token: `synthetic-token-${randomUUID()}`, platform: "ios" });
+    people.push(who);
+  }
+  const [owner, member, solo] = people;
   const householdId = await sharedSpace(owner, [member]);
   const day = "2026-11-10";
   const bill = { anchor: day, end: day, amount: 10 };
   const mine = await series(owner, bill);
+  const older = await series(owner, { anchor: "2026-11-08", end: "2026-11-08", amount: 10 });
   const theirs = await series(solo, bill);
   const shared = await series(owner, { ...bill, householdId });
-  const ids = [mine.id, theirs.id, shared.id];
-  const summary = async () => (await nudgeEvents(ids)).map(({ series: id, user_id, stage }) =>
-    `${[mine.id, theirs.id, shared.id].indexOf(id)}:${[owner.id, member.id, solo.id].indexOf(user_id)}:${stage}`).sort();
-  const ledgerSummary = async () => (await nudgeLedger(ids)).map(({ expense_id, recipient_user_id, stage }) =>
-    `${ids.indexOf(expense_id)}:${[owner.id, member.id, solo.id].indexOf(recipient_user_id)}:${stage}`).sort();
+  const names = Object.fromEntries(Object.entries({ mine, older, theirs, shared }).map(([name, { id }]) => [id, name]));
+  // Each queued push, and what it would say if it were sent now.
+  const pushes = async () => (await sqlJson(`select user_id, household_id, public.recurring_reminder_payments_v1(id) as payments
+    from public.notification_events
+    where event_type = 'recurring_reminder' and user_id in (${people.map(({ id }) => literal(id)).join(",")})
+    order by created_at, household_id nulls first, user_id`)).map(({ user_id, household_id, payments }) => [
+    ["owner", "member", "solo"][people.findIndex(({ id }) => id === user_id)],
+    household_id === null ? "personal" : household_id === householdId ? "space" : household_id,
+    payments.map(({ expense_id, occurrence_date }) => `${names[expense_id]} ${occurrence_date.slice(5)}`).join(", "),
+  ]);
+  const [ownerPersonal, ownerSpace] = [["owner", "personal", "mine 11-10, older 11-08"], ["owner", "space", "shared 11-10"]];
 
-  // 03:40Z is 09:10 on the 11th in Kolkata: the day after the due date, inside
-  // the first nudge's 30-minute window. New York (22:40 on the 10th) and UTC
+  // 03:40Z is 09:10 on the 11th in Kolkata. New York (22:40 on the 10th) and UTC
   // (03:40) have not reached 09:00 on the 11th.
   await enqueueNudges("2026-11-11T03:40:00Z");
-  assert.deepEqual(await summary(), ["0:0:1", "2:0:1"]);
-  const [personal] = (await nudgeEvents([mine.id]));
-  assert.deepEqual([personal.user_id, personal.household_id, personal.phase, personal.day, personal.amount, personal.currency, personal.is_sent],
-    [owner.id, null, "overdue", day, 1000, "EUR", false]);
-  assert.equal(personal.deep_link, `moneko://recurring/${mine.id}?occurrence_date=${day}`);
-  // 09:00 on the 11th in Kolkata (03:30Z) plus the one-day delivery window.
-  assert.equal(Date.parse(personal.expires_at), Date.parse("2026-11-12T03:30:00Z"));
-  assert.equal((await nudgeEvents([shared.id]))[0].household_id, householdId);
-
-  // The same instant, or later in the same window, queues nothing again.
-  const queued = await ledgerSummary();
+  assert.deepEqual(await pushes(), [ownerPersonal, ownerSpace]);
+  // The same instant, or later in the same half hour, queues nothing again.
   await enqueueNudges("2026-11-11T03:40:00Z");
   await enqueueNudges("2026-11-11T03:49:00Z");
-  assert.deepEqual([await summary(), await ledgerSummary()], [["0:0:1", "2:0:1"], queued]);
+  assert.deepEqual(await pushes(), [ownerPersonal, ownerSpace]);
 
-  // 09:10 in UTC: only the UTC owner. The Kolkata owner's window closed hours ago
-  // and is not replayed.
+  // 09:10 in UTC, then in New York (UTC-5 after the November change).
   await enqueueNudges("2026-11-11T09:10:00Z");
-  assert.deepEqual(await summary(), ["0:0:1", "1:2:1", "2:0:1"]);
-  // 09:10 in New York (UTC-5 after the November change): the Space member only.
   await enqueueNudges("2026-11-11T14:10:00Z");
-  assert.deepEqual(await summary(), ["0:0:1", "1:2:1", "2:0:1", "2:1:1"]);
-  const memberNudge = (await nudgeEvents([shared.id])).find(({ user_id }) => user_id === member.id);
-  assert.equal(Date.parse(memberNudge.expires_at), Date.parse("2026-11-12T14:00:00Z"));
-  assert.equal(await deliverable(memberNudge.id), true);
+  const [solos, members] = [["solo", "personal", "theirs 11-10"], ["member", "space", "shared 11-10"]];
+  assert.deepEqual(await pushes(), [ownerPersonal, ownerSpace, solos, members]);
 
-  // Resolving a slot withdraws its queued nudges and no later stage is queued for it.
+  // A resolved payment is not named any more, and what only it was about says
+  // nothing. On the third day only the open one is asked about.
   await ok(owner, "confirm-recurring-occurrence", confirmation(mine.id, day, { amount: 10 }));
   await ok(solo, "skip-recurring-occurrence", { recurringId: theirs.id, scheduledOccurrenceDate: day });
-  assert.deepEqual(await summary(), ["2:0:1", "2:1:1"]);
-
-  // Three days after the due date, Kolkata 09:10 on the 13th: the unresolved Space
-  // slot's earlier nudges are settled as expired, the third-day nudge is queued.
-  await enqueueNudges("2026-11-13T03:40:00Z");
-  await enqueueNudges("2026-11-13T09:10:00Z");
-  await enqueueNudges("2026-11-13T14:10:00Z");
-  assert.deepEqual(await summary(), ["2:0:1", "2:0:3", "2:1:1", "2:1:3"]);
-  const sharedEvents = await nudgeEvents([shared.id]);
-  for (const stage of [1]) {
-    for (const event of sharedEvents.filter((item) => item.stage === stage)) {
-      assert.deepEqual([event.is_sent, event.delivery_error], [true, "Recurring confirmation nudge expired before delivery"]);
-    }
-  }
-  const third = sharedEvents.filter(({ stage }) => stage === 3);
-  assert(third.every(({ is_sent }) => is_sent === false));
-  assert.deepEqual(await ledgerSummary(), ["0:0:1", "1:2:1", "2:0:1", "2:0:3", "2:1:1", "2:1:3"]);
-  const before = await ledgerSummary();
-  for (const instant of ["2026-11-13T03:40:00Z", "2026-11-13T14:10:00Z"]) await enqueueNudges(instant);
-  assert.deepEqual([await summary(), await ledgerSummary()], [["2:0:1", "2:0:3", "2:1:1", "2:1:3"], before]);
-
-  // Delivery re-checks authorization: a member who left is no longer nudged.
-  const [ownerThird, memberThird] = ["owner", "member"].map((who) => third.find(({ user_id }) => user_id === (who === "owner" ? owner.id : member.id)));
-  assert.deepEqual([await deliverable(ownerThird.id), await deliverable(memberThird.id)], [true, true]);
-  unwrap(await owner.client.from("household_members").delete().eq("household_id", householdId).eq("user_id", member.id));
-  assert.deepEqual([await deliverable(ownerThird.id), await deliverable(memberThird.id)], [true, false]);
+  const afterwards = [["owner", "personal", "older 11-08"], ownerSpace, ["solo", "personal", ""], members];
+  assert.deepEqual(await pushes(), afterwards);
+  for (const instant of ["2026-11-13T03:40:00Z", "2026-11-13T09:10:00Z", "2026-11-13T14:10:00Z"]) await enqueueNudges(instant);
+  assert.deepEqual(await pushes(), [...afterwards, ownerSpace, members]);
 });
 
 test("regression: editing the amount of a Shared Space template with a template split re-splits future slots only", { timeout: 300_000 }, async () => {

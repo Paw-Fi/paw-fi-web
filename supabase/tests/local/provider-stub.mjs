@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { createServer } from "node:http";
 
-// Deterministic stand-in for the model (Vertex AI generateContent) and Resend
-// HTTP APIs, for live suites only. The runner stages a synthetic service
+// Deterministic stand-in for the model (Vertex AI generateContent), Resend and
+// Firebase HTTP APIs, for live suites only. The runner stages a synthetic service
 // account, GEMINI/RESEND keys, a Resend webhook secret and
 // MONEKO_LOCAL_AI_STUB_URL / MONEKO_LOCAL_RESEND_STUB_URL =
 // http://host.docker.internal:<port>; shared/vertex-ai-chat.ts and
-// shared/resend-api.ts accept those URLs only inside the local stack. The stub
+// shared/resend-api.ts accept those URLs only inside the local stack. Functions
+// that send pushes are staged with this address in place of Google's. The stub
 // listens on the host loopback, never on an external interface.
 //
 // Model requests are answered structurally (by the tool or reply shape the
@@ -24,10 +25,12 @@ import { createServer } from "node:http";
 //   stub.resend.inbound({ text, sentBy, attachments: [{ filename, contentType, body }] }) -> email_id
 //                                                    // sentBy: the domain whose checks passed, null for none
 //   stub.resend.failNextSend(422);  stub.resend.sent  // POST /emails bodies
+//   stub.firebase.isDown = true;  stub.firebase.sent  // messages it accepted
 //   const headers = stub.sign(rawBody);              // svix headers for the inbound webhook
 //   await stub.close();
 
 const MODEL_BEARER = "moneko-local-ai-stub"; // shared/vertex-ai-chat.ts LOCAL_AI_STUB_ACCESS_TOKEN
+const PUSH_BEARER = "moneko-local-firebase-stub"; // what /token hands out
 const MARKER_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 const ACTOR_DOMAIN = "example.test"; // of every From address in these suites
@@ -55,6 +58,8 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
   assert(resendKey && webhookSecret?.startsWith("whsec_"), "the runner stages synthetic Resend credentials");
   assert(Number.isInteger(port) && port > 1024, "the runner allocates the provider stub port");
   const origin = `http://host.docker.internal:${port}`;
+  const pushAccount = JSON.parse(process.env.MONEKO_LOCAL_FIREBASE_SERVICE_ACCOUNT);
+  const pushKey = createPublicKey(pushAccount.private_key);
 
   const scripts = new Map();
   const inbound = new Map();
@@ -63,6 +68,7 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
   const unhandled = [];
   const sent = [];
   const sendFailures = [];
+  const firebase = { sent: [], isDown: false };
 
   const sameSecret = (left, right) => {
     const a = Buffer.from(String(left ?? ""));
@@ -129,6 +135,19 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
           requests.push({ kind: answer.kind, marker: answer.marker ?? null, model: url.pathname.split("/models/")[1] });
           return json(res, 200, answer.reply);
         }
+        if (req.method === "POST" && url.pathname === "/token") {
+          // As Google: only for a request signed with the service account's key.
+          const [header, claims, signature] = (new URLSearchParams(raw).get("assertion") ?? "").split(".");
+          return verify("RSA-SHA256", Buffer.from(`${header}.${claims}`), pushKey, Buffer.from(signature ?? "", "base64url"))
+            ? json(res, 200, { access_token: PUSH_BEARER, expires_in: 3600, token_type: "Bearer" })
+            : json(res, 400, { error: "invalid_grant" });
+        }
+        if (req.method === "POST" && url.pathname === `/v1/projects/${pushAccount.project_id}/messages:send`) {
+          if (!sameSecret(auth, `Bearer ${PUSH_BEARER}`)) return json(res, 401, { error: { code: 401, status: "UNAUTHENTICATED" } });
+          if (firebase.isDown) return json(res, 503, { error: { code: 503, status: "UNAVAILABLE" } });
+          firebase.sent.push(JSON.parse(raw).message);
+          return json(res, 200, { name: `projects/${pushAccount.project_id}/messages/${randomUUID()}` });
+        }
         if (url.pathname.startsWith("/attachments/") && req.method === "GET") {
           const file = downloads.get(url.pathname.slice("/attachments/".length));
           if (!file) return json(res, 404, { message: "not found" });
@@ -174,6 +193,7 @@ export async function startProviderStub({ port = Number(process.env.MONEKO_LOCAL
     origin,
     requests,
     unhandled,
+    firebase,
     marker: () => Array.from(randomBytes(8), (byte) => MARKER_LETTERS[byte % MARKER_LETTERS.length]).join(""),
     model: {
       script: (marker, script) => scripts.set(marker, script),

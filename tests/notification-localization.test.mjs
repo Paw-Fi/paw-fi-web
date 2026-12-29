@@ -12,6 +12,7 @@ import {
   notificationCatalogs,
 } from "../supabase/functions/shared/notification-localization.ts";
 import { buildLogExpenseReminderMessage } from "../supabase/functions/shared/log-expense-reminder.ts";
+import { emailImportMessage } from "../supabase/functions/shared/email-import-message.ts";
 import { buildRecurringReminderNotification } from "../supabase/functions/shared/recurring-reminder-notification.ts";
 import * as currency from "../supabase/functions/shared/currency-symbols.ts";
 import * as inviteReminders from "../supabase/functions/shared/invite-reminders.ts";
@@ -244,12 +245,6 @@ export const queueCases = [
     recurring_count: 1,
   }].map((value) => ({ event_type, payload: value }))
 );
-export const logCases = [0, 15].flatMap((inactivity_days) =>
-  Array.from(
-    { length: 16 },
-    (_, variant) => ({ ...payload, inactivity_days, variant }),
-  )
-);
 export const recurringCases = ["expense", "income"].flatMap((type) =>
   ["overdue", "upcoming"].flatMap((phase) =>
     ["2099-01-01", "2099-01-02", "2099-01-05", "invalid"].map((
@@ -269,7 +264,6 @@ for (
   const [name, cases, render] of [
     ["primary", primaryCases, (value) => primary.render(...value)],
     ["queue", queueCases, (value) => queued.render(value)],
-    ["log", logCases, (value) => buildLogExpenseReminderMessage(value)],
     ["recurring", recurringCases, (value) =>
       buildRecurringReminderNotification(
         value,
@@ -611,7 +605,15 @@ function deliveryHarness(
   };
 }
 
-for (const eventType of ["capture_plus_required", "settlement_completed"]) {
+for (
+  const eventType of [
+    "capture_plus_required",
+    "settlement_completed",
+    "log_expense_reminder",
+    "bank_sign_in_required",
+    "email_import_review_expiring",
+  ]
+) {
   test(`fallback delivers ${eventType} with the primary sender's localized copy and route`, async () => {
     const eventPayload = {
       ...payload,
@@ -624,6 +626,9 @@ for (const eventType of ["capture_plus_required", "settlement_completed"]) {
       },
       settlement_note: "ありがとう {0} $&",
       capture_source: "ios_wallet_shortcut",
+      connection_id: "connection-id",
+      review_id: "review-id",
+      expires_at: "2099-01-01T00:00:00Z",
     };
     for (const language of ["en", ...Object.keys(notificationCatalogs)]) {
       const expected = primary.render(
@@ -735,10 +740,9 @@ for (const kind of ["primary", "queue"]) {
         preferredTimezone,
       });
       assert.equal((await harness.invoke()).status, 200);
-      const { t } = createNotificationTranslator("fr");
       assert.ok(
         harness.sent.find((x) => x.token === "fr-user-token").notification.body
-          .includes(t("tomorrow")),
+          .includes("demain"),
         preferredTimezone,
       );
     }
@@ -812,15 +816,16 @@ for (const kind of ["primary", "queue", "nudge"]) {
   });
 }
 
-test("both workers localize shared log and recurring reminders without changing variant or occurrence routing", () => {
+test("both workers localize shared log and recurring reminders without changing occurrence routing", () => {
   const saved = notificationCatalogs.fr;
   notificationCatalogs.fr = {
-    "A quick money check-in": "Un petit point dépenses",
-    "Log a recent purchase while it’s still fresh.": "Notez un achat récent.",
-    "A quick recurring check-in": "Un petit point récurrences",
+    "Anything to add?": "Un petit point dépenses",
+    "Add any recent spending to keep your overview current.":
+      "Notez un achat récent.",
+    "Still to confirm": "Un petit point récurrences",
   };
   try {
-    const log = { ...payload, variant: 0, inactivity_days: 0 };
+    const log = { ...payload, kind: "lapsed", step: 1 };
     for (
       const render of [
         (type, value, language) =>
@@ -917,6 +922,7 @@ test("every authored translation lookup in these notification builders exists in
         "buildSpecialNotificationMessage",
       ],
       ["shared/log-expense-reminder.ts", "buildLogExpenseReminderMessage"],
+      ["shared/email-import-message.ts", "emailImportMessage"],
       [
         "shared/recurring-reminder-notification.ts",
         "buildRecurringReminderNotification",
@@ -957,41 +963,126 @@ test("every authored translation lookup in these notification builders exists in
   }
 });
 
-test("queued recipients share one rendering clock for reminder variants and due-day copy", () => {
-  const now = new Date(2030, 0, 2, 23, 59, 59);
+test("queued recipients share one rendering clock for due-day copy", () => {
+  const now = new Date("2099-01-01T00:00:00Z");
   const event = {
-    event_type: "log_expense_reminder",
-    payload: { user_id: "same-user", inactivity_days: 3 },
+    event_type: "recurring_reminder",
+    payload: { ...payload, occurrence_date: "2099-01-02" },
   };
   const english = queued.render(event, "en", now),
     french = queued.render(event, "fr", now);
-  assert.equal(english.data.day_key, "2030-01-02");
+  assert.ok(english.body.includes("tomorrow"));
+  assert.ok(french.body.includes("demain"));
   assert.deepEqual(
     JSON.parse(JSON.stringify(french.data)),
     JSON.parse(JSON.stringify(english.data)),
   );
-  const recurring = queued.render(
-    {
-      event_type: "recurring_reminder",
-      payload: { ...payload, occurrence_date: "2099-01-02" },
-    },
-    "en",
-    new Date("2099-01-01T00:00:00Z"),
-  );
-  assert.ok(recurring.body.includes("tomorrow"));
 });
 
-test("both apostrophe-sensitive reminder variants select the real translations in every language", () => {
-  for (
-    const [key, inactivity_days] of [
-      ["logARecentPurchaseWhileItSStillFresh", 0],
-      ["startWithYourLatestExpenseAndUpdateTheRestWheneverYouReReady", 15],
-    ]
-  ) {
-    const reminder = { ...payload, variant: 0, inactivity_days };
-    for (const language of Object.keys(messages[key])) {
-      const result = buildLogExpenseReminderMessage(reminder, language);
-      assert.equal(result.body, messages[key][language], `${key}.${language}`);
+// Its own words per step, so nobody reads the same reminder twice.
+const logReminders = {
+  lapsed: [
+    [
+      "Anything to add?",
+      "Add any recent spending to keep your overview current.",
+    ],
+    [
+      "Ready for a quick update?",
+      "Start with your latest expense and update the rest whenever you’re ready.",
+    ],
+    [
+      "Pick up where you left off",
+      "Add your latest expense whenever you’re ready. We won’t remind you again until you do.",
+    ],
+  ],
+  first: [
+    [
+      "Start with one expense",
+      "Add something you bought recently. A few words are enough.",
+    ],
+    [
+      "Want to give it a try?",
+      "Add one expense to see where your money goes. We won’t remind you again until you do.",
+    ],
+  ],
+};
+
+test("every step of the reminder to log has its real translation in every language, and repeats nothing the person logged", () => {
+  const entries = new Map(
+    Object.values(messages).map((entry) => [entry.en, entry]),
+  );
+  for (const [kind, steps] of Object.entries(logReminders)) {
+    for (const [index, english] of steps.entries()) {
+      const reminder = {
+        ...payload,
+        kind,
+        step: index + 1,
+        // What the previous version of the job still puts into its events.
+        last_amount_cents: 12345,
+        last_currency: "EUR",
+        last_source: "会社",
+        last_raw_text: "秘密",
+      };
+      for (const language of Object.keys(entries.get(english[0]))) {
+        const { title, body, data } = buildLogExpenseReminderMessage(
+          reminder,
+          language,
+        );
+        assert.deepEqual(
+          [title, body],
+          english.map((text) => entries.get(text)[language]),
+          `${kind} ${index + 1} ${language}`,
+        );
+        assert.deepEqual(data, { deep_link: "moneko://expenses/log" });
+      }
+    }
+  }
+});
+
+test("the push after an email import counts without plural forms, in every language", () => {
+  const cases = [
+    [
+      { savedCount: 1 },
+      "Email import completed",
+      "Transactions added: 1.",
+    ],
+    [
+      { savedCount: 0 },
+      "Email import completed",
+      "Everything was already in Moneko, so nothing was added twice.",
+    ],
+    [
+      { savedCount: 4, isIncomplete: true },
+      "Email import completed",
+      "Transactions added: 4. The email from Moneko lists what was not imported.",
+    ],
+    [
+      { savedCount: 0, isIncomplete: true },
+      "Email import completed",
+      "Transactions added: 0. The email from Moneko lists what was not imported.",
+    ],
+    [
+      { savedCount: 0, reviewCount: 1 },
+      "Action needed: review your import",
+      "Transactions waiting for your review: 1.",
+    ],
+    [
+      { savedCount: 12, reviewCount: 3 },
+      "Action needed: review your import",
+      "Transactions added: 12. Waiting for your review: 3.",
+    ],
+  ];
+  for (const [counts, title, body] of cases) {
+    assert.deepEqual(emailImportMessage(counts), { title, body });
+    for (const language of Object.keys(notificationCatalogs)) {
+      const translated = emailImportMessage(counts, language);
+      assert.notEqual(translated.title, title, language);
+      assert.notEqual(translated.body, body, language);
+      assert.deepEqual(
+        translated.body.match(/\d+/g),
+        body.match(/\d+/g),
+        language,
+      );
     }
   }
 });
@@ -1028,7 +1119,7 @@ test("category edits, acknowledgements and recurring reminders display mobile la
       new Date("2099-01-01T00:00:00Z"),
       language,
     );
-    assert.ok(recurring.body.includes(label));
+    assert.equal(recurring.title, label);
     assert.equal(recurring.data.category, "groceries");
   }
 });
@@ -1064,7 +1155,8 @@ test("amounts use the currency's own decimals: ¥1500, not ¥1500.00 (B-52)", ()
   const acknowledged = { event_type: "income_acknowledged", payload: yen(150_000) };
   assert.match(queued.render(acknowledged).body, /¥1500 /);
   const reminder = buildRecurringReminderNotification(yen(150_000));
-  assert.match(reminder.body, /¥1500 /);
+  // This one also groups them as the reader's language does.
+  assert.match(reminder.body, /¥1,500$/);
   // Half of a split can be a fraction of a yen: shown as the apps show it.
   assert.match(body("split_created", yen(5_050)), /¥50\.50 /);
   assert.match(body("split_created", payload), /€123\.45 /);

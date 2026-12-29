@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort, retireLegacyKeyNames } from "./stack-config.mjs";
+import { isolatedConfig, isolatedEnvironment, localConnections, localSecretValues, plaidStubPort, providerStubPort, redirectFirebase, retireLegacyKeyNames } from "./stack-config.mjs";
 import { edgeInventory, liveSuites } from "./backend-inventory.mjs";
 import { missingMobileBuildInputs } from "./mobile-build-inputs.mjs";
 
@@ -197,13 +197,13 @@ try {
       },
     });
   }
-  // No staged function can read a working legacy key (see stack-config.mjs).
+  // No staged function can read a working legacy key or reach Firebase (see stack-config.mjs).
   for (const entry of readdirSync(join(staged, "functions"), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || ![".ts", ".tsx", ".js", ".mjs"].some((suffix) => entry.name.endsWith(suffix))) continue;
     const file = join(entry.parentPath, entry.name);
     const text = readFileSync(file, "utf8");
-    const retired = retireLegacyKeyNames(text);
-    if (retired !== text) writeFileSync(file, retired);
+    const isolated = redirectFirebase(retireLegacyKeyNames(text), basePort);
+    if (isolated !== text) writeFileSync(file, isolated);
   }
   writeFileSync(join(staged, "config.toml"), isolatedConfig(
     readFileSync(join(source, "config.toml"), "utf8"),

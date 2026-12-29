@@ -23,6 +23,7 @@ export type NotificationOutcome =
 
 interface NotificationEventState {
   is_sent?: boolean | null;
+  went_out?: boolean | null;
   retry_count?: number | null;
   processing_started_at?: string | null;
   delivery_error?: string | null;
@@ -96,6 +97,8 @@ export function classifyNotificationOutcome(
 
   if (event.is_sent) {
     if (
+      event.went_out === false ||
+      // Rows from before that column say it only in their text.
       /no active devices|push not applicable|disabled notifications|expired before delivery|already resolved|no target users/i
         .test(
           error,

@@ -153,7 +153,7 @@ serve(withEdgeErrorReporting("creator-notification-delivery-health", async (req)
     supabase
       .from("notification_events")
       .select(
-        "event_type,is_sent,created_at,sent_at,retry_count,processing_started_at,delivery_error,error_message",
+        "event_type,is_sent,went_out,created_at,sent_at,retry_count,processing_started_at,delivery_error,error_message",
       )
       .gte("created_at", recentSince)
       .order("created_at", {

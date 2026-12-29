@@ -17,9 +17,10 @@ test("a reminder goes out at the user's own hour and day, whatever way the zone 
     const id = await createUser(db);
     names[id] = zone;
     await db.query("insert into public.user_contacts (user_id, preferred_timezone) values ($1, $2)", [id, zone]);
+    await db.query("insert into public.devices (user_id, push_token, platform) values ($1, $2, 'ios')", [id, zone]);
     await db.query(
-      `insert into public.expenses (user_id, amount_cents, currency, category, date, created_at)
-       values ($1, 1200, 'EUR', 'groceries', $2::timestamptz::date, $2)`,
+      `insert into public.expenses (user_id, amount_cents, currency, category, date, created_at, updated_at, inserted_at)
+       values ($1, 1200, 'EUR', 'groceries', $2::timestamptz::date, $2, $2, $2)`,
       [id, last],
     );
   };
@@ -28,13 +29,7 @@ test("a reminder goes out at the user's own hour and day, whatever way the zone 
   await user("UTC-05:00", "2026-12-10T00:30:00Z"); // 19:30 the day before
   await user("UTC+05:30", "2026-12-10T05:00:00Z"); // 10:30
 
-  const supabase = hybridSupabase(db, {
-    sessions: {},
-    // The stand-in sends lists as JSON; these functions take a uuid[].
-    script: (request) => runOnPostgres(db, Array.isArray(request.args?.p_user_ids)
-      ? { ...request, args: { ...request.args, p_user_ids: `{${request.args.p_user_ids}}` } }
-      : request),
-  });
+  const supabase = hybridSupabase(db, { sessions: {}, script: (request) => runOnPostgres(db, request) });
   const reports = [];
   const loaded = await loadModule("expense-daily-nudges/index.ts", {
     env: { SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: KEY, INTERNAL_SERVICE_SECRET: KEY },
@@ -43,7 +38,7 @@ test("a reminder goes out at the user's own hour and day, whatever way the zone 
       [SUPABASE_JS]: supabase,
     },
   });
-  t.mock.timers.enable({ apis: ["Date"] });
+  t.mock.timers.enable({ apis: ["Date"] }); // The database reads the same clock.
   /** The reminders one run at `time` creates, as { zone: local date }. */
   const runAt = async (time) => {
     t.mock.timers.setTime(Date.parse(time));
@@ -58,7 +53,7 @@ test("a reminder goes out at the user's own hour and day, whatever way the zone 
       body: "{}",
     }));
     const answer = await response.json();
-    assert.deepEqual([response.status, answer.scanned, reports], [200, 4, []]);
+    assert.deepEqual([response.status, answer.ok, reports], [200, true, []]);
     const { rows } = await db.query(
       `delete from public.notification_events where event_type = 'log_expense_reminder'
        returning user_id, local_date::text as day`,

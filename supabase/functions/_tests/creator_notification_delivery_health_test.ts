@@ -68,6 +68,14 @@ Deno.test(
     assertEquals(
       classifyNotificationOutcome({
         is_sent: true,
+        went_out: false,
+        delivery_error: "Withdrawn: too late",
+      }),
+      "skipped",
+    );
+    assertEquals(
+      classifyNotificationOutcome({
+        is_sent: true,
         delivery_error: "Sent to 1/2 devices",
       }),
       "partial",

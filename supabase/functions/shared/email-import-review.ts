@@ -1,3 +1,5 @@
+import { authenticateUser } from "./auth.ts";
+
 export const EMAIL_IMPORT_REVIEW_EXPIRY_HOURS = 72;
 /** The most items one review can hold; the submit endpoint refuses larger reviews. */
 export const EMAIL_IMPORT_REVIEW_MAX_ITEMS = 100;
@@ -11,6 +13,22 @@ export interface EmailImportReviewDestination {
   id: string;
   kind: "personal" | "space";
   name: string | null;
+}
+
+/**
+ * Which review a request may open, as the column and value to look it up by.
+ * The link in the email opens it for whoever holds the link. Without one, from
+ * a notification or the app, it opens for its signed-in owner only; null is
+ * nobody.
+ */
+export async function emailImportReviewAccess(
+  request: Request,
+  supabase: any,
+  token: string | null | undefined,
+): Promise<["token_hash" | "user_id", string] | null> {
+  if (token) return ["token_hash", await hashEmailImportReviewToken(token)];
+  const { userId } = await authenticateUser(request, supabase);
+  return userId ? ["user_id", userId] : null;
 }
 
 /**

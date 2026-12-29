@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { supabaseKeysModule } from "./support/supabase-keys-module.mjs";
 import ts from "typescript";
 import * as emailImport from "../supabase/functions/shared/email-import.ts";
+import * as importMessage from "../supabase/functions/shared/email-import-message.ts";
 import * as importDedupe from "../supabase/functions/shared/import-dedupe.ts";
 import * as eventState from "../supabase/functions/shared/email-import-event-state.ts";
 import * as senderAlignment from "../supabase/functions/shared/email-sender-alignment.ts";
@@ -49,6 +51,11 @@ const strangerHeaders = {
 const genuineVerdicts = { spf: "pass", dkim: "pass", dmarc: "pass" };
 const strangerVerdicts = { spf: "pass", dkim: "gray", dmarc: "fail" };
 const strangersMail = { headers: strangerHeaders, authentication: strangerVerdicts };
+const firebaseAccount = JSON.stringify({
+  client_email: "push@example.test",
+  private_key: generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" }),
+});
 const source = readFileSync(
   new URL(
     "../supabase/functions/resend-inbound-webhook/index.ts",
@@ -77,6 +84,7 @@ function harness(options = {}) {
   const unavailableEmails = []; // parameters of each import-unavailable email
   const followupEmails = []; // parameters of each follow-up email
   const receivedDays = []; // the day given to each analysis for undated text
+  const pushes = []; // what Firebase was given; options.phones: everybody has one
   const failedEmails = new Set(options.failedEmails ?? []);
   const failUsers = new Set(options.failUsers ?? []);
   let authorizationReads = 0;
@@ -133,6 +141,7 @@ function harness(options = {}) {
           filters.push([key, values, "in"]);
           return query;
         },
+        not: () => query,
         order: () => query,
         limit: () => query,
         insert: (value) => {
@@ -223,6 +232,9 @@ function harness(options = {}) {
             error: null,
           };
         }
+        if (table === "devices" && options.phones) {
+          return { data: [{ push_token: id, platform: "ios" }], error: null };
+        }
         if (table === "subscriptions") {
           return {
             data: {
@@ -294,6 +306,13 @@ function harness(options = {}) {
     },
     "../shared/email-utils.ts": {
       pluralize: (count, singular) => (count === 1 ? singular : `${singular}s`),
+    },
+    "../shared/email-import-message.ts": importMessage,
+    "../shared/email-language.ts": {
+      loadRecipientEmailLanguage: async (_email, userId) => {
+        if (options.languageLookupFails) throw new Error("connection reset");
+        return options.languages?.[userId] ?? "en";
+      },
     },
     "../shared/import-dedupe.ts": importDedupe,
     "../shared/email-import.ts": emailImport,
@@ -452,6 +471,10 @@ function harness(options = {}) {
           GEMINI_API_KEY: "test-ai-key",
           RESEND_WEBHOOK_SECRET: "test-signature",
           RESEND_API_KEY: "test-mail-key",
+          ...(options.phones && {
+            FIREBASE_PROJECT_ID: "test",
+            FIREBASE_SERVICE_ACCOUNT_JSON: firebaseAccount,
+          }),
         })[key],
     },
   };
@@ -463,6 +486,9 @@ function harness(options = {}) {
     Headers,
     AbortController,
     TextEncoder,
+    URLSearchParams,
+    atob,
+    btoa,
     crypto,
     setTimeout,
     clearTimeout,
@@ -477,7 +503,14 @@ function harness(options = {}) {
         logs.push(values);
       },
     },
-    fetch: async (url) => {
+    fetch: async (url, init) => {
+      if (String(url).startsWith("https://oauth2.googleapis.com/")) {
+        return Response.json({ access_token: "token" });
+      }
+      if (String(url).startsWith("https://fcm.googleapis.com/")) {
+        pushes.push(JSON.parse(init.body).message);
+        return Response.json({ name: "push" });
+      }
       // options.attachmentListFails: Resend cannot list the mail's files now.
       if (options.attachmentListFails && String(url).endsWith("/attachments")) {
         return new Response('{"name":"internal_server_error"}', { status: 500 });
@@ -533,6 +566,7 @@ function harness(options = {}) {
     reviewEmails,
     unavailableEmails,
     followupEmails,
+    pushes,
     receivedDays,
     events,
     saves,
@@ -987,6 +1021,48 @@ test("a text with too many transactions is answered with the reason, and not ret
   assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
   assert.equal(app.storedRows.length, 1, "the file is imported");
   assert.deepEqual(failedSources(app.followupEmails[0].attachmentResults), [["Email body", "Too many in the text"]]);
+});
+
+test("the push says what was added, opens it, and tells when something was left out", async () => {
+  const received = async (options, emailIds = ["receipt-1"]) => {
+    const app = harness({ phones: true, recipients: [userA], textItems: [], ...options });
+    for (const emailId of emailIds)
+      assert.equal((await app.deliver(emailId)).status, 200, JSON.stringify(app.errors));
+    return app.pushes.map(({ token, notification, data }) => [token, notification.body, data.deep_link, data.household_id]);
+  };
+  const file = (filename, ...items) => ({ filename, items });
+  const leftOut = "The email from Moneko lists what was not imported.";
+  assert.deepEqual(await received({ recipients: [userA, userB], files: [file("a.pdf", ticket)] }), [
+    [userA, "Transactions added: 1.", "moneko://expense/row-1", ""],
+    [userB, "Transactions added: 1.", "moneko://expense/row-2", spaceB],
+  ]);
+  assert.deepEqual(await received({ files: [file("a.pdf", ticket, ticket)] }), [
+    [userA, "Transactions added: 2.", "moneko://home", ""],
+  ]);
+  const withNothingInIt = [file("a.pdf", ticket), file("b.pdf")];
+  assert.deepEqual(await received({ files: withNothingInIt }, ["receipt-1", "forwarded-again"]), [
+    [userA, `Transactions added: 1. ${leftOut}`, "moneko://expense/row-1", ""],
+    [userA, `Transactions added: 0. ${leftOut}`, "moneko://home", ""],
+  ]);
+  assert.deepEqual(await received({ textItems: undefined, rejected: 1 }), [
+    [userA, `Transactions added: 1. ${leftOut}`, "moneko://expense/row-1", ""],
+  ]);
+  assert.deepEqual(await received({ files: [file("a.pdf", ticket)], languages: { [userA]: "de" } }), [
+    [userA, "Hinzugefügte Transaktionen: 1.", "moneko://expense/row-1", ""],
+  ]);
+  assert.deepEqual(await received({ files: [file("a.pdf", ticket)], languageLookupFails: true }), [
+    [userA, "Transactions added: 1.", "moneko://expense/row-1", ""],
+  ], "it is sent only once, so rather in English than not at all");
+});
+
+test("the push for a review opens it without the secret of the link in the email", async () => {
+  const app = harness({ phones: true, recipients: [userA], review: "mixed" });
+  assert.equal((await app.deliver()).status, 200, JSON.stringify(app.errors));
+  assert.deepEqual(app.pushes.map(({ notification, data }) => [notification.body, data.deep_link]),
+    [["Transactions added: 1. Waiting for your review: 1.", "moneko://import-review/review-1"]]);
+  const secret = app.reviewEmails[0].reviewUrl.split("#")[1];
+  assert.ok(secret.length > 20);
+  assert.equal(JSON.stringify(app.pushes).includes(secret), false);
 });
 
 // Who sent the mail: a passing check counts only for the domain of From.

@@ -9,6 +9,8 @@ import {
 } from "../shared/auth.ts";
 import { sendEmail, type EmailOptions } from "../shared/email-service.ts";
 import { resolveResendApiBaseUrl } from "../shared/resend-api.ts";
+import { emailImportMessage } from "../shared/email-import-message.ts";
+import { loadRecipientEmailLanguage } from "../shared/email-language.ts";
 import { pluralize } from "../shared/email-utils.ts";
 import { buildImportSemanticKey } from "../shared/import-dedupe.ts";
 import {
@@ -1321,13 +1323,23 @@ async function sendFcmV1Notification(params: {
   }
 }
 
+/** These pushes are sent only once: one in English is better than none. */
+function pushLanguage(owner: ResolvedOwner): Promise<string> {
+  return loadRecipientEmailLanguage(owner.defaultEmail, owner.userId).catch(
+    () => "en",
+  );
+}
+
 async function sendImportProcessedNotification(params: {
   supabase: any;
   owner: ResolvedOwner;
   senderEmail: string;
   savedCount: number;
+  isIncomplete: boolean;
+  deepLink: string;
 }): Promise<void> {
-  const { supabase, owner, senderEmail, savedCount } = params;
+  const { supabase, owner, senderEmail, savedCount, isIncomplete, deepLink } =
+    params;
 
   const devices = await fetchActiveDevices(supabase, owner.userId);
   if (!devices.length) return;
@@ -1335,17 +1347,18 @@ async function sendImportProcessedNotification(params: {
   const accessToken = await getFcmAccessToken();
   if (!accessToken) return;
 
-  const title = `Your files are ready!`;
-  const body = `${savedCount} ${pluralize(
-    savedCount,
-    "transaction",
-  )} have been added to your account`;
+  const { title, body } = emailImportMessage(
+    { savedCount, isIncomplete },
+    await pushLanguage(owner),
+  );
   const data = {
     event_type: "email_import_processed",
     notification_type: "email_import_processed",
     sender_email: senderEmail,
     saved_count: String(savedCount),
-    deep_link: "moneko://home",
+    // The Space the transactions went to; empty for Personal.
+    household_id: owner.householdId ?? "",
+    deep_link: deepLink,
   };
 
   await Promise.allSettled(
@@ -1377,20 +1390,10 @@ async function sendImportReviewRequiredNotification(params: {
   const accessToken = await getFcmAccessToken();
   if (!accessToken) return;
 
-  const title = "Action needed: review your import";
-  const body =
-    savedCount > 0
-      ? `${savedCount} ${pluralize(
-          savedCount,
-          "transaction",
-        )} added. ${reviewCount} ${pluralize(
-          reviewCount,
-          "transaction",
-        )} need your review. Tap to review.`
-      : `${reviewCount} ${pluralize(
-          reviewCount,
-          "transaction",
-        )} need your review. Tap to review.`;
+  const { title, body } = emailImportMessage(
+    { savedCount, reviewCount },
+    await pushLanguage(owner),
+  );
   const data = {
     event_type: "email_import_review_required",
     notification_type: "email_import_review_required",
@@ -1398,7 +1401,9 @@ async function sendImportReviewRequiredNotification(params: {
     review_id: reviewId,
     review_count: String(reviewCount),
     saved_count: String(savedCount),
-    deep_link: "moneko://home",
+    // Opens for its signed-in owner. The secret of the link in the email stays
+    // out of a push.
+    deep_link: `moneko://import-review/${reviewId}`,
   };
 
   await Promise.allSettled(
@@ -3182,6 +3187,10 @@ export async function handleResendInboundWebhook(
               owner,
               senderEmail,
               savedCount,
+              isIncomplete:
+                rejectedItemCount > 0 ||
+                attachmentResults.some(({ success }) => !success),
+              deepLink: appTransactionsUrl,
             });
             setStage("push_notification_complete");
           } catch (sideEffectError) {

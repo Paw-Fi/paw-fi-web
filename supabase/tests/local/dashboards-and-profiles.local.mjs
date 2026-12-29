@@ -20,7 +20,7 @@ test("contracts: creator-notification-delivery-health is limited to creators gra
   const health = await ok(creator, "creator-notification-delivery-health", {});
   assert.equal(health.success, true);
   assert.equal(health.checks.database.status, "ready");
-  assert.notEqual(health.checks.firebase.status, "ready", "the disposable stack has no push credentials");
+  assert.equal(health.checks.firebase.status, "ready", "the made-up push credentials in stack-config.mjs");
   assert.equal(typeof health.queue.unsent, "number");
   assert.equal(typeof health.devices.total, "number");
   for (const id of [creator.id, user.id]) {

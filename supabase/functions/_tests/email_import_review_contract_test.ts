@@ -95,7 +95,11 @@ Deno.test(
 
     assertStringIncludes(webhook, "sendImportReviewRequiredNotification");
     assertStringIncludes(webhook, 'event_type: "email_import_review_required"');
-    assertStringIncludes(webhook, 'deep_link: "moneko://home"');
+    // Opens the review for its signed-in owner; the secret stays in the email.
+    assertStringIncludes(
+      webhook,
+      "deep_link: `moneko://import-review/${reviewId}`",
+    );
     assertEquals(webhook.includes("#${token}"), false);
     const normalizedWebhook = webhook.replace(/\s+/g, " ");
     assertStringIncludes(
