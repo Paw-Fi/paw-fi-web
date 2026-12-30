@@ -313,10 +313,12 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   let page = await questionsOf(owner);
   assert.deepEqual(listed(page.questions), [["Synthetic Landlord", "out", 2, "185000 USD"], [friend, "in", 1, "4000 USD"],
     ["نادي النور", "out", 1, "2500 USD"], [kiosk, "out", 1, "600 USD"]]);
-  assert.deepEqual(listed(page.transfers), [["Synthetic Friend", "out", 1, "6300 USD"]]);
+  // Neither counts. The card is not connected yet, so only the user could say what its payment was for.
+  const cardBill = ["Card payment", "out", 1, "12000 USD"];
+  assert.deepEqual(listed(page.transfers), [cardBill, ["Synthetic Friend", "out", 1, "6300 USD"]]);
   assert.deepEqual(page.pairs.map(({ entry, payment, amount_cents: cents }) => [entry.expense_id, payment.expense_id, cents]),
     [[dinner, (await row("dinner")).id, 5_200]]);
-  assert.deepEqual([page.question_count, page.transfer_count, page.has_unsorted], [4, 1, true]);
+  assert.deepEqual([page.question_count, page.transfer_count, page.has_unsorted], [4, 2, true]);
   // The Mobile client sends the literal body "null" for a function without parameters.
   const session = (await owner.client.auth.getSession()).data.session;
   const raw = await fetch(new URL("/rest/v1/rpc/get_bank_payment_questions_v1", api), {
@@ -371,8 +373,8 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   const edited = await ok(owner, "update-expense", { expenseId: (await row("friend")).id, updates: { analytics_class: "consumer_spend" } });
   assert.deepEqual([edited.data.analytics_class, edited.data.classification_source], ["consumer_spend", "user_override"]);
   page = await questionsOf(owner);
-  assert.deepEqual([listed(page.questions), page.transfers, page.has_unsorted],
-    [[[friend, "in", 1, "4000 USD"], ["نادي النور", "out", 1, "2500 USD"]], [], false]);
+  assert.deepEqual([listed(page.questions), listed(page.transfers), page.has_unsorted],
+    [[[friend, "in", 1, "4000 USD"], ["نادي النور", "out", 1, "2500 USD"]], [cardBill], false]);
   assert.equal(await spending(), all + 97_500 + 700 + 6_300);
 
   // The other side of the card payment comes with another bank, and none of it counts.
@@ -380,6 +382,7 @@ test("integration: a connected bank sorts its payments, asks once per payee, and
   second.item.page({ added: [from("card-in", -120, "Thank you", cardPayment, second.other)] });
   await connect(owner, second.item);
   assert.deepEqual([(await row("card-out")).source, (await row("card-in")).source, (await row("move-in")).source], Array(3).fill("matched_transfer"));
+  assert.deepEqual((await questionsOf(owner)).transfers, [], "with both sides there is nothing left to say");
   assert.deepEqual(await counted(owner.id), { spending: all + 97_500 + 700 + 6_300, income: 204_000, payments: 17 });
 });
 
