@@ -18,9 +18,9 @@
 -- category that is there, and no balance of a wallet kept by hand. A payment of
 -- a bank that is gone is decided by the words of the bank that are still there,
 -- and one without any counts by its direction. Only a second copy stays as it is:
--- until 20261224103000 a bank that was connected again sent its payments twice,
--- and 20261226010100 has found out which of them repeat another one. Nothing is
--- called a copy here because its day and amount are those of another payment.
+-- until 20261224103000 a bank that was connected again sent its payments twice.
+-- Whole histories are compared to find these. Nothing is called a copy because
+-- its day and amount are those of another payment.
 --
 -- The repair checks itself. For each user it compares every row with a copy from
 -- before. When one is missing, hidden without the entry that holds its payment,
@@ -135,47 +135,83 @@ begin
         )
     );
 
-  -- 3. What every payment is. Of the banks that were gone, 20261226010100 has
-  -- decided every payment again by the bank's words, and left only second copies.
-  -- One of them stays out as long as the payment it repeats is there.
+  -- 3. What every payment is. Until 20261224103000 a bank that was connected
+  -- again sent its history a second time, so a payment can be there once per
+  -- link. One of them counts in each Space: what the user has answered, else that
+  -- of a bank that is still there, else the newest. The others are left out. Two
+  -- links are the same account when the later one began after the earlier one had
+  -- ended and more than half of the earlier payments from then on came again, with
+  -- the bank's words (the rule of 20261226010100, which had no words). The same
+  -- day and amount alone never make a copy.
   with payments as materialized (
-    select e.id, e.created_at, e.bank_account_id is not null as is_connected, e.analytics_is_final as is_booked,
-      e.provider_fields ->> 'bank_account_id' as account,
+    select e.id, e.created_at, e.household_id, e.deleted_at is null as is_there,
+      e.provider_fields ->> 'bank_account_id' as link,
       public.bank_payment_day_v1(e) as day,
       e.provider_fields #> '{raw_provider_payload,amount}' as amount,
       e.provider_fields ->> 'currency' as currency,
-      e.bank_account_id is null
-        and e.analytics_class = 'unknown'
-        and e.classification_source not in ('user_override', 'plaid_possible_transfer')
-        and not e.user_overrides ? 'analytics_class'
-        and coalesce(e.provider_pfc_primary, e.provider_transaction_code) is null
-        and e.provider_fields #> '{raw_provider_payload,pending}' is distinct from 'true'::jsonb
-        and coalesce(
-          nullif(trim(e.provider_fields #>> '{raw_provider_payload,personal_finance_category,primary}'), ''),
-          nullif(trim(e.provider_fields #>> '{raw_provider_payload,transaction_code}'), '')
-        ) is not null as is_left
+      lower(trim(e.provider_fields ->> 'raw_text')) as words,
+      e.provider_fields #> '{raw_provider_payload,pending}' is not distinct from 'true'::jsonb as was_pending,
+      e.classification_source = 'user_override' or e.user_overrides ? 'analytics_class' as is_answered,
+      e.bank_account_id is not null as is_connected,
+      -- An entry of the user that took in a payment can be older than the import.
+      -- The bank's own row for it, which is hidden, says when that was.
+      e.parent_recurring_id is not null or exists (
+        select 1 from public.bank_payment_matches match where match.expense_id = e.id and match.separated_at is null
+      ) as is_entry
     from public.expenses e
     where e.user_id = p_user_id
       and e.provider is not null
-      and e.deleted_at is null
       and e.is_recurring is not true
+  ), numbered as materialized (
+    -- The nth payment of a day and amount in one link is the nth in another.
+    select payments.*, row_number() over (
+        partition by link, day, amount, currency order by is_there desc, was_pending, created_at, id
+      ) as nth
+    from payments
+  ), links as (
+    select link, min(day) as first_day,
+      min(created_at) filter (where not is_entry) as first_import,
+      max(created_at) filter (where not is_entry) as last_import
+    from payments
+    group by link
+  ), same_account as materialized (
+    select earlier.link as earlier_link, later.link as later_link
+    from links earlier
+    join links later on later.first_import > earlier.last_import
+    join numbered sent on sent.link = earlier.link and sent.day >= later.first_day
+    left join numbered again on again.link = later.link and again.day = sent.day
+      and again.amount = sent.amount and again.currency = sent.currency and again.nth = sent.nth
+    group by earlier.link, later.link
+    having count(*) filter (where again.words = sent.words) * 2 > count(*)
   )
-  select coalesce(array_agg(copy.id), '{}') into v_copies
-  from payments copy
-  where copy.is_left
-    and exists (
-      select 1
-      from payments counted
-      where counted.day = copy.day
-        and counted.amount = copy.amount
-        and counted.currency = copy.currency
-        and counted.account <> copy.account
-        and (counted.is_connected or (counted.is_booked
-          and (not counted.is_left or (counted.created_at, counted.id) > (copy.created_at, copy.id))))
-    );
+  select coalesce(array_agg(distinct copy.id), '{}') into v_copies
+  from (
+    select earlier_link as link, later_link as other_link from same_account
+    union all
+    select later_link, earlier_link from same_account
+  ) one_account
+  join numbered copy on copy.link = one_account.link and copy.is_there
+  join numbered kept on kept.link = one_account.other_link and kept.is_there
+    and kept.household_id is not distinct from copy.household_id
+    and kept.amount = copy.amount and kept.currency = copy.currency
+    and case
+      when kept.day = copy.day and kept.nth = copy.nth
+        then (kept.is_answered, kept.is_connected, kept.created_at, kept.id)
+          > (copy.is_answered, copy.is_connected, copy.created_at, copy.id)
+      -- What was pending when its bank went away was booked some days later.
+      else copy.was_pending and not copy.is_answered
+        and kept.day between copy.day and copy.day + 10
+        and not exists (
+          select 1
+          from numbered known
+          where known.link = copy.link and known.day = kept.day
+            and known.amount = kept.amount and known.currency = kept.currency and known.nth = kept.nth
+        )
+    end;
 
   -- An answer of the user is fitted to the direction, and one that an earlier
-  -- sync had written over counts again.
+  -- sync had written over counts again. A copy of a bank that is still there is
+  -- left out by such an answer, or its next sync would count it.
   update public.expenses e
   set analytics_class = coalesce(again.answer, e.analytics_class),
     classification_source = case when again.answer is null then 'bank' else 'user_override' end,
@@ -184,14 +220,16 @@ begin
     select stored.id,
       coalesce(
         stored.user_overrides ->> 'analytics_class',
-        case when stored.classification_source = 'user_override' then stored.analytics_class end
+        case when stored.classification_source = 'user_override' then stored.analytics_class end,
+        case when stored.bank_account_id is not null and stored.id = any(v_copies) then 'unknown' end
       ) as answer,
       -- Without the account less is known, so what was known before goes first.
-      account.id is not null or case
-        when coalesce(stored.provider_pfc_primary, stored.provider_transaction_code) is not null
-          then bank.bank_class <> 'unknown' or stored.analytics_class = 'unknown'
-        else stored.id <> all(v_copies)
-      end as is_known
+      stored.id <> all(v_copies) and (
+        account.id is not null
+        or coalesce(stored.provider_pfc_primary, stored.provider_transaction_code) is null
+        or bank.bank_class <> 'unknown'
+        or stored.analytics_class = 'unknown'
+      ) as is_known
     from public.expenses stored
     left join public.bank_accounts account on account.id = stored.bank_account_id
     cross join lateral public.bank_payment_evidence_v1(stored) bank
