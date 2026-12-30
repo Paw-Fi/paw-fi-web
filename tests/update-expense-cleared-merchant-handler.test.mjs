@@ -77,3 +77,14 @@ test("an edit that does not name the merchant keeps the recorded choice, cleared
       [false, true, recorded], JSON.stringify(write.user_overrides));
   }
 });
+
+test("an edit of something else keeps what the user decided, also when the bank says the same by now", async () => {
+  // An entry of the user that took in the bank's payment has its day recorded: the bank can name another one later.
+  const stored = { ...bankRow, user_overrides: { date: bankValues.date, merchant: bankValues.merchant } };
+  const { date, merchant, category } = (await edit(stored, { category: "gifts" })).user_overrides;
+  assert.deepEqual([date, merchant, category], [bankValues.date, bankValues.merchant, "gifts"]);
+  // Another day is another decision, and the bank's own day none.
+  assert.equal((await edit(stored, { date: "2026-12-03" })).user_overrides.date, "2026-12-03");
+  const moved = { ...stored, date: "2026-12-03", user_overrides: { date: "2026-12-03" } };
+  assert.equal("date" in (await edit(moved, { date: bankValues.date })).user_overrides, false);
+});

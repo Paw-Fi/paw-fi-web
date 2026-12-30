@@ -4,10 +4,14 @@ function toComparableValue(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** What the user has changed about a bank payment. No sync undoes it. */
+/**
+ * What the user has changed about a bank payment. No sync undoes it, also not
+ * when the bank has said the same in between.
+ */
 export function computeBankExpenseUserOverrides(params: {
   providerFields: Record<string, unknown>;
   visibleExpense: Record<string, unknown>;
+  storedOverrides: Record<string, unknown>;
 }): Record<string, unknown> {
   const overrides: Record<string, unknown> = {};
   const keys = new Set([
@@ -16,9 +20,11 @@ export function computeBankExpenseUserOverrides(params: {
   ]);
 
   for (const key of keys) {
-    const providerValue = params.providerFields[key];
     const visibleValue = params.visibleExpense[key];
-    if (toComparableValue(providerValue) !== toComparableValue(visibleValue)) {
+    const visible = toComparableValue(visibleValue);
+    const isKept = Object.hasOwn(params.storedOverrides, key) &&
+      toComparableValue(params.storedOverrides[key]) === visible;
+    if (isKept || toComparableValue(params.providerFields[key]) !== visible) {
       overrides[key] = visibleValue;
     }
   }

@@ -2574,6 +2574,7 @@ const updateExpenseHandler = withCors(
         updatePayload["user_overrides"] = computeBankExpenseUserOverrides({
           providerFields: providerFields as Record<string, unknown>,
           visibleExpense,
+          storedOverrides,
         });
         // An edit that leaves the row without its wallet is recorded even when
         // the bank import knew no wallet (one linked later): without it the
