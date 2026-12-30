@@ -504,7 +504,7 @@ export const helpCenterData: FAQCategory[] = [
         id: "ai-advisor-technology",
         question: "What technology powers the Moneko AI Financial Advisor?",
         answer:
-          "The Moneko AI Financial Advisor is powered by Google's advanced large language model (LLM), Gemini. This model is specifically fine-tuned with a vast library of expert-vetted financial knowledge, including articles, books, and case studies. This allows the AI to understand the nuances of personal finance and provide contextually relevant, accurate, and safe financial guidance. It combines natural language processing with predictive analytics to deliver tailored advice.[13]",
+          "Moneko's AI runs on Gemini, a large language model from Google. It reads your question and answers with the help of your own figures in Moneko, such as transactions, budgets, and balances. Moneko does not train a model of its own. You can turn AI off at any time in Settings under \"AI processing\".",
         category: "ai-financial-advisor",
         keywords: [
           "technology",
@@ -525,7 +525,7 @@ export const helpCenterData: FAQCategory[] = [
         question:
           "Is the financial advice from the Moneko AI reliable and accurate?",
         answer:
-          "Our AI provides reliable educational guidance based on established financial principles. The AI is trained on a curated database of high-quality financial information and its responses are continuously reviewed by human financial experts for accuracy and safety. However, the AI's advice is for informational and educational purposes only and should not be considered a substitute for professional, regulated financial advice from a certified human advisor, especially for complex financial decisions. Always do your own research or consult a qualified professional.",
+          "It is a good starting point, but it can be wrong. The AI answers from your figures in Moneko and from general knowledge about personal finance, and nobody checks an answer before you see it. Look at the figures behind an answer before you act on it. It does not replace advice from a qualified professional, especially for big decisions such as investing, taxes, or debt.",
         category: "ai-financial-advisor",
         keywords: [
           "reliability",
@@ -586,7 +586,7 @@ export const helpCenterData: FAQCategory[] = [
         id: "ai-advisor-privacy",
         question: "Are my conversations with the AI Advisor private?",
         answer:
-          "We take privacy seriously. Chat data is protected using modern security practices. You can delete your conversation history at any time from your account settings.",
+          "Your conversations are encrypted in transit and at rest, and they are never sold. Moneko keeps them until you delete your account.",
         category: "ai-financial-advisor",
         keywords: [
           "privacy",
@@ -1032,14 +1032,13 @@ export const helpCenterData: FAQCategory[] = [
         id: "data-sharing",
         question: "Does Moneko share my data with third parties?",
         answer:
-          "Moneko does not sell your personal data. We may share anonymized and aggregated data with trusted partners for research and to improve our services. We use third-party service providers like Stripe for payment processing and Supabase for our database infrastructure. These providers are contractually obligated to protect your data and cannot use it for their own purposes. You can find a full list of our third-party subprocessors in our Privacy Policy.",
+          "Moneko does not sell your personal data. To run the service, we work with providers that process data for us, for example Supabase for the database, Plaid for bank connections, Google for AI, and Stripe for payments on the web. Our Privacy Policy describes what they receive and why.",
         category: "security-privacy",
         keywords: [
           "data sharing",
           "third parties",
           "selling data",
-          "partners",
-          "anonymized data",
+          "service providers",
         ],
         relatedQuestions: [
           "data-privacy",
