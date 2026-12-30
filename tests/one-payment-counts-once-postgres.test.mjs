@@ -664,6 +664,80 @@ test("the user's answer and category survive the match, on either row", async ()
   assert.equal((await world.byId(own)).analytics_class, "debt_payment");
 });
 
+test("who leaves out what the bank sent and records it themselves has it once", async () => {
+  const leaveOut = async (item) =>
+    world.ask(user, "set_transaction_analytics_override_v1", user, (await world.row(item)).id, "unknown");
+  const [shop, wage] = [payment("checking", 71, { ...SHOP, name: "Loblaws" }), payment("checking", -500, { name: "Tutoring" })];
+  await bank.sync([shop, wage]);
+  await leaveOut(shop);
+  await leaveOut(wage);
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  const own = await world.record(user, 71, { merchant: "Loblaws" });
+  await isOne(own, shop, "payee");
+  await isOne(await world.record(user, 500, { merchant: "Tutoring", type: "income" }), wage, "payee");
+  await bank.sync([], { modified: [{ ...shop, name: "LOBLAWS 12" }] });
+  assert.deepEqual(await world.totals(user), { spending: 71, income: 500 });
+  // Taken apart and joined again it is what it was.
+  const bankRow = (await match(own)).bank_expense_id;
+  await world.ask(user, "separate_bank_payment_v1", own);
+  assert.deepEqual([(await world.byId(bankRow)).deleted_at, await world.totals(user)], [null, { spending: 71, income: 500 }]);
+  await world.ask(user, "join_bank_payment_v1", own, bankRow);
+  assert.deepEqual(await world.totals(user), { spending: 71, income: 500 });
+
+  // What they leave out while it is one payment counts as nothing.
+  const lunch = payment("checking", 12, { name: "Diner" });
+  const entry = await world.record(user, 12, { merchant: "Diner" });
+  await bank.sync([lunch]);
+  await leaveOut(lunch);
+  await bank.sync([], { modified: [{ ...lunch, name: "DINER 4" }] });
+  assert.deepEqual(await world.totals(user), { spending: 71, income: 500 });
+  const { bank_expense_id: paid } = await match(entry);
+  await world.ask(user, "separate_bank_payment_v1", entry);
+  await world.ask(user, "join_bank_payment_v1", entry, paid);
+  assert.deepEqual(await world.totals(user), { spending: 71, income: 500 });
+});
+
+test("who leaves out a payee and records some of its payments has these once", async () => {
+  const [filed, bare, next] = [40, 41, 42].map((amount) => payment("checking", amount, { name: "Interac Sam" }));
+  await bank.sync([filed, bare]);
+  await world.ask(user, "set_transaction_analytics_override_group_v1", user, (await world.row(filed)).id, "unknown");
+  await isOne(await world.record(user, 40, { merchant: "Sam", category: "family" }), filed, "payee");
+  await isOne(await world.record(user, 41, { merchant: "Sam", category: null }), bare, "payee");
+  await bank.sync([next]);
+  assert.deepEqual(decision(await world.row(next)), ["unknown", "nothing", "not_required"]);
+  assert.deepEqual(await world.totals(user), { spending: 40 + 41, income: 0 });
+});
+
+test("of two equal payments, the one the user left out goes into their entry", async () => {
+  // Two rides on one day. One was written down, but not where it was.
+  const rides = [3.1, 3.2, 3.3, 3.4, 3.5].flatMap((fare) => [fare, fare]).map((fare) => payment("checking", fare, { name: "Bus 7" }));
+  await bank.sync(rides);
+  for (const [index, ride] of rides.entries()) {
+    if (index % 2) continue;
+    const own = await world.record(user, ride.amount, { raw_text: "downtown" });
+    await areTwo(own, ride);
+    await world.ask(user, "set_transaction_analytics_override_v1", user, (await world.row(ride)).id, "unknown");
+    await world.db.query("update public.expenses set merchant = 'Bus 7' where id = $1", [own]);
+  }
+  await bank.sync();
+  assert.deepEqual(await world.totals(user), { spending: 2 * 16.5, income: 0 });
+});
+
+test("an account that is connected twice pays once, two accounts that pay the same pay twice", async () => {
+  for (const [mask, fees] of [["1234", 1], ["9876", 2]]) {
+    const first = await world.connect({ accounts: ["checking"] });
+    const second = await world.connect({ user: first.user, accounts: [] });
+    second.share("checking", { mask });
+    const [one, other] = [first, second].map(() => payment("checking", 4.95, { name: "Monthly fee" }));
+    await first.sync([one]);
+    await second.sync([other]);
+    await world.ask(first.user, "set_transaction_analytics_override_v1", first.user, (await world.row(one)).id, "unknown");
+    // With one account it is the fee that still counts, with two the one that was left out for this entry.
+    await isOne(await world.record(first.user, 4.95, { merchant: "Monthly fee" }), fees === 1 ? other : one, "payee");
+    assert.deepEqual(await world.totals(first.user), { spending: fees * 4.95, income: 0 });
+  }
+});
+
 test("an answer about a payment that was just matched counts for its payee and for the entry that holds it", async () => {
   const sam = (amount, fields) => payment("checking", amount, { name: "Interac Sam", ...fields });
   const answer = (id) => world.ask(user, "set_transaction_analytics_override_group_v1", user, id, "debt_payment");

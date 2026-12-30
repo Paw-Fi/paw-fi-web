@@ -397,7 +397,16 @@ $$;
 -- evidence is what else speaks for it, null when that is not enough and only the
 -- user can tell. p_from and p_to limit it to entries of these days.
 create function public.bank_payment_pairs_v1(p_user_id uuid, p_from date default null, p_to date default null)
-returns table (own_id uuid, bank_id uuid, evidence text, is_same_category boolean, days integer, is_clear boolean)
+returns table (
+  own_id uuid,
+  bank_id uuid,
+  bank_account_id uuid,
+  evidence text,
+  is_same_category boolean,
+  days integer,
+  is_left_out boolean,
+  is_clear boolean
+)
 language plpgsql
 stable
 set search_path = ''
@@ -406,11 +415,13 @@ as $$
 #variable_conflict use_column
 begin
   return query
-  with bank as materialized (
+  with sent as materialized (
     select e.id, e.household_id, e.type, e.amount_cents, upper(e.currency) as currency, e.category, e.date,
       e.bank_account_id, coalesce(bought.day, posted.day) as day,
       coalesce(least(bought.day, posted.day) - 1, posted.day - 5) as from_day, posted.day + 1 as to_day,
-      coalesce(public.bank_payee_key_v1(e), e.id::text) as payee_key
+      coalesce(public.bank_payee_key_v1(e), e.id::text) as payee_key,
+      lower(trim(e.provider_fields ->> 'raw_text')) as words,
+      e.analytics_class = 'unknown' and e.classification_source in ('user_override', 'payee_answer') as is_left_out
     from public.expenses e
     cross join lateral (select public.bank_payment_day_v1(e) as day) posted
     -- Rows from before 20261229110200 have this day only in the bank's own record.
@@ -432,6 +443,23 @@ begin
       and (p_from is null or e.date >= p_from - 10)
       and (p_to is null or e.date <= p_to + 10)
       and public.bank_payment_is_free_v1(e)
+  ), bank as materialized (
+    -- An account that is connected twice sends its payments twice. The one of the
+    -- two that is left out is no payment of its own.
+    select sent.*
+    from sent
+    where sent.id not in (
+      select left_out.id
+      from sent left_out
+      join sent again
+        on again.words = left_out.words and again.to_day = left_out.to_day and again.type = left_out.type
+        and again.amount_cents = left_out.amount_cents and again.currency = left_out.currency
+        and again.household_id is not distinct from left_out.household_id
+      join public.bank_accounts account on account.user_id = p_user_id and account.id = left_out.bank_account_id
+      join public.bank_accounts other on other.user_id = p_user_id and other.id = again.bank_account_id
+        and other.mask = account.mask and other.bank_connection_id <> account.bank_connection_id
+      where left_out.is_left_out and not again.is_left_out
+    )
   ), own as materialized (
     select e.id, e.household_id, e.type, e.amount_cents, upper(e.currency) as currency, e.category, e.account_id, e.date,
       e.split_group_id is null and e.parent_recurring_id is null and e.original_amount_cents is null as can_convert,
@@ -500,7 +528,8 @@ begin
       coalesce(own.wallet_of = bank.bank_account_id, false) as is_wallet_of_account,
       coalesce(lower(trim(own.category)) = lower(trim(bank.category)), false) as is_same_category,
       abs(own.date - bank.day) as days,
-      bank.type, bank.amount_cents, bank.currency, bank.date, bank.payee_key
+      bank.type, bank.amount_cents, bank.currency, bank.date, bank.payee_key, bank.is_left_out,
+      bank.bank_account_id
     from near
     join own on own.id = near.own_id
     join bank on bank.id = near.bank_id
@@ -562,7 +591,8 @@ begin
         select public.payee_names_v1(e) from public.expenses e where e.id = chosen.bank_id
       )) = 'same'
   )
-  select chosen.own_id, chosen.bank_id, chosen.evidence, chosen.is_same_category, chosen.days,
+  select chosen.own_id, chosen.bank_id, chosen.bank_account_id, chosen.evidence, chosen.is_same_category, chosen.days,
+    chosen.is_left_out,
     -- When two shops charged the same, only the user knows which one the entry is.
     chosen.payee is not distinct from 'same' or chosen.says_nothing
       or min(chosen.payee_key) over choices = max(chosen.payee_key) over choices
@@ -589,6 +619,7 @@ declare
   v_bank public.expenses%rowtype;
   v_wallet uuid;
   v_edits jsonb;
+  v_is_left_out boolean;
   v_takes_series boolean := false;
 begin
   select * into v_bank
@@ -637,6 +668,11 @@ begin
     || case when v_wallet is distinct from v_bank.account_id
       then jsonb_build_object('account_id', v_wallet) else '{}'::jsonb end
     || v_bank.user_overrides;
+
+  -- Whoever leaves the bank's row out next to an entry of their own wants the
+  -- payment once, not never: the entry goes on counting as they recorded it.
+  v_is_left_out := v_bank.analytics_class = 'unknown'
+    and v_bank.classification_source in ('user_override', 'payee_answer');
 
   -- Before the rows change: a match makes a pending payment count.
   insert into public.bank_payment_matches (expense_id, bank_expense_id, user_id, evidence, bank_was_first, entry)
@@ -710,12 +746,14 @@ begin
     raw_text = case when v_edits ? 'raw_text' then v_edits ->> 'raw_text' else v_bank.raw_text end,
     user_overrides = v_own.user_overrides || v_edits,
     classification_source = case
-      when 'user_override' in (v_own.classification_source, v_bank.classification_source) then 'user_override'
+      when v_is_left_out or 'user_override' in (v_own.classification_source, v_bank.classification_source)
+        then 'user_override'
       else v_own.classification_source
     end,
     analytics_class = case
-      when v_own.classification_source <> 'user_override' and v_bank.classification_source = 'user_override'
-        then v_bank.analytics_class
+      when v_own.classification_source = 'user_override' then v_own.analytics_class
+      when v_is_left_out then case when v_own.type = 'income' then 'income' else 'consumer_spend' end
+      when v_bank.classification_source = 'user_override' then v_bank.analytics_class
       else v_own.analytics_class
     end,
     parent_recurring_id = case when v_takes_series then v_bank.parent_recurring_id else e.parent_recurring_id end,
@@ -1055,7 +1093,11 @@ begin
     from public.bank_payment_pairs_v1(p_user_id, p_from, p_to) pair
     where pair.evidence is not null and pair.is_clear
     order by array_position(array['payee', 'wallet', 'habit', 'foreign_payee'], pair.evidence),
-      pair.is_same_category desc, pair.days, pair.own_id, pair.bank_id
+      pair.is_same_category desc, pair.days,
+      -- Of two that are the same in all of this, the user left out the one that
+      -- they had recorded. Equal ones go to one account first, because the other
+      -- one can be the same, connected twice.
+      pair.is_left_out desc, pair.own_id, pair.bank_account_id, pair.bank_id
   loop
     continue when v_pair.own_id = any(v_taken) or v_pair.bank_id = any(v_taken);
     begin

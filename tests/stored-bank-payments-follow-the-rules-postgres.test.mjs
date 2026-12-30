@@ -129,6 +129,12 @@ const forget = async (items, { source = "plaid_pfc_v2", isBooked = false } = {})
      where provider_transaction_id = any($1)`, [`{${items.map((item) => item.transaction_id)}}`, source, isBooked]);
   await world.db.exec("alter table public.expenses enable trigger user");
 };
+/** The user excludes payments from their totals. */
+const leaveOut = async (bank, ...items) => {
+  for (const item of items) {
+    await world.ask(bank.user, "set_transaction_analytics_override_v1", bank.user, (await world.row(item)).id, "unknown");
+  }
+};
 const everyDebt = async (bank) => {
   for (const [what, account, amount, says] of EVERY_KIND_OF_DEBT) {
     // The trigger of that time decides from what the bank says.
@@ -311,6 +317,22 @@ before(async () => {
     return {};
   });
 
+  await person("three in a row", async (bank) => {
+    // Of 97 the user left out the first, the second counted and the third waited.
+    for (const place of [1, 2, 3]) {
+      const link = place === 1 ? bank : await world.connect({ user: bank.user, accounts: ["checking"] });
+      if (place > 1) await open(link);
+      for (const amount of [97, 98]) {
+        const waits = place === 3 && amount === 97;
+        const item = payment("checking", amount, { name: `Shop ${amount}`, label: waits ? null : "FOOD_AND_DRINK_COFFEE" });
+        await store(link, item, waits ? ["expense", ...UNEXPLAINED] : ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
+        if (place === 1 && amount === 97) await leaveOut(bank, item);
+      }
+      if (place < 3) await cutOff(link);
+    }
+    return {};
+  });
+
   await person("connected again", async (bank) => {
     const says = {
       coffee: { label: "FOOD_AND_DRINK_COFFEE" }, nothing: {}, mortgage: { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" },
@@ -321,20 +343,21 @@ before(async () => {
     };
     // Its history came again under new ids. 84 came only once.
     const history = [[81, "coffee"], [82, "coffee"], [83, "coffee"], [84, "coffee"], [85, "nothing"], [86, "coffee"], [87, "coffee"],
-      [88, "coffee"], [89, "coffee"], [1800, "mortgage"]];
+      [88, "coffee"], [89, "coffee"], [90, "coffee"], [91, "coffee"], [92, "coffee"], [93, "coffee"], [94, "coffee"], [95, "nothing"],
+      [1800, "mortgage"]];
     const sent = ([amount, kind], more) => payment("checking", amount, { ...says[kind], name: `Shop ${amount}`, ...more });
     const first = history.map((row) => sent(row, { pending: [86, 87].includes(row[0]) }));
     const second = history.filter(([amount]) => amount !== 84).map((row) => sent(row, row[0] === 87 ? { date: daysAgo(8) } : {}));
     const of = (items, ...amounts) => items.filter(({ amount }) => amounts.includes(amount));
-    // The user wrote this one down before any bank was connected.
-    await world.record(bank.user, 82, { merchant: "Shop 82" });
+    // The user wrote these down before any bank was connected.
+    for (const amount of [82, 92, 93]) await world.record(bank.user, amount, { merchant: `Shop ${amount}` });
     for (const [index, item] of first.entries()) {
       // The user had said what 88 is.
       await store(bank, item, item.amount === 88 ? ["expense", "coffee & snacks", "consumer_spend", "user_override", null] : knew[history[index][1]],
         item.amount === 88 ? { user_overrides: { analytics_class: "consumer_spend" } } : {});
     }
     await cutOff(bank);
-    await forget(of(first, 81, 82, 83, 84, 85, 89));
+    await forget(of(first, 81, 82, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95));
     await forget(of(first, 86, 87), { isBooked: true });
     await forget(of(first, 1800), { source: "plaid_possible_transfer" });
     const link = await world.connect({ user: bank.user, accounts: ["checking"] });
@@ -353,9 +376,62 @@ before(async () => {
     // The repair of 6.0.5 took a link for older than it is when an entry of the
     // user had taken in one of its payments, and then counted both copies.
     await world.db.exec("alter table public.expenses disable trigger user");
-    await change(first, 81, "analytics_class = 'consumer_spend', analytics_direction = 'out', analytics_spending_multiplier = 1");
+    for (const amount of [81, 90, 92]) {
+      await change(first, amount, "analytics_class = 'consumer_spend', analytics_direction = 'out', analytics_spending_multiplier = 1");
+    }
     await world.db.exec("alter table public.expenses enable trigger user");
+    // The user left out the second one of these, of 91 the only one that counted,
+    // and here the first. The second one of 95 has waited since.
+    await leaveOut(bank, ...of(second, 90, 91, 92, 93), ...of(first, 94, 95));
     return { first, second, link };
+  });
+
+  await person("two links at once", async (bank) => {
+    // The bank was connected a second time while the first link was still there.
+    const amounts = [70, 71, 72, 73, 74, 75, 76, 77];
+    // There and back by bus on many days, and all of it was written down.
+    const fares = Array.from({ length: 24 }, (_, index) => 2 + Math.floor(index / 2) / 100);
+    const links = [bank, await world.connect({ user: bank.user, accounts: ["checking"] })];
+    await open(links[1]);
+    const [first, second] = [[], []];
+    for (const [index, items] of [first, second].entries()) {
+      for (const amount of amounts) {
+        items.push(payment("checking", amount, { label: "FOOD_AND_DRINK_COFFEE", name: `Shop ${amount}` }));
+        await store(links[index], items.at(-1), ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
+      }
+      for (const fare of fares) {
+        await store(links[index], payment("checking", fare, { label: "TRANSPORTATION_PUBLIC_TRANSIT", name: "Bus" }),
+          ["expense", "public transport", "consumer_spend", "plaid_pfc_v2", null]);
+      }
+    }
+    const own = {};
+    for (const amount of [70, 71, 72, 75, 76, 77]) {
+      own[amount] = await world.record(bank.user, amount, { merchant: `Shop ${amount}`, category: "own word" });
+    }
+    // Paid in cash the day after.
+    await world.record(bank.user, 77, { merchant: "Shop 77", date: daysAgo(9) });
+    for (const fare of fares) await world.record(bank.user, fare, { merchant: "Bus" });
+    await leaveOut(bank, first[1], second[2], second[3], first[6], second[6]);
+    await world.ask(bank.user, "set_transaction_analytics_override_v1", bank.user, (await world.row(first[5])).id, "debt_payment");
+    return { own };
+  });
+
+  await person("left out for an entry", async (bank) => {
+    // Everything was there twice, so the user left out what the bank had sent.
+    const put = async (amount, name, fields = {}) => {
+      const item = payment("checking", amount, { name, label: "GENERAL_SERVICES_OTHER_GENERAL_SERVICES" });
+      await store(bank, item, [amount < 0 ? "income" : "expense", "services", amount < 0 ? "income" : "consumer_spend", "plaid_pfc_v2", null]);
+      return { item, own: await world.record(bank.user, Math.abs(amount), { merchant: name, type: amount < 0 ? "income" : "expense", ...fields }) };
+    };
+    const shop = await put(71, "Loblaws", { category: "own word" });
+    await leaveOut(bank, shop.item, (await put(-500, "Tutoring")).item);
+    // Two rides on one day, and only one of them was written down.
+    for (const fare of [3.1, 3.2, 3.3, 3.4, 3.5]) {
+      await leaveOut(bank, (await put(fare, "Bus")).item);
+      await store(bank, payment("checking", fare, { name: "Bus", label: "TRANSPORTATION_PUBLIC_TRANSIT" }),
+        ["expense", "services", "consumer_spend", "plaid_pfc_v2", null]);
+    }
+    return shop;
   });
 
   await person("look alike", async (bank) => {
@@ -562,16 +638,18 @@ test("payments of a bank that is gone are decided by its words that are left, el
 
 test("payments that came twice, because the bank was connected again, count once", async () => {
   const { user, first, second, link } = people["connected again"];
-  assert.deepEqual(people.totals["connected again"], { spending: 2 * 81 + 2 * 82 + 84 + 86 + 87 + 88 + 89, income: 0 },
-    "82 had an entry too, 83 was lost with the one the user deleted, 85 and the mortgage waited");
-  assert.deepEqual(await world.totals(user), { spending: 81 + 82 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 1800, income: 0 });
-  // The one of the bank that is still there counts, unless the user has answered the other or deleted this one.
+  assert.deepEqual(people.totals["connected again"],
+    { spending: 2 * 81 + 2 * 82 + 84 + 86 + 87 + 88 + 89 + 90 + 2 * 92 + 93 + 94, income: 0 },
+    "82, 92 and 93 had an entry too, 83 was lost with the one the user deleted, 85 and the mortgage waited");
+  // Nobody counted 91 and 95 any more, and whatever counted still does.
+  assert.deepEqual(await world.totals(user), { spending: 81 + 82 + 83 + 84 + 85 + 86 + 87 + 88 + 89 + 90 + 92 + 93 + 94 + 1800, income: 0 });
+  // The one of the bank that is still there counts, unless the user has answered the other, or deleted or left out this one.
   const counting = async (items) => {
     const seen = await Promise.all(items.map(async (item) => [item.amount, await world.row(item)]));
     return seen.filter(([, row]) => row.deleted_at === null && decision(row)[1] === "spending").map(([amount]) => amount);
   };
   const each = async () => [await counting(first), await counting(second)];
-  const once = [[83, 84, 88], [81, 82, 85, 86, 87, 89, 1800]];
+  const once = [[83, 84, 88, 90], [81, 82, 85, 86, 87, 89, 92, 93, 94, 1800]];
   assert.deepEqual(await each(), once);
   // Neither when the bank sends them again.
   await link.sync(second);
@@ -579,6 +657,32 @@ test("payments that came twice, because the bank was connected again, count once
   // One of the two that both had was still open when the bank went away.
   assert.deepEqual([people.totals["two in common"], await world.totals(people["two in common"].user)],
     [{ spending: 60, income: 0 }, { spending: 60, income: 0 }]);
+  assert.deepEqual([people.totals["three in a row"], await world.totals(people["three in a row"].user)],
+    [{ spending: 97 + 3 * 98, income: 0 }, { spending: 97 + 98, income: 0 }]);
+});
+
+test("payments that came twice, because the bank is connected twice, count once, as the user recorded them", async () => {
+  const { user, own } = people["two links at once"];
+  assert.deepEqual(people.totals["two links at once"],
+    { spending: 3 * 70 + 2 * 71 + 2 * 72 + 73 + 2 * 74 + 2 * 75 + 76 + 4 * 77 + 6 * 24.66, income: 0 });
+  // The user had called one copy of 75 a debt they paid back, and 77 and the bus were paid twice.
+  const once = { spending: 70 + 71 + 72 + 73 + 74 + 76 + 2 * 77 + 2 * 24.66, income: 0 };
+  assert.deepEqual(await world.totals(user), once);
+  for (const amount of [70, 71, 72, 76, 77]) {
+    const row = await world.byId(own[amount]);
+    assert.deepEqual([row.provider, row.category, decision(row)[1]], ["plaid", "own word", "spending"], `${amount}`);
+  }
+  // What they write down later goes into the copy that counts, whoever left out the other.
+  for (const amount of [73, 74]) await world.record(user, amount, { merchant: `Shop ${amount}` });
+  assert.deepEqual(await world.totals(user), once);
+});
+
+test("a payment that the user left out next to their own entry still counts once", async () => {
+  const { user, item, own } = people["left out for an entry"];
+  assert.deepEqual(people.totals["left out for an entry"], { spending: 71 + 2 * 16.5, income: 500 });
+  assert.deepEqual(await world.totals(user), { spending: 71 + 2 * 16.5, income: 500 });
+  const row = await world.row(item);
+  assert.deepEqual([row.id, row.category, ...decision(row).slice(0, 2)], [own, "own word", "consumer_spend", "spending"]);
 });
 
 test("an account that was moved to a Space counts there, and what it had brought before where it was", async () => {
@@ -669,7 +773,8 @@ test("no other field of any row changed", async () => {
     "classification_reviewed_at", "classification_reviewed_by", "updated_at", "sync_revision", "import_semantic_key",
   ]);
   // The tests above changed some of them, and the entries of "books" took payments in.
-  const others = new Set(["bill", "broken", "books", "payees", "two banks", "unclear shop", "connected again"].map((name) => people[name].user));
+  const others = new Set(["bill", "broken", "books", "payees", "two banks", "unclear shop", "connected again", "three in a row",
+    "two links at once", "left out for an entry"].map((name) => people[name].user));
   // What the user answered is checked above.
   const shown = ({ user_overrides: { analytics_class, classification_source, classification_review_state, ...changes }, ...row }) =>
     ({ ...row, user_overrides: changes });
@@ -704,12 +809,13 @@ test("the totals before and after are printed", async () => {
   assert.ok(line.startsWith(`NOTICE: CAD in hundredths: spending ${before.spending} before, `), line);
   assert.ok(line.includes(`; income ${before.income} before, `), line);
   assert.ok(lines.includes(
-    `NOTICE: Bank payments: ${before.payments} before, ${before.payments} after; 9 one with an entry of the user, 2 with another direction`,
+    `NOTICE: Bank payments: ${before.payments} before, ${before.payments} after; 49 one with an entry of the user, 2 with another direction`,
   ), lines.join("\n"));
 });
 
 test("a second run and the next sync change nothing", async () => {
-  const users = ["kinds", "payees", "answers", "books", "gone", "old debts", "connected again", "then for a Space"].map((name) => people[name].user);
+  const users = ["kinds", "payees", "answers", "books", "gone", "old debts", "connected again", "three in a row", "then for a Space",
+    "two links at once", "left out for an entry"].map((name) => people[name].user);
   const before = await Promise.all(users.map(all));
   for (const user of users) await world.db.query("select public.repair_bank_payments_v1($1)", [user]);
   assert.deepEqual(await Promise.all(users.map(all)), before);
