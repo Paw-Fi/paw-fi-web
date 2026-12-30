@@ -15,6 +15,8 @@ const RELEASE = [
   "20261229110300_apps_read_bank_payment_questions.sql",
 ];
 const REPAIR = "20261229110400_stored_bank_payments_follow_the_rules.sql";
+// Shipped with 6.0.5. It decided the payments of banks that were gone.
+const FIRST_REPAIR = "20261226010100_repair_disconnected_bank_spending.sql";
 
 const M = ["merchant"];
 const F = ["financial_institution"];
@@ -111,6 +113,17 @@ const cutOff = async (bank) => {
      where bank_account_id in (select id from public.bank_accounts where bank_connection_id = $1)`,
     "delete from public.bank_accounts where bank_connection_id = $1",
   ]) await world.db.query(sql, [bank.id]);
+};
+/** What a disconnect also did until 6.0.5: only the copy in provider_fields kept the bank's words. */
+const forget = async (items, source = "plaid_pfc_v2") => {
+  await world.db.exec("alter table public.expenses disable trigger user");
+  await world.db.query(
+    `update public.expenses set provider_pfc_primary = null, provider_pfc_detailed = null, provider_pfc_confidence = null,
+       provider_transaction_code = null, analytics_class = 'unknown', analytics_direction = 'none',
+       analytics_spending_multiplier = 0, analytics_counts_toward_income = false, classification_source = $2,
+       classification_review_state = 'needs_review', classification_review_reason = 'unknown_provider_intent'
+     where provider_transaction_id = any($1)`, [`{${items.map((item) => item.transaction_id)}}`, source]);
+  await world.db.exec("alter table public.expenses enable trigger user");
 };
 const everyDebt = async (bank) => {
   for (const [what, account, amount, says] of EVERY_KIND_OF_DEBT) {
@@ -253,26 +266,61 @@ before(async () => {
   }, { accounts: ["checking", "mortgage"] });
 
   await person("connected again", async (bank) => {
-    const first = [81, 82, 83, 84].map((amount) => payment("checking", amount));
-    for (const item of first) await store(bank, item, ["expense", ...UNEXPLAINED]);
+    const bought = (amount, date) => payment("checking", amount, { label: "FOOD_AND_DRINK_COFFEE", date });
+    const stored = ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null];
+    const first = [81, 82, 83, 84].map((amount) => bought(amount));
+    for (const item of first) await store(bank, item, stored);
     await cutOff(bank);
-    // Its history came again under new ids: 81 with a category, 82 without one,
-    // 83 from a link that is still there. 84 came only once.
-    const again = async (says = {}) => {
-      const link = await world.connect({ user: bank.user, accounts: ["checking"] });
-      await open(link);
-      return { link, sent: ({ amount, date }) => payment("checking", amount, { date, name: "Written differently", ...says }) };
-    };
-    const old = await again();
-    const second = [{ ...old.sent(first[0]), ...payment("checking", 81, { label: "FOOD_AND_DRINK_COFFEE" }) }, old.sent(first[1])];
-    await store(old.link, second[0], ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
-    await store(old.link, second[1], ["expense", ...UNEXPLAINED]);
-    await cutOff(old.link);
-    const now = await again();
-    second.push(now.sent(first[2]));
-    await store(now.link, second[2], ["expense", ...UNEXPLAINED]);
+    await forget(first);
+    // Its history came again under new ids. 84 came only once.
+    const link = await world.connect({ user: bank.user, accounts: ["checking"] });
+    await open(link);
+    const second = first.slice(0, 3).map(({ amount, date }) => bought(amount, date));
+    for (const item of second) await store(link, item, stored);
+    await run(FIRST_REPAIR);
+    // One of two equal payments was too many for the user: the one that counted.
+    await world.db.query(
+      "update public.expenses set deleted_at = now(), deleted_reason = 'user_deleted' where provider_transaction_id = $1",
+      [second[2].transaction_id]);
     return { first, second };
   });
+
+  await person("look alike", async (bank) => {
+    const other = await world.connect({ user: bank.user, accounts: ["checking"] });
+    const still = await world.connect({ user: bank.user, accounts: ["checking"] });
+    for (const link of [other, still]) await open(link);
+    // On one day, and the banks say nothing about any of them.
+    const items = [];
+    for (const [link, account, amount, name, says] of [
+      [bank, "checking", 50, "Landscaper Mike"], [bank, "savings", 50, "Dentist Dr. Wu"], [still, "checking", 50, "Esso"],
+      [bank, "checking", 5, "Bus"], [bank, "checking", 5, "Bus"], [still, "checking", 5, "Cafe"],
+      [bank, "checking", -1000, "Rent, first floor"], [other, "checking", -1000, "Rent, second floor"],
+      [bank, "checking", 20, "Museum"], [other, "checking", 20, "Museum", { pending: true }],
+    ]) {
+      items.push(payment(account, amount, { name, ...says }));
+      await store(link, items.at(-1), [amount < 0 ? "income" : "expense", ...UNEXPLAINED]);
+    }
+    await cutOff(bank);
+    await cutOff(other);
+    await forget(items.filter((_, index) => ![2, 5].includes(index)));
+    return { items };
+  }, { accounts: ["checking", "savings"] });
+
+  await person("moved back and forth", async (bank) => {
+    // Twice the same way on one day, and once a card was paid. The sync before the
+    // release only said that they could be transfers.
+    const items = [
+      payment("checking", 300, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER" }), payment("savings", -300, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" }),
+      payment("checking", 300, { label: "GENERAL_SERVICES_OTHER_GENERAL_SERVICES", code: "transfer", confidence: "LOW" }),
+      payment("savings", -300, { label: "TRANSFER_IN_ACCOUNT_TRANSFER" }),
+      payment("checking", 90, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" }),
+    ];
+    const possible = [null, "unknown", "plaid_possible_transfer", "possible_transfer_match"];
+    for (const item of items) await store(bank, item, [item.amount < 0 ? "income" : "expense", ...possible]);
+    await cutOff(bank);
+    await forget(items, "plaid_possible_transfer");
+    return { items };
+  }, { accounts: ["checking", "savings"] });
 
   await person("debts", everyDebt, everyKindOfDebt);
   await person("old debts", async (bank) => {
@@ -441,17 +489,32 @@ test("payments of a bank that is gone are decided by its words that are left, el
 
 test("payments that came twice, because the bank was connected again, count once", async () => {
   const { user, first, second } = people["connected again"];
-  assert.deepEqual(people.totals["connected again"], { spending: 81, income: 0 });
+  assert.deepEqual(people.totals["connected again"], { spending: 81 + 82 + 84, income: 0 }, "83 was lost with the one the user deleted");
   assert.deepEqual(await world.totals(user), { spending: 81 + 82 + 83 + 84, income: 0 });
   const counts = async (items) => Promise.all(items.map(async (item) => decision(await world.row(item))[1]));
-  assert.deepEqual(await counts(first), ["nothing", "nothing", "nothing", "spending"]);
-  assert.deepEqual(await counts(second), ["spending", "spending", "spending"]);
+  assert.deepEqual(await counts(first), ["nothing", "nothing", "spending", "spending"]);
+  assert.deepEqual(await counts(second.slice(0, 2)), ["spending", "spending"]);
+});
+
+test("payments of a bank that is gone count next to others of the same day and amount", async () => {
+  const { user, items } = people["look alike"];
+  assert.deepEqual(people.totals["look alike"], { spending: 0, income: 0 });
+  assert.deepEqual(await world.totals(user), { spending: 3 * 50 + 3 * 5 + 20, income: 2000 });
+  const pending = await world.row(items.at(-1));
+  assert.deepEqual([pending.provider_pending, ...decision(pending)], [true, "unknown", "nothing", "not_required"]);
+});
+
+test("what only could have been a transfer is decided by the words that are left", async () => {
+  const { user, items } = people["moved back and forth"];
+  assert.deepEqual(await world.totals(user), { spending: 0, income: 0 });
+  const kinds = await Promise.all(items.map(async (item) => (await world.row(item)).analytics_class));
+  assert.deepEqual(kinds, ["transfer_out", "transfer_in", "transfer_out", "transfer_in", "debt_payment"]);
 });
 
 test("payments of a bank that is gone stay booked or open, so the balance of its wallet stays", async () => {
   const { user, items, wallet } = people["gone long ago"];
   const seen = await Promise.all(items.map(world.row));
-  assert.deepEqual(seen.map((row) => [row.provider_pending, row.analytics_is_final]), [[false, true], [false, false], [false, true]]);
+  assert.deepEqual(seen.map((row) => [row.provider_pending, row.analytics_is_final]), [[false, true], [true, false], [false, true]]);
   assert.deepEqual(seen.map((row) => row.analytics_class), ["consumer_spend", "consumer_spend", "income"]);
   assert.deepEqual(await world.totals(user), { spending: 70, income: 72 });
   assert.ok(seen.every((row) => row.account_id === wallet));
@@ -516,7 +579,12 @@ test("no other field of any row changed", async () => {
   let compared = 0;
   for (const old of [...copy.values()].filter((row) => !others.has(row.user_id)).map(shown)) {
     const row = shown(await world.byId(old.id));
-    const changed = Object.keys(old).filter((key) => !decided.has(key) && JSON.stringify(row[key]) !== JSON.stringify(old[key]));
+    // The bank's words are back in their columns when only its copy had them, and
+    // one that was open is called pending.
+    const isBack = (key) => (/^provider_(pfc_\w+|transaction_code)$/.test(key) && old[key] === null)
+      || (key === "provider_pending" && !old.analytics_is_final);
+    const changed = Object.keys(old).filter((key) =>
+      !decided.has(key) && !isBack(key) && JSON.stringify(row[key]) !== JSON.stringify(old[key]));
     // Two went the other way than the bank's category said, and lose that.
     assert.deepEqual(changed.sort(), row.type === old.type ? [] : ["category", "provider_fields", "type"], old.raw_text);
     compared += 1;

@@ -472,7 +472,8 @@ begin
 
   -- A bank that is gone says nothing new: its payments stay what they were.
   -- They also stay booked or pending, because what is kept of its words can be
-  -- older, and the balance of their wallet is made of what is booked.
+  -- older, and the balance of their wallet is made of what is booked. Until
+  -- 20261226010000 only analytics_is_final told that one was pending.
   v_is_gone := v_is_update
     and old.provider is not null
     and not (
@@ -480,7 +481,7 @@ begin
       and exists (select 1 from public.bank_accounts account where account.id = new.bank_account_id)
     );
   if v_is_gone then
-    new.provider_pending := old.provider_pending;
+    new.provider_pending := old.provider_pending or not old.analytics_is_final;
   end if;
   v_is_kept := v_is_gone
     and new.classification_source = old.classification_source
@@ -541,7 +542,10 @@ begin
   new.classification_source := v_source;
   new.analytics_class := v_class;
   new.analytics_direction := v_bank.direction;
-  new.analytics_is_final := case when v_is_gone then old.analytics_is_final else not new.provider_pending end
+  -- Nobody will post what was pending when its bank went away, so the user's
+  -- word is enough.
+  new.analytics_is_final := not new.provider_pending
+    or (v_is_gone and v_source = 'user_override')
     or public.bank_payment_counts_while_pending_v1(new);
   if not v_is_kept then
     new.classification_version := 3;
@@ -921,6 +925,8 @@ begin
         and e.is_recurring is not true
         and e.provider_pending is not true
         and (e.deleted_at is null or e.deleted_reason in ('user_deleted', 'bank_account_inactive'))
+        -- A second copy that 20261229110400 has left is no payment.
+        and not (e.bank_account_id is null and e.analytics_class = 'unknown' and e.classification_version < 3)
     ), amounts as materialized (
       select array[payments.id] as ids, payments.cents, payments.currency, payments.type = 'income' as is_in,
         payments.is_looked_at

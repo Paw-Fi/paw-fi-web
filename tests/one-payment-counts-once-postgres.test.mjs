@@ -363,6 +363,23 @@ test("the entry keeps what the user wrote and follows the bank from then on", as
   assert.equal((await live()).length, 1);
 });
 
+test("the day the user wrote stays, also when the bank agreed with it at first", async () => {
+  const own = [];
+  for (const amount of [51, 52]) own.push(await world.record(user, amount, { merchant: "Loblaws" }));
+  const booked = payment("checking", 51, { ...SHOP, name: "LOBLAWS", authorized_date: null });
+  const pending = payment("checking", 52, { ...SHOP, name: "LOBLAWS", pending: true });
+  await bank.sync([booked, pending]);
+  // Now the bank names the day of the purchase, and posts the other one later.
+  const posted = payment("checking", 52, { ...SHOP, name: "LOBLAWS", date: daysAgo(8), pending_transaction_id: pending.transaction_id });
+  await bank.sync([posted], { modified: [{ ...booked, authorized_date: daysAgo(12) }], removed: [pending] });
+  const days = async () => (await live()).map((row) => row.date.toISOString().slice(0, 10));
+  for (const [index, transaction] of [booked, posted].entries()) await isOne(own[index], transaction, "payee");
+  assert.deepEqual(await days(), [daysAgo(10), daysAgo(10)]);
+  // Taken apart, the bank's payment has the bank's day.
+  await world.ask(user, "separate_bank_payment_v1", own[0]);
+  assert.deepEqual(await days(), [daysAgo(12), daysAgo(10), daysAgo(10)]);
+});
+
 for (const words of [{ merchant: "Loblaws", raw_text: "Snacks" }, { raw_text: "Loblaws" }]) {
   test(`a match is undone with one tap, for good, and both are complete again: ${Object.keys(words)}`, async () => {
     const own = await world.record(user, 20, { ...words, category: "coffee" });

@@ -164,6 +164,21 @@ test("a pending payment counts once it is posted, whatever was decided meanwhile
   assert.deepEqual(await world.totals(bank.user), { spending: 123, income: 0 });
 });
 
+test("what was pending when its bank was disconnected counts once the user says what it is", async () => {
+  const items = [71, 72, 73].map((amount) => payment("checking", amount, { pending: true }));
+  await bank.sync(items);
+  await bank.disconnect();
+  assert.deepEqual(await world.totals(bank.user), { spending: 0, income: 0 });
+  const booked = async () => Promise.all(items.map(async (item) => (await world.row(item)).analytics_is_final));
+  await answer(items[0], "consumer_spend", { all: false });
+  await answer(items[1], "transfer_out", { all: false });
+  assert.deepEqual([await booked(), await world.totals(bank.user)], [[true, true, false], { spending: 71, income: 0 }]);
+  // A new name is no answer, and an answer that is taken back is none any more.
+  await edit(items[2], { merchant: "Sam" });
+  await answer(items[0], "provider", { all: false });
+  assert.deepEqual([await booked(), await world.totals(bank.user)], [[false, true, false], { spending: 0, income: 0 }]);
+});
+
 test("money moved between the user's own accounts is recognised on both sides", async () => {
   const out = (amount, says) => payment("checking", amount, says);
   const into = (account, amount, says) => payment(account, -amount, says);

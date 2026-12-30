@@ -625,16 +625,15 @@ begin
     where account.id = v_bank.bank_account_id;
   end if;
 
-  -- What the entry says stays, and what the user has changed on the bank's row
-  -- goes before it.
+  -- What the entry says stays, also when the bank says the same today, because it
+  -- can change its mind. What the user has changed on the bank's row goes before it.
   v_edits := case when coalesce(nullif(lower(trim(v_own.category)), 'uncategorized'), '') <> ''
       then jsonb_build_object('category', v_own.category) else '{}'::jsonb end
     || case when coalesce(trim(v_own.merchant), '') <> ''
       then jsonb_build_object('merchant', v_own.merchant) else '{}'::jsonb end
     || case when coalesce(trim(v_own.raw_text), '') <> ''
       then jsonb_build_object('raw_text', v_own.raw_text) else '{}'::jsonb end
-    || case when v_own.date <> v_bank.date
-      then jsonb_build_object('date', v_own.date) else '{}'::jsonb end
+    || jsonb_build_object('date', v_own.date)
     || case when v_wallet is distinct from v_bank.account_id
       then jsonb_build_object('account_id', v_wallet) else '{}'::jsonb end
     || v_bank.user_overrides;

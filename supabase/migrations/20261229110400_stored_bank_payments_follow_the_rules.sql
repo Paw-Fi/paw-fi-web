@@ -17,10 +17,10 @@
 -- Nothing else changes: no amount, date, text, wallet, receipt or split, no
 -- category that is there, and no balance of a wallet kept by hand. A payment of
 -- a bank that is gone is decided by the words of the bank that are still there,
--- and one without any counts by its direction. Only a second copy stays as it is
--- (20261226010100): until 20261224103000 a bank that was connected again sent
--- its payments twice, and the bank's other row of the same day has the words, is
--- connected or is the newer one.
+-- and one without any counts by its direction. Only a second copy stays as it is:
+-- until 20261224103000 a bank that was connected again sent its payments twice,
+-- and 20261226010100 has found out which of them repeat another one. Nothing is
+-- called a copy here because its day and amount are those of another payment.
 --
 -- The repair checks itself. For each user it compares every row with a copy from
 -- before. When one is missing, hidden without the entry that holds its payment,
@@ -62,6 +62,7 @@ declare
     'merchant_auto_resolution_blocked', 'merchant_auto_resolution_blocked_inherited_from'
   ];
   v_old public.expenses[];
+  v_copies uuid[];
   v_turned integer;
   v_matched uuid[];
   v_broken record;
@@ -134,8 +135,47 @@ begin
         )
     );
 
-  -- 3. What every payment is. An answer of the user is fitted to the direction,
-  -- and one that an earlier sync had written over counts again.
+  -- 3. What every payment is. Of the banks that were gone, 20261226010100 has
+  -- decided every payment again by the bank's words, and left only second copies.
+  -- One of them stays out as long as the payment it repeats is there.
+  with payments as materialized (
+    select e.id, e.created_at, e.bank_account_id is not null as is_connected, e.analytics_is_final as is_booked,
+      e.provider_fields ->> 'bank_account_id' as account,
+      public.bank_payment_day_v1(e) as day,
+      e.provider_fields #> '{raw_provider_payload,amount}' as amount,
+      e.provider_fields ->> 'currency' as currency,
+      e.bank_account_id is null
+        and e.analytics_class = 'unknown'
+        and e.classification_source not in ('user_override', 'plaid_possible_transfer')
+        and not e.user_overrides ? 'analytics_class'
+        and coalesce(e.provider_pfc_primary, e.provider_transaction_code) is null
+        and e.provider_fields #> '{raw_provider_payload,pending}' is distinct from 'true'::jsonb
+        and coalesce(
+          nullif(trim(e.provider_fields #>> '{raw_provider_payload,personal_finance_category,primary}'), ''),
+          nullif(trim(e.provider_fields #>> '{raw_provider_payload,transaction_code}'), '')
+        ) is not null as is_left
+    from public.expenses e
+    where e.user_id = p_user_id
+      and e.provider is not null
+      and e.deleted_at is null
+      and e.is_recurring is not true
+  )
+  select coalesce(array_agg(copy.id), '{}') into v_copies
+  from payments copy
+  where copy.is_left
+    and exists (
+      select 1
+      from payments counted
+      where counted.day = copy.day
+        and counted.amount = copy.amount
+        and counted.currency = copy.currency
+        and counted.account <> copy.account
+        and (counted.is_connected or (counted.is_booked
+          and (not counted.is_left or (counted.created_at, counted.id) > (copy.created_at, copy.id))))
+    );
+
+  -- An answer of the user is fitted to the direction, and one that an earlier
+  -- sync had written over counts again.
   update public.expenses e
   set analytics_class = coalesce(again.answer, e.analytics_class),
     classification_source = case when again.answer is null then 'bank' else 'user_override' end,
@@ -150,22 +190,7 @@ begin
       account.id is not null or case
         when coalesce(stored.provider_pfc_primary, stored.provider_transaction_code) is not null
           then bank.bank_class <> 'unknown' or stored.analytics_class = 'unknown'
-        else not exists (
-          select 1
-          from public.expenses twin
-          where twin.user_id = p_user_id
-            and twin.provider is not null
-            and twin.deleted_at is null
-            and twin.is_recurring is not true
-            and twin.amount_cents = stored.amount_cents
-            and twin.currency = stored.currency
-            and twin.type = stored.type
-            and twin.provider_fields ->> 'bank_account_id' is distinct from stored.provider_fields ->> 'bank_account_id'
-            and (twin.bank_account_id is not null
-              or coalesce(twin.provider_pfc_primary, twin.provider_transaction_code) is not null
-              or (twin.created_at, twin.id) > (stored.created_at, stored.id))
-            and public.bank_payment_day_v1(twin) = public.bank_payment_day_v1(stored)
-        )
+        else stored.id <> all(v_copies)
       end as is_known
     from public.expenses stored
     left join public.bank_accounts account on account.id = stored.bank_account_id
