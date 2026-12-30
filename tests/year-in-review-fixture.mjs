@@ -150,6 +150,14 @@ export async function addPerson(db, name, { createdAt = "2025-03-02T10:00:00Z", 
   return id;
 }
 
+/** Just enough for a report: €600, most of it for groceries. */
+export async function addALittle(db, user) {
+  for (let month = 0; month < 6; month += 1) {
+    await addEntry(db, user, { date: day(month, 5), amount: 60, category: "groceries" });
+    await addEntry(db, user, { date: day(month, 20), amount: 40, category: "clothing" });
+  }
+}
+
 /** Everything described at the top. Returns the ids. */
 export async function fullYear(db, { isRentConfirmed = false } = {}) {
   const robin = await addPerson(db, "Robin");

@@ -9522,7 +9522,7 @@
   "privacy-policy.complete_data_deletion": "完整資料刪除",
   "privacy-policy.contact_information_such_as_name_and_email": "聯絡資訊（例如姓名和電子郵件地址）",
   "privacy-policy.cookie_policy": "Cookie 政策",
-  "privacy-policy.create_your_year_in_review_once_a_year": "每年為你製作一次個人年度回顧，並在準備好時用電子郵件通知你（郵件中不含你的任何金額，你可以隨時取消訂閱）",
+  "privacy-policy.create_your_year_in_review_once_a_year": "每年為你製作一次個人年度回顧，並在準備好時用電子郵件通知你（郵件中會顯示你的部分金額，例如總支出，你可以隨時取消訂閱）",
   "privacy-policy.csv_format_exports_for_compatibility_with_other": "Excel（XLSX）匯出檔，以及收據影像的 ZIP 壓縮檔",
   "privacy-policy.data_export": "資料匯出",
   "privacy-policy.data_location": "資料存放位置",

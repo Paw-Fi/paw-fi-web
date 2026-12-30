@@ -725,6 +725,8 @@ test("every authored email copy lookup matches the translation catalog", () => {
     ],
     ["supabase/functions/send-email/index.ts"],
     ["supabase/functions/plaid-maintenance/index.ts"],
+    ["supabase/functions/shared/year-review/email.ts"],
+    ["supabase/functions/shared/year-review/receipt.ts"],
   ];
   const uncovered = [];
   let covered = 0;

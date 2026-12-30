@@ -40,6 +40,14 @@ export function shareOut(amounts: readonly number[], parts: number): number[] {
   return whole.map((value, i) => value + (extra.has(i) ? 1 : 0));
 }
 
+/** Of an amount in cents, for "about": 1,234 becomes 1,200. */
+export function twoDigits(cents: number): number {
+  const units = cents / 100;
+  if (units < 10) return cents;
+  const step = 10 ** (Math.floor(Math.log10(units)) - 1);
+  return Math.round(units / step) * step * 100;
+}
+
 /** 1, 2 or 5 times a power of ten: the largest of them up to `value`. */
 export function niceStep(value: number): number {
   if (!(value > 0)) return 1;
