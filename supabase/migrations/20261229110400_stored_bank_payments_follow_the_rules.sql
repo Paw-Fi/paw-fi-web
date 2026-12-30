@@ -15,9 +15,12 @@
 -- What is left to ask is listed in the apps and never has to be answered.
 --
 -- Nothing else changes: no amount, date, text, wallet, receipt or split, no
--- category that is there, and no balance of a wallet kept by hand. A payment of a bank that is
--- gone is decided again where the bank's own words are still there. One that can
--- be a second copy (20261226010100) stays as it is.
+-- category that is there, and no balance of a wallet kept by hand. A payment of
+-- a bank that is gone is decided by the words of the bank that are still there,
+-- and one without any counts by its direction. Only a second copy stays as it is
+-- (20261226010100): until 20261224103000 a bank that was connected again sent
+-- its payments twice, and the bank's other row of the same day has the words, is
+-- connected or is the newer one.
 --
 -- The repair checks itself. For each user it compares every row with a copy from
 -- before. When one is missing, hidden without the entry that holds its payment,
@@ -25,7 +28,11 @@
 -- decided, all of it is undone for this user and a warning names them. They keep
 -- what they had, and repair_bank_payments_v1 can be called for them again. At
 -- the end the totals before and after are printed, and the calls for whoever is
--- left.
+-- left. psql shows both, "supabase db push" does not. After it, this must end
+-- without an error; one says who was left, and why:
+--   select count(public.repair_bank_payments_v1(user_id))
+--   from (select distinct user_id from public.expenses
+--     where provider is not null and classification_version < 3) stored;
 --
 -- A user's payments cannot be changed while they are decided again. So that few
 -- have to wait, and not for long, a sixteenth of the users is done at a time,
@@ -48,9 +55,11 @@ language plpgsql
 set search_path = ''
 as $$
 declare
-  -- Stored with the user's changes, but filled in by the trigger.
+  -- Stored with the user's changes, but filled in by triggers. The last two say
+  -- that nobody knew the shop, which ends when the bank names it.
   v_marks constant text[] := array[
-    'analytics_class', 'classification_source', 'classification_review_state', 'classification_review_reason'
+    'analytics_class', 'classification_source', 'classification_review_state', 'classification_review_reason',
+    'merchant_auto_resolution_blocked', 'merchant_auto_resolution_blocked_inherited_from'
   ];
   v_old public.expenses[];
   v_turned integer;
@@ -138,10 +147,26 @@ begin
         case when stored.classification_source = 'user_override' then stored.analytics_class end
       ) as answer,
       -- Without the account less is known, so what was known before goes first.
-      account.id is not null or (
-        coalesce(stored.provider_pfc_primary, stored.provider_transaction_code) is not null
-        and (bank.bank_class <> 'unknown' or stored.analytics_class = 'unknown')
-      ) as is_known
+      account.id is not null or case
+        when coalesce(stored.provider_pfc_primary, stored.provider_transaction_code) is not null
+          then bank.bank_class <> 'unknown' or stored.analytics_class = 'unknown'
+        else not exists (
+          select 1
+          from public.expenses twin
+          where twin.user_id = p_user_id
+            and twin.provider is not null
+            and twin.deleted_at is null
+            and twin.is_recurring is not true
+            and twin.amount_cents = stored.amount_cents
+            and twin.currency = stored.currency
+            and twin.type = stored.type
+            and twin.provider_fields ->> 'bank_account_id' is distinct from stored.provider_fields ->> 'bank_account_id'
+            and (twin.bank_account_id is not null
+              or coalesce(twin.provider_pfc_primary, twin.provider_transaction_code) is not null
+              or (twin.created_at, twin.id) > (stored.created_at, stored.id))
+            and public.bank_payment_day_v1(twin) = public.bank_payment_day_v1(stored)
+        )
+      end as is_known
     from public.expenses stored
     left join public.bank_accounts account on account.id = stored.bank_account_id
     cross join lateral public.bank_payment_evidence_v1(stored) bank
@@ -270,7 +295,8 @@ begin
       'open_after', count(*) filter (where classification_review_state = 'needs_review' and is_after),
       'matched', cardinality(v_matched),
       'turned', v_turned,
-      'totals', (select jsonb_agg(to_jsonb(totals)) from totals)
+      -- Somebody who has deleted all of their payments has no total.
+      'totals', coalesce((select jsonb_agg(to_jsonb(totals)) from totals), '[]'::jsonb)
     )
     from states
   );

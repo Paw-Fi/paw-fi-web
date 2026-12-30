@@ -65,12 +65,15 @@ set local statement_timeout = '60s';
 --   pay_later   pays for a purchase later, or in parts
 --   loan        borrowed money that is paid out
 --   null        the bank does not say
--- is_conflict: a purchase by its code that the category calls something else.
+-- Some banks call whatever is paid by debit card a purchase, also a credit card
+-- bill, so a category that is sure goes before that code. is_conflict: it is not
+-- sure. Then it counts as a purchase, unless the money arrived in another account.
 -- In PL/pgSQL, like the next ones: a function in SQL is planned again for every
 -- payment of an import, which costs more than all the rest.
 create function public.plaid_payment_kind_v1(
   p_primary text,
   p_detailed text,
+  p_confidence text,
   p_transaction_code text,
   p_direction text,
   out kind text,
@@ -107,7 +110,8 @@ begin
     else 'purchase'
   end;
   is_conflict := v_code = 'purchase'
-    and coalesce(kind in ('income', 'transfer', 'savings', 'debt', 'loan', 'cash'), false);
+    and coalesce(kind in ('income', 'transfer', 'savings', 'debt', 'loan', 'cash'), false)
+    and upper(trim(coalesce(p_confidence, ''))) not in ('VERY_HIGH', 'HIGH', 'MEDIUM');
 
   v_by_code := case
     when v_code in ('atm', 'cash', 'cash advance', 'cashback') then 'cash'
@@ -365,7 +369,8 @@ begin
   if p_row.provider = 'plaid' then
     select said.kind, said.decided_by, said.is_conflict into kind, decided_by, is_conflict
     from public.plaid_payment_kind_v1(
-      p_row.provider_pfc_primary, p_row.provider_pfc_detailed, p_row.provider_transaction_code, direction
+      p_row.provider_pfc_primary, p_row.provider_pfc_detailed, p_row.provider_pfc_confidence,
+      p_row.provider_transaction_code, direction
     ) said;
   end if;
   if kind is null and direction = 'in' and coalesce(
@@ -413,6 +418,7 @@ declare
   v_is_update constant boolean := tg_op = 'UPDATE';
   v_details jsonb;
   v_bank record;
+  v_is_gone boolean := false;
   v_is_kept boolean := false;
   v_is_category_edit boolean := false;
   v_by_category text;
@@ -465,16 +471,22 @@ begin
   select * into v_bank from public.bank_payment_evidence_v1(new);
 
   -- A bank that is gone says nothing new: its payments stay what they were.
-  v_is_kept := v_is_update
+  -- They also stay booked or pending, because what is kept of its words can be
+  -- older, and the balance of their wallet is made of what is booked.
+  v_is_gone := v_is_update
     and old.provider is not null
+    and not (
+      public.plaid_classification_details_v1(new.raw_provider_payload, null) is not null
+      and exists (select 1 from public.bank_accounts account where account.id = new.bank_account_id)
+    );
+  if v_is_gone then
+    new.provider_pending := old.provider_pending;
+  end if;
+  v_is_kept := v_is_gone
     and new.classification_source = old.classification_source
     and old.classification_source not in (
       'user_override', 'user_category', 'payee_answer', 'matched_transfer', 'payee_history', 'ai_category',
       'plaid_possible_transfer'
-    )
-    and not (
-      public.plaid_classification_details_v1(new.raw_provider_payload, null) is not null
-      and exists (select 1 from public.bank_accounts account where account.id = new.bank_account_id)
     );
   if v_is_kept then
     v_bank.bank_class := old.analytics_class;
@@ -529,7 +541,8 @@ begin
   new.classification_source := v_source;
   new.analytics_class := v_class;
   new.analytics_direction := v_bank.direction;
-  new.analytics_is_final := not new.provider_pending or public.bank_payment_counts_while_pending_v1(new);
+  new.analytics_is_final := case when v_is_gone then old.analytics_is_final else not new.provider_pending end
+    or public.bank_payment_counts_while_pending_v1(new);
   if not v_is_kept then
     new.classification_version := 3;
   end if;
@@ -558,9 +571,6 @@ begin
     or new.is_recurring is true
     or (v_is_kept and new.classification_version < 3) then
     new.classification_review_state := 'not_required';
-  elsif v_bank.is_conflict then
-    new.classification_review_state := 'needs_review';
-    new.classification_review_reason := 'structured_provider_signal_conflict';
   elsif v_class = 'unknown' then
     new.classification_review_state := 'needs_review';
     new.classification_review_reason := 'unknown_provider_intent';
@@ -1297,7 +1307,7 @@ $$;
 
 -- The trigger runs as the writing role, so that needs what it calls. Nothing
 -- else is for clients except the answers.
-revoke all on function public.plaid_payment_kind_v1(text, text, text, text) from public;
+revoke all on function public.plaid_payment_kind_v1(text, text, text, text, text) from public;
 revoke all on function public.bank_payment_class_v1(text, text, text, text, boolean, boolean) from public;
 revoke all on function public.debt_account_kind_v1(text, text) from public;
 revoke all on function public.expense_class_for_direction_v1(text, text) from public;
@@ -1305,7 +1315,7 @@ revoke all on function public.expense_class_from_category_v1(text, text, text, b
 revoke all on function public.expense_counting_v1(text, text, boolean, boolean) from public;
 revoke all on function public.bank_payment_evidence_v1(public.expenses) from public;
 revoke all on function public.bank_payment_counts_while_pending_v1(public.expenses) from public;
-grant execute on function public.plaid_payment_kind_v1(text, text, text, text) to anon, authenticated, service_role;
+grant execute on function public.plaid_payment_kind_v1(text, text, text, text, text) to anon, authenticated, service_role;
 grant execute on function public.bank_payment_class_v1(text, text, text, text, boolean, boolean) to anon, authenticated, service_role;
 grant execute on function public.debt_account_kind_v1(text, text) to anon, authenticated, service_role;
 grant execute on function public.expense_class_for_direction_v1(text, text) to anon, authenticated, service_role;

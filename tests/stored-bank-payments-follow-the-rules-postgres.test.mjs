@@ -33,6 +33,7 @@ const KINDS = [
   ["checking", 19, { code: "bill payment" }, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]],
   ["checking", 20, { code: "direct debit", sides: F }, ["expense", null, "unknown", "plaid_structured_counterparty", "structured_financial_counterparty"]],
   ["checking", 21, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", code: "purchase", sides: M }, ["expense", "transfers", "unknown", "plaid_transaction_code", "structured_provider_signal_conflict"]],
+  ["checking", 45, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", code: "purchase" }, ["expense", "debt payments", "unknown", "plaid_transaction_code", "structured_provider_signal_conflict"]],
   ["checking", 22, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", sides: M }, ["expense", "transfers", "transfer_out", "plaid_pfc_v2", null]],
   ["checking", 23, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER", confidence: "LOW", sides: ["payment_app"] }, ["expense", "transfers", "transfer_out", "plaid_pfc_v2", null]],
   // Money that left, stored as income.
@@ -233,7 +234,7 @@ before(async () => {
     const items = {
       fee: payment("checking", 4, { label: "BANK_FEES_ATM_FEES" }),
       shop: payment("checking", 5, { label: "FOOD_AND_DRINK_COFFEE" }),
-      copy: payment("checking", 6),
+      silent: payment("checking", 6),
       home: payment("checking", 1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
       // On the account of the mortgage, which only its wallet remembers.
       arrived: payment("mortgage", -1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
@@ -242,7 +243,7 @@ before(async () => {
     };
     await store(bank, items.fee, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
     await store(bank, items.shop, ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
-    await store(bank, items.copy, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]);
+    await store(bank, items.silent, ["expense", ...UNEXPLAINED]);
     await store(bank, items.home, ["expense", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
     await store(bank, items.arrived, ["income", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
     await store(bank, items.interest, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
@@ -250,6 +251,28 @@ before(async () => {
     await cutOff(bank);
     return { items };
   }, { accounts: ["checking", "mortgage"] });
+
+  await person("connected again", async (bank) => {
+    const first = [81, 82, 83, 84].map((amount) => payment("checking", amount));
+    for (const item of first) await store(bank, item, ["expense", ...UNEXPLAINED]);
+    await cutOff(bank);
+    // Its history came again under new ids: 81 with a category, 82 without one,
+    // 83 from a link that is still there. 84 came only once.
+    const again = async (says = {}) => {
+      const link = await world.connect({ user: bank.user, accounts: ["checking"] });
+      await open(link);
+      return { link, sent: ({ amount, date }) => payment("checking", amount, { date, name: "Written differently", ...says }) };
+    };
+    const old = await again();
+    const second = [{ ...old.sent(first[0]), ...payment("checking", 81, { label: "FOOD_AND_DRINK_COFFEE" }) }, old.sent(first[1])];
+    await store(old.link, second[0], ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
+    await store(old.link, second[1], ["expense", ...UNEXPLAINED]);
+    await cutOff(old.link);
+    const now = await again();
+    second.push(now.sent(first[2]));
+    await store(now.link, second[2], ["expense", ...UNEXPLAINED]);
+    return { first, second };
+  });
 
   await person("debts", everyDebt, everyKindOfDebt);
   await person("old debts", async (bank) => {
@@ -265,6 +288,42 @@ before(async () => {
     await store(lender, payment("payLater", -40, { label: "LOAN_PAYMENTS_BNPL" }), ["income", "debt payments", "debt_payment", "plaid_pfc_v2", null]);
     await store(bank, payment("checking", 40, { label: "LOAN_PAYMENTS_BNPL" }), ["expense", "debt payments", "debt_payment", "plaid_pfc_v2", null]);
     return { lender };
+  });
+
+  await person("gone long ago", async (bank) => {
+    const items = [
+      payment("checking", 70, { label: "FOOD_AND_DRINK_COFFEE" }),
+      payment("checking", 71, { label: "FOOD_AND_DRINK_COFFEE" }),
+      payment("checking", -72, { label: "INCOME_WAGES" }),
+    ];
+    for (const item of items) {
+      await store(bank, item, [item.amount < 0 ? "income" : "expense", ...UNEXPLAINED]);
+    }
+    const wallet = (await bank.wallet("checking")).id;
+    await cutOff(bank);
+    // Earlier versions left some booked although the last word of the bank was
+    // "pending", and others open although they had been booked.
+    await world.db.exec("alter table public.expenses disable trigger user");
+    const put = (item, sql) =>
+      world.db.query(`update public.expenses set ${sql} where provider_transaction_id = $1`, [item.transaction_id]);
+    await put(items[0], "provider_fields = jsonb_set(provider_fields, '{raw_provider_payload,pending}', 'true')");
+    await put(items[1], "analytics_is_final = false, analytics_direction = 'none'");
+    await world.db.exec("alter table public.expenses enable trigger user");
+    return { items, wallet };
+  });
+
+  await person("unclear shop", async (bank) => {
+    const item = payment("checking", 33, { label: "GENERAL_MERCHANDISE_SPORTING_GOODS", name: "Decathlon" });
+    await store(bank, item, ["expense", "shopping", "consumer_spend", "plaid_pfc_v2", null]);
+    // The database marks an entry like this while nobody knows the shop.
+    const own = await world.record(bank.user, 33, {
+      raw_text: "Decathlon", merchant: null, user_overrides: { merchant_auto_resolution_blocked: true },
+    });
+    return { item, own };
+  });
+
+  await person("nothing left", async (bank) => {
+    await store(bank, payment("checking", 8), ["expense", ...UNEXPLAINED], { deleted_at: new Date() });
   });
 
   await person("broken", async (bank) => {
@@ -370,14 +429,40 @@ test("a bill confirmed by hand keeps the user's words from now on", async () => 
   assert.deepEqual(await world.totals(people.bill.user), { spending: 53, income: 0 });
 });
 
-test("payments of a bank that is gone are decided where its words are left, a possible copy is not", async () => {
+test("payments of a bank that is gone are decided by its words that are left, else by their direction", async () => {
   const { user, items } = people.gone;
   assert.deepEqual(people.totals.gone, { spending: 5, income: 0 });
-  assert.deepEqual(await world.totals(user), { spending: 1809, income: 0 });
-  assert.deepEqual(decision(await world.row(items.copy)), ["unknown", "nothing", "needs_review"]);
+  assert.deepEqual(await world.totals(user), { spending: 1815, income: 0 });
+  assert.deepEqual(decision(await world.row(items.silent)).slice(0, 2), ["unknown", "spending"]);
   for (const item of [items.arrived, items.interest, items.lateFee]) {
     assert.deepEqual(decision(await world.row(item)), ["debt_payment", "nothing", "not_required"], item.name);
   }
+});
+
+test("payments that came twice, because the bank was connected again, count once", async () => {
+  const { user, first, second } = people["connected again"];
+  assert.deepEqual(people.totals["connected again"], { spending: 81, income: 0 });
+  assert.deepEqual(await world.totals(user), { spending: 81 + 82 + 83 + 84, income: 0 });
+  const counts = async (items) => Promise.all(items.map(async (item) => decision(await world.row(item))[1]));
+  assert.deepEqual(await counts(first), ["nothing", "nothing", "nothing", "spending"]);
+  assert.deepEqual(await counts(second), ["spending", "spending", "spending"]);
+});
+
+test("payments of a bank that is gone stay booked or open, so the balance of its wallet stays", async () => {
+  const { user, items, wallet } = people["gone long ago"];
+  const seen = await Promise.all(items.map(world.row));
+  assert.deepEqual(seen.map((row) => [row.provider_pending, row.analytics_is_final]), [[false, true], [false, false], [false, true]]);
+  assert.deepEqual(seen.map((row) => row.analytics_class), ["consumer_spend", "consumer_spend", "income"]);
+  assert.deepEqual(await world.totals(user), { spending: 70, income: 72 });
+  assert.ok(seen.every((row) => row.account_id === wallet));
+});
+
+test("an entry of an unknown shop takes the name of it from the bank", async () => {
+  const { user, item, own } = people["unclear shop"];
+  const row = await world.row(item);
+  assert.deepEqual([row.id, row.merchant], [own, item.name]);
+  assert.ok(!("merchant_auto_resolution_blocked" in row.user_overrides));
+  assert.deepEqual(await world.totals(user), { spending: 33, income: 0 });
 });
 
 test("a stored history with every kind of debt: each expense counts once, and nothing else does", async () => {
@@ -424,7 +509,7 @@ test("no other field of any row changed", async () => {
     "classification_reviewed_at", "classification_reviewed_by", "updated_at", "sync_revision", "import_semantic_key",
   ]);
   // The tests above changed some of them, and the entries of "books" took payments in.
-  const others = new Set([people.bill, people.broken, people.books, people.payees, people["two banks"]].map(({ user }) => user));
+  const others = new Set([people.bill, people.broken, people.books, people.payees, people["two banks"], people["unclear shop"]].map(({ user }) => user));
   // What the user answered is checked above.
   const shown = ({ user_overrides: { analytics_class, classification_source, classification_review_state, ...changes }, ...row }) =>
     ({ ...row, user_overrides: changes });
@@ -454,7 +539,7 @@ test("the totals before and after are printed", async () => {
   assert.ok(line.startsWith(`NOTICE: CAD in hundredths: spending ${before.spending} before, `), line);
   assert.ok(line.includes(`; income ${before.income} before, `), line);
   assert.ok(lines.includes(
-    `NOTICE: Bank payments: ${before.payments} before, ${before.payments} after; 7 one with an entry of the user, 2 with another direction`,
+    `NOTICE: Bank payments: ${before.payments} before, ${before.payments} after; 8 one with an entry of the user, 2 with another direction`,
   ), lines.join("\n"));
 });
 

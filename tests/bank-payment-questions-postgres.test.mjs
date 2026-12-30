@@ -74,6 +74,22 @@ test("transfers nobody else received are listed apart, one entry per payee", asy
   assert.deepEqual(await world.totals(bank.user), { spending: 63, income: 0 });
 });
 
+test("nobody is asked about a bank they have disconnected, and its payments go on counting", async () => {
+  const unknown = from("Kiosk", 14);
+  await bank.sync([unknown, from("E-Transfer Sam", 31, { label: TO_ACCOUNT })]);
+  const asked = async () => {
+    const list = await ask(bank.user);
+    return [list.question_count, list.questions.length, list.transfer_count, list.transfers.length];
+  };
+  assert.deepEqual(await asked(), [1, 1, 1, 1]);
+  await bank.disconnect();
+  assert.deepEqual(await asked(), [0, 0, 0, 0]);
+  assert.deepEqual(await world.totals(bank.user), { spending: 14, income: 0 });
+  // Each can still be changed.
+  await world.ask(bank.user, "set_transaction_analytics_override_v1", bank.user, (await world.row(unknown)).id, "transfer_out");
+  assert.deepEqual(await world.totals(bank.user), { spending: 0, income: 0 });
+});
+
 test("a card or a loan at a bank that is not connected is listed as well, and one answer counts it", async () => {
   bank = await world.connect({ accounts: ["checking", "card", "mortgage"] });
   const label = "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT";

@@ -589,8 +589,13 @@ begin
     v_is_fixed := v_old.split_group_id is not null or v_old.is_recurring is true;
     v_returns := coalesce(v_old.deleted_reason = 'provider_removed', false);
     -- The same posting day: a payment does not move because dates are read
-    -- differently now.
-    if v_posted = public.bank_payment_day_v1(v_old) then
+    -- differently now, only when the bank names another day of the purchase.
+    -- It can do that seconds after it has sent the payment.
+    if v_posted = public.bank_payment_day_v1(v_old) and (
+      not coalesce(v_old.raw_provider_payload ? 'authorized_date', false)
+      or coalesce(v_payload ->> 'authorized_date', v_old.raw_provider_payload ->> 'authorized_date')
+        is not distinct from v_old.raw_provider_payload ->> 'authorized_date'
+    ) then
       v_date := coalesce((v_old.provider_fields ->> 'date')::date, v_date);
     end if;
     -- A category stays until the bank itself says something else.

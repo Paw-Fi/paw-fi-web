@@ -10,6 +10,8 @@
 --                the bank, and no own account shows the other side. It counts as
 --                nothing, one entry per payee. What was bought with a card that
 --                is not connected shows nowhere else.
+-- Nobody is asked about a bank they have disconnected: its payments can still be
+-- changed one by one.
 -- The answers go to set_transaction_analytics_override_group_v1, and for pairs
 -- to join_bank_payment_v1 and separate_bank_payment_v1. 'expense_ids' are the
 -- payments an entry stands for, so the apps can show an answer at once.
@@ -62,13 +64,13 @@ begin
       from public.expenses e
       where e.user_id = v_user_id
         and e.provider is not null
+        and e.bank_account_id is not null
         and e.deleted_at is null
         and e.is_recurring is not true
         and e.provider_pending is not true
         and (e.household_id is null or e.household_id in (select spaces.household_id from spaces))
         and (e.classification_review_state = 'needs_review'
-          or (e.bank_account_id is not null
-            and e.classification_source not in (
+          or (e.classification_source not in (
               'user_override', 'user_category', 'payee_answer', 'matched_transfer', 'ai_category'
             )
             and (e.analytics_class in ('transfer_in', 'transfer_out', 'loan_disbursement')

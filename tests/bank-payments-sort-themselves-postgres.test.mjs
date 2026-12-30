@@ -118,7 +118,11 @@ const SORTED = [
   ["a transfer by its code alone", "checking", 46, { code: "transfer" }, sent],
   ["rent sent as a transfer", "checking", 1200, { code: "transfer", label: "RENT_AND_UTILITIES_RENT" }, spending],
   ["a standing order for a gym", "checking", 47, { code: "standing order", label: "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS" }, spending],
-  ["a purchase by its code, a transfer by its category", "checking", 48, { code: "purchase", label: TO_ACCOUNT }, ["consumer_spend", "spending", "needs_review"]],
+  // Some banks call whatever is paid by debit card a purchase.
+  ["a card bill paid by debit card", "checking", 48, { code: "purchase", label: CARD_PAYMENT, confidence: "VERY_HIGH" }, debt],
+  ["money sent by debit card", "checking", 49, { code: "purchase", label: TO_ACCOUNT, confidence: "MEDIUM", sides: ["payment_app"] }, sent],
+  ["a transfer to a shop by debit card", "checking", 50, { code: "purchase", label: TO_ACCOUNT, sides: ["merchant"] }, spending],
+  ["a purchase by its code, an unsure transfer by its category", "checking", 57, { code: "purchase", label: TO_ACCOUNT, confidence: "LOW" }, spending],
   // Nobody can say
   ["money that left for a bank, called a service", "checking", 3000, { label: SERVICE, confidence: "VERY_HIGH", sides: ["financial_institution"] }, paidForSomething],
   ["money that left without a category", "checking", 3100, {}, paidForSomething],

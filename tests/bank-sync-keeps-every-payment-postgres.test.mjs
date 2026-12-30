@@ -594,6 +594,29 @@ test("a bank that is connected again is compared by the day it booked a payment,
   assert.deepEqual((await live()).map((row) => row.amount_cents / 100), [1, 5, 3, 2, 4, 6]);
 });
 
+test("a purchase moves to its day when the bank names it later, and to no other day for any other reason", async () => {
+  bank = await world.connect({ user, accounts: ["checking"] });
+  const booked = daysAgo(10);
+  const [unknown, chosen, named, old] = [11, 12, 13, 14].map((amount) =>
+    payment("checking", amount, { date: booked, authorized_date: amount === 13 ? daysAgo(12) : null }));
+  await bank.sync([unknown, chosen, named, old]);
+  await world.db.query("update public.expenses set date = $2, user_overrides = '{\"date\": true}' where provider_transaction_id = $1",
+    [chosen.transaction_id, daysAgo(20)]);
+  // Stored by the version before, which read the booking day and kept no other.
+  await world.db.query(`update public.expenses set provider_fields = provider_fields - 'posted_date',
+      raw_provider_payload = raw_provider_payload - 'authorized_date' where provider_transaction_id = $1`, [old.transaction_id]);
+  const days = async () => (await rows(world.db,
+    "select date::text as day from public.expenses where user_id = $1 order by amount_cents", [user])).map(({ day }) => day);
+  assert.deepEqual(await days(), [booked, daysAgo(20), daysAgo(12), booked]);
+
+  const later = (transaction, authorized_date) => ({ ...transaction, authorized_date, name: "Changed" });
+  const says = [later(unknown, daysAgo(11)), later(chosen, daysAgo(11)), later(named, null), later(old, daysAgo(11))];
+  await bank.sync([], { modified: says });
+  assert.deepEqual(await days(), [daysAgo(11), daysAgo(20), daysAgo(12), booked]);
+  await bank.sync([], { modified: says.map((item) => ({ ...item, name: "Changed again" })) });
+  assert.deepEqual(await days(), [daysAgo(11), daysAgo(20), daysAgo(12), booked]);
+});
+
 test("a payment that was still waiting when the bank was disconnected arrives once it is connected again", async () => {
   const known = { persistent_account_id: `persistent-${newId()}` };
   bank = await world.connect({ user, accounts: [] });
