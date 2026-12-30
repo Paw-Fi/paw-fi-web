@@ -9,6 +9,8 @@ import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { LOCALES } from "../src/i18n/locales.ts";
+import { translations } from "./support/i18n.mjs";
 import { AI_PROCESSING_OFF, readAiProcessingChoice } from "../supabase/functions/shared/ai-processing-choice.ts";
 import { bankPaymentForAi, withoutPersonalNumbers } from "../supabase/functions/sort-bank-payments/ai-payload.ts";
 
@@ -108,6 +110,18 @@ test("both apps know the code that says AI is off", () => {
       .filter((file) => file.endsWith(".dart") || file.endsWith(".ts"))
       .map((file) => readFileSync(join(folder, file), "utf8")).join("\n");
     assert.ok(text.includes(AI_PROCESSING_OFF), folder);
+  }
+});
+
+test("the privacy policy names the switch as both apps do, in every language", () => {
+  const says = translations["privacy-policy.moneko_uses_google_gemini_for_selected_ai"];
+  for (const catalogs of ["../../moneko-mobile/lib/l10n/app_*.arb", "../../moneko-desktop/src/locales/*.json"]) {
+    for (const { code } of LOCALES) {
+      const file = fileURLToPath(new URL(catalogs.replace("*", code), import.meta.url));
+      if (!existsSync(file)) continue;
+      const { aiProcessingTitle } = JSON.parse(readFileSync(file, "utf8"));
+      assert.ok(aiProcessingTitle && says[code].includes(aiProcessingTitle), `${file}: ${aiProcessingTitle}`);
+    }
   }
 });
 

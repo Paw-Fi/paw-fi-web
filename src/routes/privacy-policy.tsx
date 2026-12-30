@@ -89,7 +89,12 @@ function PrivacyPolicy() {
               {t("financial_data_you_add_or_import_such")}
             </li>
             <li>
-              {t("bank_transaction_and_balance_data_that_plaid")}
+              {t.rich("bank_transaction_and_balance_data_that_plaid", [
+                <a
+                  href="https://plaid.com/legal/#end-user-privacy-policy"
+                  className="text-purple-600 underline hover:text-purple-800"
+                />,
+              ])}
             </li>
           </ul>
 
@@ -119,6 +124,12 @@ function PrivacyPolicy() {
           <p>
             {t("moneko_uses_google_gemini_for_selected_ai")}
           </p>
+          <p>{t("what_ai_receives_depends_on_the_feature")}</p>
+          <ul className="list-disc pl-8">
+            <li>{t("when_you_add_or_import_something_the")}</li>
+            <li>{t("when_you_ask_a_question_plan_a")}</li>
+            <li>{t("when_your_bank_gives_a_payment_no")}</li>
+          </ul>
           <p>
             {t("we_use_gemini_through_its_paid_api")}
           </p>
