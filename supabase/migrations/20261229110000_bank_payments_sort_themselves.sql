@@ -27,12 +27,17 @@
 --   * a payment nobody can explain counts by its direction, as spending or
 --     income, until somebody says otherwise. It counted as nothing. The answer
 --     "Exclude from budget totals", which is stored as 'unknown', still does;
---   * bank fees are spending, and a fee that comes back lowers it. They
---     counted as nothing;
---   * payments for a home, a car, studies and purchases paid later are
---     spending. They counted as nothing. Money that repays a card or a personal
---     loan still does not count: what was bought with it did;
---   * a "transfer" to a shop, or from a credit card, is a purchase.
+--   * bank fees and charged interest are spending, and a fee that comes back
+--     lowers it. They counted as nothing;
+--   * a "transfer" to a shop, or from a credit card, is a purchase;
+--   * what is bought counts once, also when it is paid for with borrowed money
+--     (debt_account_kind_v1). Payments for a home, a car, studies and purchases
+--     paid later are spending, because nothing else shows what they bought. They
+--     counted as nothing. Interest and fees are in them, so the account of such
+--     a loan does not count them again. Paying back a card, a credit line or a
+--     personal loan still does not count: what was bought with it did, and its
+--     interest and fees do. Borrowed money is no income, and money moved between
+--     the user's own accounts is nothing.
 --
 -- One function and one trigger decide this now. Five did, each undoing parts of
 -- the one before.
@@ -56,7 +61,8 @@ set local statement_timeout = '60s';
 --   transfer    money sent or received, also to and from other people
 --   savings     money put aside, or taken back
 --   debt        repays a card or a personal loan
---   instalment  pays for something: a home, a car, studies, a purchase paid later
+--   instalment  pays for a home, a car or studies
+--   pay_later   pays for a purchase later, or in parts
 --   loan        borrowed money that is paid out
 --   null        the bank does not say
 -- is_conflict: a purchase by its code that the category calls something else.
@@ -87,9 +93,9 @@ begin
     when v_primary = 'BANK_FEES' then 'fee'
     when v_primary = 'LOAN_DISBURSEMENTS' or v_detailed = 'TRANSFER_IN_CASH_ADVANCES_AND_LOANS' then 'loan'
     when v_detailed in (
-      'LOAN_PAYMENTS_BNPL', 'LOAN_PAYMENTS_CAR_PAYMENT', 'LOAN_PAYMENTS_MORTGAGE_PAYMENT',
-      'LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT'
+      'LOAN_PAYMENTS_CAR_PAYMENT', 'LOAN_PAYMENTS_MORTGAGE_PAYMENT', 'LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT'
     ) then 'instalment'
+    when v_detailed = 'LOAN_PAYMENTS_BNPL' then 'pay_later'
     when v_primary = 'LOAN_PAYMENTS' then 'debt'
     when v_detailed = 'TRANSFER_OUT_WITHDRAWAL' then 'cash'
     when v_detailed in (
@@ -119,17 +125,33 @@ begin
 end;
 $$;
 
--- Whether paying back a loan counts: a home, a car and studies are paid for that
--- way, so what happens on the loan's own account does not count again. Any other
--- loan is like a card: what is bought with it counts, paying it back does not.
-create function public.loan_counts_when_repaid_v1(p_account_subtype text)
-returns boolean
+-- Where a purchase counts that is paid for with borrowed money, so that it does
+-- once. Null for an account that is no debt.
+--   card      on the account, and paying it back does not: a card, a credit line,
+--             purchases paid later. Interest and fees on it count as well;
+--   purchase  when it is paid back: the loan bought a home, a car or studies, and
+--             no account shows that. Nothing on the account counts;
+--   loan      any other loan is like a card. It is a purchase when the bank it is
+--             paid from says so (own_transfers_v1).
+create function public.debt_account_kind_v1(p_account_type text, p_account_subtype text)
+returns text
 language plpgsql
 immutable
 set search_path = ''
 as $$
+declare
+  v_subtype text := lower(trim(coalesce(p_account_subtype, '')));
 begin
-  return coalesce(lower(trim(p_account_subtype)) in ('mortgage', 'home equity', 'construction', 'auto', 'student'), false);
+  return case
+    when p_account_type = 'credit' then 'card'
+    when p_account_type is distinct from 'loan' then null
+    -- "home equity" is a credit line, "home equity loan" is not.
+    when v_subtype in (
+      'line of credit', 'commercial line of credit', 'home equity', 'overdraft', 'buy now pay later'
+    ) then 'card'
+    when v_subtype in ('mortgage', 'auto', 'student') then 'purchase'
+    else 'loan'
+  end;
 end;
 $$;
 
@@ -149,14 +171,14 @@ set search_path = ''
 as $$
 declare
   v_is_out constant boolean := p_direction = 'out';
-  -- Money into any loan is its repayment, like with a card. Money out of a card
-  -- was spent, out of a loan it can also be paid out.
-  v_is_card constant boolean := p_account_type = 'credit' or (p_account_type = 'loan' and not v_is_out);
+  v_debt constant text := public.debt_account_kind_v1(p_account_type, p_account_subtype);
+  -- Money out of a card was spent, out of a credit line it can also be paid out.
+  v_is_card constant boolean := coalesce(v_debt = 'card' and (p_account_type = 'credit' or not v_is_out), false);
 begin
   if p_direction = 'none' then return 'unknown'; end if;
-  if p_account_type = 'loan' and public.loan_counts_when_repaid_v1(p_account_subtype) then
-    return 'debt_payment';
-  end if;
+  -- Whatever arrives on a loan repays it, also when its bank lists the interest
+  -- in the payment as a line of its own.
+  if v_debt = 'purchase' or (v_debt = 'loan' and not v_is_out) then return 'debt_payment'; end if;
 
   return case p_kind
     when 'purchase' then case
@@ -165,14 +187,12 @@ begin
       when v_is_out then 'consumer_spend'
       else 'refund_or_reversal'
     end
-    when 'instalment' then case
-      when v_is_out then 'consumer_spend'
-      -- It arrives on the loan's own account.
-      when p_account_type = 'loan' then 'debt_payment'
-      else 'refund_or_reversal'
-    end
     when 'fee' then case when v_is_out then 'bank_fee' else 'refund_or_reversal' end
-    when 'interest' then case when v_is_out then 'bank_fee' else 'income' end
+    when 'interest' then case
+      when v_is_out then 'bank_fee'
+      when v_is_card then 'refund_or_reversal'
+      else 'income'
+    end
     when 'income' then case when v_is_out then 'unknown' else 'income' end
     when 'refund' then case when v_is_out then 'unknown' else 'refund_or_reversal' end
     when 'cash' then 'cash_movement'
@@ -187,10 +207,14 @@ begin
       else 'transfer_in'
     end
     else case
-      when v_is_out and (v_is_card or p_has_merchant) then 'consumer_spend'
+      when v_is_out and (v_is_card or p_has_merchant or p_kind in ('instalment', 'pay_later')) then 'consumer_spend'
       when v_is_card and p_has_merchant then 'refund_or_reversal'
       -- Money into a card is its payment.
       when v_is_card then 'debt_payment'
+      -- Instalments arrive on the account of their loan every month, and hardly
+      -- ever come back. So one that arrived on an account nobody knows was paid.
+      when p_kind in ('instalment', 'pay_later') then
+        case when p_account_type is null then 'debt_payment' else 'refund_or_reversal' end
       else 'unknown'
     end
   end;
@@ -219,8 +243,8 @@ $$;
 
 -- What a category says a payment is, null when it says nothing. These are the
 -- keys of the category catalog, the same in every language. A refund stays one
--- in every category (owner decision 2026-12-24), and paying for a home or a car
--- counts also as "debt payments".
+-- in every category (owner decision 2026-12-24), and paying for a home, a car or
+-- a purchase counts also as "debt payments".
 create function public.expense_class_from_category_v1(
   p_category text,
   p_direction text,
@@ -238,7 +262,7 @@ begin
   return case
     when v_category in ('', 'uncategorized') then null
     when v_category = 'transfers' then public.expense_class_for_direction_v1('transfer_out', p_direction)
-    when v_category = 'debt payments' and p_kind is distinct from 'instalment' then 'debt_payment'
+    when v_category = 'debt payments' and coalesce(p_kind, '') not in ('instalment', 'pay_later') then 'debt_payment'
     when v_category in ('fees & charges', 'bank fees') then public.expense_class_for_direction_v1('bank_fee', p_direction)
     when p_direction = 'in' and (v_category = 'refunds' or p_is_refund) then 'refund_or_reversal'
     when p_direction = 'in' then 'income'
@@ -307,8 +331,9 @@ begin
   select lower(trim(account.type)), account.subtype into account_type, v_account_subtype
   from public.bank_accounts account
   where account.id = coalesce(p_row.bank_account_id, nullif(p_row.provider_fields ->> 'bank_account_id', '')::uuid);
-  -- An account that is gone is known by what was stored with the payment.
-  account_type := coalesce(account_type, nullif(p_row.provider_fields ->> 'account_type', ''), 'depository');
+  -- An account that is gone is known by what was stored with the payment. That
+  -- is done since 20261229110200, so the type can be null.
+  account_type := coalesce(account_type, nullif(p_row.provider_fields ->> 'account_type', ''));
   v_account_subtype := coalesce(v_account_subtype, p_row.provider_fields ->> 'account_subtype');
 
   has_merchant := coalesce(
@@ -675,8 +700,10 @@ begin
     when account_type = 'loan' and direction = 'in' and v_bank.bank_class = 'debt_payment' then 'named'
     -- Interest and purchases stay on the loan, everything else was paid out.
     when account_type = 'loan' and kind in ('purchase', 'fee', 'interest') then null
-    -- What leaves a card was bought with it, so an equal repayment does not undo it.
-    when account_type = 'credit' and direction = 'out' and v_bank.bank_class = 'consumer_spend' then null
+    -- What leaves a card was bought with it, so an equal repayment does not undo
+    -- it, unless the bank calls it money moved: to another card, or paid out.
+    when account_type = 'credit' and direction = 'out' and v_bank.bank_class = 'consumer_spend'
+      and (kind is distinct from 'transfer' or v_bank.has_merchant) then null
     when v_bank.is_conflict then 'open'
     when p_row.classification_source = 'payee_history' then case
       when p_row.analytics_class in ('transfer_in', 'transfer_out', 'debt_payment', 'loan_disbursement', 'cash_movement')
@@ -684,10 +711,10 @@ begin
       else 'unsure'
     end
     when v_bank.decided_by = 'transaction_code' and kind <> 'transfer' then null
-    when kind = 'instalment' then case when direction = 'out' then 'named' end
     when v_bank.bank_class in ('transfer_in', 'transfer_out', 'debt_payment', 'loan_disbursement', 'cash_movement') then 'named'
-    -- The bank calls it a transfer and names a shop.
-    when kind = 'transfer' then 'unsure'
+    when kind in ('instalment', 'pay_later') then case when direction = 'out' then 'named' end
+    -- With a shop, it is one only when the other side says so.
+    when kind = 'transfer' then case when v_bank.has_merchant then 'unsure' else 'named' end
     when v_bank.has_merchant then null
     when v_bank.bank_class = 'unknown' or p_row.provider_transaction_code = 'transfer' then 'open'
     when coalesce(p_row.provider_pfc_confidence, '') not in ('HIGH', 'VERY_HIGH')
@@ -696,7 +723,7 @@ begin
   end;
   partner := case
     when direction = 'out' and kind = 'instalment' then 'loan'
-    when direction = 'out' and kind = 'debt' then 'debt'
+    when direction = 'out' and kind in ('debt', 'pay_later') then 'debt'
   end;
 end;
 $$;
@@ -830,7 +857,9 @@ $$;
 -- guesses. Two payments that nobody explains are one transfer only when no
 -- other fits either of them. A payment the user deleted, or whose account they
 -- left out, still happened, and so did one at a bank that is gone.
--- Returns each side the user has not decided about, with what it is.
+-- A loan that is paid with instalments, by the word of the bank they come from,
+-- charges nothing of its own: it is all in them.
+-- Returns each payment the user has not decided about, with what it is.
 create function public.own_transfers_v1(p_user_id uuid, p_expense_ids uuid[])
 returns table (expense_id uuid, analytics_class text)
 language plpgsql
@@ -842,6 +871,7 @@ as $$
 declare
   v_pair record;
   v_taken uuid[] := '{}';
+  v_loan_ids uuid[] := '{}';
 begin
   for v_pair in
     with payments as materialized (
@@ -865,10 +895,12 @@ begin
       group by cents, currency
       having bool_or(is_looked_at) and bool_or(type = 'expense') and bool_or(type = 'income')
     ), sides as materialized (
-      select e.id, e.household_id, payments.cents, payments.currency,
+      select e.id, e.household_id, e.bank_account_id, payments.cents, payments.currency,
         public.bank_payment_day_v1(e) as day,
         coalesce(e.bank_account_id::text, e.provider_fields ->> 'bank_account_id', '') as account,
-        coalesce(account.subtype, e.provider_fields ->> 'account_subtype') as account_subtype,
+        public.debt_account_kind_v1(
+          evidence.account_type, coalesce(account.subtype, e.provider_fields ->> 'account_subtype')
+        ) as debt,
         e.deleted_at is null and e.bank_account_id is not null as is_live,
         evidence.*
       from sums
@@ -879,8 +911,7 @@ begin
       where evidence.side is not null
     ), pairs as (
       select paid.id as out_id, received.id as in_id,
-        paid.kind as out_kind, paid.account_type as out_account_type,
-        received.account_type as in_account_type, received.account_subtype as in_account_subtype,
+        paid.kind as out_kind, paid.debt as out_debt, received.debt as in_debt, received.bank_account_id as in_account_id,
         paid.is_live and paid.is_free as out_is_free, received.is_live and received.is_free as in_is_free,
         paid.is_live and received.is_live as are_live,
         paid.household_id is not distinct from received.household_id as is_same_space,
@@ -918,27 +949,38 @@ begin
     if v_pair.out_is_free then
       expense_id := v_pair.out_id;
       analytics_class := case
-        when v_pair.in_account_type = 'credit' then 'debt_payment'
-        -- Paying for a home, a car or studies is spending, also when the loan
-        -- account is connected. The loan account itself counts nothing.
-        when v_pair.in_account_type = 'loan' and (
-          v_pair.out_kind = 'instalment' or public.loan_counts_when_repaid_v1(v_pair.in_account_subtype)
-        ) then 'consumer_spend'
-        when v_pair.in_account_type = 'loan' then 'debt_payment'
-        else 'transfer_out'
+        when v_pair.in_debt is null then 'transfer_out'
+        when v_pair.in_debt = 'purchase' then 'consumer_spend'
+        when v_pair.in_debt = 'loan' and v_pair.out_kind in ('instalment', 'pay_later') then 'consumer_spend'
+        else 'debt_payment'
       end;
+      if v_pair.in_debt = 'loan' and analytics_class = 'consumer_spend' then
+        v_loan_ids := v_loan_ids || v_pair.in_account_id;
+      end if;
       return next;
     end if;
     if v_pair.in_is_free then
       expense_id := v_pair.in_id;
       analytics_class := case
-        when v_pair.in_account_type in ('credit', 'loan') then 'debt_payment'
-        when v_pair.out_account_type in ('credit', 'loan') then 'loan_disbursement'
+        when v_pair.in_debt is not null then 'debt_payment'
+        when v_pair.out_debt is not null then 'loan_disbursement'
         else 'transfer_in'
       end;
       return next;
     end if;
   end loop;
+
+  return query
+  select e.id, 'debt_payment'::text
+  from public.expenses e
+  where e.user_id = p_user_id
+    and e.bank_account_id = any(v_loan_ids)
+    and e.analytics_direction = 'out'
+    and e.id <> all(v_taken)
+    and e.deleted_at is null
+    and e.is_recurring is not true
+    and e.classification_source not in ('user_override', 'user_category', 'payee_answer')
+    and e.classification_review_state <> 'provider_restored';
 end;
 $$;
 
@@ -1215,7 +1257,7 @@ $$;
 -- else is for clients except the answers.
 revoke all on function public.plaid_payment_kind_v1(text, text, text, text) from public;
 revoke all on function public.bank_payment_class_v1(text, text, text, text, boolean, boolean) from public;
-revoke all on function public.loan_counts_when_repaid_v1(text) from public;
+revoke all on function public.debt_account_kind_v1(text, text) from public;
 revoke all on function public.expense_class_for_direction_v1(text, text) from public;
 revoke all on function public.expense_class_from_category_v1(text, text, text, boolean) from public;
 revoke all on function public.expense_counting_v1(text, text, boolean, boolean) from public;
@@ -1223,7 +1265,7 @@ revoke all on function public.bank_payment_evidence_v1(public.expenses) from pub
 revoke all on function public.bank_payment_counts_while_pending_v1(public.expenses) from public;
 grant execute on function public.plaid_payment_kind_v1(text, text, text, text) to anon, authenticated, service_role;
 grant execute on function public.bank_payment_class_v1(text, text, text, text, boolean, boolean) to anon, authenticated, service_role;
-grant execute on function public.loan_counts_when_repaid_v1(text) to anon, authenticated, service_role;
+grant execute on function public.debt_account_kind_v1(text, text) to anon, authenticated, service_role;
 grant execute on function public.expense_class_for_direction_v1(text, text) to anon, authenticated, service_role;
 grant execute on function public.expense_class_from_category_v1(text, text, text, boolean) to anon, authenticated, service_role;
 grant execute on function public.expense_counting_v1(text, text, boolean, boolean) to anon, authenticated, service_role;

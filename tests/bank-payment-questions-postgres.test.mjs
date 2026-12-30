@@ -74,6 +74,35 @@ test("transfers nobody else received are listed apart, one entry per payee", asy
   assert.deepEqual(await world.totals(bank.user), { spending: 63, income: 0 });
 });
 
+test("a card or a loan at a bank that is not connected is listed as well, and one answer counts it", async () => {
+  bank = await world.connect({ accounts: ["checking", "card", "mortgage"] });
+  const label = "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT";
+  const elsewhere = [300, 310].map((amount) => from("OTHER BANK VISA", amount, { label }));
+  await bank.sync([
+    ...elsewhere,
+    from("LENDER", 210, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT" }),
+    from("LENDER", -3000, { label: "LOAN_DISBURSEMENTS_PERSONAL" }),
+    // The connected card, once with the payment for it, once paid from elsewhere
+    from("MY VISA", 120, { label }), payment("card", -120, { label }), payment("card", -80, { label }),
+    // In the payments for the home, which count.
+    from("MORTGAGE", 1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
+    payment("mortgage", 950, { label: "BANK_FEES_INTEREST_CHARGE" }),
+  ]);
+  const list = await ask(bank.user);
+  assert.deepEqual(list.transfers.map((entry) => [...shown([entry])[0], entry.analytics_class]), [
+    ["LENDER", "in", 1, "3000 CAD", "loan_disbursement"],
+    ["OTHER BANK VISA", "out", 2, "610 CAD", "debt_payment"],
+    ["LENDER", "out", 1, "210 CAD", "debt_payment"],
+  ]);
+  assert.deepEqual(await world.totals(bank.user), { spending: 1800, income: 0 });
+
+  // Nothing else shows what was bought with that card.
+  await answer(elsewhere[0], "consumer_spend");
+  await bank.sync([from("OTHER BANK VISA", 320, { label })]);
+  assert.deepEqual(shown((await ask(bank.user)).transfers).map(([name]) => name), ["LENDER", "LENDER"]);
+  assert.deepEqual(await world.totals(bank.user), { spending: 1800 + 610 + 320, income: 0 });
+});
+
 test("two rows that can be one payment are asked about until the user says", async () => {
   const own = await world.record(bank.user, 45, { merchant: "Dinner", category: "dining" });
   const item = from("SQ *KIRO 88", 45, { label: "FOOD_AND_DRINK_RESTAURANT" });

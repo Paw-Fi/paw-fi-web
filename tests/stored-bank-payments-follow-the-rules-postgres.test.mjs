@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { bankWorld, daysAgo, decision, payment, rows } from "./bank-world.mjs";
+import { bankWorld, daysAgo, decision, EVERY_KIND_OF_DEBT, EVERY_TOTAL, everyKindOfDebt, payment, rows } from "./bank-world.mjs";
 import { applyMigration, createSpace, createUser, newId } from "./full-schema-postgres.mjs";
 
 const RELEASE = [
@@ -102,7 +102,7 @@ const store = async (bank, item, [type, category, of, by, why], fields = {}) => 
   });
 };
 const person = async (name, seed, connect = {}) => {
-  const bank = await world.connect(connect);
+  const bank = typeof connect === "function" ? await connect(world) : await world.connect(connect);
   await open(bank);
   people[name] = { bank, user: bank.user, ...(await seed(bank)) };
 };
@@ -217,10 +217,15 @@ before(async () => {
       fee: payment("checking", 4, { label: "BANK_FEES_ATM_FEES" }),
       shop: payment("checking", 5, { label: "FOOD_AND_DRINK_COFFEE" }),
       copy: payment("checking", 6),
+      home: payment("checking", 1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
+      // On the account of the mortgage, which nothing says any more.
+      arrived: payment("mortgage", -1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }),
     };
     await store(bank, items.fee, ["expense", "fees & charges", "bank_fee", "plaid_pfc_v2", null]);
     await store(bank, items.shop, ["expense", "coffee & snacks", "consumer_spend", "plaid_pfc_v2", null]);
     await store(bank, items.copy, ["expense", null, "unknown", "plaid_pfc_v2", "unknown_provider_intent"]);
+    await store(bank, items.home, ["expense", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
+    await store(bank, items.arrived, ["income", "mortgage", "debt_payment", "plaid_pfc_v2", null]);
     // What disconnecting did before the release.
     for (const sql of [
       `update public.bank_connections set status = 'disabled', item_status = 'removed', removed_at = now(),
@@ -230,7 +235,16 @@ before(async () => {
       "delete from public.bank_accounts where bank_connection_id = $1",
     ]) await world.db.query(sql, [bank.id]);
     return { items };
-  });
+  }, { accounts: ["checking", "mortgage"] });
+
+  await person("debts", async (bank) => {
+    for (const [what, account, amount, says] of EVERY_KIND_OF_DEBT) {
+      // The trigger of that time decides from what the bank says.
+      await store(bank, payment(account, amount, { name: what, ...says }),
+        [amount < 0 ? "income" : "expense", null, "unknown", "plaid_pfc_v2", null]);
+    }
+    return {};
+  }, everyKindOfDebt);
 
   await person("broken", async (bank) => {
     const item = payment("checking", 9);
@@ -338,8 +352,14 @@ test("a bill confirmed by hand keeps the user's words from now on", async () => 
 test("payments of a bank that is gone are decided where its words are left, a possible copy is not", async () => {
   const { user, items } = people.gone;
   assert.deepEqual(people.totals.gone, { spending: 5, income: 0 });
-  assert.deepEqual(await world.totals(user), { spending: 9, income: 0 });
+  assert.deepEqual(await world.totals(user), { spending: 1809, income: 0 });
   assert.deepEqual(decision(await world.row(items.copy)), ["unknown", "nothing", "needs_review"]);
+  assert.deepEqual(decision(await world.row(items.arrived)), ["debt_payment", "nothing", "not_required"]);
+});
+
+test("a stored history with every kind of debt: each expense counts once, and nothing else does", async () => {
+  assert.deepEqual(people.totals.debts, { spending: 5195, income: 2603 }, "before: what was bought with money or a card, and nothing else");
+  assert.deepEqual(await world.totals(people.debts.user), EVERY_TOTAL);
 });
 
 test("a shared payment keeps its split", async () => {
@@ -388,7 +408,7 @@ test("no other field of any row changed", async () => {
 test("the totals before and after are printed", async () => {
   const lines = said.filter((line) => line.startsWith("NOTICE"));
   const users = Object.keys(people).filter((name) => !["totals", "broken"].includes(name)).map((name) => people[name].user);
-  assert.ok(lines.includes("NOTICE: Users: 7 done, 1 left as they were"), lines.join("\n"));
+  assert.ok(lines.includes(`NOTICE: Users: ${users.length} done, 1 left as they were`), lines.join("\n"));
   const before = { spending: 0, income: 0, payments: 0 };
   for (const row of copy.values()) {
     if (!users.includes(row.user_id) || row.deleted_at || row.is_recurring) continue;

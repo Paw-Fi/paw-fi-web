@@ -6,8 +6,10 @@
 --   'questions'  payments nobody can explain, one entry per payee;
 --   'pairs'      an entry and a bank payment that can be the same one and are
 --                still two: mostly only the amount and the day say so;
---   'transfers'  money the bank calls a transfer that no own account received or
---                sent. It counts as nothing, one entry per payee.
+--   'transfers'  money that was only moved, borrowed or paid back by the word of
+--                the bank, and no own account shows the other side. It counts as
+--                nothing, one entry per payee. What was bought with a card that
+--                is not connected shows nowhere else.
 -- The answers go to set_transaction_analytics_override_group_v1, and for pairs
 -- to join_bank_payment_v1 and separate_bank_payment_v1. 'expense_ids' are the
 -- payments an entry stands for, so the apps can show an answer at once.
@@ -65,11 +67,17 @@ begin
         and e.provider_pending is not true
         and (e.household_id is null or e.household_id in (select spaces.household_id from spaces))
         and (e.classification_review_state = 'needs_review'
-          or (e.analytics_class in ('transfer_in', 'transfer_out')
-            and e.bank_account_id is not null
+          or (e.bank_account_id is not null
             and e.classification_source not in (
               'user_override', 'user_category', 'payee_answer', 'matched_transfer', 'ai_category'
-            )))
+            )
+            and (e.analytics_class in ('transfer_in', 'transfer_out', 'loan_disbursement')
+              -- What a loan charges is in the payments for it.
+              or (e.analytics_class = 'debt_payment' and e.analytics_direction = 'out' and not exists (
+                select 1
+                from public.bank_accounts account
+                where account.id = e.bank_account_id and lower(trim(account.type)) = 'loan'
+              )))))
     ), summed as (
       select payments.*, sum(amount_cents) over same_currency as cents, row_number() over same_currency as nth
       from payments

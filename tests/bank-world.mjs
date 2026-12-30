@@ -28,6 +28,13 @@ const KINDS = {
   mortgage: ["loan", "mortgage"],
   line: ["loan", "line of credit"],
   student: ["loan", "student"],
+  // A credit line on the home, by the name Plaid gives it.
+  heloc: ["loan", "home equity"],
+  payLater: ["loan", "buy now pay later"],
+  payPalCredit: ["credit", "paypal"],
+  personalLoan: ["loan", "consumer"],
+  // How a small bank lists a car or a home.
+  someLoan: ["loan", "loan"],
 };
 
 /** A day before today, or after it with a negative number. */
@@ -92,6 +99,81 @@ const PRIMARY = [
   "RENT_AND_UTILITIES",
   "OTHER",
 ];
+
+/**
+ * A month of a household with every kind of debt, most of it at the same bank.
+ * [what it is, account, amount, what the bank says, what it is in the books]:
+ * 1 for an expense, -1 for one that comes back, "income", or 0 for money that is
+ * only moved, borrowed or paid back.
+ */
+export const EVERY_KIND_OF_DEBT = [
+  // A card: what is bought, its fees and its interest count. Paying it does not.
+  ["groceries by card", "card", 120, { label: "FOOD_AND_DRINK_GROCERIES", sides: ["merchant"] }, 1],
+  ["the yearly fee of the card", "card", 95, { label: "BANK_FEES_OTHER_BANK_FEES" }, 1],
+  ["interest on the card", "card", 23.4, { label: "BANK_FEES_INTEREST_CHARGE" }, 1],
+  ["a late fee", "card", 35, { label: "BANK_FEES_LATE_FEES" }, 1],
+  ["the late fee given back", "card", -35, { label: "BANK_FEES_LATE_FEES" }, -1],
+  ["the card is paid", "checking", 300, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", sides: ["financial_institution"] }, 0],
+  ["the card receives it", "card", -300, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" }, 0],
+  // Its debt moves to another card, and cash from the card to the account.
+  ["another card pays the card off", "otherCard", 800, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER" }, 0],
+  ["the card is paid off", "card", -800, { label: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", date: daysAgo(8) }, 0],
+  ["what moving it costs", "otherCard", 24, { label: "BANK_FEES_OTHER_BANK_FEES" }, 1],
+  ["cash taken from the card", "card", 400, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER" }, 0],
+  ["the cash arrives", "checking", -400, { label: "LOAN_DISBURSEMENTS_CASH_ADVANCES" }, 0],
+  ["what the cash costs", "card", 12, { label: "BANK_FEES_CASH_ADVANCE" }, 1],
+  // A credit line pays for a roof. The roof counts, and so does the interest.
+  ["money from the credit line", "heloc", 5000, { label: "TRANSFER_OUT_ACCOUNT_TRANSFER" }, 0],
+  ["it arrives", "checking", -5000, { label: "LOAN_DISBURSEMENTS_OTHER_DISBURSEMENT" }, 0],
+  ["the roof", "checking", 5000, { label: "HOME_IMPROVEMENT_REPAIR_AND_MAINTENANCE", sides: ["merchant"] }, 1],
+  ["interest on the credit line", "heloc", 41.1, { label: "BANK_FEES_INTEREST_CHARGE" }, 1],
+  ["the credit line is paid back", "checking", 250, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }, 0],
+  ["the credit line receives it", "heloc", -250, {}, 0],
+  // The home. Its bank lists what is in a payment, and what it does with it.
+  ["the mortgage is paid", "checking", 1800, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }, 1],
+  ["principal in it", "mortgage", -700, { label: "LOAN_PAYMENTS_MORTGAGE_PAYMENT" }, 0],
+  ["interest in it", "mortgage", -950, { label: "BANK_FEES_INTEREST_CHARGE" }, 0],
+  ["property tax in it", "mortgage", -150, {}, 0],
+  ["interest of the month", "mortgage", 950, { label: "BANK_FEES_INTEREST_CHARGE" }, 0],
+  ["property tax paid from it", "mortgage", 1100, { label: "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT" }, 0],
+  // A car, at a bank that only calls it a loan.
+  ["the car is paid", "checking", 389, { label: "LOAN_PAYMENTS_CAR_PAYMENT" }, 1],
+  ["the car loan receives it", "someLoan", -389, {}, 0],
+  ["interest on the car", "someLoan", 61, { label: "BANK_FEES_INTEREST_CHARGE" }, 0],
+  ["an unnamed charge on the car loan", "someLoan", 15, {}, 0],
+  // Borrowed, and spent on something that counts already.
+  ["a loan is paid out", "personalLoan", 3000, {}, 0],
+  ["borrowed money arrives", "checking", -3000, { label: "LOAN_DISBURSEMENTS_PERSONAL" }, 0],
+  ["the loan is paid back", "checking", 210, { label: "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT" }, 0],
+  ["the loan receives it", "personalLoan", -210, { date: daysAgo(9) }, 0],
+  ["interest on the loan", "personalLoan", 33, { label: "BANK_FEES_INTEREST_CHARGE" }, 1],
+  // Paid later: at a connected account the purchase is there, else only its parts.
+  ["shoes, paid later", "payLater", 160, { label: "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES", sides: ["merchant"] }, 1],
+  ["a part of the shoes", "checking", 40, { label: "LOAN_PAYMENTS_BNPL" }, 0],
+  ["it arrives for the shoes", "payLater", -40, { label: "LOAN_PAYMENTS_BNPL" }, 0],
+  ["a part of a lamp", "checking", 55, { label: "LOAN_PAYMENTS_BNPL" }, 1],
+  ["a book with PayPal Credit", "payPalCredit", 75, { label: "GENERAL_MERCHANDISE_BOOKSTORES_AND_NEWSSTANDS", sides: ["merchant"] }, 1],
+  ["PayPal Credit is paid", "checking", 75, { label: "LOAN_PAYMENTS_BNPL" }, 0],
+  ["PayPal Credit receives it", "payPalCredit", -75, { label: "LOAN_PAYMENTS_BNPL" }, 0],
+  // At another bank
+  ["studies", "checking", 240, { label: "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT" }, 1],
+  // Fees, savings and wages
+  ["the fee of the account", "checking", 5, { label: "BANK_FEES_OTHER_BANK_FEES" }, 1],
+  ["money put aside", "checking", 500, { label: "TRANSFER_OUT_SAVINGS" }, 0],
+  ["it arrives in savings", "savings", -500, { label: "TRANSFER_IN_SAVINGS" }, 0],
+  ["interest earned", "savings", -3, { label: "INCOME_INTEREST_EARNED" }, "income"],
+  ["wages", "checking", -2600, { label: "INCOME_SALARY", sides: ["income_source"] }, "income"],
+];
+/** What its books should say: 18 expenses, one of them given back. */
+export const EVERY_TOTAL = { spending: 8072.5, income: 2603 };
+/** Its bank. */
+export const everyKindOfDebt = async (world) => {
+  const bank = await world.connect({
+    accounts: ["checking", "savings", "card", "heloc", "mortgage", "someLoan", "personalLoan", "payLater", "payPalCredit"],
+  });
+  bank.share("otherCard", { kind: "card" });
+  return bank;
+};
 
 /** The names of a function's array parameters: supabase-js sends JSON arrays. */
 async function withArrays(db, known, request) {

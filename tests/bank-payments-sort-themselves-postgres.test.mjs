@@ -3,7 +3,7 @@
 // (20261229110000). The real sync runs on the real schema.
 import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
-import { bankWorld, daysAgo, decision, payment, rows } from "./bank-world.mjs";
+import { bankWorld, daysAgo, decision, EVERY_KIND_OF_DEBT, EVERY_TOTAL, everyKindOfDebt, payment, rows } from "./bank-world.mjs";
 import { createSpace, createUser, grantPlus } from "./full-schema-postgres.mjs";
 
 const CARD_PAYMENT = "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT";
@@ -191,23 +191,77 @@ test("a mortgage counts once, also when the loan account is connected", async ()
   assert.deepEqual(await world.totals(bank.user), { spending: 3601, income: 0 });
 });
 
-test("an instalment counts once, whatever kind of loan the bank says it is for", async () => {
+test("an instalment counts once, whatever kind of account the bank says it goes to", async () => {
   const mine = await world.connect({ accounts: ["checking"] });
-  const kinds = ["auto", "home equity", "loan", "consumer", "line of credit", "other", null];
-  kinds.forEach((subtype) => mine.share(`${subtype}`, { kind: "line", subtype }));
   const labels = ["LOAN_PAYMENTS_CAR_PAYMENT", MORTGAGE, "LOAN_PAYMENTS_BNPL"];
-  const pairs = kinds.flatMap((subtype, place) =>
-    labels.map((label, index) => {
+  const kinds = [
+    // A loan shows nowhere what it has paid for, whatever its bank calls it.
+    ...["auto", "mortgage", "student", "loan", "consumer", "business", "commercial", "construction", "home equity loan", "other", "", null, "a new one"]
+      .map((subtype) => ["loan", subtype, [spending, spending, spending]]),
+    // What is bought with a credit line, or later paid for, is on the account.
+    ...["line of credit", "commercial line of credit", "home equity", "overdraft", "buy now pay later"]
+      .map((subtype) => ["loan", subtype, [debt, debt, debt]]),
+    // A home is not paid for on a card. The equal amount says nothing.
+    ["credit", "credit card", [spending, spending, debt]],
+    ["credit", "paypal", [spending, spending, debt]],
+  ];
+  const pairs = kinds.flatMap(([type, subtype, expected], place) => {
+    mine.share(`${type} ${subtype}`, { kind: "line", type, subtype });
+    return labels.map((label, index) => {
       const amount = 400 + place * 10 + index;
-      return [payment("checking", amount, { label }), payment(`${subtype}`, -amount, { label })];
-    }));
-  await mine.sync(pairs.flat());
-  for (const [paid, arrived] of pairs) {
-    assert.deepEqual([await decided(paid), await decided(arrived)], [spending, debt], `${arrived.account} ${paid.amount}`);
-  }
-  assert.deepEqual(await world.totals(mine.user), {
-    spending: pairs.reduce((sum, [{ amount }]) => sum + amount, 0), income: 0,
+      return [payment("checking", amount, { label }), payment(`${type} ${subtype}`, -amount, { label }), expected[index]];
+    });
   });
+  await mine.sync(pairs.flatMap(([paid, arrived]) => [paid, arrived]));
+  for (const [paid, arrived, expected] of pairs) {
+    assert.deepEqual([await decided(paid), await decided(arrived)], [expected, debt], `${arrived.account} ${paid.amount}`);
+  }
+});
+
+test("a household with every kind of debt: each expense counts once, and nothing else does", async () => {
+  const mine = await everyKindOfDebt(world);
+  const month = EVERY_KIND_OF_DEBT.map(([what, account, amount, says, counts]) => ({
+    what, counts, sent: payment(account, amount, { name: what, ...says }),
+  }));
+  await mine.sync(month.map(({ sent }) => sent));
+  const effects = { 1: "spending", [-1]: "refund", 0: "nothing", income: "income" };
+  for (const { what, counts, sent } of month) {
+    assert.deepEqual((await decided(sent)).slice(1), [effects[counts], "not_required"], what);
+  }
+  assert.deepEqual(await world.totals(mine.user), EVERY_TOTAL);
+  const { questions, transfers } = await world.ask(mine.user, "get_bank_payment_questions_v1");
+  assert.deepEqual([questions, transfers], [[], []], "there is nothing to ask");
+
+  // The same in any order, one payment at a time.
+  const slowly = await everyKindOfDebt(world);
+  for (const { sent } of month.toReversed()) {
+    await slowly.sync([{ ...sent, transaction_id: `late-${sent.transaction_id}` }]);
+  }
+  assert.deepEqual(await world.totals(slowly.user), EVERY_TOTAL);
+});
+
+test("what a loan charges counts, unless it is in instalments that do", async () => {
+  const mine = await world.connect({ accounts: ["checking", "someLoan"] });
+  const interest = payment("someLoan", 61, { label: "BANK_FEES_INTEREST_CHARGE" });
+  const answered = payment("someLoan", 9, { label: "BANK_FEES_LATE_FEES" });
+  const arrived = payment("someLoan", -389, {});
+  await mine.sync([interest, answered, arrived]);
+  assert.deepEqual(await decided(interest), ["bank_fee", "spending", "not_required"], "nobody says what the loan is for");
+  await world.ask(mine.user, "set_transaction_analytics_override_v1", mine.user, (await world.row(answered)).id, "bank_fee");
+
+  const paid = payment("checking", 389, { label: "LOAN_PAYMENTS_CAR_PAYMENT" });
+  await mine.sync([paid]);
+  assert.deepEqual([await decided(paid), await decided(arrived), await decided(interest)], [spending, debt, debt]);
+  assert.deepEqual(await decided(answered), ["bank_fee", "spending", "user_override"], "the user has said so");
+
+  const later = payment("someLoan", 60, { label: "BANK_FEES_INTEREST_CHARGE", date: daysAgo(2) });
+  await mine.sync([later]);
+  assert.deepEqual(await decided(later), debt, "the next month as well");
+  assert.deepEqual(await world.totals(mine.user), { spending: 398, income: 0 });
+
+  await mine.sync([], { removed: [paid] });
+  assert.deepEqual(
+    [await decided(interest), await decided(later)], Array(2).fill(["bank_fee", "spending", "not_required"]));
 });
 
 test("transfers are matched across banks and Spaces of one user, never with somebody else's", async () => {
@@ -655,15 +709,19 @@ test("what a category says a payment is, by its key in the catalog", async () =>
     ["taxes", "out", "consumer_spend"],
     ["transfers", "in", "transfer_in"],
     ["debt payments", "out", "debt_payment"],
+    ["debt payments", "out", "debt_payment", "debt"],
+    // A home or a purchase is paid for, however the user files it.
+    ["debt payments", "out", "consumer_spend", "instalment"],
+    ["debt payments", "out", "consumer_spend", "pay_later"],
     ["salary", "in", "income"],
     ["refunds", "in", "refund_or_reversal"],
     ["uncategorized", "out", null],
     ["家庭菜園", "out", "consumer_spend"],
   ];
-  for (const [category, direction, expected] of said) {
+  for (const [category, direction, expected, bankSays = null] of said) {
     const [{ kind }] = await rows(
-      world.db, "select public.expense_class_from_category_v1($1, $2, null, false) as kind", [category, direction]);
-    assert.equal(kind, expected, `${category} ${direction}`);
+      world.db, "select public.expense_class_from_category_v1($1, $2, $3, false) as kind", [category, direction, bankSays]);
+    assert.equal(kind, expected, `${category} ${direction} ${bankSays}`);
   }
 });
 
