@@ -21,11 +21,11 @@ const [
   bankWriter,
   botTurn,
 ] = await Promise.all([
-  read("../save-expense/index.ts"),
+  read("../save-expense/handler.ts"),
   read("../save-transactions-batch/index.ts"),
-  read("../save-wallet-transaction/index.ts"),
+  read("../save-wallet-transaction/handler.ts"),
   read("../shared/bank-sync.ts"),
-  read("../update-expense/index.ts"),
+  read("../update-expense/handler.ts"),
   read("../resend-inbound-webhook/index.ts"),
   read("../twilio-whatsapp-ai-bot/index.ts"),
   read("../telegram-ai-bot/index.ts"),
@@ -62,7 +62,7 @@ Deno.test(
 
 Deno.test(
   "Plaid stores only its explicit merchant_name as structured evidence",
-  () => {
+  async () => {
     assertStringIncludes(plaid, "merchant_structured_name: string | null");
     assertStringIncludes(
       plaid,
@@ -81,6 +81,10 @@ Deno.test(
     );
     assertStringIncludes(bank, "structuredMerchant: string | null;");
     assertStringIncludes(
+      await read("../shared/plaid-recurring.ts"),
+      "structuredMerchant: stream.merchant_name?.trim() || null",
+    );
+    assertStringIncludes(
       bank,
       "merchant_structured_name: candidate.structuredMerchant",
     );
@@ -90,7 +94,7 @@ Deno.test(
 Deno.test(
   "income and recurring occurrence writes align structured evidence",
   async () => {
-    const income = await read("../save-income/index.ts");
+    const income = await read("../save-income/handler.ts");
     const migration = await read(
       "../../migrations-archive/20260915130000_merchant_identity_resolution.sql",
     );

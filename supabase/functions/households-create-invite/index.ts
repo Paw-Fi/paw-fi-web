@@ -65,11 +65,15 @@ serve(withEdgeErrorReporting("households-create-invite", async (req) => {
     recordEdgeErrorAffectedUser(user.id);
 
     const body: CreateInviteRequest = await req.json();
-    const { data: actorProfile, error: actorProfileError } = await supabase
-      .from("users")
-      .select("full_name, email")
-      .eq("id", user.id)
-      .maybeSingle();
+    // Only a mailed invitation names the inviter; a link doesn't.
+    const { data: actorProfile, error: actorProfileError } =
+      body.invited_email
+        ? await supabase
+          .from("users")
+          .select("full_name, email")
+          .eq("id", user.id)
+          .maybeSingle()
+        : { data: null, error: null };
 
     if (actorProfileError) {
       console.error("Failed to load inviter profile:", actorProfileError);

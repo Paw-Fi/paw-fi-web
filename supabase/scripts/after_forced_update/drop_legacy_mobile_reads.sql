@@ -17,10 +17,17 @@
 -- Removing them is also the last privacy step: after this, no function that
 -- an old client could call returns transaction rows in bulk.
 --
--- The six timestamp indexes served only the old delta, and two more only the
--- month-over-month read. Every transaction write had to maintain them.
--- supabase/scripts/mobile_read_diagnostics/07_release_preflight.sql shows how
--- often each was scanned; run it first.
+-- Four of the timestamp indexes on expenses serve only the old delta, and two
+-- more only the month-over-month read. Every transaction write has to maintain
+-- them. supabase/scripts/mobile_read_diagnostics/07_release_preflight.sql shows
+-- how often each was scanned; run it first.
+--
+-- Two indexes named after the old delta stay, because today's reads use them
+-- (Production, 24 to 25 December 2026): idx_expenses_mobile_delta_user_changed
+-- 40,932 times, idx_expenses_mobile_delta_household_changed 677 times.
+--
+-- A function in the list that is already gone (20261230200000 drops some of
+-- them) is skipped.
 begin;
 
 do $$
@@ -60,9 +67,7 @@ begin
 end;
 $$;
 
-drop index if exists public.idx_expenses_mobile_delta_user_changed;
 drop index if exists public.idx_expenses_mobile_delta_contact_changed;
-drop index if exists public.idx_expenses_mobile_delta_household_changed;
 drop index if exists public.idx_expenses_mobile_delta_user_deleted_changed;
 drop index if exists public.idx_expenses_mobile_delta_contact_deleted_changed;
 drop index if exists public.idx_expenses_mobile_delta_household_deleted_changed;

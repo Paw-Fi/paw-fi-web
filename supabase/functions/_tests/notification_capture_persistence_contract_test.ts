@@ -8,7 +8,7 @@ import { buildNotificationMessage } from "../shared/notification-messages.ts";
 import { PRICING_URL } from "../shared/plus-entitlement.ts";
 
 const saveSource = await Deno.readTextFile(
-  new URL("../save-wallet-transaction/index.ts", import.meta.url),
+  new URL("../save-wallet-transaction/handler.ts", import.meta.url),
 );
 const classificationSource = await Deno.readTextFile(
   new URL("../classify-notification-capture/index.ts", import.meta.url),

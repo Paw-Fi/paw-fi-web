@@ -142,7 +142,6 @@ function subscriber({ currency = "eur", price = "price_reg_m", catalogSynced = t
         "https://deno.land/std@0.177.0/http/server.ts": { serve: (run) => { handler = run; } },
         "https://deno.land/std@0.177.0/uuid/mod.ts": { validate: (value) => value === USER },
         "https://esm.sh/stripe@13.10.0": { default: Stripe },
-        "https://esm.sh/stripe@14.21.0": { default: Stripe },
         "shared/edge-error-alert.ts": {
           reportEdgeFunctionError: async () => true,
           reportEdgeFunctionErrorInBackground: () => {},

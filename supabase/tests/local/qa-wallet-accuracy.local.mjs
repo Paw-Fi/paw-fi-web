@@ -136,9 +136,9 @@ test("regression: a transfer whose fee was split and settled cannot be deleted o
   assert(feeId);
 
   // The bank fee is shared equally and the member pays their half.
-  await ok(owner, "households-compute-splits", {
-    expense_id: feeId, household_id: householdId, payer_user_id: owner.id, split_type: "equal",
-    currency: "EUR", total_amount_cents: 300, splits: [{ user_id: owner.id }, { user_id: member.id }],
+  await ok(owner, "update-expense", {
+    expenseId: feeId, householdId, updates: {}, payerUserId: owner.id,
+    customSplits: { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] },
   });
   const calculation = unwrap(await member.client.rpc("households_get_settlement_calculation_v3",
     { p_household_id: householdId, p_member_user_id: owner.id, p_currency: "EUR" }));
@@ -193,9 +193,9 @@ test("regression: editing or deleting a transfer whose fee is split (not yet set
   };
   const { data: transfer } = await ok(owner, "create-wallet-transfer", { ...body, clientRecordId: randomUUID() });
   const feeId = transfer.fee_expense_id;
-  await ok(owner, "households-compute-splits", {
-    expense_id: feeId, household_id: householdId, payer_user_id: owner.id, split_type: "equal",
-    currency: "EUR", total_amount_cents: 300, splits: [{ user_id: owner.id }, { user_id: member.id }],
+  await ok(owner, "update-expense", {
+    expenseId: feeId, householdId, updates: {}, payerUserId: owner.id,
+    customSplits: { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] },
   });
   const owed = async () => Number(unwrap(await member.client.rpc("households_get_settlement_calculation_v3",
     { p_household_id: householdId, p_member_user_id: owner.id, p_currency: "EUR" })).net_cents);

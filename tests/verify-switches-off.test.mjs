@@ -244,6 +244,9 @@ test("(b) the internal service's categoryHintVerified still skips the model", as
     "select user_hidden_transaction_categories",
     ...(!PRODUCTION ? ["select user_category_remaps"] : []),
     "select user_category_remaps",
+    // Read beside the rule, which wins: without one the save does not wait
+    // for another round trip.
+    ...(!PRODUCTION ? ["select user_category_preferences"] : []),
   ]);
 
   const withoutRule = await walletCapture();
@@ -491,33 +494,48 @@ test("(d) delete before migration 20261209130000 still completes the user's dele
 
 // ── (e) categorySource on manual saves, recording off ───────────────────────
 
+// The same reads as production, now sent at once (save-round-trips.test.mjs).
+// Only the name of the person who saved is no longer read for a personal save,
+// which tells nobody.
+const READS_TOGETHER = [
+  "auth getUser",
+  "select user_contacts",
+  "rpc resolve_default_account",
+  "select user_category_remaps",
+  "select user_category_preferences",
+  "insert expenses",
+];
 const SAVES = {
   "save-expense": {
     body: { amount: 12.99, category: "Groceries", currency: "MYR", date: "2026-10-21" },
     picked: "groceries",
     type: "expense",
-    trips: [
-      "auth getUser",
-      "select user_contacts",
-      "select user_category_remaps",
-      "select user_category_preferences",
-      "rpc resolve_default_account",
-      "insert expenses",
-      "select users",
-    ],
+    trips: PRODUCTION
+      ? [
+          "auth getUser",
+          "select user_contacts",
+          "select user_category_remaps",
+          "select user_category_preferences",
+          "rpc resolve_default_account",
+          "insert expenses",
+          "select users",
+        ]
+      : READS_TOGETHER,
   },
   "save-income": {
     body: { amount: 2500, category: "Salary", currency: "MYR", date: "2026-10-21" },
     picked: "salary",
     type: "income",
-    trips: [
-      "auth getUser",
-      "select user_category_remaps",
-      "select user_category_preferences",
-      "select user_contacts",
-      "rpc resolve_default_account",
-      "insert expenses",
-    ],
+    trips: PRODUCTION
+      ? [
+          "auth getUser",
+          "select user_category_remaps",
+          "select user_category_preferences",
+          "select user_contacts",
+          "rpc resolve_default_account",
+          "insert expenses",
+        ]
+      : READS_TOGETHER,
   },
 };
 const OVERRIDE_READS = ["select user_category_remaps", "select user_category_preferences"];
@@ -739,7 +757,7 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
 
   const shared = await walletCapture({ memberships: [{ household_id: HOUSEHOLD, user_id: USER }] });
   assert.equal((await shared.capture({ householdId: HOUSEHOLD })).status, 200);
-  assert.deepEqual(trips(shared.db), [
+  const oneByOne = [
     "auth getUser",
     "select subscriptions",
     "select household_members",
@@ -757,7 +775,29 @@ test("(g) wallet capture loads user category rules alongside the reduced catalog
     "select household_members",
     "update idempotency_keys",
     "rpc finalize_android_wallet_capture_event",
-  ]);
+  ];
+  // Deliberate change: what needs nothing from each other starts together. The
+  // calls themselves are the same, only the split just stored is not read again.
+  const together = [
+    "auth getUser",
+    "select subscriptions",
+    "select user_contacts",
+    "select household_members",
+    "select household_members",
+    "select households",
+    "rpc resolve_default_account",
+    "insert idempotency_keys",
+    "rpc claim_wallet_capture_event_v3",
+    ...WALLET_CATEGORY_TRIPS,
+    "rpc households_create_transaction_with_split_v1",
+    "update expenses",
+    "select users",
+    "select household_members",
+    "update idempotency_keys",
+    "rpc finalize_android_wallet_capture_event",
+  ];
+  assert.deepEqual(trips(shared.db), PRODUCTION ? oneByOne : together);
+  assert.deepEqual([...together, "select expense_split_groups"].sort(), [...oneByOne].sort());
   assertNothingNew(shared.db);
   assert.equal(shared.categoryModelCalls().length, 1);
 });
@@ -919,7 +959,8 @@ test("(g) batch save reads exactly what production reads", async () => {
   assert.deepEqual(plain(result.data.map((row) => row.category)), ["groceries", "coffee & tea"]);
   assert.deepEqual(trips(db), [
     "auth getUser",
-    "select users",
+    // The name of the person who saved is read only when a Space is told.
+    ...(PRODUCTION ? ["select users"] : []),
     "select user_contacts",
     "select user_transaction_categories",
     "select user_hidden_transaction_categories",

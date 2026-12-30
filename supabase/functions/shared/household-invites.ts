@@ -1,6 +1,6 @@
 import { loadRecipientEmailLanguageWithClient } from "./email-language.ts";
-import { householdInviteTemplate } from "./email-templates.ts";
 import { resolveResendApiBaseUrl } from "./resend-api.ts";
+import { startRead } from "./round-trips.ts";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -73,6 +73,14 @@ export async function createHouseholdInvite(params: {
     );
   }
 
+  const membershipRead = startRead<{ data: any; error: any }>(() =>
+    params.supabase
+      .from("household_members")
+      .select("role")
+      .eq("household_id", householdId)
+      .eq("user_id", actorUserId)
+      .single()
+  );
   const { data: household, error: householdError } = await params.supabase
     .from("households")
     .select("id, name, is_portfolio")
@@ -85,12 +93,7 @@ export async function createHouseholdInvite(params: {
     return failure(400, "Private spaces cannot have invite links");
   }
 
-  const { data: membership, error: membershipError } = await params.supabase
-    .from("household_members")
-    .select("role")
-    .eq("household_id", householdId)
-    .eq("user_id", actorUserId)
-    .single();
+  const { data: membership, error: membershipError } = await membershipRead;
   if (membershipError || !membership) {
     return failure(403, "You are not a member of this household");
   }
@@ -216,6 +219,8 @@ async function sendInviteEmail(params: {
   } catch {
     return failure(502, "Failed to resolve invitation recipient language");
   }
+  // Most invitations are links: only a mailed one needs the mail texts.
+  const { householdInviteTemplate } = await import("./email-templates.ts");
   const template = householdInviteTemplate({
     inviteUrl: params.inviteUrl,
     personalMessage: params.personalMessage,

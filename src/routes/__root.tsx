@@ -26,7 +26,6 @@ const ToastContainer = lazy(() =>
 import { AuthProvider } from "@/contexts/auth-context";
 import { ClientOnly } from "@/components/client-only";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { HelmetProvider } from "@dr.pogodin/react-helmet";
 import {
   MonekoCriticalResources,
   PerformanceHints,
@@ -42,6 +41,8 @@ import ThemeSystemListener from "@/components/theme/theme-system-listener";
 import { PublicQueryShell } from "@/providers/public-query-shell";
 import { GoogleTagManager } from "@/components/google-tag-manager";
 import { DownloadAttributionTracker } from "@/components/download-attribution-tracker";
+import { freshPageScript } from "@/lib/fresh-page";
+import { useToastRegion } from "@/lib/toast-region";
 
 export const Route = createRootRouteWithContext<{ i18n: RouterI18n }>()({
   beforeLoad: async ({ context, location, matches }) => {
@@ -134,6 +135,7 @@ function AuthSyncClientOnly() {
 
 function Toasts({ rtl }: { rtl: boolean }) {
   const t = useT("common");
+  if (!useToastRegion()) return null;
   return (
     <ToastContainer
       aria-label={t("notifications_region")}
@@ -166,6 +168,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang={language.htmlLang} dir={language.dir} suppressHydrationWarning>
       <head>
+        {/* Cloudflare's Rocket Loader would run it too late without the mark. */}
+        <script
+          data-cfasync="false"
+          dangerouslySetInnerHTML={{ __html: freshPageScript }}
+        />
         <script
           async
           src="https://www.googletagmanager.com/gtag/js?id=G-KBNN5QXD4G"
@@ -188,46 +195,44 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           <ThemeSystemListener />
         </ClientOnly>
 
-        <HelmetProvider>
-          <ErrorBoundary>
-            <RadixTheme
-              accentColor="purple"
-              grayColor="slate"
-              panelBackground="solid"
-              radius="medium"
-              scaling="100%"
-            >
-              <PublicQueryShell>
-                <AuthProvider>
-                  {/* Run auth/query sync only on the client to avoid SSR requiring QueryClient */}
-                  <ClientOnly>
-                    <AuthSyncClientOnly />
-                  </ClientOnly>
+        <ErrorBoundary>
+          <RadixTheme
+            accentColor="purple"
+            grayColor="slate"
+            panelBackground="solid"
+            radius="medium"
+            scaling="100%"
+          >
+            <PublicQueryShell>
+              <AuthProvider>
+                {/* Run auth/query sync only on the client to avoid SSR requiring QueryClient */}
+                <ClientOnly>
+                  <AuthSyncClientOnly />
+                </ClientOnly>
 
-                  <ClientOnly>
-                    <GoogleTagManager gtmId="G-KBNN5QXD4G" />
-                  </ClientOnly>
+                <ClientOnly>
+                  <GoogleTagManager gtmId="G-KBNN5QXD4G" />
+                </ClientOnly>
 
-                  <ClientOnly>
-                    <DownloadAttributionTracker />
-                  </ClientOnly>
+                <ClientOnly>
+                  <DownloadAttributionTracker />
+                </ClientOnly>
 
-                  {/* Use ClientOnly wrapper to prevent hydration mismatches */}
-                  <ClientOnly>
-                    <Suspense fallback={null}>
-                      <Toasts rtl={language.dir === "rtl"} />
-                    </Suspense>
-                  </ClientOnly>
+                {/* Use ClientOnly wrapper to prevent hydration mismatches */}
+                <ClientOnly>
+                  <Suspense fallback={null}>
+                    <Toasts rtl={language.dir === "rtl"} />
+                  </Suspense>
+                </ClientOnly>
 
-                  {children}
-                  {/* <TanStackRouterDevtools position="bottom-right" /> */}
-                  {/* <ReactQueryDevtools buttonPosition="bottom-left" /> */}
-                  <Scripts />
-                </AuthProvider>
-              </PublicQueryShell>
-            </RadixTheme>
-          </ErrorBoundary>
-        </HelmetProvider>
+                {children}
+                {/* <TanStackRouterDevtools position="bottom-right" /> */}
+                {/* <ReactQueryDevtools buttonPosition="bottom-left" /> */}
+                <Scripts />
+              </AuthProvider>
+            </PublicQueryShell>
+          </RadixTheme>
+        </ErrorBoundary>
       </body>
     </html>
   );

@@ -314,52 +314,6 @@ test("contracts: signed-in expense/income rows, cursor pagination and personal R
   await missingAuth.error.context.text();
 });
 
-test("contracts: expense and income read APIs agree with the ledger after deletion", { timeout: 240_000 }, async () => {
-  const owner = await actor();
-  const other = await actor();
-  const { data: expense } = await invoke(owner.client, "save-expense", {
-    ...manualEntry, idempotencyKey: randomUUID(),
-  });
-  const { data: income } = await invoke(owner.client, "save-income", {
-    ...manualEntry, amount: 20.25, category: "salary", idempotencyKey: randomUUID(),
-  });
-  await invoke(owner.client, "save-income", {
-    ...manualEntry, amount: 300, currency: "USD", category: "salary",
-    idempotencyKey: randomUUID(),
-  });
-  const query = { userId: owner.id, startDate: date, endDate: date, currency: "EUR", limit: 1 };
-  for (const endpoint of ["list-expenses", "list-income", "income-summary"]) {
-    const unauthenticated = await client().functions.invoke(endpoint, { body: query });
-    assert.equal(unauthenticated.error?.context?.status, 401, endpoint);
-    await unauthenticated.error.context.text();
-    const impersonation = await other.client.functions.invoke(endpoint, { body: query });
-    assert.equal(impersonation.error?.context?.status, 403, endpoint);
-    await impersonation.error.context.text();
-  }
-  const spending = await invoke(owner.client, "list-expenses", query);
-  assert.deepEqual(spending.data.map(({ id, type, amount_cents, currency, account_id }) =>
-    [id, type, amount_cents, currency, account_id]), [[expense.id, "expense", 1234, "EUR", null]]);
-  assert.equal(spending.meta.total, 1);
-  assert.equal(spending.meta.hasMore, false);
-
-  const receipts = await invoke(owner.client, "list-income", query);
-  assert.deepEqual(receipts.data.map(({ id, type, amountMajor, currency }) =>
-    [id, type, amountMajor, currency]), [[income.id, "income", 20.25, "EUR"]]);
-  assert.deepEqual(receipts.summary.currencyBreakdown, { EUR: { count: 1, total: 20.25 } });
-  assert.equal(receipts.meta.total, 1);
-  const { data: summary } = await invoke(owner.client, "income-summary", query);
-  assert.equal(summary.totalIncome, 20.25);
-  assert.equal(summary.transactionCount, 1);
-  assert.equal(summary.currency, "EUR");
-
-  await invoke(owner.client, "delete-expense", { expenseId: income.id });
-  assert.deepEqual((await invoke(owner.client, "list-income", query)).data, []);
-  const { data: afterDeletion } = await invoke(owner.client, "income-summary", query);
-  assert.equal(afterDeletion.totalIncome, 0);
-  assert.equal(afterDeletion.transactionCount, 0);
-  assert.deepEqual((await feed(owner)).items.map(({ id }) => id), [expense.id]);
-});
-
 test("contracts: accepted and removed Space members see only shared transactions and permitted receipt listings", { timeout: 240_000 }, async () => {
   const owner = await actor();
   const member = await actor();

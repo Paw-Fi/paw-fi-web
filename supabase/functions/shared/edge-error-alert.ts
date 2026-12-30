@@ -1,4 +1,3 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { supabaseSecretKey } from "./supabase-keys.ts";
 import {
   currentEdgeErrorScope,
@@ -675,6 +674,9 @@ async function databaseTransport(record: EdgeErrorRecord): Promise<void> {
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error("Supabase configuration missing");
   }
+  // Loaded with the first report: every function has this file, few starts ever
+  // report anything, and some functions bring another version of the client.
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2.39.7");
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
@@ -698,23 +700,7 @@ async function databaseTransport(record: EdgeErrorRecord): Promise<void> {
     p_backend_revision: record.backendRevision,
     p_user_hash: record.userHash,
   });
-  if (!error) return;
-  // Before the migration is applied only the original function exists.
-  if (error.code !== "PGRST202") throw error;
-  const legacy = await supabase.rpc("record_edge_error_aggregate", {
-    p_window_start: record.windowStart,
-    p_function_name: record.functionName,
-    p_fingerprint: record.fingerprint,
-    p_message: record.message,
-    p_stack: record.stack,
-    p_context: {
-      ...record.context,
-      severity: record.severity,
-      code: record.code,
-      phase: record.phase,
-    },
-  });
-  if (legacy.error) throw legacy.error;
+  if (error) throw error;
 }
 
 async function describeErrorResponse(

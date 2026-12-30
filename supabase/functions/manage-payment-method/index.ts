@@ -4,6 +4,7 @@ import Stripe from "https://esm.sh/stripe@13.10.0";
 import { corsHeaders, withCors } from "../shared/cors.ts";
 import { authenticateUser } from "../shared/auth.ts";
 import { withEdgeErrorReporting } from "../shared/edge-error-alert.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Initialize Stripe with your secret key - using latest API version
@@ -154,27 +155,33 @@ serve(withEdgeErrorReporting("manage-payment-method", withCors(async (req) => {
       }
 
       case "list_payment_methods": {
-        // List all payment methods for the customer
+        // Asked together. List all payment methods for the customer
         // Per Stripe best practices: filter by customer to avoid security issues
-        const paymentMethods = await stripe.paymentMethods.list({
-          customer: subscription.stripe_customer_id,
-          type: "card",
-          limit: 100, // Increased limit to handle users with many cards
-        });
+        const paymentMethodsRead = startRead<
+          Stripe.ApiList<Stripe.PaymentMethod>
+        >(() =>
+          stripe.paymentMethods.list({
+            customer: subscription.stripe_customer_id,
+            type: "card",
+            limit: 100, // Increased limit to handle users with many cards
+          })
+        );
+        const customerRead = startRead<Stripe.Customer>(() =>
+          stripe.customers.retrieve(subscription.stripe_customer_id)
+        );
+        const stripeSubscriptionRead = subscription.stripe_subscription_id
+          ? startRead<Stripe.Subscription>(() =>
+            stripe.subscriptions.retrieve(subscription.stripe_subscription_id)
+          )
+          : null;
 
-        // Get the default payment method from customer or subscription
-        const customer = (await stripe.customers.retrieve(
-          subscription.stripe_customer_id,
-        )) as Stripe.Customer;
+        const paymentMethods = await paymentMethodsRead;
+        // The default payment method of the customer, else of the subscription
+        const customer = await customerRead;
         const defaultPaymentMethodId =
           (customer.invoice_settings?.default_payment_method as string) ||
-          (subscription.stripe_subscription_id
-            ? ((
-              await stripe.subscriptions.retrieve(
-                subscription.stripe_subscription_id,
-              )
-            ).default_payment_method as string)
-            : null);
+          ((await stripeSubscriptionRead)?.default_payment_method as string) ||
+          null;
 
         // Filter out invalid/expired payment methods and format
         const now = new Date();

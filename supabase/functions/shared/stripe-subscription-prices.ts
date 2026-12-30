@@ -91,12 +91,6 @@ export function getSubscriptionPrices(): SubscriptionPrices {
   };
 }
 
-/**
- * Legacy export for backward compatibility
- * Prefer using getPriceId() for better type safety
- */
-export const SUBSCRIPTION_PRICES = getSubscriptionPrices();
-
 const historicalLifetimeStripePriceLookupKeys = new Set([
   "moneko_lifetime_v1",
   "moneko_lifetime_promo_v2",
@@ -211,42 +205,6 @@ export function validatePriceId(priceId: string): boolean {
   }
 
   return true;
-}
-
-/**
- * Get all configured price IDs
- * Useful for validation and testing
- */
-export function getAllPriceIds(): string[] {
-  const prices = getSubscriptionPrices();
-  const ids: string[] = [
-    prices.plus.monthly,
-    prices.plus.yearly,
-    prices.lifetime,
-  ].filter((id) => typeof id === "string" && id.trim() !== "");
-
-  if (prices.premium?.monthly && prices.premium.monthly.trim() !== "") {
-    ids.push(prices.premium.monthly);
-  }
-  if (prices.premium?.yearly && prices.premium.yearly.trim() !== "") {
-    ids.push(prices.premium.yearly);
-  }
-
-  return ids;
-}
-
-/**
- * Check if all required price IDs are configured
- */
-export function areAllPriceIdsConfigured(): boolean {
-  const prices = getSubscriptionPrices();
-  return Boolean(
-    prices.plus.monthly &&
-      prices.plus.yearly &&
-      prices.premium.monthly &&
-      prices.premium.yearly &&
-      prices.lifetime,
-  );
 }
 
 /**

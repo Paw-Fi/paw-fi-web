@@ -8,11 +8,10 @@ import { actor, call, grantPlus, literal, ok, refused, sharedSpace, sql, sqlJson
 // changes one transaction through the same Edge Functions the apps call, then
 // reads every dependent surface: the stored row, wallet balances
 // (list-wallets), Pocket spend (get_pockets_month_v3 / pocket_period_rows_v1),
-// the feed and its summary (get_user_transactions_page_v6 / _summary_v2) and
-// the legacy list/summary endpoints. Edge calls in this file: "save-expense",
+// and the feed and its summary (get_user_transactions_page_v6 / _summary_v2).
+// Edge calls in this file: "save-expense",
 // "save-income", "update-expense", "delete-expense", "update-transactions-batch",
-// "save-transactions-batch", "manage-user-categories", "list-expenses",
-// "list-income", "income-summary", "acknowledge-income",
+// "save-transactions-batch", "manage-user-categories",
 // "save-wallet", "list-wallets", "households-summary". The file-import tests
 // call "save-transactions-batch" with the payload Mobile's import wizard sends.
 // The "No wallet" contract also uses "confirm-recurring-occurrence" and
@@ -121,10 +120,6 @@ test("regression: editing an expense's amount, category, merchant and wallet mov
     [control.id, "groceries", "EUR", 500], [id, "groceries", "EUR", 2_500],
   ]));
   assert.deepEqual(await feedIds(owner, july), [control.id, id].sort());
-  const listed = await ok(owner, "list-expenses", {
-    userId: owner.id, startDate: july.start, endDate: july.end, currency: "EUR",
-  });
-  assert.deepEqual(listed.data.map((expense) => expense.id).sort(), [control.id, id].sort());
 
   await edit(owner, id, { amount_cents: 3_000 }, { amount_cents: 2_500, currency: "EUR" });
   assert.deepEqual(await observe(), {
@@ -163,9 +158,6 @@ test("regression: editing an expense's amount, category, merchant and wallet mov
   });
   assert.deepEqual(await pocketRows(owner, july), [[control.id, "groceries", "EUR", 500]]);
   assert.deepEqual(await feedIds(owner, july), [control.id]);
-  assert.deepEqual((await ok(owner, "list-expenses", {
-    userId: owner.id, startDate: july.start, endDate: july.end, currency: "EUR",
-  })).data.map((expense) => expense.id), [control.id]);
   assert.deepEqual(await row(owner, control.id), controlBefore);
 });
 
@@ -235,46 +227,39 @@ test("regression: income credits its wallet, stays out of spending and Pockets, 
   const { id } = await saveIncome(owner, {
     amount: 100, accountId: account, merchant: "Synthetic Employer", date: "2026-07-20",
   });
-  const window = { userId: owner.id, startDate: july.start, endDate: july.end, currency: "EUR" };
   const reads = async () => {
-    const listed = await ok(owner, "list-income", window);
-    const { data: incomeSummary } = await ok(owner, "income-summary", window);
     const totals = await summary(owner, july);
     return {
       wallet: (await balances(owner, "EUR", [account]))[0],
-      listed: listed.data.map(({ id: rowId, amountMajor }) => [rowId, amountMajor]),
-      incomeSummary: [incomeSummary.totalIncome, incomeSummary.transactionCount],
+      listed: (await feed(owner, july, { p_type: "income" })).items.map(({ id: rowId, amount_cents }) => [rowId, amount_cents]),
       feed: [totals.income_total_cents, totals.expense_total_cents],
       pockets: await pocketSpend(owner, july.start),
     };
   };
   assert.deepEqual(await reads(), {
-    wallet: 11_000, listed: [[id, 100]], incomeSummary: [100, 1], feed: [10_000, 0], pockets: { Pay: 0 },
+    wallet: 11_000, listed: [[id, 10_000]], feed: [10_000, 0], pockets: { Pay: 0 },
   });
-  assert.deepEqual(await feedIds(owner, july, { p_type: "income" }), [id]);
   assert.deepEqual(await feedIds(owner, july, { p_type: "expense" }), []);
   assert.deepEqual(await pocketRows(owner, july), [], "income is never Pocket spending");
 
   await edit(owner, id, { amount_cents: 12_000 }, { amount_cents: 10_000, currency: "EUR" });
   assert.deepEqual(await reads(), {
-    wallet: 13_000, listed: [[id, 120]], incomeSummary: [120, 1], feed: [12_000, 0], pockets: { Pay: 0 },
+    wallet: 13_000, listed: [[id, 12_000]], feed: [12_000, 0], pockets: { Pay: 0 },
   });
   await edit(owner, id, { account_id: null }, { account_id: account });
   assert.deepEqual(await reads(), {
-    wallet: 1_000, listed: [[id, 120]], incomeSummary: [120, 1], feed: [12_000, 0], pockets: { Pay: 0 },
+    wallet: 1_000, listed: [[id, 12_000]], feed: [12_000, 0], pockets: { Pay: 0 },
   });
 
   await ok(owner, "delete-expense", { expenseId: id });
   assert.deepEqual(await reads(), {
-    wallet: 1_000, listed: [], incomeSummary: [0, 0], feed: [0, 0], pockets: { Pay: 0 },
+    wallet: 1_000, listed: [], feed: [0, 0], pockets: { Pay: 0 },
   });
-  assert.deepEqual(await feedIds(owner, july, { p_type: "income" }), []);
 });
 
-test("regression: a private Space income stays invisible to members through save, acknowledgement, edits and deletion", { timeout: 300_000 }, async () => {
+test("regression: a private Space income stays invisible to members through save, edits and deletion", { timeout: 300_000 }, async () => {
   const owner = await actor();
   const member = await actor();
-  const outsider = await actor();
   const householdId = await sharedSpace(owner, [member]);
   const shared = await saveIncome(owner, { amount: 50, householdId, privacyScope: "full" });
   const hidden = await saveIncome(owner, { amount: 70, householdId, privacyScope: "private" });
@@ -285,31 +270,15 @@ test("regression: a private Space income stays invisible to members through save
     privacy_scope: "private", category: "health", type: "expense",
   }).select("id").single()).id;
   const spaceArgs = { p_household_id: householdId };
-  const scope = { householdId, startDate: day, endDate: day, currency: "EUR" };
   const memberView = async () => ({
     feed: await feedIds(member, { start: day, end: day }, spaceArgs),
     income: (await summary(member, { start: day, end: day }, spaceArgs)).income_total_cents,
-    listed: (await ok(member, "list-income", { userId: member.id, ...scope })).data.map(({ id }) => id),
-    incomeSummary: (await ok(member, "income-summary", { userId: member.id, ...scope })).data.totalIncome,
-    expenses: (await ok(member, "list-expenses", { userId: member.id, ...scope })).data.map(({ id }) => id),
   });
 
-  assert.deepEqual(await memberView(), {
-    feed: [shared.id], income: 5_000, listed: [shared.id], incomeSummary: 50, expenses: [],
-  });
-  assert.deepEqual((await ok(owner, "list-expenses", { userId: owner.id, ...scope })).data.map(({ id }) => id),
-    [privateExpense]);
-  assert.equal((await ok(owner, "income-summary", { userId: owner.id, ...scope })).data.totalIncome, 120);
+  assert.deepEqual(await memberView(), { feed: [shared.id], income: 5_000 });
   assert.deepEqual(await feedIds(owner, { start: day, end: day }, spaceArgs),
     [shared.id, hidden.id, privateExpense].sort());
   assert.equal((await summary(owner, { start: day, end: day }, spaceArgs)).income_total_cents, 12_000);
-
-  await refused(member, "acknowledge-income", { incomeId: hidden.id }, 404);
-  await refused(outsider, "acknowledge-income", { incomeId: shared.id }, 404);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const acknowledged = await ok(member, "acknowledge-income", { incomeId: shared.id });
-    assert.deepEqual(acknowledged.data.acknowledgedBy, [member.id], "acknowledging twice records one member");
-  }
 
   // The private row cannot be reached by id either.
   const before = await row(owner, hidden.id);
@@ -321,14 +290,11 @@ test("regression: a private Space income stays invisible to members through save
   assert.deepEqual(await row(owner, hidden.id), before);
 
   await edit(owner, hidden.id, { amount_cents: 8_000 }, { amount_cents: 7_000, currency: "EUR" });
-  assert.deepEqual(await memberView(), {
-    feed: [shared.id], income: 5_000, listed: [shared.id], incomeSummary: 50, expenses: [],
-  });
+  assert.deepEqual(await memberView(), { feed: [shared.id], income: 5_000 });
   assert.equal((await summary(owner, { start: day, end: day }, spaceArgs)).income_total_cents, 13_000);
 
   await ok(owner, "delete-expense", { expenseId: shared.id });
-  assert.deepEqual(await memberView(), { feed: [], income: 0, listed: [], incomeSummary: 0, expenses: [] });
-  await refused(member, "acknowledge-income", { incomeId: shared.id }, 404);
+  assert.deepEqual(await memberView(), { feed: [], income: 0 });
   assert.deepEqual(await feedIds(owner, { start: day, end: day }, spaceArgs), [hidden.id, privateExpense].sort());
 });
 
@@ -1098,9 +1064,7 @@ test("regression: a file import stores exactly its valid rows; replays and dupli
     { type: "expense", cents: 900, currency: "EUR", category: "uncategorized", account_id: null, household_id: null },
   ]);
   assert.equal((await savedRows(owner)).length, expected.length + 2);
-  assert.equal((await ok(other, "list-expenses", {
-    userId: other.id, startDate: day, endDate: day, currency: "EUR",
-  })).data.length, 1);
+  assert.equal((await feedIds(other, { start: day, end: day })).length, 1);
 
   // A body user id never redirects rows to someone else's account.
   const spoof = await call(stranger, "save-transactions-batch", {
@@ -1431,11 +1395,8 @@ test("contracts: multi-currency reads agree with the persisted rows, keep rows n
   });
   assert.deepEqual(await feedIds(owner, wide, { p_currencies: both, p_search_query: "7.00" }), [e4]);
   assert.deepEqual(await feedIds(owner, wide, { p_currencies: both, p_type: "income" }), [i1, i2].sort());
-  const legacy = await ok(owner, "list-expenses", { userId: owner.id, startDate: wide.start, endDate: wide.end, currency: "USD" });
-  assert.deepEqual(legacy.data.map(({ id }) => id).sort(), [e3, e4].sort());
-  assert.equal((await ok(owner, "income-summary", {
-    userId: owner.id, startDate: wide.start, endDate: wide.end, currency: "USD",
-  })).data.totalIncome, 30);
+  assert.deepEqual(await feedIds(owner, wide, { p_currencies: ["USD"], p_type: "expense" }), [e3, e4].sort());
+  assert.equal((await summary(owner, wide, { p_currencies: ["USD"], p_type: "income" })).income_total_cents, 3_000);
 
   // A currency edit moves a row between the currency groups; deletion removes it.
   await edit(owner, e3, { currency: "EUR" }, { currency: "USD" });

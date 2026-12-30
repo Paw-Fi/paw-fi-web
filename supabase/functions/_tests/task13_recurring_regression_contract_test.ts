@@ -2,12 +2,6 @@
 
 import { assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
-const incomeSummary = await Deno.readTextFile(
-  new URL("../income-summary/index.ts", import.meta.url),
-);
-const listIncome = await Deno.readTextFile(
-  new URL("../list-income/index.ts", import.meta.url),
-);
 const scenarioPlanner = await Deno.readTextFile(
   new URL("../ai-scenario-planner/index.ts", import.meta.url),
 );
@@ -30,9 +24,7 @@ const reminderMigration = await Deno.readTextFile(
 const actualOnlyFilter = "is_recurring.eq.false,is_recurring.is.null";
 
 Deno.test("Task 13: income and scenarios retain only actual rows", () => {
-  for (const source of [incomeSummary, listIncome, scenarioPlanner]) {
-    assertStringIncludes(source, actualOnlyFilter);
-  }
+  assertStringIncludes(scenarioPlanner, actualOnlyFilter);
   assertStringIncludes(
     incomeMigration,
     "coalesce(expense.is_recurring, false) = false",

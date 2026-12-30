@@ -34,6 +34,11 @@
 -- app made it on the page after connecting, so whoever left that page early had
 -- payments without a wallet.
 --
+-- News that arrives while a sync is reading the bank asks for one more sync
+-- (needs_resync). A sync took that mark off at its end, also when it had not seen
+-- the news. The mark now remembers when it was set (resync_requested_at), and a
+-- sync takes off only what was asked for before it began.
+--
 -- apply_plaid_sync_batch_v2 keeps its parameters. It treats inserts and updates
 -- as one list and ignores the ids and classes in them, so the Edge Function in
 -- use goes on working until the new one is deployed. The result has two more
@@ -55,6 +60,29 @@ comment on column public.bank_transaction_raw.failed_at is
   'Set while the payment could not be stored in expenses. Without a bank_account_id: the bank had not listed the account.';
 create index if not exists bank_transaction_raw_failed_idx
   on public.bank_transaction_raw (bank_connection_id) where failed_at is not null;
+
+alter table public.bank_connections
+  add column if not exists resync_requested_at timestamptz;
+comment on column public.bank_connections.resync_requested_at is
+  'When needs_resync was last set. Kept by the trigger note_bank_resync_request.';
+
+-- Every writer of the mark is covered: the queue, a new sign-in at the bank
+-- (complete_plaid_update_mode_v1) and a cursor reset.
+create or replace function public.note_bank_resync_request_v1() returns trigger
+    language plpgsql
+    set search_path to ''
+    as $$
+begin
+  new.resync_requested_at := clock_timestamp();
+  return new;
+end;
+$$;
+revoke all on function public.note_bank_resync_request_v1() from public, anon, authenticated;
+
+create or replace trigger note_bank_resync_request
+before update of needs_resync on public.bank_connections
+for each row when (new.needs_resync)
+execute function public.note_bank_resync_request_v1();
 
 commit;
 
@@ -1221,7 +1249,13 @@ begin
       else coalesce(item_status, 'active')
     end,
     item_health_state = 'healthy',
-    needs_resync = false,
+    -- What was asked for after this sync began may be news it has not seen. Its
+    -- audit row is written before the first request to the bank.
+    needs_resync = needs_resync and coalesce(resync_requested_at >= (
+      select audit.started_at
+      from public.bank_sync_audit audit
+      where audit.id = p_audit_id and audit.bank_connection_id = p_bank_connection_id
+    ), false),
     -- The bank's seven-day notice ends with a new sign-in, not with a sync.
     relink_state = case
       when relink_state = 'required' and error_code in ('PENDING_EXPIRATION', 'PENDING_DISCONNECT') then 'required'

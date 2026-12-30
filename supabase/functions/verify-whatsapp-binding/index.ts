@@ -15,6 +15,7 @@ import {
   returnBotLinkAttempt,
   tooManyBotLinkAttemptsResponse,
 } from "../shared/bot-link-attempts.ts";
+import { afterAnswer } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface UserContactRow {
@@ -527,7 +528,8 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
         "[verify-whatsapp-binding] Missing TWILIO_MESSAGING_SERVICE_SID and TWILIO_WHATSAPP_FROM; skipping onboarding send",
       );
     } else {
-      try {
+      // The number is linked: the welcome messages leave after the answer.
+      await afterAnswer("verify-whatsapp-binding", async () => {
         const twilioUrl =
           `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`;
         const twilioAuth = btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`);
@@ -611,10 +613,7 @@ Deno.serve(withEdgeErrorReporting("verify-whatsapp-binding", async (req: Request
             `[verify-whatsapp-binding] User ${user.id} is not on free plan, skipping NON_SUBSCRIBER template`,
           );
         }
-      } catch (twilioError) {
-        // Don't fail the verification if message sending fails
-        console.error("Failed to send onboarding message:", twilioError);
-      }
+      });
     }
 
     return new Response(

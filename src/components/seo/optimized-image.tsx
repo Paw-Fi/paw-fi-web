@@ -12,6 +12,7 @@ interface OptimizedImageProps {
   src: string
   webpSrc?: string // Optional WebP version - parent must provide explicitly
   responsiveSources?: ResponsiveSource[] // Multiple sizes for responsive srcset
+  srcSet?: string // Ready-made copies of `src`; use together with `sizes`
   alt: string
   width?: number
   height?: number
@@ -33,6 +34,7 @@ export function OptimizedImage({
   src,
   webpSrc,
   responsiveSources,
+  srcSet,
   alt,
   width,
   height,
@@ -179,7 +181,7 @@ export function OptimizedImage({
           <img
             ref={imageRef}
             src={fallbackSrc}
-            srcSet={responsiveSources ? generateSrcSet(responsiveSources) : undefined}
+            srcSet={responsiveSources ? generateSrcSet(responsiveSources) : srcSet}
             alt={alt}
             width={width}
             height={height}

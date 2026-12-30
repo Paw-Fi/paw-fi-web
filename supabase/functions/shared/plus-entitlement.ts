@@ -40,12 +40,6 @@ export function hasPlusEntitlement(
   );
 }
 
-export function isSubscriptionRequired(
-  subscription?: PlusEntitlementSubscription | null,
-): boolean {
-  return !hasPlusEntitlement(subscription);
-}
-
 export function buildSubscriptionRequiredMessage(feature: string): string {
   return `To use ${feature}, you'll need an active Moneko Plus plan. If your trial or subscription has ended, you can continue here: ${PRICING_URL}`;
 }

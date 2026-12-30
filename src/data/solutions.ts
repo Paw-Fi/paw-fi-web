@@ -1,8 +1,3 @@
-import individualBudgetingIntro from "../../Documentation/solutions/Budgeting for Individuals/0.0 Budgeting for Individuals.md?raw";
-import couplesBudgetingIntro from "../../Documentation/solutions/Budgeting for Couples/0.0 intro_ Budgeting for Couples.md?raw";
-import familyBudgetingIntro from "../../Documentation/solutions/Budgeting for Family/0.0 Budgeting for Families.md?raw";
-import freelancersBudgetingIntro from "../../Documentation/solutions/Budgeting for Freelancers/0.0 Budgeting for Freelancers.md?raw";
-
 export interface SolutionFaqItem {
   question: string;
   answer: string;
@@ -13,7 +8,6 @@ export interface SolutionCategory {
   title: string;
   description: string;
   hero: string;
-  sourceMarkdown: string;
   featuredGuideSlugs: string[];
   features: string[];
   faqs: SolutionFaqItem[];
@@ -35,7 +29,6 @@ export const solutionCategories: SolutionCategory[] = [
     description:
       "t:solutions.budgeting-for-individuals.description",
     hero: "t:solutions.budgeting-for-individuals.hero",
-    sourceMarkdown: individualBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-start-budgeting",
       "financial-goals-for-individuals",
@@ -88,7 +81,6 @@ export const solutionCategories: SolutionCategory[] = [
     description:
       "t:solutions.budgeting-for-couples.description",
     hero: "t:solutions.budgeting-for-couples.hero",
-    sourceMarkdown: couplesBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-split-bills-fairly",
       "joint-vs-separate-bank-accounts",
@@ -143,7 +135,6 @@ export const solutionCategories: SolutionCategory[] = [
     description:
       "t:solutions.budgeting-for-families.description",
     hero: "t:solutions.budgeting-for-families.hero",
-    sourceMarkdown: familyBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-create-a-family-budget",
       "monthly-family-budget-checklist",
@@ -196,7 +187,6 @@ export const solutionCategories: SolutionCategory[] = [
     description:
       "t:solutions.budgeting-for-freelancers.description",
     hero: "t:solutions.budgeting-for-freelancers.hero",
-    sourceMarkdown: freelancersBudgetingIntro,
     featuredGuideSlugs: [
       "how-to-budget-as-a-freelancer",
       "budgeting-with-irregular-income",
@@ -650,7 +640,6 @@ export function getSolutionCategoryOverview() {
 // Listings translate these; FAQs and article bodies load on their own page.
 export function summarizeSolutionCategory({
   faqs,
-  sourceMarkdown,
   ...summary
 }: SolutionCategory) {
   return {

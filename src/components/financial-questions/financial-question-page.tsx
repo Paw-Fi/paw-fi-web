@@ -2,9 +2,9 @@
 
 import React from "react";
 import { Link } from "@tanstack/react-router";
-import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import AmbientHalo from "@/components/ui/ambient-halo";
+import { Entrance } from "@/components/ui/entrance";
 import {
   getRelatedResourcesForQuestion,
   RelatedResources,
@@ -89,12 +89,7 @@ export function FinancialQuestionPage({
   };
 
   return (
-    <motion.div
-      className="relative min-h-screen bg-transparent"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.5 }}
-    >
+    <Entrance duration={0.5} className="relative min-h-screen bg-transparent">
       <AmbientHalo />
       {/* Hero Section */}
       <section className="relative z-10 overflow-hidden px-4 pt-16 pb-20 sm:px-6 lg:px-8">
@@ -107,45 +102,40 @@ export function FinancialQuestionPage({
 
         <div className="relative mx-auto max-w-7xl text-center">
           {/* Category Badge */}
-          <motion.div
+          <Entrance
+            scale={0.8}
+            delay={0.2}
             className="bg-moneko-background/80 border-border/50 text-muted-foreground mb-6 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium backdrop-blur-sm"
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ delay: 0.2 }}
           >
             <FontAwesomeIcon
               icon={getUrgencyIcon(questionData.urgency)}
               className={`h-4 w-4 bg-gradient-to-r bg-clip-text text-transparent ${getUrgencyColor(questionData.urgency)}`}
             />
             {category}
-          </motion.div>
+          </Entrance>
 
           {/* Main Question/Title - GEO Optimized */}
-          <motion.h1
+          <Entrance
+            as="h1"
+            y={20}
+            delay={0.3}
             className="hero-title text-foreground mb-6 text-4xl leading-tight font-bold md:text-5xl lg:text-6xl"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3 }}
           >
             {questionData.question}
-          </motion.h1>
+          </Entrance>
 
           {/* Description */}
-          <motion.p
+          <Entrance
+            as="p"
+            y={20}
+            delay={0.4}
             className="text-muted-foreground mx-auto mb-8 max-w-4xl text-xl md:text-2xl"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.4 }}
           >
             {questionData.description.replace(" | Moneko", "")}
-          </motion.p>
+          </Entrance>
 
           {/* CTA Button */}
-          <motion.div
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.5 }}
-          >
+          <Entrance y={20} delay={0.5}>
             <Link
               to="/download"
               className="inline-flex items-center gap-3 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl"
@@ -154,7 +144,7 @@ export function FinancialQuestionPage({
               {t("get_personalized_help_now")}
               <FontAwesomeIcon icon={faArrowRight} className="h-4 w-4" />
             </Link>
-          </motion.div>
+          </Entrance>
         </div>
       </section>
 
@@ -163,11 +153,10 @@ export function FinancialQuestionPage({
         <div className="mx-auto max-w-6xl">
           <div className="grid items-center gap-12 lg:grid-cols-2">
             {/* Problem - GEO Optimized with semantic markup */}
-            <motion.div
+            <Entrance
+              x={-50}
+              delay={0.6}
               className="problem bg-moneko-background/90 border-border/50 rounded-2xl border p-8 shadow-lg backdrop-blur-sm"
-              initial={{ x: -50, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              transition={{ delay: 0.6 }}
             >
               <div className="mb-4 flex items-center gap-3">
                 <div
@@ -194,14 +183,13 @@ export function FinancialQuestionPage({
               <p className="text-muted-foreground text-lg leading-relaxed">
                 {questionData.content.problem}
               </p>
-            </motion.div>
+            </Entrance>
 
             {/* Solution - GEO Optimized with semantic markup */}
-            <motion.div
+            <Entrance
+              x={50}
+              delay={0.7}
               className="solution rounded-2xl border border-green-200/50 bg-gradient-to-br from-green-50 to-emerald-50 p-8 shadow-lg dark:border-green-800/50 dark:from-green-900/20 dark:to-emerald-900/20"
-              initial={{ x: 50, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              transition={{ delay: 0.7 }}
             >
               <div className="mb-4 flex items-center gap-3">
                 <div className="rounded-full bg-gradient-to-r from-green-500 to-emerald-500 p-3">
@@ -235,7 +223,7 @@ export function FinancialQuestionPage({
                   <FontAwesomeIcon icon={faArrowRight} className="h-4 w-4" />
                 </Link>
               </div>
-            </motion.div>
+            </Entrance>
           </div>
         </div>
       </section>
@@ -243,12 +231,7 @@ export function FinancialQuestionPage({
       {/* Benefits Section - GEO Optimized */}
       <section className="benefits-section bg-muted/30 relative z-10 px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
-          <motion.div
-            className="mb-12 text-center"
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.8 }}
-          >
+          <Entrance y={20} delay={0.8} className="mb-12 text-center">
             <h2 className="text-foreground mb-4 text-3xl font-bold md:text-4xl">
               {t("what_youll_get")}
             </h2>
@@ -268,16 +251,15 @@ export function FinancialQuestionPage({
                   .join(", ") })}
               </p>
             </div>
-          </motion.div>
+          </Entrance>
 
           <div className="benefits-list grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {questionData.content.benefits.map((benefit, index) => (
-              <motion.div
+              <Entrance
                 key={index}
+                y={20}
+                delay={0.9 + index * 0.1}
                 className="benefit-item bg-moneko-background border-border/50 rounded-xl border p-6 shadow-lg transition-all duration-300 hover:shadow-xl"
-                initial={{ y: 20, opacity: 0 }}
-                animate={{ y: 0, opacity: 1 }}
-                transition={{ delay: 0.9 + index * 0.1 }}
               >
                 <div className="flex items-start gap-3">
                   <div className="flex-shrink-0 rounded-lg bg-gradient-to-r from-green-500 to-emerald-500 p-2">
@@ -288,7 +270,7 @@ export function FinancialQuestionPage({
                   </div>
                   <p className="text-foreground font-medium">{benefit}</p>
                 </div>
-              </motion.div>
+              </Entrance>
             ))}
           </div>
 
@@ -319,11 +301,7 @@ export function FinancialQuestionPage({
       {/* Trust & Social Proof */}
       <section className="relative z-10 px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl text-center">
-          <motion.div
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 1.2 }}
-          >
+          <Entrance y={20} delay={1.2}>
             <div className="mb-12 grid grid-cols-1 gap-8 sm:grid-cols-3">
               <div className="flex flex-col items-center">
                 <div className="mb-4 rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 p-4">
@@ -400,9 +378,9 @@ export function FinancialQuestionPage({
                 {t("free_to_start_no_credit_card_required")}
               </p>
             </div>
-          </motion.div>
+          </Entrance>
         </div>
       </section>
-    </motion.div>
+    </Entrance>
   );
 }

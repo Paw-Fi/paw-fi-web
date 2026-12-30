@@ -49,10 +49,10 @@ while (pending.length) {
   }
   const ast = ts.createSourceFile(module, source, ts.ScriptTarget.Latest, true);
   for (const node of ast.statements.filter(ts.isImportDeclaration)) {
-    if (!node.importClause || node.importClause.isTypeOnly) continue;
+    if (node.importClause?.isTypeOnly) continue;
     const key = resolveSpecifier(node.moduleSpecifier.text, module);
     const names = importedNames.get(key) ?? new Set();
-    for (const element of node.importClause.namedBindings?.elements ?? [])
+    for (const element of node.importClause?.namedBindings?.elements ?? [])
       if (!element.isTypeOnly) names.add(element.name.text);
     importedNames.set(key, names);
     if (!STUBBED.has(key)) pending.push(key);

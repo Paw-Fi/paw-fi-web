@@ -21,10 +21,10 @@ const recurringDeleteMigration = await Deno.readTextFile(
   ),
 );
 const updateFunction = await Deno.readTextFile(
-  new URL("../update-recurring-occurrence/index.ts", import.meta.url),
+  new URL("../update-recurring-occurrence/handler.ts", import.meta.url),
 );
 const unconfirmFunction = await Deno.readTextFile(
-  new URL("../unconfirm-recurring-occurrence/index.ts", import.meta.url),
+  new URL("../unconfirm-recurring-occurrence/handler.ts", import.meta.url),
 );
 const overrideFunction = await Deno.readTextFile(
   new URL("../save-recurring-occurrence-override/index.ts", import.meta.url),
@@ -36,10 +36,10 @@ const overrideMigration = await Deno.readTextFile(
   ),
 );
 const listFunction = await Deno.readTextFile(
-  new URL("../list-recurring-occurrences/index.ts", import.meta.url),
+  new URL("../list-recurring-occurrences/handler.ts", import.meta.url),
 );
 const deleteExpenseFunction = await Deno.readTextFile(
-  new URL("../delete-expense/index.ts", import.meta.url),
+  new URL("../delete-expense/handler.ts", import.meta.url),
 );
 const deletedPaymentMigration = await Deno.readTextFile(
   new URL(
@@ -48,7 +48,7 @@ const deletedPaymentMigration = await Deno.readTextFile(
   ),
 );
 const deleteRecurringFunction = await Deno.readTextFile(
-  new URL("../delete-recurring-template/index.ts", import.meta.url),
+  new URL("../delete-recurring-template/handler.ts", import.meta.url),
 );
 const householdDeployScript = await Deno.readTextFile(
   new URL("../../../deploy-households-functions.sh", import.meta.url),
@@ -75,7 +75,6 @@ Deno.test(
   () => {
     assertStringIncludes(migration, "update_recurring_occurrence_v1");
     assertStringIncludes(migration, "unconfirm_recurring_occurrence_v1");
-    assertStringIncludes(migration, "list_recurring_occurrences_v1");
     assertStringIncludes(
       migration,
       "deleted_reason = 'recurring_occurrence_unconfirmed'",

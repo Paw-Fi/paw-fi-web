@@ -6,8 +6,8 @@ import { actor, ok, sharedSpace, sql, sqlJson, unwrap } from "./edge-http.mjs";
 // Pocket detail "carried over" reads against the disposable stack:
 // get_pocket_rollover_history_v2 (Mobile pocket_details_provider.dart and
 // Desktop fetchDashboardPocketRolloverHistory, both with p_limit_months 12)
-// and get_pocket_rollover_breakdown_v2 (Mobile only). Both clients fall back
-// to the v1 reads only when v2 is missing (42883), so v1 is not exercised.
+// and get_pocket_rollover_breakdown_v2 (Mobile only). Mobile falls back to the
+// v1 reads only when v2 is missing (42883), so v1 is not exercised.
 // Every value is worked out by hand from the cycle rules in
 // get_pocket_rollover_cycles_v2 (20261212090000): incoming = the previous
 // saved cycle's carry when rollover is on; carry = remaining, 0 when rollover

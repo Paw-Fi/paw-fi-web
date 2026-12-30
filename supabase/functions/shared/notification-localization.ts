@@ -2,6 +2,7 @@ import messages from "./notification-translations.json" with { type: "json" };
 import defaultCategoryTranslations from "./default-category-translations.generated.json" with { type: "json" };
 import { DEFAULT_CATEGORY_ARTWORK } from "./default-categories.ts";
 import { resolveEmailLanguage as resolveNotificationLanguage } from "./email-language.ts";
+import { languageCatalogs } from "./language-catalogs.ts";
 import { notificationCategoryKeys } from "./notification-category-keys.ts";
 
 export { resolveNotificationLanguage };
@@ -16,19 +17,25 @@ function placeholders(value: string): string {
 
 // Only app-authored copy is translated. Interpolated names, notes, financial
 // values and routing data remain opaque, even if they resemble a catalog key.
-export const notificationCatalogs: Record<string, Record<string, string>> = {};
-for (const [key, message] of Object.entries(messages)) {
-  // Category labels have their own identity: e.g. category "Other" must not
-  // replace an existing authored message with the same English spelling.
-  if (key.startsWith("notificationCategory")) continue;
-  for (const [language, value] of Object.entries(message)) {
-    if (language === "en" || !value.trim()) continue;
-    if (placeholders(value) !== placeholders(message.en)) continue;
-    const locale = resolveNotificationLanguage(language);
-    const catalog = (notificationCatalogs[locale] ??= {});
-    catalog[message.en] = value;
-  }
-}
+export const notificationCatalogs = languageCatalogs(
+  [...new Set(Object.values(messages).flatMap(Object.keys))].filter(
+    (language) => language !== "en",
+  ),
+  resolveNotificationLanguage,
+  (language) => {
+    const catalog: Record<string, string> = {};
+    for (const [key, message] of Object.entries(categoryMessages)) {
+      // Category labels have their own identity: e.g. category "Other" must not
+      // replace an existing authored message with the same English spelling.
+      if (key.startsWith("notificationCategory")) continue;
+      const value = message[language];
+      if (!value?.trim()) continue;
+      if (placeholders(value) !== placeholders(message.en)) continue;
+      catalog[message.en] = value;
+    }
+    return catalog;
+  },
+);
 
 // Display-only lookup of known category identifiers; never rewrites stored
 // category keys or interprets user text. Null preserves each caller's existing

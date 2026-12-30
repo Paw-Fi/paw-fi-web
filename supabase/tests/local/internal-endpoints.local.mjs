@@ -21,7 +21,6 @@ const serviceOnly = [
   { endpoint: "pockets-month-review-notifications", status: 401, body: {}, noGatewayJwt: true },
   { endpoint: "households-process-notifications", status: 401, body: {}, noGatewayJwt: true },
   { endpoint: "households-send-push-notification", status: 401, body: { user_id: "{victim}", title: "x", body: "y" }, noGatewayJwt: true },
-  { endpoint: "households-send-nudge", status: 401, body: {}, noGatewayJwt: true },
   { endpoint: "households-process-invite-reminders", status: 401, body: {} },
 ];
 

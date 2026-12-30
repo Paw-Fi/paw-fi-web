@@ -531,7 +531,6 @@ No registered live suite failed or was blocked in the completed runs.
 | Verified isolated handlers (no live claim)                                                                                           | Passing source                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `analyze-expense`, `associate-recurring-series`, `classify-notification-capture`                                                     | Node Edge handler suites for interactive expense analysis, series association, and notification capture |
-| `acknowledge-income`, `list-expenses`, `expenses-summary`, `get-budget`, `set-budget`, `feature-flags-check`, `update_guest_session` | Node `security-*-handler.test.mjs` paths with test actors and scripted transport                        |
 | `save-transactions-batch`                                                                                                            | Node `save-transactions-batch-privacy-handler.test.mjs`                                                 |
 | `generate-pocket-month-review`                                                                                                       | Deno `pocket_month_review_proposals_test.ts`                                                            |
 

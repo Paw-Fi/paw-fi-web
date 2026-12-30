@@ -412,9 +412,17 @@ test("existing creator-authored raw emails retain their exact content and metada
   assert.deepEqual(app.preferences, []);
 });
 
+test("/creator/tickets shows the page tested below and has no copy of its own", () => {
+  const route = read("src/routes/creator/tickets.tsx");
+  assert.ok(
+    route.includes('"@/components/performance/creator-tickets-route-component"'),
+  );
+  assert.equal(route.includes("support_tickets"), false);
+  assert.equal(route.includes("send-email-raw"), false);
+});
+
 for (
   const file of [
-    "src/routes/creator/tickets.tsx",
     "src/components/performance/creator-tickets-route-component.tsx",
   ]
 ) {

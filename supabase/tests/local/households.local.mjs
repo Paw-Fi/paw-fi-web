@@ -49,80 +49,30 @@ test("contracts: households-summary counts shared rows, hides other members' pri
   await refused(member, "households-summary", request, 403);
 });
 
-test("regression: households-compute-splits validates the parent, writes one split, and refuses a second", { timeout: 180_000 }, async () => {
-  const owner = await actor();
-  const member = await actor();
-  const outsider = await actor();
-  const householdId = await sharedSpace(owner, [member]);
-  const wallet = (await ok(owner, "save-wallet", {
-    name: "Synthetic shared wallet", currency: "EUR", openingBalanceCents: 0, householdId,
-  })).data;
-  const expense = await unsplitExpense(owner, householdId, wallet.id, 1001);
-  const request = {
-    expense_id: expense.id, household_id: householdId, payer_user_id: owner.id,
-    split_type: "equal", currency: "eur", total_amount_cents: 1001,
-    splits: [{ user_id: owner.id }, { user_id: member.id }],
-  };
-
-  await refused(owner, "households-compute-splits", { ...request, splits: [] }, 400);
-  await refused(owner, "households-compute-splits", { ...request, total_amount_cents: -1 }, 400);
-  await refused(owner, "households-compute-splits", { ...request, currency: "EURO" }, 400);
-  await refused(owner, "households-compute-splits", { ...request, split_type: "mystery" }, 400);
-  await refused(owner, "households-compute-splits", { ...request, splits: [{ user_id: owner.id }, { user_id: owner.id }] }, 400);
-  await refused(owner, "households-compute-splits", { ...request, splits: [{ user_id: owner.id }, { user_id: outsider.id }] }, 400);
-  await refused(owner, "households-compute-splits", { ...request, splits: [{ user_id: owner.id }] }, 400);
-  await refused(owner, "households-compute-splits", { ...request, total_amount_cents: 1000 }, 409);
-  await refused(owner, "households-compute-splits", { ...request, expense_id: randomUUID() }, 404);
-  await refused(outsider, "households-compute-splits", request, 403);
-  await refused(null, "households-compute-splits", request, 401);
-  assert.deepEqual(unwrap(await owner.client.from("expense_split_groups").select("id").eq("expense_id", expense.id)), []);
-
-  const created = await ok(owner, "households-compute-splits", request);
-  assert.equal(created.success, true);
-  const lines = created.split_lines.map(({ user_id, amount_cents }) => [user_id, Number(amount_cents)]);
-  assert.deepEqual(lines.sort(), [[owner.id, 501], [member.id, 500]].sort(), "the remainder cent goes to the first participant");
-  assert.equal(lines.reduce((sum, [, cents]) => sum + cents, 0), 1001);
-  assert.deepEqual(created.balances, { [owner.id]: 500, [member.id]: -500 });
-  const [parent] = unwrap(await member.client.from("expenses").select("amount_cents,currency,split_group_id,account_id").eq("id", expense.id));
-  assert.deepEqual(parent, { amount_cents: 1001, currency: "EUR", split_group_id: created.split_group_id, account_id: wallet.id });
-  const events = unwrap(await member.client.from("notification_events").select("user_id,event_type,payload")
-    .eq("household_id", householdId).eq("event_type", "split_created"));
-  assert.deepEqual(events.map(({ user_id, payload }) => [user_id, payload.amount_cents]), [[member.id, 500]]);
-
-  await refused(owner, "households-compute-splits", request, 409);
-  assert.equal(unwrap(await owner.client.from("expense_split_groups").select("id").eq("expense_id", expense.id)).length, 1);
-});
-
-test("regression: concurrent compute-splits requests on one expense create exactly one split", { timeout: 180_000 }, async () => {
+test("regression: concurrent first splits of one expense store exactly one split", { timeout: 180_000 }, async () => {
   const owner = await actor();
   const member = await actor();
   const householdId = await sharedSpace(owner, [member]);
   const wallet = (await ok(owner, "save-wallet", {
     name: "Synthetic contested wallet", currency: "EUR", openingBalanceCents: 0, householdId,
   })).data;
-  const expense = await unsplitExpense(owner, householdId, wallet.id, 900);
-  const request = (payer) => ({
-    expense_id: expense.id, household_id: householdId, payer_user_id: payer,
-    split_type: "equal", currency: "EUR", total_amount_cents: 900,
-    splits: [{ user_id: owner.id }, { user_id: member.id }],
+  const expense = await unsplitExpense(owner, householdId, wallet.id, 901);
+  const firstSplit = (payer) => call(owner, "update-expense", {
+    expenseId: expense.id, householdId, updates: {}, payerUserId: payer.id,
+    customSplits: { splitType: "equal", memberSplits: [{ userId: owner.id }, { userId: member.id }] },
   });
-  const replies = await Promise.all([
-    call(owner, "households-compute-splits", request(owner.id)),
-    // The owner records the race; any member may be named as payer.
-    call(owner, "households-compute-splits", request(member.id)),
-    call(owner, "households-compute-splits", request(owner.id)),
-  ]);
-  const statuses = replies.map(({ status }) => status);
-  assert.equal(statuses.filter((status) => status === 200).length, 1, JSON.stringify(replies.map(({ status, text }) => [status, text])));
-  const groups = await sqlJson(`select id, payer_user_id from public.expense_split_groups where expense_id = ${literal(expense.id)}`);
-  assert.equal(groups.length, 1);
-  const winner = replies.find(({ status }) => status === 200).body;
-  assert.equal(groups[0].id, winner.split_group_id);
-  const lines = await sqlJson(`select amount_cents from public.expense_split_lines where split_group_id = ${literal(groups[0].id)}`);
-  assert.equal(lines.reduce((sum, { amount_cents }) => sum + Number(amount_cents), 0), 900);
-  // A lost race is a conflict the client should refresh on, not a server failure it should retry.
-  assert(statuses.filter((status) => status !== 200).every((status) => status === 409),
-    `losing requests returned ${statuses}`);
+  const replies = await Promise.all([firstSplit(owner), firstSplit(member), firstSplit(owner)]);
+  assert(replies.some(({ status }) => status === 200), JSON.stringify(replies.map(({ status, text }) => [status, text.slice(0, 200)])));
+  const stored = () => sqlJson(`select g.id = e.split_group_id as linked, e.amount_cents::int as cents, e.account_id,
+      (select array_agg(l.amount_cents::int order by l.amount_cents desc) from public.expense_split_lines l where l.split_group_id = g.id) as shares
+    from public.expense_split_groups g join public.expenses e on e.id = g.expense_id where g.expense_id = ${literal(expense.id)}`);
+  const one = [{ linked: true, cents: 901, account_id: wallet.id, shares: [451, 450] }];
+  assert.deepEqual(await stored(), one);
+
+  // Sent once more, as a phone does after a lost reply: nothing new.
+  const again = await firstSplit(owner);
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(await stored(), one);
 });
 
 test("contracts: households-remind-member checks both memberships, rate-limits per pair and keeps the RPC private", { timeout: 180_000 }, async () => {

@@ -1,4 +1,4 @@
-import settlementScreenshot from "@assets/videos/mockups/3.png";
+import settlementScreenshot from "@assets/copies/videos-mockups-3.webp";
 import { Footer } from "@/components/homepage/footer";
 import { HomeHeader } from "@/components/index/header";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";

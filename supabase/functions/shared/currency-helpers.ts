@@ -1,7 +1,4 @@
-import {
-  createClient,
-  type SupabaseClient as SupabaseJsClient,
-} from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import type { SupabaseClient as SupabaseJsClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 import { resolveEmailLanguage } from "./email-language.ts";
 
@@ -123,41 +120,4 @@ export function normalizePreferredLanguage(language: string): string | null {
     return "zh-TW";
   }
   return /^[a-z]{2,8}$/.test(mappedPrimary) ? mappedPrimary : null;
-}
-
-export async function updatePreferredLanguage(
-  supabase: SupabaseClient,
-  contactId: string,
-  language: string,
-) {
-  const preferredLanguage = normalizePreferredLanguage(language);
-  if (!preferredLanguage) {
-    return {
-      data: null,
-      error: { message: "Invalid language" },
-    };
-  }
-  const result = await supabase
-    .from("user_contacts")
-    .update({
-      preferred_language: preferredLanguage,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", contactId)
-    .select("preferred_language")
-    .single();
-
-  if (result.error) {
-    await reportEdgeFunctionError({
-      functionName: "shared/currency-helpers",
-      error: result.error,
-      context: {
-        operation: "user_contacts.update_preferred_language",
-        contactId,
-        preferredLanguage,
-      },
-    });
-  }
-
-  return result;
 }

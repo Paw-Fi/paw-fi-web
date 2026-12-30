@@ -265,7 +265,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
-async function getVertexAccessToken(
+export async function getVertexAccessToken(
   serviceAccountJson: string,
   signal?: AbortSignal,
 ): Promise<string> {

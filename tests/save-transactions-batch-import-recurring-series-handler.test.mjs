@@ -366,3 +366,48 @@ test("series are accepted only from file imports", async () => {
     (error) => error.status === 400 && error.code === "RECURRING_SERIES_INVALID",
   );
 });
+
+test("in a shared Space each payment of a series is told to the people in the split stored with it", async () => {
+  const SPACE = "00000000-0000-4000-8000-0000000000d1";
+  const [ben, cat] = ["00000000-0000-4000-8000-0000000000e1", "00000000-0000-4000-8000-0000000000e2"];
+  const everyone = [OWNER, ben, cat].map((user_id) => ({ user_id, role: "member", household_id: SPACE }));
+  const told = [];
+  const { f } = await handler((request) => {
+    if (request.name === "household_members") return { data: request.single ? everyone[0] : everyone, error: null };
+    if (request.name === "households")
+      return { data: { id: SPACE, is_portfolio: false, ai_use_default_split: true, ai_default_split_config: null }, error: null };
+    // By now somebody has deleted the payments, and their splits with them.
+    if (request.name === "expense_split_groups") return { data: [], error: null };
+    if (request.name === "notification_events") {
+      told.push(...request.value.map((row) => [row.user_id, row.payload.expense_id]));
+      return { data: null, error: null };
+    }
+    if (request.name !== "import_recurring_series_v1") return null;
+    return {
+      data: {
+        series_id: SERIES, status: "created", reason: null, recurring_id: TEMPLATE, end_date: null,
+        next_occurrence_date: null, counts: { confirmed: 2 },
+        rows: request.args.p_rows.map(({ index, kind, date, record }) =>
+          ({ index, kind, link: "confirmed", scheduled_occurrence_date: date, transaction: { ...record, id: `payment ${index}`, privacy_scope: "full" } })),
+      },
+      error: null,
+    };
+  });
+  const paidWith = (person) => ({
+    recurringImport: { seriesId: SERIES },
+    customSplits: { splitType: "amount", memberSplits: [OWNER, ben, cat].map((userId) => ({ userId, amount: userId === person ? 15.99 : 0 })) },
+  });
+  const result = await f.exports.saveTransactionsBatchInternal(request(), {
+    debugTraceId: "import-1-00000000:0-1",
+    manualImportMode: true,
+    householdId: SPACE,
+    recurringSeries: [seriesSpec],
+    transactions: [
+      payment("2026-09-05", 15.99, "Netflix.com", paidWith(ben)),
+      payment("2026-10-05", 15.99, "Netflix.com", paidWith(cat)),
+    ],
+  });
+  await settle();
+  assert.deepEqual(plain(result.results).map(({ success }) => success), [true, true]);
+  assert.deepEqual(told, [[ben, "payment 0"], [cat, "payment 1"]]);
+});

@@ -12,6 +12,7 @@ import {
   localizeNotificationCategory,
   notificationCatalogs,
 } from "../supabase/functions/shared/notification-localization.ts";
+import { readFullName } from "../supabase/functions/shared/household-expense-notifications.ts";
 import messages from "../supabase/functions/shared/notification-translations.json" with {
   type: "json",
 };
@@ -20,7 +21,7 @@ import baselines from "./wallet-notification-english-baselines.json" with {
 };
 import { loadModule } from "./verify-harness.mjs";
 
-const file = "../supabase/functions/save-wallet-transaction/index.ts";
+const file = "../supabase/functions/save-wallet-transaction/handler.ts";
 const source = readFileSync(new URL(file, import.meta.url), "utf8");
 const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const names = new Set([
@@ -463,6 +464,7 @@ test("household events leave an unknown actor empty for recipient-language fallb
   await runInNewContext(`(async () => { ${compiled} })()`, {
     ...base,
     householdId,
+    readFullName,
     requiresHouseholdSplit: true,
     isNotificationCapture: false,
     transactionType: "expense",
@@ -470,6 +472,7 @@ test("household events leave an unknown actor empty for recipient-language fallb
     resolvedCategory: "groceries",
     description: "User description",
     isRecurring: false,
+    storedSplit: null,
     notifyHouseholdTransactionMembers: (client, params) =>
       client.rpc("notify_household_members_expense", params),
     supabase: {

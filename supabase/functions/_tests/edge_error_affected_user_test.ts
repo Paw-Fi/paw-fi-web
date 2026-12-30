@@ -175,7 +175,7 @@ Deno.test(
   "update-expense reports name the user at every call site",
   async () => {
     assertEquals(
-      reportsWithoutUser(await read("../update-expense/index.ts")),
+      reportsWithoutUser(await read("../update-expense/handler.ts")),
       [],
     );
   },
@@ -185,7 +185,7 @@ Deno.test(
   "save-wallet-transaction reports name the user once it is known",
   async () => {
     assertEquals(
-      reportsWithoutUser(await read("../save-wallet-transaction/index.ts")),
+      reportsWithoutUser(await read("../save-wallet-transaction/handler.ts")),
       ["configuration"],
     );
   },

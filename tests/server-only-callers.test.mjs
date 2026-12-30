@@ -83,7 +83,6 @@ const functions = {
   "send-email": "server key",
   "subscription-founder-followup": "server key",
   "process-subscription-followup-emails": "server key",
-  "households-send-nudge": "user or server key",
   // The import worker.
   "file-import-maintenance": "internal",
   "analyze-expense": "user or internal",
@@ -123,7 +122,7 @@ const acceptedHeaders = (name, callers) =>
   // The follow-up email job sends the server key in the internal header.
   name === "process-subscription-followup-emails"
     ? { "X-Moneko-Internal-Key": SECRET_KEY }
-    : callers.endsWith("server key")
+    : callers === "server key"
       ? { apikey: SECRET_KEY }
       : callers.endsWith("internal")
         ? internalKeyHeaders
@@ -200,7 +199,7 @@ const send = (handler, name, headers) => handler(new Request("https://example.in
 for (const [name, callers] of Object.entries(functions)) {
   const allowed = {
     internal: "the internal key", "user or internal": "a signed-in user or the internal key",
-    "server key": "the server's key", "user or server key": "a signed-in user or the server's key", user: "a signed-in user",
+    "server key": "the server's key", user: "a signed-in user",
   }[callers];
   assert(allowed, `${name}: unknown kind of caller "${callers}"`);
   test(`${name} refuses every caller except ${allowed}`, async () => {

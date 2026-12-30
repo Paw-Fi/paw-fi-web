@@ -75,21 +75,6 @@ export interface UpcomingRecurringItem {
   amount_cents: number;
 }
 
-export function financialCycleEndKey(cycleStart: string): string {
-  const [year, month, day] = cycleStart.split("-").map(Number);
-  const nextMonthDate = new Date(Date.UTC(year, month, 1));
-  const nextYear = nextMonthDate.getUTCFullYear();
-  const nextMonth = nextMonthDate.getUTCMonth() + 1;
-  const daysInNextMonth = new Date(
-    Date.UTC(nextYear, nextMonth, 0),
-  ).getUTCDate();
-  const nextStart = new Date(
-    Date.UTC(nextYear, nextMonth - 1, Math.min(day, daysInNextMonth)),
-  );
-  nextStart.setUTCDate(nextStart.getUTCDate() - 1);
-  return nextStart.toISOString().slice(0, 10);
-}
-
 interface SpendAccumulator {
   total: number;
   gross: number;

@@ -144,7 +144,6 @@ function loadRenderer(name) {
 }
 const primary = loadRenderer("households-send-push-notification");
 const queued = loadRenderer("households-process-notifications");
-const nudge = loadRenderer("households-send-nudge");
 // In Urdu every name and amount is marked as its own piece of text.
 const unmarked = (value) =>
   JSON.parse(JSON.stringify(value).replaceAll(/[\u2068\u2069]/g, ""));
@@ -305,8 +304,6 @@ for (
         createNotificationCopy("en", { now: new Date("2099-01-01T00:00:00Z") }),
         { name: "Netflix" },
       )],
-    ["nudge", ["warn", "alert"], (type) =>
-      nudge.render(`budget_${type}`, payload)],
   ]
 ) {
   // notification-messages.test.mjs has the texts to read. These also cover
@@ -594,7 +591,7 @@ function deliveryHarness(
           }
           reads.push({ table, filters });
           let data = table === "notification_events"
-            ? (kind === "nudge" ? [] : [event])
+            ? [event]
             : table === "household_members"
             ? users.map((user_id) => ({ user_id }))
             : table === "devices"
@@ -630,7 +627,6 @@ function deliveryHarness(
   const names = {
     primary: "households-send-push-notification",
     queue: "households-process-notifications",
-    nudge: "households-send-nudge",
   };
   const scope = loadEndpoint(names[kind], {
     client,
@@ -654,16 +650,6 @@ function deliveryHarness(
           body: JSON.stringify(
             kind === "primary"
               ? { notification_event_id: "event-id" }
-              : kind === "nudge"
-              ? {
-                household_id: payload.household_id,
-                budget_id: "budget-id",
-                currency: "EUR",
-                nudge_type: "warn",
-                spent_cents: 12500,
-                budget_cents: 10000,
-                percentage_used: 125,
-              }
               : {},
           ),
         }),
@@ -806,21 +792,15 @@ for (const kind of ["primary", "queue"]) {
   });
 }
 
-for (const kind of ["primary", "queue", "nudge"]) {
+for (const kind of ["primary", "queue"]) {
   test(`${kind}: actual delivery selects each recipient's current language`, async () => {
     const savedFr = notificationCatalogs.fr,
       savedZh = notificationCatalogs["zh-TW"];
     notificationCatalogs.fr = {
       "Say hello to {0} 🎉": "Dites bonjour à {0}",
       "There’s a new member in {0}.": "Du monde dans {0}",
-      "{0}: {1} over budget": "{0} : {1} de trop",
-      "Budget": "Budget FR",
     };
-    notificationCatalogs["zh-TW"] = {
-      "Say hello to {0} 🎉": "歡迎{0}",
-      "{0}: {1} over budget": "{0}超支{1}",
-      "Budget": "預算",
-    };
+    notificationCatalogs["zh-TW"] = { "Say hello to {0} 🎉": "歡迎{0}" };
     const name = "\u2068أحمد\u2069";
     try {
       const harness = deliveryHarness(kind), response = await harness.invoke();
@@ -836,19 +816,16 @@ for (const kind of ["primary", "queue", "nudge"]) {
         );
         assert.equal(harness.sent.length, 1);
       } else {
-        assert.equal(
-          fr.notification.title,
-          kind === "queue" ? `Dites bonjour à ${name}` : "Budget FR : 25\u00a0€ de trop",
-        );
+        assert.equal(fr.notification.title, `Dites bonjour à ${name}`);
         assert.equal(
           harness.sent.find((x) => x.token === "en-user-token").notification
             .title,
-          kind === "queue" ? `Say hello to ${name} 🎉` : "Budget: €25 over budget",
+          `Say hello to ${name} 🎉`,
         );
         assert.equal(
           harness.sent.find((x) => x.token === "zh-user-token").notification
             .title,
-          kind === "queue" ? `歡迎${name}` : "預算超支€25",
+          `歡迎${name}`,
         );
       }
       assert.ok(

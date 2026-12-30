@@ -33,4 +33,3 @@ export function isFreeUser(subscription?: BasicSubscription | null): boolean {
   return false;
 }
 
-export default isFreeUser;

@@ -22,6 +22,7 @@ import {
   isStoreManagedSubscription,
   storeManagedSubscriptionResponse,
 } from "../shared/store-managed-subscription.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 // Initialize Stripe with your secret key
@@ -98,6 +99,17 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+
+    // The trial of a new account needs both answers.
+    const userEligibilityRead = action === "grant_paywall_return_trial"
+      ? startRead(() =>
+        supabase
+          .from("users")
+          .select("id, paywall_return_trial_granted_at")
+          .eq("id", userId)
+          .maybeSingle()
+      )
+      : null;
 
     // Get the user's current subscription
     const { data: subscription, error: subscriptionError } = await supabase
@@ -787,11 +799,7 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
           paywall_return_trial_granted_at: string | null;
         } | null = null;
         const { data: userEligibilityData, error: userEligibilityError } =
-          await supabase
-            .from("users")
-            .select("id, paywall_return_trial_granted_at")
-            .eq("id", userId)
-            .maybeSingle();
+          await userEligibilityRead!;
 
         if (userEligibilityError) {
           console.error(
@@ -985,11 +993,6 @@ serve(withEdgeErrorReporting("update-subscription", withCors(async (req) => {
           await rollbackGrantMarker();
           return response;
         }
-
-        await supabase
-          .from("users")
-          .update({ paywall_return_trial_exit_at: null })
-          .eq("id", userId);
 
         console.log(
           `[PaywallReturnTrial] grant_success user=${userId} trial_end=${trialEndAt.toISOString()}`,

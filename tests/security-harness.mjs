@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import ts from "typescript";
+import { runtimeImports } from "./verify-harness.mjs";
 
 const functionsDir = new URL("../supabase/functions/", import.meta.url);
 export const href = (path) => new URL(path, functionsDir).href;
@@ -67,6 +68,8 @@ async function compileGraph(entry, stubbedRelative) {
         }
         edges.push({ specifier: node.moduleSpecifier.text, names });
       }
+      // Like `import * as`: a stub gives everything the test supplied.
+      for (const specifier of runtimeImports(ast)) edges.push({ specifier, names: ["*"] });
       record = {
         edges,
         output: ts.transpileModule(source, {
@@ -325,14 +328,33 @@ export async function loadHandler(entry, options = {}) {
         { context, identifier: key },
       );
     } else {
-      module = new SourceTextModule(compiled.get(key), { context, identifier: key });
+      module = new SourceTextModule(compiled.get(key), {
+        context,
+        identifier: key,
+        importModuleDynamically,
+      });
     }
     instances.set(key, module);
     return module;
   };
+  // One after the other: modules that share a dependency cannot be linked at
+  // the same time.
+  let runtimeImport = Promise.resolve();
+  const importModuleDynamically = (specifier, referencing) => {
+    const loaded = runtimeImport.then(async () => {
+      if (!isRelative(specifier)) throw new Error(`Unexpected run-time import ${specifier}`);
+      const module = link(specifier, referencing);
+      if (module.status === "unlinked") await module.link(link);
+      if (module.status !== "evaluated") await module.evaluate();
+      return module;
+    });
+    runtimeImport = loaded.catch(() => {});
+    return loaded;
+  };
   const root = new SourceTextModule(compiled.get(entryHref), {
     context,
     identifier: entryHref,
+    importModuleDynamically,
   });
   instances.set(entryHref, root);
   await root.link(link);

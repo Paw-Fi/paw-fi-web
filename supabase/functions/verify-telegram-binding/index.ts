@@ -15,6 +15,7 @@ import {
   tooManyBotLinkAttemptsResponse,
 } from "../shared/bot-link-attempts.ts";
 import { createNotificationTranslator } from "../shared/notification-localization.ts";
+import { afterAnswer } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 interface UserContactRow {
@@ -461,7 +462,8 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
       );
     }
 
-    try {
+    // The chat is linked: the welcome messages leave after the answer.
+    await afterAnswer("verify-telegram-binding", async () => {
       if (Number.isFinite(chatId)) {
         const { data: contact } = await supabase
           .from("user_contacts")
@@ -503,9 +505,7 @@ Deno.serve(withEdgeErrorReporting("verify-telegram-binding", async (req: Request
           );
         }
       }
-    } catch (error) {
-      console.error("Failed to send Telegram onboarding:", error);
-    }
+    });
 
     return new Response(
       JSON.stringify({

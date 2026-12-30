@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Card, CardContent } from "@/components/ui/card";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { supabase } from "@/lib/supabase";
 import {
   CancelReasonDialog,

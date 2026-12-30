@@ -53,8 +53,16 @@ export function useSubscriptionAnalytics(refreshKey = 0): SubscriptionAnalytics 
       const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
 
       try {
-        const { data: analyticsData, error: analyticsError } = await supabase
-          .rpc('get_creator_subscription_analytics');
+        const [
+          { data: analyticsData, error: analyticsError },
+          { data: dailyData, error: dailyError },
+        ] = await Promise.all([
+          supabase.rpc('get_creator_subscription_analytics'),
+          supabase.rpc('get_creator_subscription_daily_trends', {
+            p_start_date: sixtyDaysAgo.split('T')[0],
+            p_end_date: now.split('T')[0],
+          }),
+        ]);
 
         if (analyticsError) return;
 
@@ -131,12 +139,6 @@ export function useSubscriptionAnalytics(refreshKey = 0): SubscriptionAnalytics 
             else if (provider === 'app_store') trialToActiveProviders.apple += trialToActiveRowCount;
           }
         }
-
-        const { data: dailyData, error: dailyError } = await supabase
-          .rpc('get_creator_subscription_daily_trends', {
-            p_start_date: sixtyDaysAgo.split('T')[0],
-            p_end_date: now.split('T')[0],
-          });
 
         if (dailyError) {
           setData({

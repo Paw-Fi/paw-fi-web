@@ -56,15 +56,23 @@ import { setBotPocketFromToolCall } from "./pocket-tools.ts";
 import { executeManageRecurringTool } from "./recurring-tool.ts";
 import { currencyMarkerOf } from "../currency-normalize.ts";
 import {
+  addBotMerchantIdentity,
   executeTransactionSave,
   invokeTransactionDelete,
+  merchantIdentityBeforeCheck,
   merchantIdentitySaveFields,
   normalizeTransactionToolArgs,
   resolveBotMerchantIdentityFields,
   resolveTransactionToolCurrency,
   resolveTransactionUpdateCurrency,
   savedNotAccessibleInvokeResult,
+  saveWaitsForMerchant,
 } from "./transaction-tool.ts";
+import { runBackgroundTask } from "./http-utils.ts";
+import {
+  IMPORT_AI_CONCURRENCY,
+  mapWithConcurrency,
+} from "../bounded-concurrency.ts";
 import {
   resolveBotTransactionSelection,
   selectionRefusalResult,
@@ -173,7 +181,10 @@ import {
   unknownSpaceRefusal,
   upsertBotSpaceMetaFromToolResult,
 } from "./household-utils.ts";
-import type { loadBotCategoryContext } from "./conversation-context.ts";
+import {
+  type loadBotCategoryContext,
+  startBotRead,
+} from "./conversation-context.ts";
 import { finalizeBotResponseText } from "./response-finalization.ts";
 import {
   buildFinancialInsightArgs,
@@ -203,6 +214,9 @@ import {
 // in-app chat): the model call, the tool loop, the reply check and the final
 // text. A channel supplies what only it knows (its context, the tools it
 // offers and how to read an attachment) and delivers the outcome.
+
+/** Rows of one batch save whose wallet and split are read at the same time. */
+const BATCH_ROWS_READ_AT_ONCE = 10;
 
 /** An attachment the channel has downloaded for analyze_expense. */
 export interface BotTurnMedia {
@@ -265,6 +279,8 @@ export interface BotTurnOutcome {
   mediaUrl: string | null;
   groundingRecord: ReturnType<typeof buildGroundingRecord>;
   ledger: BotTurnLedger;
+  /** The turn's state is being stored; the reply does not wait for it. */
+  sessionSaved: Promise<void>;
 }
 
 export async function runBotTurn(
@@ -637,6 +653,17 @@ export async function runBotTurn(
   let lastBudgetPockets: Array<{ name: string; percentage: number }> | null =
     null;
   let toolIterations = 0;
+  // The merchant checks of what this turn saved, by merchant. Those of one
+  // merchant run one after another, so the next finds what the first looked up.
+  const merchantChecks = new Map<string, () => Promise<void>>();
+  const addMerchantCheck = (
+    name: string | undefined,
+    check: () => Promise<void>,
+  ) => {
+    const merchant = name?.trim().toLowerCase() ?? "";
+    const earlier = merchantChecks.get(merchant);
+    merchantChecks.set(merchant, earlier ? () => earlier().then(check) : check);
+  };
 
   if (!finalResponseText && response) {
     finalResponseText = response.text();
@@ -995,6 +1022,9 @@ export async function runBotTurn(
               }),
             },
           );
+          if (saved.merchantCheck) {
+            addMerchantCheck(transaction.merchant, saved.merchantCheck);
+          }
           const { data, error } = saved;
           const success = "success" in saved.result;
           const formatted = success
@@ -1088,11 +1118,10 @@ export async function runBotTurn(
             (call.args.space_type === "private_space" ||
               call.args.is_portfolio === true);
 
-          // Build transactions array for the batch endpoint
-          const batchTransactions: any[] = [];
+          // Each row's wallet and split are read at the same time. The first
+          // row that cannot be saved as asked decides the answer.
           const defaultDate = formatDateInTimeZone(userTimezone);
-
-          for (const [index, tx] of rawTransactions.entries()) {
+          const prepareRow = async (tx: any, index: number) => {
             const requestedWallet = await resolveWalletForTransactionToolCall(
               supabase,
               userId,
@@ -1101,8 +1130,7 @@ export async function runBotTurn(
               logPrefix,
             );
             if (requestedWallet.error) {
-              toolResult = toolErrorOf(requestedWallet);
-              break;
+              return { refusal: toolErrorOf(requestedWallet) };
             }
             const transactionResult = normalizeTransactionToolArgs(tx, {
               date: tx.date || defaultDate,
@@ -1110,11 +1138,12 @@ export async function runBotTurn(
               currencyEvidenceText: userMessageContent,
             });
             if (!transactionResult.ok) {
-              toolResult = toolErrorOf(
-                transactionResult,
-                `Transaction ${index + 1}`,
-              );
-              break;
+              return {
+                refusal: toolErrorOf(
+                  transactionResult,
+                  `Transaction ${index + 1}`,
+                ),
+              };
             }
             const transaction = transactionResult.transaction;
             const currencyResult = resolveWalletTransactionCurrency({
@@ -1125,24 +1154,12 @@ export async function runBotTurn(
               hasExplicitCurrency: hasExplicitTransactionCurrency(tx),
             });
             if (currencyResult.error || !currencyResult.currency) {
-              toolResult = toolErrorOf(currencyResult);
-              break;
+              return { refusal: toolErrorOf(currencyResult) };
             }
-            const merchantIdentity = await resolveBotMerchantIdentityFields({
-              transaction: {
-                ...transaction,
-                currency: currencyResult.currency,
-              },
-              supabase,
-              userId,
-              preferredTimezone: userTimezone,
-              sourceText: userMessageContent,
-            });
 
             // Resolve splits for shared-space transactions.
-            let payerUserId: string | undefined;
-            let customSplits: CustomSplits | undefined;
-
+            let split: { payerUserId?: string; customSplits?: CustomSplits } =
+              {};
             if (householdId && !isPortfolio) {
               const splitConfig = await resolveHouseholdSplitConfig(
                 supabase,
@@ -1152,14 +1169,62 @@ export async function runBotTurn(
                 tx,
               );
               if ("error" in splitConfig) {
-                toolResult = toolErrorOf(
-                  splitConfig,
-                  `Transaction ${index + 1}`,
-                );
-                break;
+                return {
+                  refusal: toolErrorOf(
+                    splitConfig,
+                    `Transaction ${index + 1}`,
+                  ),
+                };
               }
-              payerUserId = splitConfig.payerUserId;
-              customSplits = splitConfig.customSplits;
+              split = splitConfig;
+            }
+            return {
+              row: {
+                transaction,
+                currency: currencyResult.currency,
+                accountId: requestedWallet.accountId,
+                split,
+              },
+            };
+          };
+          const prepared = await mapWithConcurrency(
+            rawTransactions,
+            BATCH_ROWS_READ_AT_ONCE,
+            prepareRow,
+          );
+          const refused = prepared.find((item) => item?.refusal);
+          if (refused?.refusal) {
+            toolResult = refused.refusal;
+            break toolDispatch;
+          }
+
+          // Build transactions array for the batch endpoint
+          const batchTransactions: any[] = [];
+          const uncheckedMerchants = new Map<
+            number,
+            Parameters<typeof addBotMerchantIdentity>[0]
+          >();
+          for (const [index, tx] of rawTransactions.entries()) {
+            const { transaction, currency, accountId, split } = prepared[index]!
+              .row!;
+            const merchantCheck = {
+              transaction: { ...transaction, currency },
+              supabase,
+              userId,
+              preferredTimezone: userTimezone,
+              sourceText: userMessageContent,
+            };
+            let merchantIdentity;
+            if (saveWaitsForMerchant(tx.is_recurring === true)) {
+              merchantIdentity = await resolveBotMerchantIdentityFields(
+                merchantCheck,
+              );
+            } else {
+              const { fields, unchecked } = merchantIdentityBeforeCheck(
+                merchantCheck,
+              );
+              merchantIdentity = fields;
+              if (unchecked) uncheckedMerchants.set(index, merchantCheck);
             }
 
             batchTransactions.push({
@@ -1167,17 +1232,17 @@ export async function runBotTurn(
                 item: tx.request_item,
                 type: transaction.type,
                 amount: transaction.amount,
-                currency: currencyResult.currency,
+                currency,
                 date: transaction.date!,
                 householdId,
-                accountId: requestedWallet.accountId,
+                accountId,
                 isRecurring: tx.is_recurring === true,
               }),
               type: transaction.type,
               amount: transaction.amount,
               category: transaction.category,
-              currency: currencyResult.currency,
-              accountId: requestedWallet.accountId ?? undefined,
+              currency,
+              accountId: accountId ?? undefined,
               date: transaction.date!,
               description: transaction.description,
               merchant: transaction.merchant,
@@ -1187,8 +1252,8 @@ export async function runBotTurn(
                 ? "household"
                 : tx.owner_type || "me",
               privacyScope: tx.privacy_scope || "full",
-              payerUserId,
-              customSplits,
+              payerUserId: split.payerUserId,
+              customSplits: split.customSplits,
               isRecurring: tx.is_recurring === true,
               recurrence_rule: tx.is_recurring === true
                 ? buildRecurrenceRule(tx, transaction.date!) || {
@@ -1200,10 +1265,6 @@ export async function runBotTurn(
                 }
                 : undefined,
             });
-          }
-
-          if ((toolResult as any)?.error) {
-            break toolDispatch;
           }
 
           // Call save-transactions-batch
@@ -1227,6 +1288,19 @@ export async function runBotTurn(
               headers: buildInternalInvokeHeaders(internalFunctionKey),
             },
           );
+
+          // Rows that were stored, now or by an earlier delivery of this
+          // message, name their transaction.
+          for (const result of data?.results ?? []) {
+            const check = uncheckedMerchants.get(result.index);
+            if (!check || !result.id) continue;
+            addMerchantCheck(check.transaction.merchant, () =>
+              addBotMerchantIdentity(check, {
+                id: result.id,
+                merchant: result.data?.merchant ?? check.transaction.merchant,
+              })
+            );
+          }
 
           const success = !error && data?.success === true;
           const stored = await savedNotAccessibleInvokeResult(error);
@@ -2546,10 +2620,24 @@ export async function runBotTurn(
     toolIterations++;
   }
 
+  // The reply does not wait for the shops' identities. They are looked up
+  // once every change of the turn is done: a lookup that fails must not make
+  // a change that is under way look unconfirmed (write-transport.ts).
+  if (merchantChecks.size > 0) {
+    runBackgroundTask(
+      mapWithConcurrency(
+        [...merchantChecks.values()],
+        IMPORT_AI_CONCURRENCY,
+        (check) => check(),
+      ),
+    );
+  }
+
   // The transactions this turn's receipt itemizes, in its order, so a later
   // turn can undo or correct them by receipt position without listing first.
   // A turn that itemizes none (for example a redelivered message whose rows
   // were all stored before) keeps the list of the turn that itemized them.
+  let sessionSaved = Promise.resolve();
   const receipted = receiptTransactions(turnLedger.savedTransactions);
   if (receipted.length > 0) {
     sessionState = setLastSavedTransactions(
@@ -2565,12 +2653,14 @@ export async function runBotTurn(
         ...(fact.recurring ? { recurring: true } : {}),
       })),
     );
-    await saveSessionState(
-      supabase,
-      sessionId,
-      sessionState,
-      debugNotes,
-      debugEnabled,
+    sessionSaved = startBotRead(
+      saveSessionState(
+        supabase,
+        sessionId,
+        sessionState,
+        debugNotes,
+        debugEnabled,
+      ),
     );
   }
 
@@ -2635,6 +2725,7 @@ export async function runBotTurn(
     mediaUrl,
     groundingRecord,
     ledger: turnLedger,
+    sessionSaved,
   };
 }
 

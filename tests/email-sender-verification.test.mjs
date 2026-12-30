@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { buildSenderVerificationEmail } from "../supabase/functions/shared/email-sender-verification-email.ts";
 import {
-  buildSenderVerificationEmail,
   createSenderVerificationToken,
   hashSenderVerificationToken,
   isValidSenderVerificationToken,

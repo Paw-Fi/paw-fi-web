@@ -4,7 +4,6 @@ import { faCrown } from '@fortawesome/free-solid-svg-icons';
 import { useAvatar } from '@/hooks/use-avatar';
 import { useAuth } from '@/contexts/auth-context';
 import { useSubscription } from '@/hooks/use-subscription';
-import * as m from 'framer-motion/m';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { useT } from "@/i18n/react";
@@ -110,19 +109,9 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   if (onClick) {
     return (
-      <m.div
-        className="cursor-pointer"
-        onClick={onClick}
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        transition={{
-          type: "spring",
-          stiffness: 400,
-          damping: 25,
-        }}
-      >
+      <div className="cursor-pointer" onClick={onClick} tabIndex={0}>
         {avatarContent}
-      </m.div>
+      </div>
     );
   }
 

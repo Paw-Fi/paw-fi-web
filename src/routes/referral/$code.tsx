@@ -23,7 +23,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useValidateReferral } from "@/hooks/use-validate-referral";
 import { useAcceptReferral } from "@/hooks/use-accept-referral";
 import { useEffect, useRef } from "react";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { AcceptInvitationCard } from "@/components/referral/accept-invitation-card";
 import { MonekoIcon } from "@/components/shared/moneko-icon";
 import { ReferralAuthPrompt } from "@/components/auth/referral-auth-prompt";

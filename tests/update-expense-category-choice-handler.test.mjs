@@ -32,6 +32,7 @@ const REAL_MODULES = [
   "shared/household-auto-split.ts",
   "shared/recurring-occurrence-errors.ts",
   "shared/recurring-lifecycle-context.ts",
+  "update-expense/handler.ts",
   "update-expense/replay-detection.ts",
   "shared/transaction-edit-baseline.ts",
   "shared/semi-monthly-recurrence.ts",
@@ -39,8 +40,10 @@ const REAL_MODULES = [
   "shared/transaction-privacy.ts",
   "shared/space-expense-permissions.ts",
   "shared/recurrence-anchor.ts",
+  "shared/round-trips.ts",
   "shared/edge-error-request-scope.ts",
   "shared/supabase-keys.ts",
+  "shared/native-fetch.ts",
 ].map((path) => new URL(path, functionsDir).href);
 
 /** Never reached by a personal, manually entered, non-recurring edit. */

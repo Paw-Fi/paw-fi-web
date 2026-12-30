@@ -1,11 +1,13 @@
+import type {
+  JWSRenewalInfoDecodedPayload,
+  JWSTransactionDecodedPayload,
+} from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
 import {
   Environment,
   GetTransactionHistoryVersion,
-  type JWSRenewalInfoDecodedPayload,
-  type JWSTransactionDecodedPayload,
   Order,
   ProductType,
-} from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+} from "./app-store-values.ts";
 
 interface AppStoreStatusResponse {
   environment?: Environment | string;
@@ -546,6 +548,7 @@ export async function fetchAppStoreSubscriptionStatusByTransactionId(params: {
   originalTransactionId?: string | null;
   productId?: string | null;
   fetchImpl?: typeof fetch;
+  maxRetries?: number;
 }): Promise<AppStoreSubscriptionStatusLookup | null> {
   const response = await makeAppStoreApiRequest<AppStoreStatusResponse>({
     config: params.config,
@@ -553,6 +556,7 @@ export async function fetchAppStoreSubscriptionStatusByTransactionId(params: {
     environment: params.environment,
     userAgent: "moneko-verify-iap-purchase",
     fetchImpl: params.fetchImpl,
+    maxRetries: params.maxRetries,
   });
 
   const candidates = (response.data ?? [])

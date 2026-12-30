@@ -3,12 +3,6 @@ export interface InboundEventLeaseOwner {
   attemptCount: number;
 }
 
-export function resolveDuplicateWebhookStatusCode(
-  _inProgress: boolean,
-): number {
-  return 200;
-}
-
 export function buildEmailImportDebugTraceId(emailId: string): string {
   return `email-import:${emailId}`;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { Link } from "@tanstack/react-router";
-import { Helmet } from "@dr.pogodin/react-helmet";
+import { Helmet } from "@/components/seo/helmet";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { Lock, ShieldCheck, TrendingUp, Users, Wallet } from "lucide-react";
 import { HomeHeader } from "@/components/index/header";

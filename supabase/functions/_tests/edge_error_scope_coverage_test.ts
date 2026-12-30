@@ -93,8 +93,8 @@ const CONFIGURED = {
 };
 
 /** The session check answers this user for any token. */
-const signedInAs = (userId: string) =>
-  json({ id: userId, aud: "authenticated", role: "authenticated" });
+const signedInAs = (userId: string, email?: string) =>
+  json({ id: userId, email, aud: "authenticated", role: "authenticated" });
 
 /** Loads a function registered with Deno.serve (once per module). */
 const denoServed = new Map<string, Promise<Handler>>();
@@ -189,29 +189,28 @@ const post = (url: string, body: unknown, headers: Record<string, string>) =>
   });
 
 Deno.test(
-  "list-income (verifies its own session) reports an unexpected failure with the signed-in user it never passes",
+  "email-import-settings (verifies its own session) reports an unexpected failure with the signed-in user it never passes",
   async () => {
     await withEnvAndFetch(
       CONFIGURED,
       (url) => {
-        if (url.pathname.endsWith("/auth/v1/user")) return signedInAs(USER_A);
-        // The income totals read fails after the income rows loaded; the
-        // handler throws it into its unexpected-failure report.
-        if (
-          url.pathname.endsWith("/expenses") &&
-          url.searchParams.has("analytics_is_final")
-        ) {
-          return json({ message: "summary failed", code: "XX000" }, 500);
+        if (url.pathname.endsWith("/auth/v1/user")) {
+          return signedInAs(USER_A, "someone@example.test");
+        }
+        // The allowed senders fail to load after the settings did; the handler
+        // throws it into its unexpected-failure report.
+        if (url.pathname.endsWith("/email_import_sender_whitelist")) {
+          return json({ message: "read failed", code: "XX000" }, 500);
         }
         return json([]);
       },
       async () => {
-        const handler = await loadDenoServe("../list-income/index.ts");
+        const handler = await loadDenoServe("../email-import-settings/index.ts");
         const records = await captured(async () => {
           const response = await handler(
             post(
-              "https://test.invalid/list-income",
-              { userId: USER_A },
+              "https://test.invalid/email-import-settings",
+              { action: "get" },
               {
                 Authorization: "Bearer session-token",
               },
@@ -221,7 +220,7 @@ Deno.test(
         });
         assertEquals(
           records.map(({ phase }) => phase),
-          ["list_income"],
+          ["unhandled_request"],
         );
         assertEquals(records[0].userHash, await hashEdgeErrorUser(USER_A));
       },
@@ -535,7 +534,12 @@ async function twilioSignature(url: string, params: URLSearchParams) {
   return btoa(String.fromCharCode(...bytes));
 }
 
-async function runWhatsAppWebhook(messageSid: string, signed: boolean) {
+async function runWhatsAppWebhook(
+  messageSid: string,
+  signed: boolean,
+  { signedUrl = "https://bot.test.invalid/twilio-whatsapp-ai-bot", status = 200 } =
+    {},
+) {
   return await captured(async () => {
     await withBotBackend({
       model: [],
@@ -562,16 +566,41 @@ async function runWhatsAppWebhook(messageSid: string, signed: boolean) {
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
             ...(signed
-              ? { "X-Twilio-Signature": await twilioSignature(url, params) }
+              ? { "X-Twilio-Signature": await twilioSignature(signedUrl, params) }
               : {}),
           },
           body: params.toString(),
         }),
       );
-      assertEquals(response.status, 200);
+      assertEquals(response.status, status);
     });
   });
 }
+
+Deno.test({
+  name:
+    "twilio-whatsapp-ai-bot: Twilio's address may name the region close to the database, and nothing else may differ",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const url = "https://bot.test.invalid/twilio-whatsapp-ai-bot";
+    await runWhatsAppWebhook(`SM${"a".repeat(31)}3`, true, {
+      signedUrl: `${url}?forceFunctionRegion=us-east-1`,
+    });
+    for (
+      const signedUrl of [
+        `${url}?forceFunctionRegion=eu-west-1`,
+        `${url}?other=us-east-1`,
+        "https://elsewhere.test.invalid/twilio-whatsapp-ai-bot",
+      ]
+    ) {
+      await runWhatsAppWebhook(`SM${"a".repeat(31)}4`, true, {
+        signedUrl,
+        status: 403,
+      });
+    }
+  },
+});
 
 Deno.test({
   name:

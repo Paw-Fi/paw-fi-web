@@ -1,14 +1,14 @@
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 
-import featurePages from "@/data/features/feature-pages.json";
-import { FEATURE_GROUPS, pageLink } from "@/data/features/links";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { jsonLdScript, topicSchema } from "@/utils/topic-schema";
 
 export const Route = createFileRoute("/features/")({
-  loader: async ({ context }) =>
-    context.i18n.localize(context.locale, {
+  loader: async ({ context }) => {
+    const { FEATURE_GROUPS, featurePages, pageLink } =
+      await import("@/data/features/links");
+    return context.i18n.localize(context.locale, {
       hub: featurePages.hub,
       home: featurePages.shared.home,
       features: featurePages.shared.features,
@@ -16,7 +16,8 @@ export const Route = createFileRoute("/features/")({
         heading: group.heading,
         links: group.paths.map(pageLink),
       })),
-    }),
+    });
+  },
   component: lazyRouteComponent(
     () => import("@/components/marketing/features-index-route-component"),
     "FeaturesIndexRouteComponent",

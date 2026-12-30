@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import { stripLocale } from "@/i18n/locales";
+import { FRESH_PAGE_PARAM } from "@/lib/fresh-page";
 
 interface AttributionPayload {
   sessionId: string;
@@ -80,6 +81,7 @@ const ignoredFallbackParamKeys = new Set([
   "msclkid",
   "li_fat_id",
   "twclid",
+  FRESH_PAGE_PARAM,
 ]);
 
 export const shouldTrackAttributionPath = (pathname: string) => {

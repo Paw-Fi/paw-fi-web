@@ -4,14 +4,14 @@ import {
   notFound,
 } from "@tanstack/react-router";
 
-import featurePages from "@/data/features/feature-pages.json";
-import { pageLink, type FeatureSlug } from "@/data/features/links";
+import type { FeatureSlug } from "@/data/features/links";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { jsonLdScript, topicSchema } from "@/utils/topic-schema";
 
 export const Route = createFileRoute("/features/$featureId")({
   loader: async ({ params, context }) => {
+    const { featurePages, pageLink } = await import("@/data/features/links");
     if (!Object.hasOwn(featurePages.pages, params.featureId)) {
       throw notFound();
     }

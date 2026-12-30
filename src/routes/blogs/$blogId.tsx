@@ -1,13 +1,12 @@
 "use client";
 
-import { Suspense, lazy, useMemo } from "react";
+import { Suspense, lazy } from "react";
 import {
   createFileRoute,
   Link,
   notFound,
   useNavigate,
 } from "@tanstack/react-router";
-import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -28,6 +27,7 @@ import { CompareWithChatGptButton } from "@/components/homepage/compare-with-cha
 import { CTASection } from "@/components/homepage/v2/cta-section";
 import { OptimizedImage } from "@/components/seo/optimized-image";
 import { StructuredData } from "@/components/seo/structured-data";
+import { Entrance } from "@/components/ui/entrance";
 import {
   Breadcrumb,
   BreadcrumbList,
@@ -36,10 +36,15 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { findStaticBlogBySlug, loadStaticBlogs } from "@/lib/static-blogs";
+import {
+  findRelatedBlogs,
+  findStaticBlogBySlug,
+  loadStaticBlogs,
+} from "@/lib/static-blogs";
 import {
   fetchSubredditBlogBySlug,
   fetchSubredditBlogs,
+  isRedditBlogSlug,
 } from "@/services/reddit-blog-service";
 import { useLocale, useT } from "@/i18n/react";
 import { getLocaleInfo } from "@/i18n/locales";
@@ -56,21 +61,21 @@ export const Route = createFileRoute("/blogs/$blogId")({
   loader: async ({ params }) => {
     if (params.blogId.startsWith("$")) throw notFound();
 
-    try {
-      const redditBlogs = await fetchSubredditBlogs();
-      const redditBlog = redditBlogs.find(
-        (blog) => blog.slug === params.blogId,
-      );
-      if (redditBlog) {
-        return { blog: redditBlog, allBlogs: redditBlogs };
+    if (isRedditBlogSlug(params.blogId)) {
+      try {
+        const redditBlogs = await fetchSubredditBlogs();
+        const redditBlog =
+          redditBlogs.find((blog) => blog.slug === params.blogId) ??
+          (await fetchSubredditBlogBySlug(params.blogId));
+        if (redditBlog) {
+          return {
+            blog: redditBlog,
+            relatedBlogs: findRelatedBlogs(redditBlog, redditBlogs),
+          };
+        }
+      } catch (_error) {
+        // Fall through to static content if Reddit API is unavailable.
       }
-
-      const fallbackRedditBlog = await fetchSubredditBlogBySlug(params.blogId);
-      if (fallbackRedditBlog) {
-        return { blog: fallbackRedditBlog, allBlogs: redditBlogs };
-      }
-    } catch (_error) {
-      // Fall through to static content if Reddit API is unavailable.
     }
 
     const [staticBlogs, staticBlog] = await Promise.all([
@@ -81,7 +86,10 @@ export const Route = createFileRoute("/blogs/$blogId")({
       throw notFound();
     }
 
-    return { blog: staticBlog, allBlogs: staticBlogs };
+    return {
+      blog: staticBlog,
+      relatedBlogs: findRelatedBlogs(staticBlog, staticBlogs),
+    };
   },
   head: ({ match, loaderData }) => {
   const t = getT(match.context.locale, "blogs_blogId");
@@ -121,19 +129,9 @@ export const Route = createFileRoute("/blogs/$blogId")({
 function BlogDetailPage() {
   const t = useT("blogs_blogId");
   const locale = useLocale();
-  const { blog, allBlogs } = Route.useLoaderData();
+  const { blog, relatedBlogs } = Route.useLoaderData();
   const navigate = useNavigate();
   const pageUrl = getCanonicalUrl(`/blogs/${blog.slug}`);
-  const relatedBlogs = useMemo(() => {
-    const tagIds = blog.tags?.map((tag) => tag.id) || [];
-    return allBlogs
-      .filter(
-        (candidate) =>
-          candidate.id !== blog.id &&
-          candidate.tags?.some((tag) => tagIds.includes(tag.id)),
-      )
-      .slice(0, 3);
-  }, [allBlogs, blog]);
 
   // Calculate word count for schema
   const wordCount = blog.content.trim().split(/\s+/).length;
@@ -450,11 +448,7 @@ function BlogDetailPage() {
           />
         )}
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
+        <Entrance y={20} duration={0.5}>
           <Breadcrumb className="mb-4">
             <BreadcrumbList>
               <BreadcrumbItem>
@@ -499,7 +493,7 @@ function BlogDetailPage() {
           <div className="border-border mb-8 flex flex-wrap items-center justify-between gap-4 border-b pb-6">
             <div className="flex items-center gap-4">
               <img
-                src={blog.author.avatar}
+                src={blog.author.avatarSmall ?? blog.author.avatar}
                 alt={blog.author.name}
                 className="h-12 w-12 rounded-full"
               />
@@ -529,6 +523,9 @@ function BlogDetailPage() {
           <div className="relative mb-10 aspect-video w-full overflow-hidden rounded-2xl">
             <img
               src={blog.coverImage}
+              srcSet={blog.coverSrcSet}
+              sizes="(min-width: 896px) 832px, 100vw"
+              fetchPriority="high"
               alt={t("cover_image_for", { title: blog.title })}
               className="h-full w-full object-cover"
             />
@@ -557,7 +554,7 @@ function BlogDetailPage() {
           <div className="border-border mt-12 flex flex-wrap items-center justify-between gap-4 border-t pt-6">
             <div className="flex items-center gap-4">
               <img
-                src={blog.author.avatar}
+                src={blog.author.avatarSmall ?? blog.author.avatar}
                 alt={blog.author.name}
                 className="h-16 w-16 rounded-full"
               />
@@ -610,7 +607,7 @@ function BlogDetailPage() {
               </button>
             </div>
           </div>
-        </motion.div>
+        </Entrance>
 
         {relatedBlogs.length > 0 && (
           <div className="mt-16">
@@ -619,11 +616,11 @@ function BlogDetailPage() {
             </h2>
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {relatedBlogs.map((relatedBlog, index) => (
-                <motion.div
+                <Entrance
                   key={relatedBlog.id}
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5, delay: index * 0.1 }}
+                  y={20}
+                  duration={0.5}
+                  delay={index * 0.1}
                 >
                   <Link
                     to="/blogs/$blogId"
@@ -634,6 +631,8 @@ function BlogDetailPage() {
                     <div className="aspect-video overflow-hidden">
                       <OptimizedImage
                         src={relatedBlog.coverImage}
+                        srcSet={relatedBlog.coverSrcSet}
+                        sizes="(min-width: 1024px) 262px, (min-width: 640px) 50vw, 100vw"
                         alt={t("cover_image_for", { title: relatedBlog.title })}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         loading="lazy"
@@ -648,7 +647,7 @@ function BlogDetailPage() {
                       </p>
                     </div>
                   </Link>
-                </motion.div>
+                </Entrance>
               ))}
             </div>
           </div>

@@ -17,7 +17,8 @@ export interface WriteTransport {
   threw(): void;
 }
 
-export function createWriteTransport(): WriteTransport {
+/** `send` carries the requests. */
+export function createWriteTransport(send: typeof fetch): WriteTransport {
   let unanswered = false;
   let sent = false;
   return {
@@ -28,8 +29,7 @@ export function createWriteTransport(): WriteTransport {
       const changesData = method !== "GET" && method !== "HEAD";
       if (changesData) sent = true;
       try {
-        // Resolved at call time so a replaced global fetch is honoured.
-        const response = await globalThis.fetch(input, init);
+        const response = await send(input, init);
         if (changesData && response.status >= 500) unanswered = true;
         return response;
       } catch (error) {

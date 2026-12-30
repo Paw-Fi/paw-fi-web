@@ -1448,7 +1448,11 @@ Deno.serve(
         callerId = job.user_id;
         supabaseAuthed = workerClient;
       } else {
-        const { data, error } = await supabaseAuthed.auth.getUser();
+        // Naming the token keeps the check off the client's session lock, for
+        // which the reads above would wait.
+        const { data, error } = await supabaseAuthed.auth.getUser(
+          claimedUserId ? authHeader.slice("Bearer ".length).trim() : undefined,
+        );
         if (error || !data.user?.id)
           return errorResponse("Unauthorized", 401, "UNAUTHORIZED");
         callerId = data.user.id;

@@ -2,14 +2,11 @@
 // another member's transaction is visible only when its privacy_scope is
 // 'full'; the caller's own transactions always are
 // (20260716230000_plaid_analytics_classification.sql, shared/transaction-privacy.ts).
-// list-income let other members' 'balances_only' rows through, siri-assistant
-// let 'private' and unset-scope rows through, and list-expenses applied no rule
-// at all. These run the real handlers against a scripted database that applies
-// the PostgREST filters each handler sends to seeded rows.
+// siri-assistant let 'private' and unset-scope rows through. This runs its real
+// handler against a scripted database with one row per owner and scope.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModule, scriptedSupabase } from "./verify-harness.mjs";
-import { applyPostgrestFilters } from "./support/postgrest-filters.mjs";
 import { siriSpendingFixture } from "./support/siri-spending-fixture.mjs";
 
 const CALLER = "11111111-1111-4111-8111-111111111111";
@@ -21,7 +18,6 @@ const env = {
   SUPABASE_ANON_KEY: "anon-key",
   INTERNAL_SERVICE_SECRET: "test-internal-key",
 };
-const signedIn = { Authorization: "Bearer user-token" };
 
 // One row per owner and privacy scope, all in the Space.
 const owners = [
@@ -31,104 +27,55 @@ const owners = [
   { key: "other-balances-only", user_id: OTHER, privacy_scope: "balances_only", amount_cents: 8_000 },
   { key: "other-unset", user_id: OTHER, privacy_scope: null, amount_cents: 16_000 },
 ];
-const VISIBLE = ["other-full", "own-private"];
 
-function seed(type) {
-  return owners.map((owner) => ({
-    id: owner.key,
-    ...owner,
-    type,
-    household_id: SPACE,
-    date: "2026-12-05",
-    created_at: "2026-12-05T10:00:00Z",
-    currency: "EUR",
-    category: "groceries",
-    raw_text: `${owner.key} note`,
-    deleted_at: null,
-    is_recurring: false,
-    split_group_id: null,
-    analytics_is_final: true,
-    analytics_counts_toward_income: type === "income",
-    analytics_spending_multiplier: type === "income" ? 0 : 1,
-    provider: null,
-  }));
-}
+const rows = owners.map((owner) => ({
+  id: owner.key,
+  ...owner,
+  type: "expense",
+  household_id: SPACE,
+  date: "2026-12-05",
+  currency: "EUR",
+  category: "groceries",
+  deleted_at: null,
+  analytics_is_final: true,
+  analytics_spending_multiplier: 1,
+}));
 
-const filtered = (request, column) =>
-  request.filters.some(([method, name]) => method === "eq" && name === column);
+const db = scriptedSupabase((request) => {
+  if (request.kind === "auth") return { data: { user: { id: CALLER } }, error: null };
+  if (request.kind === "rpc" && request.name === "siri_spending_snapshot_v1") {
+    return siriSpendingFixture(rows, request.args);
+  }
+  switch (request.name) {
+    case "household_members":
+      return { data: { id: "membership" }, error: null };
+    case "households":
+      return { data: { id: SPACE, name: "Home", owner_id: OTHER, is_portfolio: false }, error: null };
+    case "user_contacts":
+      return { data: { id: "contact", preferred_currency: "EUR" }, error: null };
+    default:
+      throw new Error(`Unexpected ${request.kind} ${request.name}`);
+  }
+});
 
-function database(transactions) {
-  return scriptedSupabase((request) => {
-    if (request.kind === "auth") return { data: { user: { id: CALLER } }, error: null };
-    if (request.kind === "rpc" && request.name === "siri_spending_snapshot_v1") {
-      return siriSpendingFixture(transactions, request.args);
-    }
-    if (request.kind !== "table") throw new Error(`Unexpected ${request.kind} ${request.name}`);
-    switch (request.name) {
-      case "expenses":
-        return applyPostgrestFilters(transactions, request.filters);
-      case "household_members":
-        // Membership lists, and siri-assistant's membership check.
-        return request.single
-          ? { data: { id: "membership" }, error: null }
-          : { data: [{ household_id: SPACE }], error: null };
-      case "households":
-        if (filtered(request, "owner_id")) return { data: [], error: null };
-        return request.single
-          ? { data: { id: SPACE, name: "Home", owner_id: OTHER, is_portfolio: false }, error: null }
-          : { data: [{ id: SPACE, is_portfolio: false }], error: null };
-      case "user_contacts":
-        return { data: { id: "contact", preferred_currency: "EUR" }, error: null };
-      default:
-        throw new Error(`Unexpected table ${request.name}`);
-    }
-  });
-}
-
-async function call(entry, transactions, body) {
-  const db = database(transactions);
-  const fn = await loadModule(entry, {
+test("siri-assistant: Space spending counts other members' full rows, never their restricted ones", async () => {
+  const fn = await loadModule("siri-assistant/index.ts", {
     env,
     stubs: {
       "https://esm.sh/@supabase/supabase-js@2.39.7": { createClient: db.createClient },
       "shared/edge-error-alert.ts": { reportEdgeFunctionError: async () => {} },
     },
   });
-  return fn.send(body, signedIn);
-}
-
-test("list-expenses: a Space read shows other members' full rows, never their restricted ones", async () => {
-  for (const body of [{ userId: CALLER, householdId: SPACE }, { userId: CALLER, householdOnly: true }]) {
-    const result = await call("list-expenses/index.ts", seed("expense"), body);
-    assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.deepEqual(result.body.data.map((row) => row.id).sort(), VISIBLE, JSON.stringify(body));
-    assert.equal(result.body.meta.total, VISIBLE.length);
-  }
-});
-
-test("list-income: a Space read shows other members' full income, never their restricted income", async () => {
-  const result = await call("list-income/index.ts", seed("income"), {
-    userId: CALLER,
-    householdId: SPACE,
-  });
-  assert.equal(result.status, 200, JSON.stringify(result.body));
-  assert.deepEqual(result.body.data.map((row) => row.id).sort(), VISIBLE);
-  // The summary follows the same rule: 10.00 own + 20.00 shared in full.
-  assert.equal(result.body.summary.count, VISIBLE.length);
-  assert.equal(result.body.summary.totalIncome, 30);
-});
-
-test("siri-assistant: Space spending counts other members' full rows, never their restricted ones", async () => {
-  const result = await call("siri-assistant/index.ts", seed("expense"), {
+  const result = await fn.send({
     action: "spend.total",
     householdId: SPACE,
     currency: "EUR",
     startDate: "2026-12-01",
     endDate: "2026-12-31",
     periodLabel: "this month",
-  });
+  }, { Authorization: "Bearer user-token" });
   assert.equal(result.status, 200, JSON.stringify(result.body));
   // 10.00 own private + 20.00 shared in full.
   assert.equal(result.body.data.totalCents, 3_000);
-  assert.equal(result.body.data.transactionCount, VISIBLE.length);
+  assert.equal(result.body.data.transactionCount, 2);
 });

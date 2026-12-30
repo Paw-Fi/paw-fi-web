@@ -1,7 +1,3 @@
-export interface CreatorUserLookupRequest {
-  email?: string | null;
-}
-
 export function normalizeLookupEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
 

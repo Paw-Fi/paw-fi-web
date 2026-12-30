@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { Clock } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { AppleDownloadButton } from "@/components/ui/apple-download-button";
 import { AndroidDownloadButton } from "@/components/ui/android-download-button";
 import { useT } from "@/i18n/react";

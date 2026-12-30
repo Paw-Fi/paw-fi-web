@@ -301,15 +301,6 @@ export async function verifyPlaidWebhook(
   }
 }
 
-// ============================================================================
-// WEBHOOK IDEMPOTENCY
-// ============================================================================
-
-export interface WebhookIdempotencyResult {
-  isDuplicate: boolean;
-  error?: string;
-}
-
 function constantTimeCompare(a: string, b: string): boolean {
   if (a.length !== b.length) {
     return false;
@@ -321,70 +312,4 @@ function constantTimeCompare(a: string, b: string): boolean {
   }
 
   return result === 0;
-}
-
-/**
- * Generates a SHA-256 hash of the input string (first 32 chars of hex = 128 bits).
- * Used to create a compact content fingerprint for idempotency.
- */
-async function hashContent(content: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(content);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  // Return first 32 hex chars (128 bits) for stronger collision resistance
-  return hashArray
-    .slice(0, 16)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/**
- * Recursively sorts object keys for deterministic JSON serialization.
- * This ensures nested objects are also sorted, unlike JSON.stringify with array replacer.
- */
-function sortObjectKeys(obj: unknown): unknown {
-  if (obj === null || typeof obj !== "object") {
-    return obj;
-  }
-
-  if (Array.isArray(obj)) {
-    return obj.map(sortObjectKeys);
-  }
-
-  const sorted: Record<string, unknown> = {};
-  const keys = Object.keys(obj as Record<string, unknown>).sort();
-  for (const key of keys) {
-    sorted[key] = sortObjectKeys((obj as Record<string, unknown>)[key]);
-  }
-  return sorted;
-}
-
-/**
- * Generates a unique webhook event ID for idempotency checking.
- *
- * Uses provider-supplied identifiers plus a content hash to prevent
- * replay attacks and ensure deterministic deduplication.
- *
- * IMPORTANT: Two distinct webhook deliveries must generate different IDs.
- * We achieve this by including:
- * - Structural identifiers (item_id, webhook_type, etc.)
- * - A hash of the full payload (including nested fields) to disambiguate events
- *
- * For Plaid: item_id + webhook_type + webhook_code + content_hash
- */
-export async function generateWebhookEventId(
-  provider: "plaid",
-  payload: Record<string, unknown>,
-): Promise<string> {
-  // Create a stable JSON string of the payload for hashing
-  // Use recursive key sorting to ensure nested objects are also deterministic
-  const sortedPayload = sortObjectKeys(payload);
-  const payloadString = JSON.stringify(sortedPayload);
-  const contentHash = await hashContent(payloadString);
-
-  const itemId = payload.item_id as string;
-  const webhookCode = payload.webhook_code as string;
-  const webhookType = payload.webhook_type as string;
-  return `plaid:${itemId}:${webhookType}:${webhookCode}:${contentHash}`;
 }

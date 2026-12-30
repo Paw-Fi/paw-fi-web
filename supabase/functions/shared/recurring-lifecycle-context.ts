@@ -1,22 +1,33 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 
+/** Answers only for series the actor may see. */
+export const readRecurringLifecycleContext = async (
+  supabase: SupabaseClient,
+  actorUserId: string,
+  seriesIds: string[],
+) =>
+  await supabase.rpc("list_recurring_series_lifecycle_context_v1", {
+    p_actor_user_id: actorUserId,
+    p_series_ids: seriesIds,
+  });
+
 // Adds deletion eligibility, occurrence-limit progress and historical terms
 // (series converted between reminder and transaction) to series rows. Returns
-// null when the context cannot be read; onError receives the cause.
+// null when the context cannot be read; onError receives the cause. A caller
+// that knew the ids earlier passes the read it has already started for them.
 export async function withRecurringLifecycleContext(
   supabase: SupabaseClient,
   actorUserId: string,
   rows: Array<Record<string, unknown>>,
   onError?: (error: unknown) => void,
+  contextRead?: ReturnType<typeof readRecurringLifecycleContext>,
 ): Promise<Array<Record<string, unknown>> | null> {
   const ids = rows.flatMap((row) =>
     typeof row?.id === "string" ? [row.id] : [],
   );
   if (ids.length === 0) return rows;
-  const { data: context, error } = await supabase.rpc(
-    "list_recurring_series_lifecycle_context_v1",
-    { p_actor_user_id: actorUserId, p_series_ids: ids },
-  );
+  const { data: context, error } = await (contextRead ??
+    readRecurringLifecycleContext(supabase, actorUserId, ids));
   if (error) {
     onError?.(error);
     return null;

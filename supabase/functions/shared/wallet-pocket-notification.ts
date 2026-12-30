@@ -370,13 +370,20 @@ async function buildWalletPocketInsight(params: {
   } = params;
   const scope = resolveWalletBudgetScope(householdId, isPortfolio);
   const normalizedCategory = normalizePocketCategory(category);
+  // Reads that do not need each other's result run together.
+  // Persistent Pockets: a Space nobody opened this cycle still has its plan.
+  const monthsEnsured = ensurePocketMonthsForSpace(
+    supabase,
+    userId,
+    householdId,
+  );
   const { monthStartStr: monthStart, nextMonthStr: monthEndExclusive } =
     await resolveFinancialPeriodRangeForUser(supabase, userId, dateYmd);
   const periodMonth = `${monthStart.slice(0, 7)}-01`;
 
   // Read recorded spending even when no budget or pockets exist. Keyset paging
   // avoids reporting a full budget from an API-capped or failed expense read.
-  const expenseRows = await readWalletLedgerPages<WalletNotificationExpense>(
+  const expenseRead = readWalletLedgerPages<WalletNotificationExpense>(
     (afterId) => {
       let query = supabase
         .from("expenses")
@@ -396,8 +403,22 @@ async function buildWalletPocketInsight(params: {
       return query;
     },
   );
+  const budgetRead = monthsEnsured.then(() =>
+    applyWalletScopeFilter({
+      query: supabase
+        .from("budgets")
+        .select("id,total_budget_cents,currency")
+        .eq("period_month", periodMonth)
+        .eq("currency", currency),
+      scope,
+      userId,
+      householdId,
+    }).maybeSingle(),
+  );
+  budgetRead.catch(() => undefined);
+
   let monthTotalSpentCents = 0;
-  for (const row of expenseRows) {
+  for (const row of await expenseRead) {
     const isOtherMember = scope === "household" && row.user_id !== userId;
     if (
       isOtherMember &&
@@ -413,22 +434,7 @@ async function buildWalletPocketInsight(params: {
     );
   }
 
-  // Persistent Pockets: a Space nobody opened this cycle still has its plan.
-  await ensurePocketMonthsForSpace(supabase, userId, householdId);
-  let budgetQuery = supabase
-    .from("budgets")
-    .select("id,total_budget_cents,currency")
-    .eq("period_month", periodMonth)
-    .eq("currency", currency);
-  budgetQuery = applyWalletScopeFilter({
-    query: budgetQuery,
-    scope,
-    userId,
-    householdId,
-  });
-
-  const { data: matchedBudget, error: matchedBudgetError } =
-    await budgetQuery.maybeSingle();
+  const { data: matchedBudget, error: matchedBudgetError } = await budgetRead;
   if (matchedBudgetError) throw matchedBudgetError;
 
   const budget = matchedBudget;
@@ -484,12 +490,28 @@ async function buildWalletPocketInsight(params: {
     .map((row) => (typeof row?.id === "string" ? row.id : null))
     .filter((id): id is string => Boolean(id));
 
-  const { data: allocationRowsData, error: allocationRowsError } =
-    await supabase
+  const [
+    { data: allocationRowsData, error: allocationRowsError },
+    { data: categoryLinksData, error: categoryLinksError },
+    pocketSpent,
+  ] = await Promise.all([
+    supabase
       .from("envelope_allocations")
       .select("envelope_id,amount_cents")
       .eq("period_month", periodMonth)
-      .in("envelope_id", envelopeIds);
+      .in("envelope_id", envelopeIds),
+    supabase
+      .from("envelope_category_links")
+      .select("envelope_id,category")
+      .in("envelope_id", envelopeIds),
+    loadPocketSpentCents(supabase, {
+      userId,
+      scope,
+      householdId,
+      budgetMonth: periodMonth,
+      currency: budgetCurrency,
+    }),
+  ]);
   if (allocationRowsError) throw allocationRowsError;
   if (!Array.isArray(allocationRowsData)) {
     throw new Error("Missing pocket allocations");
@@ -504,10 +526,6 @@ async function buildWalletPocketInsight(params: {
     allocationByEnvelopeId.set(envelopeId, amountCents);
   }
 
-  const { data: categoryLinksData, error: categoryLinksError } = await supabase
-    .from("envelope_category_links")
-    .select("envelope_id,category")
-    .in("envelope_id", envelopeIds);
   if (categoryLinksError) throw categoryLinksError;
   if (!Array.isArray(categoryLinksData)) {
     throw new Error("Missing pocket links");
@@ -527,13 +545,6 @@ async function buildWalletPocketInsight(params: {
   // The category link decides which Pockets this capture is about (it has no
   // decisions yet); their spending is the app's month read. An unavailable
   // read leaves the Pocket out of the push instead of guessing.
-  const pocketSpent = await loadPocketSpentCents(supabase, {
-    userId,
-    scope,
-    householdId,
-    budgetMonth: periodMonth,
-    currency: budgetCurrency,
-  });
   if (!pocketSpent.ok) {
     // The push still reports the month; it never names a Pocket figure the
     // server could not confirm.
@@ -705,6 +716,8 @@ export async function sendWalletPocketNotificationBestEffort(params: {
   category: string;
   dateYmd: string;
   expenseId: string;
+  /** The user's preferred language, when the caller has just read it. */
+  language?: unknown;
 }): Promise<void> {
   const {
     supabase,
@@ -722,20 +735,21 @@ export async function sendWalletPocketNotificationBestEffort(params: {
     const devices = await fetchActiveDevices(supabase, userId);
     if (!devices.length) return;
 
-    const { data: contact, error: contactError } = await supabase
-      .from("user_contacts")
-      .select("preferred_language")
-      .eq("user_id", userId)
-      .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (contactError)
-      throw new Error("Wallet notification language lookup failed");
+    let language = params.language;
+    if (language === undefined) {
+      const { data: contact, error: contactError } = await supabase
+        .from("user_contacts")
+        .select("preferred_language")
+        .eq("user_id", userId)
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (contactError)
+        throw new Error("Wallet notification language lookup failed");
+      language = contact?.preferred_language;
+    }
 
-    const accessToken = await getFcmAccessToken();
-    if (!accessToken) return;
-
-    const [details, insight] = await Promise.all([
+    const content = Promise.all([
       loadNotificationDetails(
         supabase,
         {
@@ -756,7 +770,12 @@ export async function sendWalletPocketNotificationBestEffort(params: {
         dateYmd,
       }),
     ]);
-    const copy = createNotificationCopy(contact?.preferred_language, {
+    // Without a token nothing is sent, whatever the content.
+    content.catch(() => undefined);
+    const accessToken = await getFcmAccessToken();
+    if (!accessToken) return;
+    const [details, insight] = await content;
+    const copy = createNotificationCopy(language, {
       eventId: expenseId,
     });
     const position = describeBudgetPosition(copy, insight, currency);

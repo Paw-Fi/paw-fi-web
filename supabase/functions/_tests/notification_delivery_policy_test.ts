@@ -1,7 +1,6 @@
 /// <reference lib="deno.ns" />
 
 import {
-  buildBudgetNudgeData,
   buildFcmDeliveryContent,
   buildNotificationDeepLink,
   isServiceRoleRequest,
@@ -142,25 +141,6 @@ Deno.test("non-push invitation audit events are skipped", () => {
   assert(!shouldSkipPushEvent("expense_added"), "expense_added must push");
 });
 
-Deno.test("budget nudge data uses the mobile notification contract", () => {
-  const data = buildBudgetNudgeData({
-    nudgeType: "warn",
-    householdId: "household-1",
-    budgetId: "budget-1",
-    currency: "USD",
-    spentCents: 9000,
-    budgetCents: 10000,
-    percentageUsed: 90,
-  });
-
-  assert(data.event_type === "budget_warn", "missing budget_warn event type");
-  assert(data.budget_id === "budget-1", "missing budget id");
-  assert(
-    data.deep_link === "moneko://budget/budget-1",
-    "incorrect budget deep link",
-  );
-});
-
 Deno.test(
   "expense notifications use the unified transaction sheet link",
   () => {
@@ -272,7 +252,6 @@ Deno.test(
     const internalFunctions = [
       "households-send-push-notification",
       "households-process-notifications",
-      "households-send-nudge",
       "expense-daily-nudges",
     ];
 

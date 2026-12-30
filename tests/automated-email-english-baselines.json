@@ -109,11 +109,6 @@
     "text": "a51a46e58a8f0daa2eb01c40e250f52dc255352da2b34bf87e020bf52733af00",
     "subject": "74160e3e99cd5aa02feb98d3a3e35c82b330ad5392fe30d333493169f0dcb390"
   },
-  "referralSuccessfulTemplate:0": {
-    "html": "b0a7b11dcbe77a315110cf4d9a8191fd4e8d1f35a91cab2e43e4ede591abfc88",
-    "text": "a367580731c315425aaf33b2b08c6892e229c828a31aa0c1193835029521f1cd",
-    "subject": "186c2083787921ebad9667baa31da822e3b16c37b2fcd1d9e03ec2d607093b3f"
-  },
   "welcomeTemplate:0": {
     "html": "a3bfe8541a2d82a07f8a33b80609769d54a033b71888a09384620eac3e1da68c",
     "text": "46ec560d44da83461b2f58fa65fbbb0e8c99d51348623c03df05a315d0290e69",
@@ -138,16 +133,6 @@
     "html": "2f6da7dd550701c37b0f799ff5a2b16c84a3444890ae7deba4f5381a9af838d7",
     "text": "f122931580aa1da3cbaf9c4b8c7dce29465e31b517cbdccba4fbda0a783219be",
     "subject": "2e3a71e83e4552b3b40916154a8da1dbc7cf424ed50c45cea69d7a6c39d165dd"
-  },
-  "courseCompletionTemplate:0": {
-    "html": "854ec6d3b998b17334fd2e28809b05798bd269e3f239eb61ae9969778473cc66",
-    "text": "05dfc33fe0ed262e434cc76e2a340b9e9bbc4c790d84d993fb92695532ab5690",
-    "subject": "5bf3204db1deed668d033ac2008833bdc9711b0feb6eb59970991f80adcd3a4d"
-  },
-  "courseCompletionTemplate:1": {
-    "html": "5bac8411e41fb58763d84f895a195cd332ffec0212d60da165fc9192825cc1e8",
-    "text": "a872743e31e4e04bc8fb46ef9db47167ba02277e348ab79af76c9c5ea2622ca5",
-    "subject": "5bf3204db1deed668d033ac2008833bdc9711b0feb6eb59970991f80adcd3a4d"
   },
   "invoiceFinalizedTemplate:0": {
     "html": "a8d9f75035ee7961e08ad4fea160632d864650d250385b4592891438bbeff7ed",

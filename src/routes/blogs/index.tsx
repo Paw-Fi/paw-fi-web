@@ -1,14 +1,14 @@
 "use client";
 
 import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
-import { loadStaticBlogs } from "@/lib/static-blogs";
+import { loadStaticBlogs, summarizeBlog } from "@/lib/static-blogs";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute("/blogs/")({
   loader: async () => {
-    return { blogs: await loadStaticBlogs() };
+    return { blogs: (await loadStaticBlogs()).map(summarizeBlog) };
   },
   component: lazyRouteComponent(
     () => import("@/components/performance/blogs-index-route-component"),

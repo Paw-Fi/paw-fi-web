@@ -38,6 +38,10 @@ const AUTO_BANK_SYNC_ENABLED =
 // Fixed batch size to prevent DoS attacks
 const BATCH_SIZE = 3;
 const LATE_PAYMENT_RECHECK_MS = 15 * 60 * 1000;
+// Plaid reports news by a notice. A link is read again after this time without
+// one, because a notice can get lost and a balance can change without one.
+const RECOVERY_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+const RECURRING_REFRESH_RETRY_MS = 20 * 60 * 1000;
 const POSTGRES_STATEMENT_TIMEOUT_CODE = "57014";
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -61,7 +65,6 @@ interface BankConnection {
   id: string;
   user_id: string;
   provider: string;
-  needs_resync?: boolean;
   access_token_encrypted?: string | null;
   plaid_access_token_encrypted?: string | null;
   removed_at?: string | null;
@@ -304,7 +307,7 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
         const { data: connection, error: connectionError } = await supabase
           .from("bank_connections")
           .select(
-            "id, user_id, household_id, provider, needs_resync, access_token_encrypted, plaid_access_token_encrypted, removed_at, status, item_status",
+            "id, user_id, household_id, provider, access_token_encrypted, plaid_access_token_encrypted, removed_at, status, item_status",
           )
           .eq("id", job.bank_connection_id)
           .maybeSingle();
@@ -355,6 +358,7 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
         }
 
         // Process based on provider
+        let synced = false;
         if (connection.provider === PLAID_PROVIDER) {
           if (
             !(await assertScopeAccess(
@@ -431,7 +435,7 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
             results.processed++;
             continue;
           } else {
-            await processPlaidJob(
+            synced = await processPlaidJob(
               supabase as any,
               job,
               connection as BankConnection,
@@ -439,25 +443,6 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
           }
         } else {
           throw new Error(`Unknown provider: ${connection.provider}`);
-        }
-
-        if (
-          connection.provider === PLAID_PROVIDER &&
-          (connection as BankConnection).needs_resync === true
-        ) {
-          await supabase
-            .from("bank_connections")
-            .update({
-              needs_resync: false,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", connection.id);
-
-          await enqueuePlaidSyncJob({
-            supabase,
-            connectionId: connection.id,
-            triggerSource: "post_processing_resync",
-          });
         }
 
         // Mark job as completed (clear processing_started_at)
@@ -485,6 +470,7 @@ Deno.serve(withEdgeErrorReporting("bank-sync-processor", async (req) => {
         }
 
         results.succeeded++;
+        if (synced) await enqueueRequestedResync(supabase, connection.id);
       } catch (error) {
         console.error(`[bank-sync-processor] Job ${job.id} failed`, error);
         const errorMessage =
@@ -598,10 +584,61 @@ async function claimPendingSyncJobsWithTimeoutRetry(
   return await claim();
 }
 
+/**
+ * News that arrived while a link was syncing asked for one more sync. Only a
+ * completed job makes room for it in the queue. The sync that serves the
+ * request takes it off (apply_plaid_sync_batch_v2).
+ */
+async function enqueueRequestedResync(
+  supabase: any,
+  connectionId: string,
+): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from("bank_connections")
+      .select("needs_resync")
+      .eq("id", connectionId)
+      .maybeSingle();
+    if (error) throw error;
+    if (data?.needs_resync !== true) return;
+    await enqueuePlaidSyncJob({
+      supabase,
+      connectionId,
+      triggerSource: "post_processing_resync",
+      setNeedsResyncOnDuplicate: false,
+    });
+  } catch (error) {
+    // The request is still stored: the next recovery scan queues it.
+    await reportEdgeFunctionError({
+      functionName: "bank-sync-processor",
+      error,
+      severity: "warning",
+      code: "REQUESTED_RESYNC_NOT_QUEUED",
+      retryable: true,
+      recovery: "retrying",
+      context: {
+        phase: "enqueue_requested_resync",
+        bank_connection_id: connectionId,
+      },
+    });
+  }
+}
+
 async function enqueueStalePlaidRecoveryJobs(
   supabase: ReturnType<typeof createClient>,
 ): Promise<number> {
-  const staleBefore = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const now = Date.now();
+  // A detected series ends on a calendar day (UTC), so every link is also read
+  // soon after midnight.
+  const staleBefore = new Date(
+    Math.max(
+      now - RECOVERY_SYNC_INTERVAL_MS,
+      new Date(now).setUTCHours(0, 0, 0, 0),
+    ),
+  ).toISOString();
+  const retryRecurringBefore = new Date(
+    now - RECURRING_REFRESH_RETRY_MS,
+  ).toISOString();
   const connections = await withTransientBankReadRetry(
     async () => {
       // Build a fresh query for each retry; PostgREST builders are single-use.
@@ -613,7 +650,7 @@ async function enqueueStalePlaidRecoveryJobs(
         .is("removed_at", null)
         .or("item_status.is.null,item_status.not.in.(removed,pending_removal)")
         .or(
-          `needs_resync.eq.true,plaid_recurring_refresh_pending.eq.true,last_successful_sync_at.is.null,last_successful_sync_at.lt.${staleBefore}`,
+          `needs_resync.eq.true,last_successful_sync_at.is.null,last_successful_sync_at.lt.${staleBefore},and(plaid_recurring_refresh_pending.eq.true,last_sync_attempt_at.lt.${retryRecurringBefore})`,
         )
         .order("last_successful_sync_at", { ascending: true, nullsFirst: true })
         // More than one batch: links that wait (for a late payment, for Plaid
@@ -730,11 +767,12 @@ async function alertPlaidWebhookDeadLetters(
   }
 }
 
+/** True when the sync stored what the bank had; false when it has to wait. */
 async function processPlaidJob(
   supabase: any,
   job: BankSyncJob,
   connection: BankConnection,
-): Promise<void> {
+): Promise<boolean> {
   const internalHeaders = buildInternalInvokeHeaders(
     RESOLVED_INTERNAL_FUNCTION_KEY,
   );
@@ -805,7 +843,7 @@ async function processPlaidJob(
     syncPayload.status === "pending" &&
     connectionSummary.status === "pending"
   ) {
-    return;
+    return false;
   }
 
   if (
@@ -825,13 +863,14 @@ async function processPlaidJob(
           errorCode: failedConnection.errorCode,
         }),
       );
-      return;
+      return false;
     }
 
     throw new Error(
       failedConnection?.error || "Plaid sync completed with an error summary",
     );
   }
+  return true;
 }
 
 function isPlaidSyncTerminalHandoffError(errorCode: string): boolean {

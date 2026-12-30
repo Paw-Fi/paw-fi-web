@@ -1,5 +1,6 @@
 import { Blog, BlogTag } from "@/components/blogs/blogs.typing";
 
+const SLUG_PREFIX = "reddit-";
 const HARD_SUBREDDIT = "monekobudget";
 const HARD_AUTHOR = "Plus_Journalist_8665";
 const DEFAULT_LIMIT = 100;
@@ -76,6 +77,11 @@ export async function fetchSubredditBlogs(
   return Promise.all(
     posts.map((post, index) => mapRedditPostToBlog(post, index === 0)),
   );
+}
+
+/** No other article has an address like this, so only these need Reddit. */
+export function isRedditBlogSlug(slug: string): boolean {
+  return slug.trim().startsWith(SLUG_PREFIX);
 }
 
 export async function fetchSubredditBlogBySlug(
@@ -161,7 +167,7 @@ function getSafeLimit(limit?: number): number {
 
 function createRedditSlug(postId: string, title: string): string {
   const titlePart = toSlug(title).slice(0, 80);
-  return `reddit-${postId}-${titlePart || "post"}`;
+  return `${SLUG_PREFIX}${postId}-${titlePart || "post"}`;
 }
 
 function createPostContent(post: RedditPost): string {

@@ -23,38 +23,51 @@ Deno.test("list-recurring-occurrences reads many series in one request and keeps
   const gym = "00000000-0000-4000-8000-000000000003";
   const foreign = "00000000-0000-4000-8000-000000000004";
   const reads: Array<Record<string, unknown>> = [];
-  globalThis.fetch = (_input, init) => {
+  let batchFails = false;
+  const refusal = { code: "P0001", message: "OCCURRENCE_UNAUTHORIZED" };
+  const history = (id: string) => ({
+    items: [
+      {
+        recurring_id: id,
+        status: "confirmed",
+        scheduled_occurrence_date: "2026-11-01",
+      },
+      {
+        recurring_id: id,
+        status: "completed_no_transaction",
+        is_reminder: true,
+        scheduled_occurrence_date: "2026-10-01",
+      },
+    ],
+    has_more: false,
+  });
+  const answer = (body: unknown, status = 200) =>
+    Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  // The two reads as the database answers them.
+  globalThis.fetch = (input, init) => {
     const params = JSON.parse(String(init?.body ?? "{}"));
     reads.push(params);
-    if (params.p_recurring_id === foreign) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ code: "P0001", message: "OCCURRENCE_UNAUTHORIZED" }),
-          { status: 400, headers: { "Content-Type": "application/json" } },
+    if (String(input).endsWith("/rpc/list_recurring_occurrences_batch_v1")) {
+      if (batchFails) {
+        return answer({ code: "57014", message: "statement timeout" }, 500);
+      }
+      return answer(
+        params.p_recurring_ids.map((id: string) =>
+          id === foreign ? { error: refusal } : { data: history(id) }
         ),
       );
     }
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          items: [
-            {
-              recurring_id: params.p_recurring_id,
-              status: "confirmed",
-              scheduled_occurrence_date: "2026-11-01",
-            },
-            {
-              recurring_id: params.p_recurring_id,
-              status: "completed_no_transaction",
-              is_reminder: true,
-              scheduled_occurrence_date: "2026-10-01",
-            },
-          ],
-          has_more: false,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+    if (!String(input).endsWith("/rpc/list_recurring_occurrences_v2")) {
+      return answer({}, 500);
+    }
+    return params.p_recurring_id === foreign
+      ? answer(refusal, 400)
+      : answer(history(params.p_recurring_id));
   };
   const request = (payload: unknown) =>
     new Request("https://test.invalid", {
@@ -68,7 +81,7 @@ Deno.test("list-recurring-occurrences reads many series in one request and keeps
       new URL("../list-recurring-occurrences/index.ts", import.meta.url).href
     );
 
-    // One request, one read per series, each with the caller as the actor.
+    // One request, one read of the database, with the caller as the actor.
     const batch = await handler(
       request({
         userId: user,
@@ -81,11 +94,13 @@ Deno.test("list-recurring-occurrences reads many series in one request and keeps
     const reply = await batch.json();
     assertEquals(reply.success, true);
     assertEquals(Object.keys(reply.data.series).sort(), [rent, gym, foreign].sort());
-    assertEquals(reads.length, 3);
-    assertEquals(
-      reads.every((read) => read.p_actor_user_id === user && read.p_limit === 100),
-      true,
-    );
+    assertEquals(reads, [
+      {
+        p_actor_user_id: user,
+        p_recurring_ids: [rent, gym, foreign],
+        p_limit: 100,
+      },
+    ]);
     assertEquals(reply.data.series[rent].success, true);
     assertEquals(reply.data.series[rent].data.items[0].recurring_id, rent);
     assertEquals(reply.data.series[gym].data.items[0].recurring_id, gym);
@@ -114,6 +129,23 @@ Deno.test("list-recurring-occurrences reads many series in one request and keeps
       request({ userId: user, recurringIds: [rent] }),
     )).json();
     assertEquals(legacyBatch.data.series[rent], legacySingle);
+
+    // When the read itself fails, every series says so, as before.
+    batchFails = true;
+    const failed = await handler(
+      request({ userId: user, recurringIds: [rent, gym] }),
+    );
+    assertEquals(failed.status, 200);
+    const failure = {
+      success: false,
+      code: "OCCURRENCE_FAILED",
+      error: "statement timeout",
+    };
+    assertEquals((await failed.json()).data.series, {
+      [rent]: failure,
+      [gym]: failure,
+    });
+    batchFails = false;
 
     for (
       const invalid of [

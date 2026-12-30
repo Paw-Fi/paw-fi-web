@@ -2,13 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faClock, faTag } from "@fortawesome/free-solid-svg-icons";
-import { Blog } from "@/components/blogs/blogs.typing";
+import { BlogSummary } from "@/components/blogs/blogs.typing";
 import { formatDate } from "@/utils/date-utils";
 import { OptimizedImage } from "@/components/seo/optimized-image";
 import { useT } from "@/i18n/react";
 
 interface BlogCardProps {
-  blog: Blog & {
+  blog: BlogSummary & {
     isExtraFeatured?: boolean;
   };
   index: number;
@@ -35,6 +35,10 @@ export function BlogCard({ blog, index }: BlogCardProps) {
         <div className="relative overflow-hidden" style={{ aspectRatio: blog.isExtraFeatured ? '21/9' : blog.featured ? '16/9' : '4/3' }}>
           <OptimizedImage
             src={blog.coverImage}
+            srcSet={blog.coverSrcSet}
+            // A 4:3 card cuts a wide cover left and right, so it is shown a
+            // third wider than the card.
+            sizes={blog.isExtraFeatured ? '(min-width: 1280px) 1216px, 100vw' : '(min-width: 1100px) 520px, (min-width: 700px) 67vw, 133vw'}
             alt={t("cover_image_for", { title: blog.title })}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
             loading="lazy"
@@ -70,7 +74,7 @@ export function BlogCard({ blog, index }: BlogCardProps) {
           <div className="mt-auto flex items-center justify-between pt-4">
             <div className="flex items-center gap-2">
               <OptimizedImage
-                src={blog.author.avatar}
+                src={blog.author.avatarSmall ?? blog.author.avatar}
                 alt={blog.author.name}
                 className="h-8 w-8 rounded-full"
                 loading="lazy"

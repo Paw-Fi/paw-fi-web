@@ -4,7 +4,6 @@ import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   buildSubscriptionRequiredMessage,
   hasPlusEntitlement,
-  isSubscriptionRequired,
   PRICING_URL,
 } from "../shared/plus-entitlement.ts";
 
@@ -146,7 +145,6 @@ Deno.test(
 
 Deno.test("subscription required message always links pricing", () => {
   assertEquals(PRICING_URL, "https://moneko.io/pricing");
-  assertEquals(isSubscriptionRequired(null), true);
   assertEquals(
     buildSubscriptionRequiredMessage("Telegram capture"),
     "To use Telegram capture, you'll need an active Moneko Plus plan. If your trial or subscription has ended, you can continue here: https://moneko.io/pricing",

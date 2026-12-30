@@ -4,7 +4,7 @@ import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { BudgetingComparisonLinks } from "@/components/geo/budgeting-comparison-links";
 import { useEffect, useMemo, useState } from "react";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -50,6 +50,7 @@ import {
 import { BentoCard, BentoGrid } from "@/components/ui/bento-grid";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { DotPattern } from "@/components/ui/dot-pattern";
+import { Entrance } from "@/components/ui/entrance";
 import { OrbitingCircles } from "@/components/ui/orbiting-circles";
 import { useLocale, useLocalized, useT } from "@/i18n/react";
 import { getLocaleInfo } from "@/i18n/locales";
@@ -327,6 +328,16 @@ export function PricingRouteComponent() {
     },
   };
 
+  const pricesVariants: Variants = {
+    hidden: {},
+    visible: {
+      transition: {
+        staggerChildren: prefersReducedMotion ? 0 : 0.1,
+        delayChildren: prefersReducedMotion ? 0 : 0.4,
+      },
+    },
+  };
+
   const itemVariants: Variants = {
     hidden: { opacity: 0, y: prefersReducedMotion ? 0 : 20 },
     visible: {
@@ -436,85 +447,100 @@ export function PricingRouteComponent() {
       <div className="min-h-screen pb-20">
         {/* Unified Pricing Hero Section */}
         <section ref={heroRef} className="relative mx-auto max-w-7xl px-4 pt-20 pb-16 md:pt-32 md:pb-24">
-          <motion.div
-            initial="hidden"
-            animate="visible"
-            variants={containerVariants}
-            className="flex flex-col items-center text-center"
-          >
-            <motion.div
-              variants={itemVariants}
+          <Entrance className="flex flex-col items-center text-center">
+            <Entrance
+              y={20}
+              duration={0.6}
+              delay={0.1}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="bg-primary/10 text-primary mb-8 inline-flex items-center gap-2 rounded-full px-3 py-1.5"
             >
               <ShieldCheck className="h-4 w-4" />
               <span className="text-sm font-semibold tracking-wide">
                 {tr("monthly_annual_and_lifetime_options")}
               </span>
-            </motion.div>
+            </Entrance>
 
-            <motion.h1
-              variants={itemVariants}
+            <Entrance
+              as="h1"
+              y={20}
+              duration={0.6}
+              delay={0.2}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="text-foreground mb-6 max-w-4xl text-5xl font-extrabold tracking-tight sm:text-6xl lg:text-7xl"
             >
               {tr.rich("one_simple_app_master_your_money", [<br className="hidden sm:block" />, <span className="from-primary bg-gradient-to-r to-purple-600 bg-clip-text text-transparent" />])}
-            </motion.h1>
+            </Entrance>
 
-            <motion.p
-              variants={itemVariants}
+            <Entrance
+              as="p"
+              y={20}
+              duration={0.6}
+              delay={0.3}
+              ease="cubic-bezier(0.16, 1, 0.3, 1)"
               className="text-muted-foreground mb-12 max-w-2xl text-lg leading-relaxed sm:text-xl"
             >
               {tr("stop_manually_tracking_every_penny_in")}
-            </motion.p>
+            </Entrance>
 
+            {/* The server doesn't know the visitor's country: the prices stay
+                hidden until the browser has chosen the currency. */}
             <motion.div
-              variants={itemVariants}
-              className="flex w-full flex-col items-center gap-4"
+              initial="hidden"
+              animate="visible"
+              variants={pricesVariants}
+              className="w-full"
             >
-              <BillingToggle
-                isYearly={isYearly}
-                onChange={setIsYearly}
-                savingsPercent={regionalPrices.yearlySavingsPercent}
-              />
-              {import.meta.env.DEV && (
-                <CountryPricingSelector
-                  countryCode={pricingCountry}
-                  currencyCode={regionalPrices.market.currencyCode}
-                  onChange={(countryCode) => {
-                    setPricingCountry(saveRegionalPricingCountry(countryCode));
-                  }}
+              <motion.div
+                variants={itemVariants}
+                className="flex w-full flex-col items-center gap-4"
+              >
+                <BillingToggle
+                  isYearly={isYearly}
+                  onChange={setIsYearly}
+                  savingsPercent={regionalPrices.yearlySavingsPercent}
                 />
-              )}
-              {!import.meta.env.DEV && (
-                <p className="text-muted-foreground text-sm" aria-live="polite">
-                  {tr.rich("prices_shown_in", [], { currencyCode: regionalPrices.market.currencyCode })}
-                </p>
-              )}
-            </motion.div>
+                {import.meta.env.DEV && (
+                  <CountryPricingSelector
+                    countryCode={pricingCountry}
+                    currencyCode={regionalPrices.market.currencyCode}
+                    onChange={(countryCode) => {
+                      setPricingCountry(saveRegionalPricingCountry(countryCode));
+                    }}
+                  />
+                )}
+                {!import.meta.env.DEV && (
+                  <p className="text-muted-foreground text-sm" aria-live="polite">
+                    {tr.rich("prices_shown_in", [], { currencyCode: regionalPrices.market.currencyCode })}
+                  </p>
+                )}
+              </motion.div>
 
-            <motion.div
-              variants={itemVariants}
-              className="mx-auto mt-12 w-full max-w-7xl"
-            >
-              <h2 className="sr-only">{tr("compare_moneko_plans")}</h2>
-              <PricingCardsGrid
-                isYearly={isYearly}
-                pmTier={pmTier}
-                pyTier={pyTier}
-                lifetimePrice={regionalPrices.lifetime}
-                freePrice={formatRegionalPrice(regionalPrices.market, 0)}
-                onSubscribe={handleSubscribe}
-              />
-
-              <div className="mt-8 flex justify-center">
-                <CompareWithChatGptButton
-                  source="compare-pricings-with-chatgpt"
-                  topic="pricing"
-                  label={tr("compare_pricings_with_chatgpt")}
-                  className="border-primary/20 bg-background/80 hover:bg-background text-foreground rounded-full shadow-sm"
+              <motion.div
+                variants={itemVariants}
+                className="mx-auto mt-12 w-full max-w-7xl"
+              >
+                <h2 className="sr-only">{tr("compare_moneko_plans")}</h2>
+                <PricingCardsGrid
+                  isYearly={isYearly}
+                  pmTier={pmTier}
+                  pyTier={pyTier}
+                  lifetimePrice={regionalPrices.lifetime}
+                  freePrice={formatRegionalPrice(regionalPrices.market, 0)}
+                  onSubscribe={handleSubscribe}
                 />
-              </div>
+
+                <div className="mt-8 flex justify-center">
+                  <CompareWithChatGptButton
+                    source="compare-pricings-with-chatgpt"
+                    topic="pricing"
+                    label={tr("compare_pricings_with_chatgpt")}
+                    className="border-primary/20 bg-background/80 hover:bg-background text-foreground rounded-full shadow-sm"
+                  />
+                </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
+          </Entrance>
         </section>
 
         {!heroInView && (

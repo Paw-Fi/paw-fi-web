@@ -187,7 +187,6 @@ Deno.test("balances-only household rows are totals only", async () => {
 
   for (
     const functionName of [
-      "get_user_transactions_page_v2",
       "get_dashboard_recent_transactions_v1",
       "get_dashboard_calendar_transactions_v1",
     ]

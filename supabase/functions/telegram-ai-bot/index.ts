@@ -59,7 +59,6 @@ import {
 } from "../shared/bot/tool-errors.ts";
 import {
   buildProcessingFailureMessage,
-  runBackgroundTask,
   truncateTextByCodePoints,
   uint8ToBase64,
 } from "../shared/bot/media-utils.ts";
@@ -73,9 +72,13 @@ import {
 import {
   buildInterruptedTurnText,
 } from "../shared/bot/save-receipt.ts";
+import { botFunctionFetch } from "../shared/bot/bot-functions.ts";
 import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
-import { jsonResponse } from "../shared/bot/http-utils.ts";
+import {
+  jsonResponse,
+  runBackgroundTask,
+} from "../shared/bot/http-utils.ts";
 import {
   loadBotCategoryContext,
   loadGeminiChatHistory,
@@ -399,6 +402,23 @@ async function answerTelegramCallbackQuery(
   return res.ok;
 }
 
+/** A Telegram file within the size limit, or a classified failure. */
+async function fetchTelegramFile(
+  token: string,
+  fileId: string,
+): Promise<{ filePath: string; bytes: Uint8Array } | BotToolError> {
+  const fileMeta = await fetchTelegramFileInfo(token, fileId);
+  if ("error" in fileMeta) return fileMeta;
+  const tooLarge = () =>
+    toolRefusal("ATTACHMENT_TOO_LARGE", TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE);
+  if ((fileMeta.fileSize ?? 0) > MAX_MEDIA_BYTES) return tooLarge();
+  const bytes = await downloadTelegramFileBytes(token, fileMeta.filePath);
+  if (isMediaFetchError(bytes)) return bytes;
+  return bytes.byteLength > MAX_MEDIA_BYTES
+    ? tooLarge()
+    : { filePath: fileMeta.filePath, bytes };
+}
+
 function normalizeText(input?: string | null) {
   return (input || "").trim();
 }
@@ -568,12 +588,17 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
   const traceId = `${chatId}:${messageId}:${Date.now()}`;
 
   if (callbackQuery?.id) {
-    await answerTelegramCallbackQuery(TELEGRAM_BOT_TOKEN, callbackQuery.id);
+    // Only ends the button's spinner, so nothing waits for it.
+    runBackgroundTask(
+      answerTelegramCallbackQuery(TELEGRAM_BOT_TOKEN, callbackQuery.id).catch(
+        () => {},
+      ),
+    );
   }
 
   // Watches the requests each tool call sends, so a change that got no
   // definite answer is reported as unknown, never as failed.
-  const writeTransport = createWriteTransport();
+  const writeTransport = createWriteTransport(botFunctionFetch);
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     global: { fetch: writeTransport.fetch },
   });
@@ -587,6 +612,15 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
     chatId,
   );
 
+  // Read while the message is claimed. A repeated message, which is not run,
+  // leaves it unused.
+  const contextRead = startBotRead(
+    Promise.resolve(
+      supabase
+        .rpc("get_telegram_context", { p_telegram_chat_id: String(chatId) })
+        .maybeSingle(),
+    ),
+  );
   let reserve: Awaited<ReturnType<typeof reserveIdempotency>>;
   try {
     reserve = await reserveIdempotency(
@@ -673,9 +707,8 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
       try {
         // A chat that was never linked has no row: that is the unverified
         // path below, not an error.
-        const { data: contextDataRaw, error: contextError } = await supabase
-          .rpc("get_telegram_context", { p_telegram_chat_id: String(chatId) })
-          .maybeSingle();
+        const { data: contextDataRaw, error: contextError } =
+          await contextRead;
         const contextData: any = contextDataRaw as any;
 
         const contact = contextData
@@ -831,10 +864,35 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
             }
           : null;
 
+        const chatHouseholds = contextData?.households || [];
+        const spaceMap = new Map<
+          string,
+          { id: string; name: string; isPortfolio: boolean }
+        >();
+        for (const h of chatHouseholds as any[]) {
+          if (!h) continue;
+          const id = String((h as any).household_id || "");
+          const name = String((h as any).name || "");
+          const isPortfolio = (h as any).is_portfolio === true;
+          if (id) {
+            const value = { id, name, isPortfolio };
+            spaceMap.set(id, value);
+          }
+          if (name) spaceMap.set(name.toLowerCase(), { id, name, isPortfolio });
+        }
+
         const userIdForSubscription = String(contact.user_id || "");
         // Everything the turn reads from what the context lookup returned
         // starts here and is awaited where it is used, so these reads overlap
         // the entitlement check and each other instead of running in a row.
+        const preferredSpaceRead = startBotRead(
+          loadBotPreferredSpaceId({
+            supabase,
+            userId: userIdForSubscription,
+            contactId: contact.id as string,
+            spaceMap,
+          }),
+        );
         const earlySessionId = contextData?.chat_session_id
           ? String(contextData.chat_session_id)
           : "";
@@ -962,28 +1020,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
 
         const categoryContext = await (earlyReads?.categories ??
           loadBotCategoryContext({ supabase, userId }));
-        const chatHouseholds = contextData?.households || [];
-        const spaceMap = new Map<
-          string,
-          { id: string; name: string; isPortfolio: boolean }
-        >();
-        for (const h of chatHouseholds as any[]) {
-          if (!h) continue;
-          const id = String((h as any).household_id || "");
-          const name = String((h as any).name || "");
-          const isPortfolio = (h as any).is_portfolio === true;
-          if (id) {
-            const value = { id, name, isPortfolio };
-            spaceMap.set(id, value);
-          }
-          if (name) spaceMap.set(name.toLowerCase(), { id, name, isPortfolio });
-        }
-        const preferredSpaceId = await loadBotPreferredSpaceId({
-          supabase,
-          userId,
-          contactId: contact.id as string,
-          spaceMap,
-        });
+        const preferredSpaceId = await preferredSpaceRead;
 
         const sessionIdValue = `telegram:${chatId}`;
         let session = contextData?.chat_session_id
@@ -1101,6 +1138,14 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         const currentAttachment = currentTelegramAttachment(
           userAttachmentMessage,
         );
+        // Nearly every attachment is analyzed, so it is fetched while the
+        // model decides. One that could not be fetched is tried again then.
+        const currentFile = currentAttachment &&
+            (currentAttachment.fileSize ?? 0) <= MAX_MEDIA_BYTES
+          ? startBotRead(
+            fetchTelegramFile(TELEGRAM_BOT_TOKEN, currentAttachment.fileId),
+          )
+          : null;
         const loadTelegramMedia = async (
           args: Record<string, any>,
         ): Promise<BotTurnMedia | BotToolError | null> => {
@@ -1111,39 +1156,21 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
             maxBytes: MAX_MEDIA_BYTES,
           });
           if (!attachment || "error" in attachment) return attachment;
-          const fileMeta = await fetchTelegramFileInfo(
-            TELEGRAM_BOT_TOKEN,
-            attachment.fileId,
-          );
-          if ("error" in fileMeta) return fileMeta;
-          if (
-            typeof fileMeta.fileSize === "number" &&
-            fileMeta.fileSize > MAX_MEDIA_BYTES
-          ) {
-            return toolRefusal(
-              "ATTACHMENT_TOO_LARGE",
-              TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE,
-            );
-          }
-          const buf = await downloadTelegramFileBytes(
-            TELEGRAM_BOT_TOKEN,
-            fileMeta.filePath,
-          );
-          if (isMediaFetchError(buf)) return buf;
-          if (buf.byteLength > MAX_MEDIA_BYTES) {
-            return toolRefusal(
-              "ATTACHMENT_TOO_LARGE",
-              TELEGRAM_ATTACHMENT_TOO_LARGE_MESSAGE,
-            );
-          }
-          const kind = attachment.kind ??
-            inferTelegramFileKind(fileMeta.filePath);
+          const early = attachment === currentAttachment
+            ? await currentFile?.catch(() => null)
+            : null;
+          const file = early && !("error" in early)
+            ? early
+            : await fetchTelegramFile(TELEGRAM_BOT_TOKEN, attachment.fileId);
+          if ("error" in file) return file;
+          const { filePath, bytes: buf } = file;
+          const kind = attachment.kind ?? inferTelegramFileKind(filePath);
           return {
             kind,
             data: uint8ToBase64(buf),
             bytes: buf,
-            contentType: guessTelegramContentType(fileMeta.filePath, kind),
-            filename: fileMeta.filePath.split("/").pop() || "attachment",
+            contentType: guessTelegramContentType(filePath, kind),
+            filename: filePath.split("/").pop() || "attachment",
           };
         };
 
@@ -1151,6 +1178,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
           text: cleanedText,
           mediaUrl,
           groundingRecord,
+          sessionSaved,
         } = await runBotTurn({
           logPrefix: "telegram-ai-bot",
           traceId,
@@ -1270,6 +1298,7 @@ Deno.serve(withEdgeErrorReporting("telegram-ai-bot", async (req: Request) => {
         }
 
         await turnPersisted;
+        await sessionSaved;
         await updateIdempotency(supabase, idempotencyKey, {
           status: "done",
           response_text: cleanedText,

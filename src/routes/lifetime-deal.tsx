@@ -19,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import { motion, type Variants } from "framer-motion";
+import { Entrance } from "@/components/ui/entrance";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import {
@@ -349,17 +350,16 @@ function LifetimeDealPage() {
       <main className="relative z-10">
         {/* Hero Section */}
         <section ref={heroRef} className="px-6 py-24 pt-32 sm:pt-36">
-          <motion.div
-            className="mx-auto max-w-4xl"
-            variants={containerVariants}
-            initial="hidden"
-            animate="visible"
-          >
+          <Entrance duration={0.6} className="mx-auto max-w-4xl">
             <div className="text-center">
-              {/* Purchase type and pricing region */}
+              {/* Purchase type and pricing region. The server doesn't know the
+                  visitor's country: region and price stay hidden until the
+                  browser has chosen them. */}
               <motion.div
                 className="mb-6 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400"
-                variants={itemVariants}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, delay: 0.2 }}
               >
                 <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1 text-amber-700 dark:text-amber-300">
                   <Flame className="h-4 w-4 fill-amber-500 text-amber-500" />
@@ -393,23 +393,28 @@ function LifetimeDealPage() {
                 </div>
               </motion.div>
 
-              <motion.div className="mb-6" variants={itemVariants}>
+              <Entrance y={20} duration={0.6} delay={0.3} className="mb-6">
                 <h1 className="text-5xl leading-tight font-bold tracking-tight text-slate-800 sm:text-6xl lg:text-7xl dark:text-slate-200">
                   {t.rich("own_your_financial_system_never_pay", [<br />, <span className="text-slate-500 font-normal dark:text-slate-400" />])}
                 </h1>
-              </motion.div>
+              </Entrance>
 
-              <motion.p
+              <Entrance
+                as="p"
+                y={20}
+                duration={0.6}
+                delay={0.4}
                 className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-slate-600 sm:text-xl dark:text-slate-400"
-                variants={itemVariants}
               >
                 {t("get_moneko_plus_with_a_single_payment")}
-              </motion.p>
+              </Entrance>
 
               {/* Price Presentation Card */}
               <motion.div
                 className="mx-auto max-w-xl rounded-3xl border border-slate-200/80 bg-white/80 p-6 shadow-xl backdrop-blur-md sm:p-8 dark:border-slate-700/80 dark:bg-slate-800/80"
-                variants={itemVariants}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, delay: 0.5 }}
               >
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-baseline sm:justify-between">
                   <div className="text-left">
@@ -452,7 +457,7 @@ function LifetimeDealPage() {
                 </div>
               </motion.div>
             </div>
-          </motion.div>
+          </Entrance>
         </section>
 
         {/* App Showcase Carousel */}

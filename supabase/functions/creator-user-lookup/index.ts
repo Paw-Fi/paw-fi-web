@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import Stripe from "https://esm.sh/stripe@13.10.0";
-import { Environment } from "https://esm.sh/@apple/app-store-server-library@2.0.0?target=deno";
+import { Environment } from "../shared/app-store-values.ts";
 
 import { authenticateUser } from "../shared/auth.ts";
 import {
@@ -41,12 +41,6 @@ type SectionName =
   | "bank-connections"
   | "chat-sessions"
   | "email-import";
-
-const PAGINATED_SECTIONS: Set<SectionName> = new Set([
-  "transactions",
-  "recurring",
-  "chat-sessions",
-]);
 
 function isSectionName(value: unknown): value is SectionName {
   return typeof value === "string" && [

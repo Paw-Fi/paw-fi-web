@@ -1636,10 +1636,7 @@ async function rebindLinkedPlaidExpensesForConnection(params: {
     if (result.updated > 0) {
       console.log(
         "[plaid-sync] Rebound Plaid expenses to linked wallet",
-        JSON.stringify({
-          scanned: result.scanned,
-          updated: result.updated,
-        }),
+        JSON.stringify({ updated: result.updated }),
       );
     }
   }

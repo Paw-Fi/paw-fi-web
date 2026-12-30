@@ -6,7 +6,11 @@ import {
 } from "./analyze-core.ts";
 import { type MerchantAnalysisContext } from "./merchant-analysis.ts";
 import { enrichSourceVerifiedMerchantItems } from "./merchant-source-verification.ts";
-import { blockAnalyzedMerchantIdentity } from "./merchant-auto-resolution-policy.ts";
+import { buildMerchantSourceProposals } from "./merchant-source-contract.ts";
+import {
+  blockAnalyzedMerchantIdentity,
+  withMerchantDecision,
+} from "./merchant-auto-resolution-policy.ts";
 
 export {
   enrichAnalyzedMerchantItems,
@@ -67,6 +71,11 @@ export function preserveAnalyzedMerchantIdentity(params: {
   });
 }
 
+/** Everything of the items the merchant check reads and decides by. */
+function merchantCheckInput(items: Record<string, unknown>[]): string {
+  return JSON.stringify([items.length, buildMerchantSourceProposals(items)]);
+}
+
 export async function runEnrichedTransactionAnalysis(params: {
   body: AnalyzeRequestBody;
   apiKey: string;
@@ -80,6 +89,21 @@ export async function runEnrichedTransactionAnalysis(params: {
     ...params.execution,
     deadlineAt: params.execution?.deadlineAt ?? Date.now() + 140000,
   };
+  const merchantCheck = {
+    body: params.body,
+    merchantContext: params.merchantContext,
+    deadlineAt: Math.min(
+      params.merchantDeadlineAt ?? Infinity,
+      execution.deadlineAt - 1000,
+    ),
+    signal: execution.signal,
+    thinkingLevelForModel: execution.thinkingLevelForModel,
+  };
+  // Whether the source names a shop has nothing to do with the categories, so
+  // the check runs while those are decided.
+  let early:
+    | { input: string; items: Promise<Record<string, unknown>[]> }
+    | undefined;
   const result = await runAnalyzeExpense(
     {
       ...params.body,
@@ -87,25 +111,39 @@ export async function runEnrichedTransactionAnalysis(params: {
     },
     params.apiKey,
     params.onProgress,
-    execution,
+    {
+      ...execution,
+      onExtracted: (extracted) => {
+        const items: Record<string, unknown>[] = extracted.map((item) => ({
+          ...item,
+        }));
+        early ??= {
+          input: merchantCheckInput(items),
+          items: enrichSourceVerifiedMerchantItems({ ...merchantCheck, items }),
+        };
+      },
+    },
   );
   if (!result.success || !Array.isArray(result.items)) return result;
 
   const transformedItems = params.transformItems
     ? await params.transformItems(result.items)
     : result.items;
+  // It counts only for exactly the transactions that were checked.
+  if (early?.input === merchantCheckInput(transformedItems)) {
+    const checked = await early.items;
+    return {
+      ...result,
+      items: transformedItems.map((item: Record<string, unknown>, index) =>
+        withMerchantDecision(item, checked[index]),
+      ),
+    };
+  }
   return {
     ...result,
     items: await enrichSourceVerifiedMerchantItems({
-      body: params.body,
+      ...merchantCheck,
       items: transformedItems,
-      merchantContext: params.merchantContext,
-      deadlineAt: Math.min(
-        params.merchantDeadlineAt ?? Infinity,
-        execution.deadlineAt - 1000,
-      ),
-      signal: execution.signal,
-      thinkingLevelForModel: execution.thinkingLevelForModel,
     }),
   };
 }

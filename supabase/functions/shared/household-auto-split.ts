@@ -54,6 +54,14 @@ export interface HouseholdMemberRow {
   user_id: string;
 }
 
+/** Whether the user is one of the Space's members, as the database compares. */
+export function includesMember(
+  members: HouseholdMemberRow[],
+  userId: string,
+): boolean {
+  return members.some((member) => member.user_id === userId.toLowerCase());
+}
+
 export type EffectiveSplit =
   | { kind: "skip" }
   | {
@@ -138,7 +146,6 @@ export interface ExpectedSplitParent {
 
 const ATOMIC_SPLIT_PATCH_RPC =
   "households_commit_expense_split_write_with_patch_v3";
-const ATOMIC_SPLIT_RPC = "households_commit_expense_split_write_v3";
 const ATOMIC_REMOVE_SPLIT_PATCH_RPC =
   "households_remove_expense_split_with_patch_v3";
 const ALLOWED_ATOMIC_EXPENSE_PATCH_KEYS = new Set([
@@ -195,21 +202,9 @@ export type BuildSplitRecordsResult =
   | { ok: true; group: SplitGroupRecord; lines: SplitLineRecord[] }
   | { ok: false; code: string; error: string };
 
-export type CreateAutoSplitResult =
-  | { kind: "not_applicable"; transaction: Record<string, unknown> }
-  | { kind: "skipped"; transaction: Record<string, unknown> }
-  | {
-      kind: "created";
-      splitGroupId: string;
-      transaction: Record<string, unknown>;
-    }
-  | { kind: "invalid"; code: string; error: string }
-  | { kind: "failed"; error: unknown };
-
 /// Creates a required household parent and its split in one database
 /// transaction. Callers must validate/build the split before invoking this;
-/// unlike the legacy insert-then-commit path, an RPC error cannot leave the
-/// parent visible without a split group.
+/// an RPC error cannot leave the parent visible without a split group.
 export async function createHouseholdTransactionWithSplit({
   supabase,
   actorUserId,
@@ -1257,12 +1252,6 @@ function recurringTemplateSplitRpcParams({
   return params;
 }
 
-export function isMissingSettlementRpcError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const code = (error as { code?: unknown }).code;
-  return code === "42883" || code === "PGRST202";
-}
-
 function assertSafeAtomicExpensePatch(
   expensePatch: Record<string, unknown>,
 ): void {
@@ -1274,279 +1263,6 @@ function assertSafeAtomicExpensePatch(
       `Unsafe expense patch keys for split commit: ${unsafeKeys.join(", ")}`,
     );
   }
-}
-
-async function applyExpensePatchAfterAtomicCommit({
-  supabase,
-  expenseId,
-  expectedSplitGroupId,
-  expensePatch,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  expenseId: string;
-  expectedSplitGroupId: string | null;
-  expensePatch: Record<string, unknown>;
-}): Promise<SupabaseResult> {
-  if (Object.keys(expensePatch).length === 0) {
-    return { data: null, error: null };
-  }
-  let patchQuery = supabase
-    .from("expenses")
-    .update(expensePatch)
-    .eq("id", expenseId)
-    .is("deleted_at", null);
-  patchQuery =
-    expectedSplitGroupId == null
-      ? patchQuery.is("split_group_id", null)
-      : patchQuery.eq("split_group_id", expectedSplitGroupId);
-  return await patchQuery.select("id").single();
-}
-
-/**
- * Temporary rollout-only compatibility writer. It mirrors the released raw
- * group/line/parent sequence and is reachable only when both atomic RPCs are
- * absent. Once the migration is visible to PostgREST, callers cannot reach
- * this path. It must never be used as a fallback for a validation or CAS
- * failure from either atomic RPC.
- */
-async function writeLegacyHouseholdSplitRecords({
-  supabase,
-  group,
-  lines,
-  expectedParent,
-  previousSplitGroupId,
-  targetAccountId,
-  expensePatch,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  group: SplitGroupRecord;
-  lines: SplitLineRecord[];
-  expectedParent: ExpectedSplitParent;
-  previousSplitGroupId: string | null;
-  targetAccountId: string | null;
-  expensePatch: Record<string, unknown>;
-}): Promise<SupabaseResult> {
-  const { data: storedGroup, error: loadGroupError } = await supabase
-    .from("expense_split_groups")
-    .select("id")
-    .eq("id", group.id)
-    .maybeSingle();
-  if (loadGroupError) return { data: null, error: loadGroupError };
-
-  const groupPayload = {
-    household_id: group.household_id,
-    expense_id: group.expense_id,
-    payer_user_id: group.payer_user_id,
-    split_type: group.split_type,
-    currency: group.currency,
-    total_amount_cents: group.total_amount_cents,
-    description: group.description,
-    created_at: group.created_at,
-  };
-  const createdGroup = !storedGroup;
-  if (createdGroup) {
-    const { error: insertGroupError } = await supabase
-      .from("expense_split_groups")
-      .insert([{ id: group.id, ...groupPayload }]);
-    if (insertGroupError) return { data: null, error: insertGroupError };
-  } else {
-    const { error: updateGroupError } = await supabase
-      .from("expense_split_groups")
-      .update(groupPayload)
-      .eq("id", group.id);
-    if (updateGroupError) return { data: null, error: updateGroupError };
-
-    const { error: deleteLinesError } = await supabase
-      .from("expense_split_lines")
-      .delete()
-      .eq("split_group_id", group.id);
-    if (deleteLinesError) return { data: null, error: deleteLinesError };
-  }
-
-  const { error: insertLinesError } = await supabase
-    .from("expense_split_lines")
-    .insert(lines);
-  if (insertLinesError) {
-    if (createdGroup) {
-      await supabase.from("expense_split_groups").delete().eq("id", group.id);
-    }
-    return { data: null, error: insertLinesError };
-  }
-
-  const parentPayload: Record<string, unknown> = {
-    ...expensePatch,
-    amount_cents: group.total_amount_cents,
-    currency: group.currency,
-    household_id: group.household_id,
-    split_group_id: group.id,
-  };
-  const resolvedAccountId = targetAccountId ?? expectedParent.account_id;
-  if (resolvedAccountId != null) parentPayload.account_id = resolvedAccountId;
-
-  let parentUpdate = supabase
-    .from("expenses")
-    .update(parentPayload)
-    .eq("id", group.expense_id)
-    .eq("amount_cents", expectedParent.amount_cents)
-    .eq("currency", expectedParent.currency)
-    .is("deleted_at", null);
-  parentUpdate =
-    expectedParent.household_id == null
-      ? parentUpdate.is("household_id", null)
-      : parentUpdate.eq("household_id", expectedParent.household_id);
-  parentUpdate =
-    expectedParent.split_group_id == null
-      ? parentUpdate.is("split_group_id", null)
-      : parentUpdate.eq("split_group_id", expectedParent.split_group_id);
-  parentUpdate =
-    expectedParent.account_id == null
-      ? parentUpdate.is("account_id", null)
-      : parentUpdate.eq("account_id", expectedParent.account_id);
-  const { data: updatedParent, error: updateParentError } = await parentUpdate
-    .select("id")
-    .single();
-  if (updateParentError) {
-    if (createdGroup) {
-      await supabase.from("expense_split_groups").delete().eq("id", group.id);
-    }
-    return { data: null, error: updateParentError };
-  }
-
-  if (previousSplitGroupId && previousSplitGroupId !== group.id) {
-    const { error: removeLinesError } = await supabase
-      .from("expense_split_lines")
-      .delete()
-      .eq("split_group_id", previousSplitGroupId);
-    if (removeLinesError) {
-      return { data: updatedParent, error: removeLinesError };
-    }
-    const { error: removeGroupError } = await supabase
-      .from("expense_split_groups")
-      .delete()
-      .eq("id", previousSplitGroupId);
-    if (removeGroupError) {
-      return { data: updatedParent, error: removeGroupError };
-    }
-  }
-
-  return { data: updatedParent, error: null };
-}
-
-async function commitWithExistingRpcOrLegacyWriter({
-  supabase,
-  actorUserId,
-  group,
-  lines,
-  expectedParent,
-  previousSplitGroupId,
-  targetAccountId,
-  expensePatch,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  actorUserId: string;
-  group: SplitGroupRecord;
-  lines: SplitLineRecord[];
-  expectedParent: ExpectedSplitParent;
-  previousSplitGroupId: string | null;
-  targetAccountId: string | null;
-  expensePatch: Record<string, unknown>;
-}): Promise<SupabaseResult> {
-  const atomicResult = await supabase.rpc(
-    ATOMIC_SPLIT_RPC,
-    splitCommitRpcParams({
-      actorUserId,
-      group,
-      lines,
-      expectedParent,
-      previousSplitGroupId,
-      targetAccountId,
-    }),
-  );
-  if (atomicResult.error && !isMissingSettlementRpcError(atomicResult.error)) {
-    return atomicResult;
-  }
-  if (!atomicResult.error) {
-    const patchResult = await applyExpensePatchAfterAtomicCommit({
-      supabase,
-      expenseId: group.expense_id,
-      expectedSplitGroupId: group.id,
-      expensePatch,
-    });
-    return patchResult.error ? patchResult : atomicResult;
-  }
-
-  return await writeLegacyHouseholdSplitRecords({
-    supabase,
-    group,
-    lines,
-    expectedParent,
-    previousSplitGroupId,
-    targetAccountId,
-    expensePatch,
-  });
-}
-
-export async function commitHouseholdSplitRecords({
-  supabase,
-  actorUserId,
-  group,
-  lines,
-  expectedParent,
-  previousSplitGroupId = null,
-  targetAccountId = null,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  actorUserId: string;
-  group: SplitGroupRecord;
-  lines: SplitLineRecord[];
-  expectedParent: ExpectedSplitParent;
-  previousSplitGroupId?: string | null;
-  targetAccountId?: string | null;
-}) {
-  return await commitWithExistingRpcOrLegacyWriter({
-    supabase,
-    actorUserId,
-    group,
-    lines,
-    expectedParent,
-    previousSplitGroupId,
-    targetAccountId,
-    expensePatch: {},
-  });
-}
-
-export async function commitRecurringTemplateSplitRecords({
-  supabase,
-  actorUserId,
-  group,
-  lines,
-  expectedParent,
-  previousSplitGroupId: _previousSplitGroupId = null,
-  targetAccountId = null,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  actorUserId: string;
-  group: SplitGroupRecord;
-  lines: SplitLineRecord[];
-  expectedParent: ExpectedSplitParent;
-  previousSplitGroupId?: string | null;
-  targetAccountId?: string | null;
-}) {
-  return await supabase.rpc(
-    "households_commit_recurring_template_split_v1",
-    recurringTemplateSplitRpcParams({
-      actorUserId,
-      group,
-      lines,
-      expectedParent,
-      targetAccountId,
-    }),
-  );
 }
 
 export async function commitRecurringTemplateSplitRecordsWithPatch({
@@ -1695,99 +1411,4 @@ export async function removeHouseholdSplitWithPatch({
     p_expense_patch: expensePatch,
   });
   return wrapperResult;
-}
-
-export async function createHouseholdAutoSplitForTransaction({
-  supabase,
-  householdId,
-  transaction,
-  actorUserId,
-  members,
-  settings,
-  explicitCustomSplits,
-  payerUserId,
-  isRecurringTemplate = false,
-}: {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
-  householdId: string | null;
-  transaction: Record<string, unknown>;
-  actorUserId: string;
-  members: HouseholdMemberRow[];
-  settings: HouseholdAutoSplitSettings;
-  explicitCustomSplits?: unknown;
-  payerUserId?: string | null;
-  isRecurringTemplate?: boolean;
-}): Promise<CreateAutoSplitResult> {
-  const transactionId =
-    typeof transaction.id === "string" ? transaction.id : "";
-  const amountCents =
-    typeof transaction.amount_cents === "number"
-      ? transaction.amount_cents
-      : Number(transaction.amount_cents ?? 0);
-  const currency =
-    typeof transaction.currency === "string" ? transaction.currency : "";
-
-  if (!householdId || !transactionId || amountCents <= 0 || !currency) {
-    return { kind: "not_applicable", transaction };
-  }
-  if (transaction.split_group_id != null) {
-    return { kind: "not_applicable", transaction };
-  }
-  if (members.length === 0) {
-    return { kind: "not_applicable", transaction };
-  }
-
-  const effective = resolveEffectiveSplit(explicitCustomSplits, settings);
-  if (effective.kind === "skip") {
-    console.log("[household-auto-split] Split skipped by household settings", {
-      householdId,
-      transactionId,
-      hasExplicitCustomSplits: hasExplicitCustomSplits(explicitCustomSplits),
-    });
-    return { kind: "skipped", transaction };
-  }
-
-  const buildResult = buildHouseholdSplitRecords({
-    householdId,
-    transactionId,
-    payerUserId: payerUserId || actorUserId,
-    amountCents,
-    currency,
-    description:
-      typeof transaction.raw_text === "string" ? transaction.raw_text : null,
-    members,
-    customSplits: effective.customSplits,
-    reconcileMemberChanges: effective.source === "default",
-  });
-
-  if (!buildResult.ok) {
-    return {
-      kind: "invalid",
-      code: buildResult.code,
-      error: buildResult.error,
-    };
-  }
-
-  const commitSplit = isRecurringTemplate
-    ? commitRecurringTemplateSplitRecords
-    : commitHouseholdSplitRecords;
-  const { error: commitError } = await commitSplit({
-    supabase,
-    actorUserId,
-    group: buildResult.group,
-    lines: buildResult.lines,
-    expectedParent: expectedSplitParentFromTransaction(transaction),
-  });
-  if (commitError) return { kind: "failed", error: commitError };
-
-  return {
-    kind: "created",
-    splitGroupId: buildResult.group.id,
-    transaction: {
-      ...transaction,
-      split_group_id: buildResult.group.id,
-      household_id: householdId,
-    },
-  };
 }

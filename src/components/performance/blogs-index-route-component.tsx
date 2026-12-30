@@ -10,6 +10,7 @@ import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { HomeHeader } from "@/components/index/header";
+import { Entrance } from "@/components/ui/entrance";
 import { Route } from "@/routes/blogs/index";
 import { fetchSubredditBlogs } from "@/services/reddit-blog-service";
 import { useT } from "@/i18n/react";
@@ -91,19 +92,14 @@ export function BlogsIndexRouteComponent() {
     <AmbientHaloLayout>
       <HomeHeader />
       <div className="mx-auto mt-24 max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="mb-12 text-center"
-        >
+        <Entrance y={-20} duration={0.5} className="mb-12 text-center">
           <h1 className="mb-6 text-5xl font-bold tracking-tight text-slate-900 md:text-7xl dark:text-white">
             {t("moneko_financial_education_blog")}
           </h1>
           <h2 className="mx-auto max-w-2xl text-xl leading-relaxed text-slate-600 dark:text-slate-400">
             {t("expert_insights_and_practical_advice_from_moneko")}
           </h2>
-        </motion.div>
+        </Entrance>
 
         <BlogFilters
           tags={availableTags}

@@ -10,8 +10,8 @@ import { invokeTransactionSave } from "../shared/bot/transaction-tool.ts";
 const read = (path: string) =>
   Deno.readTextFile(new URL(path, import.meta.url));
 
-const saveExpense = await read("../save-expense/index.ts");
-const saveIncome = await read("../save-income/index.ts");
+const saveExpense = await read("../save-expense/handler.ts");
+const saveIncome = await read("../save-income/handler.ts");
 const saveBatch = await read("../save-transactions-batch/index.ts");
 const telegram = await read("../telegram-ai-bot/index.ts");
 const whatsapp = await read("../twilio-whatsapp-ai-bot/index.ts");
@@ -41,8 +41,8 @@ Deno.test("save-expense confirms only new saves, after the replay exit", () => {
 
   // Every successful response after the insert confirms the save.
   const afterInsert = saveExpense.slice(insert);
-  assertEquals(count(afterInsert, "return await respondSaved("), 5);
-  assertEquals(count(afterInsert, "success: true,"), 5);
+  assertEquals(count(afterInsert, "return await respondSaved("), 3);
+  assertEquals(count(afterInsert, "success: true,"), 3);
 });
 
 Deno.test("save-income confirms only new saves, after the replay exit", () => {

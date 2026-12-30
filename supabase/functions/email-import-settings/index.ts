@@ -7,7 +7,6 @@ import { reportEdgeFunctionError } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { sendEmail } from "../shared/email-service.ts";
 import {
-  buildSenderVerificationEmail,
   createSenderVerificationToken,
   hashSenderVerificationToken,
   isValidSenderEmailAddress,
@@ -17,6 +16,7 @@ import {
   jsonSubscriptionRequired,
   loadLatestSubscriptionForUser,
 } from "../shared/plus-entitlement.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabasePublishableKey, supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 const UUID_REGEX =
@@ -49,22 +49,43 @@ function errorResponse(message: string, status = 400, code?: string) {
   return jsonResponse({ success: false, error: message, code }, status);
 }
 
+function readContact(
+  supabase: any,
+  userId: string,
+): Promise<{ data: any; error: any }> {
+  return startRead(() =>
+    supabase
+      .from("user_contacts")
+      .select(
+        "id, email_import_enabled, email_import_household_id, email_import_is_portfolio, email_import_account_id",
+      )
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+  );
+}
+
 async function resolveUserSettings(params: {
   supabase: any;
   userId: string;
   defaultEmail: string;
+  /** The contact as it is now, when this request has already asked for it. */
+  contactRead?: ReturnType<typeof readContact>;
 }): Promise<Record<string, unknown>> {
   const { supabase, userId, defaultEmail } = params;
 
-  const { data: contact, error: contactError } = await supabase
-    .from("user_contacts")
-    .select(
-      "id, email_import_enabled, email_import_household_id, email_import_is_portfolio, email_import_account_id",
-    )
-    .eq("user_id", userId)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const whitelistRead = startRead<{ data: any; error: any }>(() =>
+    supabase
+      .from("email_import_sender_whitelist")
+      .select(
+        "id, sender_email, normalized_sender_email, created_at, verified_at",
+      )
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+  );
+  const { data: contact, error: contactError } = await (params.contactRead ??
+    readContact(supabase, userId));
 
   // Reported once by the request's failure handler.
   if (contactError) {
@@ -77,13 +98,18 @@ async function resolveUserSettings(params: {
   const isPortfolio = contact?.email_import_is_portfolio === true;
   const accountId = sanitizeUuid(contact?.email_import_account_id ?? null);
 
+  const nameOf = async (table: string, id: string | null) =>
+    id
+      ? (await supabase.from(table).select("name").eq("id", id).maybeSingle())
+        .data
+      : null;
+  const [household, account] = await Promise.all([
+    nameOf("households", householdId),
+    nameOf("accounts", accountId),
+  ]);
+
   let scopeName = "Personal";
   if (householdId) {
-    const { data: household } = await supabase
-      .from("households")
-      .select("name")
-      .eq("id", householdId)
-      .maybeSingle();
     if (
       typeof household?.name === "string" &&
       household.name.trim().length > 0
@@ -94,26 +120,12 @@ async function resolveUserSettings(params: {
     }
   }
 
-  let accountName: string | null = null;
-  if (accountId) {
-    const { data: account } = await supabase
-      .from("accounts")
-      .select("name")
-      .eq("id", accountId)
-      .maybeSingle();
-    accountName =
-      typeof account?.name === "string" && account.name.trim().length > 0
-        ? account.name.trim()
-        : null;
-  }
+  const accountName =
+    typeof account?.name === "string" && account.name.trim().length > 0
+      ? account.name.trim()
+      : null;
 
-  const { data: whitelistRows, error: whitelistError } = await supabase
-    .from("email_import_sender_whitelist")
-    .select(
-      "id, sender_email, normalized_sender_email, created_at, verified_at",
-    )
-    .eq("user_id", userId)
-    .order("created_at", { ascending: true });
+  const { data: whitelistRows, error: whitelistError } = await whitelistRead;
 
   if (whitelistError) {
     throw new Error(
@@ -241,13 +253,19 @@ async function handleRequest(req: Request): Promise<Response> {
     },
   });
 
-  const { data: existingContact, error: contactSelectError } = await supabase
-    .from("user_contacts")
-    .select("id")
-    .eq("user_id", userId)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const contactRead = readContact(supabase, userId);
+  const currentSettings = payload.action === "get"
+    ? startRead(() =>
+      resolveUserSettings({
+        supabase,
+        userId,
+        defaultEmail: authEmail,
+        contactRead,
+      })
+    )
+    : null;
+  const { data: existingContact, error: contactSelectError } =
+    await contactRead;
 
   if (contactSelectError) {
     await reportEdgeFunctionError({
@@ -265,13 +283,8 @@ async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
-  if (payload.action === "get") {
-    const settings = await resolveUserSettings({
-      supabase,
-      userId,
-      defaultEmail: authEmail,
-    });
-    return jsonResponse({ success: true, data: settings });
+  if (currentSettings) {
+    return jsonResponse({ success: true, data: await currentSettings });
   }
 
   if (payload.action === "update_settings") {
@@ -491,7 +504,8 @@ async function handleRequest(req: Request): Promise<Response> {
       request?.status === "pending" &&
       typeof request.verificationId === "string"
     ) {
-      const email = buildSenderVerificationEmail({
+      const mail = await import("../shared/email-sender-verification-email.ts");
+      const email = mail.buildSenderVerificationEmail({
         accountEmail: authEmail,
         token,
       });

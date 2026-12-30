@@ -1,5 +1,8 @@
 /// <reference lib="deno.ns" />
 
+// The Supabase client loads it (import_map.json); deploy tools upload only what our files import.
+import "./native-fetch.ts";
+
 /**
  * The one place that decides which Supabase API key server code uses.
  *

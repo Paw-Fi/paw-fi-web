@@ -125,13 +125,18 @@ export function isWalletUnavailableError(
   );
 }
 
-export async function assertAccountInScope(
+interface AccountScope {
+  user_id: string | null;
+  household_id: string | null;
+  currency: string | null;
+  is_archived: boolean | null;
+}
+
+/** What `isAccountInScope` decides on; null when the wallet does not exist. */
+export async function readAccountScope(
   supabase: SupabaseClient,
   accountId: string,
-  context: ScopeContext,
-  options: { includeArchived?: boolean } = {},
-): Promise<boolean> {
-  if (!context.userId) return false;
+): Promise<AccountScope | null> {
   const { data, error } = await supabase
     .from("accounts")
     .select("id, user_id, household_id, currency, is_archived")
@@ -142,28 +147,44 @@ export async function assertAccountInScope(
     console.error("[accounts] Failed to load account scope", error);
     throw new Error("Failed to load the wallet");
   }
-  if (!data) {
-    return false;
-  }
+  return data;
+}
 
-  if (data.is_archived && !options.includeArchived) {
+/**
+ * Whether the wallet belongs to the scope and currency. A wallet of a Space is
+ * in scope for its members only: the caller checks the membership itself.
+ */
+export function isAccountInScope(
+  account: AccountScope | null,
+  context: ScopeContext,
+  options: { includeArchived?: boolean } = {},
+): boolean {
+  if (!context.userId || !account) return false;
+  if (account.is_archived && !options.includeArchived) {
     return false;
   }
 
   const expectedCurrency = normalizeCurrency(context.currency);
-  if (context.currency != null && data.currency !== expectedCurrency) {
+  if (context.currency != null && account.currency !== expectedCurrency) {
     return false;
   }
 
-  if (context.householdId == null) {
-    return data.household_id == null && data.user_id === context.userId;
-  }
+  return context.householdId == null
+    ? account.household_id == null && account.user_id === context.userId
+    : account.household_id === context.householdId;
+}
 
-  if (data.household_id !== context.householdId) {
-    return false;
-  }
-
-  return await assertScopeAccess(supabase, context.userId, context.householdId);
+export async function assertAccountInScope(
+  supabase: SupabaseClient,
+  accountId: string,
+  context: ScopeContext,
+  options: { includeArchived?: boolean } = {},
+): Promise<boolean> {
+  if (!context.userId) return false;
+  const account = await readAccountScope(supabase, accountId);
+  return isAccountInScope(account, context, options) &&
+    (context.householdId == null ||
+      await assertScopeAccess(supabase, context.userId, context.householdId));
 }
 
 export async function getAccountOrNull(

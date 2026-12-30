@@ -1,7 +1,4 @@
-import {
-  createClient,
-  type SupabaseClient as SupabaseJsClient,
-} from "https://esm.sh/@supabase/supabase-js@2.39.7";
+import type { SupabaseClient as SupabaseJsClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { formatMoneyNumber, getCurrencySymbol } from "./currency-symbols.ts";
 import { reportEdgeFunctionError } from "./edge-error-alert.ts";
 
@@ -22,80 +19,6 @@ export type PocketRolloverBreakdownCents = {
   remainingCents: number;
   carryToNextPeriodCents: number;
 };
-
-export type PocketRolloverLedgerMonthInput = {
-  periodMonth: string;
-  baseBudgetCents: number;
-  spentCents: number;
-  rolloverEnabled: boolean;
-  rolloverNegative: boolean;
-  rolloverCapCents: number | null;
-  openingRolloverCents: number;
-};
-
-export type PocketRolloverLedgerContribution = {
-  sourceType:
-    | "opening"
-    | "month_surplus"
-    | "month_deficit"
-    | "cap_adjustment"
-    | "negative_dropped"
-    | "reset";
-  sourcePeriodMonth: string | null;
-  label: string;
-  amountCents: number;
-  remainingCentsAfterAdjustment: number;
-  isCarried: boolean;
-  reason: string | null;
-};
-
-export type PocketRolloverLedgerMonth = {
-  periodMonth: string;
-  baseBudgetCents: number;
-  incomingRolloverCents: number;
-  openingRolloverCents: number;
-  availableBudgetCents: number;
-  spentCents: number;
-  remainingCents: number;
-  carryToNextCents: number;
-  rolloverEnabled: boolean;
-  rolloverNegative: boolean;
-  rolloverCapCents: number | null;
-  capAppliedCents: number;
-  negativeDroppedCents: number;
-};
-
-export type PocketRolloverLedgerResult = {
-  totalIncomingRolloverCents: number;
-  contributions: PocketRolloverLedgerContribution[];
-  monthlyHistory: PocketRolloverLedgerMonth[];
-  warnings: string[];
-};
-
-type MutableRolloverComponent = PocketRolloverLedgerContribution;
-
-function isMissingRolloverSchemaError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as Record<string, unknown>;
-  const message = `${record.code ?? ""} ${record.message ?? ""} ${
-    record.details ?? ""
-  } ${record.hint ?? ""}`.toLowerCase();
-  const mentionsRolloverColumn =
-    message.includes("rollover_group_id") ||
-    message.includes("rollover_enabled") ||
-    message.includes("rollover_negative") ||
-    message.includes("rollover_cap_cents") ||
-    message.includes("opening_rollover_cents");
-  const mentionsResolver = message.includes(
-    "resolve_budget_envelope_rollover_lineage_v1",
-  );
-  return (
-    (mentionsRolloverColumn &&
-      (record.code === "42703" || record.code === "PGRST204")) ||
-    (mentionsResolver &&
-      (record.code === "42883" || record.code === "PGRST202"))
-  );
-}
 
 function buildRolloverLineagePayload(
   lineage: Record<string, unknown> | null | undefined,
@@ -167,336 +90,6 @@ export function calculatePocketRolloverBreakdownCents({
     spentCents: sanitizedSpent,
     remainingCents: remaining,
     carryToNextPeriodCents: carry,
-  };
-}
-
-function sumRolloverComponents(
-  components: Array<Pick<MutableRolloverComponent, "amountCents">>,
-): number {
-  return components.reduce((sum, component) => sum + component.amountCents, 0);
-}
-
-function normalizeLedgerCents(value: unknown): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return 0;
-  return Math.round(parsed);
-}
-
-function normalizeLedgerPeriod(value: string): string {
-  return value.slice(0, 10);
-}
-
-function buildLedgerLabel(
-  sourceType: string,
-  periodMonth: string | null,
-): string {
-  if (sourceType === "opening") return "Opening balance";
-  if (!periodMonth) return sourceType;
-  const date = new Date(`${periodMonth.slice(0, 7)}-01T00:00:00.000Z`);
-  const month = date.toLocaleString("en-US", {
-    month: "short",
-    timeZone: "UTC",
-  });
-  if (sourceType === "month_deficit") return `${month} overspend`;
-  if (sourceType === "cap_adjustment") return `${month} cap adjustment`;
-  if (sourceType === "negative_dropped") {
-    return `${month} overspend not carried`;
-  }
-  if (sourceType === "reset") return `${month} rollover reset`;
-  return `${month} leftover`;
-}
-
-function addLedgerContribution(
-  components: MutableRolloverComponent[],
-  sourceType: PocketRolloverLedgerContribution["sourceType"],
-  sourcePeriodMonth: string | null,
-  amountCents: number,
-  isCarried: boolean,
-  reason: string | null = null,
-): PocketRolloverLedgerContribution {
-  const contribution = {
-    sourceType,
-    sourcePeriodMonth,
-    label: buildLedgerLabel(sourceType, sourcePeriodMonth),
-    amountCents,
-    remainingCentsAfterAdjustment:
-      sumRolloverComponents(components) + amountCents,
-    isCarried,
-    reason,
-  } satisfies PocketRolloverLedgerContribution;
-  if (isCarried && amountCents !== 0) {
-    components.push(contribution);
-  }
-  return contribution;
-}
-
-function depletePositiveComponentsFifo(
-  components: MutableRolloverComponent[],
-  amountCents: number,
-): number {
-  let remainingSpend = Math.max(0, amountCents);
-  for (const component of components) {
-    if (remainingSpend <= 0) break;
-    if (component.amountCents <= 0) continue;
-    const consumed = Math.min(component.amountCents, remainingSpend);
-    component.amountCents -= consumed;
-    remainingSpend -= consumed;
-  }
-  return remainingSpend;
-}
-
-function offsetNegativeComponentsFifo(
-  components: MutableRolloverComponent[],
-  amountCents: number,
-): number {
-  let remainingSurplus = Math.max(0, amountCents);
-  for (const component of components) {
-    if (remainingSurplus <= 0) break;
-    if (component.amountCents >= 0) continue;
-    const offset = Math.min(-component.amountCents, remainingSurplus);
-    component.amountCents += offset;
-    remainingSurplus -= offset;
-  }
-  return remainingSurplus;
-}
-
-function trimPositiveComponentsNewestFirst(
-  components: MutableRolloverComponent[],
-  targetCents: number,
-): number {
-  let excess = sumRolloverComponents(components) - targetCents;
-  let trimmed = 0;
-  for (let index = components.length - 1; index >= 0 && excess > 0; index--) {
-    const component = components[index];
-    if (component.amountCents <= 0) continue;
-    const reduction = Math.min(component.amountCents, excess);
-    component.amountCents -= reduction;
-    excess -= reduction;
-    trimmed += reduction;
-  }
-  return trimmed;
-}
-
-function compactCarriedComponents(
-  components: MutableRolloverComponent[],
-): MutableRolloverComponent[] {
-  return components
-    .filter((component) => component.amountCents !== 0)
-    .map((component) => ({
-      ...component,
-      remainingCentsAfterAdjustment: 0,
-    }));
-}
-
-export function calculatePocketRolloverContributionLedger({
-  months,
-  selectedPeriodMonth,
-}: {
-  months: PocketRolloverLedgerMonthInput[];
-  selectedPeriodMonth: string;
-}): PocketRolloverLedgerResult {
-  const selected = normalizeLedgerPeriod(selectedPeriodMonth);
-  const sortedMonths = [...months]
-    .map((month) => ({
-      ...month,
-      periodMonth: normalizeLedgerPeriod(month.periodMonth),
-    }))
-    .filter((month) => month.periodMonth <= selected)
-    .sort((left, right) => left.periodMonth.localeCompare(right.periodMonth));
-  const warnings: string[] = [];
-  let components: MutableRolloverComponent[] = [];
-  let selectedStartComponents: MutableRolloverComponent[] | null = null;
-  const adjustments: PocketRolloverLedgerContribution[] = [];
-  const monthlyHistory: PocketRolloverLedgerMonth[] = [];
-  let previousMonth: string | null = null;
-
-  for (const month of sortedMonths) {
-    const periodMonth = month.periodMonth;
-    if (previousMonth != null) {
-      const expected: Date = new Date(
-        `${previousMonth.slice(0, 7)}-01T00:00:00.000Z`,
-      );
-      expected.setUTCMonth(expected.getUTCMonth() + 1);
-      const expectedMonth: string = expected.toISOString().slice(0, 10);
-      if (expectedMonth !== periodMonth) {
-        warnings.push(
-          `Missing rollover month between ${previousMonth} and ${periodMonth}`,
-        );
-      }
-    }
-    previousMonth = periodMonth;
-
-    const baseBudgetCents = Math.max(
-      0,
-      normalizeLedgerCents(month.baseBudgetCents),
-    );
-    const spentCents = Math.max(0, normalizeLedgerCents(month.spentCents));
-    const openingRolloverCents = month.rolloverEnabled
-      ? normalizeLedgerCents(month.openingRolloverCents)
-      : 0;
-    const capCents =
-      month.rolloverCapCents == null
-        ? null
-        : Math.max(0, normalizeLedgerCents(month.rolloverCapCents));
-    const incomingRolloverCents = month.rolloverEnabled
-      ? sumRolloverComponents(components)
-      : 0;
-
-    if (!month.rolloverEnabled) {
-      if (components.length > 0) {
-        const reset = addLedgerContribution(
-          [],
-          "reset",
-          periodMonth,
-          -sumRolloverComponents(components),
-          false,
-          "Rollover was disabled for this month.",
-        );
-        adjustments.push(reset);
-      }
-      components = [];
-      monthlyHistory.push({
-        periodMonth,
-        baseBudgetCents,
-        incomingRolloverCents: 0,
-        openingRolloverCents: 0,
-        availableBudgetCents: baseBudgetCents,
-        spentCents,
-        remainingCents: baseBudgetCents - spentCents,
-        carryToNextCents: 0,
-        rolloverEnabled: false,
-        rolloverNegative: month.rolloverNegative,
-        rolloverCapCents: capCents,
-        capAppliedCents: 0,
-        negativeDroppedCents: 0,
-      });
-      continue;
-    }
-
-    if (openingRolloverCents !== 0) {
-      addLedgerContribution(
-        components,
-        "opening",
-        periodMonth,
-        openingRolloverCents,
-        true,
-        "Manual opening rollover for this envelope month.",
-      );
-    }
-
-    if (periodMonth === selected) {
-      selectedStartComponents = compactCarriedComponents(components);
-    }
-
-    let remainingSpend = depletePositiveComponentsFifo(components, spentCents);
-    const baseSpent = Math.min(baseBudgetCents, remainingSpend);
-    remainingSpend -= baseSpent;
-    let baseRemaining = baseBudgetCents - baseSpent;
-    baseRemaining = offsetNegativeComponentsFifo(components, baseRemaining);
-
-    if (remainingSpend > 0) {
-      addLedgerContribution(
-        components,
-        "month_deficit",
-        periodMonth,
-        -remainingSpend,
-        true,
-        "Overspending exceeded available rollover and base budget.",
-      );
-    } else if (baseRemaining > 0) {
-      addLedgerContribution(
-        components,
-        "month_surplus",
-        periodMonth,
-        baseRemaining,
-        true,
-        "Unused base budget carried forward.",
-      );
-    }
-
-    let negativeDroppedCents = 0;
-    if (!month.rolloverNegative && sumRolloverComponents(components) < 0) {
-      negativeDroppedCents = -sumRolloverComponents(components);
-      components = [];
-      adjustments.push(
-        addLedgerContribution(
-          [],
-          "negative_dropped",
-          periodMonth,
-          -negativeDroppedCents,
-          false,
-          "Overspending is not carried into the next month.",
-        ),
-      );
-    }
-
-    let capAppliedCents = 0;
-    if (capCents != null && sumRolloverComponents(components) > capCents) {
-      capAppliedCents = trimPositiveComponentsNewestFirst(components, capCents);
-      adjustments.push(
-        addLedgerContribution(
-          [],
-          "cap_adjustment",
-          periodMonth,
-          -capAppliedCents,
-          false,
-          "Rollover cap trimmed the newest positive carryover first.",
-        ),
-      );
-    }
-
-    const carryToNextCents = sumRolloverComponents(components);
-    monthlyHistory.push({
-      periodMonth,
-      baseBudgetCents,
-      incomingRolloverCents,
-      openingRolloverCents,
-      availableBudgetCents:
-        baseBudgetCents + incomingRolloverCents + openingRolloverCents,
-      spentCents,
-      remainingCents:
-        baseBudgetCents +
-        incomingRolloverCents +
-        openingRolloverCents -
-        spentCents,
-      carryToNextCents,
-      rolloverEnabled: true,
-      rolloverNegative: month.rolloverNegative,
-      rolloverCapCents: capCents,
-      capAppliedCents,
-      negativeDroppedCents,
-    });
-
-    components = compactCarriedComponents(components);
-  }
-
-  const selectedHistoryIndex = monthlyHistory.findIndex(
-    (month) => month.periodMonth === selected,
-  );
-  const selectedIncoming =
-    selectedHistoryIndex >= 0
-      ? monthlyHistory[selectedHistoryIndex].incomingRolloverCents
-      : sumRolloverComponents(components);
-  const visibleComponents = selectedStartComponents ?? components;
-
-  return {
-    totalIncomingRolloverCents: selectedIncoming,
-    contributions: [...visibleComponents, ...adjustments]
-      .filter(
-        (component) =>
-          component.isCarried ||
-          component.sourceType === "cap_adjustment" ||
-          component.sourceType === "negative_dropped" ||
-          component.sourceType === "reset",
-      )
-      .map((component) => ({
-        ...component,
-        remainingCentsAfterAdjustment: component.isCarried
-          ? sumRolloverComponents(visibleComponents)
-          : component.remainingCentsAfterAdjustment,
-      })),
-    monthlyHistory,
-    warnings,
   };
 }
 
@@ -806,11 +399,9 @@ export async function upsertEnvelope(
     typeof options.icon === "string" && options.icon.trim()
       ? options.icon.trim()
       : undefined;
-  const normalizedName = name.trim().toLowerCase();
   const normalizedCurrency = currency.trim().toUpperCase() || "USD";
-  let rolloverPayload: Record<string, unknown> = {};
 
-  const { data: resolvedLineage, error: resolvedLineageError } = await supabase
+  const { data: lineage, error: lineageError } = await supabase
     .rpc("resolve_budget_envelope_rollover_lineage_v1", {
       p_user_id: userId,
       p_household_id: householdId,
@@ -818,37 +409,7 @@ export async function upsertEnvelope(
       p_envelope_name: name,
     })
     .maybeSingle();
-  if (!resolvedLineageError) {
-    rolloverPayload = buildRolloverLineagePayload(
-      resolvedLineage as Record<string, unknown> | null,
-    );
-  } else if (!isMissingRolloverSchemaError(resolvedLineageError)) {
-    return { data: null, error: resolvedLineageError } as const;
-  } else if (isMissingRolloverSchemaError(resolvedLineageError)) {
-    let lineageQuery = supabase
-      .from("budget_envelopes")
-      .select(
-        "name,rollover_group_id,rollover_enabled,rollover_negative,rollover_cap_cents",
-      )
-      .eq("user_id", userId)
-      .ilike("currency", normalizedCurrency)
-      .order("updated_at", { ascending: false });
-    lineageQuery =
-      householdId == null
-        ? lineageQuery.is("household_id", null)
-        : lineageQuery.eq("household_id", householdId);
-    const { data: lineageCandidates, error: lineageError } = await lineageQuery;
-    if (!lineageError) {
-      const lineage = (lineageCandidates ?? []).find(
-        (row) =>
-          typeof row.name === "string" &&
-          row.name.trim().toLowerCase() === normalizedName,
-      );
-      rolloverPayload = buildRolloverLineagePayload(lineage);
-    } else if (!isMissingRolloverSchemaError(lineageError)) {
-      return { data: null, error: lineageError } as const;
-    }
-  }
+  if (lineageError) return { data: null, error: lineageError } as const;
 
   const payload: any = {
     budget_id: budgetId,
@@ -860,7 +421,7 @@ export async function upsertEnvelope(
     updated_at: new Date().toISOString(),
     ...(color ? { color } : {}),
     ...(icon ? { icon } : {}),
-    ...rolloverPayload,
+    ...buildRolloverLineagePayload(lineage as Record<string, unknown> | null),
     // Only include budget_amount_cents if we have a valid value
     ...(budgetAmountCents !== undefined
       ? { budget_amount_cents: budgetAmountCents }
@@ -1081,7 +642,7 @@ export async function getBudgetStatusDirect(
       incomingRolloverCents = Number(e.carry_override_cents) -
         (Number(e.opening_rollover_cents) || 0);
     } else if (e.rollover_enabled === true) {
-      let { data: rolloverData, error: rolloverErr } = await supabase.rpc(
+      const { data: rolloverData, error: rolloverErr } = await supabase.rpc(
         "calculate_pocket_rollover_carry_v2",
         {
           p_user_id: userId,
@@ -1093,23 +654,6 @@ export async function getBudgetStatusDirect(
           p_budget_month: budgetPeriodMonth,
         },
       );
-
-      if (rolloverErr?.code === "42883") {
-        const fallback = await supabase.rpc(
-          "calculate_pocket_rollover_carry_v1",
-          {
-            p_user_id: userId,
-            p_scope: rolloverScope,
-            p_household_id: householdId,
-            p_currency: currency,
-            p_envelope_name: e.name ?? "",
-            p_rollover_group_id: e.rollover_group_id ?? null,
-            p_period_month: monthStartStr,
-          },
-        );
-        rolloverData = fallback.data;
-        rolloverErr = fallback.error;
-      }
 
       if (!rolloverErr) {
         incomingRolloverCents = Number(rolloverData) || 0;

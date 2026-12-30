@@ -199,8 +199,39 @@ async function handlerFixture(options = {}) {
       };
     },
   };
+  // The functions that save the payment. This realm has no fetch: a call over
+  // the network fails the test.
+  const callFunction = async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    options.checkInternalHeaders?.(init.headers);
+    if (options.saveError) throw options.saveError;
+    const answer = options.answer?.(url);
+    if (answer) {
+      return new Response(JSON.stringify(answer.payload), { status: answer.status });
+    }
+    const payload = options.payload ?? {
+      success: true,
+      data: {
+        duplicate: false,
+        transaction: { id: "actual", amount_cents: 1299 },
+        occurrence: { scheduled_occurrence_date: "2024-09-24" },
+      },
+    };
+    return new Response(JSON.stringify(payload), {
+      status: options.status ?? 200,
+    });
+  };
   const exportsBySuffix = {
     "cors.ts": { corsHeaders: {} },
+    "direct-functions.ts": {
+      directFunctionFetch: (functions) => {
+        assert.deepEqual(Object.keys(functions), [
+          "save-wallet-transaction",
+          "confirm-recurring-occurrence",
+        ]);
+        return callFunction;
+      },
+    },
     "auth.ts": {
       authenticateUserOrInternalSecret: async () => ({
         success: true,
@@ -310,26 +341,6 @@ async function handlerFixture(options = {}) {
           return "isolated-test";
         },
       },
-    },
-    fetch: async (url, init) => {
-      requests.push({ url, body: JSON.parse(init.body) });
-      options.checkInternalHeaders?.(init.headers);
-      if (options.saveError) throw options.saveError;
-      const answer = options.answer?.(url);
-      if (answer) {
-        return new Response(JSON.stringify(answer.payload), { status: answer.status });
-      }
-      const payload = options.payload ?? {
-        success: true,
-        data: {
-          duplicate: false,
-          transaction: { id: "actual", amount_cents: 1299 },
-          occurrence: { scheduled_occurrence_date: "2024-09-24" },
-        },
-      };
-      return new Response(JSON.stringify(payload), {
-        status: options.status ?? 200,
-      });
     },
   });
   const source = await readFile(

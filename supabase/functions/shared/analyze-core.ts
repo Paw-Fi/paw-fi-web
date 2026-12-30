@@ -3,7 +3,6 @@ import {
   type AnalysisExecutionOptions,
 } from "./async-timeout.ts";
 import { createGeminiPdfAnalysisProvider } from "./pdf-analysis/ai/providers/gemini.ts";
-import { extractOcrTextFromPdf } from "./pdf-analysis/extractors/ocr.ts";
 // Suppress Deno microtask warnings and polyfill warnings BEFORE importing PDF.js
 // This is critical - must happen before PDF.js initialization
 const originalConsoleError = console.error;
@@ -113,11 +112,6 @@ import {
   type ParsedTransaction,
 } from "./import/types.ts";
 import {
-  buildXlsxPreview as buildXlsxPreviewNew,
-  parseXlsxFromBytes,
-} from "./import/xlsx.ts";
-import { isPdfPageLimitErrorMessage as isPdfPageLimitNew } from "./import/pdf.ts";
-import {
   createVertexGenerativeAI,
   getVertexAiConfigFromEnv,
   type VertexThinkingLevelForModel,
@@ -147,7 +141,6 @@ import {
   buildTransactionCategoryClusters,
   type TransactionCategoryCluster,
 } from "./pdf-analysis/categorization.ts";
-import { runPdfAnalysisPipeline } from "./pdf-analysis/pipeline.ts";
 
 type GenerativeAIClient = ReturnType<typeof createVertexGenerativeAI>;
 
@@ -2811,6 +2804,21 @@ async function categorizePdfExtractedItems(params: {
 }
 
 /**
+ * Checks if an error message indicates a PDF page limit exceeded error
+ * from the Gemini model.
+ */
+function isPdfPageLimitErrorMessage(message: string): boolean {
+  const lowered = message.toLowerCase();
+  return (
+    (lowered.includes("pdf") && lowered.includes("5 page")) ||
+    (lowered.includes("pdf") && lowered.includes("page limit")) ||
+    lowered.includes("maximum number of pages") ||
+    lowered.includes("too many pages") ||
+    lowered.includes("document exceeds page limit")
+  );
+}
+
+/**
  * PDF Analysis with a dedicated universal pipeline.
  * The attachment contract stays the same: this function still feeds `items[]`
  * back into the analyze-expense flow.
@@ -2830,7 +2838,7 @@ async function analyzeFromPdf(
   categoryPreferences: UserCategoryPreferenceRow[] = [],
   categoryRemaps: UserCategoryRemapRow[] = [],
   onProgress?: ProgressCallback,
-  execution: AnalysisExecutionOptions = {},
+  execution: AnalyzeExpenseExecutionOptions = {},
   unattended = false,
 ): Promise<{
   items: ExpenseItem[];
@@ -2857,6 +2865,13 @@ async function analyzeFromPdf(
     });
   }
 
+  // Only a PDF needs the PDF libraries: nothing else waits for them at the
+  // start of a function.
+  const [{ runPdfAnalysisPipeline }, { extractOcrTextFromPdf }] =
+    await Promise.all([
+      import("./pdf-analysis/pipeline.ts"),
+      import("./pdf-analysis/extractors/ocr.ts"),
+    ]);
   const pipelineResult = await runPdfAnalysisPipeline({
     base64Pdf,
     contentType,
@@ -2918,7 +2933,7 @@ async function analyzeFromPdf(
       pipelineResult.error ||
       pipelineResult.analysis.error ||
       "Review the statement before importing.";
-    return { items: [], error, requiresReview: !isPdfPageLimitNew(error) };
+    return { items: [], error, requiresReview: !isPdfPageLimitErrorMessage(error) };
   }
   // With no chosen currency a row is not given its neighbours' either.
   const inferredFallbackCurrency =
@@ -2987,6 +3002,7 @@ async function analyzeFromPdf(
     };
   }
 
+  execution.onExtracted?.(extractedItems);
   console.log("[analyze-expense] PDF categorization start", {
     itemCount: extractedItems.length,
     expenseCategoryCount: pdfExpenseCategories.length,
@@ -3455,6 +3471,13 @@ export type AnalyzeExpenseExecutionOptions = AnalysisExecutionOptions & {
    * allowed-category validation still apply. Never set from a request body.
    */
   skipCategoryRecheck?: boolean;
+  /**
+   * Told the transactions as soon as they are read, before their categories
+   * are decided: what reads nothing of a category can start then. Only an
+   * item's category, split and review marks change afterwards. Called again
+   * for a document whose categories took a step of their own.
+   */
+  onExtracted?: (items: ExpenseItem[]) => void;
 };
 
 /**
@@ -4285,6 +4308,8 @@ export async function runAnalyzeExpense(
         }
       } else if (isSpreadsheet) {
         // XLSX/XLS: use deterministic parser from xlsx.ts module
+        const { buildXlsxPreview, parseXlsxFromBytes } =
+          await import("./import/xlsx.ts");
         try {
           const xlsxResult = parseXlsxFromBytes(
             bytes,
@@ -4334,7 +4359,7 @@ export async function runAnalyzeExpense(
         }
 
         if (!syntheticText) {
-          syntheticText = buildXlsxPreviewNew(bytes, true) || "";
+          syntheticText = buildXlsxPreview(bytes, true) || "";
           if (DEBUG_LOGS) {
             console.log(
               `[analyze-expense] XLSX: Prepared complete source for semantic analysis (${syntheticText.length} chars)`,
@@ -4403,7 +4428,7 @@ export async function runAnalyzeExpense(
         if (
           items.length === 0 &&
           pdfProcessingError &&
-          isPdfPageLimitNew(pdfProcessingError)
+          isPdfPageLimitErrorMessage(pdfProcessingError)
         ) {
           return {
             success: false,
@@ -4890,6 +4915,7 @@ export async function runAnalyzeExpense(
       };
     }
 
+    execution.onExtracted?.(items);
     // The verifier uses the original text, image, or audio when available.
     // Attachments without a directly replayable source fail closed to the
     // household default instead of accepting an unverified allocation.

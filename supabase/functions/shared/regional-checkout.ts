@@ -95,12 +95,3 @@ export function assertCheckoutLineItem(
     );
   }
 }
-
-export function getRegionalCheckoutAmount(
-  plan: string,
-  billingInterval: string | undefined,
-  market: RegionalPricingMarket,
-): number {
-  if (plan === "lifetime") return market.lifetimePromo;
-  return billingInterval === "yearly" ? market.yearly : market.monthly;
-}

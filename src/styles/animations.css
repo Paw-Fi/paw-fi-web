@@ -87,3 +87,28 @@
 .animate-float-fast {
   animation: float-fast 20s ease-in-out infinite;
 }
+
+/* src/components/ui/entrance.tsx */
+@keyframes entrance-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes entrance-move {
+  from {
+    transform: var(--entrance-from, none);
+  }
+}
+
+.entrance {
+  animation:
+    entrance-fade var(--entrance-fade) backwards,
+    entrance-move var(--entrance-move, 0s) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entrance {
+    animation: none;
+  }
+}

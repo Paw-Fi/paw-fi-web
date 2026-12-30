@@ -2,14 +2,12 @@
 
 import {
   assertEquals,
-  assertNotEquals,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 
 import {
   filterSupportedImportAttachments,
   normalizeEmailAddress,
   resolveInboundEmailText,
-  resolveNewestSenderOwner,
   shouldProcessInboundRecipients,
 } from "../shared/email-import.ts";
 
@@ -122,37 +120,6 @@ Deno.test(
 
     assertEquals(attachments.length, 1);
     assertEquals(attachments[0].downloadUrl, "https://example.com/ledger.xls");
-  },
-);
-
-Deno.test(
-  "email import: resolveNewestSenderOwner prefers newest duplicate",
-  () => {
-    const older = {
-      userId: "user-older",
-      normalizedSenderEmail: "shared@example.com",
-      createdAt: "2026-04-20T09:00:00.000Z",
-      source: "default" as const,
-    };
-    const newer = {
-      userId: "user-newer",
-      normalizedSenderEmail: "shared@example.com",
-      createdAt: "2026-04-20T10:00:00.000Z",
-      source: "whitelist" as const,
-    };
-
-    const resolved = resolveNewestSenderOwner([older, newer]);
-
-    assertEquals(resolved?.userId, "user-newer");
-    assertEquals(resolved?.source, "whitelist");
-    assertNotEquals(resolved?.userId, older.userId);
-  },
-);
-
-Deno.test(
-  "email import: resolveNewestSenderOwner returns null for empty candidate list",
-  () => {
-    assertEquals(resolveNewestSenderOwner([]), null);
   },
 );
 

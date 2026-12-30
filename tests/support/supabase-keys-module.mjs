@@ -25,6 +25,7 @@ const compiled = ts.transpileModule(
 /** The exports of the real shared/supabase-keys.ts, reading `deno.env`. */
 export function supabaseKeysModule(deno) {
   const exports = {};
-  runInNewContext(compiled, { exports, Deno: deno });
+  // Its only import (native-fetch.ts) is there for the deploy tool.
+  runInNewContext(compiled, { exports, require: () => ({}), Deno: deno });
   return exports;
 }

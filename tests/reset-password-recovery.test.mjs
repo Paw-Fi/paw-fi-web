@@ -39,6 +39,7 @@ const compile = (path) => {
 };
 const SOURCES = {
   "@/lib/supabase": "lib/supabase.ts",
+  "@/lib/function-region": "lib/function-region.ts",
   "@/lib/password-recovery": "lib/password-recovery.ts",
   "@/contexts/auth-context": "contexts/auth-context.tsx",
 };
@@ -212,6 +213,7 @@ async function load(tab, address, { page = true, tokenHashes = {} } = {}) {
     const exports = {};
     runInNewContext(compile(path), {
       exports, window, document, URL, URLSearchParams, atob, setTimeout,
+      clearTimeout, fetch, Request,
       console: { log() {}, warn() {}, error() {} },
       require: load,
     });

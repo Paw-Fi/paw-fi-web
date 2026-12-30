@@ -17,22 +17,20 @@ export const liveSuites = {
     "update-wallet", "archive-wallet", "restore-wallet", "delete-wallet",
     "update-expense", "update-wallet-transfer",
     "unconfirm-recurring-occurrence", "skip-recurring-occurrence",
-    "list-expenses", "list-income", "income-summary",
   ],
   "recurring-wallets.local.mjs": [
     "recurring-read", "recurring-lifecycle", "delete-recurring-template", "confirm-recurring-occurrence",
     "update-wallet-balance", "update-wallet-capture-setting",
   ],
   "households.local.mjs": [
-    "households-summary", "households-compute-splits", "households-remind-member", "households-register-device",
+    "households-summary", "households-remind-member", "households-register-device",
     "save-expense", "update-expense", "delete-expense",
   ],
   "database-privileges.local.mjs": [],
   "transactions-journeys.local.mjs": [
-    "acknowledge-income", "confirm-recurring-occurrence", "create-wallet-transfer",
+    "confirm-recurring-occurrence", "create-wallet-transfer",
     "delete-expense", "households-accept-invite", "households-create-invite",
-    "households-summary", "income-summary", "list-expenses",
-    "list-income", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
+    "households-summary", "list-wallets", "manage-user-categories", "save-expense", "save-income", "save-transactions-batch",
     "save-wallet", "update-expense", "update-transactions-batch",
   ],
   "wallets-journeys.local.mjs": [
@@ -62,8 +60,9 @@ export const liveSuites = {
     "save-wallet", "skip-recurring-occurrence", "unconfirm-recurring-occurrence", "update-expense", "update-financial-month-start-day",
   ],
   "spaces-journeys.local.mjs": [
-    "delete-expense", "households-accept-invite", "households-compute-splits", "households-create-invite",
-    "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-wallet", "update-expense",
+    "delete-expense", "households-accept-invite", "households-create-invite",
+    "households-remind-member", "households-summary", "list-wallets", "save-expense", "save-transactions-batch", "save-wallet",
+    "update-expense",
   ],
   "spaces-boundaries.local.mjs": [
     "delete-expense", "delete-wallet", "households-accept-invite", "households-create-invite", "households-revoke-invite",
@@ -85,11 +84,11 @@ export const liveSuites = {
     "update-wallet-capture-setting",
   ],
   "public-growth-content.local.mjs": [
-    "check-user-claim", "sitemap-generator", "pseo-manager",
+    "sitemap-generator", "pseo-manager",
   ],
   "dashboards-and-profiles.local.mjs": ["creator-notification-delivery-health"],
   "edge-error-reporting.local.mjs": ["edge-error-digest"],
-  "merchants-and-categories.local.mjs": ["merchant-user-search", "merchant-logo-bootstrap", "categories"],
+  "merchants-and-categories.local.mjs": ["merchant-user-search", "categories"],
   "invites-and-imports.local.mjs": [
     "households-validate-invite", "households-revoke-invite", "email-import-settings", "email-import-sender-verify",
   ],
@@ -115,7 +114,7 @@ export const liveSuites = {
     "stripe-user-offboarding-cleanup",
     "merchant-resolution-worker", "process-subscription-followup-emails", "send-email", "expense-daily-nudges",
     "pockets-month-review-notifications", "households-process-notifications", "households-send-push-notification",
-    "households-send-nudge", "households-process-invite-reminders",
+    "households-process-invite-reminders",
     "plaid-webhook", "email-import-review-inspect", "reset-financial-storage-cleanup",
     "save-expense", "save-wallet", "households-create-invite", "households-accept-invite", "update-preferred-timezone",
   ],
@@ -127,7 +126,7 @@ export const liveSuites = {
   "qa-wallet-accuracy.local.mjs": [
     "update-preferred-timezone", "save-wallet", "save-expense", "update-wallet-balance", "list-wallets",
     "wallets-overview", "create-wallet-transfer", "delete-wallet-transfer", "update-wallet-transfer",
-    "households-compute-splits", "delete-wallet",
+    "update-expense", "delete-wallet",
   ],
   "qa-installed-clients.local.mjs": [
     "save-wallet", "save-expense", "update-expense", "delete-expense", "list-wallets",
@@ -168,10 +167,10 @@ export const liveSuites = {
   "space-lifecycle-and-reset.local.mjs": [
     "households-create-invite", "households-accept-invite", "update-preferred-currency", "save-wallet",
     "create-wallet-transfer", "save-expense", "save-income", "confirm-recurring-occurrence", "manage-user-categories",
-    "save-transactions-batch", "update-expense", "households-compute-splits", "delete-expense", "list-wallets",
+    "save-transactions-batch", "update-expense", "delete-expense", "list-wallets",
   ],
   "app-start.local.mjs": [
-    "feature-flags-check", "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
+    "update-preferred-currency", "update-preferred-timezone", "update-preferred-language",
     "update-financial-month-start-day", "save-wallet", "list-wallets", "save-expense", "households-create-invite",
     "households-accept-invite",
   ],
@@ -202,13 +201,10 @@ export const isolatedSuites = {
   "tests/public-endpoint-exposure.test.mjs": ["send-email"],
   "tests/email-import-review-submit-handler.test.mjs": ["email-import-review-submit"],
   "tests/stripe-webhook-verification.test.mjs": ["stripe-webhook"],
-  "tests/security-acknowledge-income-handler.test.mjs": ["acknowledge-income"],
-  "tests/security-body-user-endpoints-handler.test.mjs": ["feature-flags-check"],
   "tests/security-bot-link-handler.test.mjs": ["verify-whatsapp-binding", "verify-telegram-binding"],
   "tests/security-preferred-currency-handler.test.mjs": ["update-preferred-currency"],
-  "tests/security-transaction-reads-handler.test.mjs": ["list-expenses"],
   "tests/security-retired-assistant-login.test.mjs": [
-    "list-expenses", "save-expense", "update-expense", "delete-expense",
+    "save-expense", "update-expense", "delete-expense",
   ],
   "tests/save-transactions-batch-privacy-handler.test.mjs": ["save-transactions-batch"],
   "tests/save-replay-after-leaving-handlers.test.mjs": ["save-expense", "save-income"],
@@ -237,7 +233,7 @@ export const isolatedSuites = {
     "households-process-notifications", "households-send-push-notification",
   ],
   "tests/notification-localization.test.mjs": [
-    "households-process-notifications", "households-send-nudge", "households-send-push-notification",
+    "households-process-notifications", "households-send-push-notification",
   ],
   "tests/subscription-founder-followup.test.mjs": ["subscription-founder-followup"],
   "tests/year-in-review-postgres.test.mjs": ["year-review", "year-review-unsubscribe", "year-review-worker"],

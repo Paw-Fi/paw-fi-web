@@ -84,23 +84,15 @@ function database(expenseOwner) {
 }
 
 const ENDPOINTS = {
-  "list-expenses": {
-    // The account a request reads is the one it names, when it may.
-    body: (userId) => ({ userId }),
-    acted(db) {
-      const read = db.client.queries.find((q) => q.table === "expenses");
-      return read ? { as: read.filters.user_id } : null;
-    },
-  },
   "save-expense": {
-    body: () => ({
+    body: {
       amount: 12.5,
       category: "food",
       currency: "USD",
       date: "2026-12-09",
       clientCreatedAt: "2026-12-09T12:00:00+00:00",
       description: "lunch",
-    }),
+    },
     stubs: {
       "shared/household-expense-notifications.ts": {},
       "shared/accounts.ts": { resolveDefaultAccountId: async () => null },
@@ -108,7 +100,7 @@ const ENDPOINTS = {
     acted: (db) => (db.inserts.length ? { as: db.inserts[0].user_id } : null),
   },
   "update-expense": {
-    body: () => ({ expenseId: EXPENSE, updates: { amount_cents: 4400 } }),
+    body: { expenseId: EXPENSE, updates: { amount_cents: 4400 } },
     acted(db) {
       const write = db.client.queries.find((q) =>
         q.table === "expenses" && q.operation === "update"
@@ -117,7 +109,7 @@ const ENDPOINTS = {
     },
   },
   "delete-expense": {
-    body: () => ({ expenseId: EXPENSE }),
+    body: { expenseId: EXPENSE },
     acted(db) {
       const call = db.client.rpcCalls.find((c) => c.name === "soft_delete_expenses_v1");
       return call ? { as: "the owner of the expense" } : null;
@@ -139,7 +131,7 @@ for (const [name, endpoint] of Object.entries(ENDPOINTS)) {
   test(`${name}: a request with only the retired assistant's header is refused, and no account is made`, async () => {
     for (const headers of RETIRED_HEADERS) {
       // The stored expense is the guest's: nothing of it is read or changed.
-      const { db, result, acted } = await run(GUEST, endpoint.body(GUEST), headers);
+      const { db, result, acted } = await run(GUEST, endpoint.body, headers);
       const what = `${JSON.stringify(headers)} ${JSON.stringify(result.body)}`;
       assert.equal(result.status, 401, what);
       assert.equal(acted, null, what);
@@ -156,7 +148,7 @@ for (const [name, endpoint] of Object.entries(ENDPOINTS)) {
   test(`${name}: the header does not change who a signed-in user is`, async () => {
     for (const retired of RETIRED_HEADERS) {
       const headers = { ...sessionHeaders(TOKEN), ...retired };
-      const { db, result, acted } = await run(USER, endpoint.body(USER), headers);
+      const { db, result, acted } = await run(USER, endpoint.body, headers);
       const what = `${JSON.stringify(retired)} ${JSON.stringify(result.body)}`;
       assert.equal(result.status, 200, what);
       assert.ok(acted, what);

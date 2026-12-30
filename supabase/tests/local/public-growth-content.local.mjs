@@ -2,28 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { client } from "./actors.mjs";
-import { actor, call, literal, ok, refused, sql, sqlJson } from "./edge-http.mjs";
+import { actor, call, literal, ok, sql, sqlJson } from "./edge-http.mjs";
 
-// Public website endpoints: claim status and SEO content. They
-// run with the service role, so each check also reads the rows they write
-// directly.
-const syntheticEmail = (label) => `qa-${label}-${randomUUID()}@example.test`;
-
-test("contracts: check-user-claim reads only the caller's early-access claim", { timeout: 60_000 }, async () => {
-  const claimant = await actor();
-  const other = await actor();
-
-  assert.deepEqual(await ok(claimant, "check-user-claim", undefined, { method: "GET" }), { hasClaimed: false });
-  // Claims are written by the retired Web early-access form; seed one directly.
-  await sql(`insert into public.early_access_claims (email, user_id, first_name)
-    values (${literal(claimant.email)}, ${literal(claimant.id)}, 'Synthetic')`);
-  assert.deepEqual(await ok(claimant, "check-user-claim", undefined, { method: "GET" }), { hasClaimed: true });
-  assert.deepEqual(await ok(other, "check-user-claim", undefined, { method: "GET" }), { hasClaimed: false },
-    "another account's claim is never reported for the caller");
-
-  assert.equal((await call(null, "check-user-claim", undefined, { method: "GET" })).status, 401);
-  assert.equal((await call(claimant, "check-user-claim", {})).status, 405);
-});
+// Public website endpoints for SEO content. They run with the service role, so
+// each check also reads the rows directly.
 
 test("contracts: sitemap-generator and pseo-manager publish only stored SEO pages and stay read-only", { timeout: 60_000 }, async () => {
   // SEO pages are authored by Moneko staff; no app user may write them.

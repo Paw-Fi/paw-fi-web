@@ -241,7 +241,7 @@ test("regression: webhook syncs post pending charges in place, apply edits and r
   assert.equal((await webhookEvents(item)).length, 2);
   assert.deepEqual((await jobs(connectionId)).map(({ status, trigger_source: source }) => [status, source]),
     [["completed", "initial_sync"], ["pending", "plaid_transactions_webhook"]]);
-  assert.equal((await connectionRow(connectionId)).needs_resync, true);
+  assert.equal((await connectionRow(connectionId)).needs_resync, false, "the job that has not begun sees this news too");
 
   await drainJobs(connectionId);
   const after = await plaidRows(owner.id);
@@ -253,15 +253,12 @@ test("regression: webhook syncs post pending charges in place, apply edits and r
   assert.deepEqual([rows.b1.id, rows.b1.cents], [before.b1.id, 2600]);
   assert.deepEqual([rows.b3.id, rows.b3.deleted, rows.b3.deleted_reason], [before.b3.id, true, "provider_removed"]);
   const connection = await connectionRow(connectionId);
-  // One batch for the three deliveries. The re-signed delivery is deferred and
-  // the link keeps needs_resync for the scheduler's recovery sweep: the
-  // processor's immediate follow-up job is deduplicated against the job it is
-  // still running (bank-sync-processor/index.ts, see the QA report).
-  assert.deepEqual([connection.cursor, connection.cursor_generation, connection.needs_resync], [item.cursorAt(2), 2, true]);
+  // One batch for the three deliveries, and nothing left to do.
+  assert.deepEqual([connection.cursor, connection.cursor_generation, connection.needs_resync], [item.cursorAt(2), 2, false]);
   assert.deepEqual((await jobs(connectionId)).map(({ status, trigger_source: source }) => [status, source]), [
     ["completed", "initial_sync"], ["completed", "plaid_transactions_webhook"],
   ]);
-  assert.deepEqual((await webhookEvents(item)).map(({ processed }) => processed), [true, false]);
+  assert.deepEqual((await webhookEvents(item)).map(({ processed }) => processed), [true, true]);
 
   // Devices pulling deltas get the edited and posted rows and the removal.
   const delta = await pull(horizon);
@@ -277,6 +274,61 @@ test("regression: webhook syncs post pending charges in place, apply edits and r
   await drainJobs(connectionId);
   assert.equal((await connectionRow(connectionId)).historical, "true");
   assert.deepEqual(await plaidRows(owner.id), after);
+});
+
+test("regression: news that arrives while a link syncs leads to one more sync, and a link without news is left alone", { timeout: 300_000 }, async () => {
+  const owner = await actor();
+  await grantPlus(owner.id);
+  const { item, chk, connectionId } = await linkedRows(owner, ["q1"]);
+  const reads = () => item.calls("/transactions/sync").length;
+  const scheduler = async () => {
+    await ok(null, "bank-sync-processor", {}, internal());
+    await drainJobs(connectionId);
+  };
+  const states = async () => (await jobs(connectionId)).map(({ status, trigger_source: source }) => [status, source]);
+
+  // q2 is stored and the job still runs when Plaid reports q3.
+  item.page({ added: [spend("q2", chk, 12, day(4), groceries)] });
+  assert.equal((await deliver(transactionsWebhook(item))).status, 200);
+  const before = reads();
+  const gate = item.hold("/transactions/recurring/get");
+  const running = drainJobs(connectionId);
+  await gate.reached;
+  try {
+    assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["q1", "q2"]);
+    item.page({ added: [spend("q3", chk, 13, day(5), groceries)] });
+    assert.equal((await deliver(transactionsWebhook(item))).status, 200);
+    assert.equal((await connectionRow(connectionId)).needs_resync, true);
+  } finally {
+    gate.release();
+  }
+  await running;
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["q1", "q2", "q3"]);
+  assert.deepEqual(await states(), [
+    ["completed", "initial_sync"], ["completed", "plaid_transactions_webhook"], ["completed", "post_processing_resync"],
+  ]);
+  assert.equal((await connectionRow(connectionId)).needs_resync, false);
+  assert.equal(reads(), before + 2);
+
+  // The scheduler leaves the link alone until Plaid reports something ...
+  for (let run = 0; run < 3; run += 1) await scheduler();
+  assert.equal(reads(), before + 2);
+
+  // ... or it was not read for a day, because a notice can get lost.
+  item.page({ added: [spend("q4", chk, 14, day(6), groceries)] });
+  await sql(`update public.bank_connections set last_successful_sync_at = now() - interval '25 hours' where id = ${literal(connectionId)}`);
+  await scheduler();
+  assert.deepEqual(visibleTxns(await plaidRows(owner.id)), ["q1", "q2", "q3", "q4"]);
+  assert.deepEqual((await states()).at(-1), ["completed", "scheduled_recovery"]);
+  await scheduler();
+  assert.equal(reads(), before + 3);
+
+  // The notice that met the running job is worked off by itself.
+  await sql(`update public.bank_webhook_events set next_attempt_at = now()
+    where provider_item_id = ${literal(item.itemId)} and processed_at is null`);
+  await scheduler();
+  assert.deepEqual((await webhookEvents(item)).map(({ processed }) => processed), [true, true]);
+  assert.equal((await connectionRow(connectionId)).needs_resync, false);
 });
 
 test("regression: an interrupted Plaid pagination persists nothing and a retry converges exactly once", { timeout: 300_000 }, async () => {
@@ -786,12 +838,13 @@ test("regression: archiving a bank-linked wallet does not stop the refresh of it
   await grantPlus(owner.id);
   const { item, chk, connectionId, linked } = await linkedRows(owner, ["g1", "g2", "g3", "g4"], () => gym, (index) => daysAgo(95 - 30 * index));
   assert.equal((await syncSummary(connectionId)).status, "succeeded");
-  const series = () => sqlJson(`select id, account_id, deleted_reason from public.expenses where user_id = ${literal(owner.id)}
+  const series = () => sqlJson(`select id, account_id, deleted_reason, idempotency_key as key from public.expenses where user_id = ${literal(owner.id)}
     and is_recurring and idempotency_key like 'bank-recurring:v1:pattern:%'`);
   const pending = async () => (await sqlJson(`select plaid_recurring_refresh_pending as pending from public.bank_connections
     where id = ${literal(connectionId)}`))[0].pending;
   const [detected, ...more] = await series();
   assert.deepEqual([more.length, detected?.account_id, detected?.deleted_reason, await pending()], [0, linked, null, false]);
+  assert(detected.key.includes("|fitness & gym|"), "the key names the category of the bank's code, as in every release before");
   await ok(owner, "archive-wallet", { accountId: linked });
   item.page({ added: [spend("g5", chk, 12, daysAgo(1), groceries)] });
   assert.equal((await syncSummary(connectionId)).status, "succeeded");

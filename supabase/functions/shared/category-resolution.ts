@@ -32,7 +32,6 @@ import {
   getSupportedIncomeCategories,
   sanitizeCategoryName,
 } from "./category-colors.ts";
-import { isGenericAiCategory } from "./ai-category-policy.ts";
 import {
   type CategoryResolution,
   isCategoryResolverEnabledFor,
@@ -99,37 +98,6 @@ export async function isAvailableModelCategory(
       (row) => row.transaction_type === type && row.category_name === category,
     )
   );
-}
-
-/** Keep only usable upstream labels; user remaps still run exactly once. */
-export function resolveCategoryHint(params: {
-  hint: unknown;
-  transactionType: "expense" | "income";
-  ctx: CategoryContext;
-  explicitRemapOnly?: boolean;
-}): string | null {
-  if (typeof params.hint !== "string" || !params.hint.trim()) return null;
-  const source = normalizeStoredUserCategory(params.hint);
-  const allowed =
-    params.transactionType === "income"
-      ? params.ctx.allowedIncomeSet
-      : params.ctx.allowedExpenseSet;
-  const remapped = applyCategoryRemap({
-    categoryName: source,
-    transactionType: params.transactionType,
-    remaps: params.ctx.remaps,
-    allowedExpenseCategories:
-      params.ctx.supportedExpenseSet ?? params.ctx.allowedExpenseSet,
-    allowedIncomeCategories:
-      params.ctx.supportedIncomeSet ?? params.ctx.allowedIncomeSet,
-  });
-  if (remapped !== source) return source;
-  if (params.explicitRemapOnly) return null;
-  return allowed.has(source) &&
-    isAutomaticCategoryInContext(params.ctx, source, params.transactionType) &&
-    !isGenericAiCategory(source)
-    ? source
-    : null;
 }
 
 /**

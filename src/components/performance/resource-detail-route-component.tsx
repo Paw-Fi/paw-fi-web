@@ -1,11 +1,11 @@
 "use client";
 
-import { motion } from "framer-motion";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { HomeHeader } from "@/components/index/header";
 import { Route } from "@/routes/resources/$resourceId";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Entrance } from "@/components/ui/entrance";
 import { Link } from "@tanstack/react-router";
 import { Footer } from "@/components/homepage/footer";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -20,25 +20,16 @@ export function ResourceDetailRouteComponent() {
     <AmbientHaloLayout>
       <HomeHeader />
       <div className="mx-auto mt-24 max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
-        <motion.div
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5 }}
-          className="mb-8"
-        >
+        <Entrance x={-20} duration={0.5} className="mb-8">
           <Button variant="ghost" asChild className="mb-4">
             <Link to="/resources">
               <FontAwesomeIcon icon={faArrowLeft} className="mr-2" />
               {t("back_to_resources")}
             </Link>
           </Button>
-        </motion.div>
+        </Entrance>
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
+        <Entrance y={20} duration={0.5}>
           <div className="mb-6 flex flex-wrap items-center gap-4">
             <Badge variant="secondary" className="bg-primary/10 text-primary border-none text-sm px-3 py-1">
               {resource.category}
@@ -68,7 +59,7 @@ export function ResourceDetailRouteComponent() {
               </a>
             </Button>
           </div>
-        </motion.div>
+        </Entrance>
       </div>
       <Footer />
     </AmbientHaloLayout>

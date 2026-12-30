@@ -487,22 +487,6 @@ export function setActiveTransactionContext(
   };
 }
 
-/**
- * Clears the active transaction context from session state.
- */
-export function clearActiveTransactionContext(
-  state: SessionState | null,
-): SessionState {
-  const base = normalizeSessionState(state);
-  if (!base.moneko_state?.active_transaction) return base;
-  const { active_transaction: _active, ...rest } = base.moneko_state;
-  if (Object.keys(rest).length === 0) {
-    const { moneko_state: _state, ...withoutState } = base;
-    return withoutState;
-  }
-  return { ...base, moneko_state: rest };
-}
-
 export function normalizeMatchString(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }

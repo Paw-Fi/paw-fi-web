@@ -61,23 +61,6 @@ export function formatDateInTimeZone(
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
-export function formatMonthStartInTimeZone(
-  tz: string | null | undefined,
-  date = new Date(),
-): string {
-  const { year, month } = getDatePartsInTimeZone(tz, date);
-  return `${year}-${pad2(month)}-01`;
-}
-
-export function nextMonthStart(dateStr: string): string {
-  const [yearStr, monthStr] = dateStr.split("-").slice(0, 2);
-  const year = Number(yearStr);
-  const month = Number(monthStr) - 1;
-  const dt = new Date(Date.UTC(year, month, 1));
-  dt.setUTCMonth(dt.getUTCMonth() + 1);
-  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-01`;
-}
-
 function recurrenceRuleRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return { ...(value as Record<string, unknown>) };

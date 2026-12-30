@@ -1,8 +1,3 @@
-import {
-  type LocalizedEmailContent,
-  withEmailLocalization,
-} from "../shared/automated-email-localization.ts";
-import { createEmailTranslator } from "../shared/automated-email-localization.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders } from "../shared/cors.ts";
@@ -12,18 +7,12 @@ import {
 } from "../shared/edge-error-alert.ts";
 import { recordEdgeErrorAffectedUser } from "../shared/edge-error-request-scope.ts";
 import { sendEmail } from "../shared/email-service.ts";
-import { htmlToText } from "../shared/email-html-to-text.ts";
-import {
-  baseTemplate,
-  mobileDownloadCtasHtml,
-  renderFooter,
-} from "../shared/email-layout.ts";
-import { escapeHtml, sanitizeSubject } from "../shared/email-utils.ts";
 import {
   hasActiveHouseholdSubscriptionAccess,
   hasReachedHouseholdSubscriptionGrantLimit,
   HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT,
 } from "../shared/household-subscription-sharing.ts";
+import { afterAnswer } from "../shared/round-trips.ts";
 import { resolveUserDisplayName } from "../shared/user-display-name.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
@@ -41,6 +30,14 @@ interface AcceptInviteResponse {
   household_id?: string;
   member_id?: string;
   error?: string;
+}
+
+/** The new member uses the Plus access of the Space's owner. */
+interface SharedAccess {
+  plan: string | null;
+  grantOwnerUserId: string;
+  /** Before this member. */
+  grantedUserCount: number;
 }
 
 interface SubscriptionBindingEmailContext {
@@ -194,11 +191,17 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
     };
     const newMember = { id: acceptance.member_id };
     const inviterUserId = acceptance.inviter_id ?? null;
+    const readSpace = () =>
+      supabase
+        .from("households")
+        .select("name, owner_id")
+        .eq("id", invite.household_id)
+        .single();
 
     // The Space's own currency applies on its screens. The new member's personal
     // currency stays unset until they choose one.
-    let subscriptionBindingEmailContext: SubscriptionBindingEmailContext | null =
-      null;
+    let space: { name: string | null; owner_id: string } | null = null;
+    let sharedAccess: SharedAccess | null = null;
 
     // 3. Bind user to household owner's subscription if applicable
     console.log(
@@ -207,11 +210,8 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
 
     try {
       // Get household owner to check their subscription
-      const { data: household, error: householdError } = await supabase
-        .from("households")
-        .select("owner_id")
-        .eq("id", invite.household_id)
-        .single();
+      const { data: household, error: householdError } = await readSpace();
+      space = household;
 
       if (householdError || !household) {
         console.error(
@@ -277,20 +277,22 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
             const subscriptionGrantOwnerId =
               ownerSub.bound_to_user_id ?? household.owner_id;
 
-            const { count: grantedUserCount, error: grantCountError } =
-              await supabase
+            const [
+              { count: grantedUserCount, error: grantCountError },
+              { data: existingGrantedSub, error: existingGrantError },
+            ] = await Promise.all([
+              supabase
                 .from("subscriptions")
                 .select("id", { count: "exact", head: true })
                 .eq("bound_to_user_id", subscriptionGrantOwnerId)
-                .neq("user_id", user.id);
-
-            const { data: existingGrantedSub, error: existingGrantError } =
-              await supabase
+                .neq("user_id", user.id),
+              supabase
                 .from("subscriptions")
                 .select("id")
                 .eq("user_id", user.id)
                 .eq("bound_to_user_id", subscriptionGrantOwnerId)
-                .maybeSingle();
+                .maybeSingle(),
+            ]);
 
             if (grantCountError) {
               console.error(
@@ -363,69 +365,11 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
                   `✅ [accept-invite] User ${user.id} successfully bound to household subscription`,
                 );
 
-                // Verify the binding by checking if subscription was created
-                const { data: newSubCheck } = await supabase
-                  .from("subscriptions")
-                  .select(
-                    "plan, status, bound_to_user_id, bound_to_household_id, stripe_customer_id, billing_interval, current_period_end, trial_start, trial_end",
-                  )
-                  .eq("user_id", user.id)
-                  .maybeSingle();
-
-                if (newSubCheck) {
-                  const { count: updatedGrantedUserCount } = await supabase
-                    .from("subscriptions")
-                    .select("id", { count: "exact", head: true })
-                    .eq("bound_to_user_id", subscriptionGrantOwnerId);
-                  const safeGrantedUserCount = Math.min(
-                    updatedGrantedUserCount ?? (grantedUserCount ?? 0) + 1,
-                    HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT,
-                  );
-
-                  if (inviterUserId === subscriptionGrantOwnerId) {
-                    subscriptionBindingEmailContext = {
-                      plan: String(newSubCheck.plan ?? ownerSub.plan ?? "plus"),
-                      grantOwnerUserId: subscriptionGrantOwnerId,
-                      grantedUserCount: safeGrantedUserCount,
-                      remainingGrantCount: Math.max(
-                        HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT -
-                          safeGrantedUserCount,
-                        0,
-                      ),
-                      isOwnerTrialing:
-                        String(newSubCheck.status).toLowerCase() === "trialing",
-                    };
-                  } else {
-                    console.log(
-                      "[accept-invite] Skipping subscription binding emails because grant owner is not inviter",
-                    );
-                  }
-
-                  console.log(
-                    "[accept-invite] ✅ Verification - Bound subscription created:",
-                    {
-                      plan: newSubCheck.plan,
-                      status: newSubCheck.status,
-                      bound_to_user_id: newSubCheck.bound_to_user_id,
-                      bound_to_household_id: newSubCheck.bound_to_household_id,
-                      stripe_customer_id: newSubCheck.stripe_customer_id,
-                      billing_interval: newSubCheck.billing_interval,
-                      trial_start: newSubCheck.trial_start,
-                      trial_end: newSubCheck.trial_end,
-                      current_period_end: newSubCheck.current_period_end,
-                    },
-                  );
-                } else {
-                  console.warn(
-                    "[accept-invite] WARNING: RPC returned true but no subscription found!",
-                  );
-                  await reportSubscriptionBindingFailure(
-                    new Error("Bound subscription not found after binding"),
-                    "verify_binding",
-                    user.id,
-                    invite.id,
-                  );
-                }
+                sharedAccess = {
+                  plan: ownerSub.plan,
+                  grantOwnerUserId: subscriptionGrantOwnerId,
+                  grantedUserCount: grantedUserCount ?? 0,
+                };
               } else {
                 console.log(
                   `ℹ️  [accept-invite] RPC returned false - no binding created`,
@@ -455,185 +399,200 @@ serve(withEdgeErrorReporting("households-accept-invite", async (req) => {
       );
     }
 
-    // 4. Notify ALL household members about new member joining
-    console.log("[accept-invite] Step 4: Preparing notifications");
+    // 4. Joining doesn't need the rest, so it runs after the answer: telling
+    // ALL household members, then the mails.
+    await afterAnswer("households-accept-invite", async () => {
+      try {
+        console.log("[accept-invite] Step 4: Preparing notifications");
 
-    // Get household name
-    const { data: household, error: householdNameError } = await supabase
-      .from("households")
-      .select("name, owner_id")
-      .eq("id", invite.household_id)
-      .single();
+        const [
+          { data: household, error: householdNameError },
+          { data: joiningUser, error: userError },
+          { data: allMembers, error: membersError },
+        ] = await Promise.all([
+          space ? { data: space, error: null } : readSpace(),
+          supabase
+            .from("users")
+            .select("id, email, full_name")
+            .eq("id", user.id)
+            .single(),
+          supabase
+            .from("household_members")
+            .select("user_id")
+            .eq("household_id", invite.household_id),
+        ]);
 
-    if (householdNameError) {
-      console.error(
-        "[accept-invite] Error fetching household name:",
-        householdNameError,
-      );
-    }
+        if (householdNameError) {
+          console.error(
+            "[accept-invite] Error fetching household name:",
+            householdNameError,
+          );
+        }
 
-    // Get joining member's full name from users table
-    const { data: joiningUser, error: userError } = await supabase
-      .from("users")
-      .select("id, email, full_name")
-      .eq("id", user.id)
-      .single();
+        if (userError) {
+          console.error(
+            "[accept-invite] Error fetching joining user data:",
+            userError,
+          );
+        }
 
-    if (userError) {
-      console.error(
-        "[accept-invite] Error fetching joining user data:",
-        userError,
-      );
-    }
+        // Determine member name (prefer full_name, fallback to email local part)
+        let memberName = joiningUser?.full_name?.trim();
+        if (!memberName || memberName === "") {
+          const email = joiningUser?.email || user.email;
+          memberName = email ? email.split("@")[0] : "Someone";
+        }
 
-    // Determine member name (prefer full_name, fallback to email local part)
-    let memberName = joiningUser?.full_name?.trim();
-    if (!memberName || memberName === "") {
-      const email = joiningUser?.email || user.email;
-      memberName = email ? email.split("@")[0] : "Someone";
-    }
+        console.log("[accept-invite] Joining member name:", memberName);
 
-    console.log("[accept-invite] Joining member name:", memberName);
+        if (membersError) {
+          console.error(
+            "[accept-invite] Error fetching household members:",
+            membersError,
+          );
+          // Existing members are not told about the new member.
+          await reportEdgeFunctionError({
+            functionName: "households-accept-invite",
+            error: membersError,
+            code: "MEMBER_JOINED_NOTIFICATION_FAILED",
+            phase: "load_members_for_notifications",
+            persistence: "not_persisted",
+            userId: user.id,
+            context: { inviteId: invite.id },
+          });
+        }
 
-    if (subscriptionBindingEmailContext) {
-      await sendSubscriptionBindingEmails({
-        inviterUserId,
-        inviteeEmail: joiningUser?.email || user.email || null,
-        inviteeName: memberName,
-        householdName: household?.name || "your household",
-        binding: subscriptionBindingEmailContext,
-      });
-    }
+        const notifications: Array<{
+          household_id: string;
+          user_id: string;
+          event_type: string;
+          payload: Record<string, any>;
+          is_sent: boolean;
+        }> = [];
 
-    // Get all household members for member_joined notification
-    const { data: allMembers, error: membersError } = await supabase
-      .from("household_members")
-      .select("user_id")
-      .eq("household_id", invite.household_id);
+        // 4a. Create member_joined notifications for all existing members (exclude new member)
+        if (allMembers && allMembers.length > 0) {
+          const memberJoinedPayload = {
+            member_id: newMember.id,
+            member_email: user.email,
+            member_name: memberName,
+            household_id: invite.household_id,
+            household_name: household?.name || "your household",
+          };
 
-    if (membersError) {
-      console.error(
-        "[accept-invite] Error fetching household members:",
-        membersError,
-      );
-      // Existing members are not told about the new member.
-      await reportEdgeFunctionError({
-        functionName: "households-accept-invite",
-        error: membersError,
-        code: "MEMBER_JOINED_NOTIFICATION_FAILED",
-        phase: "load_members_for_notifications",
-        persistence: "not_persisted",
-        userId: user.id,
-        context: { inviteId: invite.id },
-      });
-    }
+          const memberJoinedEvents = allMembers
+            .filter((m) => m.user_id !== user.id && m.user_id !== inviterUserId)
+            .map((member) => ({
+              household_id: invite.household_id,
+              user_id: member.user_id,
+              event_type: "member_joined",
+              payload: memberJoinedPayload,
+              is_sent: false,
+            }));
 
-    const notifications: Array<{
-      household_id: string;
-      user_id: string;
-      event_type: string;
-      payload: Record<string, any>;
-      is_sent: boolean;
-    }> = [];
+          notifications.push(...memberJoinedEvents);
+          console.log(
+            `[accept-invite] Prepared ${memberJoinedEvents.length} member_joined notifications`,
+          );
+        }
 
-    // 4a. Create member_joined notifications for all existing members (exclude new member)
-    if (allMembers && allMembers.length > 0) {
-      const memberJoinedPayload = {
-        member_id: newMember.id,
-        member_email: user.email,
-        member_name: memberName,
-        household_id: invite.household_id,
-        household_name: household?.name || "your household",
-      };
+        // 4b. Create invite_accepted notification for the inviter (if not the new member)
+        if (inviterUserId && inviterUserId !== user.id) {
+          const inviteAcceptedPayload = {
+            invite_id: invite.id,
+            member_id: newMember.id,
+            member_email: user.email,
+            member_name: memberName,
+            household_id: invite.household_id,
+            household_name: household?.name || "your household",
+            inviter_user_id: inviterUserId,
+          };
 
-      const memberJoinedEvents = allMembers
-        .filter((m) => m.user_id !== user.id && m.user_id !== inviterUserId)
-        .map((member) => ({
-          household_id: invite.household_id,
-          user_id: member.user_id,
-          event_type: "member_joined",
-          payload: memberJoinedPayload,
-          is_sent: false,
-        }));
+          notifications.push({
+            household_id: invite.household_id,
+            user_id: inviterUserId,
+            event_type: "invite_accepted",
+            payload: inviteAcceptedPayload,
+            is_sent: false,
+          });
 
-      notifications.push(...memberJoinedEvents);
-      console.log(
-        `[accept-invite] Prepared ${memberJoinedEvents.length} member_joined notifications`,
-      );
-    }
+          console.log(
+            `[accept-invite] Prepared invite_accepted notification for inviter ${inviterUserId}`,
+          );
+        }
 
-    // 4b. Create invite_accepted notification for the inviter (if not the new member)
-    if (inviterUserId && inviterUserId !== user.id) {
-      const inviteAcceptedPayload = {
-        invite_id: invite.id,
-        member_id: newMember.id,
-        member_email: user.email,
-        member_name: memberName,
-        household_id: invite.household_id,
-        household_name: household?.name || "your household",
-        inviter_user_id: inviterUserId,
-      };
+        // 4c. Insert all notifications with error handling
+        if (notifications.length > 0) {
+          console.log(
+            `[accept-invite] Inserting ${notifications.length} total notifications into notification_events table`,
+          );
 
-      notifications.push({
-        household_id: invite.household_id,
-        user_id: inviterUserId,
-        event_type: "invite_accepted",
-        payload: inviteAcceptedPayload,
-        is_sent: false,
-      });
+          const { data: insertedEvents, error: notificationError } = await supabase
+            .from("notification_events")
+            .insert(notifications)
+            .select();
 
-      console.log(
-        `[accept-invite] Prepared invite_accepted notification for inviter ${inviterUserId}`,
-      );
-    }
+          if (notificationError) {
+            console.error(
+              "[accept-invite] ❌ CRITICAL: Failed to insert notification events!",
+            );
+            console.error("[accept-invite] Error:", notificationError);
+            console.error("[accept-invite] Error details:", {
+              message: notificationError.message,
+              code: notificationError.code,
+              details: notificationError.details,
+              hint: notificationError.hint,
+            });
+            // Don't fail the invite acceptance, but record it for investigation
+            await reportEdgeFunctionError({
+              functionName: "households-accept-invite",
+              error: notificationError,
+              code: "MEMBER_JOINED_NOTIFICATION_FAILED",
+              phase: "insert_notifications",
+              persistence: "not_persisted",
+              userId: user.id,
+              context: {
+                inviteId: invite.id,
+                notificationCount: notifications.length,
+              },
+            });
+          } else {
+            console.log(
+              `[accept-invite] ✅ Successfully inserted ${
+                insertedEvents?.length || 0
+              } notification events`,
+            );
+          }
+        } else {
+          console.log(
+            "[accept-invite] No notifications to send (possibly inviting self or no other members)",
+          );
+        }
 
-    // 4c. Insert all notifications with error handling
-    if (notifications.length > 0) {
-      console.log(
-        `[accept-invite] Inserting ${notifications.length} total notifications into notification_events table`,
-      );
-
-      const { data: insertedEvents, error: notificationError } = await supabase
-        .from("notification_events")
-        .insert(notifications)
-        .select();
-
-      if (notificationError) {
-        console.error(
-          "[accept-invite] ❌ CRITICAL: Failed to insert notification events!",
-        );
-        console.error("[accept-invite] Error:", notificationError);
-        console.error("[accept-invite] Error details:", {
-          message: notificationError.message,
-          code: notificationError.code,
-          details: notificationError.details,
-          hint: notificationError.hint,
-        });
-        // Don't fail the invite acceptance, but record it for investigation
+        // 5. Two mails, one after the other, about the shared subscription
+        const binding = sharedAccess &&
+          (await checkSharedAccess(sharedAccess, user.id, invite.id, inviterUserId));
+        if (binding) {
+          await sendSubscriptionBindingEmails({
+            inviterUserId,
+            inviteeEmail: joiningUser?.email || user.email || null,
+            inviteeName: memberName,
+            householdName: household?.name || "your household",
+            binding,
+          });
+        }
+      } catch (error) {
         await reportEdgeFunctionError({
           functionName: "households-accept-invite",
-          error: notificationError,
-          code: "MEMBER_JOINED_NOTIFICATION_FAILED",
-          phase: "insert_notifications",
-          persistence: "not_persisted",
+          error,
+          code: "UNHANDLED_EXCEPTION",
+          phase: "after_answer",
+          persistence: "unknown",
           userId: user.id,
-          context: {
-            inviteId: invite.id,
-            notificationCount: notifications.length,
-          },
+          context: { inviteId: invite.id },
         });
-      } else {
-        console.log(
-          `[accept-invite] ✅ Successfully inserted ${
-            insertedEvents?.length || 0
-          } notification events`,
-        );
       }
-    } else {
-      console.log(
-        "[accept-invite] No notifications to send (possibly inviting self or no other members)",
-      );
-    }
+    });
 
     const response: AcceptInviteResponse = {
       success: true,
@@ -682,6 +641,67 @@ async function reportSubscriptionBindingFailure(
   });
 }
 
+/** Verifies the new subscription row; returns what the mails say about it. */
+async function checkSharedAccess(
+  access: SharedAccess,
+  userId: string,
+  inviteId: string,
+  inviterUserId: string | null,
+): Promise<SubscriptionBindingEmailContext | null> {
+  const [{ data: newSubCheck }, { count: updatedGrantedUserCount }] =
+    await Promise.all([
+      supabase
+        .from("subscriptions")
+        .select(
+          "plan, status, bound_to_user_id, bound_to_household_id, stripe_customer_id, billing_interval, current_period_end, trial_start, trial_end",
+        )
+        .eq("user_id", userId)
+        .maybeSingle(),
+      supabase
+        .from("subscriptions")
+        .select("id", { count: "exact", head: true })
+        .eq("bound_to_user_id", access.grantOwnerUserId),
+    ]);
+
+  if (!newSubCheck) {
+    console.warn(
+      "[accept-invite] WARNING: RPC returned true but no subscription found!",
+    );
+    await reportSubscriptionBindingFailure(
+      new Error("Bound subscription not found after binding"),
+      "verify_binding",
+      userId,
+      inviteId,
+    );
+    return null;
+  }
+  console.log(
+    "[accept-invite] ✅ Verification - Bound subscription created:",
+    newSubCheck,
+  );
+  if (inviterUserId !== access.grantOwnerUserId) {
+    console.log(
+      "[accept-invite] Skipping subscription binding emails because grant owner is not inviter",
+    );
+    return null;
+  }
+
+  const grantedUserCount = Math.min(
+    updatedGrantedUserCount ?? access.grantedUserCount + 1,
+    HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT,
+  );
+  return {
+    plan: String(newSubCheck.plan ?? access.plan ?? "plus"),
+    grantOwnerUserId: access.grantOwnerUserId,
+    grantedUserCount,
+    remainingGrantCount: Math.max(
+      HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT - grantedUserCount,
+      0,
+    ),
+    isOwnerTrialing: String(newSubCheck.status).toLowerCase() === "trialing",
+  };
+}
+
 async function sendSubscriptionBindingEmails(params: {
   inviterUserId: string | null;
   inviteeEmail: string | null;
@@ -692,6 +712,10 @@ async function sendSubscriptionBindingEmails(params: {
   const planName = formatPlanName(params.binding.plan);
 
   try {
+    const {
+      buildInviteeSubscriptionBindingEmail,
+      buildInviterSubscriptionBindingEmail,
+    } = await import("./subscription-binding-emails.ts");
     const [inviterProfileResult, grantOwnerProfileResult, inviterAuthResult] =
       await Promise.all([
         params.inviterUserId
@@ -789,118 +813,6 @@ async function sendSubscriptionBindingEmails(params: {
       error,
     );
   }
-}
-
-function buildInviterSubscriptionBindingEmail(data: {
-  inviterName: string;
-  inviteeName: string;
-  householdName: string;
-  planName: string;
-  grantedUserCount: number;
-  remainingGrantCount: number;
-  grantOwnerName: string;
-  isInviterGrantOwner: boolean;
-  isOwnerTrialing: boolean;
-}, language = "en"): LocalizedEmailContent {
-  const { t, h } = createEmailTranslator(language);
-
-  const ownershipText = data.isInviterGrantOwner
-    ? t("your subscription")
-    : t`${escapeHtml(data.grantOwnerName)}'s subscription`;
-  const remainingText = data.remainingGrantCount === 1
-    ? t("1 more person")
-    : t`${data.remainingGrantCount} more people`;
-  const content = h`
-    <h1 class="title">${escapeHtml(data.inviteeName)} joined ${
-    escapeHtml(
-      data.householdName,
-    )
-  }</h1>
-    <p class="subtitle">${escapeHtml(data.inviteeName)} now has ${
-    escapeHtml(
-      data.planName,
-    )
-  } access through ${ownershipText}.</p>
-    <p>Your Space is using <strong>${data.grantedUserCount}/${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT}</strong> shared subscription seats.</p>
-    <p>You can still share subscription access with <strong>${
-    escapeHtml(
-      remainingText,
-    )
-  }</strong> on the current plan.</p>
-    ${
-    data.isOwnerTrialing
-      ? h`
-      <p>${
-        escapeHtml(data.inviteeName)
-      }'s subscription is linked to yours. When you upgrade to Moneko Plus, they'll automatically share your upgraded plan.</p>
-    `
-      : ""
-  }
-    <hr style="border: none; border-top: 1px solid #E5E7EB; margin: 28px 0;" />
-    <p><strong>FAQ: What if I invite more than ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT} users?</strong></p>
-    <p>You can invite unlimited people to your Space, but only ${HOUSEHOLD_SUBSCRIPTION_GRANT_LIMIT} users can share subscription access with your current plan. Additional members can still join the Space; they just keep their own subscription status.</p>
-    <p>The Moneko Team</p>
-  `;
-
-  return withEmailLocalization({
-    html: baseTemplate(
-      content,
-      renderFooter({
-        customReason: t(
-          "You're receiving this email because a new member joined your Space and received shared subscription access.",
-        ),
-      }, language),
-      language,
-    ),
-    text: htmlToText(content),
-    subject: sanitizeSubject(
-      t`${data.inviteeName} joined ${data.householdName} on Moneko`,
-    ),
-  }, (locale) => buildInviterSubscriptionBindingEmail(data, locale));
-}
-
-function buildInviteeSubscriptionBindingEmail(data: {
-  inviteeName: string;
-  householdName: string;
-  planName: string;
-  grantOwnerName: string;
-}, language = "en"): LocalizedEmailContent {
-  const { t, h } = createEmailTranslator(language);
-
-  const content = h`
-    <h1 class="title">Your ${escapeHtml(data.planName)} access is ready</h1>
-    <p class="subtitle">Hi ${
-    escapeHtml(
-      data.inviteeName,
-    )
-  }, your subscription access is now bound to ${
-    escapeHtml(
-      data.grantOwnerName,
-    )
-  }'s ${escapeHtml(data.planName)} plan through ${
-    escapeHtml(
-      data.householdName,
-    )
-  }.</p>
-    <p>Enjoy your Plus benefits in the Moneko app, including WhatsApp and Telegram integrations, email receipt capture, Apple Pay and Android notification capture, and bank sync for US and Canada banks.</p>
-    ${mobileDownloadCtasHtml(language)}
-    <p>If you have any questions, just reply to this email and our support team will help.</p>
-    <p>The Moneko Team</p>
-  `;
-
-  return withEmailLocalization({
-    html: baseTemplate(
-      content,
-      renderFooter({
-        customReason: t(
-          "You're receiving this email because you joined a Space with shared subscription access.",
-        ),
-      }, language),
-      language,
-    ),
-    text: htmlToText(content),
-    subject: sanitizeSubject(t`Your ${data.planName} access is ready`),
-  }, (locale) => buildInviteeSubscriptionBindingEmail(data, locale));
 }
 
 function formatPlanName(plan: string): string {

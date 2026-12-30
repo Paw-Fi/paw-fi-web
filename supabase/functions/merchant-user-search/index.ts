@@ -16,6 +16,7 @@ import {
   persistConservativeDomainMerchant,
   searchMerchantCandidates,
 } from "../shared/merchant-resolver.ts";
+import { startRead } from "../shared/round-trips.ts";
 import { supabaseSecretKey } from "../shared/supabase-keys.ts";
 
 function json(body: Record<string, unknown>, status = 200): Response {
@@ -147,33 +148,34 @@ Deno.serve(withEdgeErrorReporting("merchant-user-search", withCors(async (req) =
     return json({ error: "A 1-100 character query is required" }, 400);
   }
   try {
+    const expenseRead = transactionId && body.action !== "resolve"
+      ? startRead(() =>
+        loadEditableExpense({ supabase, userId: auth.userId!, transactionId })
+      )
+      : null;
     if (body.action === "search") {
       const safeQueryKey = await resolveEvidenceKey({
         supabase,
         merchant: query,
       });
       if (!safeQueryKey) return json({ success: true, candidates: [] });
-      const searchableExpense = transactionId
-        ? await loadEditableExpense({
-            supabase,
-            userId: auth.userId,
-            transactionId,
-          })
-        : null;
-      const descriptorKey = searchableExpense
-        ? await resolveEvidenceKey({
-            supabase,
-            merchant:
-              searchableExpense.merchant ??
-              searchableExpense.merchant_structured_name,
-          })
-        : safeQueryKey;
-      const structuredKey = searchableExpense?.merchant_structured_name
-        ? await resolveEvidenceKey({
-            supabase,
-            merchant: searchableExpense.merchant_structured_name,
-          })
-        : safeQueryKey;
+      const searchableExpense = await expenseRead;
+      const [descriptorKey, structuredKey] = await Promise.all([
+        searchableExpense
+          ? resolveEvidenceKey({
+              supabase,
+              merchant:
+                searchableExpense.merchant ??
+                searchableExpense.merchant_structured_name,
+            })
+          : safeQueryKey,
+        searchableExpense?.merchant_structured_name
+          ? resolveEvidenceKey({
+              supabase,
+              merchant: searchableExpense.merchant_structured_name,
+            })
+          : safeQueryKey,
+      ]);
       const discovery = await searchMerchantCandidates({
         supabase,
         input: {
@@ -261,6 +263,10 @@ Deno.serve(withEdgeErrorReporting("merchant-user-search", withCors(async (req) =
     if (!selectedDomain) {
       return json({ error: "Selected merchant domain is invalid" }, 400);
     }
+    // Every accepted candidate has exactly the selected name.
+    const normalizedCandidateRead = startRead(() =>
+      resolveEvidenceKey({ supabase, merchant: selectedName })
+    );
     let candidate: LogoDevCandidate | undefined;
     // Exact evidence is always safe. A broad structured mapping is permitted
     // only when this trusted server-side discovery returned one domain.
@@ -331,26 +337,13 @@ Deno.serve(withEdgeErrorReporting("merchant-user-search", withCors(async (req) =
       return json({ error: "Selected merchant is invalid" }, 400);
     }
 
-    const selectedCandidate = candidate ?? {
-      name: internalMerchant!.canonical_name,
-      domain: internalMerchant!.domain,
-    };
-    const normalizedCandidate = await resolveEvidenceKey({
-      supabase,
-      merchant: selectedCandidate.name,
-    });
+    const normalizedCandidate = await normalizedCandidateRead;
     if (!normalizedCandidate) {
       return json({ error: "Selected merchant name is invalid" }, 400);
     }
     // A correction for an existing transaction is checked against its owner
     // before anything is written to the shared merchant catalogue.
-    const expense = body.action === "resolve"
-      ? null
-      : await loadEditableExpense({
-        supabase,
-        userId: auth.userId,
-        transactionId,
-      });
+    const expense = await expenseRead;
     if (body.action !== "resolve" && !expense) {
       return json({ error: "Transaction not found" }, 404);
     }

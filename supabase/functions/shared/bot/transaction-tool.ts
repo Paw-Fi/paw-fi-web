@@ -13,7 +13,9 @@ import {
   formatInvokeError,
   readInvokeErrorResponseDetails,
 } from "../formatting-helpers.ts";
+import { isCategoryResolverConfigured } from "../category-resolver.ts";
 import {
+  addIdentityToSavedTransaction,
   type AnalyzedMerchantIdentity,
   resolveAnalyzedMerchantIdentity,
 } from "../merchant-analysis.ts";
@@ -107,6 +109,17 @@ type BotMerchantTransaction = Pick<
   | "merchantAutoResolutionBlocked"
 >;
 
+type MerchantSaveFields = ReturnType<typeof analyzedMerchantSaveFields>;
+
+type BotMerchantCheck = {
+  transaction: BotMerchantTransaction;
+  supabase: any;
+  userId: string;
+  preferredTimezone?: string;
+  resolveIdentity?: MerchantIdentityResolver;
+  sourceText?: string;
+};
+
 type TransactionToolFallback = {
   date?: string;
   currency?: string;
@@ -125,11 +138,7 @@ export function merchantIdentitySaveFields(
     NormalizedTransactionToolArgs,
     "merchantId" | "merchantStructuredName" | "merchantAutoResolutionBlocked"
   >,
-): {
-  merchantId?: string;
-  merchantStructuredName?: string;
-  merchantAutoResolutionBlocked?: boolean;
-} {
+): MerchantSaveFields {
   if (transaction.merchantAutoResolutionBlocked === true)
     return { merchantAutoResolutionBlocked: true };
   return {
@@ -140,28 +149,26 @@ export function merchantIdentitySaveFields(
   };
 }
 
-export async function resolveBotMerchantIdentityFields(params: {
-  transaction: BotMerchantTransaction;
-  supabase: any;
-  userId: string;
-  preferredTimezone?: string;
-  resolveIdentity?: MerchantIdentityResolver;
-  sourceText?: string;
-}): Promise<{
-  merchantId?: string;
-  merchantStructuredName?: string;
-  merchantAutoResolutionBlocked?: boolean;
-}> {
+/** The merchant decision of a save that is known without asking a model. */
+function decidedMerchantIdentity(
+  params: BotMerchantCheck,
+): MerchantSaveFields | undefined {
   const existing = merchantIdentitySaveFields(params.transaction);
   if (existing.merchantAutoResolutionBlocked === true) return existing;
   // The analysis tool has just verified this exact merchant text for this
   // user against the original input: reuse its decision instead of asking a
   // model again with only the chat message as the source.
-  const analyzed = typeof params.transaction.merchant === "string" &&
-      params.transaction.merchant.trim()
+  return params.transaction.merchant?.trim()
     ? recallAnalyzedMerchant(params.userId, params.transaction.merchant)
     : undefined;
-  if (analyzed) return analyzed;
+}
+
+export async function resolveBotMerchantIdentityFields(
+  params: BotMerchantCheck,
+): Promise<MerchantSaveFields> {
+  const decided = decidedMerchantIdentity(params);
+  if (decided) return decided;
+  const existing = merchantIdentitySaveFields(params.transaction);
   if (params.sourceText !== undefined) {
     const [item] = await enrichSourceVerifiedMerchantItems({
       body: { text: params.sourceText },
@@ -202,6 +209,60 @@ export async function resolveBotMerchantIdentityFields(params: {
       errorName: error instanceof Error ? error.name : "UnknownError",
     });
     return existing;
+  }
+}
+
+/**
+ * Whether a save has to carry the merchant identity itself, and so waits for
+ * the merchant check: a recurring template hands it to its payments, and the
+ * category resolver finds the user's past choices by it.
+ */
+export function saveWaitsForMerchant(isRecurring: boolean): boolean {
+  return isRecurring || isCategoryResolverConfigured();
+}
+
+/**
+ * What a save that does not wait for the merchant check, which asks a model,
+ * carries: the decision if it is known already, otherwise an abstention.
+ * `unchecked` then says that addBotMerchantIdentity has to finish the row.
+ */
+export function merchantIdentityBeforeCheck(
+  check: BotMerchantCheck,
+): { fields: MerchantSaveFields; unchecked: boolean } {
+  const decided = decidedMerchantIdentity(check);
+  return {
+    fields: decided ?? { merchantAutoResolutionBlocked: true },
+    unchecked: !decided && !!check.transaction.merchant?.trim(),
+  };
+}
+
+/**
+ * Runs the merchant check of a transaction that is saved, and gives the
+ * stored row the identity it finds, so the row ends up as if the save had
+ * waited for it. Never throws.
+ */
+export async function addBotMerchantIdentity(
+  check: BotMerchantCheck,
+  savedRow: { id?: unknown; merchant?: unknown } | null | undefined,
+): Promise<void> {
+  const { id, merchant } = savedRow ?? {};
+  if (typeof id !== "string" || !id || typeof merchant !== "string") return;
+  try {
+    const { merchantId, merchantStructuredName } =
+      await resolveBotMerchantIdentityFields(check);
+    if (!merchantId) return;
+    await addIdentityToSavedTransaction({
+      supabase: check.supabase,
+      userId: check.userId,
+      transactionId: id,
+      merchant,
+      merchantId,
+      structuredName: merchantStructuredName ?? merchant,
+    });
+  } catch (error) {
+    console.warn("[bot-transaction] Merchant identity not stored", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
   }
 }
 
@@ -537,6 +598,11 @@ export async function invokeTransactionSave(
   internalKey: string,
   userId: string,
   params: TransactionSaveParams,
+  // Asked once the request is known to be valid.
+  merchantIdentityOf: (
+    check: BotMerchantCheck,
+  ) => MerchantSaveFields | Promise<MerchantSaveFields> =
+    resolveBotMerchantIdentityFields,
 ) {
   const amountResult = normalizeSignedTransactionAmount(params.amount);
   if (!amountResult.ok) return refusedBeforeSend(amountResult);
@@ -604,7 +670,7 @@ export async function invokeTransactionSave(
       ? "income"
       : "expense";
   const type = amountResult.isNegative ? "expense" : requestedType;
-  const merchantIdentity = await resolveBotMerchantIdentityFields({
+  const merchantIdentity = await merchantIdentityOf({
     transaction: params,
     supabase,
     userId,
@@ -812,18 +878,34 @@ export async function executeTransactionSave(
   error: any;
   /** Refused by validation before anything was sent; reported from result. */
   refusedBeforeSend: boolean;
+  /** The stored row's merchant check, which the reply does not wait for. */
+  merchantCheck?: () => Promise<void>;
 }> {
-  let outcome = await invokeTransactionSave(
-    supabase,
-    internalKey,
-    userId,
-    params,
-  );
+  let uncheckedMerchant: BotMerchantCheck | undefined;
+  const send = () =>
+    invokeTransactionSave(
+      supabase,
+      internalKey,
+      userId,
+      params,
+      saveWaitsForMerchant(params.isRecurring === true)
+        ? undefined
+        : (check) => {
+          const { fields, unchecked } = merchantIdentityBeforeCheck(check);
+          if (unchecked) uncheckedMerchant = check;
+          return fields;
+        },
+    );
+  let outcome = await send();
   let reading = await readTransactionSave(outcome);
   if (reading.state === "uncertain" && params.idempotencyKey) {
-    outcome = await invokeTransactionSave(supabase, internalKey, userId, params);
+    outcome = await send();
     reading = await readTransactionSave(outcome);
   }
+  const check = uncheckedMerchant;
+  const saved = reading.state === "persisted" && "success" in reading.result
+    ? reading.result.data
+    : null;
   return {
     result: reading.state === "uncertain"
       ? {
@@ -835,6 +917,9 @@ export async function executeTransactionSave(
     data: outcome.data,
     error: outcome.error,
     refusedBeforeSend: "refusal" in outcome && !!outcome.refusal,
+    ...(check && saved
+      ? { merchantCheck: () => addBotMerchantIdentity(check, saved) }
+      : {}),
   };
 }
 

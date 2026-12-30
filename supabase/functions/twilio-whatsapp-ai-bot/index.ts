@@ -51,7 +51,6 @@ import {
   buildGeminiHighDemandMessage,
   buildProcessingFailureMessage,
   decodeBase64,
-  runBackgroundTask,
   truncateTextByCodePoints,
   uint8ToBase64,
 } from "../shared/bot/media-utils.ts";
@@ -67,11 +66,15 @@ import {
 import {
   buildInterruptedTurnText,
 } from "../shared/bot/save-receipt.ts";
+import { botFunctionFetch } from "../shared/bot/bot-functions.ts";
 import { createWriteTransport } from "../shared/bot/write-transport.ts";
 import { downloadTwilioMedia } from "../shared/bot/provider-media.ts";
 import type { BotToolError } from "../shared/bot/tool-errors.ts";
 import { botMessage } from "../shared/bot/bot-messages.ts";
-import { jsonResponse } from "../shared/bot/http-utils.ts";
+import {
+  jsonResponse,
+  runBackgroundTask,
+} from "../shared/bot/http-utils.ts";
 import {
   loadBotCategoryContext,
   loadGeminiChatHistory,
@@ -484,12 +487,15 @@ async function validateTwilioRequest(
   if (!signatureHeader) return false;
 
   const url = Deno.env.get("TWILIO_WEBHOOK_URL") || req.url;
+  // Twilio signs the address it calls. That may name the region to run in.
+  const regionalUrl = new URL(url);
+  regionalUrl.searchParams.set("forceFunctionRegion", "us-east-1");
   const rawBody = await req.clone().text();
   const params = new URLSearchParams(rawBody);
 
   const keys = Array.from(params.keys()).sort();
-  let concatenated = url;
-  for (const k of keys) concatenated += k + (params.get(k) ?? "");
+  let signedFields = "";
+  for (const k of keys) signedFields += k + (params.get(k) ?? "");
 
   const enc = new TextEncoder();
   const cryptoKey = await crypto.subtle.importKey(
@@ -499,26 +505,29 @@ async function validateTwilioRequest(
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    cryptoKey,
-    enc.encode(concatenated),
-  );
-  const bytes = new Uint8Array(signature);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const expected = btoa(binary);
+  const isSignatureOf = async (address: string) => {
+    const signature = await crypto.subtle.sign(
+      "HMAC",
+      cryptoKey,
+      enc.encode(address + signedFields),
+    );
+    const bytes = new Uint8Array(signature);
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const expected = btoa(binary);
 
-  const expectedBytes = enc.encode(expected);
-  const actualBytes = enc.encode(signatureHeader);
-  if (expectedBytes.length !== actualBytes.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < expectedBytes.length; i++) {
-    mismatch |= expectedBytes[i] ^ actualBytes[i];
-  }
-  return mismatch === 0;
+    const expectedBytes = enc.encode(expected);
+    const actualBytes = enc.encode(signatureHeader);
+    if (expectedBytes.length !== actualBytes.length) return false;
+    let mismatch = 0;
+    for (let i = 0; i < expectedBytes.length; i++) {
+      mismatch |= expectedBytes[i] ^ actualBytes[i];
+    }
+    return mismatch === 0;
+  };
+  return await isSignatureOf(url) || await isSignatureOf(regionalUrl.href);
 }
 
 // --- Main Handler ---
@@ -596,7 +605,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   // --- Supabase clients (used by both channels) ---
   // Watches the requests each tool call sends, so a change that got no
   // definite answer is reported as unknown, never as failed.
-  const writeTransport = createWriteTransport();
+  const writeTransport = createWriteTransport(botFunctionFetch);
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     global: { fetch: writeTransport.fetch },
   });
@@ -966,6 +975,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       mediaUrl: appTurnMediaUrl,
       groundingRecord: appGroundingRecord,
       ledger: turnLedger,
+      sessionSaved: appSessionSaved,
     } = await runBotTurn({
       logPrefix: "twilio-whatsapp-ai-bot",
       supabase,
@@ -1010,6 +1020,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       WHATSAPP_DEBUG,
       { grounding: appGroundingRecord.metadata },
     );
+    await appSessionSaved;
 
     // A replaced reply carries no chart from the turn it replaced.
     const appMediaUrl = appTurnMediaUrl ?? undefined;
@@ -1073,6 +1084,16 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   if (!messageSid || !/^(SM|MM)[0-9a-fA-F]{32}$/.test(messageSid)) {
     return jsonResponse({ error: "Invalid Twilio message SID" }, 400);
   }
+
+  // Read while Twilio is asked about the message and the message is claimed.
+  // One that is not run leaves it unused.
+  const contextRead = startBotRead(
+    Promise.resolve(
+      supabase
+        .rpc("get_whatsapp_context", { p_phone_e164: from })
+        .maybeSingle(),
+    ),
+  );
 
   // For inbound messages date_sent describes webhook dispatch. Use the
   // Twilio record creation time, which cannot date messages held upstream.
@@ -1220,9 +1241,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   });
 
   // 2. Fetch all user context in a single optimized call
-  const { data: contextDataRaw, error: contextError } = await supabase
-    .rpc("get_whatsapp_context", { p_phone_e164: from })
-    .maybeSingle();
+  const { data: contextDataRaw, error: contextError } = await contextRead;
 
   const contextData: any = contextDataRaw as any;
 
@@ -1598,11 +1617,45 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
   const userTimezone = contact.preferred_timezone || "UTC";
   const contactId = contact.id;
 
-  // The category read needs nothing from the currency read, so the two run
-  // together.
+  // Use spaces from context
+  const spaces = contextData?.spaces || contextData?.households || [];
+  debugLog(WHATSAPP_DEBUG, "spaces", { spaces });
+  const spaceMap = new Map<
+    string,
+    { id: string; name: string; isPortfolio: boolean }
+  >();
+  spaces?.forEach((h: any) => {
+    if (!h?.household_id) return;
+    const record = {
+      id: h.household_id,
+      name: h.name || h.household_id,
+      isPortfolio: !!h.is_portfolio,
+    };
+    spaceMap.set(h.household_id, record);
+    if (record.name) {
+      spaceMap.set(record.name.toLowerCase(), record);
+    }
+  });
+
+  // What the turn reads from what the context lookup returned starts here and
+  // is awaited where it is used, so these reads run together.
   const categoryContextRead = startBotRead(
     loadBotCategoryContext({ supabase, userId }),
   );
+  const preferredSpaceRead = startBotRead(
+    loadBotPreferredSpaceId({ supabase, userId, contactId, spaceMap }),
+  );
+  const readSessionState = (id: string) =>
+    startBotRead(loadSessionState(supabase, id, debugNotes, WHATSAPP_DEBUG));
+  const readHistory = (id: string) =>
+    startBotRead(loadGeminiChatHistory({ supabase, sessionId: id }));
+  const earlySessionId = contextData?.chat_session_id
+    ? String(contextData.chat_session_id)
+    : "";
+  const earlySessionState = earlySessionId
+    ? readSessionState(earlySessionId)
+    : null;
+  const earlyHistory = earlySessionId ? readHistory(earlySessionId) : null;
   // The context lookup answers USD when none is saved, so only this read tells
   // a saved currency from the default.
   const { currency: userCurrency, isFallback: userCurrencyIsFallback } =
@@ -1693,43 +1746,13 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       }
     }
 
-    // 5. Prepare Context & History - use spaces from context
-    const spaces = contextData?.spaces || contextData?.households || [];
-    debugLog(WHATSAPP_DEBUG, "spaces", { spaces });
-
+    // 5. Prepare Context & History
     const householdContext = describeBotSpacesForPrompt(spaces || []);
 
-    const spaceMap = new Map<
-      string,
-      { id: string; name: string; isPortfolio: boolean }
-    >();
-    spaces?.forEach((h: any) => {
-      if (!h?.household_id) return;
-      const record = {
-        id: h.household_id,
-        name: h.name || h.household_id,
-        isPortfolio: !!h.is_portfolio,
-      };
-      spaceMap.set(h.household_id, record);
-      if (record.name) {
-        spaceMap.set(record.name.toLowerCase(), record);
-      }
-    });
-
-    // The session state and the conversation history are read while the
-    // preferred Space loads.
-    const sessionStateRead = startBotRead(
-      loadSessionState(supabase, sessionId, debugNotes, WHATSAPP_DEBUG),
-    );
-    const historyRead = startBotRead(
-      loadGeminiChatHistory({ supabase, sessionId }),
-    );
-    const preferredSpaceId = await loadBotPreferredSpaceId({
-      supabase,
-      userId,
-      contactId,
-      spaceMap,
-    });
+    // A session created just now is read here.
+    const sessionStateRead = earlySessionState ?? readSessionState(sessionId);
+    const historyRead = earlyHistory ?? readHistory(sessionId);
+    const preferredSpaceId = await preferredSpaceRead;
 
     const sessionState = await sessionStateRead;
     const historyParts = await historyRead;
@@ -1745,6 +1768,19 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
         languageLabel: userLangLabel,
       },
     );
+
+    const downloadMedia = (index: number) =>
+      downloadTwilioMedia({
+        index,
+        mediaUrl: formData.get(`MediaUrl${index}`)?.toString(),
+        accountSid: formData.get("AccountSid")?.toString() ||
+          TWILIO_ACCOUNT_SID || "",
+        authToken: TWILIO_AUTH_TOKEN || "",
+        maxBytes: MAX_MEDIA_BYTES,
+      });
+    // Nearly every attachment is analyzed, so it is fetched while the model
+    // decides. One that could not be fetched is tried again then.
+    const firstMedia = numMedia > 0 ? startBotRead(downloadMedia(0)) : null;
 
     // Reads the WhatsApp attachment an analyze_expense call refers to.
     const loadWhatsAppMedia = async (
@@ -1762,20 +1798,15 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       const index = Number.isFinite(media?.index)
         ? Math.max(0, Math.trunc(Number(media.index)))
         : 0;
-      const mediaUrl = formData.get(`MediaUrl${index}`)?.toString();
       const mediaType = (
         formData.get(`MediaContentType${index}`)?.toString() || ""
       )
         .split(";")[0]
         .trim();
-      const downloaded = await downloadTwilioMedia({
-        index,
-        mediaUrl,
-        accountSid: formData.get("AccountSid")?.toString() ||
-          TWILIO_ACCOUNT_SID || "",
-        authToken: TWILIO_AUTH_TOKEN || "",
-        maxBytes: MAX_MEDIA_BYTES,
-      });
+      const early = index === 0 ? await firstMedia?.catch(() => null) : null;
+      const downloaded = early && !("error" in early)
+        ? early
+        : await downloadMedia(index);
       if ("error" in downloaded) return downloaded;
       const buf = downloaded.bytes;
       const contentType = downloaded.contentType || mediaType;
@@ -1798,6 +1829,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       text: cleanedText,
       mediaUrl,
       groundingRecord,
+      sessionSaved,
     } = await runBotTurn({
       logPrefix: "twilio-whatsapp-ai-bot",
       supabase,
@@ -1839,27 +1871,32 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       Math.min(WHATSAPP_CHUNK_TARGET_CHARS, 1500),
     );
 
-    // Persist the incoming user message AFTER model/tool flow so Gemini doesn't see it twice.
-    await insertChatMessage(
-      supabase,
-      sessionId,
-      "user",
-      userMessageContent,
-      debugNotes,
-      WHATSAPP_DEBUG,
-    );
+    // The turn is written to the conversation history while the reply is on
+    // its way; both rows are stored, in order, before the turn is marked done.
+    const turnPersisted = startBotRead((async () => {
+      // Persist the incoming user message AFTER model/tool flow so Gemini doesn't see it twice.
+      await insertChatMessage(
+        supabase,
+        sessionId,
+        "user",
+        userMessageContent,
+        debugNotes,
+        WHATSAPP_DEBUG,
+      );
 
-    // Save assistant message with final content (for context), together with
-    // a text-free record of what the tools did on this turn.
-    await insertChatMessage(
-      supabase,
-      sessionId,
-      "assistant",
-      persistedContent,
-      debugNotes,
-      WHATSAPP_DEBUG,
-      { grounding: groundingRecord.metadata },
-    );
+      // Save assistant message with final content (for context), together with
+      // a text-free record of what the tools did on this turn.
+      await insertChatMessage(
+        supabase,
+        sessionId,
+        "assistant",
+        persistedContent,
+        debugNotes,
+        WHATSAPP_DEBUG,
+        { grounding: groundingRecord.metadata },
+      );
+      await sessionSaved;
+    })());
 
     // If we're sending a chart, respond quickly then send media via Twilio API asynchronously
     const immediateText = bodyToSend;
@@ -1874,6 +1911,7 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       immediateText,
       finalResponseText: cleanedText,
       mediaUrl,
+      turnPersisted,
     };
   };
 
@@ -1883,10 +1921,15 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
       persistedContent: string;
       immediateText: string;
       mediaUrl?: string | null;
+      turnPersisted: Promise<void>;
     },
     deliveryMode: "twiml" | "api",
   ): Promise<Response> => {
     const { bodyToSend, persistedContent, immediateText, mediaUrl } = computed;
+    const finishTurn = async (result: IdempotencyRecord) => {
+      await computed.turnPersisted;
+      await updateTwilioIdempotency(supabase, idempotencyKey, result);
+    };
 
     if (mediaUrl) {
       // Always deliver media through the Twilio Messages API path so we can
@@ -1939,27 +1982,23 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
             fallbackResult.error,
           );
         }
-        if (idempotencyKey) {
-          await updateTwilioIdempotency(supabase, idempotencyKey, {
-            status: "failed",
-            delivery: "api",
-            turn_completed: true,
-            response_text: persistedContent,
-            media_url: mediaUrl || undefined,
-            error: sendResult.error || "unknown",
-          });
-        }
+        await finishTurn({
+          status: "failed",
+          delivery: "api",
+          turn_completed: true,
+          response_text: persistedContent,
+          media_url: mediaUrl || undefined,
+          error: sendResult.error || "unknown",
+        });
         return xmlResponse(buildTwimlMessage(null));
       }
 
-      if (idempotencyKey) {
-        await updateTwilioIdempotency(supabase, idempotencyKey, {
-          status: "done",
-          delivery: "api",
-          response_text: persistedContent,
-          media_url: mediaUrl || undefined,
-        });
-      }
+      await finishTurn({
+        status: "done",
+        delivery: "api",
+        response_text: persistedContent,
+        media_url: mediaUrl || undefined,
+      });
 
       return xmlResponse(buildTwimlMessage(null));
     }
@@ -2006,26 +2045,22 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
             fallbackResult.error,
           );
         }
-        if (idempotencyKey) {
-          await updateTwilioIdempotency(supabase, idempotencyKey, {
-            status: "failed",
-            delivery: "api",
-            turn_completed: true,
-            response_text: persistedContent,
-            media_url: mediaUrl || undefined,
-            error: sendResult.error || "unknown",
-          });
-        }
-        return xmlResponse(buildTwimlMessage(null));
-      }
-      if (idempotencyKey) {
-        await updateTwilioIdempotency(supabase, idempotencyKey, {
-          status: "done",
+        await finishTurn({
+          status: "failed",
           delivery: "api",
+          turn_completed: true,
           response_text: persistedContent,
           media_url: mediaUrl || undefined,
+          error: sendResult.error || "unknown",
         });
+        return xmlResponse(buildTwimlMessage(null));
       }
+      await finishTurn({
+        status: "done",
+        delivery: "api",
+        response_text: persistedContent,
+        media_url: mediaUrl || undefined,
+      });
       return xmlResponse(buildTwimlMessage(null));
     }
 
@@ -2071,38 +2106,32 @@ Deno.serve(withEdgeErrorReporting("twilio-whatsapp-ai-bot", async (req: Request)
             fallbackResult.error,
           );
         }
-        if (idempotencyKey) {
-          await updateTwilioIdempotency(supabase, idempotencyKey, {
-            status: "failed",
-            delivery: "api",
-            turn_completed: true,
-            response_text: persistedContent,
-            media_url: mediaUrl || undefined,
-            error: sendResult.error || "unknown",
-          });
-        }
+        await finishTurn({
+          status: "failed",
+          delivery: "api",
+          turn_completed: true,
+          response_text: persistedContent,
+          media_url: mediaUrl || undefined,
+          error: sendResult.error || "unknown",
+        });
         return xmlResponse(buildTwimlMessage(null));
       }
 
-      if (idempotencyKey) {
-        await updateTwilioIdempotency(supabase, idempotencyKey, {
-          status: "done",
-          delivery: "api",
-          response_text: persistedContent,
-          media_url: mediaUrl || undefined,
-        });
-      }
-      return xmlResponse(buildTwimlMessage(null));
-    }
-
-    if (idempotencyKey) {
-      await updateTwilioIdempotency(supabase, idempotencyKey, {
+      await finishTurn({
         status: "done",
-        delivery: "twiml",
+        delivery: "api",
         response_text: persistedContent,
         media_url: mediaUrl || undefined,
       });
+      return xmlResponse(buildTwimlMessage(null));
     }
+
+    await finishTurn({
+      status: "done",
+      delivery: "twiml",
+      response_text: persistedContent,
+      media_url: mediaUrl || undefined,
+    });
 
     // Return TwiML with immediate response (no media)
     return xmlResponse(buildTwimlMessage(immediateText, mediaUrl || null));

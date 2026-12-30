@@ -2,11 +2,11 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { seo } from '@/utils/seo';
 import { getCanonicalUrl } from '@/utils/canonical';
-import ResetPassword from '..';
+import { Route as ResetPasswordRoute } from '..';
 import { getT } from "@/i18n/store";
 
 export const Route = createFileRoute('/reset-password/reset-password/')({
-  component: ResetPassword,
+  component: SameResetPasswordPage,
   head: ({ match }) => {
   const t = getT(match.context.locale, "reset-password_reset-password");
     const pageUrl = getCanonicalUrl('/reset-password');
@@ -28,3 +28,8 @@ export const Route = createFileRoute('/reset-password/reset-password/')({
     };
   },
 });
+
+function SameResetPasswordPage() {
+  const ResetPassword = ResetPasswordRoute.options.component!;
+  return <ResetPassword />;
+}

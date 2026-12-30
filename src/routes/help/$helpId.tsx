@@ -17,12 +17,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import {
-  findHelpArticleBySlug,
-  getHelpCategory,
-  getRelatedHelpArticles,
-  summarizeHelpArticle,
-} from "@/data/help-articles";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { seo } from "@/utils/seo";
 import { FaqSection } from "@/components/ui/faq-section";
@@ -51,6 +45,12 @@ export const Route = createFileRoute("/help/$helpId")({
     }
   },
   loader: async ({ params, context }) => {
+    const {
+      findHelpArticleBySlug,
+      getHelpCategory,
+      getRelatedHelpArticles,
+      summarizeHelpArticle,
+    } = await import("@/data/help-articles");
     const article = findHelpArticleBySlug(params.helpId);
 
     if (!article) {

@@ -254,5 +254,3 @@ function GetStarted() {
     </div>
   );
 }
-
-export default GetStarted;

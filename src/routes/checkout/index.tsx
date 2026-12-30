@@ -1,10 +1,10 @@
 import { createFileRoute, FileRoutesByPath } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AmbientHaloLayout } from "@/layouts/ambient-halo-layout";
 import { seo } from "@/utils/seo";
-import { motion, Variants } from "framer-motion";
-import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { Entrance, type EntranceProps } from "@/components/ui/entrance";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { functionRegionFetch } from "@/lib/function-region";
 import { supabase, supabaseUrl } from "@/lib/supabase";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import {
   Shield,
   ArrowRight,
 } from "lucide-react";
-import { toast } from "react-toastify";
+import { toast } from "@/lib/toast";
 import { getRegionalPricingMarket } from "@/data/regional-pricing.generated";
 import { detectRegionalPricingCountry } from "@/lib/regional-pricing";
 import { useT } from "@/i18n/react";
@@ -61,30 +61,12 @@ export const Route = createFileRoute("/checkout/")({
   },
 });
 
-// Animation variants with Apple-like easing
-const containerVariants: Variants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      duration: 0.5,
-      ease: [0.25, 0.46, 0.45, 0.94],
-      staggerChildren: 0.1,
-    },
-  },
-};
+// Apple-like easing
+const EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
 
-const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: 0.4,
-      ease: [0.25, 0.46, 0.45, 0.94],
-    },
-  },
-};
+function CheckoutBlock(props: EntranceProps) {
+  return <Entrance y={20} duration={0.4} ease={EASE} {...props} />;
+}
 
 type CheckoutPlan = "plus" | "lifetime";
 
@@ -96,9 +78,20 @@ function formatPlanName(plan: CheckoutPlan): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
 
+/** Only a payment form on this page needs it, Stripe's own page does not. */
+function loadStripeScript(failureMessage: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://js.stripe.com/v3/";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(failureMessage));
+    document.body.appendChild(script);
+  });
+}
+
 function CheckoutPage() {
   const t = useT("checkout");
-  const prefersReducedMotion = usePrefersReducedMotion();
   const navigate = useNavigate();
   const searchParams = useSearch({ strict: false }) as CheckoutSearchParams;
   const {
@@ -128,7 +121,6 @@ function CheckoutPage() {
 
   const { user, isLoading: authLoading } = useAuth();
   const [checkoutLoading, setCheckoutLoading] = useState(true);
-  const [stripeLoaded, setStripeLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validatedUserId, setValidatedUserId] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<
@@ -145,29 +137,6 @@ function CheckoutPage() {
 
   // Determine if this is a mobile checkout
   const isMobileCheckout = source === "mobile" || !!redirectUrl;
-
-  // Load Stripe.js
-  useEffect(() => {
-    // Load Stripe.js script
-    const script = document.createElement("script");
-    script.src = "https://js.stripe.com/v3/";
-    script.async = true;
-    script.onload = () => {
-      setStripeLoaded(true);
-    };
-    script.onerror = () => {
-      setError(t("failed_to_load_stripe_please_try_again"));
-      setCheckoutLoading(false);
-    };
-    document.body.appendChild(script);
-
-    return () => {
-      // Clean up script when component unmounts
-      if (script.parentNode) {
-        document.body.removeChild(script);
-      }
-    };
-  }, []);
 
   // Only the visitor's own session pays: a link never signs anyone in here.
   useEffect(() => {
@@ -267,9 +236,12 @@ function CheckoutPage() {
     v,
   ]);
 
-  // Initialize Stripe when loaded
+  // The signed-in state arrives twice in a row; one payment session is enough.
+  const startingForRef = useRef<string | null>(null);
+
+  // Start the payment as soon as it is known who pays
   useEffect(() => {
-    if (!stripeLoaded || status || authLoading || isMobileCheckout) {
+    if (status || authLoading || isMobileCheckout) {
       return;
     }
 
@@ -280,16 +252,15 @@ function CheckoutPage() {
     }
 
     const initializeStripe = async () => {
+      setCheckoutLoading(true);
+      setPaymentStatus("processing");
+
+      if (validatedUserId && startingForRef.current === validatedUserId) {
+        return;
+      }
+      startingForRef.current = validatedUserId;
+
       try {
-        setCheckoutLoading(true);
-        setPaymentStatus("processing");
-
-        // @ts-ignore - Stripe is loaded via script tag and window.Stripe is available
-        const stripeKey = (import.meta as any).env
-          ?.VITE_STRIPE_PUBLISHABLE_KEY as string;
-        // @ts-ignore
-        const stripe = window.Stripe(stripeKey);
-
         // Check if we have a validated user ID (either from auth or param)
         if (!validatedUserId) {
           console.error(
@@ -382,7 +353,7 @@ function CheckoutPage() {
         // Use raw fetch to have full control over error response handling
         const functionUrl = `${supabaseUrl}/functions/v1/create-checkout-session`;
 
-        const fetchResponse = await fetch(functionUrl, {
+        const fetchResponse = await functionRegionFetch(fetch, functionUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -459,6 +430,13 @@ function CheckoutPage() {
 
         // Only use Express Checkout if no promo code (to avoid client secret issues)
         if (!promo) {
+          await loadStripeScript(t("failed_to_load_stripe_please_try_again"));
+          // @ts-ignore - Stripe is loaded via script tag and window.Stripe is available
+          const stripeKey = (import.meta as any).env
+            ?.VITE_STRIPE_PUBLISHABLE_KEY as string;
+          // @ts-ignore
+          const stripe = window.Stripe(stripeKey);
+
           // Configure Stripe Elements
           const options = {
             clientSecret: data.clientSecret,
@@ -508,6 +486,8 @@ function CheckoutPage() {
         setCheckoutLoading(false);
         // NOTE: We no longer redirect to register on errors - user is already authenticated
         // The error will be displayed on the page for them to retry
+      } finally {
+        startingForRef.current = null;
       }
     };
 
@@ -515,7 +495,6 @@ function CheckoutPage() {
   }, [
     authLoading,
     user,
-    stripeLoaded,
     selectedPlan,
     selectedBilling,
     isLifetimePlan,
@@ -532,8 +511,7 @@ function CheckoutPage() {
   // Shown while the app opens; on the Web only /payment-status, which checks
   // the payment, says that it worked.
   const renderSuccess = () => (
-    <motion.div
-      variants={itemVariants}
+    <CheckoutBlock
       className="space-y-6 rounded-3xl bg-green-50/50 p-8 dark:bg-green-950/30"
     >
       <div className="flex items-start gap-4">
@@ -565,13 +543,12 @@ function CheckoutPage() {
           {t("return_to_app")}{" "}<ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </div>
-    </motion.div>
+    </CheckoutBlock>
   );
 
   // Render error/failed state
   const renderError = () => (
-    <motion.div
-      variants={itemVariants}
+    <CheckoutBlock
       className="bg-danger-light/30 dark:bg-danger-light/20 space-y-6 rounded-3xl p-8"
     >
       <div className="flex items-start gap-4">
@@ -611,13 +588,12 @@ function CheckoutPage() {
           {t("return_to_pricing")}
         </Button>
       </div>
-    </motion.div>
+    </CheckoutBlock>
   );
 
   // Render canceled state
   const renderCanceled = () => (
-    <motion.div
-      variants={itemVariants}
+    <CheckoutBlock
       className="bg-warning-light/30 dark:bg-warning-light/20 space-y-6 rounded-3xl p-8"
     >
       <div className="flex items-start gap-4">
@@ -657,24 +633,16 @@ function CheckoutPage() {
           </Button>
         )}
       </div>
-    </motion.div>
+    </CheckoutBlock>
   );
 
   return (
     <AmbientHaloLayout>
       <div className="min-h-screen">
         <div className="mx-auto max-w-4xl px-4 py-16 sm:px-8 md:py-24">
-          <motion.div
-            initial={prefersReducedMotion ? undefined : "hidden"}
-            animate={prefersReducedMotion ? undefined : "visible"}
-            variants={containerVariants}
-            className="space-y-12"
-          >
+          <Entrance duration={0.5} ease={EASE} className="space-y-12">
             {/* Header Section */}
-            <motion.div
-              variants={itemVariants}
-              className="space-y-6 text-center"
-            >
+            <CheckoutBlock className="space-y-6 text-center">
               <div className="bg-primary/10 dark:bg-primary/20 mb-6 inline-flex h-20 w-20 items-center justify-center rounded-full">
                 <Sparkles className="text-primary h-10 w-10" />
               </div>
@@ -689,14 +657,14 @@ function CheckoutPage() {
                     : t("subscribe_to_moneko_and_unlock_plus_features", { selectedPlanLabel })}
                 </p>
               </div>
-            </motion.div>
+            </CheckoutBlock>
 
             {/* Main Content */}
             <div className="bg-moneko-background rounded-3xl p-8 shadow-sm md:p-12">
               {/* Loading State */}
               {(checkoutLoading || authLoading) && (
-                <motion.div
-                  variants={itemVariants}
+                <CheckoutBlock
+                  delay={0.1}
                   className="flex flex-col items-center justify-center space-y-6 py-16"
                 >
                   <Loader2 className="text-primary h-16 w-16 animate-spin" />
@@ -708,13 +676,12 @@ function CheckoutPage() {
                       {t("setting_up_your_secure_payment_form")}
                     </p>
                   </div>
-                </motion.div>
+                </CheckoutBlock>
               )}
 
               {/* Error State (only when not in a payment status) */}
               {error && paymentStatus === "idle" && (
-                <motion.div
-                  variants={itemVariants}
+                <CheckoutBlock
                   className="bg-danger-light/30 dark:bg-danger-light/20 space-y-6 rounded-3xl p-8"
                 >
                   <div className="flex items-start gap-4">
@@ -752,7 +719,7 @@ function CheckoutPage() {
                       </Button>
                     )}
                   </div>
-                </motion.div>
+                </CheckoutBlock>
               )}
 
               {/* Payment Status */}
@@ -765,7 +732,7 @@ function CheckoutPage() {
                 !authLoading &&
                 !error &&
                 paymentStatus === "idle" && (
-                  <motion.div variants={itemVariants} className="space-y-8">
+                  <CheckoutBlock className="space-y-8">
                     <div
                       id="express-checkout-element"
                       className="min-h-[240px]"
@@ -794,14 +761,14 @@ function CheckoutPage() {
                         </button>
                       )}
                     </div>
-                  </motion.div>
+                  </CheckoutBlock>
                 )}
             </div>
 
             {/* Security Footer */}
             {paymentStatus === "idle" && !error && (
-              <motion.div
-                variants={itemVariants}
+              <CheckoutBlock
+                delay={0.2}
                 className="text-muted-foreground-color flex flex-wrap items-center justify-center gap-8 pt-8 text-sm"
               >
                 <div className="flex items-center gap-2">
@@ -816,9 +783,9 @@ function CheckoutPage() {
                   <Sparkles className="h-4 w-4" />
                   <span>{t("powered_by_stripe")}</span>
                 </div>
-              </motion.div>
+              </CheckoutBlock>
             )}
-          </motion.div>
+          </Entrance>
         </div>
       </div>
     </AmbientHaloLayout>

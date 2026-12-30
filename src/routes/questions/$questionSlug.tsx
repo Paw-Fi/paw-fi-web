@@ -2,7 +2,6 @@ import React from "react";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { FinancialQuestionPage } from "@/components/financial-questions/financial-question-page";
 import { SavingsAccountComparison } from "@/components/financial-questions/savings-account-comparison";
-import financialQuestionsData from "@/data/financial-questions.json";
 import { seo } from "@/utils/seo";
 import { getCanonicalUrl } from "@/utils/canonical";
 import { useT } from "@/i18n/react";
@@ -29,9 +28,14 @@ interface CategoryData {
 }
 
 // Helper function to find question data
-function findQuestionData(
+async function findQuestionData(
   questionSlug: string,
-): { questionData: FinancialQuestionData; categoryName: string } | null {
+): Promise<{
+  questionData: FinancialQuestionData;
+  categoryName: string;
+} | null> {
+  const { default: financialQuestionsData } =
+    await import("@/data/financial-questions.json");
   for (const [categoryKey, categoryData] of Object.entries(
     financialQuestionsData as Record<string, CategoryData>,
   )) {
@@ -48,14 +52,14 @@ function findQuestionData(
 
 export const Route = createFileRoute("/questions/$questionSlug")({
   component: QuestionPageComponent,
-  beforeLoad: ({ params }) => {
+  beforeLoad: async ({ params }) => {
     // Returning the data would also serialize its message keys into the page.
-    if (!findQuestionData(params.questionSlug)) {
+    if (!(await findQuestionData(params.questionSlug))) {
       throw notFound();
     }
   },
   loader: async ({ params, context }) => {
-    const found = findQuestionData(params.questionSlug);
+    const found = await findQuestionData(params.questionSlug);
     if (!found) return null;
     // Related guides are matched on the English wording, so every language
     // links to the same ones.

@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import { applyColorToSvg } from '../lib/svg-utils'
 import { useAvatar } from '@/hooks/use-avatar'
 import { useAuth } from '@/contexts/auth-context'
-import { toast } from 'react-toastify'
+import { toast } from '@/lib/toast'
 
 // Import all SVG files as modules
 // Face assets

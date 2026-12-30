@@ -52,7 +52,7 @@ test("the placeholder is recognised by its match key and nothing else is", () =>
 test("wallet capture stores the shared placeholder, not its own copy", async () => {
   const source = await readFile(
     new URL(
-      "../supabase/functions/save-wallet-transaction/index.ts",
+      "../supabase/functions/save-wallet-transaction/handler.ts",
       import.meta.url,
     ),
     "utf8",

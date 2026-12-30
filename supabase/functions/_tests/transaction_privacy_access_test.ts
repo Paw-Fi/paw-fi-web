@@ -164,8 +164,15 @@ function backend(
   return { trips, fetchStub };
 }
 
+// A database function is called with POST, also one that only reads.
+const READING_FUNCTIONS = ["expenses_with_settlement_activity_v1"];
 const writes = (trips: Trip[]) =>
-  trips.filter((trip) => trip.method !== "GET" && trip.method !== "HEAD");
+  trips.filter(
+    (trip) =>
+      trip.method !== "GET" &&
+      trip.method !== "HEAD" &&
+      !READING_FUNCTIONS.includes(trip.table),
+  );
 
 // Each module registers its handler with Deno.serve once, when first imported.
 let loaded: Promise<{ update: Handler; remove: Handler }> | null = null;
